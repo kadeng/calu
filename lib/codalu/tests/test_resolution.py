@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scenario import load_scenario
+
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = os.getenv("CODALU", ROOT / "target/release/codalu")
 sys.path.insert(0, str(ROOT / "python"))
@@ -154,7 +156,7 @@ def sync(store: Store): store.publish()
                     "class Child(Base):\n"
                     "    def tag(self) -> str: return 'child'\n"
                     "async def fetch() -> Awaitable[Circle | Square]: ...\n"
-                    "def quoted() -> \"Circle\" | \"Square\": ...\n"
+                    'def quoted() -> "Circle" | "Square": ...\n'
                     "async def use_all(\n"
                     "    d: dict[str, Square], fallback: Circle, flag: bool\n"
                     ") -> None:\n"
@@ -367,9 +369,7 @@ def sync(store: Store): store.publish()
                     "    val()\n"
                 ),
                 "pkg/__init__.py": (
-                    "EXPORTED = 1\n"
-                    "from ctors import Foo\n"
-                    "def __getattr__(name: str): return name\n"
+                    "EXPORTED = 1\nfrom ctors import Foo\ndef __getattr__(name: str): return name\n"
                 ),
                 "uses_pkg.py": (
                     "import pkg\n"
@@ -417,10 +417,7 @@ def sync(store: Store): store.publish()
         self.assertEqual(view["coverage_gaps"], [])
         vid = view["view"]
         self.assertEqual(
-            [
-                (s["owner"], s["kind"], s["answer"])
-                for s in self.sites(vid, "meta.Meta.__call__")
-            ],
+            [(s["owner"], s["kind"], s["answer"]) for s in self.sites(vid, "meta.Meta.__call__")],
             [
                 ("meta.Meta.__call__", "call", "unknown"),
                 ("meta", "select", "reaches"),
@@ -478,10 +475,7 @@ def sync(store: Store): store.publish()
             )
             sr_view = self.call("open", root=sr_dir, source_roots=["app/src"])["view"]
             self.assertEqual(
-                [
-                    (s["path"], s["kind"], s["answer"])
-                    for s in self.sites(sr_view, "mod.job")
-                ],
+                [(s["path"], s["kind"], s["answer"]) for s in self.sites(sr_view, "mod.job")],
                 [
                     ("app/conf/job.yaml", "source_path", "unknown"),
                     ("app/conf/job.yaml", "name_in_text", "reaches"),
@@ -503,64 +497,7 @@ def sync(store: Store): store.publish()
         view = self.call(
             "view",
             base=self.empty,
-            files={
-                "ts_app.ts": (
-                    "export class Circle { draw(): void {} }\n"
-                    "export class Service {\n"
-                    "    #secret(): void {}\n"
-                    "    run(): void { this.#secret() }\n"
-                    "}\n"
-                    "export class Box<T> { val: T; constructor(v: T) { this.val = v } }\n"
-                    "export function makeBox<T>(v: T): Box<T> { return new Box<T>(v) }\n"
-                    "export function takeMap(\n"
-                    "    m: Map<string, Circle>,\n"
-                    "    rm: ReadonlyMap<string, Circle>,\n"
-                    "    ro: Readonly<Circle>,\n"
-                    "    nn: NonNullable<Circle | null>,\n"
-                    "    aw: Awaited<Promise<Circle>>,\n"
-                    ") {\n"
-                    "    m.get('k').draw();\n"
-                    "    rm.get('k').draw();\n"
-                    "    ro.draw();\n"
-                    "    nn.draw();\n"
-                    "    aw.draw();\n"
-                    "    new Box<Circle>(nn);\n"
-                    "    makeBox<Circle>(nn);\n"
-                    "}\n"
-                ),
-                "store.rs": "pub struct Local;\nimpl Local { pub fn touch(&self) {} }\n",
-                "types.rs": "pub type Active = crate::store::Local;\n",
-                "traits.rs": (
-                    "pub trait TraitA { fn run(&self); }\n"
-                    "pub trait TraitB { fn run(&self); }\n"
-                    "pub struct Worker;\n"
-                    "impl Worker { pub fn run(&self) {} }\n"
-                    "impl TraitA for Worker { fn run(&self) {} }\n"
-                    "impl TraitB for Worker { fn run(&self) {} }\n"
-                    "pub fn use_all(a: &dyn TraitA, b: &dyn TraitB, w: &Worker) {\n"
-                    "    a.run();\n"
-                    "    b.run();\n"
-                    "    w.run();\n"
-                    "    TraitA::run(w);\n"
-                    "    Worker::run(w);\n"
-                    "}\n"
-                    "pub trait Render { fn render(&self); }\n"
-                    "pub struct Node;\n"
-                    "impl Render for Node { fn render(&self) {} }\n"
-                    "pub fn render_sync<T: Render + Send + Sync>(x: &T) { x.render(); }\n"
-                    "pub fn via_alias(a: crate::types::Active) { a.touch(); }\n"
-                    "pub struct Target;\n"
-                    "impl Target { pub fn hit(&self) {} }\n"
-                    "async fn get_res() -> Result<Target, ()> { Err(()) }\n"
-                    "fn get_opt() -> Option<Target> { None }\n"
-                    "pub async fn use_res() -> Result<(), ()> {\n"
-                    "    get_res().await?.hit();\n"
-                    "    get_opt().unwrap().hit();\n"
-                    "    get_opt().expect(\"missing\").hit();\n"
-                    "    Ok(())\n"
-                    "}\n"
-                ),
-            },
+            files=load_scenario("cross-language/resolution_ts_and_rust_resolution_fixes"),
         )
         self.assertEqual(view["coverage_gaps"], [])
         vid = view["view"]
@@ -636,79 +573,7 @@ def sync(store: Store): store.publish()
         """Verify View::refresh parity, decorated factories, Rust traits, PEP 562, and PyO3."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            files = {
-                "proto.py": (
-                    "from typing import Protocol\n"
-                    "class Named(Protocol):\n"
-                    "    label: str\n"
-                    "class Item:\n"
-                    "    @property\n"
-                    "    def label(self) -> str: return 'a'\n"
-                    "class Dup:\n"
-                    "    def go(self): pass\n"
-                    "def use(x: Named): return x.label\n"
-                    "def send(): return use(Item())\n"
-                ),
-                "other.py": "class Dup:\n    def go(self): pass\n",
-                "ops.py": (
-                    "class Op:\n"
-                    "    def __call__(self, x: int) -> int: return x\n"
-                    "def wrap(f): return f\n"
-                    "@wrap\n"
-                    "def make_op() -> Op: return Op()\n"
-                    "class Factory:\n"
-                    "    @wrap\n"
-                    "    def make_op(self) -> Op: return Op()\n"
-                    "def run_ops(fac: Factory):\n"
-                    "    op = make_op()\n"
-                    "    op(1)\n"
-                    "    fac.make_op()(2)\n"
-                ),
-                "inst.py": (
-                    "class Foo:\n"
-                    "    def __init__(self): pass\n"
-                    "xs = [Foo()]\n"
-                    "def bad_call(): return xs[0]()\n"
-                ),
-                "pkg/__init__.py": "def __getattr__(name: str): return name\n",
-                "reexp.py": "import pkg as p\n",
-                "caller.py": "from reexp import p\ndef grab(): return p.lazy_item\n",
-                "lib.rs": (
-                    "pub trait Draw { fn draw(&self); }\n"
-                    "pub trait SubDraw: Draw { fn draw(&self); }\n"
-                    "pub trait Extra {}\n"
-                    "pub struct A;\n"
-                    "pub struct B;\n"
-                    "impl Draw for A { fn draw(&self) {} }\n"
-                    "impl Draw for B { fn draw(&self) {} }\n"
-                    "impl SubDraw for B { fn draw(&self) {} }\n"
-                    "impl Extra for A {}\n"
-                    "pub fn use_dyn(x: &(dyn Draw + Extra)) { x.draw(); }\n"
-                    "pub fn use_sub(x: &dyn SubDraw) { x.draw(); }\n"
-                ),
-                "pyo3_mod.rs": (
-                    "use pyo3::prelude::*;\n"
-                    "#[pyclass]\n"
-                    "pub struct Id;\n"
-                    "#[pymethods]\n"
-                    "impl Id {\n"
-                    "    #[new]\n"
-                    "    pub fn new() -> Self { Id }\n"
-                    "}\n"
-                    "#[pymodule]\n"
-                    "fn native(m: &Bound<'_, PyModule>) -> PyResult<()> {\n"
-                    "    m.add_class::<Id>()?;\n"
-                    "    Ok(())\n"
-                    "}\n"
-                ),
-                "py_use.py": (
-                    "from native import Id\n"
-                    "def get_node_id(): return 1\n"
-                    "def caller():\n"
-                    "    fn_ref = get_node_id\n"
-                    "    return fn_ref()\n"
-                ),
-            }
+            files = load_scenario("cross-language/resolution_core_ir_and_soundness_regressions")
             for rel, content in files.items():
                 path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -754,9 +619,7 @@ def sync(store: Store): store.publish()
                 any(s["owner"] == "caller.grab" for s in self.sites(vid, "pkg.__getattr__"))
             )
             # Rust `dyn Draw + Extra` keeps A.draw covered; A.draw does NOT match SubDraw.
-            a_hits = {
-                (s["owner"], s["answer"]) for s in self.sites(vid, "crate.A.draw")
-            }
+            a_hits = {(s["owner"], s["answer"]) for s in self.sites(vid, "crate.A.draw")}
             self.assertIn(("crate.use_dyn", "covered"), a_hits)
             self.assertNotIn(("crate.use_sub", "covered"), a_hits)
             # PyO3 class `Id` must NOT substring-match `get_node_id`.

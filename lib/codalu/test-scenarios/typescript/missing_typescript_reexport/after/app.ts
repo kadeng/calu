@@ -1,0 +1,1 @@
+import {send as publish} from "./barrel"; function run() { publish() }

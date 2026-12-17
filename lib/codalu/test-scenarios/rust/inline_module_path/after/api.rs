@@ -1,0 +1,1 @@
+mod test { #[path="stub.rs"] mod mock; fn run(){ mock::send(); } }

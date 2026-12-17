@@ -14,6 +14,7 @@ Importing this module adds ``lib/codalu/python`` to ``sys.path`` and reads
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -23,9 +24,111 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SCENARIOS = ROOT / "test-scenarios"
 BINARY = Path(os.getenv("CODALU", ROOT / "target/release/codalu")).resolve()
 sys.path.insert(0, str(ROOT / "python"))
 from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
+
+_IGNORED_SCENARIO_ENTRIES = {"__pycache__", ".DS_Store", "ruff.toml"}
+
+
+def load_scenario(name: str) -> dict[str, str]:
+    """Read a checked-in test scenario directory into a relative-path mapping.
+
+    Files are decoded as UTF-8 from raw bytes so exact line endings are
+    preserved for byte-offset checks across overlay and disk-refresh modes.
+
+    Args:
+        name: Slash-separated scenario path relative to ``lib/codalu/test-scenarios``.
+
+    Returns:
+        Mapping of POSIX-style relative file paths to exact UTF-8 source text.
+
+    Raises:
+        FileNotFoundError: If the scenario directory does not exist.
+        ValueError: If the scenario directory contains no fixture files.
+    """
+    folder = SCENARIOS / name
+    if not folder.is_dir():
+        raise FileNotFoundError(f"missing test scenario directory: {folder}")
+    files: dict[str, str] = {}
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(folder)
+        if any(part in _IGNORED_SCENARIO_ENTRIES for part in rel.parts):
+            continue
+        files[rel.as_posix()] = path.read_bytes().decode("utf-8")
+    if not files:
+        raise ValueError(f"empty test scenario directory: {folder}")
+    return files
+
+
+def load_scenario_pair(name: str) -> tuple[dict[str, str], dict[str, str | None]]:
+    """Load a two-version scenario with ``before/`` and ``after/`` directories.
+
+    Computes the minimal edit dictionary from ``before/`` to ``after/`` (only
+    modified or added files, plus ``None`` entries for files removed in
+    ``after/``) so ``Scenario.compare`` exercises incremental overlay and
+    refresh paths identically to an explicit edit dict.
+
+    Args:
+        name: Slash-separated scenario path relative to ``lib/codalu/test-scenarios``.
+
+    Returns:
+        Tuple ``(before, edits)`` ready for ``Scenario.compare``.
+
+    Raises:
+        FileNotFoundError: If either ``before/`` or ``after/`` does not exist.
+        ValueError: If ``before/`` is empty or ``before/`` and ``after/`` are identical.
+    """
+    before = load_scenario(f"{name}/before")
+    after_dir = SCENARIOS / name / "after"
+    if not after_dir.is_dir():
+        raise FileNotFoundError(f"missing scenario after directory: {after_dir}")
+    after: dict[str, str] = {}
+    for path in sorted(after_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(after_dir)
+        if any(part in _IGNORED_SCENARIO_ENTRIES for part in rel.parts):
+            continue
+        after[rel.as_posix()] = path.read_bytes().decode("utf-8")
+    edits: dict[str, str | None] = {k: v for k, v in after.items() if before.get(k) != v}
+    for k in before:
+        if k not in after:
+            edits[k] = None
+    if not edits:
+        raise ValueError(f"scenario {name} has identical before/ and after/ trees")
+    return before, edits
+
+
+def copy_scenario(name: str, dest: Path) -> Path:
+    """Recursively copy a checked-in test scenario into a temporary directory.
+
+    Checked-in scenario directories are never mutated directly; mutating or
+    CLI-driven tests copy a scenario into a fresh temporary checkout first.
+
+    Args:
+        name: Slash-separated scenario path relative to ``lib/codalu/test-scenarios``.
+        dest: Target temporary directory to populate.
+
+    Returns:
+        The populated destination path ``dest``.
+
+    Raises:
+        FileNotFoundError: If the scenario directory does not exist.
+    """
+    folder = SCENARIOS / name
+    if not folder.is_dir():
+        raise FileNotFoundError(f"missing test scenario directory: {folder}")
+    shutil.copytree(
+        folder,
+        dest,
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns("__pycache__", ".DS_Store", "ruff.toml"),
+    )
+    return dest
 
 
 def write_files(root, files):
@@ -131,6 +234,20 @@ class Scenario(unittest.TestCase):
     def setUp(self):
         """Create an isolated checkout and arrange for deletion after this test."""
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def compare_scenario(self, name, targets, **options):
+        """Compare a checked-in ``before/`` + ``after/`` scenario across all four indexing modes.
+
+        Args:
+            name: Slash-separated scenario path relative to ``lib/codalu/test-scenarios``.
+            targets: Fully qualified names to query, including unchanged endpoints.
+            options: Extra keyword arguments forwarded to ``Scenario.compare``.
+
+        Returns:
+            A ``Review`` for scenario-specific assertions.
+        """
+        before, edits = load_scenario_pair(name)
+        return self.compare(before, edits, targets, **options)
 
     def compare(
         self,

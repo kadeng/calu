@@ -1,0 +1,1 @@
+export declare function memo<T>(component:T): T

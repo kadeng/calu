@@ -108,12 +108,9 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
 
     def test_rust_and_typescript(self):
         """Use the same prefilter for Rust paths and TypeScript static methods."""
-        files = {
-            "src/lib.rs": "pub struct A; impl A { pub fn get() {} }",
-            "client.ts": "export class Service { static get() {} }",
-            "conf.json": '["get", "crate::A::get", "client.Service.get", "other.Service.get"]',
-        }
-        r = self.compare(files, {"conf.json": '["get"]'}, ["crate.A.get", "client.Service.get"])
+        r = self.compare_scenario(
+            "config/config_rust_and_typescript", ["crate.A.get", "client.Service.get"]
+        )
         for target in ["crate.A.get", "client.Service.get"]:
             self.assertEqual(len(r.sites(target, path="conf.json", old=True, answer="reaches")), 1)
             self.assertFalse(r.sites(target, path="conf.json"))
@@ -207,20 +204,7 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
 
     def test_token_boundaries_and_xml_namespaces(self):
         """Strip punctuation and path prefixes around tokens and preserve XML namespace prefixes."""
-        app = "def run(): return 1\n"
-        yaml_cfg = (
-            'a: ".app.run"\n'
-            'b: ":app.run"\n'
-            'c: "-app.run"\n'
-            'd: "prefix/app.run"\n'
-            'e: "app.py:42"\n'
-        )
-        xml_cfg = '<cfg xmlns:app="https://example.com" app:run="enabled"><app:run /></cfg>\n'
-        r = self.compare(
-            {"app.py": app, "bounds.yaml": yaml_cfg, "ns.xml": xml_cfg},
-            {"app.py": app + "def unused(): pass\n"},
-            ["app.run"],
-        )
+        r = self.compare_scenario("config/config_token_boundaries_and_xml_namespaces", ["app.run"])
         run_sites = r.sites("app.run")
         self.assertEqual(
             sorted((s["path"], s["owner"]["key_path"], s["kind"], s["answer"]) for s in run_sites),
@@ -237,14 +221,8 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
 
     def test_broken_dtd_and_complex_yaml_fallbacks(self):
         """Degrade XML DTDs and complex YAML mapping keys safely with coverage gaps."""
-        app = "def save(): return 1\n"
-        r = self.compare(
-            {
-                "app.py": app,
-                "complex.yaml": "? [a, b]\n: app.save\n",
-                "dtd.xml": '<!DOCTYPE cfg [<!ENTITY e "x">]><cfg run="app.save" />\n',
-            },
-            {"app.py": app + "\n"},
+        r = self.compare_scenario(
+            "config/config_broken_dtd_and_complex_yaml_fallbacks",
             ["app.save"],
             gaps=["complex.yaml", "dtd.xml"],
         )
@@ -314,9 +292,7 @@ class ProtocolAndCli(unittest.TestCase):
                         "method": "open",
                         "params": {
                             "root": str(root),
-                            "declared_bindings": [
-                                {"provider": "a", "protocol": "b", "extra": 1}
-                            ],
+                            "declared_bindings": [{"provider": "a", "protocol": "b", "extra": 1}],
                         },
                     },
                 ]

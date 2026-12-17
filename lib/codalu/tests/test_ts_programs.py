@@ -13,45 +13,19 @@ class ModuleBoundaries(Scenario):
 
     def test_side_effect_import(self):
         """A side-effect-only import runs the module. A type-only import doesn't."""
-        files = {
-            "register.ts": "export interface Theme { name: string }\nconsole.info('default')",
-            "app.ts": 'import "./register.js"',
-            "types.ts": 'import type { Theme } from "./register.js"\nexport type T = Theme',
-        }
-        review = self.compare(
-            files, {"register.ts": files["register.ts"].replace("default", "dark")}, ["register"]
-        )
+        review = self.compare_scenario("typescript/side_effect_import", ["register"])
         for old in (True, False):
             self.assertEqual(review.answers("register", old=old), {"app": "reaches"})
 
     def test_alias_import_without_invocation(self):
         """A misleading alias can matter before anyone actually calls it."""
-        files = {
-            "log.ts": "export function record(text:string) { return text }",
-            "boot.ts": 'import { record as discard } from "./log"',
-            "plain.ts": 'import { record } from "./log"',
-        }
-        review = self.compare(
-            files,
-            {"log.ts": "export function record(text:string) { console.info(text) }"},
-            ["log.record"],
-        )
+        review = self.compare_scenario("typescript/alias_import_without_invocation", ["log.record"])
         self.assertEqual(review.answers("log.record"), {"boot": "reaches"})
         self.assertEqual(review.sites("log.record")[0]["kind"], "import")
 
     def test_homonyms(self):
         """Two imports spell a call identically but resolve to different declarations."""
-        files = {
-            "memory.ts": "export function open() { return 'memory' }",
-            "disk.ts": "export function open() { return 'disk' }",
-            "demo.ts": 'import { open } from "./memory"\nexport function demo() { return open() }',
-            "prod.ts": 'import { open } from "./disk"\nexport function prod() { return open() }',
-        }
-        review = self.compare(
-            files,
-            {"disk.ts": files["disk.ts"].replace("disk", "download")},
-            ["disk.open", "memory.open"],
-        )
+        review = self.compare_scenario("typescript/homonyms", ["disk.open", "memory.open"])
         self.assert_calls(
             review, "disk.open", [("prod.prod", "reaches"), ("demo.demo", "ruled_out")]
         )
@@ -61,18 +35,8 @@ class ModuleBoundaries(Scenario):
 
     def test_barrel_in_parent_directory(self):
         """Resolve a renamed import through a star export across sibling folders."""
-        files = {
-            "lib/log.ts": "export function flush() { return 0 }",
-            "lib/index.ts": 'export * from "./log.js"',
-            "src/sync.ts": """import { flush as commit } from "../lib/index.js"
-export function sync() { return commit() }
-""",
-        }
-        review = self.compare(
-            files,
-            {"lib/log.ts": files["lib/log.ts"].replace("0", "1")},
-            ["lib.log.flush"],
-            inspect=["src.sync.sync"],
+        review = self.compare_scenario(
+            "typescript/barrel_in_parent_directory", ["lib.log.flush"], inspect=["src.sync.sync"]
         )
         self.assert_calls(review, "lib.log.flush", [("src.sync.sync", "reaches")])
         results = review.callees["src.sync.sync"]["callees"]
@@ -80,32 +44,12 @@ export function sync() { return commit() }
 
     def test_namespace_reexport(self):
         """An alias for a namespace survives a second export boundary."""
-        files = {
-            "csv.ts": "export function parse(text:string) { return [text] }",
-            "formats.ts": 'export * as csv from "./csv.js"',
-            "job.ts": """import * as formats from "./formats.js"
-export function read(row:string) { return formats.csv.parse(row) }
-""",
-        }
-        review = self.compare(
-            files, {"csv.ts": files["csv.ts"].replace("[text]", 'text.split(",")')}, ["csv.parse"]
-        )
+        review = self.compare_scenario("typescript/namespace_reexport", ["csv.parse"])
         self.assert_calls(review, "csv.parse", [("job.read", "reaches")])
 
     def test_default_reexport(self):
         """A default export can have three different names along an import chain."""
-        files = {
-            "format.ts": "export default function render(n:number) { return String(n) }",
-            "public.ts": 'export { default as format } from "./format"',
-            "app.ts": """import { format as label } from "./public"
-export function caption(n:number) { return label(n) }
-""",
-        }
-        review = self.compare(
-            files,
-            {"format.ts": files["format.ts"].replace("String(n)", "n.toFixed(2)")},
-            ["format.render"],
-        )
+        review = self.compare_scenario("typescript/default_reexport", ["format.render"])
         self.assert_calls(review, "format.render", [("app.caption", "reaches")])
 
     def test_value_export_rebinding(self):
@@ -160,16 +104,8 @@ export function index(rows) { return rows.map(row => getKey(row.name)) }
 
     def test_unfinished_barrel(self):
         """Keep an unchanged caller visible when the intermediate re-export stops parsing."""
-        files = {
-            "image.ts": "export function resize() {}",
-            "public.ts": 'export { resize as scale } from "./image"',
-            "app.ts": 'import { scale as fit } from "./public"\nexport function layout() { fit() }',
-        }
-        review = self.compare(
-            files,
-            {"public.ts": 'export { resize as scale } from "'},
-            ["image.resize"],
-            gaps=["public.ts"],
+        review = self.compare_scenario(
+            "typescript/unfinished_barrel", ["image.resize"], gaps=["public.ts"]
         )
         self.assertEqual(
             review.answers("image.resize", old=True, kind="call"), {"app.layout": "reaches"}
@@ -196,16 +132,8 @@ export function Row() { return <span>{price(
 
     def test_judgement_scope(self):
         """Resolve through declarations in the analysis scope and filter their own callers."""
-        files = {
-            "lib/store.ts": "export function close() {}\nexport function local() { close() }",
-            "src/ui.ts": """import { close } from "../lib/store"
-export function quit() { close() }
-""",
-            "scratch.ts": "close()",
-        }
-        review = self.compare(
-            files,
-            {"lib/store.ts": files["lib/store.ts"].replace("{}", "{ return 1 }")},
+        review = self.compare_scenario(
+            "typescript/judgement_scope",
             ["lib.store.close"],
             settings={"analysis": ["lib", "src"], "judgement": ["src"]},
         )
@@ -213,18 +141,8 @@ export function quit() { close() }
 
     def test_direct_one_hop(self):
         """An edit identifies only the next user, even if that user is dead code."""
-        files = {
-            "writer.ts": "export function publish() { return true }",
-            "facade.ts": (
-                'import { publish } from "./writer"\nexport function relay() { return publish() }'
-            ),
-            "main.ts": 'import { relay } from "./facade"\nexport function run() { return relay() }',
-        }
-        review = self.compare(
-            files,
-            {"writer.ts": files["writer.ts"].replace("true", "false")},
-            ["writer.publish"],
-            inspect=["main.run"],
+        review = self.compare_scenario(
+            "typescript/direct_one_hop", ["writer.publish"], inspect=["main.run"]
         )
         self.assertEqual(review.answers("writer.publish"), {"facade.relay": "reaches"})
         self.assertEqual(
@@ -238,23 +156,8 @@ class ContractEdges(Scenario):
 
     def test_base_class_swap(self):
         """A subclass can change the meaning of a call without overriding the method."""
-        files = {
-            "writers.ts": """export class Memory { save() { return 1 } }
-export class Network { save() { return 2 } }
-""",
-            "view.ts": """import { Memory, Network } from "./writers"
-export class Draft extends Memory {}
-""",
-            "app.ts": """import { Draft } from "./view"
-export function commit(d: Draft) { return d.save() }
-""",
-        }
         a, b = "writers.Memory.save", "writers.Network.save"
-        review = self.compare(
-            files,
-            {"view.ts": files["view.ts"].replace("extends Memory", "extends Network")},
-            [a, b],
-        )
+        review = self.compare_scenario("typescript/base_class_swap", [a, b])
         self.assertTrue({a, b}.issubset(review.diff["candidates"]))
         self.assertTrue(any(d["old"] == a and d["new"] == b for d in review.diff["bindings"]))
         for old, first, second in [(True, a, b), (False, b, a)]:
@@ -263,26 +166,11 @@ export function commit(d: Draft) { return d.save() }
 
     def test_parameter_tightening(self):
         """Changing only a parameter can bind a provider and every overriding subclass."""
-        files = {
-            "ports.ts": """export interface Flushable {
-    /** Flush pending messages. */
-    flush(): void
-}
-export function finish(x: any) { x.flush() }
-""",
-            "devices.ts": """export class Buffer { flush() {} }
-export class Ring extends Buffer { flush() {} }
-export class Idle { flush() {} }
-""",
-            "app.ts": """import { finish } from "./ports"
-import { Buffer } from "./devices"
-export function release(b: Buffer) { finish(b) }
-""",
-        }
         decl = "ports.Flushable.flush"
         providers = ("devices.Buffer.flush", "devices.Ring.flush")
-        update = files["ports.ts"].replace("x: any", "x: Flushable")
-        review = self.compare(files, {"ports.ts": update}, [*providers, "devices.Idle.flush", decl])
+        review = self.compare_scenario(
+            "typescript/parameter_tightening", [*providers, "devices.Idle.flush", decl]
+        )
         self.assertEqual(
             {(o["implementation"], o["declaration"]) for o in review.diff["added_obligations"]},
             {(p, decl) for p in providers},
@@ -312,19 +200,8 @@ function fromPlugin(v: any) { submit(v) }
 
     def test_one_witness_survives(self):
         """A hand-over in another file keeps the obligation after one call is deleted."""
-        text = """import { end, Line } from "./sink"
-export function done() { end(new Line()) }
-"""
-        files = {
-            "sink.ts": """export interface Sink { close(): void }
-export class Line { close() {} }
-export function end(s: Sink) { s.close() }
-""",
-            "first.ts": text,
-            "second.ts": text,
-        }
         target = "sink.Line.close"
-        review = self.compare(files, {"first.ts": None}, [target])
+        review = self.compare_scenario("typescript/one_witness_survives", [target])
         self.assertFalse(review.diff["removed_obligations"])
         self.assertFalse(review.diff["added_obligations"])
         for old, paths in [(True, ["first.ts", "second.ts"]), (False, ["second.ts"])]:
@@ -557,24 +434,8 @@ export function makeHandler(id:number) {
 
     def test_awaited_result(self):
         """Only the uploaded item comes back from the remote factory after await."""
-        files = {
-            "models.ts": """export class Local { open() { return 1 } }
-export class Uploaded { open() { return 2 } }
-export async function remote(): Promise<Uploaded> { return new Uploaded() }
-export async function cache(): Promise<Local> { return new Local() }
-""",
-            "app.ts": """import { remote, cache } from "./models"
-export async function view() { return (await remote()).open() }
-export async function offline() {
-    const file = await cache()
-    return file.open()
-}
-""",
-        }
         target = "models.Uploaded.open"
-        review = self.compare(
-            files, {"models.ts": files["models.ts"].replace("return 2", "return 3")}, [target]
-        )
+        review = self.compare_scenario("typescript/awaited_result", [target])
         self.assert_calls(review, target, [("app.view", "reaches"), ("app.offline", "ruled_out")])
 
     def test_optional_callback_fields(self):
@@ -713,30 +574,8 @@ export const untouched = (d: Disk) => d.save()
 
     def test_non_null_callee_optional_cast_and_satisfies(self):
         """Normalize non-null !, optional chains inside casts, <T> assertions, and satisfies."""
-        source = """export interface Saver { save(): void }
-export class Disk implements Saver { save(): void {} }
-export class Other { save(): void {} }
-export interface Holder { item?: Disk | Other }
-export function viaNonNull(d: Disk | null): void { d!.save!() }
-export function viaOptCast(h: Holder | null): void { (h?.item as Disk).save() }
-export function viaAngleCast(h: Holder | null): void { (<Disk>h?.item).save() }
-export function viaSatisfies(): void {
-    const ok = new Disk() satisfies Saver
-    ok.save()
-}
-export function negativeAsConst(h: Holder | null): void {
-    const c = (h?.item as const)
-    return void c
-}
-"""
-        edited = source.replace(
-            "Disk implements Saver { save(): void {} }",
-            "Disk implements Saver { save(): void { return } }",
-        )
-        review = self.compare(
-            {"app.ts": source},
-            {"app.ts": edited},
-            ["app.Disk.save"],
+        review = self.compare_scenario(
+            "typescript/non_null_callee_optional_cast_and_satisfies", ["app.Disk.save"]
         )
         self.assert_calls(
             review,
@@ -754,25 +593,7 @@ export function negativeAsConst(h: Holder | null): void {
 
     def test_dynamic_import_and_lint(self):
         """Static await import('./mod') links callers while dynamic specifiers emit lint."""
-        files = {
-            "mod.ts": "export function save(): void {}",
-            "app.ts": """export async function loadCall(): Promise<void> {
-    const m = await import("./mod")
-    m.save()
-}
-export async function loadSideEffect(): Promise<void> {
-    await import("./mod")
-}
-export async function loadDynamic(path: string): Promise<void> {
-    await import(path)
-}
-""",
-        }
-        review = self.compare(
-            files,
-            {"mod.ts": "export function save(): void { return }"},
-            ["mod", "mod.save"],
-        )
+        review = self.compare_scenario("typescript/dynamic_import_and_lint", ["mod", "mod.save"])
         self.assert_calls(
             review,
             "mod",
@@ -787,41 +608,8 @@ export async function loadDynamic(path: string): Promise<void> {
 
     def test_namespaces_enums_class_exprs_this_param_and_field_init(self):
         """Support namespaces, enums, default classes, explicit this, and this.dep inits."""
-        source = """export enum Mode { Fast, Slow }
-export class Dep { run(): void {} }
-export namespace Geom {
-    export class Pt { move(): void {} }
-    export function area(p: Pt): void { p.move() }
-}
-export namespace Geom {
-    export function reset(p: Pt): void { p.move() }
-}
-export namespace Geom.Utils {
-    export function scale(p: Geom.Pt): void { p.move() }
-}
-export class Box {
-    dep: Dep = new Dep()
-    runner = this.dep
-    go(): void { this.runner.run() }
-}
-export function withThis(this: Box): void { this.dep.run() }
-export function useNs(p: Geom.Pt, m: Mode): Mode {
-    Geom.area(p)
-    Geom.reset(p)
-    Geom.Utils.scale(p)
-    return Mode.Fast
-}
-export const Anon = class {
-    ping(): void {}
-}
-export function callAnon(a: InstanceType<typeof Anon>): void { new Anon().ping(); void a }
-export default class {
-    pong(): void {}
-}
-"""
-        review = self.compare(
-            {"app.ts": source},
-            {"app.ts": source.replace("move(): void {}", "move(): void { return }")},
+        review = self.compare_scenario(
+            "typescript/namespaces_enums_class_exprs_this_param_and_field_init",
             ["app.Geom.Pt.move", "app.Dep.run", "app.Anon.ping", "app.default.pong"],
             outline=["app.ts"],
         )

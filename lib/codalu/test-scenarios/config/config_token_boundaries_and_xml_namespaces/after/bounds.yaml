@@ -1,0 +1,5 @@
+a: ".app.run"
+b: ":app.run"
+c: "-app.run"
+d: "prefix/app.run"
+e: "app.py:42"

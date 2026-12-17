@@ -8,7 +8,7 @@ two versions. Neither the applications nor their dependencies run.
 import tempfile
 from pathlib import Path
 
-from scenario import Scenario, write_files
+from scenario import Scenario, copy_scenario, load_scenario_pair, write_files
 
 
 class LibraryProjects(Scenario):
@@ -45,34 +45,31 @@ class LibraryProjects(Scenario):
             settings={"search_roots": [str(deps)], **settings},
         )
 
+    def project_scenario(self, name, targets, **settings):
+        """Compare a ``before/`` + ``after/`` + ``deps/`` ecosystem scenario across four modes.
+
+        Args:
+            name: Scenario path relative to ``lib/codalu/test-scenarios``.
+            targets: Qualified application units to check.
+            settings: Extra open parameters, including custom idioms.
+
+        Returns:
+            Review with both versions and their contract evidence.
+        """
+        deps = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        copy_scenario(f"{name}/deps", deps)
+        before, edits = load_scenario_pair(name)
+        return self.compare(
+            before,
+            edits,
+            targets,
+            settings={"search_roots": [str(deps)], **settings},
+        )
+
     def test_torch_nested_module(self):
         """A tensor operation calls the stored model's forward through the module idiom."""
-        source = """from torch.nn import Module
-class Net(Module):
-    def forward(self, x): return x
-class Other(Module):
-    def forward(self, x): return x + 2
-class Pipeline:
-    def __init__(self, model: Net):
-        self.model = model
-    def predict(self, batch):
-        return self.model(batch)
-def compare(other: Other, batch):
-    return other(batch)
-"""
         target = "main.Net.forward"
-        r = self.project(
-            source,
-            ("return x\n", "return x + 1\n"),
-            [target],
-            libraries={
-                "torch/nn/__init__.pyi": """class Module:
-    def __call__(self, x): ...
-    def forward(self, x):
-        '''Compute one output.'''
-"""
-            },
-        )
+        r = self.project_scenario("python/torch_nested_module", [target])
         self.assertIn((target, "torch.nn.Module.forward"), r.obligations())
         self.assertEqual(
             r.answers(target, expression="self.model"), {"main.Pipeline.predict": "reaches"}
@@ -81,26 +78,8 @@ def compare(other: Other, batch):
 
     def test_torch_call(self):
         """An imported ``nn.Module`` subclass call reaches forward; a base-typed call is covered."""
-        source = """import torch.nn as nn
-class Classifier(nn.Module):
-    def forward(self, x): return x
-def predict(batch):
-    model = Classifier()
-    return model(batch)
-def evaluate(model: nn.Module, batch): return model(batch)
-"""
         target = "main.Classifier.forward"
-        r = self.project(
-            source,
-            ("return x", "return x + 1"),
-            [target],
-            libraries={
-                "torch/nn/__init__.pyi": """class Module:
-    def __call__(self, *args, **kwargs): ...
-    def forward(self, x): ...
-"""
-            },
-        )
+        r = self.project_scenario("python/torch_call", [target])
         self.assertEqual(
             r.answers(target, expression="model"),
             {"main.predict": "reaches", "main.evaluate": "covered"},
@@ -138,24 +117,8 @@ def direct(layer: ReLU, tensor): return layer.forward(tensor)
 
     def test_torch_reexported_base(self):
         """The framework exposes Module through torch.nn as well as its defining module."""
-        source = """from torch.nn import Module as Layer
-class Scale(Layer):
-    def forward(self, x): return x * 2
-def batch(layer: Scale, xs): return [layer(x) for x in xs]
-"""
         target = "main.Scale.forward"
-        r = self.project(
-            source,
-            ("x * 2", "x * 3"),
-            [target],
-            libraries={
-                "torch/nn/__init__.pyi": "from .modules.module import Module as Module",
-                "torch/nn/modules/module.pyi": """class Module:
-    def __call__(self, *args): ...
-    def forward(self, x): ...
-""",
-            },
-        )
+        r = self.project_scenario("python/torch_reexported_base", [target])
         self.assertEqual(r.answers(target, expression="layer"), {"main.batch": "reaches"})
         self.assertIn((target, "torch.nn.modules.module.Module.forward"), r.obligations())
 
@@ -227,25 +190,7 @@ def retry(job: Base): job.start()
 
     def test_closing_alias(self):
         """contextlib.closing closes argument zero even when imported under another name."""
-        source = """from contextlib import closing as managed
-class Cursor:
-    def close(self): pass
-class Socket:
-    def close(self): pass
-def read(cur: Cursor):
-    with managed(cur): pass
-def listen(sock: Socket):
-    with managed(sock): pass
-"""
-        r = self.project(
-            source,
-            (
-                "class Cursor:\n    def close(self): pass",
-                "class Cursor:\n    def close(self): print('flush')",
-            ),
-            ["main.Cursor.close"],
-            libraries={"contextlib.pyi": "def closing(obj): ..."},
-        )
+        r = self.project_scenario("python/closing_alias", ["main.Cursor.close"])
         self.assertEqual(
             r.answers("main.Cursor.close", expression="managed"),
             {"main.read": "reaches", "main.listen": "ruled_out"},
@@ -322,21 +267,8 @@ def execute(row: Model): row.save()
 
     def test_dependency_stub_precedes_implementation(self):
         """The stub's public promise governs an override even if the source lacks the member."""
-        source = """from vendor import Writer
-class Archive(Writer):
-    def finish(self): return 1
-def close(writer: Writer): writer.finish()
-"""
         target = "main.Archive.finish"
-        r = self.project(
-            source,
-            ("return 1", "return 2"),
-            [target],
-            libraries={
-                "vendor.pyi": "class Writer:\n    def finish(self) -> int: ...",
-                "vendor.py": "class Writer:\n    pass",
-            },
-        )
+        r = self.project_scenario("python/dependency_stub_precedes_implementation", [target])
         self.assertEqual(r.answers(target, expression="writer.finish"), {"main.close": "covered"})
         self.assertIn((target, "vendor.Writer.finish"), r.obligations())
 
@@ -359,27 +291,8 @@ def backup(dev: Device): dev.sync()
 
     def test_protocol_in_a_dependency(self):
         """The keyword argument of a storage SDK binds every method of its stream protocol."""
-        source = """from blobstore import upload as send
-class Reader:
-    def read(self, size: int) -> bytes: return b'plain'
-    def seek(self, offset: int) -> None: pass
-class Preview:
-    def read(self, size: int) -> bytes: return b'draft'
-    def seek(self, offset: int) -> None: pass
-def push(reader: Reader): send(key="file", body=reader)
-"""
-        r = self.project(
-            source,
-            ("plain", "encoded"),
-            ["main.Reader.read", "main.Reader.seek"],
-            libraries={
-                "blobstore.pyi": """from typing import Protocol
-class Stream(Protocol):
-    def read(self, size: int) -> bytes: ...
-    def seek(self, offset: int) -> None: ...
-def upload(*, body: Stream, key: str) -> None: ...
-"""
-            },
+        r = self.project_scenario(
+            "python/protocol_in_a_dependency", ["main.Reader.read", "main.Reader.seek"]
         )
         bound = {
             (o["implementation"], o["declaration"])
@@ -399,77 +312,19 @@ def upload(*, body: Stream, key: str) -> None: ...
 
     def test_dependency_reexports(self):
         """Resolve a package façade, a relative submodule import and its separate protocol stub."""
-        source = """from plugins import add
-class Extension:
-    def activate(self): return 0
-def register(x: Extension): add(x)
-"""
-        r = self.project(
-            source,
-            ("return 0", "return 1"),
-            ["main.Extension.activate"],
-            libraries={
-                "plugins/__init__.pyi": "from .manager import install as add",
-                "plugins/manager.pyi": "from .api import Plugin\ndef install(plugin: Plugin): ...",
-                "plugins/api.pyi": (
-                    "from typing import Protocol\n"
-                    "class Plugin(Protocol):\n    def activate(self): ..."
-                ),
-            },
-        )
+        r = self.project_scenario("python/dependency_reexports", ["main.Extension.activate"])
         self.assertIn(("main.Extension.activate", "plugins.api.Plugin.activate"), r.obligations())
 
     def test_on_demand_dependencies_and_stdlib(self):
         """Load only referenced dependency declarations and skip missing-dep gaps for stdlib."""
-        source = """import os
-from pathlib import Path
-from dataclasses import dataclass
-from vendor import Base
-
-@dataclass
-class Child(Base):
-    root: Path
-    def run(self):
-        return os.fspath(self.root)
-"""
-        r = self.project(
-            source,
-            ("os.fspath(self.root)", "str(self.root)"),
-            ["main.Child.run"],
-            libraries={
-                "vendor/__init__.pyi": (
-                    "from .used import Base\n"
-                    "from .unused import Unrelated\n"
-                ),
-                "vendor/used.pyi": "class Base:\n    def run(self): ...\n",
-                # Invalid syntax in an unreferenced submodule must never be parsed or cause a gap.
-                "vendor/unused.pyi": "def broken(:\n",
-            },
-        )
+        r = self.project_scenario("python/on_demand_dependencies_and_stdlib", ["main.Child.run"])
         self.assertEqual(r.bindings[False]["coverage_gaps"], [])
         self.assertIn(("main.Child.run", "vendor.used.Base.run"), r.obligations())
 
     def test_sdk_method_slot(self):
         """A typed method slot accounts for the implicit self argument."""
-        source = """from cloud import Client
-class Producer:
-    def stream(self): return b'one'
-class Header:
-    def stream(self): return b'tag'
-def upload(c: Client, header: Header, body: Producer): c.put(header, body)
-"""
-        r = self.project(
-            source,
-            ("one", "two"),
-            ["main.Producer.stream", "main.Header.stream"],
-            libraries={
-                "cloud.pyi": """from typing import Protocol
-class Payload(Protocol):
-    def stream(self) -> bytes: ...
-class Client:
-    def put(self, header, body: Payload) -> None: ...
-"""
-            },
+        r = self.project_scenario(
+            "python/sdk_method_slot", ["main.Producer.stream", "main.Header.stream"]
         )
         bound = {
             (o["implementation"], o["declaration"])
@@ -546,26 +401,7 @@ def get(url: str): ...
 
     def test_third_party_decorator_signature(self):
         """A typed forwarding decorator preserves an unrelated result's disjointness."""
-        source = """from tracing import traced
-class Live:
-    def write(self): return 1
-class DryRun:
-    def write(self): pass
-@traced
-def preview() -> DryRun: return DryRun()
-def run(): preview().write()
-"""
-        r = self.project(
-            source,
-            ("return 1", "return 2"),
-            ["main.Live.write"],
-            libraries={
-                "tracing.pyi": """from typing import Callable, TypeVar
-R = TypeVar("R")
-def traced(fn: Callable[..., R]) -> Callable[..., R]: ...
-"""
-            },
-        )
+        r = self.project_scenario("python/third_party_decorator_signature", ["main.Live.write"])
         self.assert_calls(r, "main.Live.write", [("main.run", "ruled_out")])
 
     def test_opaque_retry_factory(self):
@@ -650,24 +486,7 @@ def report(rows: Series):
 
     def test_background_tasks(self):
         """A framework receives a bound method as a value and need not call it in project code."""
-        source = """from fastapi import BackgroundTasks
-class Mailer:
-    def send(self, recipient): print(recipient)
-class Mock:
-    def send(self, recipient): pass
-def signup(queue: BackgroundTasks, email: str, mail: Mailer):
-    queue.add_task(mail.send, email)
-def preview(queue: BackgroundTasks, email: str, mail: Mock):
-    queue.add_task(mail.send, email)
-"""
-        r = self.project(
-            source,
-            ("print(recipient)", "print('urgent', recipient)"),
-            ["main.Mailer.send"],
-            libraries={
-                "fastapi.pyi": "class BackgroundTasks:\n    def add_task(self, fn, *args): ..."
-            },
-        )
+        r = self.project_scenario("python/background_tasks", ["main.Mailer.send"])
         self.assertEqual(
             r.answers("main.Mailer.send", expression="mail.send"),
             {"main.signup": "reaches", "main.preview": "ruled_out"},
@@ -675,24 +494,7 @@ def preview(queue: BackgroundTasks, email: str, mail: Mock):
 
     def test_executor_partial(self):
         """Thread-pool submissions preserve explicit and partially applied function references."""
-        source = """from concurrent.futures import Executor
-from functools import partial
-def resize(width: int, path: str): return width
-def schedule(pool: Executor, path: str):
-    pool.submit(resize, 128, path)
-    pool.submit(partial(resize, 256), path)
-"""
-        r = self.project(
-            source,
-            ("return width", "return width * 2"),
-            ["main.resize"],
-            libraries={
-                "concurrent/futures/__init__.pyi": (
-                    "class Executor:\n    def submit(self, fn, *args): ..."
-                ),
-                "functools.pyi": "def partial(fn, *args): ...",
-            },
-        )
+        r = self.project_scenario("python/executor_partial", ["main.resize"])
         self.assertEqual(
             [
                 (s["owner"], s["line"], s["answer"])
@@ -703,23 +505,7 @@ def schedule(pool: Executor, path: str):
 
     def test_pytest_string_patch(self):
         """A full patch path inside a test denotes the unit. Adjacent prose does not."""
-        source = """def publish(): return 'production'
-"""
-        tests = """from unittest.mock import patch
-def test_message():
-    '''Check main.publish as a string in user-facing prose.'''
-    # main.publish
-    print("publish")
-    with patch("main.publish") as stub:
-        stub.return_value = "local"
-"""
-        r = self.project(
-            source,
-            ("production", "production-v2"),
-            ["main.publish"],
-            paths={"tests/test_app.py": tests},
-            libraries={"unittest/mock.pyi": "def patch(name): ..."},
-        )
+        r = self.project_scenario("python/pytest_string_patch", ["main.publish"])
         sites = r.sites("main.publish")
         self.assertEqual(
             [(s["owner"], s["kind"], s["line"], s["answer"]) for s in sites],

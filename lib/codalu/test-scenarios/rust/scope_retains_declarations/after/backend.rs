@@ -1,0 +1,1 @@
+pub fn clear() { let _expired = 3; }

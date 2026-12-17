@@ -31,19 +31,8 @@ class PythonBindings(Scenario):
 
     def test_class_and_constructor(self):
         """Find calls through an import alias and a dynamic module on both sides of a rename."""
-        caller = """from native import Model as Train
-def fit(): return Train()
-def load(lib): return lib.Model.load()
-def build(lib): return lib.Model()
-def after(lib): return lib.Network()
-def assign(lib): return lib.Model
-def unrelated(lib): return lib.create()
-"""
-        r = self.compare(
-            {"lib.rs": CLASS, "client.py": caller, "helper.rs": "fn run() { Model(); }"},
-            {"lib.rs": CLASS.replace('"Model"', '"Network"')},
-            [MODEL, CTOR],
-            outline=["lib.rs"],
+        r = self.compare_scenario(
+            "cross-language/pyo3_class_and_constructor", [MODEL, CTOR], outline=["lib.rs"]
         )
         self.assertIn(CTOR, r.diff["candidates"])
         self.assertIn(MODEL, r.diff["candidates"])
@@ -72,19 +61,7 @@ def unrelated(lib): return lib.create()
         get = MODEL + ".get_cost"
         put = MODEL + ".update_cost"
         load = MODEL + ".from_bytes"
-        r = self.compare(
-            {
-                "lib.rs": CLASS,
-                "client.py": """def examine(model):
-    a = model.cost
-    model.cost = 2
-    return model.load()
-def other(model): return model.get_cost()
-""",
-            },
-            {"lib.rs": CLASS.replace("{ 1 }", "{ 2 }")},
-            [get, put, load],
-        )
+        r = self.compare_scenario("cross-language/pyo3_operations", [get, put, load])
         for target, kind, line in [(get, "read", 2), (put, "write", 3), (load, "call", 4)]:
             hits = r.sites(target, path="client.py")
             self.assertEqual(
@@ -149,29 +126,10 @@ impl PyModel {
 
     def test_cross_file_pyclass_and_pymethods(self):
         """Resolve a renamed #[pyclass] across Rust files for #[pymethods] #[new] constructors."""
-        model = '#[pyclass(name = "Model", module = "native")]\npub struct PyModel;\n'
-        methods = """use crate::model::PyModel as LocalModel;
-#[pyo3::pymethods]
-impl LocalModel {
-    #[new]
-    fn create() -> Self { LocalModel }
-}
-"""
-        caller = """from native import Model as Train
-def fit(): return Train()
-def build(lib): return lib.Model()
-def after(lib): return lib.Network()
-"""
         ctor = "crate.methods.LocalModel.create"
         cls = "crate.model.PyModel"
-        r = self.compare(
-            {
-                "lib.rs": "mod model;\nmod methods;\n",
-                "model.rs": model,
-                "methods.rs": methods,
-                "client.py": caller,
-            },
-            {"model.rs": model.replace('"Model"', '"Network"')},
+        r = self.compare_scenario(
+            "cross-language/pyo3_cross_file_pyclass_and_pymethods",
             [cls, ctor],
             outline=["methods.rs"],
         )
@@ -189,34 +147,10 @@ def after(lib): return lib.Network()
 
     def test_pyo3_call_operation_and_hydra_target(self):
         """PyO3 __call__ finds Python class selectors and Hydra YAML _target_ entries."""
-        rust = """#[pyclass(name = "Scorer", module = "native")]
-pub struct PyScorer;
-#[pyo3::pymethods]
-impl PyScorer {
-    #[new]
-    fn create() -> Self { PyScorer }
-    fn __call__(&self, text: &str) -> u32 { 1 }
-}
-"""
-        caller = """from native import Scorer as S
-def make(): return S()
-def direct(lib): return lib.Scorer()
-def explicit(obj): return obj.__call__("x")
-def renamed(lib): return lib.Ranker()
-def unrelated(fn): return fn("x")
-"""
-        config = """trainer:
-  _target_: native.Scorer
-  lr: 0.01
-ignored:
-  name: Scorer
-"""
         call_id = "crate.PyScorer.__call__"
         ctor_id = "crate.PyScorer.create"
-        r = self.compare(
-            {"lib.rs": rust, "client.py": caller, "conf.yaml": config},
-            {"lib.rs": rust.replace('"Scorer"', '"Ranker"')},
-            [call_id, ctor_id],
+        r = self.compare_scenario(
+            "cross-language/pyo3_pyo3_call_operation_and_hydra_target", [call_id, ctor_id]
         )
         self.assertIn(call_id, r.diff["candidates"])
         for old in (True, False):
@@ -235,26 +169,8 @@ ignored:
 
     def test_prelude_qualified_pyo3_attributes(self):
         """Accept pyo3::prelude::* attributes identically to bare or two-segment forms."""
-        src = """#[pyo3::prelude::pyclass(name = "Model", module = "native")]
-pub struct PyModel;
-#[pyo3::prelude::pymethods]
-impl PyModel {
-    #[pyo3::prelude::new]
-    fn create() -> Self { PyModel }
-    #[pyo3::prelude::getter]
-    fn get_cost(&self) -> u32 { 1 }
-}
-#[pyo3::prelude::pyfunction(name = "predict")]
-fn predict_impl() -> u32 { 2 }
-"""
-        caller = """from native import Model as Train, predict
-def fit(): return Train()
-def read(m): return m.cost
-def run(): return predict()
-"""
-        r = self.compare(
-            {"lib.rs": src, "client.py": caller},
-            {"lib.rs": src.replace("{ 1 }", "{ 3 }")},
+        r = self.compare_scenario(
+            "cross-language/pyo3_prelude_qualified_pyo3_attributes",
             [
                 "crate.PyModel",
                 "crate.PyModel.create",
@@ -282,41 +198,8 @@ def run(): return predict()
 
     def test_pymodule_and_field_accessors(self):
         """Export #[pymodule] modules/functions and get_all/set_all/get/set struct fields."""
-        src = """#[pyclass(get_all, set_all, name = "Config")]
-struct PyConfig {
-    timeout: u32,
-    #[pyo3(name = "max_retries")]
-    retries: u32,
-}
-#[pyclass(name = "Opts")]
-struct PyOpts {
-    #[pyo3(get, set)]
-    val: u32,
-    #[pyo3(get)]
-    ro: u32,
-    internal: u32,
-}
-#[pymodule]
-mod native {
-    #[pyfunction]
-    fn compute() -> u32 { 1 }
-}
-#[pymodule]
-fn legacy_ext() {}
-"""
-        caller = """import native
-import legacy_ext
-def read_write(cfg, opts):
-    a = cfg.timeout
-    cfg.max_retries = 5
-    b = opts.ro
-    opts.val = 9
-    opts.ro = 1
-    return (a, b)
-"""
-        r = self.compare(
-            {"lib.rs": src, "client.py": caller},
-            {"lib.rs": src.replace("{ 1 }", "{ 2 }")},
+        r = self.compare_scenario(
+            "cross-language/pyo3_pymodule_and_field_accessors",
             [
                 "crate.native",
                 "crate.legacy_ext",
@@ -385,36 +268,8 @@ impl PyBuf {
 
     def test_indirect_ctor_typed_call_and_pymodule_export_alias(self):
         """Track indirect PyO3 #[new] constructors, typed __call__, and #[pymodule_export]."""
-        src = """#[pyclass(name = "Model", module = "native")]
-pub struct PyModel;
-#[pymethods]
-impl PyModel {
-    #[new]
-    fn create() -> Self { PyModel }
-    #[pyo3(name = "__call__")]
-    fn invoke(&self, _x: &str) -> u32 { 1 }
-}
-fn helper() -> u32 { 2 }
-#[pymodule]
-mod ext {
-    #[pymodule_export]
-    use crate::helper as exported_helper;
-}
-"""
-        caller = """from native import Model
-from ext import exported_helper
-def run_factory(fn): return fn()
-def pass_model(): return run_factory(Model)
-def local_alias(lib):
-    cls = lib.Model
-    return cls()
-def typed_cls(cls: type[Model]): return cls()
-def call_typed(m: Model): return m("x")
-def use_exp(): return exported_helper()
-"""
-        r = self.compare(
-            {"lib.rs": src, "client.py": caller},
-            {"lib.rs": src.replace("{ 1 }", "{ 3 }")},
+        r = self.compare_scenario(
+            "cross-language/pyo3_indirect_ctor_typed_call_and_pymodule_export_alias",
             ["crate.PyModel.create", "crate.PyModel.invoke", "crate.helper"],
         )
         self.assertEqual(

@@ -1,0 +1,1 @@
+import {save} from "./barrel"; function run() { save() }

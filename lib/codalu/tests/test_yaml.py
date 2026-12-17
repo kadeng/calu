@@ -25,11 +25,7 @@ z:
     _recursive_: false
 a: {_target_: app.Encoder, other: 1}
 """
-        r = self.compare(
-            {"app.py": APP, "conf.yaml": config},
-            {"app.py": APP.replace("self", "self, size=1")},
-            [ENCODER],
-        )
+        r = self.compare_scenario("config/yaml_targets_with_unicode_and_custom_tags", [ENCODER])
         hits = r.sites(ENCODER, kind="name_in_text")
         self.assertEqual([s["line"] for s in hits], [6, 9])
         self.assertEqual([s["arguments"] for s in hits], [["size", "label"], ["other"]])
@@ -103,10 +99,6 @@ predict:
 
     def test_aliases_merge_keys_bom_and_block_scalars(self):
         """Expand YAML aliases and merge keys, strip BOM, and locate block scalar tokens."""
-        bom_yaml = (
-            "\ufeff_target_: app.Encoder\n"
-            "size: 1\n"
-        )
         main_yaml = (
             "a_part: &a_part\n"
             "  alpha: 1\n"
@@ -136,9 +128,8 @@ predict:
             "  prefix\n"
             "  app.run\n"
         )
-        r = self.compare(
-            {"app.py": APP, "bom.yaml": bom_yaml, "main.yaml": main_yaml},
-            {"app.py": APP.replace("def __init__(self):", "def __init__(self, size=1):")},
+        r = self.compare_scenario(
+            "config/yaml_aliases_merge_keys_bom_and_block_scalars",
             [ENCODER, "app.run"],
             gaps={"main.yaml": "interpolation at with_interp.opts.dir"},
         )
@@ -172,18 +163,8 @@ predict:
 
     def test_cyclic_aliases_and_unresolved_merges_emit_gaps(self):
         """Report cyclic or non-mapping YAML aliases and merges cleanly alongside valid targets."""
-        yaml_text = (
-            "ok:\n"
-            "  _target_: app.run\n"
-            "cycle: &c\n"
-            "  next: *c\n"
-            "bad_merge:\n"
-            "  <<: 123\n"
-            "  _target_: app.run\n"
-        )
-        r = self.compare(
-            {"app.py": APP, "edge.yaml": yaml_text},
-            {"app.py": APP + "\ndef other(): pass\n"},
+        r = self.compare_scenario(
+            "config/yaml_cyclic_aliases_and_unresolved_merges_emit_gaps",
             ["app.run"],
             gaps={"edge.yaml": "cyclic YAML alias"},
         )

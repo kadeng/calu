@@ -1,0 +1,1 @@
+export class Store { write() { return 1 } }

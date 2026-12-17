@@ -1,0 +1,1 @@
+export default function render(n:number) { return String(n) }

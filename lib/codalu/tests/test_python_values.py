@@ -4,7 +4,7 @@ The scenarios compare the same temporary project under four indexing modes.
 The worker parses the source without executing any example.
 """
 
-from scenario import Scenario
+from scenario import Scenario, load_scenario
 
 
 class Values(Scenario):
@@ -12,37 +12,10 @@ class Values(Scenario):
 
     def test_parameterized_constructors(self):
         """Follow a class subscription through an import, a call, and the result's method."""
-        files = {
-            "model.py": """from typing import Generic, Protocol, TypeVar
-class Receiver(Protocol):
-    def note(self, text: str) -> None: ...
-class Listener:
-    def note(self, text: str) -> None: pass
-class Queue[T]:
-    def __init__(self, listener: Receiver): self.sink = listener
-    def put(self, value: T): self.sink.note(str(value))
-T = TypeVar('T')
-class Box(Generic[T]):
-    def __init__(self, value: T): self.value = value
-    def put(self, value: T): self.value = value
-""",
-            "app.py": """import model
-from model import Queue as Work, Listener
-
-def build():
-    work = Work[dict[str, model.Box[int]]](Listener())
-    work.put({})
-    box = model.Box[int](1)
-    box.put(2)
-    return work
-""",
-        }
         queue, box = "model.Queue.__init__", "model.Box.__init__"
         listener, contract = "model.Listener.note", "model.Receiver.note"
-        edits = {"app.py": files["app.py"].replace("(Listener())", "(other)")}
-        r = self.compare(
-            files,
-            edits,
+        r = self.compare_scenario(
+            "python/parameterized_constructors",
             [queue, box, "model.Queue.put", "model.Box.put", listener],
             inspect=["app.build"],
         )
@@ -91,32 +64,8 @@ def make(): return Factory[int]()
 
     def test_value_call_candidates(self):
         """Under the Operation rule, __call__ reports typed calls and selectors only."""
-        source = """from typing import Any
-class Logger:
-    def __call__(self, msg, *, detail=None): pass
-class Writer:
-    def log(self, msg): pass
-    @property
-    def logger(self) -> Logger: return Logger()
-def standard(values: list[int]):
-    values.append(1)
-    return len(values), str(values)
-def local(len: Logger): len("event", detail=1)
-def display(writer: Writer):
-    writer.log("ok")
-    writer.logger("ok", detail=1)
-def uncertain(fn: Any, extra):
-    fn()
-    fn("hello")
-    fn("hello", detail=42)
-    fn(1, 2, 3)
-    fn(*extra)
-    fn(**extra)
-"""
         target = "app.Logger.__call__"
-        r = self.compare(
-            {"app.py": source}, {"app.py": source.replace("detail=None", "detail")}, [target]
-        )
+        r = self.compare_scenario("python/value_call_candidates", [target])
         for old in (True, False):
             self.assertEqual(r.sites(target, owner="app.standard", old=old), [])
             self.assertEqual(
@@ -132,30 +81,8 @@ def uncertain(fn: Any, extra):
 
     def test_operation_decorators_metaclasses_and_globals(self):
         """Operation __call__ tracks callable decorators, metaclasses and typed globals."""
-        files = {
-            "ops.py": """class Cached:
-    def __init__(self, fn): self.fn = fn
-    def __call__(self, *a): return self.fn(*a)
-class Meta(type):
-    def __call__(cls, *a): return super().__call__(*a)
-class Console:
-    def __call__(self, msg: str) -> None: pass
-console = Console()
-""",
-            "app.py": """from ops import Cached, Meta, console
-@Cached
-def compute(x: int) -> int: return x + 1
-class Widget(metaclass=Meta):
-    pass
-def main() -> int:
-    console("hi")
-    w = Widget()
-    return compute(5)
-""",
-        }
-        r = self.compare(
-            files,
-            {"ops.py": files["ops.py"].replace("pass", "return None")},
+        r = self.compare_scenario(
+            "python/operation_decorators_metaclasses_and_globals",
             ["ops.Cached.__call__", "ops.Meta.__call__", "ops.Console.__call__"],
         )
         self.assertEqual(
@@ -174,23 +101,8 @@ def main() -> int:
 
     def test_constructor_arity(self):
         """Keep explicit class evidence, metaclasses, spreads and compatible factories."""
-        source = """class Pair:
-    def __init__(self, a, b): pass
-class Special(metaclass=Factory):
-    def __init__(self, a, b): pass
-def invoke(make, args, cls: type[Pair]):
-    make()
-    make(1)
-    make(1, b=2)
-    make(*args)
-    cls()
-    Alias = Pair
-    Alias()
-"""
         pair, special = "app.Pair.__init__", "app.Special.__init__"
-        r = self.compare(
-            {"app.py": source}, {"app.py": source.replace("a, b", "a, b=0")}, [pair, special]
-        )
+        r = self.compare_scenario("python/constructor_arity", [pair, special])
         for old, factories in [(True, 2), (False, 3)]:
             self.assertCountEqual(
                 [s["expression"] for s in r.sites(pair, old=old, kind="construct")],
@@ -200,22 +112,8 @@ def invoke(make, args, cls: type[Pair]):
 
     def test_construction_through_values(self):
         """Calling an ordinary instance differs from invoking a factory or a class value."""
-        source = """from typing import Callable
-class Log:
-    def __init__(self): pass
-class Action:
-    def __call__(self): return 1
-class Child(Action):
-    def __call__(self): return super().__call__()
-def run(action: Action, make: Callable[[], Log], other):
-    action()
-    make()
-    other()
-    cls = Log
-    cls()
-"""
         target = "app.Log.__init__"
-        r = self.compare({"app.py": source}, {"app.py": source.replace("pass", "return")}, [target])
+        r = self.compare_scenario("python/construction_through_values", [target])
         self.assertEqual(
             {s["expression"] for s in r.sites(target, kind="construct")}, {"make", "other", "cls"}
         )
@@ -241,19 +139,8 @@ def load(a: dict, b: Box, c: Callback, d):
 
     def test_recursive_assignment(self):
         """A cycle keeps other assignments visible. Moved witnesses use the new line."""
-        source = """from typing import Protocol
-class Sink(Protocol):
-    def send(self): ...
-class Writer:
-    def send(self): pass
-def use(sink: Sink): sink.send()
-def run(writer: Writer):
-    writer = writer.copy()
-    use(writer)
-    writer.send()
-"""
         target = "app.Writer.send"
-        r = self.compare({"app.py": source}, {"app.py": "\n\n" + source}, [target])
+        r = self.compare_scenario("python/recursive_assignment", [target])
         for old in (True, False):
             self.assertEqual(
                 r.answers(target, expression="writer.send", old=old), {"app.run": "reaches"}
@@ -288,30 +175,9 @@ def start(items: GIVEN): install(items)
 
     def test_dataclass_post_init(self):
         """Follow generated initializers, including inherited ones, through an alias."""
-        source = """from dataclasses import dataclass as record
-@record(frozen=True)
-class Record:
-    number: int
-    def __post_init__(self): pass
-class Child(Record): pass
-@record(frozen=True, init=False)
-class Inherited(Record): pass
-@record(frozen=True)
-class Own(Record):
-    def __init__(self): pass
-"""
-        use = """from entry import Record as Row, Child, Inherited, Own
-def direct(): return Row(1)
-def inherited(): return Child(1)
-def disabled_subclass(): return Inherited(1)
-def manual(): return Own()
-"""
         target = "entry.Record.__post_init__"
-        result = self.compare(
-            {"entry.py": source, "app.py": use},
-            {"entry.py": source.replace("frozen=True", "frozen=True, init=False", 1)},
-            [target],
-            inspect=["app.direct"],
+        result = self.compare_scenario(
+            "python/dataclass_post_init", [target], inspect=["app.direct"]
         )
         self.assertEqual(
             result.answers(target, old=True, kind="implicit"),
@@ -332,23 +198,9 @@ def manual(): return Own()
 
     def test_dataclass_decorator_lookup(self):
         """Distinguish a real decorator with a runtime flag from a same-named local one."""
-        source = """import dataclasses
-def dataclass(c): return c
-@dataclass
-class Local:
-    def __post_init__(self): pass
-@dataclasses.dataclass(init=ENABLED)
-class Item:
-    def __post_init__(self): pass
-def local(): return Local()
-def make(): return Item()
-"""
         target, local = "app.Item.__post_init__", "app.Local.__post_init__"
-        result = self.compare(
-            {"app.py": source},
-            {"app.py": source.replace("init=ENABLED", "slots=True")},
-            [target, local],
-            inspect=["app.make"],
+        result = self.compare_scenario(
+            "python/dataclass_decorator_lookup", [target, local], inspect=["app.make"]
         )
         self.assertEqual(result.sites(local, kind="implicit"), [])
         self.assertEqual(result.answers(target, old=True, kind="implicit"), {"app.make": "unknown"})
@@ -358,26 +210,9 @@ def make(): return Item()
 
     def test_callback_table(self):
         """Keep registrations and indirect uses separate when an entry changes target."""
-        lib = """def local(): pass
-def remote(): pass
-def backup(): pass
-"""
-        table = """from storage import local as save, remote, backup
-actions: dict = {"save": save, "backup": backup}
-"""
-        use = """import menu
-from menu import actions as choices
-def by_name(name): return menu.actions[name]()
-def by_alias(): return choices["save"]()
-def shadow(choices): return choices["save"]()
-def other(): return other_table["save"]()
-"""
         local, remote, backup = "storage.local", "storage.remote", "storage.backup"
-        result = self.compare(
-            {"storage.py": lib, "menu.py": table, "app.py": use},
-            {"menu.py": table.replace('"save": save', '"save": remote')},
-            [local, remote, backup],
-            inspect=["app.by_name"],
+        result = self.compare_scenario(
+            "python/callback_table", [local, remote, backup], inspect=["app.by_name"]
         )
         self.assertIn(
             {"name": 'menu.actions["save"]', "old": local, "new": remote},
@@ -409,27 +244,8 @@ def other(): return other_table["save"]()
 
     def test_contextmanager_results(self):
         """The name after as has the yield type, even with an aliased decorator."""
-        source = """from contextlib import contextmanager as managed, asynccontextmanager
-from collections.abc import Iterator, AsyncGenerator
-class Writer:
-    def send(self): pass
-class Reader:
-    def send(self): pass
-@managed
-def writer() -> Iterator[Writer]:
-    yield Writer()
-@asynccontextmanager
-async def reader() -> AsyncGenerator[Reader, None]:
-    yield Reader()
-def upload():
-    with writer() as dst: dst.send()
-async def download():
-    async with reader() as src: src.send()
-"""
         target = "app.Writer.send"
-        result = self.compare(
-            {"app.py": source}, {"app.py": source.replace("pass", "return 1", 1)}, [target]
-        )
+        result = self.compare_scenario("python/contextmanager_results", [target])
         self.assert_calls(
             result, target, [("app.upload", "reaches"), ("app.download", "ruled_out")]
         )
@@ -474,22 +290,8 @@ async def task(s: Session):
 
     def test_tuple_iteration(self):
         """Loops over tuples must consider every slot. Destructuring keeps the slot number."""
-        source = """class A:
-    def show(self): pass
-class B:
-    def show(self): pass
-def loop(pair: tuple[A, B]):
-    for item in pair: item.show()
-def comprehension(pair: tuple[A, B]): return [v.show() for v in pair]
-def direct(pair: tuple[A, B]):
-    first, last = pair
-    first.show()
-    last.show()
-"""
         target = "app.B.show"
-        result = self.compare(
-            {"app.py": source}, {"app.py": source.replace("pass", "return 1")}, [target]
-        )
+        result = self.compare_scenario("python/tuple_iteration", [target])
         self.assertEqual(result.answers(target, expression="item.show"), {"app.loop": "reaches"})
         self.assertEqual(
             result.answers(target, expression="v.show"), {"app.comprehension": "reaches"}
@@ -501,50 +303,14 @@ def direct(pair: tuple[A, B]):
 
     def test_async_iteration(self):
         """When both protocols exist, use the one selected by the loop syntax."""
-        source = """from collections.abc import Iterator, AsyncIterator
-class A:
-    def show(self): pass
-class B:
-    def show(self): pass
-class Rows:
-    def __iter__(self) -> Iterator[A]: yield A()
-    async def __aiter__(self) -> AsyncIterator[B]: yield B()
-def plain(rows: Rows):
-    for item in rows: item.show()
-async def task(rows: Rows):
-    async for item in rows: item.show()
-"""
         target = "app.B.show"
-        result = self.compare(
-            {"app.py": source}, {"app.py": source.replace("pass", "return 1")}, [target]
-        )
+        result = self.compare_scenario("python/async_iteration", [target])
         self.assert_calls(result, target, [("app.plain", "ruled_out"), ("app.task", "reaches")])
 
     def test_free_function_and_receiver(self):
         """A concrete instance can't be the homonymous function, but a callback might be."""
-        source = """from typing import Any, Callable, Protocol
-from contextlib import asynccontextmanager
-from collections.abc import AsyncGenerator
-class Running:
-    def status(self): return 0
-class Job(Protocol):
-    def __call__(self): ...
-@asynccontextmanager
-async def running() -> AsyncGenerator[Running]: yield Running()
-async def active():
-    async with running() as run: return run.status()
-def typed(run: Running): return run.status()
-def callback(run: Callable): return run()
-def uncertain(run: Any): return run
-def either(run: Running | Any): return run
-def protocol(run: Job): return run()
-"""
         target = "job.run"
-        result = self.compare(
-            {"main.py": source, "job.py": "def run(): pass"},
-            {"job.py": "def run(): return 1"},
-            [target],
-        )
+        result = self.compare_scenario("python/free_function_and_receiver", [target])
         self.assertEqual(
             result.answers(target, expression="run"),
             {
@@ -601,62 +367,11 @@ def fetch(d: dict): return d.get("k")
 
     def test_class_as_value_and_generic_alias_constructors(self):
         """Track self.cls(), class values, None fallbacks and generic aliases."""
-        files = {
-            "types_mod.py": """from typing import Generic, TypeVar
-T = TypeVar("T")
-class ChangeQueue(Generic[T]):
-    def __init__(self, x=0): pass
-    def push(self, item): pass
-StrQueue = ChangeQueue[str]
-class Mailer:
-    def send(self): pass
-MailerList = list[Mailer]
-""",
-            "app.py": """from collections import defaultdict
-from dataclasses import dataclass, field
-from functools import partial
-from types_mod import ChangeQueue, StrQueue, MailerList
-
-class Point:
-    def __init__(self, x=0): pass
-    @staticmethod
-    def helper(): return 1
-
-class Factory:
-    def __init__(self, cls: type[Point]):
-        self.cls: type[Point] = cls
-    def make(self):
-        return self.cls(1)
-
-@dataclass
-class Box:
-    item: Point = field(default_factory=Point)
-
-def higher_order(rows):
-    a = list(map(Point, rows))
-    b = partial(Point, 5)
-    c = defaultdict(Point)
-    d = Point.helper()
-    return a, b, c, d
-
-def optional_fallback(flag: bool):
-    cls = None
-    if flag:
-        from types_mod import ChangeQueue as cls
-    return cls()
-
-def use_aliases(xs: MailerList):
-    q = StrQueue(1)
-    q.push("a")
-    return xs[0].send()
-""",
-        }
         point_init = "app.Point.__init__"
         queue_init = "types_mod.ChangeQueue.__init__"
         mailer_send = "types_mod.Mailer.send"
-        result = self.compare(
-            files,
-            {"types_mod.py": files["types_mod.py"].replace("pass", "return None")},
+        result = self.compare_scenario(
+            "python/class_as_value_and_generic_alias_constructors",
             [point_init, queue_init, mailer_send],
         )
         self.assertEqual(
@@ -723,47 +438,8 @@ def run():
 
     def test_forwarding_and_decoration(self):
         """Track generic/named forwarders and plain/factory decorators with on_definition."""
-        source = """from functools import wraps
-
-def log_calls(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        return fn(*args, **kwargs)
-    return wrapper
-
-def retry(times: int):
-    def decorate(fn):
-        @wraps(fn)
-        def inner(*args, **kwargs):
-            return fn(*args, **kwargs)
-        return inner
-    return decorate
-
-def call_with_log(fn, *args, **kwargs):
-    return fn(*args, **kwargs)
-
-def target(x: int) -> int:
-    return x + 1
-
-def proxy(*args, **kwargs):
-    return target(*args, **kwargs)
-
-@log_calls
-@retry(3)
-def fetch_token(user: str) -> str:
-    return user
-
-def sync_data() -> None:
-    call_with_log(target, 1)
-
-def main():
-    fetch_token("a")
-    sync_data()
-    proxy(1)
-"""
-        result = self.compare(
-            {"app.py": source},
-            {"app.py": source.replace("return x + 1", "return x + 2")},
+        result = self.compare_scenario(
+            "python/forwarding_and_decoration",
             [
                 "app.log_calls",
                 "app.log_calls.wrapper",
@@ -799,47 +475,9 @@ def main():
 
     def test_aliased_and_inline_cast_claims(self):
         """Aliased, typing_extensions, and inline cast calls emit type claims and lint."""
-        source = """import typing as t
-from typing import cast as mycast
-from typing_extensions import cast as ext_cast
-
-class Circle:
-    def draw(self): return 1
-class Square:
-    def draw(self): return 0
-class Holder:
-    attr: Square
-
-def aliased_mod(x):
-    y = t.cast(Square, x)
-    y.draw()
-
-def aliased_from(x):
-    y = mycast(Square, x)
-    y.draw()
-
-def ext_cast_call(x):
-    y = ext_cast(Square, x)
-    y.draw()
-
-def inline_cast(x):
-    t.cast(Square, x).draw()
-
-def inline_kw(x):
-    mycast(typ=Square, val=x).draw()
-
-def inline_chained(x):
-    mycast(Holder, x).attr.draw()
-
-def shadowed_cast(x):
-    def cast(tp, v): return v
-    y = cast(Square, x)
-    y.draw()
-"""
+        source = load_scenario("python/aliased_and_inline_cast_claims/before")["app.py"]
         target = "app.Circle.draw"
-        r = self.compare(
-            {"app.py": source}, {"app.py": source.replace("return 1", "return 2")}, [target]
-        )
+        r = self.compare_scenario("python/aliased_and_inline_cast_claims", [target])
         self.assertEqual(
             r.answers(target, kind="call"),
             {
@@ -864,45 +502,15 @@ def shadowed_cast(x):
             self.assertEqual(site["claim"]["path"], "app.py", owner)
         (shadow_site,) = r.sites(target, owner="app.shadowed_cast", kind="call")
         self.assertNotIn("claim", shadow_site)
-        claim_starts = {
-            d["start"] for d in r.lint["diagnostics"] if d["kind"] == "type_claim"
-        }
+        claim_starts = {d["start"] for d in r.lint["diagnostics"] if d["kind"] == "type_claim"}
         self.assertEqual(len(claim_starts), 6)
         self.assertNotIn(source.rindex("Square, x)\n    y.draw()\n"), claim_starts)
 
     def test_attribute_writes_nesting_classmethod_and_conditional(self):
         """Nested self., classmethod cls., multiline writes merge; conditional b.item taints."""
-        source = """class Circle:
-    def draw(self): return 1
-class Square:
-    def draw(self): return 0
-class Box:
-    def __init__(self):
-        self.x = Square()
-        self.y = Square()
-    def setup(self):
-        def init():
-            self.x = Circle()
-        init()
-    @classmethod
-    def configure(cls):
-        cls.x = Circle()
-    def multiline(self):
-        (
-            self.
-            y
-        ) = Circle()
-    def run_self(self):
-        return self.x.draw(), self.y.draw()
-
-def conditional_external(b: Box, cond: bool):
-    if cond:
-        b.x = Circle()
-    return b.x.draw()
-"""
         circle, square = "app.Circle.draw", "app.Square.draw"
-        r = self.compare(
-            {"app.py": source}, {"app.py": source.replace("return 1", "return 2")}, [circle, square]
+        r = self.compare_scenario(
+            "python/attribute_writes_nesting_classmethod_and_conditional", [circle, square]
         )
         self.assertEqual(
             r.answers(circle, kind="call"),
@@ -916,53 +524,18 @@ def conditional_external(b: Box, cond: bool):
 
     def test_pep613_and_pep604_union_type_aliases(self):
         """PEP 613 TypeAlias and PEP 604 union aliases expand on __call__ without claim lint."""
-        source = """from typing import TypeAlias as TA
-
-class Op:
-    def __call__(self, x: int) -> int: return x
-class Other:
-    def __call__(self, x: int) -> int: return x + 1
-
-Handler1: TA = Op | Other
-Handler2 = Op | None
-
-def use1(h: Handler1): return h(1)
-def use2(h: Handler2): return h(1)
-"""
         target = "app.Op.__call__"
-        r = self.compare(
-            {"app.py": source}, {"app.py": source.replace("return x", "return x * 2", 1)}, [target]
-        )
+        r = self.compare_scenario("python/pep613_and_pep604_union_type_aliases", [target])
         self.assertEqual(
             r.answers(target, kind="call"),
             {"app.use1": "reaches", "app.use2": "reaches"},
         )
-        self.assertEqual(
-            [d for d in r.lint["diagnostics"] if d["kind"] == "type_claim"], []
-        )
+        self.assertEqual([d for d in r.lint["diagnostics"] if d["kind"] == "type_claim"], [])
 
     def test_dataclass_field_aliases(self):
         """Aliased dataclasses.field honors init=False, kw_only=True, and default_factory."""
-        source = """import dataclasses as dc
-from dataclasses import field as dc_field
-from typing import Protocol
-
-class Sink(Protocol):
-    def draw(self) -> None: ...
-class Circle:
-    def draw(self) -> None: pass
-@dc.dataclass
-class Frame:
-    unused: int = dc_field(init=False)
-    kw: Sink = dc.field(kw_only=True)
-    item: Sink = dc_field(default_factory=Circle)
-
-Frame(kw=Circle())
-"""
         target = "app.Circle.draw"
-        r = self.compare(
-            {"app.py": source}, {"app.py": source.replace("pass", "return None")}, [target]
-        )
+        r = self.compare_scenario("python/dataclass_field_aliases", [target])
         (ob,) = [
             o
             for o in r.bindings[False]["obligations"]

@@ -1,0 +1,27 @@
+a_part: &a_part
+  alpha: 1
+b_part: &b_part
+  beta: 2
+  alpha: 9
+base: &base
+  _target_: app.Encoder
+  size: 2
+merged:
+  <<: *base
+  label: override
+multi_merge:
+  _target_: app.Encoder
+  <<: [*a_part, *b_part]
+clone: *base
+seq_alias:
+  - *base
+with_interp:
+  _target_: app.Encoder
+  opts:
+    dir: ${run.dir}
+literal: |
+  echo start
+  python -m app.run
+folded: >
+  prefix
+  app.run

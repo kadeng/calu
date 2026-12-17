@@ -1,0 +1,9 @@
+# app.Encoder
+title: "pâté 🍃"
+z:
+  - !component
+    size: 2
+    _target_: 'app.Encoder' # app.Encoder
+    label: x
+    _recursive_: false
+a: {_target_: app.Encoder, other: 1}

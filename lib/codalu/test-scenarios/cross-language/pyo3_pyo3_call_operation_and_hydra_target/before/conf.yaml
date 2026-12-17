@@ -1,0 +1,5 @@
+trainer:
+  _target_: native.Scorer
+  lr: 0.01
+ignored:
+  name: Scorer

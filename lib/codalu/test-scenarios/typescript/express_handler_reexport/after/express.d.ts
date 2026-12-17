@@ -1,0 +1,1 @@
+export interface Router { post(path:string, handler:()=>void): void }

@@ -1,0 +1,3 @@
+from typing import Protocol
+class Label(Protocol):
+    def __call__(self, value: int) -> str: ...

@@ -82,7 +82,7 @@ fn run() {
 }
 """
         target = "crate.save"
-        result = self.change(source, "true", "false", target)
+        result = self.compare_scenario("rust/macro_inputs", [target])
         sites = result.sites(target)
         self.assertEqual(
             [(s["line"], s["owner"], s["answer"], s["kind"]) for s in sites],
@@ -132,19 +132,8 @@ pub fn checkout() -> u32 { bill(79) }
 
     def test_main_and_same_named_functions(self):
         """A different module's save is an auditable exclusion, including in a binary."""
-        files = {
-            "src/main.rs": """mod local;
-mod remote;
-fn backup() { crate::remote::save(); }
-fn main() { local::save(); backup(); }
-""",
-            "src/local.rs": "pub fn save() {}",
-            "src/remote.rs": "pub fn save() {}",
-        }
         target = "crate.remote.save"
-        review = self.compare(
-            files, {"src/remote.rs": "pub fn save() { let _logged = true; }"}, [target]
-        )
+        review = self.compare_scenario("rust/main_and_same_named_functions", [target])
         self.assert_calls(
             review, target, [("crate.backup", "reaches"), ("crate.main", "ruled_out")]
         )
@@ -155,24 +144,11 @@ fn main() { local::save(); backup(); }
         The grouped import binds the module as codec. Only the dotted call
         dispatches on the local value. No fixture code runs.
         """
-        files = {
-            "src/lib.rs": "mod codec; mod client;",
-            "src/codec.rs": "pub fn encode() -> i32 { 1 }",
-            "src/client.rs": """use crate::codec::{self};
-struct Other;
-impl Other { fn encode(&self) -> i32 { 3 } }
-pub fn call() -> i32 {
-    let codec = Other;
-    codec::encode() + codec.encode()
-}
-""",
-        }
         target = "crate.codec.encode"
         method = "crate.client.Other.encode"
         owner = "crate.client.call"
-        review = self.compare(
-            files,
-            {"src/codec.rs": "pub fn encode() -> i32 { 2 }"},
+        review = self.compare_scenario(
+            "rust/module_path_and_local_value_use_separate_namespaces",
             [target, method],
             inspect=[owner],
         )
@@ -207,21 +183,8 @@ pub fn previous(x: i32) -> i32 { x-1 }
 
     def test_swapped_reexport(self):
         """The dispatcher changes destination even though both endpoints stay put."""
-        files = {
-            "src/lib.rs": """mod local;
-mod remote;
-pub mod facade;
-use facade::publish as send;
-pub fn backup() { send() }
-""",
-            "src/local.rs": "pub fn store() {}",
-            "src/remote.rs": "pub fn store() {}",
-            "src/facade.rs": "pub use crate::local::store as publish;",
-        }
         left, right = "crate.local.store", "crate.remote.store"
-        review = self.compare(
-            files, {"src/facade.rs": "pub use crate::remote::store as publish;"}, [left, right]
-        )
+        review = self.compare_scenario("rust/swapped_reexport", [left, right])
         self.assertTrue({left, right}.issubset(review.diff["candidates"]))
         self.check_use(review, left, "crate.backup", old=True)
         self.check_use(review, right, "crate.backup")
@@ -230,20 +193,8 @@ pub fn backup() { send() }
 
     def test_super_in_directory_module(self):
         """A mod.rs and its child resolve super without an extra mod component."""
-        files = {
-            "src/lib.rs": "pub mod reports;",
-            "src/reports/mod.rs": """pub mod weekly;
-pub fn limit() -> usize { 8 }
-""",
-            "src/reports/weekly.rs": """use super::limit as max_rows;
-pub fn count(n:usize) -> usize { n.min(max_rows()) }
-pub fn default_count() -> usize { super::limit() }
-""",
-        }
         target = "crate.reports.limit"
-        review = self.compare(
-            files, {"src/reports/mod.rs": files["src/reports/mod.rs"].replace("8", "4")}, [target]
-        )
+        review = self.compare_scenario("rust/super_in_directory_module", [target])
         self.assert_calls(
             review,
             target,
@@ -269,30 +220,13 @@ mod background {
 
     def test_relative_self_alias_imports(self):
         """Grouped self-as aliases resolve relative to both file and inline module roots."""
-        files = {
-            "src/lib.rs": "mod sub;\npub fn top() -> i32 { 1 }\n",
-            "src/sub.rs": """use super::{self as root_mod};
-pub fn sub_fn() -> i32 { 2 }
-pub fn run() -> i32 { root_mod::top() }
-mod inner {
-    use super::{self as parent_mod};
-    use self::{self as me};
-    pub fn local() -> i32 { 3 }
-    pub fn call_parent() -> i32 { parent_mod::sub_fn() + me::local() }
-}
-""",
-        }
-        review = self.compare(
-            files,
-            {"src/lib.rs": "mod sub;\npub fn top() -> i32 { 9 }\n"},
-            ["crate.top", "crate.sub.sub_fn", "crate"],
+        review = self.compare_scenario(
+            "rust/relative_self_alias_imports", ["crate.top", "crate.sub.sub_fn", "crate"]
         )
         self.assert_calls(review, "crate.top", [("crate.sub.run", "reaches")])
         self.check_use(review, "crate", "crate.sub", kinds=("alias",))
-        sub_edit = self.compare(
-            files,
-            {"src/sub.rs": files["src/sub.rs"].replace("2", "20")},
-            ["crate.sub.sub_fn", "crate.sub.inner.local"],
+        sub_edit = self.compare_scenario(
+            "rust/relative_self_alias_imports_2", ["crate.sub.sub_fn", "crate.sub.inner.local"]
         )
         self.assert_calls(
             sub_edit, "crate.sub.sub_fn", [("crate.sub.inner.call_parent", "reaches")]
@@ -330,17 +264,9 @@ pub fn run() { publish() }
 
     def test_scope_retains_declarations(self):
         """A module outside judgement scope resolves a reviewed import."""
-        files = {
-            "lib.rs": "mod backend;\nmod screens;\nfn housekeeping() { backend::clear() }",
-            "backend.rs": "pub fn clear() {}",
-            "screens.rs": "use crate::backend;\npub fn reload() { backend::clear() }",
-        }
         target = "crate.backend.clear"
-        review = self.compare(
-            files,
-            {"backend.rs": "pub fn clear() { let _expired = 3; }"},
-            [target],
-            settings={"judgement": ["screens.rs"]},
+        review = self.compare_scenario(
+            "rust/scope_retains_declarations", [target], settings={"judgement": ["screens.rs"]}
         )
         self.assert_calls(review, target, [("crate.screens.reload", "reaches")])
         self.assertEqual({s["path"] for s in review.sites(target)}, {"screens.rs"})
@@ -408,19 +334,8 @@ fn collect(rows: &[u32]) -> Vec<Key> { rows.iter().copied().map(Key).collect() }
 
     def test_same_named_inherent_methods(self):
         """Distinct nominal structs with the same method have separate callers."""
-        source = """struct Message;
-struct Buffer;
-impl Message {
-    fn clear(&self) -> bool { true }
-    fn reset(&self) -> bool { self.clear() }
-}
-impl Buffer { fn clear(&self) -> bool { false } }
-fn display(m: &Message) -> bool { m.clear() }
-fn cleanup(b: &Buffer) -> bool { b.clear() }
-fn twice(m: &&Message) -> bool { m.clear() }
-"""
         target = "crate.Message.clear"
-        review = self.change(source, "true", "false", target)
+        review = self.compare_scenario("rust/same_named_inherent_methods", [target])
         self.assert_calls(
             review,
             target,
@@ -507,23 +422,8 @@ fn backup(store: &Active) { store.save() }
 
     def test_trait_dispatch(self):
         """A concrete method, trait object and generic argument expose different contracts."""
-        source = """trait Draw {
-    /// Draw on the current page.
-    fn draw(&self);
-}
-struct Circle;
-impl Draw for Circle { fn draw(&self) {} }
-fn direct(x: &Circle) { x.draw() }
-fn object(x: &dyn Draw) { x.draw() }
-fn bound<T: Draw>(x: T) { x.draw() }
-fn bound_static<T: Draw>(x: T) where T: 'static { x.draw() }
-fn opaque(x: impl Draw) { x.draw() }
-fn qualified<T>(x: &T) where T: Draw { x.draw() }
-"""
         target = "crate.Circle.draw"
-        review = self.change(
-            source, "fn draw(&self) {}", "fn draw(&self) { let _page = 1; }", target
-        )
+        review = self.compare_scenario("rust/trait_dispatch", [target])
         self.assertIn((target, "crate.Draw.draw"), review.obligations())
         self.assert_calls(
             review,
@@ -540,21 +440,8 @@ fn qualified<T>(x: &T) where T: Draw { x.draw() }
 
     def test_trait_declaration_changes(self):
         """A revised promise requires every unchanged explicit implementation."""
-        source = """pub trait Flush {
-    /// Empty buffered entries.
-    fn flush(&mut self);
-}
-pub struct Memory;
-pub struct Disk;
-impl Flush for Memory { fn flush(&mut self) {} }
-impl Flush for Disk { fn flush(&mut self) {} }
-pub struct View;
-impl View { pub fn flush(&mut self) {} }
-"""
         target = "crate.Flush.flush"
-        review = self.change(
-            source, "Empty buffered entries.", "Publish and empty buffered entries.", target
-        )
+        review = self.compare_scenario("rust/trait_declaration_changes", [target])
         for old in (True, False):
             version = review.impact["old" if old else "view"]
             pairs = {
@@ -651,23 +538,8 @@ fn render(x: &dyn Inspect) { x.inspect() }
 
     def test_non_path_impl_blocks(self):
         """Reference, smart-pointer and generic impl blocks attach to their underlying types."""
-        source = """trait Draw { fn draw(&self); }
-struct Circle;
-struct Square;
-struct Wrapper<T> { inner: T }
-impl Draw for &Circle { fn draw(&self) {} }
-impl Draw for Box<Square> { fn draw(&self) {} }
-impl<T: Draw> Wrapper<T> {
-    fn show(&self) { self.inner.draw(); }
-}
-fn direct_circle(c: &Circle) { c.draw(); }
-fn direct_square(s: Box<Square>) { s.draw(); }
-fn via_trait(d: &dyn Draw) { d.draw(); }
-"""
-        review = self.compare(
-            {"lib.rs": source},
-            {"lib.rs": source.replace("fn draw(&self) {}", "fn draw(&self) { return; }", 1)},
-            ["crate.Circle.draw", "crate.Square.draw"],
+        review = self.compare_scenario(
+            "rust/non_path_impl_blocks", ["crate.Circle.draw", "crate.Square.draw"]
         )
         self.assertIn(("crate.Circle.draw", "crate.Draw.draw"), review.obligations())
         self.assertIn(("crate.Square.draw", "crate.Draw.draw"), review.obligations())
@@ -694,23 +566,7 @@ fn via_trait(d: &dyn Draw) { d.draw(); }
 
     def test_blanket_impl_bounded_and_unbounded(self):
         """Bounded blanket impls reach matching types; unbounded ones disclose a gap."""
-        source = """trait Render { fn render(&self); }
-trait Helper { fn help(&self); }
-struct Circle;
-struct Plain;
-impl Render for Circle { fn render(&self) {} }
-impl Plain { fn help(&self) {} }
-impl<T: Render> Helper for T { fn help(&self) {} }
-fn use_circle(c: &Circle) { c.help(); }
-fn use_plain(p: &Plain) { p.help(); }
-fn use_helper(h: &dyn Helper) { h.help(); }
-"""
-        review = self.change(
-            source,
-            "for T { fn help(&self) {}",
-            "for T { fn help(&self) { return; }",
-            "crate.T.help",
-        )
+        review = self.compare_scenario("rust/blanket_impl_bounded_and_unbounded", ["crate.T.help"])
         self.assertIn(("crate.T.help", "crate.Helper.help"), review.obligations())
         self.assert_calls(
             review,
@@ -734,24 +590,10 @@ impl<T> Fallback for T { fn fallback(&self) {} }
 
     def test_multi_trait_ufcs_same_file_and_cross_file(self):
         """UFCS `<X as B>::run` and trait dispatch keep same-named trait impls distinct."""
-        source = """trait A { fn run(&self); }
-trait B { fn run(&self); }
-struct Worker;
-impl A for Worker { fn run(&self) {} }
-impl B for Worker { fn run(&self) {} }
-fn call_a(w: &Worker) { <Worker as A>::run(w); }
-fn call_b(w: &Worker) { <Worker as B>::run(w); }
-fn via_a(x: &dyn A) { x.run(); }
-fn via_b(x: &dyn B) { x.run(); }
-fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }
-"""
         impl_a = "crate.Worker.run"
         impl_b = "crate.Worker.run#2"
-        review = self.compare(
-            {"lib.rs": source},
-            {"lib.rs": source.replace("impl B for Worker { fn run(&self) {} }",
-                                      "impl B for Worker { fn run(&self) { return; } }")},
-            [impl_a, impl_b],
+        review = self.compare_scenario(
+            "rust/multi_trait_ufcs_same_file_and_cross_file", [impl_a, impl_b]
         )
         self.assertIn((impl_a, "crate.A.run"), review.obligations())
         self.assertNotIn((impl_a, "crate.B.run"), review.obligations())
@@ -780,27 +622,8 @@ fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }
             ],
         )
         # Cross-file split of the two trait impls must also disambiguate with zero gaps.
-        files = {
-            "lib.rs": (
-                "mod model;\nmod a;\nmod b;\n"
-                "use model::{A, B, Worker};\n"
-                "fn call_a(w: &Worker) { <Worker as A>::run(w); }\n"
-                "fn call_b(w: &Worker) { <Worker as B>::run(w); }\n"
-                "fn via_a(x: &dyn A) { x.run(); }\n"
-                "fn via_b(x: &dyn B) { x.run(); }\n"
-                "fn generic_b<T: A + B>(x: &T) { <T as B>::run(x); }\n"
-            ),
-            "model.rs": (
-                "pub trait A { fn run(&self); }\n"
-                "pub trait B { fn run(&self); }\n"
-                "pub struct Worker;\n"
-            ),
-            "a.rs": "use crate::model::{A, Worker};\nimpl A for Worker { fn run(&self) {} }\n",
-            "b.rs": "use crate::model::{B, Worker};\nimpl B for Worker { fn run(&self) {} }\n",
-        }
-        cross = self.compare(
-            files,
-            {"b.rs": files["b.rs"].replace("{}", "{ return; }")},
+        cross = self.compare_scenario(
+            "rust/multi_trait_ufcs_same_file_and_cross_file_2",
             ["crate.a.Worker.run", "crate.b.Worker.run"],
         )
         self.assert_calls(
@@ -869,62 +692,8 @@ fn call_dyn(p: &dyn Process) -> u32 { p.process() }
 
     def test_pattern_bindings_and_shadowing(self):
         """Pattern bindings extract inner types and taint shadowed variables against outer types."""
-        source = """struct Item;
-struct Other;
-struct Boxed { x: Item }
-struct Wrap(Item);
-impl Item { fn bar(&self) -> u32 { 1 } }
-impl Other { fn bar(&self) -> u32 { 2 } }
-fn typed_opt() -> Option<Item> { Some(Item) }
-fn use_if_let(x: &Other, opt: Option<Item>) {
-    if let Some(x) = opt { x.bar(); }
-    x.bar();
-}
-fn use_if_let_shadow(x: Option<Item>) {
-    if let Some(x) = x { x.bar(); }
-}
-fn use_while_let(x: &Other, opt: Option<Item>) {
-    while let Some(x) = opt { x.bar(); break; }
-}
-fn use_match(x: &Other, opt: Option<Item>) {
-    match opt {
-        Some(x) => { x.bar(); }
-        None => { x.bar(); }
-    }
-}
-fn use_let_else(x: &Other, opt: Option<Item>) {
-    let Some(x) = opt else { return; };
-    x.bar();
-}
-fn use_struct_pat(x: &Other, b: Boxed) {
-    let Boxed { x } = b;
-    x.bar();
-}
-fn use_tuple_struct_pat(x: &Other, w: Wrap) {
-    let Wrap(x) = w;
-    x.bar();
-}
-fn use_slice_pat(x: &Other, arr: &[Item]) {
-    let [x, ..] = arr else { return; };
-    x.bar();
-}
-fn use_closure_pat(opt: Option<Wrap>, b_opt: Option<Boxed>) {
-    let _ = opt.map(|Wrap(x)| x.bar());
-    let _ = b_opt.map(|Boxed { x }| x.bar());
-}
-fn use_typed_call_shadow(x: &Other) {
-    if let Some(x) = typed_opt() { x.bar(); }
-}
-fn use_unknown_shadow(x: &Other) {
-    if let Some(x) = std::env::var("X").ok() { x.bar(); }
-}
-fn use_tuple_param((a, b): (Item, Other)) {
-    a.bar();
-    b.bar();
-}
-"""
         target = "crate.Item.bar"
-        review = self.change(source, "{ 1 }", "{ 10 }", target)
+        review = self.compare_scenario("rust/pattern_bindings_and_shadowing", [target])
         self.assert_calls(
             review,
             target,
@@ -974,33 +743,9 @@ fn use_other(o: &Other) -> u32 { o.get() }
 
     def test_enum_variants_and_constructors(self):
         """Enum unit variants, tuple constructors, struct variants, and aliases trace to enum."""
-        files = {
-            "src/lib.rs": """mod model;
-use model::Status;
-use model::Other;
-use model::Status::Active as A;
-fn use_unit() -> Status { Status::Active }
-fn use_tuple() -> Status { Status::Done(1) }
-fn use_struct() -> Status { Status::Failed { code: 2 } }
-fn use_alias() -> Status { A }
-fn use_other() -> Other { Other::Active }
-fn use_method() -> bool {
-    let s = Status::Active;
-    s.is_ok()
-}
-""",
-            "src/model.rs": """pub enum Status { Active, Done(u32), Failed { code: u32 } }
-pub enum Other { Active }
-impl Status { pub fn is_ok(&self) -> bool { true } }
-""",
-        }
         enum_id = "crate.model.Status"
         method_id = "crate.model.Status.is_ok"
-        review = self.compare(
-            files,
-            {"src/model.rs": files["src/model.rs"].replace("true", "false")},
-            [enum_id, method_id],
-        )
+        review = self.compare_scenario("rust/enum_variants_and_constructors", [enum_id, method_id])
         self.assert_calls(
             review,
             enum_id,
@@ -1022,38 +767,8 @@ impl Status { pub fn is_ok(&self) -> bool { true } }
 
     def test_value_normalization_turbofish_deref_arc_and_globals(self):
         """Turbofish chains, super paths, derefs, Arc::new, and globals infer cleanly."""
-        files = {
-            "src/lib.rs": """mod store;
-use std::sync::Arc;
-use store::C_ITEM;
-pub struct Item;
-pub struct Gen<T>(T);
-impl Item {
-    pub fn new() -> Self { Item }
-    pub fn bar(&self) -> u32 { 1 }
-    pub fn convert<T>(&self) -> Item { Item }
-}
-impl<T> Gen<T> {
-    pub fn new(_v: T) -> Self { unreachable!() }
-    pub fn bar(&self) -> u32 { 10 }
-}
-fn make<T>() -> Item { Item }
-const LOCAL_C: Item = Item;
-static LOCAL_S: Item = Item;
-mod sub {
-    pub fn call_super() -> u32 { super::Item::new().bar() }
-}
-fn turbofish(x: &Item) -> u32 { make::<u32>().bar() + x.convert::<u32>().bar() }
-fn deref_call(x: &Item) -> u32 { (*x).bar() }
-fn arc_call() -> u32 { let x = Arc::new(Item); x.bar() }
-fn global_calls() -> u32 { LOCAL_C.bar() + LOCAL_S.bar() + C_ITEM.bar() }
-fn gen_turbofish() -> u32 { let g = Gen::<u32>::new(1); g.bar() }
-""",
-            "src/store.rs": "use crate::Item;\npub const C_ITEM: Item = Item;\n",
-        }
-        review = self.compare(
-            files,
-            {"src/lib.rs": files["src/lib.rs"].replace("{ 1 }", "{ 2 }")},
+        review = self.compare_scenario(
+            "rust/value_normalization_turbofish_deref_arc_and_globals",
             ["crate.Item.bar", "crate.Gen.bar"],
         )
         self.assert_calls(
@@ -1089,46 +804,8 @@ fn gen_turbofish() -> u32 { let g = Gen::<u32>::new(1); g.bar() }
 
     def test_cross_file_globs_blanket_derive_type_aliases_and_inherent_collision(self):
         """Cross-file globs, + Clone blankets, type-alias diffs, and inherent+trait collisions."""
-        files = {
-            "src/lib.rs": """mod model;
-mod gw;
-mod a;
-mod io;
-mod bg;
-mod store;
-mod aliases;
-use model::{A, Circle, Draw, Helper, Render, Svc, Widget};
-fn flush() {}
-fn call_widget(w: &Widget, d: &dyn Draw) { w.draw(); d.draw(); }
-fn call_blanket(c: &Circle, h: &dyn Helper) { c.help(); h.help(); }
-fn call_svc(s: &Svc, a: &dyn A) { s.run(); a.run(); }
-fn call_alias(x: crate::aliases::Active) { x.touch(); }
-""",
-            "src/model.rs": """pub trait A { fn run(&self); }
-pub trait Draw { fn draw(&self); }
-pub struct Widget;
-pub struct Svc;
-impl Svc { pub fn run(&self) {} }
-pub trait Render { fn render(&self); }
-#[derive(Clone)]
-pub struct Circle;
-impl Render for Circle { fn render(&self) {} }
-pub trait Helper { fn help(&self); }
-impl<T: Render + Clone> Helper for T { fn help(&self) {} }
-""",
-            "src/gw.rs": "use crate::model::*;\nimpl Draw for Widget { fn draw(&self) {} }\n",
-            "src/a.rs": "use crate::model::{A, Svc};\nimpl A for Svc { fn run(&self) {} }\n",
-            "src/io.rs": "pub fn flush() {}\n",
-            "src/bg.rs": "use super::io::*;\npub fn run() { flush(); }\n",
-            "src/store.rs": (
-                "pub struct Local;\nimpl Local { pub fn touch(&self) {} }\n"
-                "pub struct Other;\nimpl Other { pub fn touch(&self) {} }\n"
-            ),
-            "src/aliases.rs": "pub type Active = crate::store::Local;\n",
-        }
-        review = self.compare(
-            files,
-            {"src/aliases.rs": "pub type Active = crate::store::Other;\n"},
+        review = self.compare_scenario(
+            "rust/cross_file_globs_blanket_derive_type_aliases_and_inherent_collision",
             [
                 "crate.gw.Widget.draw",
                 "crate.io.flush",
@@ -1164,15 +841,11 @@ impl<T: Render + Clone> Helper for T { fn help(&self) {} }
         self.assert_calls(
             review, "crate.store.Local.touch", [("crate.call_alias", "reaches")], old=True
         )
-        self.assert_calls(
-            review, "crate.store.Local.touch", [("crate.call_alias", "ruled_out")]
-        )
+        self.assert_calls(review, "crate.store.Local.touch", [("crate.call_alias", "ruled_out")])
         self.assert_calls(
             review, "crate.store.Other.touch", [("crate.call_alias", "ruled_out")], old=True
         )
-        self.assert_calls(
-            review, "crate.store.Other.touch", [("crate.call_alias", "reaches")]
-        )
+        self.assert_calls(review, "crate.store.Other.touch", [("crate.call_alias", "reaches")])
         self.assertIn(
             {
                 "name": "crate.aliases.Active",
@@ -1192,46 +865,8 @@ impl<T: Render + Clone> Helper for T { fn help(&self) {} }
 
     def test_rust_postlink_traits_and_patterns_regressions(self):
         """Cover late Box shadowing, cross-file traits, Err(e), typed structs, and fn tags."""
-        files = {
-            "src/lib.rs": """mod reexp;
-pub struct Inner;
-impl Inner { pub fn touch(&self) {} }
-pub struct OkVal;
-impl OkVal { pub fn report(&self) {} }
-pub struct ErrVal;
-impl ErrVal { pub fn report(&self) {} }
-pub struct Boxed { pub item: Inner }
-pub fn use_late_box() {
-    let b = Box::new(Inner);
-    b.touch();
-}
-pub struct Box(Inner);
-impl Box {
-    pub fn new(v: Inner) -> Self { Box(v) }
-    pub fn touch(&self) {}
-}
-pub struct Showable;
-impl reexp::Display for Showable {
-    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
-}
-pub fn use_err(res: Result<OkVal, ErrVal>) {
-    if let Err(e) = res {
-        e.report();
-    }
-}
-pub fn use_typed_struct(b: Boxed) {
-    let Boxed { item }: Boxed = b;
-    item.touch();
-}
-pub trait Run { fn run(&self); }
-impl Run for fn(u32) { fn run(&self) {} }
-impl Run for fn(u64) { fn run(&self) {} }
-""",
-            "src/reexp.rs": "pub use std::fmt::Display;\n",
-        }
-        review = self.compare(
-            files,
-            {"src/lib.rs": files["src/lib.rs"] + "\npub fn noop() {}\n"},
+        review = self.compare_scenario(
+            "rust/rust_postlink_traits_and_patterns_regressions",
             [
                 "crate.Inner.touch",
                 "crate.Box.touch",
@@ -1259,8 +894,6 @@ impl Run for fn(u64) { fn run(&self) {} }
         self.assert_calls(review, "crate.ErrVal.report", [("crate.use_err", "reaches")])
         self.assert_calls(review, "crate.OkVal.report", [("crate.use_err", "ruled_out")])
         # Distinct `fn(u32)` and `fn(u64)` impls receive distinct non-colliding unit names.
-        unit_names = {
-            u["name"] for u in review.outlines["src/lib.rs"]["units"]
-        }
+        unit_names = {u["name"] for u in review.outlines["src/lib.rs"]["units"]}
         self.assertIn("@fn_u32_ret_unit.run", unit_names)
         self.assertIn("@fn_u64_ret_unit.run", unit_names)

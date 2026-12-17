@@ -1,0 +1,1 @@
+use file_io::load; fn check() { load(); }

@@ -1,0 +1,11 @@
+{
+            // JSONC comment and trailing comma must parse cleanly without YAML gaps
+            "compilerOptions": {
+                "baseUrl": ".",
+                "paths": {
+                    "@/*": ["src/*"],
+                    "@utils": ["src/utils/index.ts"],
+                },
+            },
+        }
+        
