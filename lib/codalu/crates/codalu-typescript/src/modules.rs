@@ -377,7 +377,7 @@ struct ReexportEntry {
 }
 
 /// Collect top-level names locally declared or lexically bound by a file so
-/// wildcard exports (`export *`) do not overwrite local bindings in `star_exports`.
+/// wildcard exports (`export *`) do not overwrite local bindings in `module_exports`.
 ///
 /// Args:
 /// - `file`: Linked file whose local declarations and bindings are inspected.
@@ -412,7 +412,7 @@ fn local_module_names(file: &codalu_core::resolve::File) -> Set<String> {
 /// `export *` chains against the exact files and retained `tsconfig.json` configs
 /// in `files`.
 ///
-/// Updates each file's `links` and `star_exports` in place (via `Arc::make_mut`
+/// Updates each file's `links` and `module_exports` in place (via `Arc::make_mut`
 /// for files with specifiers):
 /// - Returns immediately with no gaps if no file has any recorded specifiers or
 ///   retained config.
@@ -424,7 +424,7 @@ fn local_module_names(file: &codalu_core::resolve::File) -> Set<String> {
 ///   and diamond `export *` converge to identical origins without false
 ///   ambiguity gaps.
 /// - Forwards downstream `File::links` through canonical re-export origins
-///   without polluting intermediate barrel scopes, populates `star_exports` for
+///   without polluting intermediate barrel scopes, populates `module_exports` for
 ///   non-shadowed `export *` symbols, and links whole-module CommonJS imports
 ///   to `"module.exports"` when the target exports a single CommonJS value.
 /// - Validates both relative (`./`, `../`) and path-aliased / internal-module
@@ -432,7 +432,7 @@ fn local_module_names(file: &codalu_core::resolve::File) -> Set<String> {
 ///   or symbol is missing.
 ///
 /// Args:
-/// - `files`: Complete snapshot file map updated with resolved `links` and `star_exports`.
+/// - `files`: Complete snapshot file map updated with resolved `links` and `module_exports`.
 ///
 /// Returns:
 /// `(path, diagnostic)` pairs for each invalid/broken `tsconfig.json`,
@@ -500,7 +500,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
         }
         let file = Arc::make_mut(file);
         file.links.clear();
-        file.star_exports.clear();
+        file.module_exports.clear();
         let full = root.join(path);
         let active_tsconfig = if has_tsconfig {
             match resolver.find_tsconfig(&full) {
@@ -746,13 +746,13 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
                 }
                 match origins.get(&(file.module.clone(), name.clone())) {
                     Some(Origin::Ambiguous) => {
-                        file.star_exports.insert(name.clone(), String::new());
+                        file.module_exports.insert(name.clone(), String::new());
                         gaps.push((path.clone(), format!("ambiguous wildcard re-export {name}")));
                     }
                     Some(Origin::Unique(origin))
                         if !bound.is_some_and(|locals| locals.contains(name)) =>
                     {
-                        file.star_exports.insert(name.clone(), origin.clone());
+                        file.module_exports.insert(name.clone(), origin.clone());
                     }
                     _ => {}
                 }
@@ -765,7 +765,7 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
                     && let Some(Origin::Unique(origin)) =
                         origins.get(&(file.module.clone(), entry.exported.clone()))
                 {
-                    file.star_exports
+                    file.module_exports
                         .entry(entry.exported.clone())
                         .or_insert_with(|| origin.clone());
                 }

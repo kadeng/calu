@@ -81,16 +81,24 @@ export function flush(items: Set<Local>) {
         )
 
     def test_for_each_parameters(self):
-        """Use explicit callback annotations and keep context-only parameters unresolved."""
+        """Infer element types for typed collection callbacks and honor explicit annotations."""
         review = self.jobs("""
 export function batch(items: Upload[]) { items.forEach((job: Upload) => job.send()) }
 export function preview(items: Local[]) { items.forEach((job: Local) => job.send()) }
 export function inferred(items: Upload[]) { items.forEach(job => job.send()) }
+export function inferredLocal(items: Local[]) { items.forEach(job => job.send()) }
+export function untyped(run: (cb: (x: any) => void) => void) { run(job => job.send()) }
 """)
         self.assert_calls(
             review,
             self.TARGET,
-            [("run.batch", "reaches"), ("run.preview", "ruled_out"), ("run.inferred", "unknown")],
+            [
+                ("run.batch", "reaches"),
+                ("run.preview", "ruled_out"),
+                ("run.inferred", "reaches"),
+                ("run.inferredLocal", "ruled_out"),
+                ("run.untyped", "unknown"),
+            ],
         )
 
     def test_callback_shadowing(self):
@@ -108,16 +116,17 @@ export function drain(job: Local, pending: Upload[]) {
         )
 
     def test_unannotated_callback_shadowing(self):
-        """Missing callback annotations mustn't leak an outer variable's type into the arrow."""
+        """Unannotated callback params shadow outer bindings (inferring collection elements or staying unknown)."""
         review = self.jobs("""
-export function drain(job: Local, pending: Upload[]) {
+export function drain(job: Local, pending: Upload[], run: (cb: (x: any) => void) => void) {
     pending.forEach(job => job.send())
+    run(job => job.send())
     job.send()
 }
 """)
         self.assertCountEqual(
             [(s["line"], s["answer"]) for s in review.sites(self.TARGET, kind="call")],
-            [(4, "unknown"), (5, "ruled_out")],
+            [(4, "reaches"), (5, "unknown"), (6, "ruled_out")],
         )
 
     def test_arrow_captures_this(self):
@@ -700,7 +709,7 @@ export function viaStatic(): void { StaticOnly.close() }
         )
         unit_names = {u["name"]: u["kind"] for u in review.outlines["app.ts"]["units"]}
         self.assertEqual(unit_names["Handle.close"], "method")
-        self.assertEqual(unit_names["StaticOnly.close"], "static")
+        self.assertEqual(unit_names["StaticOnly.close"], "method")
         # Modifying Handle.helper reaches only Handle.close (bound via `this`), not module scope.
         self.assert_calls(review, "app.Handle.helper", [("app.Handle.close", "reaches")])
         # Calling h.close() on Handle resolves to override Handle.close, ruling out Base.close;

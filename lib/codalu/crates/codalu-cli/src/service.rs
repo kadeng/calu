@@ -450,8 +450,13 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
     {
         return Arc::new(File {
             module: module(path),
+            language: codalu_core::Language::from_path(path),
+            source_root: String::new(),
             links: Map::new(),
-            star_exports: Map::new(),
+            module_exports: Map::new(),
+            default_export: None,
+            parent_module: None,
+            scoped_links: Map::new(),
             is_test: false,
             review,
             facts: facts.clone(),
@@ -492,8 +497,13 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
     .unwrap_or_else(|_| broken_for(path, data, "parser panic".into()));
     Arc::new(File {
         module: module(path),
+        language: codalu_core::Language::from_path(path),
+        source_root: String::new(),
         links: Map::new(),
-        star_exports: Map::new(),
+        module_exports: Map::new(),
+        default_export: None,
+        parent_module: None,
+        scoped_links: Map::new(),
         is_test: false,
         review,
         facts: Arc::new(facts),

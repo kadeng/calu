@@ -304,45 +304,57 @@ fn substitute_self(ty: &str, class_id: &str) -> String {
     replaced
 }
 
-/// Extract the first parameter name of an unannotated arrow or `function(x)` callback expression.
-///
-/// Returns `None` when the first parameter carries an explicit type annotation (`(x: T) => ...`)
-/// so explicit `: any` annotations stay marked imprecise.
+/// Unwrap a Python class-object type wrapper (`type[C]`, `typing.Type[A | B]`) into
+/// its inner class union arms so member/attribute lookups on a class object dispatch on `C`.
 ///
 /// Args:
-/// - `raw`: Raw argument source text from a `SiteKind::Call`.
+/// - `view`: Snapshot used to normalize `type`/`typing.Type` spellings via `library_name`.
+/// - `ty`: Candidate type spelling.
 ///
 /// Returns:
-/// Unannotated first parameter identifier if `raw` is a callback expression.
-fn first_callback_param(raw: &str) -> Option<&str> {
-    let trimmed = raw
-        .trim()
-        .strip_prefix("async ")
-        .unwrap_or(raw.trim())
-        .trim();
-    let param = if let Some(rest) = trimmed.strip_prefix("function") {
-        let open = rest.find('(')?;
-        let close = rest[open + 1..].find(')')?;
-        rest[open + 1..open + 1 + close].split(',').next()?
+/// `Some(arms)` when `ty` is a `type[...]` wrapper, or `None` for ordinary instance types.
+pub(super) fn unwrap_type_of<'a>(view: &View, ty: &'a str) -> Option<Vec<&'a str>> {
+    let (base, args) = generic(ty)?;
+    if matches!(
+        view.library_name(base).unwrap_or(base),
+        "type" | "builtins.type" | "typing.Type" | "typing_extensions.Type"
+    ) {
+        Some(parts(args, '|'))
     } else {
-        let arrow_pos = trimmed.find("=>")?;
-        let lhs = trimmed[..arrow_pos].trim();
-        let inner = lhs
-            .strip_prefix('(')
-            .and_then(|s| s.strip_suffix(')'))
-            .unwrap_or(lhs);
-        inner.split(',').next()?
-    };
-    let p = param.trim();
-    if p.is_empty()
-        || p.contains(':')
-        || !p
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-    {
-        return None;
+        None
     }
-    Some(p)
+}
+
+/// Check whether a resolved Rust `Type::new` path refers to a standard-library smart
+/// pointer (`Box`, `Arc`, `Rc`, `Pin`) rather than a user-defined local type.
+///
+/// Only called after confirming neither `resolved` nor `parent(resolved)` exists in
+/// `View::defs`, so a locally defined `struct Box` or imported project `Arc` is never
+/// unwrapped.
+///
+/// Args:
+/// - `resolved`: Expanded dotted callee path for a Rust `<Wrapper>::new(...)` call.
+///
+/// Returns:
+/// `true` when `resolved` names `Box::new`, `Arc::new`, `Rc::new`, or `Pin::new` in
+/// `std`/`alloc`/`core` or via an unshadowed bare/prelude spelling.
+fn is_rust_smart_pointer_new(resolved: &str) -> bool {
+    matches!(
+        resolved,
+        "Box.new"
+            | "std.boxed.Box.new"
+            | "alloc.boxed.Box.new"
+            | "Arc.new"
+            | "std.sync.Arc.new"
+            | "alloc.sync.Arc.new"
+            | "Rc.new"
+            | "std.rc.Rc.new"
+            | "alloc.rc.Rc.new"
+            | "Pin.new"
+            | "std.pin.Pin.new"
+            | "core.pin.Pin.new"
+            | "alloc.pin.Pin.new"
+    )
 }
 
 /// What receiver lookup found and where its assumptions came from.
@@ -398,69 +410,6 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    /// Infer the element type for an unannotated callback parameter inside an inline
-    /// collection callback (`items.forEach(x => ...)`, `items.map(...)`, etc.) when the
-    /// enclosing collection's type is known.
-    ///
-    /// Args:
-    /// - `file`: File containing the inline callback scope.
-    /// - `scope`: Inline local scope (`<outer>.<local@N>`).
-    /// - `param`: Parameter identifier bound to `"?"` in `scope`.
-    /// - `depth`: Current recursion depth.
-    ///
-    /// Returns:
-    /// Concrete element types if the enclosing call is a typed collection callback, else `None`.
-    fn callback_element_types(
-        &mut self,
-        file: &'a File,
-        scope: &str,
-        param: &str,
-        depth: u8,
-    ) -> Option<Vec<String>> {
-        let (outer_scope, _) = scope.rsplit_once(".<local@")?;
-        let mut min_start = u32::MAX;
-        let mut max_end = 0_u32;
-        for s in &file.facts.sites {
-            if file.facts.scope_name(s.scope) == scope {
-                min_start = min_start.min(s.start);
-                max_end = max_end.max(s.end);
-            }
-        }
-        if min_start > max_end {
-            return None;
-        }
-        let call_site = file
-            .facts
-            .sites
-            .iter()
-            .filter(|s| {
-                s.kind == SiteKind::Call
-                    && file.facts.scope_name(s.scope) == outer_scope
-                    && s.start <= min_start
-                    && max_end <= s.end
-            })
-            .min_by_key(|s| s.end - s.start)?;
-        let (recv, method) = call_site.expr.rsplit_once('.')?;
-        if !matches!(
-            method,
-            "forEach" | "map" | "filter" | "find" | "some" | "every" | "flatMap" | "findIndex"
-        ) {
-            return None;
-        }
-        let cb_arg = call_site.args.first()?;
-        if first_callback_param(cb_arg) != Some(param) {
-            return None;
-        }
-        let mut out = vec![];
-        for container in self.infer(file, outer_scope, recv, depth + 1) {
-            out.extend(element(&container, None, true));
-        }
-        if out.is_empty() || out.iter().all(|t| t == UNKNOWN) {
-            return None;
-        }
-        Some(out)
-    }
-
     /// Invoke a resolved callable value (`__call__`, or `type[C]` construction) and substitute
     /// any `Self` in its return type with `ty`.
     ///
@@ -471,13 +420,8 @@ impl<'a> Lookup<'a> {
     /// Returns:
     /// Resulting candidate return types from calling `ty`.
     fn call_value(&mut self, ty: &str, depth: u8) -> Vec<String> {
-        if let Some((base, args)) = generic(ty)
-            && matches!(
-                self.view.library_name(base).unwrap_or(base),
-                "type" | "builtins.type" | "typing.Type" | "typing_extensions.Type"
-            )
-        {
-            return parts(args, '|').into_iter().map(str::to_owned).collect();
+        if let Some(arms) = unwrap_type_of(self.view, ty) {
+            return arms.into_iter().map(str::to_owned).collect();
         }
         if let Some(method) = self.view.member(ty, "__call__") {
             return self
@@ -491,9 +435,11 @@ impl<'a> Lookup<'a> {
 
     /// Resolve the type produced by referencing or calling an indexed declaration `id`.
     ///
-    /// Classes return `[id]` even when `!called` (allowing `cls = MyClass` aliases to stay
-    /// visible); other non-getter units return `["?"]` when `!called` because referencing a
-    /// function does not invoke it. Recognizes `@contextlib.contextmanager` and
+    /// Calling a class (`called == true`) returns `[id]` (an instance). Referencing a Python
+    /// class without calling it (`!called`) returns `[type[id]]` so class-object aliases
+    /// (`cls = MyClass`, `CLASSES = [MyClass]`) stay distinct from instances (`x = MyClass()`).
+    /// Other non-getter units return `["?"]` when `!called` because referencing a function
+    /// does not invoke it. Recognizes `@contextlib.contextmanager` and
     /// `@contextlib.asynccontextmanager` (including alongside safe stacked decorators such as
     /// `@staticmethod`/`@classmethod`, wrapping the yielded type in `ContextManager`).
     /// When `u.overloads` is non-empty, resolves return types from the overload signatures
@@ -515,9 +461,13 @@ impl<'a> Lookup<'a> {
         let file = &self.view.files[path];
         let u = &file.facts.units[*i];
         if u.kind == "class" {
+            if !called && file.language.is_python() {
+                return vec![format!("type[{id}]")];
+            }
             return vec![id.into()];
         }
-        if !called && u.kind != "get" {
+        let kind = self.view.unit_kind(id).unwrap_or(u.kind);
+        if !called && kind != "get" {
             return unknown();
         }
         let mut context_mgr = None;
@@ -882,10 +832,34 @@ impl<'a> Lookup<'a> {
         if let Some((_, args)) = call
             && matches!(
                 self.view.library_name(&resolved),
-                Some("typing.cast" | "cast")
+                Some("typing.cast" | "typing_extensions.cast" | "cast")
             )
         {
+            if let Some(info) = &mut self.evidence
+                && let Some((path, _)) = self.view.defs.get(&f.module)
+                && let Some(site) = f.facts.sites.iter().find(|s| {
+                    s.kind == SiteKind::Call
+                        && f.facts.scope_name(s.scope) == scope
+                        && s.expr == name
+                })
+            {
+                let item = json!({"path":path,"start":site.start,"content_hash":f.hash,"name":join(scope, e)});
+                if !info.claims.contains(&item) {
+                    info.claims.push(item);
+                }
+            }
             return self.annotation(f, scope, parts(args, ',')[0], depth + 1);
+        }
+        if f.language.is_rust()
+            && let Some((_, args)) = call
+            && !self.view.defs.contains_key(&resolved)
+            && !self.view.defs.contains_key(parent(&resolved))
+            && is_rust_smart_pointer_new(&resolved)
+        {
+            let inner = parts(args, ',');
+            if inner.len() == 1 && !inner[0].is_empty() {
+                return self.infer(f, scope, inner[0], depth + 1);
+            }
         }
         if call.is_some() && self.view.binding(f, scope, name).is_some() {
             let mut out = vec![];
@@ -905,13 +879,24 @@ impl<'a> Lookup<'a> {
             };
             let call_args: Vec<&str> = call.map(|(_, args)| parts(args, ',')).unwrap_or_default();
             let mut out = vec![];
-            for k in self.infer(f, scope, recv, depth + 1) {
+            let recv_types: Vec<String> = self
+                .infer(f, scope, recv, depth + 1)
+                .into_iter()
+                .flat_map(|raw_k| {
+                    if let Some(arms) = unwrap_type_of(self.view, &raw_k) {
+                        arms.into_iter().map(str::to_owned).collect()
+                    } else {
+                        vec![raw_k]
+                    }
+                })
+                .collect();
+            for k in recv_types {
                 if k == BUDGET {
                     out.push(k);
                     continue;
                 }
                 if let Some(id) = self.view.readable_member(&k, m) {
-                    let is_getter = self.view.unit(&id).is_some_and(|u| u.kind == "get");
+                    let is_getter = self.view.unit_kind(&id) == Some("get");
                     for ty in self.result(&id, call.is_some(), depth) {
                         let resolved = substitute_self(&ty, &k);
                         if call.is_some() && is_getter {
@@ -1201,7 +1186,7 @@ impl View {
     fn preserves_decorator(&self, f: &File, u: &Unit, raw: &str) -> bool {
         let name = self.resolve(f, parent(&u.name), raw);
         if matches!(
-            name.as_str(),
+            self.library_name(&name).unwrap_or(&name),
             "property"
                 | "staticmethod"
                 | "classmethod"
@@ -1209,6 +1194,7 @@ impl View {
                 | "builtins.staticmethod"
                 | "builtins.classmethod"
                 | "typing.overload"
+                | "typing_extensions.overload"
                 | "typing.override"
                 | "typing_extensions.override"
                 | "typing.final"
@@ -1217,7 +1203,11 @@ impl View {
                 | "functools.lru_cache"
                 | "functools.cache"
                 | "functools.cached_property"
-        ) || matches!(last(raw), "setter" | "deleter" | "getter")
+        ) || (matches!(last(raw), "setter" | "deleter" | "getter")
+            && matches!(
+                self.unit_kind(&join(&f.module, &u.name)),
+                Some("get" | "set" | "delete")
+            ))
             || self.preserving_decorators.contains(&name)
         {
             return true;
@@ -1379,33 +1369,6 @@ impl View {
         };
         info.types = lookup.infer(f, scope, expr, 0);
         info
-    }
-
-    /// Infer the element type of an unannotated TypeScript callback parameter when the
-    /// enclosing collection call (`items.forEach(x => ...)` / `items.map(...)`) has known elements.
-    ///
-    /// Args:
-    /// - `f`: File containing the callback parameter.
-    /// - `scope`: Enclosing `<local@N>` scope of the callback parameter.
-    /// - `param`: Parameter identifier name.
-    ///
-    /// Returns:
-    /// Element candidate types when the enclosing container has resolved element types, else `None`.
-    pub(super) fn ts_callback_element_types(
-        &self,
-        f: &File,
-        scope: &str,
-        param: &str,
-    ) -> Option<Vec<String>> {
-        let mut lookup = Lookup {
-            view: self,
-            remaining: 128,
-            active: Vec::new(),
-            cycled: false,
-            evidence: None,
-            cache: None,
-        };
-        lookup.callback_element_types(f, scope, param, 0)
     }
 }
 

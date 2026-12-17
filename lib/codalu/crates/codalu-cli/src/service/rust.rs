@@ -119,7 +119,7 @@ pub(super) fn super_refs(facts: &Facts) -> BTreeSet<String> {
         .flatten()
         .chain(facts.type_bounds.values())
         .chain(facts.value_aliases.values().flatten())
-        .chain(facts.impl_traits.values())
+        .chain(facts.impl_traits.values().map(|(_, t)| t))
     {
         collect_super_tokens(ty, &mut out);
     }
