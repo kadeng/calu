@@ -632,10 +632,13 @@ cancellations return JSON-RPC errors — never an empty success list.
   `unknown`-receiver analysis into a structured scan an LLM or developer can run to find
   where formalizing a contract (with an existing `Protocol`, a new `Protocol`, or a concrete
   type annotation) would make implicit assumptions explicit and reduce future `unknown`s:
-  1. **Scope & detection:** Scan member calls (`obj.close()`, `obj.flush()`) and attribute
-     reads (`obj.status`) in review scope whose receiver has no concrete class or named
-     protocol in `bases` (unannotated parameter, `Any`/`object`, or return value of an
-     unannotated factory). Unlike `lint`'s `receiver` check, include calls to non-project /
+  1. **Scope & detection:** Scan Python (`.py`, `.pyi`) and TypeScript (`.ts`, `.tsx`,
+     `.mts`, `.cts`) files in review scope for member calls (`obj.close()`, `obj.flush()`)
+     and attribute accesses (`obj.status`) whose receiver has no concrete class or named
+     protocol in `bases` (unannotated parameter, `Any`/`any`/`unknown`/`object`, or return
+     value of an unannotated factory). Skip plain JavaScript (no type annotation syntax —
+     scanning `.js` would just be one huge finding) and statically typed nominal languages
+     (Rust, Kotlin, Java). Unlike `lint`'s `receiver` check, include calls to non-project /
      stdlib method names (like `close`, `read`, `write`) by default (`include_external: true`)
      so file-like and context-like duck typing is surfaced too. Optional `path` filter scopes
      the scan to one file or subtree.
