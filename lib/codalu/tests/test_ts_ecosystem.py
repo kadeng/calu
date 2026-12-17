@@ -403,12 +403,18 @@ export function Reader() { return <View.Panel /> }
 """,
             "chat.tsx": """import { useEffect } from "./react"
 import type { Room } from "./socket"
-export function Chat(props:{room:Room}) {
-    const room:Room = props.room
+export function Chat({ room }: { room: Room }) {
     useEffect(() => {
         room.connect()
         return () => room.disconnect()
     }, [room])
+    return null
+}
+export function ChatProps(props: { room: Room }) {
+    useEffect(() => {
+        props.room.connect()
+        return () => props.room.disconnect()
+    }, [props.room])
     return null
 }
 """,
@@ -418,7 +424,9 @@ export function Chat(props:{room:Room}) {
             files, "socket.ts", "disconnect(): void {}", "disconnect(): void { return }", *targets
         )
         for target in targets:
-            self.assert_calls(review, target, [("chat.Chat", "reaches")])
+            self.assert_calls(
+                review, target, [("chat.Chat", "reaches"), ("chat.ChatProps", "reaches")]
+            )
 
     def test_memo_component_reference(self):
         """The file initializer picks the component passed to memo."""
@@ -652,4 +660,214 @@ export function refreshSession() { return getSession().refresh() }
         review = self.change(files, "model.ts", "return 2", "return 3", target)
         self.assert_calls(
             review, target, [("app.refreshAccount", "ruled_out"), ("app.refreshSession", "reaches")]
+        )
+
+    def test_arrow_class_fields_and_static_methods(self):
+        """Treat arrow fields as bound methods and exclude static methods from interfaces."""
+        source = """export interface Closeable {
+    /** Close this handle. */
+    close(): void
+}
+export class Base {
+    close(): void {}
+}
+export class Handle extends Base implements Closeable {
+    helper(): void {}
+    close = () => { this.helper() }
+}
+export class StructuralHandle {
+    close = () => {}
+}
+export class StaticOnly {
+    static close(): void {}
+}
+export function finish(c: Closeable): void { c.close() }
+export function viaSub(h: Handle): void { h.close() }
+export function viaStatic(): void { StaticOnly.close() }
+"""
+        edited = source.replace("helper(): void {}", "helper(): void { return }")
+        review = self.compare(
+            {"app.ts": source},
+            {"app.ts": edited},
+            [
+                "app.Base.close",
+                "app.Handle.close",
+                "app.Handle.helper",
+                "app.StructuralHandle.close",
+                "app.StaticOnly.close",
+            ],
+            outline=["app.ts"],
+        )
+        unit_names = {u["name"]: u["kind"] for u in review.outlines["app.ts"]["units"]}
+        self.assertEqual(unit_names["Handle.close"], "method")
+        self.assertEqual(unit_names["StaticOnly.close"], "static")
+        # Modifying Handle.helper reaches only Handle.close (bound via `this`), not module scope.
+        self.assert_calls(review, "app.Handle.helper", [("app.Handle.close", "reaches")])
+        # Calling h.close() on Handle resolves to override Handle.close, ruling out Base.close;
+        # StaticOnly.close() rules out Base.close while finish(c: Closeable) covers Base.close.
+        self.assert_calls(
+            review,
+            "app.Base.close",
+            [
+                ("app.finish", "covered"),
+                ("app.viaSub", "ruled_out"),
+                ("app.viaStatic", "ruled_out"),
+            ],
+        )
+        self.assert_calls(
+            review,
+            "app.Handle.close",
+            [("app.finish", "covered"), ("app.viaSub", "reaches"), ("app.viaStatic", "ruled_out")],
+        )
+        # StructuralHandle arrow field matches Closeable; StaticOnly.close must NOT match Closeable.
+        self.assert_calls(
+            review,
+            "app.StructuralHandle.close",
+            [
+                ("app.finish", "covered"),
+                ("app.viaSub", "ruled_out"),
+                ("app.viaStatic", "ruled_out"),
+            ],
+        )
+        self.assert_calls(
+            review,
+            "app.StaticOnly.close",
+            [
+                ("app.finish", "ruled_out"),
+                ("app.viaSub", "ruled_out"),
+                ("app.viaStatic", "reaches"),
+            ],
+        )
+        compat = {
+            (o["implementation"], o["declaration"])
+            for o in review.bindings[False]["obligations"]
+            if o["declaration"] == "app.Closeable.close"
+        }
+        self.assertIn(("app.Handle.close", "app.Closeable.close"), compat)
+        self.assertNotIn(("app.StaticOnly.close", "app.Closeable.close"), compat)
+
+    def test_commonjs_exports_and_require_aliases(self):
+        """Track CommonJS module.exports, exports.x, export =, and destructured require aliases."""
+        files = {
+            "store.cjs": """function save() {}
+function drop() {}
+module.exports = { save, remove: drop }
+""",
+            "props.cjs": """exports.ping = function() {}
+""",
+            "solo.cjs": """function solo() {}
+module.exports = solo
+""",
+            "compat.ts": """export = class Client {
+    run(): void {}
+}
+""",
+            "app.cjs": """const { save: renamedSave } = require("./store")
+const { remove } = require("./store")
+const props = require("./props")
+const runSolo = require("./solo")
+function callRenamed() { renamedSave() }
+function callAlias() { remove() }
+function callProp() { props.ping() }
+function callSolo() { runSolo() }
+function shadowed(require) {
+    const { save } = require("./store")
+    return save()
+}
+module.exports = { callRenamed, callAlias, callProp, callSolo, shadowed }
+""",
+            "ts_app.ts": """import Client = require("./compat")
+export function exec(): void { new Client().run() }
+""",
+        }
+        targets = ["store.save", "store.drop", "props.ping", "solo.solo", "compat.Client.run"]
+        edited_store = files["store.cjs"].replace(
+            "function save() {}", "function save() { return 1 }"
+        )
+        review = self.compare(
+            files,
+            {"store.cjs": edited_store},
+            targets,
+        )
+        self.assert_calls(
+            review,
+            "store.save",
+            [("app.callRenamed", "reaches"), ("app.shadowed", "unknown")],
+        )
+        self.assert_calls(
+            review,
+            "store.drop",
+            [("app.callAlias", "reaches")],
+        )
+        self.assert_calls(review, "props.ping", [("app.callProp", "reaches")])
+        self.assert_calls(review, "solo.solo", [("app.callSolo", "reaches")])
+        self.assert_calls(review, "compat.Client.run", [("ts_app.exec", "reaches")])
+
+    def test_destructuring_params_locals_loops_and_assign(self):
+        """Destructured object/array bindings resolve methods and emit member reads."""
+        files = {
+            "ns.ts": "export function save() {}\nexport function ignore() {}",
+            "app.ts": """import * as ns from "./ns"
+export interface Closeable {
+    /** Close resource. */
+    close(): void
+}
+export class File implements Closeable {
+    close(): void {}
+}
+export class Other {
+    close(): void {}
+}
+export function viaParam({ close }: Closeable): void { close() }
+export function viaRenamed({ close: shut }: File): void { shut() }
+export function viaLocal(f: File): void {
+    const { close } = f
+    close()
+}
+export function viaLoop(files: File[]): void {
+    for (const { close } of files) close()
+}
+export function viaArray(pair: [File, Other]): void {
+    const [first] = pair
+    first.close()
+}
+export function viaAssign(f: File): void {
+    let close = () => {}
+    ({ close } = f)
+    close()
+}
+export function viaNs(): void {
+    const { save: s } = ns
+    s()
+}
+export function negative({ close }: Other): void { close() }
+""",
+        }
+        edited_app = files["app.ts"].replace(
+            "close(): void {}\n}", "close(): void { return }\n}", 1
+        )
+        review = self.compare(
+            files,
+            {"app.ts": edited_app},
+            ["app.File.close", "ns.save"],
+        )
+        self.assert_calls(
+            review,
+            "app.File.close",
+            [
+                ("app.viaParam", "covered"),
+                ("app.viaRenamed", "reaches"),
+                ("app.viaLocal", "reaches"),
+                ("app.viaLoop", "reaches"),
+                ("app.viaArray", "reaches"),
+                ("app.viaAssign", "reaches"),
+                ("app.negative", "ruled_out"),
+            ],
+            kinds=("call", "read"),
+        )
+        self.assert_calls(
+            review,
+            "ns.save",
+            [("app.viaNs", "reaches")],
+            kinds=("call", "read"),
         )
