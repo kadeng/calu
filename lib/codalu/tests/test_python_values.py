@@ -749,10 +749,10 @@ def proxy(*args, **kwargs):
     return target(*args, **kwargs)
 
 @log_calls
+@retry(3)
 def fetch_token(user: str) -> str:
     return user
 
-@retry(3)
 def sync_data() -> None:
     call_with_log(target, 1)
 
@@ -764,15 +764,27 @@ def main():
         result = self.compare(
             {"app.py": source},
             {"app.py": source.replace("return x + 1", "return x + 2")},
-            ["app.log_calls", "app.retry", "app.target", "app.fetch_token", "app.call_with_log"],
+            [
+                "app.log_calls",
+                "app.log_calls.wrapper",
+                "app.retry",
+                "app.target",
+                "app.fetch_token",
+                "app.call_with_log",
+            ],
         )
-        # Decorator sites carry on_definition naming the decorated function.
+        # Stacked plain and factory decorators both carry on_definition naming fetch_token.
         (dec_site,) = result.sites("app.log_calls", kind="decorate")
         self.assertEqual(dec_site["answer"], "reaches")
         self.assertEqual(dec_site["on_definition"], "app.fetch_token")
         (factory_site,) = result.sites("app.retry", kind="call")
         self.assertEqual(factory_site["answer"], "reaches")
-        self.assertEqual(factory_site["on_definition"], "app.sync_data")
+        self.assertEqual(factory_site["on_definition"], "app.fetch_token")
+        # Editing the inner closure propagates to the enclosing decorator via `return wrapper`.
+        self.assertEqual(
+            result.answers("app.log_calls.wrapper", kind="reference"),
+            {"app.log_calls": "reaches"},
+        )
         # Callers of fetch_token are found directly even though @log_calls wraps it.
         self.assertEqual(result.answers("app.fetch_token", kind="call"), {"app.main": "reaches"})
         # Named forwarder (proxy) and generic forwarder selector (sync_data) both reach target.

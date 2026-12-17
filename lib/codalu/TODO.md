@@ -145,12 +145,8 @@ ordinary queries **0.5–6.0 ms** (<20 ms), `Console.__call__` **179.5 ms / 6 ow
     p95 48.9 ms, single-file commit 10.3 ms overlay / 0.7 ms impact). Audited sample
     unmatched and excluded word hits — all were genuine non-call noise (imports, string
     literals, other classes' methods, local variables).
-- [ ] **Wire Codalu into Calu in `track` mode** (in Calu's `src/calu/`, outside `lib/codalu`):
-  - Run alongside Calu's existing reference search in `track` mode, supplying last-judged
-    contents, scopes, and cached `declared_bindings` / `excluded_bindings`.
-  - Add bulk LLM prefiltering for `unknown` batches and one-shot oracle checks for
-    `protocol_matches` / `protocol_unmatches`.
-  - Keep existing search as fallback on timeout, crash, or `coverage_gap`.
+- [ ] **Wire Codalu into Calu in `track` mode** (see [CALU_TODO.md](CALU_TODO.md) for the
+  high-level "what and why" notes; held until the active Calu fork merges into `main`).
 
 ### 5. Deferred until Python is solid
 
