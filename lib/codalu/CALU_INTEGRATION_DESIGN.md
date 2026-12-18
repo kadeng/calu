@@ -1642,6 +1642,29 @@ What the table does not show:
 The measurement was made with a scratch script. `scripts/manual/compare_lookup_modes.py`
 does the same for any model and any source folder.
 
+**With a real Claude Code (2026-12-18)**
+
+Six scenarios were run in the test desktop with a real Claude Code, every model on Claude
+Haiku (`agent/ui-test/scenarios/07-codalu.md`; results in section AS of
+`agent/records/notes/test-plan.md`). None failed. What they add to the scripted tests:
+
+- **Enforce mode, end to end.** A changed doc comment of `save` gave "1 unit(s) to judge
+  again (from codalu)". The test run was denied, the review marked the caller `export`
+  ("Writes no other file", and `save` now writes a second one), Claude corrected the two
+  doc comments, and the session ended clean. The lookups after the review also came from
+  Codalu, which only a review planned from Codalu's outlines makes.
+- **Shadow mode's first live rows.** Five rows; search and Codalu named the same unit for
+  `save`. The medians were 733 ms for the search and 9.3 ms for Codalu, on a project of
+  five files.
+- **The fallbacks.** Without the program the session said so at its start and judged
+  files whole, and a Go file was judged in both cases; no step waited longer than 4.2 s.
+
+One defect of the search showed in the rows and is fixed: a unit that the review names
+has no line, and the search then counted the unit's own definition as a use
+(`find_dependents` looks the line up now). Two of the scenarios did not test what they
+were written for; the test plan says which, and the scenario file is corrected. No sweep
+ran in a live session, because these small projects have no undecided place.
+
 **Phase 6: what the numbers say so far (2026-12-18)**
 
 Phase 6 builds a part only if it pays. The shadow log of live sessions is the measure

@@ -451,6 +451,10 @@ async def find_dependents(
         targets = [Unit(change.path, owner, _definition_line(root, change.path, owner))]
     else:
         line = change.line
+        if not line and parses(change.path):
+            # A unit the review or a checker named has no line. Without one the search
+            # would count the definition itself as a use, and the unit as its own user.
+            line = _definition_line(root, change.path, change.qualname)
         if not line and change.after and not parses(change.path):
             # A unit the checker named has no line. The first line of the file that holds
             # the name in code is taken for its definition, which the judge is shown.

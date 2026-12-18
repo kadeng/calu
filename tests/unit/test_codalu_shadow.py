@@ -230,7 +230,7 @@ def test_the_summary_counts_what_has_to_be_explained_and_what_review_would_cost(
         ShadowRow("/work", "m.py", "g", "failed", "CodaluLost: the process ended"),
     ]
     assert summary(rows) == [
-        "3 changed unit(s): 1 compared, 1 without an answer of codalu, 1 failed",
+        "3 lookup(s) of a changed unit: 1 compared, 1 without an answer of codalu, 1 failed",
         "Units to explain (found by the search, not sent to review by codalu): 3 in 1 row(s): "
         "1 without a site, 0 dismissed by the sweep, 1 ruled out by codalu, "
         "1 that define the name",
@@ -242,7 +242,7 @@ def test_the_summary_counts_what_has_to_be_explained_and_what_review_would_cost(
         "Rows with a coverage gap: 1; with a pending protocol match: 0",
     ]
     assert summary(rows[1:]) == [
-        "2 changed unit(s): 0 compared, 1 without an answer of codalu, 1 failed"
+        "2 lookup(s) of a changed unit: 0 compared, 1 without an answer of codalu, 1 failed"
     ]
     assert summary([]) == ["No shadow rows yet."]
 

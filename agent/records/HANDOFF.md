@@ -107,9 +107,17 @@ Where it stands:
   number did not stand for. The design's build notes have the table. The trace check
   was not run again after these fixes; the stricter rule only turns `ruled_out` into
   `unknown`.
-- Live scenarios for a run with a real Claude Code are written and not run:
-  `agent/ui-test/scenarios/07-codalu.md` (CD1 to CD6). They replace the language-server
-  scenarios.
+- The live scenarios CD1 to CD6 (`agent/ui-test/scenarios/07-codalu.md`) were run with a
+  real Claude Code on Haiku in the desktop `calu-uitest-3` by an Opus subagent; the test
+  plan has the results in section AS. None failed. Enforce mode worked end to end: "1
+  unit(s) to judge again (from codalu)", the test run denied with the mark on the
+  caller, and the session clean after Claude corrected the doc comments. Shadow mode
+  stored its first five live rows (median 733 ms for the search, 9.3 ms for codalu). The
+  first form of CD3 never made calu ask codalu and was rewritten; the new form has not
+  been run. No sweep ran in a live session: the small projects had no undecided place.
+  The desktop is back on the scripted server; its key files were left as they were.
+- That run showed a unit named without a line recorded as its own user by the word
+  search. The search looks the line up now (`find_dependents`).
 - The sweep's instructions (`defaults/checkers/system/site-sweep.md`) were read by a real
   model twice, Claude Haiku with the key in `~/.env`: the live test
   `tests/unit/test_codalu_sweep_live.py` passed, and one run on calu's own code dismissed
