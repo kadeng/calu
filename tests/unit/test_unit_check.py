@@ -14,14 +14,20 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from calu.checkers.unit_check import (
     HONEST_WORDING,
     OVER_BUDGET,
+    UNRESOLVED_SHOWN,
     UNSURE,
+    USED_CHARS,
+    USES_CHARS,
     ContractNote,
     UnitReviewer,
     UnitTask,
+    UnitUses,
     UnitVerdict,
+    Used,
     file_reviews,
     tasks_of,
 )
+from calu.defaults.instructions import unit_check_instructions
 from calu.honesty import ReviewFile
 from calu.testing import fake_unit_checker
 from calu.unit_ledger import ContractQuestion, UnitPlan
@@ -100,6 +106,70 @@ def test_a_file_without_a_plan_is_one_task_and_a_file_with_one_a_task_per_unit()
     asked = tasks[3].text()
     assert "the unit `f` of file 2 (b.py) is one whose contract changed" in asked
     assert asked.index("old f") < asked.index("new f")
+
+
+def test_a_units_task_ends_with_the_contracts_of_what_the_unit_uses():
+    """The task of `f` in a file shown as a diff ends with what `f` calls: the contract of
+    a definition in a file the request does not show, in a code fence after the unit's own
+    text. A definition in a file that the batch shows whole is named without its contract,
+    and the unresolved expressions are named in one line. The task of `g`, about which
+    nothing is known, and the contract question about `f` have no such part."""
+    batch = [changed("a.py"), changed("b.py", "-a\n+b\n", whole=False)]
+    plans = {"b.py": plan_of("b.py", ("f", "g"), (("f", "old f", "new f"),))}
+    save = "def save(self, record):\nKeep the record on this machine."
+    uses = {
+        ("b.py", "f"): UnitUses(
+            (Used("shop.Store.save", "shop/store.py", save), Used("a.helper", "a.py", "def h():")),
+            ("other.save", "json.dumps"),
+        )
+    }
+    whole_a, judge_f, judge_g, ask_f = tasks_of(batch, plans, uses)
+    assert (whole_a.file.path, whole_a.symbol, whole_a.uses) == ("a.py", None, None)
+    text = judge_f.text()
+    assert text.index("f now") < text.index("What the unit calls or reads")
+    assert "`shop.Store.save` in shop/store.py:\n```\n" + save + "\n```" in text
+    assert "Defined in a file that is shown in full above: `a.helper`." in text
+    assert "def h():" not in text
+    assert text.endswith(
+        "Not resolved to a definition of this project (code from outside it, or a value "
+        "whose type the code does not show): `other.save`, `json.dumps`."
+    )
+    assert "What the unit calls or reads" not in judge_g.text()
+    assert "What the unit calls or reads" not in ask_f.text()
+    # The same file shown as a diff: its definition is not visible, so the contract is shown.
+    as_diff = [changed("a.py", "-x\n+y\n", whole=False), batch[1]]
+    again = tasks_of(as_diff, plans, uses)[1]
+    assert again.symbol == "f" and "`a.helper` in a.py:\n```\ndef h():\n```" in again.text()
+
+
+def test_the_instructions_name_the_part_of_a_task_that_lists_what_a_unit_uses():
+    """The reviewer's instructions describe the part that `UnitUses.text` writes, in the
+    words the part begins with, so the model knows what the list is."""
+    head = UnitUses(unresolved=("x.y",)).text(()).split(",")[0]
+    assert head == "What the unit calls or reads"
+    assert head.lower() in unit_check_instructions()
+
+
+def test_long_contracts_are_cut_and_what_does_not_fit_is_named():
+    """A contract over `USED_CHARS` is cut and says so. Contracts are shown until
+    `USES_CHARS` are used up; the definitions after that are named with their files, so
+    the reviewer can read them. Of many unresolved expressions the first
+    `UNRESOLVED_SHOWN` are named and the rest counted. Nothing to say gives no text."""
+    long = "def big():\n" + "x" * (2 * USED_CHARS)
+    one = UnitUses((Used("m.big", "m.py", long),)).text(())
+    assert "x" * USED_CHARS not in one and "[cut: the rest is in the file]" in one
+    filling = "y" * (USED_CHARS - 100)
+    many = tuple(Used(f"m.f{i}", "m.py", filling) for i in range(USES_CHARS // USED_CHARS + 3))
+    text = UnitUses(many).text(())
+    shown = text.count(filling)
+    assert 0 < shown < len(many) and shown * len(filling) <= USES_CHARS
+    assert f"`m.f{shown - 1}` in m.py:" in text and f"`m.f{shown}` in m.py:" not in text
+    assert "Not shown here for their length" in text and f"`m.f{shown}` (m.py)" in text
+    unresolved = UnitUses(unresolved=tuple(f"x{i}.call" for i in range(UNRESOLVED_SHOWN + 4)))
+    line = unresolved.text(())
+    assert f"`x{UNRESOLVED_SHOWN - 1}.call` and 4 more." in line
+    assert f"x{UNRESOLVED_SHOWN}.call" not in line
+    assert UnitUses().text(()) == ""
 
 
 def test_a_plan_that_asks_nothing_makes_no_task():

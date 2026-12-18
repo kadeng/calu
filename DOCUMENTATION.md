@@ -2647,7 +2647,10 @@ have no effect at present.
 **Codalu.** [Codalu](lib/codalu/README.md) is a program that reads Python, TypeScript,
 JavaScript and Rust itself. It names the functions, methods and classes of a file, and it
 says which places use one of them. It needs no language server and no model, and it answers
-in milliseconds. The setting `honesty.codalu.mode` says how far a session relies on it:
+in milliseconds. In every mode but `off` it also tells the review what a judged function
+calls: the reviewer gets the signature and documentation of that code with its task and
+does not have to open the files for it. The setting `honesty.codalu.mode` says how far a
+session relies on it:
 
 | `honesty.codalu.mode` | Outlines of files | The code that uses a changed unit |
 |---|---|---|

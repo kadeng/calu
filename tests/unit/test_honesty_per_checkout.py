@@ -2390,18 +2390,24 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
             await release.wait()
             return await self.inner.review(*args, **kwargs)
 
-    def reviewer(of: Session, unit_plans: Any = None, checkout: Checkout | None = None) -> Any:
+    def reviewer(
+        of: Session,
+        unit_plans: Any = None,
+        checkout: Checkout | None = None,
+        unit_uses: Any = None,
+    ) -> Any:
         """Build the session's reviewer; the one of a worktree is held.
 
         Args:
             of: The session the reviewer is built for.
             unit_plans: As `calu.session.review_runs._reviewer`.
             checkout: As `calu.session.review_runs._reviewer`.
+            unit_uses: As `calu.session.review_runs._reviewer`.
 
         Returns:
             The real reviewer, wrapped in `Held` for a checkout that is not the main one.
         """
-        inner = build(of, unit_plans, checkout)
+        inner = build(of, unit_plans, checkout, unit_uses)
         return inner if checkout is None or checkout.main else Held(inner)
 
     monkeypatch.setattr(review_runs, "_reviewer", reviewer)

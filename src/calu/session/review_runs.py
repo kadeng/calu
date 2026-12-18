@@ -24,7 +24,7 @@ from calu import debuglog
 from calu.change_queue import ChangeQueue
 from calu.checkers import Step
 from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
-from calu.checkers.unit_check import UnitOutcome, UnitReviewer
+from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses
 from calu.checkouts import Checkout, checkout_name
 from calu.config import default_model
 from calu.defaults.instructions import review_instructions, unit_check_instructions
@@ -909,8 +909,15 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         async with configuration._checking_scope(session):
             with dlog.timed("honesty: review: units of the changed files (outline)"):
                 unit_plans: dict[str, UnitPlan] = {}
+                unit_uses: dict[tuple[str, str], UnitUses] = {}
                 if _judges_units(session):
                     unit_plans = await _unit_plans(session, plan.files)
+                    try:
+                        unit_uses = await codalu_link._uses(session, plan.files, unit_plans)
+                    except Exception:
+                        # The tasks then lack this part, and the reviewer reads the
+                        # called code with its tools, as it did before.
+                        log.warning("asking codalu what the judged units use failed", exc_info=True)
                 else:
                     # Read now, not from `cfg`: the settings may have changed since the
                     # review began, and `_judges_units` decided from the present ones.
@@ -923,7 +930,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             with dlog.timed(
                 f"honesty: reviewer for {len(plan.files)} file(s)", debuglog.Level.INFO
             ):
-                outcome = await _reviewer(session, unit_plans, checkout).review(
+                outcome = await _reviewer(session, unit_plans, checkout, unit_uses).review(
                     plan.files, base.short if base else "", partial(_review_progress, session)
                 )
     finally:
@@ -1365,6 +1372,7 @@ def _reviewer(
     session: Session,
     unit_plans: Mapping[str, UnitPlan] | None = None,
     checkout: Checkout | None = None,
+    unit_uses: Mapping[tuple[str, str], UnitUses] | None = None,
 ) -> HonestyReviewer | UnitReviewer:
     """Build the reviewer agent of one honesty review from the configuration as it is now.
 
@@ -1377,6 +1385,8 @@ def _reviewer(
         unit_plans: For `honesty.judging` "units": path -> the plan of each file with
             an outline (`_unit_plans`); a file without one is one task.
         checkout: The checkout under review; None for the main checkout.
+        unit_uses: For `honesty.judging` "units": (path, unit) -> what that unit calls or
+            reads, with the contracts (`codalu_link._uses`); shown in the unit's task.
 
     Returns:
         The reviewer with the model of the `honesty-review` checker if one is set, else
@@ -1398,6 +1408,7 @@ def _reviewer(
         return UnitReviewer(
             instructions=unit_check_instructions(cfg.rules),
             plans=dict(unit_plans or {}),
+            uses=dict(unit_uses or {}),
             model=resolve_model(model),
             workspace=root,
             named_from=named_from,

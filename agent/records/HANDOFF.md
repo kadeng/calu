@@ -32,6 +32,32 @@ The owner gave the go on 2026-12-18 ("Push to main, then."), and `main` was move
 to the branch's tip without a merge commit. The branch name below stays in the text as
 it was written.
 
+**In flight on the branch `feature/review-context-and-diagnostics`** (requirement 114,
+PLAN D347; not on `main`):
+
+1. Done: the task of a unit in the per-unit review ends with the contracts of what the
+   unit calls or reads, from codalu's `callees` (`lookups.uses`, `codalu_link._uses`,
+   `unit_check.UnitUses`; scenario `test-scenarios/codalu/callee_contracts`). Not run
+   with a real model yet: whether the reviewer then reads fewer files is unmeasured.
+   The checkers' read tools of the design's section 6.7 are not built.
+2. To build: diagnostic logging of the whole honesty review in the session's debug log
+   (`calu.debuglog`): codalu's worker starts, requests with their durations, view
+   refreshes, every fallback to the word search with its reason, the sweep, the callee
+   lookups, and the review path (plans, batches, tasks, settling, retries). Today
+   `src/calu/codalu/` and most of `codalu_link` write nothing to it.
+3. To build, lowest priority, "maybe later if it's complicated": start-up warnings in
+   VSCode. Show them in the chat (the extension leaves `log` events out of a replay,
+   `NOT_REPLAYED` in `extensions/vscode/src/shared/viewState.ts`; replaying warnings
+   and errors in their place is the simple form), and go through the warnings a fresh
+   installation raises and remove the avoidable ones.
+
+After these the owner wants the waiting time of full enforce mode driven down
+(`honesty.mode` "enforce", `honesty.judging` "units", `honesty.codalu.mode` "enforce",
+no shadow mode); his first idea is item 1 above. The same day he asked whether the checks
+of several edits of one turn are combined, and whether they could be. They are not: each
+edit of the edit tools is checked by itself before its write. The section "Batched checks
+of consecutive edits" below has his design of 2026-12-07 for it and its open points.
+
 This section is newer than everything below it. The sections below describe other work
 and were not checked again.
 
