@@ -119,6 +119,11 @@ impl View {
     /// | a class whose ancestors are all known | exactly when the arm is `C` or an ancestor of `C` |
     /// | anything else | not known |
     ///
+    /// The table needs every class that runs the constructor and every ancestor of each.
+    /// A wildcard import can bind any name of its file, the name of a base included, so a
+    /// class of that file may be below a class Codalu doesn't see it under. With one
+    /// such import anywhere in the project's Python files nothing is ruled out here.
+    ///
     /// Args:
     /// - `types`: Resolved candidate types of the called expression.
     /// - `classes`: Classes whose construction would run the queried constructor.
@@ -126,10 +131,11 @@ impl View {
     /// Returns:
     /// True only when there is at least one candidate type, every one is a library
     /// `Callable` with a kept return type (`types::kept_callable_return`), every class is
-    /// a `nominal_python_class`, and by the table no instance of any of the classes is
-    /// any arm. A class with a metaclass, a decorator or an unknown base is never ruled
-    /// out this way, and neither is a call through a value that may return a protocol or
-    /// a class with such an ancestor.
+    /// a `nominal_python_class`, by the table no instance of any of the classes is any
+    /// arm, and no Python file of the project has a wildcard import. A class with a
+    /// metaclass, a decorator, a `__new__`, a second definition or an unknown base is
+    /// never ruled out this way, and neither is a call through a value that may return a
+    /// protocol or a class with such an ancestor.
     pub(super) fn callable_cannot_construct(&self, types: &[String], classes: &Set<&str>) -> bool {
         if types.is_empty() || !classes.iter().all(|class| self.nominal_python_class(class)) {
             return false;
@@ -144,16 +150,26 @@ impl View {
                                 .all(|class| !self.linearizations[*class].iter().any(|c| c == arm)))
                 })
             })
+        }) && !self.files.iter().any(|(path, file)| {
+            !path.starts_with("@deps/")
+                && file.language.is_python()
+                && file.facts.imports.contains_key("*")
         })
     }
 
     /// Check that a Python class is created the plain way and has only known ancestors.
     ///
     /// For such a class, calling it gives an instance of it, and that instance is an
-    /// instance of exactly the classes in its linearization. A metaclass or a decorator
-    /// can make the call return something else. A protocol admits values by their shape.
-    /// A base Codalu hasn't read could be a `str`, or could register other classes as its
-    /// own.
+    /// instance of exactly the classes in its linearization. A metaclass, a decorator or
+    /// a `__new__` of its own can make the call return something else. A protocol admits
+    /// values by their shape. A base Codalu hasn't read could be a `str`, or could
+    /// register other classes as its own.
+    ///
+    /// The linearization itself has to be the one the program runs with. It is not known
+    /// to be when the class's name has a second definition, as in the two branches of an
+    /// `if`: the class statement that names it as a base gets whichever one ran. A
+    /// wildcard import in the class's file makes it uncertain too; the caller checks that
+    /// for the whole project (`callable_cannot_construct`).
     ///
     /// Args:
     /// - `class`: Qualified class name.
@@ -161,20 +177,48 @@ impl View {
     /// Returns:
     /// True when `class` has a linearization in which every entry is `object`, one of
     /// Python's built-in exception classes (`python_exception`), or a Python class Codalu
-    /// has read that is no protocol and has no decorator and no metaclass.
+    /// has read that is a `plain_python_class`.
     pub(super) fn nominal_python_class(&self, class: &str) -> bool {
         self.linearizations.get(class).is_some_and(|order| {
             order.iter().all(|c| {
                 matches!(c.as_str(), "object" | "builtins.object")
                     || python_exception(c)
-                    || (!self.protocols.contains(c)
-                        && self.bases.contains_key(c)
-                        && self.defs[c].0.ends_with(".py")
-                        && self.unit(c).is_some_and(|u| {
-                            u.decorators.is_empty() && calls::class_metaclass(u).is_none()
-                        }))
+                    || self.plain_python_class(c)
             })
         })
+    }
+
+    /// Check one Python class Codalu has read for everything that makes its instances or
+    /// its bases uncertain, without looking at its ancestors.
+    ///
+    /// Args:
+    /// - `class`: Qualified class name.
+    ///
+    /// Returns:
+    /// True when `class` is a class of a Python file that:
+    /// - is no protocol and has no decorator and no metaclass;
+    /// - has no `__new__` of its own, neither defined nor assigned in its body;
+    /// - is the only definition of its name: its id has no `#N` suffix, on the class or on
+    ///   a unit around it, and no `#2` variant of it exists.
+    fn plain_python_class(&self, class: &str) -> bool {
+        let Some((path, index)) = self.defs.get(class) else {
+            return false;
+        };
+        let facts = &self.files[path].facts;
+        let Some(unit) = facts.units.get(*index) else {
+            return false;
+        };
+        let new = format!("{}.__new__", unit.name);
+        path.ends_with(".py")
+            && self.bases.contains_key(class)
+            && !self.protocols.contains(class)
+            && unit.decorators.is_empty()
+            && calls::class_metaclass(unit).is_none()
+            && !class.contains('#')
+            && !self.defs.contains_key(&format!("{class}#2"))
+            && !self.defs.contains_key(&format!("{class}.__new__"))
+            && !facts.types.contains_key(&new)
+            && !facts.value_aliases.contains_key(&new)
     }
 
     /// Check that a Python annotation describes an ordinary instance.

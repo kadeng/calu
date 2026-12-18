@@ -861,6 +861,30 @@ Two follow-ups this opens:
   attribute of `self`, a local name, a parameter typed `Any`), and no rule on
   `Callable` reaches them. The sweep reads those.
 
+  **Three wrong answers of these rules, found by a review the same day, and what the
+  rule refuses since.** Each was reproduced with the program: a site answered `ruled_out`
+  although the call could construct the class.
+
+  | Case | Why the rule was wrong | Since the fix |
+  |---|---|---|
+  | `class Made: def __new__(cls) -> Shape` | Calling `Made` returns what `__new__` returns, so `Made` fits a value declared to return a `Shape`. | A class with a `__new__` of its own, defined or assigned in its body, is not "created the plain way": never ruled out. |
+  | `Base` defined in both branches of an `if`, once below `Shape`; `class Chosen(Base)` | Codalu took the first definition for the base. | A class whose name has a second definition has no known ancestors: never ruled out, as a class or as an arm of `R`. |
+  | `from errors import *`, where `errors` has a class `TimeoutError` of its own; `class RetryTimeout(TimeoutError)` | Codalu does not resolve a Python wildcard import. The base kept its bare name and was taken for Python's own exception. The same import can hide a subclass: `class Both(TimeoutError, Shape)` runs `AppError.__init__` and is a `Shape`. | With a wildcard import in any Python file of the project, this rule rules nothing out. |
+
+  The scenario `python/callable_return_unsure_class` has the three cases. Its two states
+  differ in one import line of one file, and the answers for a class of another file
+  change with it.
+
+  The third refusal is wide, and it costs Calu's own checkout the whole rule at present:
+  two fixture files below `lib/codalu/test-scenarios` have a wildcard import, and a
+  session's view holds every file of the checkout. Measured again after the fix, the
+  three constructors of the table above have 0 sites ruled out by a `Callable`'s return
+  type (876, 350 and 366 sites through a value). A project without a wildcard import
+  keeps the numbers of the table. The narrower condition would need Codalu to resolve a
+  wildcard import of a module it has read; then the base has its real name and the
+  refusal can go. That is not built. Until then these sites go to the sweep, which costs
+  lines in one model request and no correctness.
+
 ### 6.6 `ObligationLedger`: judging `impl <= declaration` once
 
 A `covered` site may be skipped only while its obligation holds a passing verdict. Calu has
