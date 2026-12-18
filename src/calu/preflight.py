@@ -374,10 +374,14 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
     """Warn when code honesty is switched on by halves.
 
     The honesty checker (an extra checker of the edit route) and `honesty.mode` are set separately.
-    The honesty checker alone judges honesty (agent/records/PLAN.md D224). With the mode on and
-    the checker disabled, no step is judged for honesty, no edit verifies its file, and only the
-    honesty review and a person's trust decide. With the checker enabled and the mode off, its
-    marks are dropped.
+    With `honesty.judging` "edits" the honesty checker judges each edit (agent/records/PLAN.md
+    D224). With the mode on and the checker disabled, no step is judged for honesty, no edit
+    verifies its file, and only the honesty review and a person's trust decide. With the
+    checker enabled and the mode off, its marks are dropped.
+
+    With `honesty.judging` "units" the honesty review judges edits and the honesty checker is
+    not asked about them (requirement 115), so a disabled checker is no half and gives no
+    warning.
 
     Args:
         config: The session configuration.
@@ -390,7 +394,7 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
     """
     mode = config.honesty.mode
     enabled = "honesty" in set(checkers)
-    if mode != "off" and not enabled:
+    if mode != "off" and not enabled and config.honesty.judging != "units":
         return [
             f"honesty.mode is '{mode}', but the honesty checker is disabled, so nothing judges "
             "honesty per step: no mark is recorded, no edit verifies its file, and only the "

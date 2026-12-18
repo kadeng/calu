@@ -68,12 +68,31 @@ PLAN D347; not on `main`):
    sandbox blocks every outgoing connection of a command ..."
    (`preflight.network_warnings`, D39). It was put there on purpose.
 
-After these the owner wants the waiting time of full enforce mode driven down
-(`honesty.mode` "enforce", `honesty.judging` "units", `honesty.codalu.mode` "enforce",
-no shadow mode); his first idea is item 1 above. The same day he asked whether the checks
-of several edits of one turn are combined, and whether they could be. They are not: each
-edit of the edit tools is checked by itself before its write. The section "Batched checks
-of consecutive edits" below has his design of 2026-12-07 for it and its open points.
+**The work now: less waiting in full enforce mode** (`honesty.mode` "enforce",
+`honesty.judging` "units", `honesty.codalu.mode` "enforce"; requirement 115, PLAN D348).
+The owner's rule for it: do what speeds up a real session, and measure in the debug log.
+
+- Done: with "units" no edit waits for an honesty judgement. The gate does not ask the
+  honesty checker; the review judges the edits it gathered for `honesty.settle_s`
+  (1.2 s). Measured once with Haiku (`test-plan.md`, AV4): the edits wait less than half
+  as long, the turn is not faster, because the review costs more than the calls it
+  replaced.
+- Next, in the order of what that measurement showed:
+  1. One model call per changed unit. Today the review sends an honesty task and a
+     contract question for the same unit (`unit_check.tasks_of`: `UnitPlan.judge` and
+     `UnitPlan.ask`); the answer type `UnitVerdict` has room for both.
+  2. The second round after a changed contract: the file's top level is recorded as to
+     judge again as "the unit around the changed one" (`_follow_unit`, `extra`), which
+     cost a round, two requests and two reads for a top level that says nothing about
+     the function.
+  3. The batch of a message's edits for the edit checker (the section "Batched checks
+     of consecutive edits" below, with the measurement of when edits reach calu).
+- After each step: the same measurement again. The script is not in the repository (it
+  ran from the session's scratch directory); it is a scripted turn of three Edit calls
+  and `make test` on `test-scenarios/codalu/callee_contracts` with real models, in the
+  form of `tests/unit/test_honesty_chain_live.py`, and should become a live test there.
+- Not started, no effect on waiting: the honesty checker loses its ability to escalate
+  where it still runs (`honesty.judging` "edits", a person's saves).
 
 This section is newer than everything below it. The sections below describe other work
 and were not checked again.

@@ -1283,6 +1283,19 @@ broken down or extended. Derived requirements and design decisions belong in
     per file ) and check them as a single call which then allows, disallows or escalates
     all edits of the batch simultaneously."
 
+    Claude then asked whether the honesty checker's escalation of an edit, for code that
+    looks deliberate, may move to after the write. The owner: "A honesty checker needs no
+    ability to escalate or deny, this is what the edit checkers are for. We might just
+    introduce a configurable collection time threshold, when we get an edit that would
+    trigger a honesty check, we wait this amount of time to gather additional edits to
+    the same file, then run the honesty check. A default time of maybe 1.2 seconds
+    should be ok to start with."
+
+    And on the order of the work: "With all that, ensure to priorize work that actually
+    has a chance to speed up and reduce delays dueing honesty and edit checking in
+    practice. Use your judgement, measure (in logs) during scenario and real world
+    tests."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

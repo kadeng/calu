@@ -1412,8 +1412,9 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
     when `git commit` is the whole command line. A person then runs the same two commands
     in a terminal. calu does not certify that commit. It is still a commit, and a commit
     changes no working file. Its move of HEAD gives no file a settled content. No `log`
-    line names a move, and no review model is asked anything. The code run after it
-    passes."""
+    line names a move, and the review model is asked nothing after the commit: the edit
+    was judged before it, when the second `make test` needed a clean state. The code run
+    after the commit passes."""
     seen = Seen()
     compound = "git add -A && git commit -m x"
     session, rec, _store = await session_on(
@@ -1422,6 +1423,7 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
             [
                 bash("make test"),
                 write("src/parser.py", CHANGED),
+                bash("make test"),
                 bash(compound, run=["sh", "-c", "git add -A && " + " ".join(COMMIT)]),
             ],
             [bash("make test")],
@@ -1431,23 +1433,26 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
         settle_s=3600,
         dependents_judge=False,
     )
+    before_commit = 0
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(TurnResult, 1)
         assert git(repo, "log", "-1", "--format=%s") == "first", "the step committed"
+        before_commit = len(list(seen))
+        assert before_commit > 0, "the review of the edit ran for the second `make test`"
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "x")
         await session.send_chat(ChatSendParams(text="again"))
         await rec.wait_for(TurnResult, 2)
         await session.stop()
-    assert "other commands besides the commit" in checks(rec)[2].reason
+    assert "other commands besides the commit" in checks(rec)[3].reason
     assert git(repo, "log", "-1", "--format=%s") == "x"
     assert "certified as trusted" not in logs(rec)
     assert head_moved(rec) == []
     assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
-    assert list(seen) == []
-    assert decisions(rec) == ["PASS", "PASS", "DENY", "PASS"]
+    assert len(list(seen)) == before_commit
+    assert decisions(rec) == ["PASS", "PASS", "PASS", "DENY", "PASS"]
 
 
 async def test_an_uncertified_commit_in_a_dirty_state_settles_nothing(repo: Path) -> None:
