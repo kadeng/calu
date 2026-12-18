@@ -25,6 +25,7 @@ from calu.logfile import one_line
 from calu.preflight import honesty_warnings
 from calu.protocol.messages import ChatQueue, Log, State
 from calu.session import (
+    codalu_link,
     decoy_watch,
     dependents,
     events,
@@ -412,7 +413,8 @@ async def stop(session: Session) -> None:
     not narrated yet is dropped. Waits for the background work of the last turn (narration,
     storing the turn, folding), at most `BACKGROUND_TIMEOUT_S` seconds, and for the
     session trace to be written to its end, at most `TRACE_END_TIMEOUT_S` seconds. Stops
-    the language server that `_dependents_index` or `honesty_graph` started, if one runs.
+    the language server that `_dependents_index` or `honesty_graph` started, if one runs,
+    and gives back the session's codalu ledgers (`codalu_link._close`).
     A background review of changed files that is due and has not started is not
     started any more (`ChangeQueue.drop`, for every checkout); the next session finds
     those files again. Empties the write log of the run (`RunState.writes`).
@@ -440,6 +442,7 @@ async def stop(session: Session) -> None:
         # The run's last act is to write what its trace still holds (`_run`).
         await session._trace_closed.wait()
     await anyio.to_thread.run_sync(partial(dependents._close_navigator, session))
+    await codalu_link._close(session)
     if session.state not in ("stopped", "failed"):
         await events._set_state_safely(session, "stopped")
 

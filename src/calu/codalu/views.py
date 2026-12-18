@@ -65,10 +65,12 @@ class ViewLedger:
         """Held by a caller from its `present` call until it has used the views for the
         last time. `present` frees the view it replaces, so a second task that refreshed
         meanwhile would take the first one's views away."""
-        self._service = service
+        self.service = service
+        """The checkout's worker, which other sessions may share."""
         self._scope = scope
         self._present: str | None = None
         self._opened: Scope | None = None
+        self._files: frozenset[str] = frozenset()
         self._generation = 0
 
     @property
@@ -78,7 +80,21 @@ class ViewLedger:
         Returns:
             The checkout's root directory.
         """
-        return self._service.root
+        return self.service.root
+
+    def reads(self, path: str) -> bool:
+        """Say whether a file is in the scope the present view was opened with.
+
+        codalu refuses a derived view that replaces a file outside that scope, so a caller
+        asks before it puts a file into one.
+
+        Args:
+            path: The file, relative to the checkout's root.
+
+        Returns:
+            True if the last `present` listed the file; False before the first `present`.
+        """
+        return self._opened is not None and path in self._files
 
     @property
     def given_up(self) -> bool:
@@ -121,6 +137,7 @@ class ViewLedger:
             self._present = None
             reply = await self._call("open", scope.open_params(self.root), fresh=True)
             self._opened = scope
+            self._files = frozenset(scope.analysis)
             self._present = str(reply["view"])
             return self._present
         earlier = self._present
@@ -188,7 +205,7 @@ class ViewLedger:
 
     def _forget_if_restarted(self) -> None:
         """Drop the view of a worker that is gone, without counting a failure."""
-        if self._present is not None and self._generation != self._service.generation:
+        if self._present is not None and self._generation != self.service.generation:
             self._present = None
 
     async def _call(
@@ -218,7 +235,7 @@ class ViewLedger:
                 "it is not asked again"
             )
         try:
-            reply = await self._service.call(method, params, 0 if fresh else self._generation)
+            reply = await self.service.call(method, params, 0 if fresh else self._generation)
         except CodaluLost as exc:
             self._present = None
             if not exc.stale:
@@ -234,9 +251,9 @@ class ViewLedger:
         Args:
             view: The view's id; None does nothing.
         """
-        if view is None or self._generation != self._service.generation or self.given_up:
+        if view is None or self._generation != self.service.generation or self.given_up:
             return
         try:
-            await self._service.call("release", {"view": view}, self._generation)
+            await self.service.call("release", {"view": view}, self._generation)
         except CodaluError:
             return

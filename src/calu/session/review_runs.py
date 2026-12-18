@@ -47,6 +47,7 @@ from calu.models import resolve_model
 from calu.protocol.messages import HonestyReviewResult, Log
 from calu.session import (
     claude_notes,
+    codalu_link,
     configuration,
     dependents,
     events,
@@ -1116,22 +1117,26 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
 async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str, UnitPlan]:
     """Plan the review of each file that has an outline, unit by unit.
 
-    `agent/records/notes/unit-graph-design.md`, sections 2 and 3: the code navigator of
-    the file's language outlines the text the review read and the text of the file's
-    settled content (`ReviewFile.earlier`). Both are cut into own texts
-    (`calu.unit_texts.own_texts`), and the ledger says which units need an honesty
-    task and which a contract question (`UnitLedger.plan`).
+    `agent/records/notes/unit-graph-design.md`, sections 2 and 3: the text the review
+    read and the text of the file's settled content (`ReviewFile.earlier`) are outlined.
+    Both are cut into own texts (`calu.unit_texts.own_texts`), and the ledger says which
+    units need an honesty task and which a contract question (`UnitLedger.plan`).
 
-    A file gets no plan, and is then judged as one unit, when its language has no
-    navigator here, when the navigator cannot outline one of the two texts, when an
-    open mark or a unit to judge again names no unit of the outline, and when an open
-    mark names no unit at all: that mark is about the whole file.
+    The outlines come from codalu where the session uses it and it has facts for the file
+    (`codalu_link._outlines`), and otherwise from the code navigator of the file's
+    language.
 
-    Side effects: may start a language server (`_navigator_for`) and asks it for
-    outlines, in a worker thread; changes the ledger as `UnitLedger.plan` does. Writes
-    one line to the debug log at level INFO: how many files got a plan, and for the
-    others the reason with the number and the first names of the files. Never
-    raises: a file whose units cannot be named is logged and gets no plan.
+    A file gets no plan, and is then judged as one unit, when neither codalu nor a
+    navigator outlines both texts, when an open mark or a unit to judge again names no
+    unit of the outline, and when an open mark names no unit at all: that mark is about
+    the whole file.
+
+    Side effects: asks codalu (`codalu_link._outlines`); may start a language server
+    (`_navigator_for`) and asks it for outlines, in a worker thread; changes the ledger
+    as `UnitLedger.plan` does. Writes one line to the debug log at level INFO: how many
+    files got a plan, how many of those codalu outlined, and for the others the reason
+    with the number and the first names of the files. Never raises: a file whose units
+    cannot be named is logged and gets no plan.
 
     Args:
         session: The session.
@@ -1142,20 +1147,28 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     """
     found: dict[str, UnitPlan] = {}
     whole: dict[str, list[str]] = {}
+    try:
+        by_codalu = await codalu_link._outlines(session, files)
+    except Exception:
+        log.warning("outlining files with codalu failed", exc_info=True)
+        by_codalu = {}
     for file in files:
         try:
-            index = dependents._navigator_for(session, file.path, keep=True)
-            if index is None:
-                whole.setdefault("no language server", []).append(file.path)
-                continue
             text = file.text if file.whole else file.content
-            # The server runs in the file's checkout and names files relative to it.
-            local = dependents._checkout_path(session, file.path)[1]
-            now = await index.outline_of(local, text)
-            before = [] if file.earlier is None else await index.outline_of(local, file.earlier)
-            if now is None or before is None:
-                whole.setdefault("no outline", []).append(file.path)
-                continue
+            if file.path in by_codalu:
+                now, before = by_codalu[file.path]
+            else:
+                index = dependents._navigator_for(session, file.path, keep=True)
+                if index is None:
+                    whole.setdefault("no language server", []).append(file.path)
+                    continue
+                # The server runs in the file's checkout and names files relative to it.
+                local = dependents._checkout_path(session, file.path)[1]
+                now = await index.outline_of(local, text)
+                before = [] if file.earlier is None else await index.outline_of(local, file.earlier)
+                if now is None or before is None:
+                    whole.setdefault("no outline", []).append(file.path)
+                    continue
             units = own_texts(text, now)
             held = {mark.symbol for mark in file.marks} | {u.symbol for u in file.recheck}
             # A mark without a unit is about the whole file, not about its top level.
@@ -1179,8 +1192,10 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     reasons = "; ".join(
         f"{reason}: {len(paths)} ({_some(paths)})" for reason, paths in sorted(whole.items())
     )
+    outlined = sum(1 for path in found if path in by_codalu)
     session._debug.info(
         f"honesty: review: {len(found)} of {len(files)} file(s) are judged unit by unit"
+        + (f" ({outlined} outlined by codalu)" if outlined else "")
         + (f"; judged whole: {reasons}" if reasons else "")
     )
     return found

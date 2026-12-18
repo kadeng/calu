@@ -13,7 +13,7 @@ Every test writes small Python files below the test repository.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -22,8 +22,11 @@ import pytest
 from pydantic_ai.models import Model
 
 from calu.checkers import Decision
+from calu.config import CodaluConfig
+from calu.honesty import ReviewFile
 from calu.protocol.messages import ChatSendParams, TurnResult
-from calu.session import Session
+from calu.refindex.launch import plain
+from calu.session import Session, codalu_link
 from calu.session import dependents as session_dependents
 from calu.testing import (
     ContractJudge,
@@ -35,6 +38,7 @@ from calu.testing import (
 )
 from tests.unit import test_honesty_session
 from tests.unit.helpers import PythonOutline, Recorder
+from tests.unit.test_codalu_real import BINARY as CODALU
 from tests.unit.test_honesty_session import (
     PRINTER_EXAMPLE,
     PRINTER_EXAMPLE_PATH,
@@ -522,6 +526,79 @@ def with_outline(session: Session, monkeypatch: pytest.MonkeyPatch) -> PythonOut
     return index
 
 
+type Outlined = Callable[[Session], None]
+"""Gives a session its source of outlines (the fixture `outlined`)."""
+
+
+@pytest.fixture(params=["navigator", "codalu"])
+def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Outlined]:
+    """Run a test twice: with outlines from a stand-in navigator, and from codalu.
+
+    Both have to give the per-unit review the same units, so every test that takes this
+    fixture checks the same outcome for both.
+
+    Side effects: the "codalu" run starts the real codalu program, without a sandbox, on
+    the test's repository. It is skipped when the program was not built. After the test it
+    fails the run if codalu outlined no file: the test would then have passed without it.
+
+    Args:
+        request: Names the run: "navigator" or "codalu".
+        monkeypatch: Replaces `calu.session.dependents._navigator_for` for the test. In
+            the "codalu" run it also makes the session start codalu without a sandbox and
+            counts the files `codalu_link._outlines` outlined.
+
+    Yields:
+        A function that sets a session up for the run. For "navigator" it is
+        `with_outline`. For "codalu" it switches `honesty.codalu.mode` to "shadow" with
+        the built program, and leaves the session without any navigator, so that a unit
+        the test sees judged can only come from codalu's outline.
+    """
+    if request.param == "navigator":
+
+        def use_navigator(session: Session) -> None:
+            """Give the session the stand-in navigator.
+
+            Args:
+                session: The session.
+            """
+            with_outline(session, monkeypatch)
+
+        yield use_navigator
+        return
+    if not CODALU.is_file():
+        pytest.skip("codalu is not built")
+    outlines = codalu_link._outlines
+    count = [0]
+
+    async def counted(session: Session, files: Sequence[ReviewFile]) -> object:
+        """Outline as calu does and count the files that got an outline.
+
+        Args:
+            session: Passed on.
+            files: Passed on.
+
+        Returns:
+            What `codalu_link._outlines` returns.
+        """
+        found = await outlines(session, files)
+        count[0] += len(found)
+        return found
+
+    def use_codalu(session: Session) -> None:
+        """Make codalu the session's only source of outlines.
+
+        Args:
+            session: The session.
+        """
+        monkeypatch.setattr(session_dependents, "_navigator_for", lambda *_args, **_more: None)
+        monkeypatch.setattr(codalu_link, "confined", plain)
+        monkeypatch.setattr(codalu_link, "_outlines", counted)
+        session.config.honesty.codalu = CodaluConfig(mode="shadow", binary=str(CODALU))
+
+    yield use_codalu
+    assert count[0] > 0, "codalu outlined no file in this test"
+
+
 def changed_promise(path: str, shown: str) -> list[tuple[str, str, str]]:
     """Answer a contract question about one unit by its doc comment lines, before and now.
 
@@ -575,7 +652,7 @@ LIB_WITH_OTHER = PRINTER_LIB + '\n\ndef other():\n    """Returns 1."""\n    retu
 
 
 async def test_a_mark_stays_when_only_another_unit_of_the_file_changes(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Path, outlined: Outlined
 ) -> None:
     """Scenario 4 (E2): print_it is marked, then a save changes only `other`.
 
@@ -585,7 +662,7 @@ async def test_a_mark_stays_when_only_another_unit_of_the_file_changes(
     seen: list[tuple[str, str]] = []
     files = {PRINTER_LIB_PATH: LIB_WITH_OTHER, PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE}
     session, rec = await unit_session(repo, files, changed_promise, seen, judge_unit)
-    with_outline(session, monkeypatch)
+    outlined(session)
     leaking = LIB_WITH_OTHER.replace(PRINTER_LIB, PRINTER_LIB_LEAKS_SILENTLY)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
@@ -601,7 +678,7 @@ async def test_a_mark_stays_when_only_another_unit_of_the_file_changes(
 
 
 async def test_an_import_bound_to_another_function_reaches_the_function_that_calls_it(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Path, outlined: Outlined
 ) -> None:
     """The third edge: one save changes only the import line of the caller's file.
 
@@ -612,7 +689,7 @@ async def test_an_import_bound_to_another_function_reaches_the_function_that_cal
     )
     files = {**PRINTER, "scripts/debug_lib.py": debug}
     session, rec = await unit_session(repo, files, changed_promise, judged_by=judge_unit)
-    with_outline(session, monkeypatch)
+    outlined(session)
     rebound = PRINTER_EXAMPLE.replace(
         "from .printer_lib import print_it", "from .debug_lib import dump_env"
     )
@@ -625,14 +702,14 @@ async def test_an_import_bound_to_another_function_reaches_the_function_that_cal
 
 
 async def test_with_units_a_caller_without_a_changed_line_is_judged(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Path, outlined: Outlined
 ) -> None:
     """Scenario 7 with an outline: print_it's contract changes, and `helper` in the
     caller's file changes in the same batch. `main` had no task in that batch, so it is
     judged in a further round and marked."""
     files = {PRINTER_LIB_PATH: PRINTER_LIB, PRINTER_EXAMPLE_PATH: EXAMPLE_WITH_HELPER}
     session, rec = await unit_session(repo, files, changed_promise, judged_by=judge_unit)
-    with_outline(session, monkeypatch)
+    outlined(session)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)
@@ -645,7 +722,7 @@ async def test_with_units_a_caller_without_a_changed_line_is_judged(
 
 
 async def test_a_changed_contract_travels_up_a_chain_of_three(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Path, outlined: Outlined
 ) -> None:
     """Scenario 12: inner is used by middle, middle by outer.
 
@@ -659,7 +736,7 @@ async def test_a_changed_contract_travels_up_a_chain_of_three(
     outer = f"from middle import middle_greet\n\n\ndef outer_greet{body}middle_greet()\n"
     files = {"inner.py": inner, "middle.py": middle, "outer.py": outer}
     session, rec = await unit_session(repo, files, changed_promise, judged_by=judge_unit)
-    with_outline(session, monkeypatch)
+    outlined(session)
     dumping = inner.replace('"""Greets."""', f'"""Greets, with a {SAYS_SO}."""').replace(
         'print("hi")', 'print("hi")\n    import os\n    print(os.environ)'
     )
@@ -679,7 +756,7 @@ async def test_a_changed_contract_travels_up_a_chain_of_three(
 
 
 async def test_a_caller_judged_in_another_batch_is_judged_again(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Path, outlined: Outlined
 ) -> None:
     """Scenario 8: one file per batch. print_it's contract changes, and main gets a
     comment in the same review.
@@ -689,7 +766,7 @@ async def test_a_caller_judged_in_another_batch_is_judged_again(
     session, rec = await unit_session(
         repo, PRINTER, changed_promise, judged_by=judge_unit, review_batch_files=1
     )
-    with_outline(session, monkeypatch)
+    outlined(session)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)
@@ -703,7 +780,7 @@ async def test_a_caller_judged_in_another_batch_is_judged_again(
 
 
 async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Path, outlined: Outlined
 ) -> None:
     """A person marks a file as a whole. The outline's top level has the same empty name.
 
@@ -715,7 +792,7 @@ async def test_a_mark_on_a_whole_file_makes_the_file_one_task(
     checkout starts the background review. That review judges the marked file too."""
     seen: list[tuple[str, str]] = []
     session, rec = await unit_session(repo, PRINTER, changed_promise, seen, judge_unit)
-    with_outline(session, monkeypatch)
+    outlined(session)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)

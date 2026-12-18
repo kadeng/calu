@@ -70,7 +70,7 @@ What it does not cover yet:
 import ast
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -395,16 +395,29 @@ MAX_ALIASES = 5
 """How many such names one search follows at most."""
 
 
-async def find_dependents(index: ReferenceIndex, root: Path, change: ContractChange) -> Dependents:
+type UnitsAround = Callable[[Sequence[tuple[str, int]]], Awaitable[list[str | None]]]
+"""Names the unit around each of some places, given as (file relative to the project
+directory, 1-based line): its dotted name, "" for the file's top level, None if not known."""
+
+
+async def find_dependents(
+    index: ReferenceIndex,
+    root: Path,
+    change: ContractChange,
+    name_units: UnitsAround | None = None,
+) -> Dependents:
     """Find the units that use a changed unit.
 
     Side effects: those of the index (reading the project's files, asking a code navigator,
-    model calls); reads the files of the places to find the unit around each.
+    model calls) and of `name_units`; reads the files of the places to find the unit
+    around each.
 
     Args:
         index: The reference index to ask.
         root: The project directory.
         change: The changed unit.
+        name_units: Names the unit around a place in a file calu does not parse itself.
+            None asks the index's code navigator, if it has one (`_units_from_navigator`).
 
     Returns:
         The units around every place the index reported, confirmed or unclear, except places
@@ -464,10 +477,13 @@ async def find_dependents(index: ReferenceIndex, root: Path, change: ContractCha
                 places.extend((*found.referrers, *found.unclear))
                 complete = complete and found.complete
                 problem = problem or found.problem
-            # Places in files calu cannot parse: the language's navigator names the unit
-            # around each.
+            # Places in files calu cannot parse: `name_units`, or the language's navigator,
+            # names the unit around each.
             foreign = sorted({(p.path, p.line) for p in places if not parses(p.path)})
-            outlined = dict(zip(foreign, await _units_from_navigator(index, foreign), strict=True))
+            names = await (
+                _units_from_navigator(index, foreign) if name_units is None else name_units(foreign)
+            )
+            outlined = dict(zip(foreign, names, strict=True))
             for place in places:
                 if place.path not in files:
                     parsed = _parse(root, place.path)
