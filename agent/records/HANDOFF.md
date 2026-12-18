@@ -544,6 +544,18 @@ follow-up searches).
 
 ### Batched checks of consecutive edits: the owner's idea, not started
 
+**Newer than the text below (2026-12-18, requirement 115):** the owner now wants the
+batch checked before the edits are applied, not after: the edits of one message on one
+file are combined into one diff, up to a maximum size, and one check allows, denies or
+escalates all of them. Honesty never denies an edit, so the honesty judgement of edits
+is to be batched too. A measurement of the same day (`spike-results.md`, "When the edits
+of one message reach calu") says what calu has to work with: Claude Code calls the hook of
+the second edit only after the first edit ran, but every tool call of the message reaches
+calu as the model's answer streams, within a second of the first hook. So calu has to
+wait for the end of the message at the first hook, check the combined change once, and
+answer the hooks that follow from that one decision. Nothing of this is built or
+designed in detail. The design below (queue after the write, undo) is the older one.
+
 The owner, 2026-12-07: consecutive edits of one file (Edit tool) that arrive one after
 another should be checked together, by the edit checkers and by the honesty checks. "It
 doesn't make sense to comment on the first of three consecutive edits to correct something

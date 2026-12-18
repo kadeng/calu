@@ -1267,6 +1267,22 @@ broken down or extended. Derived requirements and design decisions belong in
     checker to read additional code by providing callee docs and signaturs for a given
     evaluated unit up front." The message named this one idea.
 
+115. Batched checks of the edits of one turn (stated 2026-12-18; it takes up his idea of
+    2026-12-07 about consecutive edits of one file). The owner first asked: "How it
+    currently works in honesty mode: enforce, when do we run honesty checks and edit
+    checks on an edit? After each edit, or do we combine a batch of edits sent in one
+    turn? If we don't combine them yet, could we?" and "Could we also do the same for
+    edit checks to the same file that all arrive in a row in the same turn?"
+
+    After Claude's answer (each edit is checked by itself; only the honesty review is
+    batched): "An edit can be refused before the write, yes, but not on grounds of
+    honesty. The result of a honesty check is never to deny an edit. We should batch
+    these. For edit checkers, one can still combine edits before they are applied, as
+    long as these edits arrive at the same time. These are just diffs to the same file,
+    should be easy to combine them into a single larger diff (up to a max size, and only
+    per file ) and check them as a single call which then allows, disallows or escalates
+    all edits of the batch simultaneously."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go
