@@ -302,3 +302,61 @@ impl PyBuf {
             },
             {("client.use_exp", "call", "unknown")},
         )
+
+    def test_a_site_in_another_language_says_whether_a_binding_is_modelled(self):
+        """A site in another language than its target is `foreign`, and `bound` with PyO3.
+
+        The scenario `cross-language/foreign_sites` has a Python method `Store.is_empty`
+        and the Rust methods `Bin.drain` and `Pipe.flush`. A Rust and a TypeScript
+        function call a member of the same name as the Python method. Python functions
+        call `drain` and `flush`. The two states differ in the PyO3 attributes of `Bin`:
+        after the edit the class is exported to Python. `Pipe` is exported in neither.
+        No answer changes with the flags: every site here that is not resolved stays
+        `unknown`.
+        """
+        is_empty, drain, flush = "store.Store.is_empty", "crate.Bin.drain", "crate.Pipe.flush"
+        r = self.compare_scenario("cross-language/foreign_sites", [is_empty, drain, flush])
+
+        def flags(target, old):
+            """Give the answer and the two flags of each site of a target.
+
+            Args:
+                target: The target.
+                old: True for the state before the edit.
+
+            Returns:
+                Owner -> (answer, `foreign`, `bound`); the flags are None where the
+                site's row does not have them.
+            """
+            return {
+                s["owner"]: (s["answer"], s.get("foreign"), s.get("bound"))
+                for s in r.sites(target, old=old)
+            }
+
+        for old in (True, False):
+            # Python sites of a Python target carry no flag. The Rust and the TypeScript
+            # site are there for the name alone: nothing binds a Python method to them.
+            self.assertEqual(
+                flags(is_empty, old),
+                {
+                    "client.none_kept": ("reaches", None, None),
+                    "client.check": ("unknown", None, None),
+                    "crate.none_left": ("unknown", True, False),
+                    "list.blank": ("unknown", True, False),
+                },
+            )
+            # `Pipe` is an ordinary Rust struct in both states: nothing binds Python to
+            # it, and the Python site is there for the name alone.
+            self.assertEqual(flags(flush, old), {"client.flush_any": ("unknown", True, False)})
+            # After the edit `Bin` is exported with PyO3, and the Python sites rest on
+            # that. A query over two views takes a unit's Python names from both, as it
+            # does to find callers across a rename, so the sites of the state before
+            # the edit are bound as well. The TypeScript site is bound in neither.
+            self.assertEqual(
+                flags(drain, old),
+                {
+                    "client.empty_the_bin": ("unknown", True, True),
+                    "client.empty_any": ("unknown", True, True),
+                    "list.drainAll": ("unknown", True, False),
+                },
+            )

@@ -155,6 +155,18 @@ distinct owners flagged across the query (obligations, described below, are
 tracked separately). The `counts` map covers every site, including `covered`
 and `ruled_out` ones.
 
+A site in code of another programming language than the target's has
+`foreign: true`. Codalu matches members by name in every language it reads, so
+`items.is_empty()` in a Rust file is an `unknown` site of a Python method
+`is_empty`. Code in one language uses code in another only through a binding
+layer, and `bound` says whether Codalu models one for this target: today a Rust
+item exported to Python with PyO3, used from a Python file. The flags don't
+change an answer. A client that does not want mere word matches across
+languages can leave out the sites that are `foreign` and not `bound`; whether
+that is right is the client's call, because bindings Codalu does not model
+exist (wasm-bindgen, ctypes). JavaScript and TypeScript count as one language,
+and a configuration file as none.
+
 Source locations include the checkout-relative path, a one-based line number,
 and the file's content hash. `column` counts UTF-8 bytes from zero on that
 line, while `start` and `end` are half-open UTF-8 byte offsets from the start

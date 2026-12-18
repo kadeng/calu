@@ -2712,7 +2712,10 @@ name and counts every hit. In a Python file a use can stand outside every functi
 and methods of that file that read `TOTAL` or the attribute are judged again as well,
 with Codalu as with the search. Two limits are the search's too: a use in another language
 than the unit's is not found, and a name put together at run time is not found by any of
-them.
+them. The first has one exception with Codalu: a Rust function or class that is exported to
+Python with PyO3 has its Python callers found. The same word in code of another language
+does not count otherwise, so `items.is_empty()` in a Rust file is no use of a Python
+method `is_empty`.
 With `honesty.judging` "units", `enforce` also finds code that runs something else without
 any contract having changed: a module that others import a name from now imports it from
 elsewhere, or a class got another base class. Before a reviewed file settles, Calu lets
