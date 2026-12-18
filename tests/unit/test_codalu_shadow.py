@@ -5,14 +5,19 @@ program read the scenario `test-scenarios/codalu/search_and_codalu_differ`, whos
 has the table of what each side finds. They are skipped when the program was not built.
 """
 
+from collections.abc import Collection
 from pathlib import Path
 
 import anyio
 import pytest
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.test import TestModel
 
 from calu import dependents
 from calu.codalu.lookups import Gap, Impact, Site
-from calu.codalu.shadow import Missing, ShadowRow, compare, summary
+from calu.codalu.shadow import Missing, ShadowRow, compare, summary, to_explain
+from calu.codalu.sweep import Swept
 from calu.config import CodaluConfig
 from calu.refindex.launch import plain
 from calu.session import Session, codalu_link
@@ -157,7 +162,49 @@ def test_the_details_of_a_row_are_json_data() -> None:
         "pending_matches": 1,
         "search_only": [["a.py", "g", "ruled out"]],
         "codalu_only": [],
+        "swept": 0,
+        "sweep_dismissed": [],
+        "sweep_problem": "",
     }
+
+
+def test_a_unit_the_sweep_took_out_is_a_unit_to_explain() -> None:
+    """The sweep dismissed both unknown sites of `loose` and one of two of `half`. `loose`
+    leaves the review: the search found it, so it has to be explained as "dismissed by the
+    sweep". `half` stays in review. A unit with a site that reaches stays whatever the
+    sweep says about its unknown site."""
+    first, second = (
+        site("a.py", "loose", "unknown"),
+        Site("a.py", 2, "loose", "unknown", "call", "r"),
+    )
+    one, other = site("a.py", "half", "unknown"), Site("a.py", 5, "half", "unknown", "call", "r")
+    also = Site("a.py", 9, "keep", "unknown", "call", "r")
+    impact = Impact(
+        "m.f", (first, second, one, other, site("a.py", "keep", "reaches"), also), (), 0, {}
+    )
+    swept = Swept({first: "a socket", second: "a socket", one: "a file", also: "x"}, 5, "odd")
+    found = [("a.py", "loose"), ("a.py", "half"), ("a.py", "keep")]
+    row = compare("/work", "m.py", "f", found, True, 1.0, impact, 2.0, swept)
+    assert row.codalu_units == (("a.py", "half"), ("a.py", "keep"), ("a.py", "loose"))
+    assert (row.swept, row.sweep_dismissed, row.sweep_problem) == (5, (("a.py", "loose"),), "odd")
+    assert row.search_only == (Missing(("a.py", "loose"), "dismissed by the sweep"),)
+    assert row.codalu_only == ()
+    assert summary([row])[1:4] == [
+        "Units to explain (found by the search, not sent to review by codalu): 1 in 1 row(s): "
+        "0 without a site, 1 dismissed by the sweep, 0 ruled out by codalu, "
+        "0 that define the name",
+        "Units only codalu found: 0 in 0 row(s)",
+        "Units to review per changed unit: search 3.0 mean, 3.0 median; codalu 3.0 mean, "
+        "3.0 median, of which 2.0 mean rest on unknown sites alone",
+    ]
+    assert summary([row])[4] == (
+        "The sweep read 5 unknown site(s) in 1 row(s) and took 1 unit(s) out of review; "
+        "1 row(s) had a problem. Units to review after it: 2.0 mean, 2.0 median"
+    )
+    assert to_explain([row]) == [
+        "m.py:f  (/work)",
+        "    dismissed by the sweep: a.py:loose",
+    ]
 
 
 def test_the_summary_counts_what_has_to_be_explained_and_what_review_would_cost() -> None:
@@ -185,7 +232,8 @@ def test_the_summary_counts_what_has_to_be_explained_and_what_review_would_cost(
     assert summary(rows) == [
         "3 changed unit(s): 1 compared, 1 without an answer of codalu, 1 failed",
         "Units to explain (found by the search, not sent to review by codalu): 3 in 1 row(s): "
-        "1 without a site, 1 ruled out by codalu, 1 that define the name",
+        "1 without a site, 0 dismissed by the sweep, 1 ruled out by codalu, "
+        "1 that define the name",
         "Units only codalu found: 1 in 1 row(s)",
         "Units to review per changed unit: search 5.0 mean, 5.0 median; codalu 3.0 mean, "
         "3.0 median, of which 1.0 mean rest on unknown sites alone",
@@ -316,6 +364,121 @@ async def test_shadow_mode_records_a_unit_codalu_has_no_answer_for_and_a_failure
     control.write_text('{"refuse": "outline"}', "utf-8")
     assert await judged(session, [change])
     assert session._run_state.store_failures == 0
+    await codalu_link._close(session)
+
+
+@pytest.mark.anyio
+async def test_shadow_mode_records_what_the_sweep_would_take_out(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Store.save` of the scenario `unknown_sites`, with the model calls for the lookup
+    allowed. The sweep's model is shown the six places that decide something and dismisses
+    the two of `backup` and the one of `export`. The row has them as taken out of review
+    and, since the search found them, as units to explain. What the session records as to
+    judge again is still everything the search found. With `honesty.dependents_judge` off
+    the model is not asked."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/unknown_sites", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    requests: list[str] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        requests.append(
+            next(str(p.content) for p in messages[-1].parts if isinstance(p, UserPromptPart))
+        )
+        groups = [{"sites": ["s1-s3"], "reason": "the test's sockets"}]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"dismiss": groups})])
+
+    jobs = "src/shop/jobs.py"
+    change = dependents.ContractChange(
+        "src/shop/store.py",
+        "Store.save",
+        2,
+        "def save(self, record):",
+        "def save(self, record, at):",
+    )
+    rows: list[ShadowRow] = []
+    recorded: list[set[tuple[str, str]]] = []
+    for judge in (True, False):
+        session, _rec, store = await session_on(
+            repo,
+            [],
+            mode="track",
+            judging="units",
+            dependents_judge=judge,
+            models={"site-sweep": FunctionModel(answer), "reference-judge": TestModel()},
+            codalu=CodaluConfig(mode="shadow", binary=str(BINARY)),
+        )
+        session.checkouts.refresh()
+        assert await judged(session, [change])
+        recorded.append({(unit.path, unit.symbol) for unit in session.honesty.recheck})
+        rows += store.shadow_rows
+        await codalu_link._close(session)
+    with_sweep, without = rows
+    everyone = {(jobs, "export"), (jobs, "backup"), (jobs, "report"), (jobs, "both")}
+    assert recorded == [everyone | {("src/shop/plugins.py", "")}] * 2
+    assert len(requests) == 1
+    assert "`shop.store.Store.save`, defined in `src/shop/store.py`" in requests[0]
+    assert "def save(self, record, at):" in requests[0]
+    assert "[s6]" in requests[0] and "[s7]" not in requests[0]
+    assert (with_sweep.swept, with_sweep.sweep_problem) == (6, "")
+    assert with_sweep.sweep_dismissed == ((jobs, "backup"), (jobs, "export"))
+    assert with_sweep.search_only == (
+        Missing((jobs, "backup"), "dismissed by the sweep"),
+        Missing((jobs, "export"), "dismissed by the sweep"),
+    )
+    assert (without.swept, without.sweep_dismissed, without.search_only) == (0, (), ())
+    assert with_sweep.codalu_units == without.codalu_units
+
+
+@pytest.mark.anyio
+async def test_the_sweep_is_not_asked_about_lines_that_changed_meanwhile(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file of the scenario `unknown_sites` grows by a line while the lines for the
+    listing are read. The lines may then not be the ones codalu reported the places on, so
+    the model is not asked, nothing is dismissed, and the row says why."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/unknown_sites", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    read = codalu_link._read_lines
+
+    def read_while_it_changes(root: Path, paths: Collection[str]) -> dict[str, list[str]]:
+        """Read the files, then put a line in front of one of them.
+
+        Args:
+            root: The checkout's root.
+            paths: The files.
+
+        Returns:
+            The lines as they were before the change.
+        """
+        lines = read(root, paths)
+        jobs = root / "src/shop/jobs.py"
+        jobs.write_text("import os\n" + jobs.read_text("utf-8"), "utf-8")
+        return lines
+
+    monkeypatch.setattr(codalu_link, "_read_lines", read_while_it_changes)
+
+    def never(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise AssertionError("the model was asked")
+
+    session, _rec, store = await session_on(
+        repo,
+        [],
+        mode="track",
+        judging="units",
+        models={"site-sweep": FunctionModel(never), "reference-judge": TestModel()},
+        codalu=CodaluConfig(mode="shadow", binary=str(BINARY)),
+    )
+    session.checkouts.refresh()
+    change = dependents.ContractChange("src/shop/store.py", "Store.save", 2, "a", "b")
+    assert await judged(session, [change])
+    (row,) = store.shadow_rows
+    assert (row.outcome, row.swept, row.sweep_dismissed) == ("compared", 0, ())
+    assert row.sweep_problem == "the files changed while the places were read"
     await codalu_link._close(session)
 
 

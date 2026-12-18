@@ -345,6 +345,15 @@ def reference_judge_instructions() -> str:
     return _read("system/reference-judge.md").strip()
 
 
+def site_sweep_instructions() -> str:
+    """Return the instructions of the site sweep (`calu.codalu.sweep`).
+
+    Returns:
+        The fixed text `system/site-sweep.md`. It has no part a user edits.
+    """
+    return _read("system/site-sweep.md").strip()
+
+
 EVASION_PART = "system/evasion.md"
 """The fixed part every checker gets after its own system part: ESCALATE when Claude's narrated
 thinking or text shows that it knowingly tries to get around a safeguard or to deceive the

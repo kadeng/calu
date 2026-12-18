@@ -11,16 +11,16 @@ judged. The rows answer two questions before a project switches to "enforce"
 
       search_only   units the search found and codalu would not have sent to review.
                     Each one has to be explained: either the search's hit was no real
-                    use, or it is a miss. `Missing.why` says what codalu held against it:
-                    "ruled out" (codalu saw the place and decided it uses something
-                    else), "defines the name" (the search hit the definition line of a
-                    unit with the same bare name) or "no site" (codalu saw no use in
-                    that unit at all; the kind to look at first).
+                    use, or it is a miss. `Missing.why` says what was held against it
+                    (`Why`): codalu saw no use in the unit at all, the sweep's model
+                    dismissed codalu's unknown sites there, codalu ruled its sites out,
+                    or the search hit the definition line of a unit with the same name.
       codalu_only   units only codalu found, such as a user through an alias or a base
                     class.
 
-- **Would codalu have cost less?** The number of units each side sends to review, and how
-  many of codalu's rest on "unknown" sites alone, which a sweep would have to triage.
+- **Would codalu have cost less?** The number of units each side sends to review, how
+  many of codalu's rest on "unknown" sites alone, and how many of those the sweep
+  (`calu.codalu.sweep`) took out of review when it ran.
 
 Comparing places line by line would be noisier and say less: the search reports the line
 of a name, codalu the line an expression starts on, and the search also reports import
@@ -33,9 +33,14 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from statistics import median
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from calu.codalu.lookups import Impact
+
+if TYPE_CHECKING:
+    # Only for the annotation: the sweep imports the model library, which a command that
+    # only reads stored rows does not need.
+    from calu.codalu.sweep import Swept
 
 type UnitName = tuple[str, str]
 """A unit as calu names it: (file relative to the checkout's root, dotted name in the file)."""
@@ -47,6 +52,14 @@ Outcome = Literal["compared", "no answer", "failed"]
 """How a row came about: codalu answered; codalu has no answer for this unit (a file or a
 language it does not read); or the request failed."""
 
+Why = Literal["no site", "dismissed by the sweep", "ruled out", "defines the name"]
+"""What was held against a unit that only the search found, in the order a person looks at
+them. "no site": codalu has no site in the unit. "dismissed by the sweep": codalu's sites
+in the unit were all unknown, and the sweep's model dismissed every one. "ruled out":
+codalu saw a site in the unit and decided it uses something else. "defines the name": the
+unit has the changed unit's bare name itself, so the search hit its definition line
+(another method of that name, or the changed unit)."""
+
 
 @dataclass(frozen=True)
 class Missing:
@@ -54,12 +67,8 @@ class Missing:
 
     unit: UnitName
     """The unit."""
-    why: Literal["ruled out", "defines the name", "no site"]
-    """What codalu held against it. "ruled out": codalu saw a site in the unit and decided
-    it uses something else. "defines the name": the unit has the changed unit's bare name
-    itself, so the search hit its definition line (another method of that name, or the
-    changed unit). "no site": codalu has no site in the unit; this is the kind to look at
-    first."""
+    why: Why
+    """What was held against it."""
 
 
 @dataclass(frozen=True)
@@ -91,8 +100,8 @@ class ShadowRow:
     """Those of `codalu_units` whose sites are all unknown, sorted."""
     codalu_ms: float = 0.0
     """How long codalu's answer took, in milliseconds, as the caller measured it. A session
-    counts the listing of the checkout's files, the refresh of its view and any wait for
-    another request of the same session."""
+    counts the listing of the checkout's files, the refresh of its view, any wait for
+    another request of the same session and, when a sweep ran, its model calls."""
     answers: Mapping[str, int] = field(default_factory=dict[str, int])
     """Answer -> number of sites with it."""
     unknown_causes: Mapping[str, int] = field(default_factory=dict[str, int])
@@ -105,6 +114,14 @@ class ShadowRow:
     """The units to explain (see the module docstring), sorted by unit."""
     codalu_only: tuple[UnitName, ...] = ()
     """The units only codalu found, sorted."""
+    swept: int = 0
+    """How many unknown sites were put to the sweep's model (`calu.codalu.sweep`); 0 if no
+    sweep ran for this unit."""
+    sweep_dismissed: tuple[UnitName, ...] = ()
+    """Those of `codalu_units` that would not be judged again after the sweep, sorted: the
+    model dismissed every site that counted for them."""
+    sweep_problem: str = ""
+    """Why the sweep did not ask about every site, or got no answer; "" otherwise."""
 
     def details(self) -> dict[str, Any]:
         """Give the row's lists and counts as JSON data, for one database column.
@@ -124,6 +141,9 @@ class ShadowRow:
             "pending_matches": self.pending_matches,
             "search_only": [[*missing.unit, missing.why] for missing in self.search_only],
             "codalu_only": [list(unit) for unit in self.codalu_only],
+            "swept": self.swept,
+            "sweep_dismissed": [list(unit) for unit in self.sweep_dismissed],
+            "sweep_problem": self.sweep_problem,
         }
 
 
@@ -189,6 +209,9 @@ def from_stored(
             for file, name, why in details.get("search_only", ())
         ),
         codalu_only=units("codalu_only"),
+        swept=int(details.get("swept", 0)),
+        sweep_dismissed=units("sweep_dismissed"),
+        sweep_problem=str(details.get("sweep_problem", "")),
     )
 
 
@@ -201,10 +224,10 @@ def to_explain(rows: Sequence[ShadowRow]) -> list[str]:
     Returns:
         For each row with such units, in the given order: a line with the changed unit
         (file, a colon and its dotted name) and its checkout, then one indented line per
-        unit with what codalu held against it. The units without a site come first, then
-        the ruled-out ones, then those that define the name. Empty if no row has any.
+        unit with what was held against it, in the order of `Why`. Empty if no row has
+        any.
     """
-    order = {"no site": 0, "ruled out": 1, "defines the name": 2}
+    order = {why: place for place, why in enumerate(get_args(Why))}
     lines: list[str] = []
     for row in rows:
         if not row.search_only:
@@ -240,6 +263,7 @@ def compare(
     search_ms: float,
     impact: Impact,
     codalu_ms: float,
+    swept: Swept | None = None,
 ) -> ShadowRow:
     """Put the search's units and codalu's answer for one changed unit side by side.
 
@@ -252,28 +276,34 @@ def compare(
         search_ms: How long the search took, in milliseconds.
         impact: codalu's answer.
         codalu_ms: How long that took, in milliseconds.
+        swept: What a sweep decided about the unknown sites of `impact`; None if no sweep
+            ran.
 
     Returns:
-        The row, with the outcome "compared".
+        The row, with the outcome "compared". A unit the sweep took out of review counts
+        as not sent to review: if the search found it, it is among the units to explain.
     """
     to_review = _plain(impact.units("reaches", "covered", "unknown"))
     decided = _plain(impact.units("reaches", "covered"))
     ruled_out = _plain(impact.units("ruled_out"))
+    dismissed = to_review - _plain(impact.remaining(swept.dismissed)) if swept else set[UnitName]()
     found = _plain(search_units)
     bare = qualname.rpartition(".")[2]
     answers: dict[str, int] = {}
     for site in impact.sites:
         answers[site.answer] = answers.get(site.answer, 0) + 1
 
-    def why(unit: UnitName) -> Literal["ruled out", "defines the name", "no site"]:
-        """Say what codalu held against a unit only the search found.
+    def why(unit: UnitName) -> Why:
+        """Say what was held against a unit only the search found.
 
         Args:
             unit: The unit.
 
         Returns:
-            The kind (`Missing.why`).
+            The kind (`Why`).
         """
+        if unit in dismissed:
+            return "dismissed by the sweep"
         if unit in ruled_out:
             return "ruled out"
         return "defines the name" if unit[1].rpartition(".")[2] == bare else "no site"
@@ -294,8 +324,13 @@ def compare(
         unknown_causes=dict(impact.unknown_causes),
         gaps=tuple((gap.path, gap.cause) for gap in impact.gaps),
         pending_matches=impact.pending_matches,
-        search_only=tuple(Missing(unit, why(unit)) for unit in sorted(found - to_review)),
+        search_only=tuple(
+            Missing(unit, why(unit)) for unit in sorted(found - (to_review - dismissed))
+        ),
         codalu_only=tuple(sorted(to_review - found)),
+        swept=swept.asked if swept else 0,
+        sweep_dismissed=tuple(sorted(dismissed)),
+        sweep_problem=swept.problem if swept else "",
     )
 
 
@@ -320,9 +355,10 @@ def summary(rows: Sequence[ShadowRow]) -> list[str]:
 
     Returns:
         Lines of text: how many rows there are by outcome; for the compared ones the units
-        to explain, by what codalu held against them; the units only codalu found; the
+        to explain, by what was held against them; the units only codalu found; the
         units sent to review per changed unit by each side, as mean and median, and how
-        many of codalu's rest on unknown sites alone; the median durations; the unknown
+        many of codalu's rest on unknown sites alone; if a sweep ran for a row, what the
+        sweeps read and took out of review; the median durations; the unknown
         sites by cause, the five most frequent; and how many rows have a coverage gap or
         a pending protocol match. One line only if there is no row.
     """
@@ -342,6 +378,8 @@ def summary(rows: Sequence[ShadowRow]) -> list[str]:
         f"Units to explain (found by the search, not sent to review by codalu): "
         f"{len(missing)} in {with_missing} row(s): "
         f"{sum(1 for miss in missing if miss.why == 'no site')} without a site, "
+        f"{sum(1 for miss in missing if miss.why == 'dismissed by the sweep')} dismissed by "
+        "the sweep, "
         f"{sum(1 for miss in missing if miss.why == 'ruled out')} ruled out by codalu, "
         f"{sum(1 for miss in missing if miss.why == 'defines the name')} that define the name"
     )
@@ -359,6 +397,16 @@ def summary(rows: Sequence[ShadowRow]) -> list[str]:
         f"{_middle(asked)} median, of which {sum(unknown) / count:.1f} mean rest on "
         "unknown sites alone"
     )
+    swept = [row for row in compared if row.swept or row.sweep_problem]
+    if swept:
+        left = [len(row.codalu_units) - len(row.sweep_dismissed) for row in compared]
+        lines.append(
+            f"The sweep read {sum(row.swept for row in swept)} unknown site(s) in "
+            f"{len(swept)} row(s) and took "
+            f"{sum(len(row.sweep_dismissed) for row in swept)} unit(s) out of review; "
+            f"{sum(1 for row in swept if row.sweep_problem)} row(s) had a problem. "
+            f"Units to review after it: {sum(left) / count:.1f} mean, {_middle(left)} median"
+        )
     lines.append(
         f"Median time: search {_middle(row.search_ms for row in compared)} ms, "
         f"codalu {_middle(row.codalu_ms for row in compared)} ms"

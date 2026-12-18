@@ -105,7 +105,8 @@ async def test_the_report_is_made_from_the_stored_rows(db_url: str) -> None:
         await conn.close()
     assert summary(rows)[1] == (
         "Units to explain (found by the search, not sent to review by codalu): 2 in 1 row(s): "
-        "1 without a site, 1 ruled out by codalu, 0 that define the name"
+        "1 without a site, 0 dismissed by the sweep, 1 ruled out by codalu, "
+        "0 that define the name"
     )
     assert to_explain(rows) == [
         "s.py:Store.save  (/work)",
@@ -129,7 +130,8 @@ async def test_the_command_prints_the_summary_and_the_units_to_explain(
     assert capsys.readouterr().out.splitlines() == [
         "2 changed unit(s): 1 compared, 1 without an answer of codalu, 0 failed",
         "Units to explain (found by the search, not sent to review by codalu): 2 in 1 row(s): "
-        "1 without a site, 1 ruled out by codalu, 0 that define the name",
+        "1 without a site, 0 dismissed by the sweep, 1 ruled out by codalu, "
+        "0 that define the name",
         "Units only codalu found: 1 in 1 row(s)",
         "Units to review per changed unit: search 3.0 mean, 3.0 median; codalu 2.0 mean, "
         "2.0 median, of which 1.0 mean rest on unknown sites alone",

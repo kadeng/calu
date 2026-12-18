@@ -1028,7 +1028,11 @@ class HonestyConfig(ConfigModel):
     dependents_judge: bool = True
     """Let a model drop the search hits that do not really use the changed code.
 
-    Off: every hit is re-checked. That is safe, but costs more."""
+    Off: every hit is re-checked. That is safe, but costs more.
+
+    With `honesty.codalu.mode` "shadow" this also allows one model call per changed unit
+    about the places codalu could not decide. Its result is stored for comparison and
+    changes nothing that is re-checked."""
     dependents_navigator: list[str] = Field(default_factory=list)
     """The command of the language server for Python files.
 

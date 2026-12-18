@@ -2690,10 +2690,20 @@ can start.
 `calu codalu shadow` reads what the sessions stored in shadow mode. It prints how many
 units each side would send to review per changed unit, how long each took, and the units to
 explain: units the search found that Codalu would not have sent to review. With `--explain`
-it lists them with what Codalu held against each. "ruled out" means Codalu saw the place and
+it lists them with what was held against each. "ruled out" means Codalu saw the place and
 decided it uses something else. "defines the name" means the search hit the definition of
 another unit with the same name. "no site" means Codalu saw no use there at all, and those
 are the ones to look at before a project relies on Codalu.
+
+Codalu answers "unknown" for a place where it cannot tell what is used, such as a call on a
+value without a type. A changed unit can have hundreds of such places. With
+`honesty.dependents_judge` on, shadow mode puts them to a model in one listing, as a person
+skims the result of a search: two lines around each place, grouped by file and function.
+The model may dismiss a place only because the shown lines prove that the code there uses
+something else. This is the sweep. It uses `honesty.reviewer_model` and costs one model
+call per changed unit that has such places. In shadow mode its result is only stored. A
+unit the search found and the sweep would take out of review is listed as "dismissed by the
+sweep", and these too have to be looked at before a project relies on Codalu.
 
 Limits:
 

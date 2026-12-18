@@ -165,8 +165,8 @@ class Session:
             project: Name of the project row the session belongs to, or None.
             checker_models: Replacements for the configured models, by key: a checker's name
                 (`_checker`), "subagent", "narrator", "summarizer", "honesty-review",
-                "honesty-appeal", "reference-judge" and "trace-redactor" (tests pass fake
-                models here).
+                "honesty-appeal", "reference-judge", "site-sweep" and "trace-redactor"
+                (tests pass fake models here).
             startup_warnings: Warnings about missing prerequisites, emitted as `log` warnings
                 at every `start`, before the runner starts. Those about code honesty
                 switched on by halves (`calu.preflight.honesty_warnings`) are said anew at

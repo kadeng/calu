@@ -23,7 +23,7 @@ answer:
 checkout. It does not raise.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -34,14 +34,19 @@ import anyio
 from calu.checkouts import Checkout
 from calu.codalu import lookups
 from calu.codalu.binary import SHIPPED, locate
+from calu.codalu.lookups import Impact
 from calu.codalu.scope import Scope, scope_of
 from calu.codalu.service import SHARED
 from calu.codalu.shadow import ShadowRow, compare
+from calu.codalu.sweep import Sweep, Swept, Target
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluError, CodaluUnusable
+from calu.config import default_model
 from calu.dependents import ContractChange, Dependents, UnitsAround
 from calu.honesty import ReviewFile
+from calu.models import resolve_model
 from calu.protocol.messages import Log
+from calu.refindex.judge import EXCERPT_FILE_BYTES
 from calu.refindex.launch import confined
 from calu.refindex.model import ReferenceIndex, Referrers, Unit
 from calu.refindex.search import checkout_files
@@ -302,6 +307,95 @@ class GraphUsers:
         return await self._otherwise.referrers(unit)
 
 
+def _read_lines(root: Path, paths: Collection[str]) -> dict[str, list[str]]:
+    """Read some files of a checkout as lines; blocks.
+
+    Args:
+        root: The checkout's root.
+        paths: The files, relative to it.
+
+    Returns:
+        Path -> the file's text split at line feeds, which is how codalu counts lines. A
+        file that cannot be read or is over `EXCERPT_FILE_BYTES` is left out.
+    """
+    found: dict[str, list[str]] = {}
+    for path in paths:
+        try:
+            data = (root / path).read_bytes()
+        except OSError:
+            continue
+        if len(data) <= EXCERPT_FILE_BYTES:
+            found[path] = data.decode("utf-8", errors="replace").split("\n")
+    return found
+
+
+def _sweeper(session: Session) -> Sweep:
+    """Build the sweep's agent for a session.
+
+    Args:
+        session: The session.
+
+    Returns:
+        The agent on the test model named "site-sweep" if the session was given one, else
+        on `honesty.reviewer_model`, else on the default model.
+    """
+    cfg = session.config
+    model = (
+        session._models.get("site-sweep")
+        or cfg.honesty.reviewer_model.strip()
+        or default_model(cfg.claude.use_bedrock)
+    )
+    return Sweep(resolve_model(model))
+
+
+async def _users(
+    session: Session, checkout: Checkout, ledger: ViewLedger, change: ContractChange
+) -> tuple[Impact | None, Swept | None]:
+    """Ask codalu for the users of a changed unit, and the sweep about its unknown sites.
+
+    The sweep's model is asked only with `honesty.dependents_judge` on, which is the
+    setting that allows model calls for this lookup, and only if an unknown site decides
+    whether a unit is judged again (`Impact.undecided`).
+
+    The model is shown lines read from disk. To know that these are the lines codalu
+    reported the sites on, the present view is brought up to date a second time after the
+    read: another view means the disk changed in between, and then the model is not asked.
+
+    Side effects: those of `ViewLedger.present`, twice when a sweep is due; reads the
+    files of the unknown sites; model calls (`Sweep.triage`), made without the ledger's
+    lock, so that other requests of the session do not wait for the model.
+
+    Args:
+        session: The session.
+        checkout: The changed unit's checkout.
+        ledger: The checkout's ledger.
+        change: The changed unit, with its file relative to the checkout's root.
+
+    Returns:
+        codalu's answer, None if it has none for this unit; and what the sweep decided,
+        None if no sweep was due. A sweep that could not ask has a `problem` and dismisses
+        nothing.
+
+    Raises:
+        CodaluError: A request to codalu failed.
+    """
+    async with ledger.lock:
+        present = await ledger.present()
+        unit = Unit(change.path, change.qualname, change.line)
+        impact = await lookups.impact(ledger, present, unit)
+        if impact is None or not session.config.honesty.dependents_judge:
+            return impact, None
+        undecided = impact.undecided()
+        if not undecided:
+            return impact, None
+        paths = {site.path for site in undecided}
+        lines = await anyio.to_thread.run_sync(_read_lines, checkout.root, paths)
+        if await ledger.present() != present:
+            return impact, Swept(problem="the files changed while the places were read")
+    target = Target(impact.target, change.path, change.before, change.after)
+    return impact, await _sweeper(session).triage(target, undecided, lines.get)
+
+
 async def _shadow(
     session: Session,
     checkout: Checkout,
@@ -316,11 +410,10 @@ async def _shadow(
     reads from the import statements themselves. Nothing here changes which units are
     judged again. Never raises.
 
-    Side effects: those of `_ledger` and `ViewLedger.present`; asks codalu for the users of
-    the unit in the present view; stores one row (`SessionStore.add_codalu_shadow`), also
-    when codalu has no answer or failed. A failure of codalu is noted (`_failed`). A row
-    that cannot be stored is written to calu's log and does not count as a failure of the
-    session's store.
+    Side effects: those of `_ledger` and `_users`; stores one row
+    (`SessionStore.add_codalu_shadow`), also when codalu has no answer or failed. A
+    failure of codalu is noted (`_failed`). A row that cannot be stored is written to
+    calu's log and does not count as a failure of the session's store.
 
     Args:
         session: The session.
@@ -338,10 +431,7 @@ async def _shadow(
         row = ShadowRow(str(checkout.root), change.path, change.qualname, "no answer")
         started = anyio.current_time()
         try:
-            async with ledger.lock:
-                present = await ledger.present()
-                unit = Unit(change.path, change.qualname, change.line)
-                impact = await lookups.impact(ledger, present, unit)
+            impact, swept = await _users(session, checkout, ledger, change)
         except CodaluError as exc:
             await _failed(session, checkout, exc)
             row = replace(row, outcome="failed", problem=f"{type(exc).__name__}: {exc}")
@@ -356,6 +446,7 @@ async def _shadow(
                     search_ms,
                     impact,
                     (anyio.current_time() - started) * 1000,
+                    swept,
                 )
         # Not through the recorder: a failed write there counts towards stopping the
         # session, and shadow mode must not be able to do that.
