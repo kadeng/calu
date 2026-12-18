@@ -355,6 +355,36 @@ def _sweeper(session: Session) -> Sweep:
     return Sweep(resolve_model(model))
 
 
+def _within_language(impact: Impact) -> Impact:
+    """Leave out the undecided places in code of another language than the unit's.
+
+    calu's word search reads only the files of the unit's own language
+    (`SearchIndex.same_language`, the owner's rule of 2026-11-27): the same word in
+    another language is mostly another thing, and whether code in one language calls
+    code in another is left for later. codalu reads every language and answers "unknown"
+    for a member of the same name in any of them, so `items.is_empty()` in a Rust file
+    was an undecided place of a Python method `is_empty`.
+
+    The search's rule holds here too, with one difference. Where codalu models a binding
+    between the two languages for this unit, as for a Rust function exported to Python,
+    the undecided places stay: there the two languages do call each other, and codalu
+    says so for each place (`Site.foreign`, `Site.bound`).
+
+    Args:
+        impact: codalu's answer.
+
+    Returns:
+        The answer without the "unknown" sites that are in code of another language and
+        rest on no binding codalu models. Every other site stays, also a site in a file
+        that is no code, such as a configuration file. The same answer if nothing is
+        left out.
+    """
+    kept = tuple(
+        site for site in impact.sites if site.answer != "unknown" or not site.foreign or site.bound
+    )
+    return impact if len(kept) == len(impact.sites) else replace(impact, sites=kept)
+
+
 def _with_carried(root: Path, impact: Impact) -> Impact:
     """Add the units that read a name which a site outside every function body binds.
 
@@ -412,8 +442,9 @@ async def _users(
 ) -> tuple[Impact | None, Swept | None]:
     """Ask codalu for the users of a changed unit, and the sweep about its unknown sites.
 
-    The answer has calu's own sites for names bound outside function bodies added
-    (`_with_carried`).
+    The answer is without the undecided places in code of another language
+    (`_within_language`), and has calu's own sites for names bound outside function
+    bodies added (`_with_carried`).
 
     The sweep's model is asked only with `honesty.dependents_judge` on, which is the
     setting that allows model calls for this lookup, and only if an unknown site decides
@@ -447,6 +478,7 @@ async def _users(
         unit = Unit(change.path, change.qualname, change.line)
         impact = await lookups.impact(ledger, present, unit)
         if impact is not None:
+            impact = _within_language(impact)
             impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
         if impact is None or not session.config.honesty.dependents_judge:
             return impact, None
@@ -526,6 +558,9 @@ async def _enforced(
         site "reaches" or "covered"         its unit is judged again
         site "unknown"                      its unit is judged again, unless the sweep
                                             dismissed every such site of the unit
+        site "unknown" in code of another   nothing, as for the word search; unless
+        language than the unit's            codalu models a binding between the two
+                                            languages for the unit (`_within_language`)
         site "ruled_out"                    nothing
         a coverage gap that names a file    calu's word search reads that file for the
                                             unit's name, and every hit counts

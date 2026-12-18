@@ -1623,6 +1623,36 @@ impl View {
         None
     }
 
+    /// Say whether a site stands in code of another programming language than its target,
+    /// and whether Codalu models a binding between the two for this target.
+    ///
+    /// Code in one language uses code in another only through a binding layer. Codalu
+    /// models one: a Rust item exported to Python with PyO3, used from a Python file. A
+    /// site in another language without such a binding is a candidate only because the
+    /// name is the same, as `items.is_empty()` in a Rust file is for a Python method
+    /// `is_empty`. Its answer stays what the site's own rules gave; the two flags let a
+    /// client tell the two kinds apart.
+    ///
+    /// Args:
+    /// - `plan`: The query's plan.
+    /// - `file`: The file of the site.
+    ///
+    /// Returns:
+    /// `None` when the site's file and the file that defines the target share a runtime
+    /// (`Language::same_runtime`), when one of the two is no programming language, and
+    /// when this view does not define the target. Otherwise `Some(bound)`: `bound` is true
+    /// when the target has names exported to Python and the site's file is Python. The
+    /// plan takes those names from this view and from the comparison view, so in a query
+    /// over two views an export of either one binds the sites of both.
+    fn foreign_site(&self, plan: &ImpactPlan<'_>, file: &File) -> Option<bool> {
+        let (defined_in, _) = self.defs.get(plan.target)?;
+        let target_language = self.files.get(defined_in)?.language;
+        if file.language.same_runtime(target_language)? {
+            return None;
+        }
+        Some(file.language.is_python() && plan.python.spellings().next().is_some())
+    }
+
     /// Classify one candidate site into an impact result row.
     ///
     /// Args:
@@ -1634,7 +1664,9 @@ impl View {
     /// - `query_cache`: Per-file type lookup cache.
     ///
     /// Returns:
-    /// Formatted JSON row for the site, or `None` when the site is irrelevant.
+    /// Formatted JSON row for the site, or `None` when the site is irrelevant. A row for
+    /// a site in another programming language than the target's has `foreign` true and
+    /// `bound` as `foreign_site` gives it.
     fn classify_site(
         &self,
         plan: &ImpactPlan<'_>,
@@ -2237,6 +2269,10 @@ impl View {
         row["answer"] = json!(answer);
         row["reason"] = json!(reason);
         row["expression"] = json!(s.expr);
+        if let Some(bound) = self.foreign_site(plan, f) {
+            row["foreign"] = json!(true);
+            row["bound"] = json!(bound);
+        }
         if !claims.is_empty() {
             row["claim"] = claims[0].clone();
             row["claims"] = json!(claims);

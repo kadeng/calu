@@ -212,6 +212,46 @@ async def test_a_use_outside_a_function_body_belongs_to_the_unit_whose_text_hold
     assert recorded(off) == users
 
 
+async def test_the_same_word_in_another_language_is_no_use_unless_a_binding_is_known(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario `same_word_other_language`. `Store.is_empty` is a Python method. A
+    Rust function calls `is_empty` on a `Vec` and a TypeScript function on an object of
+    its own: codalu answers "unknown" for both, and neither is judged again, as with the
+    word search, which reads Python files only for a Python unit. The two Python callers
+    are, the one without a type included.
+
+    `Bin.drain` is a Rust method exported to Python with PyO3. codalu models that
+    binding, so both Python callers are judged again, also the one on a value without a
+    type. The TypeScript function that calls a `drain` of its own is not. The word search
+    reads Rust files only for a Rust unit and finds neither Python caller."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/same_word_other_language", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    client, clean = "src/shop/client.py", "src/shop/clean.py"
+    python_unit = dependents.ContractChange(
+        "src/shop/store.py", "Store.is_empty", 2, "Say whether nothing is kept.", "Say so."
+    )
+    rust_unit = dependents.ContractChange(
+        "native/src/lib.rs", "Bin.drain", 19, "Throw away what the bin holds.", "Keep it."
+    )
+    python_users = {(client, "none_kept"), (client, "check")}
+
+    session, _rec = await enforcing(repo)
+    assert await session_dependents._judge_dependents(session, [python_unit])
+    assert recorded(session) == python_users
+    assert await session_dependents._judge_dependents(session, [rust_unit])
+    assert recorded(session) == python_users | {(clean, "empty_the_bin"), (clean, "empty_any")}
+    await codalu_link._close(session)
+
+    off, _rec = await enforcing(repo, mode="off")
+    assert await session_dependents._judge_dependents(off, [python_unit])
+    assert recorded(off) == python_users
+    assert await session_dependents._judge_dependents(off, [rust_unit])
+    assert recorded(off) == python_users
+
+
 async def test_the_sweep_takes_units_out_and_the_log_says_why(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

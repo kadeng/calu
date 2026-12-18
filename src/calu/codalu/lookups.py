@@ -66,6 +66,13 @@ class Site:
     column: int = 0
     """The column the site's expression starts in, as codalu counts it. It tells two sites
     on one line apart."""
+    foreign: bool = False
+    """True if the site stands in code of another programming language than the unit's,
+    as codalu says it. Such a site is there because the name is the same."""
+    bound: bool = False
+    """For a `foreign` site: True if codalu models a binding between the two languages
+    for this unit, such as a Rust function exported to Python, so that the code there
+    can use the unit."""
     carried: Site | None = None
     """For a site calu added itself: the site of codalu it follows from. `unit` then reads
     a name that the line of `carried` binds, at the top level of the file or in a class
@@ -491,6 +498,8 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
                 decorates=await outlines.local(path, str(decorated)) if decorated else "",
                 signature=await outlines.signature(path, owner),
                 column=int(raw.get("column") or 0),
+                foreign=bool(raw.get("foreign")),
+                bound=bool(raw.get("bound")),
             )
         )
     gaps = tuple(

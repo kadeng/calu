@@ -79,6 +79,25 @@ impl Language {
         }
     }
 
+    /// Check whether code in this language and in another one call each other without a
+    /// binding layer between them.
+    ///
+    /// Args:
+    /// - `other`: The language of the other file.
+    ///
+    /// Returns:
+    /// `Some(true)` for the same language, and for TypeScript with JavaScript, which share
+    /// one runtime. `Some(false)` for two different programming languages. `None` when one
+    /// of the two is no programming language Codalu reads ([`Language::Config`],
+    /// [`Language::Other`]): such a file names code by text and belongs to no runtime.
+    pub fn same_runtime(self, other: Self) -> Option<bool> {
+        if matches!(self, Self::Config | Self::Other) || matches!(other, Self::Config | Self::Other)
+        {
+            return None;
+        }
+        Some(self == other || (self.is_js_ts() && other.is_js_ts()))
+    }
+
     /// Check whether this file is Python source or a `.pyi` type stub.
     ///
     /// Returns:

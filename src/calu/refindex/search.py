@@ -86,6 +86,20 @@ LANGUAGES: tuple[tuple[str, ...], ...] = (
 """File name endings that belong to one language, for `SearchIndex.same_language`. JavaScript
 and TypeScript count as one, and so do C and C++, because they call each other directly."""
 
+
+def language_of(path: str) -> tuple[str, ...] | None:
+    """Name the language a file's code is written in, by the file's name.
+
+    Args:
+        path: The file's name or path.
+
+    Returns:
+        The group of `LANGUAGES` the name ends with; None for a file of no listed
+        language, such as a configuration file.
+    """
+    return next((group for group in LANGUAGES if path.endswith(group)), None)
+
+
 GIT_TIMEOUT_S = 20.0
 """Longest the listing of the files may take."""
 
@@ -311,7 +325,7 @@ class SearchIndex:
         unclear: list[Place] = []
         dismissed = 0
         skipped = 0
-        own = next((group for group in LANGUAGES if unit.path.endswith(group)), None)
+        own = language_of(unit.path)
         method = is_method(self.root, unit)
         for name in files:
             if self.same_language and own is not None and not name.endswith(own):
