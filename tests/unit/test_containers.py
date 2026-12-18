@@ -144,7 +144,7 @@ def test_a_fresh_container_is_connected_given_calu_and_what_the_owner_agreed_to(
     assert install.args == (
         "docker", "exec", "-i", "-u", "root", "mydev",
         "env", "CALU_INSTALL_NONINTERACTIVE=1", "bash", "-s", "--",
-        "--source", HOST.source, "--ref", HOST.commit,
+        "--source", HOST.source, "--ref", HOST.commit, "--without-codalu",
     )  # fmt: skip
     assert install.stdin == INSTALLER and "network access" in install.hint
     assert packages.args[-1] == (

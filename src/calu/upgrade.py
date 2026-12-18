@@ -1,9 +1,11 @@
 """`calu upgrade`: run `install.sh` again from the repository and branch calu came from.
 
 `install.sh` writes `RECORD_NAME` into calu's tool environment (`sys.prefix`) after each
-install: `source=URL` and `ref=REF`, one per line, and `codalu=1` if it also built the
-codalu program (`--with-codalu`). `calu upgrade` reads it and runs the `install.sh` of
-that branch with the same `--source` and `--ref`, and with `--with-codalu` again:
+install: `source=URL` and `ref=REF`, one per line. `install.sh` builds the codalu program
+unless it is told not to, and the record has a third line when an option said otherwise:
+`codalu=1` for `--with-codalu` (a failed build is an error) and `codalu=0` for
+`--without-codalu`. `calu upgrade` reads the record and runs the `install.sh` of that
+branch with the same `--source` and `--ref`, and with the same codalu option again:
 
     install.sh --source S --ref R  ──►  <prefix>/calu-install-source  (source=S, ref=R)
     calu upgrade                   ──►  reads it, downloads install.sh of S at R, runs it
@@ -58,10 +60,12 @@ class InstallSource:
     origin: str
     """Where this was found: "recorded by install.sh", "from direct_url.json" or "the
     default"."""
-    codalu: bool = False
-    """True if the installation was made with `install.sh --with-codalu`, which built the
-    codalu program into calu's package. An upgrade then builds it again: installing calu
-    anew removes the old program."""
+    codalu: bool | None = None
+    """The codalu option the installation was made with: True for `install.sh
+    --with-codalu`, False for `--without-codalu`, None for neither. An upgrade passes the
+    same option. Without one `install.sh` builds the program, and a build that fails is a
+    warning. Installing calu anew removes the old program, so every upgrade builds it
+    again unless this is False."""
 
 
 def read_record(path: Path, owner: int | None) -> InstallSource | None:
@@ -98,9 +102,8 @@ def read_record(path: Path, owner: int | None) -> InstallSource | None:
             values[key.strip()] = value.strip()
     if not values.get("source") or not values.get("ref"):
         raise UpgradeError(f"{path} names no source or no ref")
-    return InstallSource(
-        values["source"], values["ref"], "recorded by install.sh", values.get("codalu") == "1"
-    )
+    codalu = {"1": True, "0": False}.get(values.get("codalu", ""))
+    return InstallSource(values["source"], values["ref"], "recorded by install.sh", codalu)
 
 
 def direct_url() -> dict[str, object]:
@@ -189,9 +192,10 @@ def run_installer(
     """Run a downloaded `install.sh` with the chosen source and ref.
 
     Side effects: writes the script into a new temporary directory (mode 700), runs
-    `bash <script> --source S --ref R` through `run`, with `--with-codalu` if `chosen`
-    says the installation has codalu, and removes the directory. The script installs
-    calu again and records the source; it may offer `calu setup`.
+    `bash <script> --source S --ref R` through `run`, with `--with-codalu` or
+    `--without-codalu` if `chosen` names that option, and removes the directory. The
+    script installs calu again, builds codalu unless told not to, and records the source;
+    it may offer `calu setup`.
 
     Args:
         script: The text of `install.sh`.
@@ -205,7 +209,9 @@ def run_installer(
         path = Path(folder) / "install.sh"
         path.write_text(script, encoding="utf-8")
         command = ["bash", str(path), "--source", chosen.source, "--ref", chosen.ref]
-        return run([*command, "--with-codalu"] if chosen.codalu else command)
+        if chosen.codalu is not None:
+            command.append("--with-codalu" if chosen.codalu else "--without-codalu")
+        return run(command)
 
 
 def run_command(args: list[str]) -> int:

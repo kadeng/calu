@@ -395,8 +395,8 @@ its resumes and forks keep the choice.
 - **`edits`** is faster and often enough, but it misses some cases. The review looks at a
   batch of changed files and gives one answer for all of them.
 
-Codalu reads Python, TypeScript, JavaScript and Rust; the install script builds it with
-`--with-codalu`. Without it, and for other languages, `units` judges each changed file as
-one unit. A session can
+Codalu reads Python, TypeScript, JavaScript and Rust; the install script builds it unless
+it is run with `--without-codalu`. Without it, and for other languages, `units` judges each
+changed file as one unit. A session can
 choose its own value in the honesty menu of the chat pane and of VSCode; other sessions
 keep the default.

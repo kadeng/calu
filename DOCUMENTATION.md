@@ -131,17 +131,36 @@ client. Two ways to install it:
 - **Options** (after `bash -s --` when piped): `--ref <branch, tag or commit>`, `--source <git
   repository>`, `--with-sandbox` (root only: bubblewrap and socat for Claude Code's sandbox,
   and on Ubuntu 23.10 and later the AppArmor profile that lets bubblewrap create user
-  namespaces), `--with-codalu` (also builds Codalu, the program behind
-  `honesty.codalu.mode`, and puts it into Calu's package).
-- **`--with-codalu`** needs `cargo`, Rust's build tool, on the path; the script installs
-  no compiler and stops before it installs anything when there is none. It clones the
-  same repository at the same ref into a temporary directory and runs `cargo build
-  --locked --release` in its `lib/codalu`, with the symbols stripped, which leaves a
-  program of about 12 MB. cargo downloads the crates that
-  `lib/codalu/Cargo.lock` pins from crates.io and runs their build scripts as the user who
-  runs the install script. Under `sudo` the path is root's, which usually has no cargo:
-  `sudo env "PATH=$PATH" bash install.sh --with-codalu` keeps yours, and the build then
-  runs as root. `calu upgrade` builds Codalu again for an installation made this way.
+  namespaces), `--without-codalu` (does not build Codalu, the program behind
+  `honesty.codalu.mode`), `--with-codalu` (stops with an error when Codalu cannot be
+  built).
+- **Codalu is built by the script**, from the same repository at the same ref, and put
+  into Calu's package. This takes a few minutes. It clones the source into a temporary
+  directory and runs `cargo build --locked --release` in its `lib/codalu`, with the
+  symbols stripped, which leaves a program of about 12 MB. cargo downloads the crates
+  that `lib/codalu/Cargo.lock` pins from crates.io and runs their build scripts as the
+  user who runs the install script: as root in a root installation. When the build fails,
+  the script says why and goes on, because Calu works without the program: a session then
+  judges every changed file whole and says so when it starts. `calu upgrade` builds
+  Codalu again.
+- **The Rust compiler for that build** has the version that `lib/codalu/rust-toolchain.toml`
+  pins. The script changes no Rust installation it finds:
+
+  | The script runs as | It finds | It uses |
+  |---|---|---|
+  | you | `rustup` on the path | your rustup, which adds the pinned version beside the toolchains it has. Your default toolchain stays as it is |
+  | you | `cargo` on the path, no rustup | that cargo, if its `rustc` has the pinned version |
+  | you | neither, or a cargo of another version | a rustup and a compiler of Calu's own in `~/.local/state/calu/rust`, for this build only |
+  | root | anything | a rustup and a compiler of Calu's own in `/usr/local/lib/calu/rust`, for this build only. A rustup or cargo on root's path is not run: one in a user's directory would let that user run code as root |
+
+  For its own compiler the script downloads rustup's installer in a version it pins and
+  runs it only when its SHA-256 is the one written in the script. rustup then downloads
+  the compiler from static.rust-lang.org and checks it against that release's own
+  hashes. Nothing is written to `~/.cargo`, `~/.rustup`, a shell profile or the path. The
+  directory takes about 800 MB during the build and is removed when the build ends, so
+  an upgrade downloads the compiler again. A version that your own rustup added stays
+  with your rustup. cargo links with the C compiler `cc`: as root the script installs
+  `gcc` when it is missing, and as a user it tells you to.
 - **A fork.** A script read from a pipe cannot tell which repository it came from, so the
   one-liner installs `https://github.com/kadeng/calu` unless you pass `--source`
   (`... | sudo bash -s -- --source https://github.com/you/calu`), and says so. Run from a
@@ -2634,8 +2653,8 @@ in milliseconds. The setting `honesty.codalu.mode` says how far a session relies
 | `shadow` | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers. This costs time and model calls that change no result; it is for comparing the two before a switch to `enforce` |
 | `enforce` (experimental) | from Codalu | Codalu decides. The search described above answers where Codalu has no answer |
 
-Calu looks for the Codalu program inside its own package. The install script puts it there
-when it is run with `--with-codalu` ([Installation](#installation) says what that needs).
+Calu looks for the Codalu program inside its own package. The install script builds it and
+puts it there ([Installation](#installation) says what that needs and how to skip it).
 An installation without the program behaves as with `off`: each session says so in one
 warning when it starts, and `calu config set honesty.codalu.mode off` ends the warning.
 What the sessions stored in shadow mode is read with:
@@ -4326,7 +4345,7 @@ shell script.
 | 1 | the database runs and is on the network `calu` | as `calu db up` |
 | 2 | the container joins the network | `docker network connect calu mydev`; skipped when it is on it, and for a container on the host's network (`--network host`), which Docker cannot connect to another network and which reaches the database at 127.0.0.1 as the host does |
 | 3 | Calu is installed in the container, in the host's version | the host downloads `install.sh` of the commit its Calu was installed from and runs it in the container as root (`docker exec`); skipped when `calu --version` in the container names that commit |
-| 3b, 3c | Codalu, if the host's Calu has it (`install.sh --with-codalu`) | the host copies its Codalu program into the container (`docker cp`) and puts it into Calu's package there, as root. A container has no Rust compiler as a rule, so nothing is built there. The program is kept only if it starts in the container and speaks the protocol version of the container's Calu; a container with an older C library than the host's, or another processor, may not run it. Without it `join` goes on, and a session there says at its start that it judges every changed file whole |
+| 3b, 3c | Codalu, if the host's Calu has it | the host copies its Codalu program into the container (`docker cp`) and puts it into Calu's package there, as root. Step 3 runs the install script with `--without-codalu`, so nothing is built in the container. The program is kept only if it starts in the container and speaks the protocol version of the container's Calu; a container with an older C library than the host's, or another processor, may not run it. Without it `join` goes on, and a session there says at its start that it judges every changed file whole |
 | 3a | Claude Code, socat and bubblewrap | names each missing one and asks; on a yes it runs Claude Code's installer and the container's `apt-get`, `dnf` or `apk`; on a no it prints the commands. `--yes` and `--no-install` answer in advance |
 | 4 | the `user` login for `calu-db:5432` (on the host's network: for 127.0.0.1 and the port the host publishes, 5433 by default) | the host builds the entry, encrypted with your user password, and hands it to `calu credential set user --entry` in the container on standard input: never on a command line, never in a file on the way |
 | 5 | the checker keys | nothing to copy: the container reads them from the database with its login and the user password ([Keys in the database](#keys-in-the-database)). Only a store without a user password gets a copy of the env file, as `/etc/calu/.env`, mode 600 |

@@ -158,7 +158,7 @@ def test_upgrade_installs_the_new_commit_in_the_running_recorded_container(
     assert len(installs) == 1
     args, stdin = installs[0]
     assert args[:6] == ["docker", "exec", "-i", "-u", "root", "up"]
-    assert args[-4:] == ["--source", FORK, "--ref", NEW_COMMIT]
+    assert args[-5:] == ["--source", FORK, "--ref", NEW_COMMIT, "--without-codalu"]
     assert stdin == "#!/usr/bin/env bash\necho fake\n"
     found = {item.name: item for item in entries(path)}
     assert sorted(found) == ["down", "up"]

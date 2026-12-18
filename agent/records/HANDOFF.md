@@ -189,11 +189,19 @@ same day gave the go for the round his answers leave (PLAN D346). The branch goe
    (codalu for the outlines, the word search decides, nothing recorded). The web form
    and the VSCode dialog offer the four values; both are tested below the UI, and the
    UI test of step 5 has to switch the mode in both by hand.
-2. To build: `install.sh` installs the pinned Rust compiler and builds codalu from the
-   sources of the given repository and ref, by default and also in a root installation.
-   It uses an existing rustup or cargo and never changes one; where there is none, the
-   pinned toolchain goes into a directory of calu's own (`notes/open-questions.md`
-   has the reading the owner let stand).
+2. Done: `install.sh` builds codalu by default, also as root, from the given repository
+   and ref, with the Rust version `lib/codalu/rust-toolchain.toml` pins.
+   `--without-codalu` skips it; a build that fails is a warning, and an error with
+   `--with-codalu`. A user's rustup adds the pinned version beside its toolchains, a
+   cargo of that version is used, and otherwise, and always as root, the script fetches
+   a rustup of its own (version and SHA-256 pinned in the script) into calu's own
+   directory and removes that directory after the build. `calu upgrade` passes the same
+   option again; `calu container join` passes `--without-codalu` and copies the host's
+   program. Run for real on 2026-12-18: the build step as a user with no Rust on the
+   path (2 min 20 s, the program answers `protocol-version`, the home directory keeps
+   nothing of Rust), and the whole script as root in a fresh `debian:stable-slim`
+   container (gcc installed, codalu in the package, nothing writable by others). Not run
+   for real: a user whose own rustup lacks the pinned version, aarch64, dnf and zypper.
 3. To build: locking. A command a person allowed after an escalation is examined again
    under its locks when its worktree changed meanwhile (today a warning only,
    `locking.md` decision 23). The checkers examine it first, and the person is asked

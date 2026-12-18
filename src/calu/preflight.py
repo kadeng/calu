@@ -437,7 +437,8 @@ def codalu_warnings(config: Config) -> list[str]:
     return [
         f"honesty.codalu.mode is '{honesty.codalu.mode}', but there is no codalu program at "
         f"`{where}`. The code that uses a changed unit is found by calu's word search alone, "
-        f"as with the mode 'off'.{whole} `install.sh --with-codalu` builds the program; "
+        f"as with the mode 'off'.{whole} `install.sh` builds the program (`calu upgrade` "
+        "runs it again, and its output says why a build failed); "
         "honesty.codalu.binary names another one; `calu config set honesty.codalu.mode off` "
         "ends this warning."
     ]

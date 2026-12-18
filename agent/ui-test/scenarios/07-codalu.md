@@ -29,8 +29,8 @@ Before the first live scenario of a sitting, do two things from `00-common.md`, 
 - Whether the desktop's calu has the codalu program. `calu doctor ~/work` prints a finding
   `codalu`. "no program at ..." means it has none.
 - How the desktop gets the program. Two ways are built; note which one worked.
-  1. calu installed there with `install.sh --with-codalu`, which needs `cargo` on the path
-     of the installing user.
+  1. calu installed there with `install.sh`, which builds the program by default and
+     fetches a Rust compiler into calu's own directory when it finds none it may use.
   2. A program built in a checkout (`cargo build --locked --release` in `lib/codalu`) and
      named with `calu config set honesty.codalu.binary <path>/target/release/codalu`. The
      path must be readable by the session's user.
@@ -57,7 +57,7 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   2. With the program: the same command. Keep the output.
 - **Expect:**
   - Run 1 has one finding `codalu` that is not ok. It names the place it looked at and
-    `install.sh --with-codalu`.
+    `install.sh`.
   - Run 2 has one finding `codalu` that is ok. It names the program, the seconds of the
     first read, the number of files and of units, and that it reads Python and
     TypeScript. It names no language server anywhere.
@@ -90,9 +90,9 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
      2026-12-18: with `honesty.mode` unset the mode is the global default "off", and the
      run shows nothing.
 - **Expect:**
-  - Run A: the session's start shows "honesty.codalu.mode is 'shadow', but there is no
+  - Run A: the session's start shows "honesty.codalu.mode is 'outline', but there is no
     codalu program at". The same warning says that every changed file is judged as one
-    unit, and names `install.sh --with-codalu`.
+    unit, and names `install.sh`.
   - Runs B, C and D: no such warning.
 - **Pass:** all four. **Fail:** a warning in B, C or D. No warning in A.
 - **Clean up:** common. Unset the settings.
