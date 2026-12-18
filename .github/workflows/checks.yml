@@ -1,7 +1,9 @@
 # The checks of docs/TESTING.md, run on every push and pull request.
 #
 # Layer 1 (unit) and layer 2 (database) run here, with the formatter, the linter and the type
-# checker. Layer 3 (browser) runs in its own job, because it needs a headless Chromium. Layer 4
+# checker. codalu (lib/codalu, Rust) is built and tested in a job of its own, which also runs
+# calu's tests that need the built program; everywhere else those tests are skipped.
+# Layer 3 (browser) runs in its own job, because it needs a headless Chromium. Layer 4
 # (live: a real `claude` CLI and real model API keys) does not run in CI at all -- it would need
 # the maintainer's credentials and it costs money, so it stays a local and manual check.
 name: checks
@@ -54,6 +56,42 @@ jobs:
       - run: uv run pyright
       - name: unit and database tests
         run: uv run pytest -m 'not live and not browser and not fuzz' -q
+
+  codalu:
+    name: codalu, and calu's tests against the real program
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+        with:
+          version: "0.12.23"  # as install.sh
+          enable-cache: true
+      # The runner has rustup. In lib/codalu it installs the compiler that
+      # rust-toolchain.toml pins, with rustfmt and clippy. An older rustup installs it with
+      # the first command, a newer one with the second.
+      - name: the pinned Rust toolchain
+        working-directory: lib/codalu
+        run: rustup show active-toolchain || rustup toolchain install
+      # No build cache: this repository pins every action to a commit, and none for a cache
+      # is pinned yet. The job compiles codalu anew, which takes some minutes.
+      - name: build codalu
+        working-directory: lib/codalu
+        run: cargo build --locked --release
+      - name: codalu's Rust tests, clippy and format
+        working-directory: lib/codalu
+        run: |
+          set -euo pipefail
+          cargo test --workspace --locked
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo fmt --check
+      - name: codalu's scenario tests
+        working-directory: lib/codalu
+        run: python3 -m unittest discover -s tests
+      # The other jobs have no codalu program, so there every test that needs it is skipped.
+      # Here the program is built, and `-rs` lists a test that was skipped all the same.
+      - run: uv sync --locked
+      - name: calu's tests that use codalu
+        run: uv run pytest -q -rs -m 'not live' -k 'codalu or unit_review_sound' tests/unit
 
   browser:
     name: browser tests

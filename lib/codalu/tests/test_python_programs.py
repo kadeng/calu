@@ -841,12 +841,15 @@ def annotated_list_aug(more: list[Circle]):
         )
         # Annotated `items: list[Circle] = []; items += more` still rules out Square.draw.
         self.assertEqual(
-            [s["answer"] for s in result.sites("shapes.Square.draw", owner="app.annotated_list_aug")],
+            [
+                s["answer"]
+                for s in result.sites("shapes.Square.draw", owner="app.annotated_list_aug")
+            ],
             ["ruled_out"],
         )
 
     def test_class_field_annotations_reach_nested_model_classes(self):
-        """Class-body field annotations reference nested schema classes without affecting function params."""
+        """Class-body field annotations reference nested schema classes, not function params."""
         files = {
             "models.py": """class Inner:
     value: int
@@ -865,16 +868,14 @@ def fn_only(x: Inner) -> Inner:
     return local
 """,
         }
-        result = self.edit(
-            files, "models.py", "    value: int", "    value: str", "models.Inner"
-        )
+        result = self.edit(files, "models.py", "    value: int", "    value: str", "models.Inner")
         sites = result.sites("models.Inner", answer="reaches")
         self.assertEqual(len(sites), 4)
         self.assertTrue(all(s.get("on_definition") == "app.Outer" for s in sites))
         self.assertEqual(result.sites("models.Inner", owner="app.fn_only"), [])
 
     def test_starred_tuple_comprehension_does_not_inherit_enclosing_return_type(self):
-        """A starred tuple literal `(*A, *B)` must infer element types, not the enclosing function's return type."""
+        """A starred tuple literal `(*A, *B)` infers element types, not the outer return type."""
         files = {
             "commands.py": """class Command:
     @property

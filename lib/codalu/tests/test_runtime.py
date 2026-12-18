@@ -140,7 +140,9 @@ class TraceRecall(unittest.TestCase):
         for number, text in enumerate(RUST.splitlines(), start=1):
             if text.startswith("fn "):
                 current = text.split()[1].split("(")[0].split("<")[0]
-            if any(tok in text for tok in (".draw();", ".radius();", "Render::draw(", "Circle::new()")):
+            if any(
+                tok in text for tok in (".draw();", ".radius();", "Render::draw(", "Circle::new()")
+            ):
                 owners[number] = "crate." + current
         edges = []
         for line in stdout.splitlines():

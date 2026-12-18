@@ -363,9 +363,8 @@ def observations(root, view, source_roots=()):
         module = module_name(code.co_filename)
         if not module:
             return None
-        if (
-            code.co_name == "__annotate__"
-            and code.co_firstlineno not in defined_annotate_lines(code.co_filename)
+        if code.co_name == "__annotate__" and code.co_firstlineno not in defined_annotate_lines(
+            code.co_filename
         ):
             # PEP 649 synthesizes __annotate__ frames that have no source declaration.
             return None
