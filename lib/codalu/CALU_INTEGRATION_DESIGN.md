@@ -1,13 +1,14 @@
 # Integrating Codalu into Calu
 
-> Status: concept for review, 2026-12-17. Nothing in this document is built.
+> Status: being built. The table in section 8 says which phases are done; the appendix
+> "Build notes" says where the build departed from the concept and why.
 > Codalu's own spec is [DESIGN_FINAL.md](DESIGN_FINAL.md); its status is [TODO.md](TODO.md).
 > This document replaces [CALU_TODO.md](CALU_TODO.md) as the Calu-side plan.
 
-Calu doesn't use Codalu at all today. The only Calu code that knows about it is an adapter
-sketch, `src/calu/refindex/codalu.py`, which nothing but its own test imports. This document
-says what we remove from Calu first, what we keep, and how we wire Codalu in so that it
-ends up deciding which code gets judged again after an edit.
+Before this plan Calu didn't use Codalu at all. The only Calu code that knew about it was an
+adapter sketch, `src/calu/refindex/codalu.py`, which nothing but its own test imported. This
+document says what we remove from Calu first, what we keep, and how we wire Codalu in so
+that it ends up deciding which code gets judged again after an edit.
 
 Sections 1 and 2 are background for a reviewer who can't see the repository. The plan
 starts in section 3.
@@ -80,9 +81,8 @@ checker model says whether a contract changed.
 
 ### 1.3 What this fork has that upstream Calu doesn't
 
-The branch that this is in is ahead of origin,
-the adapter sketch and its test are identical to upstream. The fork's additions that matter
-here:
+The branch this plan is built on is ahead of `main`. `lib/codalu/`, the adapter sketch and
+its test are the same on both. The branch's additions that matter here:
 
 | Addition | What it does | Fate under this plan |
 |---|---|---|
@@ -386,9 +386,10 @@ and only where the shadow log shows they pay (section 8).
 
 ### 6.1 `CodaluService`: one worker per checkout
 
-Lives in `src/calu/codalu/service.py` (the adapter sketch `refindex/codalu.py` is its
-starting point and moves there). It owns the worker process and is the only code that talks
-JSON-RPC.
+Lives in `src/calu/codalu/` : `worker.py` is the process and the JSON-RPC exchange,
+`binary.py` finds the program and checks its version, `scope.py` builds the scope, and
+`service.py` is the service itself. The adapter sketch `refindex/codalu.py` was the
+starting point for the worker; it goes when shadow mode has taken its comparison.
 
 - **One worker per checkout** of a session, keyed like honesty state is today (the main
   checkout and each worktree the session touched). Codalu shares per-file facts by content
@@ -400,42 +401,60 @@ JSON-RPC.
   by `honesty.codalu.binary`, else the one shipped in the wheel. Nothing else is searched:
   not `$CODALU`, not `PATH`, not the checkout. That's less code than a search order, and
   it keeps a stray or agent-written `codalu` on the path from answering for us.
-- **Version handshake.** `schema` is a subcommand of the binary, not a JSON-RPC method, and
-  it describes requests only. So before the first start the service runs `codalu schema`
-  once as a confined one-shot process and compares its hash, and it compares a protocol
-  version number that Codalu has to add (section 9), because a changed reply shape leaves
-  the schema hash unchanged. A mismatch switches Codalu off for the session with one
-  warning. Calu never guesses at a different protocol.
+- **Version handshake.** Before the first start the service runs `codalu protocol-version`
+  once as a confined one-shot process and compares the number with the one Calu was
+  written for. Codalu raises that number with every change to its requests, its replies or
+  their meaning, and a test in `lib/codalu` ties the hash of `codalu schema` to it, so a
+  changed request can't keep the old number unnoticed. A mismatch switches Codalu off for
+  the session with one warning. Calu never guesses at a different protocol.
 - **Scopes.** `open` gets what Calu already computes for honesty:
 
   | Codalu parameter | From |
   |---|---|
-  | `analysis` | Exactly the files the word search reads, from one function both use (`SearchIndex` lists them with `git ls-files --cached --others --exclude-standard`). |
-  | `judgement` | The files honesty judges: `analysis` minus `honesty.excluded_paths`, `generated_paths`, `excluded_extensions`. |
-  | `source_roots`, `test_roots` | Detected from the project layout (`src/`, `pyproject.toml`, `tsconfig.json`, Cargo workspaces). |
-  | `search_roots` | The project's virtual environment `site-packages`, when present. |
+  | `analysis` | Every file of the checkout, from the one function the word search lists its files with (`checkout_files`: `git ls-files --cached --others --exclude-standard`, without nested worktrees). |
+  | `judgement` | `analysis` minus what the honesty checks leave out (`HonestyState.left_out`: `honesty.excluded_paths`, `excluded_extensions`, hidden and ignored files). These are the files the word search reads. |
+  | `source_roots` | The Python import roots, derived from the judged files alone: the first directory above a file that holds no `__init__.py` (`calu.codalu.scope.import_roots`). |
+
+  The scope names every file one by one, so a file added or removed changes it. Codalu
+  refuses an overlay for a path outside `analysis`, and a disk refresh doesn't see a file
+  the list lacks. So the ledger lists the files again before every batch and opens the
+  checkout anew when the list changed (section 6.2).
 
   Sharing the file list has a reason beyond less code. If Codalu's scope came from its
   own heuristics, a file could fall out of it (a `git init` in a subfolder, an edited
   ignore rule) and Codalu would report no gap, because it never knew the file. With one
   list the fallback and Codalu can't disagree about what the project is, and the sketch's
-  `discover_excludes` isn't needed. Built bundles are excluded with the existing
-  `honesty.excluded_paths`: without that, Calu's own minified
-  `src/calu/web/static/pane/pane.js` shows up as `unknown` owners in almost every query.
-  If the file list or the roots differ between the judged and the present view, the whole
-  batch goes to the fallback.
-- **Failure rule.** A timeout (60 s per request), a crash or a JSON-RPC error all mean the
-  same thing to the caller: *this answer is incomplete*, and the batch goes to the
-  fallback. Coverage gaps are handled per file (section 6.3).
-  The service never returns an empty success. After a crash or a timeout it restarts the
-  worker and raises a **generation number**. Views die with the worker, so each session's
-  `ViewLedger` rebuilds its views when it sees a new generation (section 6.2). A session
-  switches its checkout to the fallback for the rest of the run after two failures of its
-  own requests; a neighbour's failure doesn't count.
+  `discover_excludes` isn't needed. A file the honesty checks leave out, such as Calu's own
+  minified `src/calu/web/static/pane/pane.js`, is still read, so imports and types resolve
+  through it, and no user is reported in it.
+
+  Two parameters aren't passed yet. `search_roots` (the project's `site-packages`) made
+  the open of Calu's own checkout take 32 s where it takes 2 s without, and every disk
+  refresh 1.4 s where it takes 0.06 s; it waits for Codalu's dependency loading to get
+  cheaper. `projects`, which a checkout with several Rust crates needs for exact
+  `crate::` paths, waits for a project that needs it. Without either Codalu answers
+  `unknown` more often and never `ruled_out` wrongly.
+- **Failure rule.** A request ends in one of three ways, and two of them mean *this
+  answer is incomplete*, so the batch goes to the fallback:
+
+  | Outcome | Exception | The worker |
+  |---|---|---|
+  | No reply: a timeout (60 s per request), a crash, a worker that wouldn't start | `CodaluLost` | is stopped; the next request starts another one |
+  | A JSON-RPC error, such as "unknown file" for a language without an adapter | `CodaluRefused` | goes on; its views are intact |
+  | No usable program at all: missing, or another protocol version | `CodaluUnusable` (a `CodaluLost`) | is never started |
+
+  Coverage gaps are handled per file (section 6.3). The service never returns an empty
+  success. Each start of a worker raises a **generation number**. Views die with the
+  worker, so each session's `ViewLedger` rebuilds its views when it sees a new generation
+  (section 6.2). A session switches its checkout to the fallback for the rest of the run
+  after two requests of its own got no reply; a neighbour's failure doesn't count, and
+  neither does a refused request.
 - **Cancellation.** The worker is synchronous (one request line, one reply line) and may be
-  shared, so a stopped review (`honesty.review.stop`) doesn't kill it. The caller stops
-  waiting and the reply is discarded when it arrives. Requests take 21 to 139 ms, so that
-  costs nothing. Only the request timeout kills the worker.
+  shared, so a stopped review (`honesty.review.stop`) doesn't kill it. For a query the
+  caller stops waiting and the reply is discarded when it arrives. Requests take 21 to
+  139 ms, so that costs nothing. A request that makes or frees a view (`open`, `view`,
+  `release`) is waited for, otherwise a view would stay in the worker that nobody knows of.
+  Only the request timeout kills the worker.
 
 ### 6.2 `ViewLedger`: which state is "old"
 
@@ -448,45 +467,57 @@ last judged. So:
   present view  = the checkout on disk now (or with an overlay, at the edit gate)
 ```
 
-- At session start: `open` gives the present view. The judged view is derived from it with
-  an overlay `view(base=present, files={path: judged_text})` for the files whose settled
-  content differs from disk. For a clean checkout both are the same view.
+`ViewLedger` (`src/calu/codalu/views.py`) holds one view, the present one, and makes every
+other view from it for as long as a batch needs it:
+
+```
+  present()             the disk now: refreshed, or opened anew if a file was added or removed
+  derived(base, files)  `base` with some files replaced or removed, freed when the caller's
+                        `async with` block ends
+```
+
+- **The judged view is derived, per batch.** It is the present view with the judged text
+  of each file that differs from it: `derived(present, {path: judged_text})`. The honesty
+  state knows those texts, so the ledger keeps none. For a clean checkout the overlay is
+  empty and both views are the same.
 - **The judged text of a path** is one function, because the honesty state doesn't keep
   every settled text. `HonestyState.settled` holds hashes; the text is kept in
   `_settled_text` only while the file differs from it, and `settle_moved` drops texts
   beyond `texts_kept`. So the function returns the kept settled text, else the baseline
   text from the trusted commit when its hash is the settled one, else "absent" (`null` in
   the overlay) for a file with no earlier content. If the settled hash is known and no text
-  with that hash can be had, the batch is incomplete and goes to the fallback. The ledger
-  keeps its own map from path to the hash it put into the view: Codalu's `content_hash`
-  isn't the file's SHA-256, so the two can't be compared.
-- **Outlines don't go through the ledger.** Per-unit review outlines the exact two texts
+  with that hash can be had, the batch is incomplete and goes to the fallback.
+- **A file settles only after the batch that covered its content was applied**, by Codalu
+  or by the fallback. This is an order the session keeps, not a flag in the ledger: the
+  judged view follows the honesty state, so the state mustn't move first. Without the
+  rule there's a silent miss: a file whose only change is a re-export or a base-class swap
+  would settle as soon as its units are judged honest, and if the batch for that binding
+  change was dropped or timed out meanwhile, the next `changes(judged, present)` would be
+  empty and the callers would never be asked for.
+- **A file deleted since it was judged** is in the judged view and not on disk. Codalu
+  refuses an overlay for a path outside its scope, so the caller names such files in
+  `present(also=...)` and the scope holds them. The same goes for a file an edit is about
+  to create.
+- **Outlines don't need the judged view.** Per-unit review outlines the exact two texts
   the review read (`file.text`, `file.earlier` in `_unit_plans`), which needn't be the disk
-  content. It mints one throwaway overlay view with those texts, takes both outlines and
-  releases it.
+  content. It derives one throwaway view per text, takes the outline and lets it go.
 - **With `honesty.judging = "edits"`** nothing settles, so the judged view would never
   advance and `changes` would grow for the whole session. In that setting `changes` isn't
   used: `impact` runs on the contract changes the gate found, against the present view.
-- After a review settles files: the ledger mints a new judged view by overlaying those
-  files' new settled contents on the old judged view, and releases the old one.
-- **A file's settled content enters the judged view only after a batch whose delta
-  included that content was applied**, by Codalu or by the fallback. The ledger keeps one
-  flag per file for this. Without it there's a silent miss: a file whose only change is a
-  re-export or a base-class swap settles as soon as its units are judged honest, and if
-  the batch for that binding change was dropped or timed out meanwhile, the next
-  `changes(judged, present)` is empty and the callers are never asked for.
-- After a write: `view(base=present)` refreshes from disk (4 ms when little changed).
-- At the edit gate, before the write: `view(base=present, files={path: text_after})` gives
-  the view the edit would produce, without touching disk.
-- After a worker restart (a new generation): the ledger rebuilds both views the same way
-  as at session start.
-  The settled contents come from the honesty state, so nothing depends on the worker's
-  memory. This is why Codalu's persistent cache isn't a prerequisite.
-- Stacked edits `A -> B -> C` are handled by construction: the judged view stays at `A`
+- After a write: `present()` refreshes from disk (9 ms on Calu when little changed).
+- At the edit gate, before the write: `derived(present, {path: text_after})` gives the
+  view the edit would produce, without touching disk.
+- After a worker restart (a new generation): the ledger drops its view and the next
+  `present()` opens the checkout again. The judged texts come from the honesty state, so
+  nothing depends on the worker's memory. This is why Codalu's persistent cache isn't a
+  prerequisite.
+- Stacked edits `A -> B -> C` are handled by construction: the judged text stays at `A`
   until a review settles something.
-- Before a result is applied, the caller asks the ledger whether the present view is still
-  current. If a write arrived meanwhile, the result is dropped and the batch runs again.
-  This is the same rule per-unit review follows today.
+- Before a result is applied, the caller calls `present()` again and compares the view id.
+  If a write arrived meanwhile, the result is dropped and the batch runs again. This is
+  the same rule per-unit review follows today.
+- A caller holds `ViewLedger.lock` for a whole batch. `present()` frees the view it
+  replaces, so a second task that refreshed in between would take the first one's views.
 - Before a commit is certified under `enforce-commit` or `enforce`, the refresh uses
   `full_hash: true`.
 
@@ -971,8 +1002,8 @@ Each phase ends with something measurable and leaves Calu working.
 
 | Phase | Content | Done when |
 |---|---|---|
-| **0. Cleanup, part one** | Delete `CbmIndex`. Move `OutlineUnit`. Mark D343's route superseded in the records. | Suite green. |
-| **1. Service** | `CodaluService`, `ViewLedger` with the judged-text function, the shared file list, the two settings, `doctor`, handshake, failure and generation handling. The binary is built by `install.sh` or named in the setting. | Unit tests with a scripted worker; a live test opens Calu's checkout; kill-the-worker tests show an incomplete answer, never an empty one. |
+| **0. Cleanup, part one** (done) | Delete `CbmIndex`. Move `OutlineUnit`. Mark D343's route superseded in the records. | Suite green. |
+| **1. Service** (done, 2026-12-18) | `CodaluService`, `ViewLedger`, the shared file list, the two settings, `doctor`, handshake, failure and generation handling. The binary is named in the setting. Left for later phases: the judged-text function, which comes with its first user in phase 2, and the build of the binary by `install.sh`. | Unit tests with a scripted worker; a live test opens Calu's checkout; kill-the-worker tests show an incomplete answer, never an empty one. |
 | **2. Shadow log** | `compare_indexes` beside the unchanged search and judge in `_judge_dependents`; the shadow table; `calu codalu shadow`. Starts as early as possible, because the 200 changed contracts are the longest wait in the plan. | Rows arrive from live sessions on Calu. |
 | **3. Outlines** | Per-unit review takes outlines from a throwaway view of the two texts it read. The honesty graph and the fallback's enclosing units move to Codalu. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. |
 | **0b. Cleanup, part two** | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. | Suite green; `shadow` is the default where the binary is present. |
@@ -991,20 +1022,29 @@ Kept short on purpose; each item is a small, separate change in `lib/codalu`.
 
 Needed for the core:
 
-1. A protocol version number, reported by the binary, that changes with any change to
-   requests, replies or their meaning (section 6.1).
-2. Every coverage gap names the file it's about, or says that it names none (section 6.3).
-3. A `construction through value` fix or a narrower cause, after measuring (section 6.5).
+1. Done: a protocol version number, reported by the binary, that changes with any change
+   to requests, replies or their meaning (section 6.1). A test ties the request schema's
+   hash to it.
+2. Done: every coverage gap names the file it's about, or says that it names none
+   (section 6.3).
+3. Done: a scope listed file by file is looked up in time proportional to a path's depth.
+   Before, a disk refresh of Calu's checkout with git's 2,373 files took 1.06 s; now 55 ms.
+4. A `construction through value` fix or a narrower cause, after measuring (section 6.5).
+5. A way to ask which files a view holds facts for. Section 6.3 needs the files of the
+   shared list that Codalu didn't index, and today Calu can only ask file by file
+   (`outline` answers "unknown file").
 
 Needed only for phase 6:
 
-4. `protocol_matches` entries carry the protocol's and the class's defining-file hashes, so
+6. `protocol_matches` entries carry the protocol's and the class's defining-file hashes, so
    the verdict cache needs no extra `unit` calls for its key.
-5. For the type oracle: `impact` accepts `type_hints`; `unknown` sites carry the
+7. For the type oracle: `impact` accepts `type_hints`; `unknown` sites carry the
    receiver's span separately from the whole expression's; and a lookup from a source
    location to a unit id, which `unit` doesn't offer today (it takes a target only).
-6. DESIGN_FINAL.md section 7 says one worker per OS user; it should say one per checkout.
-7. Later, not needed for this plan: the persistent cache, and adapters for more languages.
+8. DESIGN_FINAL.md section 7 says one worker per OS user; it should say one per checkout.
+9. Cheaper loading of dependency declarations, so that `search_roots` can be passed
+   (section 6.1 has the numbers).
+10. Later, not needed for this plan: the persistent cache, and adapters for more languages.
 
 ---
 
@@ -1084,6 +1124,26 @@ above already has the accepted ones; this is the record of what was decided.
 | Remove the option that lets the coding agent answer a protocol question | The owner raised it; it stays optional, off, and unbuilt for now. |
 | A parse gap made on purpose, a site count inflated past 5,000 | Covered without new parts: files without facts get the word search, and "users not established" blocks certification. |
 | An idle limit for workers; overlay views at the edit gate | Not needed until a session with many worktrees, or the gate, shows otherwise. |
+
+---
+
+## Appendix: build notes
+
+Where the build departed from the concept. The body above already says what is built; this
+is the record of why. These are the builder's decisions, not the owner's, and all of them
+can be turned back in git.
+
+**Phase 1 (2026-12-18)**
+
+| Concept | Built | Why |
+|---|---|---|
+| The handshake compares the hash of `codalu schema` and a protocol version | The protocol version alone; a test in `lib/codalu` pins the schema's hash to it | The version is defined to change with every request change. A second check of the same thing in Calu would be a constant to keep in step by hand, and one more start of the program. |
+| `analysis` is what the word search reads; `judgement` is that minus the honesty exclusions | `analysis` is every listed file; `judgement` is what the word search reads | The word search already leaves the excluded files out, so the concept's two rows named the same set. Reading the excluded files costs little and lets imports resolve through generated code. |
+| `source_roots` and `test_roots` from the project layout (`src/`, `pyproject.toml`, ...) | `source_roots` from the files alone: the first directory above a file without `__init__.py`. No `test_roots` | It's Python's own rule, needs no list of layouts, and Codalu uses the test flag for nothing Calu reads. Without any root, 21 of 21 callers of a sampled function came back `unknown`. |
+| `search_roots` is the virtual environment's `site-packages` | Not passed | It made the open of Calu's checkout take 32 s and each refresh 1.4 s, with 274 gaps for dependencies of dependencies. |
+| The ledger keeps a judged view, advances it file by file, and has one "applied" flag per file | The judged view is derived for each batch from the honesty state's texts; the order "apply the batch, then settle" is the session's | A second copy of "what was judged" would have to be kept in step with the honesty state, also across a worker restart. Deriving it leaves one owner of that fact. The rule has to be kept where files settle, which phase 5 builds. |
+| A JSON-RPC error counts like a crash | It raises `CodaluRefused` and leaves the worker running; only a request without a reply counts as a failure | "Unknown file" is Codalu's normal answer for a language without an adapter. Restarting the worker for it would throw every session's views away. |
+| A cancelled caller stops waiting for any request | Only for queries; `open`, `view` and `release` are waited for | A view made by an abandoned request would stay in the worker with nobody holding its id. |
 
 ---
 

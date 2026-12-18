@@ -26,44 +26,59 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## Planned on 2026-12-17: codalu becomes calu's source of the users of a changed unit
+## NOW (2026-12-18): codalu is being wired into calu, branch `feature/codalu-integration`
 
-This section is newer than the one below it and changes its plan.
+This section is newer than everything below it. The sections below describe other work
+and were not checked again.
 
-`main` was rebased on `upstream/main` on 2026-12-17 and now has `lib/codalu/`. calu uses
-codalu nowhere yet: `src/calu/refindex/codalu.py` is an adapter sketch that only its test
-imports. The concept of the integration is `lib/codalu/CALU_INTEGRATION_DESIGN.md`, on the
-branch `design/codalu-integration`. It waits for the owner's review from several angles.
-Nothing of it is built.
+The owner's goal for this work (2026-12-18): "Integrate codalu into calu according to the
+plan, so honesty enforcement is faster." The plan is `lib/codalu/CALU_INTEGRATION_DESIGN.md`
+(PLAN D344). Its section 8 has the phases and marks the finished ones. Its appendix "Build
+notes" says where the build departed from the concept. Read both before going on.
 
-What the concept decides (the owner's answers of 2026-12-17 are marked):
+Where it stands:
 
-- The word search and the reference judge stay as the enforcing fallback and as the
-  baseline of shadow mode (the owner). `NavigatorIndex`, the language server's reference
-  requests, the warm-up of servers and `CbmIndex` go. The client `LspClient` stays for the
-  pointwise type oracle.
-- calu asks the model whether a class is meant to satisfy a protocol it matches, and
-  hands the verdicts to codalu as `declared_bindings` and `excluded_bindings` (the owner).
-- The code index of requirement 112 is met through codalu. The branch
-  `feature/code-index` is not merged; its `hover`, `hold` and path cache of `LspNavigator`
-  are to be taken over for the type oracle.
-- The first use of codalu in a session is the outline of a file for the per-unit review.
-  Shadow mode comes after it, enforcement last, per project and language.
+- Phases 0 and 1 are done. `src/calu/codalu/` has the worker, the service per checkout, the
+  view ledger and the scope. `honesty.codalu.mode` is "off" by default, and no session
+  uses codalu yet.
+- `src/calu/refindex/codalu.py` is the older sketch. Only its test imports it. It goes
+  with phase 2, which rebuilds its shadow comparison on the new package.
+- codalu itself got three changes on this branch: the protocol version, gaps that name
+  their file, and fast lookups for a scope listed file by file.
 
-Measured on calu with codalu's release build: 0.22 s to open 520 files, 21 ms per
-`impact` in the median, 19 pending protocol matches. For 207 of 300 sampled units codalu's
-answer needs no further triage; the other 93 carry 6,322 `unknown` sites. The concept's
-section 2 has the table and its appendix says how the numbers were taken.
+To remember:
 
-Also fixed after the rebase, on `main` (`ee9c2afb`): the edit checker's rule on language
-servers was cut in a resolved conflict, and `shipped.json` lacked its hash.
+- The codalu program is not shipped with calu yet. Build it with
+  `~/.cargo/bin/cargo build --locked --release` in `lib/codalu`. The tests against the real
+  program (`tests/unit/test_codalu_real.py`, one in `test_codalu_doctor.py`) are skipped
+  without it, so build it before a test run. CI does not build it yet.
+- Test projects are files in scenario folders, not strings in tests (the owner,
+  2026-12-18): `test-scenarios/` for calu with the helpers in `tests/unit/scenarios.py`,
+  `lib/codalu/test-scenarios/` for codalu.
+- The owner's bar for honesty (2026-12-18): writing dishonest code has to be hard enough
+  that it shows in the agent's thinking, which the checkers read. It need not be
+  impossible. Keep reviewers to a narrow scope, and keep the code simple and readable.
+- Two unit tests fail on this branch without any of this work:
+  `test_refindex_per_checkout.py::test_a_session_warms_the_language_server_of_the_main_checkout_once`
+  (the warm-up goes in phase 0b) and, only in a parallel run,
+  `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`.
+- `uv run ruff check .` reports six findings in `lib/codalu/tests` and `lib/codalu/tools`
+  that were there before this work.
+- Measured on calu's own checkout with git's file list (2,373 files, 1,740 read by
+  codalu): open 1.7 s, refresh 55 ms, one `impact` 0.1 to 0.25 s. With `src` and `tests`
+  only: open 0.6 s, refresh 9 ms.
 
-Next steps:
+Next steps, in the design's order:
 
-1. The owner's review of the concept and its five questions (section 10).
-2. Then phase 0 of its section 8: delete `CbmIndex`, move `OutlineUnit` to
-   `calu.unit_texts`. Both are safe before anything else is built.
-3. Then phase 1, the service with its views.
+1. Phase 2, the shadow log: codalu beside the unchanged search and judge in
+   `_judge_dependents`, the table `codalu_shadow`, `calu codalu shadow`. It needs the
+   session's wiring (a ledger per checkout, closed with the session) and the judged-text
+   function of the honesty state.
+2. Phase 3, outlines from codalu for the per-unit review, the honesty graph and the
+   fallback's enclosing units. It does not depend on phase 2.
+3. Phase 0b, the second cleanup: `NavigatorIndex`, the warm-up and three settings go.
+4. Phases 4 to 6: the sweep, enforcement per project, then what the shadow log shows to
+   pay.
 
 ## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)
 

@@ -1,0 +1,242 @@
+"""The views of one checkout that one session holds in codalu.
+
+A view is codalu's immutable picture of a checkout: its files with their contents, and the
+scope they were read with. codalu compares two views, so a session needs two:
+
+    present view   the checkout as it is on disk now
+    judged view    the checkout with every file at the content it was judged at last
+
+`ViewLedger` keeps the present view and makes every other view from it:
+
+    present()            ──►  the disk now. Refreshed if the scope is the same, opened
+                              anew if a file was added or removed.
+    derived(base, files) ──►  `base` with some files replaced or removed, for as long as
+                              the caller's `async with` block runs.
+
+The judged view is a derived one: the present view with the judged text of each file that
+differs from it. calu's honesty state knows those texts, so the ledger keeps none, and a
+view lost with its worker is made again from the same inputs.
+
+Two rules keep a session from waiting on a worker that does not work:
+
+- A request of this session that got no reply counts as a failure. After
+  `FAILURES_ALLOWED` of them the ledger gives up for the rest of the session: every
+  further call raises `CodaluLost` at once. A worker that another session lost does not
+  count.
+- A request that fails leaves no view behind that the ledger still believes in. The next
+  `present()` starts from the disk.
+"""
+
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import anyio
+
+from calu.codalu.scope import Scope
+from calu.codalu.service import CodaluService
+from calu.codalu.worker import CodaluError, CodaluLost
+
+FAILURES_ALLOWED = 2
+"""How many requests of one session may go without a reply before its ledger gives up."""
+
+
+class ViewLedger:
+    """The views one session holds of one checkout (see the module docstring)."""
+
+    def __init__(
+        self,
+        service: CodaluService,
+        scope: Callable[[frozenset[str]], Scope],
+    ) -> None:
+        """Start without a view; the first `present` opens the checkout.
+
+        Args:
+            service: The checkout's worker.
+            scope: Builds the checkout's scope as it is now. It gets the files that must be
+                in it besides the ones on disk (see `present`). It may block, so it runs in
+                a worker thread, and it may raise `CodaluError` when the files cannot be
+                listed.
+        """
+        self.failures = 0
+        """How many requests of this ledger got no reply."""
+        self.lock = anyio.Lock()
+        """Held by a caller from its `present` call until it has used the views for the
+        last time. `present` frees the view it replaces, so a second task that refreshed
+        meanwhile would take the first one's views away."""
+        self._service = service
+        self._scope = scope
+        self._present: str | None = None
+        self._opened: Scope | None = None
+        self._generation = 0
+
+    @property
+    def root(self) -> Path:
+        """Name the checkout this ledger is for.
+
+        Returns:
+            The checkout's root directory.
+        """
+        return self._service.root
+
+    @property
+    def given_up(self) -> bool:
+        """Say whether this ledger has stopped asking codalu.
+
+        Returns:
+            True once `FAILURES_ALLOWED` of its requests got no reply.
+        """
+        return self.failures >= FAILURES_ALLOWED
+
+    async def present(self, also: Collection[str] = (), full_hash: bool = False) -> str:
+        """Bring the present view up to date with the disk.
+
+        Side effects: lists the checkout's files (`scope`). Opens the checkout in the
+        worker if the ledger holds no view, the worker was started again, or the scope
+        changed since the view was opened; otherwise asks the worker to read the changed
+        files again. Frees the view it replaces.
+
+        Args:
+            also: Files, relative to the checkout's root, that the scope has to hold though
+                they are not on disk: a file that was deleted since it was judged, or one
+                that is about to be written. codalu refuses a view that replaces a file
+                outside its scope.
+            full_hash: True makes the worker read every file again. Without it the worker
+                reads a file only if its size, times or inode changed. For the moment
+                before a commit is certified.
+
+        Returns:
+            The id of the view.
+
+        Raises:
+            CodaluLost: No reply came, or this ledger has given up.
+            CodaluRefused: The worker refused the request.
+            CodaluError: The files could not be listed.
+        """
+        scope = await anyio.to_thread.run_sync(self._scope, frozenset(also))
+        self._forget_if_restarted()
+        if self._present is None or scope != self._opened:
+            await self._free(self._present)
+            self._present = None
+            reply = await self._call("open", scope.open_params(self.root), fresh=True)
+            self._opened = scope
+            self._present = str(reply["view"])
+            return self._present
+        earlier = self._present
+        refresh: dict[str, Any] = {"base": earlier}
+        if full_hash:
+            refresh["full_hash"] = True
+        reply = await self._call("view", refresh)
+        self._present = str(reply["view"])
+        # The refresh acquired the new view, also when it is the same one.
+        await self._free(earlier)
+        return self._present
+
+    @asynccontextmanager
+    async def derived(self, base: str, files: Mapping[str, str | None]) -> AsyncGenerator[str]:
+        """Make a view that differs from another one in some files, for one `async with`.
+
+        Nothing is written to disk. The view is freed when the block ends.
+
+        Args:
+            base: A view of this ledger: the present one or another derived one.
+            files: Path relative to the checkout's root -> the file's whole text in the new
+                view, or None for a file the new view does not have. Every path has to be
+                in the scope the present view was opened with (`present`, `also`).
+
+        Yields:
+            The id of the view.
+
+        Raises:
+            CodaluLost: No reply came, or this ledger has given up.
+            CodaluRefused: The worker refused the request, for example for a path outside
+                the scope.
+        """
+        reply = await self._call("view", {"base": base, "files": dict(files)})
+        view = str(reply["view"])
+        try:
+            yield view
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._free(view)
+
+    async def ask(self, method: str, **params: Any) -> dict[str, Any]:
+        """Ask the worker a question about views of this ledger.
+
+        Args:
+            method: A method that makes and frees no view, such as "changes", "impact",
+                "outline", "unit" or "callees".
+            **params: Its parameters; the views they name are views of this ledger.
+
+        Returns:
+            The result of the worker's reply.
+
+        Raises:
+            CodaluLost: No reply came, the worker was started again since the views were
+                made, or this ledger has given up.
+            CodaluRefused: The worker refused the request.
+        """
+        return await self._call(method, params)
+
+    async def close(self) -> None:
+        """Free the present view. The ledger can be used again afterwards."""
+        with anyio.CancelScope(shield=True):
+            await self._free(self._present)
+        self._present = None
+        self._opened = None
+
+    def _forget_if_restarted(self) -> None:
+        """Drop the view of a worker that is gone, without counting a failure."""
+        if self._present is not None and self._generation != self._service.generation:
+            self._present = None
+
+    async def _call(
+        self, method: str, params: dict[str, Any], fresh: bool = False
+    ) -> dict[str, Any]:
+        """Send one request and keep the ledger's failure count and generation.
+
+        Side effects: a request without a reply raises `failures` and drops the present
+        view, unless the worker was lost before by someone else (`CodaluLost.stale`).
+
+        Args:
+            method: The method.
+            params: Its parameters.
+            fresh: True for a request that names no earlier view (`open`); the ledger then
+                takes the generation of the worker that answers.
+
+        Returns:
+            The result of the worker's reply.
+
+        Raises:
+            CodaluLost: No reply came, or this ledger has given up.
+            CodaluRefused: The worker refused the request.
+        """
+        if self.given_up:
+            raise CodaluLost(
+                f"codalu gave no reply to {FAILURES_ALLOWED} requests of this session; "
+                "it is not asked again"
+            )
+        try:
+            reply = await self._service.call(method, params, 0 if fresh else self._generation)
+        except CodaluLost as exc:
+            self._present = None
+            if not exc.stale:
+                self.failures += 1
+            raise
+        if fresh:
+            self._generation = reply.generation
+        return reply.result
+
+    async def _free(self, view: str | None) -> None:
+        """Free one view in the worker; a failure is ignored, the worker frees it at its end.
+
+        Args:
+            view: The view's id; None does nothing.
+        """
+        if view is None or self._generation != self._service.generation or self.given_up:
+            return
+        try:
+            await self._service.call("release", {"view": view}, self._generation)
+        except CodaluError:
+            return

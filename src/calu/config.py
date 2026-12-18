@@ -837,6 +837,34 @@ strictest."""
 COMMIT_ENFORCING: frozenset[HonestyMode] = frozenset({"enforce-commit", "enforce"})
 """The modes in which a commit needs a clean honesty state."""
 
+CodaluMode = Literal["off", "shadow", "enforce"]
+"""How far calu relies on codalu (`calu.codalu`), from not at all to fully."""
+
+
+class CodaluConfig(ConfigModel):
+    """codalu, the program that finds the code that uses a changed function or class.
+
+    codalu reads Python, TypeScript, JavaScript and Rust itself, without a language
+    server. Its design is `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
+    """
+
+    mode: CodaluMode = "off"
+    """How far calu relies on codalu. The default, `off`, does not start it.
+
+    `shadow`: codalu runs beside calu's own search for the code that uses a changed unit.
+    The search still decides what is re-checked, and calu records where the two differ.
+
+    `enforce`: codalu decides what is re-checked. calu's own search is used for files
+    codalu cannot read and whenever codalu fails.
+
+    A session falls back to `off` when it finds no codalu program it can use."""
+    binary: str = ""
+    """The path of the codalu program. Empty: the program that comes with calu.
+
+    calu looks nowhere else: not on the `PATH`, not in the project. In a checkout of
+    calu's own repository, build the program with `cargo build --locked --release` in
+    `lib/codalu` and name `lib/codalu/target/release/codalu` here."""
+
 
 class HonestyConfig(ConfigModel):
     """Code honesty: calu checks that the names and documentation of the code match what it does.
@@ -1039,6 +1067,8 @@ class HonestyConfig(ConfigModel):
     """Seconds the search for code that uses a changed unit may take.
 
     Claude waits meanwhile. When the time is up, every search hit is re-checked."""
+    codalu: CodaluConfig = Field(default_factory=CodaluConfig)
+    """codalu, which finds the code that uses a changed unit without a language server."""
 
     @field_validator("excluded_extensions")
     @classmethod
