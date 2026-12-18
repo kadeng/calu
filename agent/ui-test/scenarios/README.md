@@ -234,6 +234,7 @@ executors can share it by file, with one desktop driver among them.
 | MS3 | The start-up warning names the mode in force | UI scripted | P2 | 15 | a warning that names the old default |
 | MS4 | `calu doctor` says how to get the program | UI scripted | P3 | 5 | advice for an option that is no longer needed |
 | MS5 | A scripted session in each mode stores a shadow row only in "shadow" | UI scripted | P2 | 25 | a mode switch that does not reach the next session |
+| MS6 | The chat shows a session's start-up warnings, once, also after a reload | UI scripted | P1 | 15 | a warning that only the terminal client shows |
 
 ## Points marked "to confirm by the executor"
 
