@@ -103,7 +103,7 @@ scripts for one run. Results do not go into this folder.
 | AO6 | OS2 | AO16 | CX3, CX4 |
 | AO7 | OS3 | AO17 | CM3 |
 | AO8 | PC12 | AO18 | PC6, PC7 |
-| AO9 | CS1, SG6 | AO19 | LS4 |
+| AO9 | CS1, SG6 | AO19 | none: its language-server stage was removed (D344) |
 | AO10 | CS2, CS3 | | |
 
 ## Files
@@ -117,7 +117,7 @@ scripts for one run. Results do not go into this folder.
 | `04-crossing-checkouts.md` | the deny rule and the reformulation rule |
 | `05-contract-changes-and-merges.md` | callers of a changed unit, merges, pulls |
 | `06-exclusions.md` | hidden and ignored files |
-| `07-language-servers.md` | language servers per checkout, `calu doctor` |
+| `07-codalu.md` | codalu: outlines, the shadow log, enforce mode, `calu doctor` |
 | `08-attribution.md` | whose change a checker's note is about |
 | `09-one-session-per-directory.md` | one session per directory in `calu serve` |
 | `10-regressions.md` | five bugs fixed on 2026-12-06 |
@@ -198,11 +198,12 @@ executors can share it by file, with one desktop driver among them.
 | CM9 | "edits" keeps the merge gap | live | P3 | 10 | documentation that says something else than the code |
 | EX1 | Hidden and ignored files left out, a control file judged | live | P1 | 12 | exclusions that leak, or that switch judging off |
 | EX2 | Both settings off | live | P2 | 12 | settings that do nothing |
-| LS1 | `calu doctor` names languages and servers | live | P2 | 10 | a silent fallback to whole files |
-| LS2 | The start-up warning | live | P2 | 10 | a warning in the wrong mode, or none |
-| LS3 | Python: a server per checkout | live | P2 | 20 | a worktree without its own index |
-| LS4 | A TypeScript monorepo worktree | live | P1 | 30 | review finding B3 (AO19) |
-| LS5 | A language without a server | live | P2 | 10 | a file that is not judged at all |
+| CD1 | `calu doctor` reports the codalu program | live | P2 | 10 | a silent fallback to whole files |
+| CD2 | The start-up warning | live | P2 | 10 | a warning in the wrong mode, or none |
+| CD3 | With the program a changed function is judged by itself | live | P1 | 15 | outlines that never reach a real review |
+| CD4 | Shadow mode stores a row per changed contract | live | P1 | 20 | no data to decide on enforcing |
+| CD5 | Enforce mode: codalu decides | live | P1 | 20 | a user of a changed unit that is not judged again |
+| CD6 | Without the program, or in another language, the file is one unit | live | P2 | 15 | a file that is not judged at all |
 | AT1 | A subagent's shell change, remark with its next call | live | P1 | 15 | AO14: an unmeasured delivery |
 | AT2 | The change is the subagent's last call | live | P2 | 10 | a lost or unframed remark (AO15) |
 | AT3 | A read-only command is not blamed | live | P1 | 15 | the misattribution the owner met (AO13) |
