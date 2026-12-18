@@ -775,6 +775,7 @@ files), CLI. Knowledge carried over: sitl's spike results on Claude Code's behav
 | Q26 | **Generated files of calu's own repository.** Should `honesty.generated_paths` list the built pane bundle? Detail: `agent/records/notes/open-questions.md`. |
 | Q27 | **Two smaller points:** the wording of the rule for a worktree outside the project, and the human diffs that did not show up. Detail: `agent/records/notes/open-questions.md`. |
 | Q28 | **The language server's sandbox where `/proc` cannot be mounted** (a Docker container): bind the host's `/proc` read-only, as Claude Code's weaker nested sandbox does, and under which conditions? Detail: `agent/records/notes/open-questions.md`. |
+| Q29 | **codalu (D344): how the program reaches an installation, when a project enforces, and how far a changed import is followed.** Detail: `agent/records/notes/open-questions.md`. |
 
 ## 12. Phases
 

@@ -62,8 +62,11 @@ Where it stands:
 - codalu itself got three changes on this branch: the protocol version, gaps that name
   their file, and fast lookups for a scope listed file by file.
 
-Waiting for the owner:
+Waiting for the owner (the three decisions are Q29 in `PLAN.md` §11, with their detail
+in `notes/open-questions.md`):
 
+- How the codalu program reaches an installation, when calu's own repository enforces,
+  and how far a changed import is followed.
 - Live shadow rows need the owner's installation, which no agent may touch: this branch
   installed (`sudo bash install.sh --source <checkout> --ref feature/codalu-integration`),
   `calu setup` for migration 0014, a restart of `calu serve`, the binary built, then
@@ -104,16 +107,18 @@ Next steps:
 1. More live runs of the sweep before a project enforces: other units of calu's own
    code, a TypeScript project, and the reviewer model a session would use. Change the
    instructions only for a behaviour seen there, with a test.
-2. `changes(judged, present)` (design sections 6.2 and 6.3). `review_runs._review_once`
-   asks it for the files it is about to settle, before `_apply_review`, so that a changed
-   binding (a re-export, a base class) reaches its users; a file whose batch failed
-   joins the `waiting` set there and is not settled. The judged text of a file comes
-   from `HonestyState` (`settled`, `_settled_text`, the baseline). `ViewLedger.present`
-   already takes `also` and `full_hash` for this, and nothing calls them yet.
+2. `changes(judged, present)` (design sections 6.2 and 6.3), once the owner answered
+   part 3 of Q29. `review_runs._review_once` asks it for the files it is about to
+   settle, before `_apply_review`, so that a changed binding (a re-export, a base class)
+   reaches its users; a file whose batch failed joins the `waiting` set there and is not
+   settled. The judged text of a file comes from `HonestyState` (`settled`,
+   `_settled_text`, the baseline). `ViewLedger.present` already takes `also` and
+   `full_hash` for this, and nothing calls them yet. Seen in a probe on the scenario
+   `judged_and_present`: the reply has `units` (old and new definition of each changed
+   unit), `bindings` (name, old and new destination) and `candidates` (ids).
 3. codalu's fix for `construction through value` (design section 6.5), in `lib/codalu`
    with the tests its `AGENTS.md` asks for.
-4. Shipping the binary: `install.sh` builds it or a wheel carries it. CI does not build
-   codalu, so its real-program tests are skipped there. Then phase 0b.
+4. Shipping the binary, as the owner decides in part 1 of Q29. Then phase 0b.
 5. Phase 6, only where the shadow log shows it pays.
 
 ## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)
