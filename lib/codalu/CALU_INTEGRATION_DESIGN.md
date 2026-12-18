@@ -1206,6 +1206,20 @@ can be turned back in git.
 | The sweep runs for every changed unit in shadow mode | Only with `honesty.dependents_judge` on | That setting is how a person allows model calls for this lookup. No new setting was needed. |
 | The model is shown the view's text | It is shown lines read from disk, and only if a second refresh of the view gives the same view | Codalu's replies carry no text. The same view after the read means no file changed in between. |
 
+The sweep was run twice with a real model on 2026-12-18 (Claude Haiku, the shipped
+instructions):
+
+| Run | Undecided sites | Dismissed | Kept | Time |
+|---|---|---|---|---|
+| The scenario `provable_and_not` (`tests/unit/test_codalu_sweep_live.py`) | 4 | 2: `numpy.save(...)` and the `save` of an image made by `Image.new(...)` | 2: both calls on a value without a type | 5 s |
+| `FakeRunner.stop` on Calu's own checkout (2,373 files listed) | 45 in 26 units, a listing of 14,494 characters, one request | 39: receivers that are Textual events and timers, an `argparse.Namespace`, a `range`, and an attribute `stop` that the lines assign an `anyio.Event` | 6, among them `await runner.stop()` in `lifecycle.start`, the real caller | 13 s |
+
+For `FakeRunner.stop` the units to judge again went from 38 to 18. Three of the 39
+dismissals were checked against the code by hand and are right. The word search finds 368
+units for the same method without its judge. Two runs don't prove the instructions. They
+show that the listing is enough for a small model to decide by identity, and that it keeps
+what it can't see.
+
 **Phase 5 (2026-12-18)**
 
 `codalu_link._enforced` is the whole of enforce mode so far. `_judge_dependents` asks it
