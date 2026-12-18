@@ -11,6 +11,8 @@
 #   --source URL     install from this git repository (default: the GitHub repository; run
 #                    from a checkout without --source and --ref, the script asks, step 1a)
 #   --with-sandbox   also install bubblewrap and socat for Claude Code's sandbox (root only)
+#   --with-codalu    also build codalu (lib/codalu, Rust) with the `cargo` on the path and put
+#                    it into calu's package; `honesty.codalu.mode` needs that program
 #   --help           print this text
 #
 # What it does, in this order (each step is one function below):
@@ -39,7 +41,18 @@
 #   4a. record_source   writes the source and the ref into calu's own tool environment
 #                       (the file calu-install-source there: `source=URL`, `ref=REF`), so that
 #                       `calu upgrade` (`sudo calu upgrade` for root's) runs this script again
-#                       from the same repository and branch. It goes when calu is uninstalled
+#                       from the same repository and branch. It goes when calu is uninstalled.
+#                       With --with-codalu the file also has `codalu=1`, and an upgrade
+#                       builds codalu again
+#   4b. build_codalu    only with --with-codalu: clones the same repository at the same ref
+#                       into a temporary directory, runs `cargo build --locked --release` in
+#                       its lib/codalu and copies the program into calu's package as
+#                       `_bin/codalu`, the one place calu looks for it by itself. cargo takes
+#                       the crates that lib/codalu/Cargo.lock pins from crates.io and runs
+#                       their build scripts, as the user who runs this script. The script
+#                       installs no compiler: without `cargo` on the path it stops in step 1,
+#                       before anything is installed. Run with sudo, the path is root's:
+#                       `sudo env "PATH=$PATH" bash install.sh --with-codalu` keeps yours
 #   5. add_sandbox      only with --with-sandbox: bubblewrap and socat, and on Ubuntu 23.10 and
 #                       later an AppArmor profile that lets bubblewrap create user namespaces
 #   6. say_next         prints the next commands
@@ -84,7 +97,7 @@ is_root() { [ "$(id -u)" -eq 0 ]; }
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
     cat >&2 <<'EOF'
-Usage: install.sh [--ref REF] [--source URL] [--with-sandbox]
+Usage: install.sh [--ref REF] [--source URL] [--with-sandbox] [--with-codalu]
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
 EOF
@@ -104,17 +117,18 @@ install_packages() {
     fi
 }
 
-# Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX and GIVEN (1 when
-# --source or --ref was given, else 0). Prints the usage and exits on --help; fails on an
+# Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX, CODALU and GIVEN (1
+# when --source or --ref was given, else 0). Prints the usage and exits on --help; fails on an
 # unknown option, a bad --ref, a --source that is empty, starts with "-" or holds white space,
-# a system that is not Linux, or --with-sandbox without root.
+# a system that is not Linux, --with-sandbox without root, or --with-codalu without cargo.
 check_system() {
-    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 GIVEN=0
+    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 CODALU=0 GIVEN=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --ref) [ $# -ge 2 ] || fail "--ref needs a value"; REF="$2"; GIVEN=1; shift 2 ;;
             --source) [ $# -ge 2 ] || fail "--source needs a value"; SOURCE="$2"; GIVEN=1; shift 2 ;;
             --with-sandbox) SANDBOX=1; shift ;;
+            --with-codalu) CODALU=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) usage; fail "unknown option: $1" ;;
         esac
@@ -124,6 +138,9 @@ check_system() {
     [ "$(uname -s)" = "Linux" ] || fail "calu runs on Linux (WSL2, a container or an SSH host count)"
     if [ "$SANDBOX" -eq 1 ] && ! is_root; then
         fail "--with-sandbox installs system packages; run the script with sudo"
+    fi
+    if [ "$CODALU" -eq 1 ] && ! command -v cargo >/dev/null 2>&1; then
+        fail "--with-codalu builds codalu with cargo, and there is no cargo on the path. Install Rust (https://rustup.rs), or leave the option out. Under sudo the path is root's: sudo env \"PATH=\$PATH\" bash install.sh --with-codalu"
     fi
 }
 
@@ -325,9 +342,35 @@ record_source() {
     (
         umask 022
         printf 'source=%s\nref=%s\n' "$SOURCE" "$REF" >"$env_dir/$RECORD_NAME.tmp"
+        if [ "$CODALU" -eq 1 ]; then printf 'codalu=1\n' >>"$env_dir/$RECORD_NAME.tmp"; fi
         mv -f "$env_dir/$RECORD_NAME.tmp" "$env_dir/$RECORD_NAME"
     )
     say "recorded for \`calu upgrade\`: $SOURCE at $REF"
+}
+
+# Step 4b. Only with --with-codalu. Builds codalu from the same source and ref and copies it
+# into calu's package as _bin/codalu. Fails if the clone or the build fails; calu itself is
+# installed by then.
+build_codalu() {
+    [ "$CODALU" -eq 1 ] || return 0
+    local env_dir package work
+    if is_root; then env_dir="$ROOT_HOME/calu"; else env_dir="$("$UV" tool dir)/calu"; fi
+    package="$("$env_dir/bin/python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')"
+    [ -d "$package" ] || fail "calu's package directory was not found in $env_dir"
+    work="$(mktemp -d)"
+    say "building codalu from $SOURCE at $REF with $(command -v cargo)"
+    # One chain of `&&`: bash does not stop at a failing command inside `( ... ) ||`.
+    (
+        umask 022 \
+            && git clone --quiet "$SOURCE" "$work/calu" \
+            && git -C "$work/calu" checkout --quiet "$REF" \
+            && cd "$work/calu/lib/codalu" \
+            && cargo build --locked --release --quiet \
+            && install -d -m 755 "$package/_bin" \
+            && install -m 755 target/release/codalu "$package/_bin/codalu"
+    ) || { rm -rf "$work"; fail "codalu could not be built; calu itself is installed"; }
+    rm -rf "$work"
+    say "codalu is at $package/_bin/codalu"
 }
 
 # Step 5. Only with --with-sandbox (root). Installs bubblewrap and socat. On Ubuntu 23.10 and
@@ -424,6 +467,7 @@ main() {
     get_uv
     install_calu
     record_source
+    build_codalu
     add_sandbox
     say_next
     offer_setup

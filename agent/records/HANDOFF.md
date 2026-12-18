@@ -76,9 +76,9 @@ in `notes/open-questions.md`):
 - How the codalu program reaches an installation, when calu's own repository enforces,
   and how far a changed import is followed.
 - Live shadow rows need the owner's installation, which no agent may touch: this branch
-  installed (`sudo bash install.sh --source <checkout> --ref feature/codalu-integration`),
-  `calu setup` for migration 0014, a restart of `calu serve`, the binary built, then
-  `calu config set honesty.codalu.binary <checkout>/lib/codalu/target/release/codalu` and
+  installed with codalu (`sudo env "PATH=$PATH" bash install.sh --source <checkout>
+  --ref feature/codalu-integration --with-codalu`, which needs `cargo` on that path),
+  `calu setup` for migration 0014, a restart of `calu serve`, then
   `calu config set honesty.codalu.mode shadow`. `calu doctor <directory>` shows whether
   the program is found. The design wants about 200 changed contracts before "enforce".
 - Phase 0b (delete `NavigatorIndex` and the warm-up) was moved behind shipping the binary
@@ -122,7 +122,9 @@ Next steps:
 3. The two wider rules for `construction through value` (design section 6.5), in
    `lib/codalu` with the tests its `AGENTS.md` asks for, if the shadow log shows that
    constructors cost the sweep much.
-4. Shipping the binary, as the owner decides in part 1 of Q29. Then phase 0b.
+4. `install.sh --with-codalu` builds the program into calu's package (run once for real
+   into a scratch directory; the installer itself was not run). Whether it stays an
+   option is part 1 of Q29.
 5. Phase 6, only where the shadow log shows it pays.
 
 ## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)

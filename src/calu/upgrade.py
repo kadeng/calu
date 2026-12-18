@@ -1,8 +1,9 @@
 """`calu upgrade`: run `install.sh` again from the repository and branch calu came from.
 
 `install.sh` writes `RECORD_NAME` into calu's tool environment (`sys.prefix`) after each
-install: `source=URL` and `ref=REF`, one per line. `calu upgrade` reads it and runs the
-`install.sh` of that branch with the same `--source` and `--ref`:
+install: `source=URL` and `ref=REF`, one per line, and `codalu=1` if it also built the
+codalu program (`--with-codalu`). `calu upgrade` reads it and runs the `install.sh` of
+that branch with the same `--source` and `--ref`, and with `--with-codalu` again:
 
     install.sh --source S --ref R  ──►  <prefix>/calu-install-source  (source=S, ref=R)
     calu upgrade                   ──►  reads it, downloads install.sh of S at R, runs it
@@ -57,6 +58,10 @@ class InstallSource:
     origin: str
     """Where this was found: "recorded by install.sh", "from direct_url.json" or "the
     default"."""
+    codalu: bool = False
+    """True if the installation was made with `install.sh --with-codalu`, which built the
+    codalu program into calu's package. An upgrade then builds it again: installing calu
+    anew removes the old program."""
 
 
 def read_record(path: Path, owner: int | None) -> InstallSource | None:
@@ -93,7 +98,9 @@ def read_record(path: Path, owner: int | None) -> InstallSource | None:
             values[key.strip()] = value.strip()
     if not values.get("source") or not values.get("ref"):
         raise UpgradeError(f"{path} names no source or no ref")
-    return InstallSource(values["source"], values["ref"], "recorded by install.sh")
+    return InstallSource(
+        values["source"], values["ref"], "recorded by install.sh", values.get("codalu") == "1"
+    )
 
 
 def direct_url() -> dict[str, object]:
@@ -182,8 +189,9 @@ def run_installer(
     """Run a downloaded `install.sh` with the chosen source and ref.
 
     Side effects: writes the script into a new temporary directory (mode 700), runs
-    `bash <script> --source S --ref R` through `run`, and removes the directory. The
-    script installs calu again and records the source; it may offer `calu setup`.
+    `bash <script> --source S --ref R` through `run`, with `--with-codalu` if `chosen`
+    says the installation has codalu, and removes the directory. The script installs
+    calu again and records the source; it may offer `calu setup`.
 
     Args:
         script: The text of `install.sh`.
@@ -196,7 +204,8 @@ def run_installer(
     with tempfile.TemporaryDirectory(prefix="calu-upgrade-") as folder:
         path = Path(folder) / "install.sh"
         path.write_text(script, encoding="utf-8")
-        return run(["bash", str(path), "--source", chosen.source, "--ref", chosen.ref])
+        command = ["bash", str(path), "--source", chosen.source, "--ref", chosen.ref]
+        return run([*command, "--with-codalu"] if chosen.codalu else command)
 
 
 def run_command(args: list[str]) -> int:

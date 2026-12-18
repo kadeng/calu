@@ -863,7 +863,8 @@ class CodaluConfig(ConfigModel):
 
     A session falls back to `off` when it finds no codalu program it can use."""
     binary: str = ""
-    """The path of the codalu program. Empty: the program that comes with calu.
+    """The path of the codalu program. Empty: the program in calu's own package, which
+    `install.sh --with-codalu` builds.
 
     calu looks nowhere else: not on the `PATH`, not in the project. In a checkout of
     calu's own repository, build the program with `cargo build --locked --release` in
