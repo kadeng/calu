@@ -40,11 +40,20 @@ PLAN D347; not on `main`):
    `unit_check.UnitUses`; scenario `test-scenarios/codalu/callee_contracts`). Not run
    with a real model yet: whether the reviewer then reads fewer files is unmeasured.
    The checkers' read tools of the design's section 6.7 are not built.
-2. To build: diagnostic logging of the whole honesty review in the session's debug log
-   (`calu.debuglog`): codalu's worker starts, requests with their durations, view
-   refreshes, every fallback to the word search with its reason, the sweep, the callee
-   lookups, and the review path (plans, batches, tasks, settling, retries). Today
-   `src/calu/codalu/` and most of `codalu_link` write nothing to it.
+2. Done: the session's debug log (`debug_log.level` DEBUG) explains a whole honesty
+   review. `DOCUMENTATION.md`, "The debug log", has the table of the lines to look for,
+   and `tests/unit/test_honesty_debuglog.py` holds them. Only seen with scripted models
+   so far. Two things the log showed on the owner's two printer files in full enforce
+   mode, both for the speed work below and neither changed:
+   - The first review of two new files runs a second round. `_follow_names` records
+     the import `print_hello_world` as a name that means another unit than in the
+     judged state, where the files did not exist, and the units that use it are judged
+     again, though the same batch had just judged them with both files shown. That
+     costs two model calls. `_follow_units` has a rule for this case (`seen_with`);
+     `_follow_names` has none.
+   - A review asks codalu for the same outline several times (the present view, the
+     text read, the earlier text, then the lookups). Each takes about a millisecond,
+     so this is not where time goes.
 3. To build, lowest priority, "maybe later if it's complicated": start-up warnings in
    VSCode. Show them in the chat (the extension leaves `log` events out of a replay,
    `NOT_REPLAYED` in `extensions/vscode/src/shared/viewState.ts`; replaying warnings

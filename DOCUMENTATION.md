@@ -4722,8 +4722,25 @@ The VSCode settings dialog and the web settings show the same two settings in th
 |---|---|
 | `OFF` | The log writes nothing and opens no file. |
 | `WARNING` | The log writes failures. A line appears when an honesty review fails, a model call raises, a program cannot start, or a checker misses its deadline. |
-| `INFO` | The log also writes the events. A line appears when a write makes a review due, when the background review begins, and when a checker or a reviewer task starts and answers. A line names the files of each review plan, each tool call's decision and each start of a language server. |
-| `DEBUG` | The log also writes the details. Lines end with the duration ("took 1.234 s"). Each phase of an honesty review gets a line, and so does every model call with its tokens and every git command Calu runs for the honesty state with its arguments and exit code. A tool call's line names its input, and a further line says how long the call ran. |
+| `INFO` | The log also writes the events. A line appears when a write makes a review due, when the background review begins, and when a checker or a reviewer task starts and answers. A line names the files of each review plan, each tool call's decision, each batch of a review, and the end of a review with its rounds. For Codalu it writes each start and stop of its worker, each time a project is opened and why, and for every changed function whether Codalu or the word search found its users, with the reason. |
+| `DEBUG` | The log also writes the details. Lines end with the duration ("took 1.234 s"). Each phase of an honesty review gets a line, and so does every model call with its tokens and every git command Calu runs for the honesty state with its arguments and exit code. A tool call's line names its input, and a further line says how long the call ran. Every request to Codalu gets a line with what it returned, and each reviewed file a line that names the units the model is asked about and why. |
+
+**Reading a slow honesty review.** These are the lines to look for, in the order they
+appear:
+
+| Line begins with | What it tells you |
+|---|---|
+| `honesty: review plan:` | The files this review judges. |
+| `honesty: review: units of FILE:` | The units of the file that get a task, each with its reason: its text changed, a mark is open on it, or it uses a unit whose contract changed. |
+| `honesty: review: codalu named what N unit(s) use` | How many of the called functions the reviewer gets with signature and documentation, and how many calls Codalu could not resolve. |
+| `honesty reviewer: batch of` | One batch: its files, the size of the text all its tasks share, and the number of tasks. |
+| `honesty reviewer: task FILE UNIT: answered` | One model's answer: the verdict, how many model requests and tool calls it took, the tokens and the time. A task with several requests read files with its tools; the lines that begin with `checker tool of task FILE UNIT:` name each read with its time. |
+| `honesty: users of FILE:UNIT: codalu decides` | Codalu found the code that uses a changed unit: its places by answer and the number of units to judge again. |
+| `honesty: users of FILE:UNIT: the word search decides:` | Codalu did not decide, and the reason follows. Such a lookup can take seconds and model calls. |
+| `codalu sweep:` | The one model call about the places Codalu could not decide. |
+| `honesty: review: results kept back` | Files that stay unreviewed after this review, and why. |
+| `honesty: review: round 2` | The review judged again, because its first round changed what other code relies on. |
+| `honesty: review ended after N round(s):` | The end, with the time of the whole review. |
 
 An example at level DEBUG, a one-line edit and its honesty review (abridged):
 

@@ -9,6 +9,7 @@ that uses a changed unit and record it as code to judge again (`_judge_dependent
 import hashlib
 import os
 import re
+import time
 from collections.abc import Collection, Sequence
 from dataclasses import replace
 from functools import partial
@@ -462,7 +463,9 @@ async def _judge_dependents(
     Side effects: reads the project's files, may ask codalu and make model calls,
     changes the honesty state, emits `log` events and `honesty.update`. The agent
     waits meanwhile. Never raises: a failure is logged, and an honesty review is then
-    required, so that the state is not cleaner than it is.
+    required, so that the state is not cleaner than it is. For each change the debug log
+    gets a line at level INFO: how many units were found, how many of them were recorded
+    to judge again, the first of those by name, and the time of the lookup.
 
     With `honesty.codalu.mode` "enforce", codalu's answer decides which units use a changed
     function, method or class (`codalu_link._enforced`), within the same time. The index
@@ -507,6 +510,7 @@ async def _judge_dependents(
             limit = cfg.dependents_timeout_s
             if deadline is not None:
                 limit = min(limit, deadline - anyio.current_time())
+            looked_up = time.monotonic()
             # In enforce mode codalu decides; None means it does not decide this change.
             enforced = None
             if search:
@@ -566,6 +570,15 @@ async def _judge_dependents(
             if found.problem:
                 message += f" ({found.problem})"
             await events._emit_safely(session, Log(level="info", message=message))
+            first = ", ".join(f"{unit.path}:{unit.symbol}" for unit in added[:8])
+            session._debug.info(
+                f"honesty: users of {change.cause}: {len(found.units)} unit(s) found, "
+                f"{len(units)} of them not judged with the change already, {len(added)} "
+                "recorded to judge again"
+                + (f": {first}" if added else "")
+                + (f" and {len(added) - 8} more" if len(added) > 8 else ""),
+                time.monotonic() - looked_up,
+            )
     except Exception as exc:
         worked = False
         log.exception("finding the code that uses a changed unit failed")

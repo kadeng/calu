@@ -615,8 +615,9 @@ class UnitReviewer:
         """Judge the files: per batch the first task alone, then its other tasks together.
 
         Side effects: model calls; the model's tool calls read files of the workspace. Each
-        task's start and answer go to the current debug log at level INFO, and its wait for
-        a free slot (`concurrency`) at level DEBUG (`calu.debuglog`).
+        task's start and answer go to the current debug log at level INFO, as does the
+        start of each batch, and a task's wait for a free slot (`concurrency`) at level
+        DEBUG (`calu.debuglog`).
 
         Args:
             files: The files that need the model. Empty returns at once.
@@ -664,7 +665,9 @@ class UnitReviewer:
 
             Side effects: writes to the current debug log. At level DEBUG it writes how long
             the task waited for a free slot. At level INFO it writes when the model call
-            started and when it answered, with the tokens; the duration follows at DEBUG.
+            started and when it answered: the verdict (for a contract task the number of
+            changed contracts), the model requests and tool calls the task took, and the
+            tokens; the duration follows at DEBUG.
             It names the task as the caller of the read tools for this task's lines about
             tool calls (`calu.checkers.tools.TOOL_USER`).
 
@@ -680,7 +683,9 @@ class UnitReviewer:
             nonlocal done
             dlog = debuglog.current()
             kind = "contract question" if task.question is not None else "task"
-            name = f"{task.file.path}" + (f" {task.symbol}" if task.symbol else " (file)")
+            # No symbol: the task is about the whole file. An empty one: its top level.
+            unit = "(file)" if task.symbol is None else task.symbol or "(top level)"
+            name = f"{task.file.path} {unit}"
             TOOL_USER.set(f"{kind} {name}")
             queued = time.monotonic()
             async with limiter:
@@ -711,10 +716,17 @@ class UnitReviewer:
                     if progress is not None:
                         await progress(done, total)
                     return
+                usage = result.usage
+                said = (
+                    f"{len(result.output.contracts)} changed contract(s)"
+                    if task.contracts
+                    else result.output.verdict
+                )
                 dlog.info(
-                    f"honesty reviewer: {kind} {name}: answered "
-                    f"({result.usage.input_tokens} input, {result.usage.output_tokens} output "
-                    "tokens)",
+                    f"honesty reviewer: {kind} {name}: answered {said} "
+                    f"({usage.requests} model request(s), {usage.tool_calls} tool call(s), "
+                    f"{usage.input_tokens} input tokens, {usage.cache_read_tokens} of them "
+                    f"from the cache, {usage.output_tokens} output tokens)",
                     time.monotonic() - started,
                 )
             answers.append((task, result.output))
@@ -730,6 +742,10 @@ class UnitReviewer:
         ) -> None:
             """Judge one batch; on a failure note the problem and stop the other batches.
 
+            Side effects: writes one line to the current debug log at level INFO when
+            the batch begins: its files, the size of its shared text, the number of
+            tasks and how many of them carry the contracts of what their unit uses.
+
             Args:
                 batch: The batch's files.
                 tasks: Its tasks; none if every file has a plan that asks nothing.
@@ -737,6 +753,14 @@ class UnitReviewer:
             """
             shared = batch_prompt(batch, baseline, ASK)
             answers: list[tuple[UnitTask, UnitVerdict]] = []
+            with_uses = sum(1 for task in tasks if task.uses is not None)
+            debuglog.current().info(
+                f"honesty reviewer: batch of {len(batch)} file(s) "
+                f"({', '.join(file.path for file in batch[:5])}"
+                + (f" and {len(batch) - 5} more" if len(batch) > 5 else "")
+                + f"): {len(shared)} characters shared by {len(tasks)} task(s), "
+                f"{with_uses} of them with the contracts of what the unit uses"
+            )
             try:
                 if tasks:
                     await ask(shared, tasks[0], answers)

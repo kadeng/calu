@@ -36,6 +36,7 @@ lines of a file.
 
 import logging
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -46,6 +47,7 @@ from pydantic_ai import Agent, UsageLimits
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
+from calu import debuglog
 from calu.codalu.lookups import Lineage, Site
 from calu.defaults.instructions import site_sweep_instructions
 from calu.markdown import fence
@@ -321,7 +323,10 @@ class Sweep:
         """Ask the model which of some sites do not use the changed unit.
 
         Side effects: one model call per request of the listing, up to `concurrency` at
-        the same time; calls `lines_of` for the files of the sites.
+        the same time; calls `lines_of` for the files of the sites. Writes to the current
+        debug log: each model call with its tokens at level DEBUG, a failed one at
+        WARNING, and at INFO one line for the sweep with the number of places, requests
+        and dismissals and the time.
 
         Args:
             target: The changed unit.
@@ -336,8 +341,14 @@ class Sweep:
             `SITES_LIMIT` sites; `problem` then says which of the last three happened.
             Never raises for a model error.
         """
+        dlog = debuglog.current()
         if len(sites) > SITES_LIMIT:
+            dlog.info(
+                f"codalu sweep: {target.name}: not asked: {len(sites)} undecided places are "
+                f"more than the sweep reads ({SITES_LIMIT})"
+            )
             return Swept(problem=f"{len(sites)} places are more than the sweep reads")
+        began = time.monotonic()
         chunks, hidden = _chunks(sites, lines_of)
         requests = _requests(target, chunks)
         dismissed: dict[Site, str] = {}
@@ -352,6 +363,7 @@ class Sweep:
                 ids: Id -> site, for the sites the request shows.
             """
             async with limit:
+                started = time.monotonic()
                 try:
                     run = await run_bounded(
                         self.agent,
@@ -360,10 +372,21 @@ class Sweep:
                         usage_limits=self.usage_limits,
                         model_settings=ModelSettings(),
                     )
-                except Exception:
+                except Exception as exc:
                     log.exception("the site sweep failed")
+                    dlog.warning(
+                        f"codalu sweep: {target.name}: a request about {len(ids)} place(s) "
+                        f"failed ({type(exc).__name__})",
+                        time.monotonic() - started,
+                    )
                     failed.append(len(ids))
                     return
+                dlog.debug(
+                    f"codalu sweep: {target.name}: a request about {len(ids)} place(s) "
+                    f"answered ({run.usage.input_tokens} input, {run.usage.output_tokens} "
+                    "output tokens)",
+                    time.monotonic() - started,
+                )
             for group in run.output.dismiss:
                 reason = " ".join(group.reason.split())
                 if not reason or group.verdict != DISMISSES:
@@ -380,4 +403,10 @@ class Sweep:
             problems.append(f"the lines of {hidden} place(s) could not be shown")
         if failed:
             problems.append(f"{len(failed)} request(s) about {sum(failed)} place(s) failed")
+        dlog.info(
+            f"codalu sweep: {target.name}: {len(sites) - hidden} undecided place(s) in "
+            f"{len(requests)} model request(s): {len(dismissed)} dismissed"
+            + (f"; {'; '.join(problems)}" if problems else ""),
+            time.monotonic() - began,
+        )
         return Swept(dismissed, len(sites) - hidden, "; ".join(problems))

@@ -11,6 +11,7 @@ code that uses a unit whose contract changed.
 
 import functools
 import re
+import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
@@ -652,14 +653,20 @@ async def _review_job(session: Session, run: ReviewRun) -> None:
     Side effects: as `_run_review`; sets `run.result`, `run.dropped`, `run.stopped` and
     `run.done`, and frees the checkout for its next review. The review runs with the
     run's debug log as the current one (`debuglog.use`), also when a client's request
-    started it. Never raises, except for cancellation from outside.
+    started it. That log gets a line at level INFO for each further round, with its
+    reason, and one when the review ended: the number of rounds, whether it ran, its
+    problem if it has one, and the time of all rounds. Never raises, except for
+    cancellation from outside.
 
     Args:
         session: The session.
         run: The record of this review; `run.fresh` says whether a person asked for it.
     """
+    dlog = session._debug
+    started = time.monotonic()
+    rounds = 1
     try:
-        with debuglog.use(session._debug), run.scope:
+        with debuglog.use(dlog), run.scope:
             run.followed = False
             run.result = await _review_once(session, run)
             for _round in range(REVIEW_ROUNDS - 1):
@@ -671,6 +678,11 @@ async def _review_job(session: Session, run: ReviewRun) -> None:
                 # The files are the same as in the round before; what changed is the
                 # units to judge again, so this round must not be skipped as a repeat.
                 run.again = True
+                rounds += 1
+                dlog.info(
+                    f"honesty: review: round {rounds} of at most {REVIEW_ROUNDS} begins: "
+                    "the round before recorded new units to judge again"
+                )
                 run.result = await _review_once(session, run)
         if run.result is None or run.scope.cancelled_caught:
             # A stop can come during a further round. The answer of the round before is
@@ -695,6 +707,16 @@ async def _review_job(session: Session, run: ReviewRun) -> None:
         if reviews.run is run:
             reviews.run = None
         run.done.set()
+        result = run.result
+        if result is None:
+            said = "cancelled"
+        else:
+            said = ("ran" if result.ran else "did not run") + (
+                f": {debuglog.cut(result.problem, 300)}" if result.problem else ""
+            )
+        dlog.info(
+            f"honesty: review ended after {rounds} round(s): {said}", time.monotonic() - started
+        )
 
 
 def _stopped_problem(client: str) -> str:
@@ -869,6 +891,10 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     if not fresh and not run.again and reviews.last is not None:
         reviewed, last = reviews.last
         if reviewed.covers(plan):
+            dlog.info(
+                "honesty: review: nothing changed since the last review of these files; "
+                "no model is asked and its result is given again"
+            )
             if not last.problem:
                 return last
             return last.model_copy(
@@ -961,6 +987,24 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         for path, review in outcome.results.items()
         if path not in waiting | more | held
     }
+    kept_back = {
+        "the users of a contract the reviewer named could not be looked up": waiting,
+        "the users of a changed unit could not be looked up, so the file is not settled": more,
+        "the lookup of names that mean another unit failed": held,
+    }
+    if any(kept_back.values()):
+        dlog.info(
+            "honesty: review: results kept back, so these files stay unreviewed: "
+            + "; ".join(
+                f"{why}: {_some(sorted(paths))}" for why, paths in kept_back.items() if paths
+            )
+        )
+    if run.followed:
+        dlog.info(
+            "honesty: review: units to judge again were newly recorded "
+            f"(from the reviewer's contracts: {by_file}, from unit verdicts: {by_unit}, "
+            f"from names that mean another unit: {by_name}); a further round judges them"
+        )
     async with session._honesty_lock:
         if not honesty_states._listed(session, checkout):
             # git removed the checkout while the reviewer ran: its results judge files
@@ -1123,6 +1167,57 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
     return bool(_recheck_ids(session) - before), failed
 
 
+def _plan_line(file: ReviewFile, plan: UnitPlan) -> str:
+    """Say what a review asks the model about the units of one file, and why, for the debug log.
+
+    Args:
+        file: The file of the review.
+        plan: Its plan.
+
+    Returns:
+        One line. It names each unit that gets an honesty task with the reason: an open
+        mark, a unit it uses whose contract changed (with that unit), or its own text,
+        which differs from the settled one. Then the units with a contract question, the
+        new units and the units that are gone. A file's top level is written "(top
+        level)".
+    """
+
+    def name(unit: str) -> str:
+        """Name a unit for the line.
+
+        Args:
+            unit: Its name in the outline; "" for the top level.
+
+        Returns:
+            The name, or "(top level)".
+        """
+        return unit or "(top level)"
+
+    marked = set[str]().union(*(variants(plan.now, mark.symbol) for mark in file.marks))
+    causes = {
+        unit: entry.cause for entry in file.recheck for unit in variants(plan.now, entry.symbol)
+    }
+    judged = [
+        name(unit)
+        + (
+            " (open mark)"
+            if unit in marked
+            else f" (uses {causes[unit]}, whose contract changed)"
+            if unit in causes
+            else " (its text changed)"
+        )
+        for unit in plan.judge
+    ]
+    parts = [f"honesty tasks: {', '.join(judged) or 'none'}"]
+    if plan.ask:
+        parts.append(f"contract questions: {', '.join(name(q.name) for q in plan.ask)}")
+    if plan.appeared:
+        parts.append(f"new: {', '.join(name(unit) for unit in plan.appeared)}")
+    if plan.vanished:
+        parts.append(f"gone: {', '.join(name(unit) for unit, _text in plan.vanished)}")
+    return f"honesty: review: units of {file.path}: " + "; ".join(parts)
+
+
 async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str, UnitPlan]:
     """Plan the review of each file that has an outline, unit by unit.
 
@@ -1142,8 +1237,9 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     Side effects: asks codalu (`codalu_link._outlines`); changes the ledger as
     `UnitLedger.plan` does. Writes one line to the debug log at level INFO: how many
     files got a plan, and for the others the reason with the number and the first names
-    of the files. Never raises: a file whose units cannot be named is logged and gets no
-    plan.
+    of the files. At level DEBUG each file with a plan gets a line that names its units
+    with a task and the reason of each (`_plan_line`). Never raises: a file whose units
+    cannot be named is logged and gets no plan.
 
     Args:
         session: The session.
@@ -1187,6 +1283,8 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
                 held,
                 known_honest=file.contracts_only,
             )
+            if session._debug.debug_on:
+                session._debug.debug(_plan_line(file, found[file.path]))
         except Exception as exc:
             log.warning("naming the units of %s failed", file.path, exc_info=True)
             whole.setdefault(f"failed with {type(exc).__name__}", []).append(file.path)
