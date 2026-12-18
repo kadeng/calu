@@ -26,7 +26,11 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-18): codalu is being wired into calu, branch `feature/codalu-integration`
+## NOW (2026-12-18): codalu is wired into calu; the branch `feature/codalu-integration` is on `main`
+
+The owner gave the go on 2026-12-18 ("Push to main, then."), and `main` was moved forward
+to the branch's tip without a merge commit. The branch name below stays in the text as
+it was written.
 
 This section is newer than everything below it. The sections below describe other work
 and were not checked again.
@@ -227,7 +231,10 @@ same day gave the go for the round his answers leave (PLAN D346). The branch goe
    `codalu_shadow` got no row. What the two runs saw beside their scenarios is in
    `notes/backlog.md` under "Reported and not investigated".
 
-The round is done. The branch waits for the owner's go for `main`. After the pass the
+The round is done and on `main`. What the owner may want next, in his own order: the
+contracts of what a unit calls for the reviewers (codalu's `callees` request, section 6.7
+of the integration design, not built), and the start-up warnings that the VSCode chat
+does not show (`notes/backlog.md`). After the pass the
 desktop `calu-uitest-3` runs the scripted server again, with the global `honesty.mode`
 "enforce", `claude.sandbox.enabled` false and every model on Haiku.
 
@@ -252,8 +259,9 @@ Still waiting for the owner:
   the program is found. The
   design wanted about 200 changed contracts before "enforce"; the owner said on
   2026-12-18 not to worry about hard criteria.
-- This branch is not merged. A merge changes what every installation does: without the
-  codalu program a review judges files whole from then on.
+- The owner's own installation is not upgraded yet as far as any agent knows. The
+  upgrade builds codalu (a few minutes), and an installation without the program judges
+  files whole and says so at each session's start.
 
 To remember:
 
