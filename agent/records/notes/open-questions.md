@@ -72,12 +72,16 @@ question.
   `#do-honesty-review` with no tool result since the last one starts none.
 - What does not hold as a rule: "one review per response". Several commands of one
   response each ask for a clean state. If files changed between them, each can start a
-  review, because the state is another one. To build with the 3 s: decide and test what
-  "one per response" means there. Claude's reading: a second review in one response is
-  right when files changed in between, and wrong when nothing did.
+  review, because the state is another one. With the intended behaviour below, the
+  edits of a response are applied before its review starts, so one review serves the
+  response.
 - With 3 s instead of 60 s, a failing model is asked again by every command that comes
-  3 s or more after the failure. That is the owner's decision; an agent that fixes and
-  retries is no longer stopped by the hold.
+  3 s or more after the failure.
+
+The owner's decision after this explanation: the 60 s stay for now. The intended
+behaviour is that no edit is applied in a worktree while its review runs, so that no
+review stacks up behind another. It is documented in `change-review-design.md`, section
+16, and is a backlog item outside the codalu workstream.
 
 ## How Claude read an answer
 

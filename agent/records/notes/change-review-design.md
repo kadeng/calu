@@ -379,3 +379,67 @@ What follows for the design:
   instead of files (measurement 2).
 - Not measured: tasks per unit, a file with many units, the first task sent ahead only
   until its answer starts.
+
+## 16. Intended, not built: no edit in a worktree while its review runs (the owner, 2026-12-18; requirement 113)
+
+The owner: "there should never be more than 1 honesty review running per worktree. And
+while it runs, no edits should be applied (in that worktree ). While the latter might be
+hard to enforce, if we assume only one subagent to write per worktree, it's sufficient to
+pause that subagent's edits while a review is running and to apply all of it's
+(permitted) edits of the turn *before* launching the review, right? So with the turn on
+pause, the review can run and no other review should stack up. But this is not the focus
+of this workstream and complex, so just document this intended behavior and keep the 60s
+timeout until it can be properly resolved."
+
+**Today.** One review runs per checkout at a time, and a caller that finds one running
+waits for it. Edits are not held back while it runs. A file that changes meanwhile has
+its result dropped, and the request runs the review again, up to `REVIEW_PASSES` (3)
+times. After a review that failed itself (a model error, a timeout, a malformed answer)
+calu starts none by itself for `REVIEW_RETRY_S` (60 s). That hold stays until this
+section is built.
+
+**Intended.** The picture is one response of an agent with two edits and a command that
+needs a clean state:
+
+```
+  the response:   Edit a.py     Edit b.py     Bash "pytest"
+                     │             │              │  needs a clean state
+                     ▼             ▼              │
+                  applied       applied           │  1. every permitted edit of the
+                                                  │     response is applied first
+                                                  ▼
+                                    review of the worktree starts
+   2. edits of this agent in this worktree wait ─────────────────┐
+                                    review ends                  │
+                                                  ▼              ▼
+                                    the command runs,         the edits
+                                    or is denied              go on
+```
+
+| Rule | What it gives |
+|---|---|
+| At most one review runs per worktree | Holds today |
+| The permitted edits of the agent's response are applied before the review starts | The review reads the state the command would run on |
+| While the review runs, the edits of the worktree's writing agent wait | No file changes under the review, so no result is dropped and no second review follows the first |
+| One writing agent per worktree is assumed | It makes the pause of one agent enough |
+
+**What the assumption leaves out** (Claude's notes for whoever builds it):
+
+- A file can change under a review without an edit of that agent: a shell command that
+  is still running and writes, a person's save in an editor, a second agent in the same
+  worktree. So the check that drops a result for a file that changed meanwhile has to
+  stay. The pause makes it rare; it does not replace it.
+- With `honesty.judging` "units" a review also runs in the background after each change,
+  while the agent works on (section 7). If edits wait for those too, the agent stands
+  still for every background review, about half a minute per changed contract in the
+  measurement of 2026-12-18. To decide: whether edits wait only for a review that a
+  command is waiting for.
+- A waiting edit waits inside the PreToolUse hook, whose time is bounded, and a review
+  may take `honesty.review_timeout_s` (600 s). The wait needs the bound the pause and
+  the spectator hold already have (`calu.pause`, `calu.spectator`).
+- `calu.locking` already keeps edits and running commands of a worktree apart
+  (D274, off by default). A review could take the worktree's lock as a command does.
+  That would give this pause to a session with locking on without a second mechanism.
+- "One review per response" then follows: the first command that needs a clean state
+  starts the review, the edits of the response are in it, and the other commands of the
+  response wait for the same review.

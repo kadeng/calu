@@ -191,11 +191,12 @@ too. So nothing below is started. The work his answers leave:
    they escalate.
 2. The evaluation case `running-a-file-a-background-subagent-is-rewriting` is no
    critical case while locking is off.
-3. A retry after a failed honesty review is refused for 3 s, not 60 s
-   (`review_runs.REVIEW_RETRY_S`, and the denial's text that names the time; the
-   constant's doc comment says "escalated" where the gate denies). One response starts
-   no more than one review: decide and test what that means when files change between
-   two commands of one response (`notes/open-questions.md` has what the code does now).
+3. Not in this workstream, and the 60 s hold after a failed review stays until it is
+   built (the owner, later the same day): no edit is applied in a worktree while its
+   review runs. The intended behaviour is section 16 of
+   `notes/change-review-design.md`, and it is in the backlog. One thing to fix when
+   that code is touched: the doc comment of `review_runs.REVIEW_RETRY_S` says
+   "escalated" where the gate denies.
 4. `install.sh` installs the pinned Rust compiler and builds codalu from the sources of
    the given repository and ref, by default and also in a root installation. It may
    use an existing Rust toolchain and never replaces one without the user's explicit
