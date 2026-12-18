@@ -16,7 +16,8 @@ The scripted tests are `tests/unit/test_codalu_*.py` and the runs "codalu" and
 "codalu-enforce" of `tests/unit/test_unit_review_sound.py`. The scenarios were run once
 with a real Claude Code on 2026-12-18 (`agent/records/notes/test-plan.md`, section AS).
 The texts carry that run's corrections; a line "Known from the run of 2026-12-18" says
-what the run found. CD3 was rewritten after the run and has not been run in its new form.
+what the run found. CD3 was rewritten after the first run, and CD7 was added; a second
+run the same day took both.
 
 Before the first live scenario of a sitting, do two things from `00-common.md`, section 2:
 
@@ -125,9 +126,12 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
 - **Known from the run of 2026-12-18:** the first form of this scenario let Claude make the
   change with the Edit tool. The honesty checker of the edit then named `add` itself, no
   review ran and no codalu process started, so the scenario passed without testing
-  codalu. This form was written afterwards and has not been run. That a real review
-  takes its units from codalu was seen in CD5: the lookups after the review ended
-  "(from codalu)", and only a review planned unit by unit makes them.
+  codalu. This form was written afterwards and passed in a second run the same day: a
+  `codalu serve` process ran during the review, and the mark was on `calc.py:add`. In
+  that desktop Claude Code's own Bash sandbox fails ("bwrap: Can't mount proc"), and the
+  first attempt failed at step 1 for it; with `calu config set claude.sandbox.enabled
+  false` the second went through. Claude went on after the denial and reverted `add`,
+  which the prompt does not ask for.
 - **Clean up:** common.
 
 ## CD4. Shadow mode stores a row per changed contract
@@ -265,4 +269,9 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   A traceback.
 - **Model miss:** none to record for a sweep that keeps a place it could have dismissed;
   that costs a review and hides nothing.
+- **Known from the run of 2026-12-18:** passed at the first attempt. The line was "2
+  unit(s) to judge again (from codalu; the sweep dismissed 2 of 4 undecided place(s): 1 x
+  'The object is created with Image.new, a PIL image, which is not a Store.', 1 x
+  'numpy.save is a module function of numpy, not the Store.save method.')". The review
+  marked `src/lab/work.py:keep_all`; whether it judged `keep` honest the log does not say.
 - **Clean up:** common. Unset the mode.

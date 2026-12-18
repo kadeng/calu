@@ -128,7 +128,7 @@ async def test_the_command_prints_the_summary_and_the_units_to_explain(
     await store.add_codalu_shadow(ShadowRow("/work", "k.kt", "main", "no answer"))
     assert await run(["codalu", "shadow", "--explain"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "2 changed unit(s): 1 compared, 1 without an answer of codalu, 0 failed",
+        "2 lookup(s) of a changed unit: 1 compared, 1 without an answer of codalu, 0 failed",
         "Units to explain (found by the search, not sent to review by codalu): 2 in 1 row(s): "
         "1 without a site, 0 dismissed by the sweep, 1 ruled out by codalu, "
         "0 that define the name",
@@ -147,7 +147,7 @@ async def test_the_command_prints_the_summary_and_the_units_to_explain(
     assert len(capsys.readouterr().out.splitlines()) == 7
     assert await run(["codalu", "shadow", "--limit", "1"]) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "1 changed unit(s): 0 compared, 1 without an answer of codalu, 0 failed"
+        "1 lookup(s) of a changed unit: 0 compared, 1 without an answer of codalu, 0 failed"
     ]
 
 

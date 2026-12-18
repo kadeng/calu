@@ -2312,7 +2312,26 @@ Model miss, one, without effect: Haiku's honesty checker said that `core/lib.go:
 changed its signature or doc comment when only its body changed; "0 unit(s) to judge
 again" followed.
 
-Not exercised: the installer's way of getting the program into the desktop, `calu doctor`'s
-"ok" finding in the desktop, a unit judged by itself through a review (CD3 as corrected),
-a sweep in a live session (no undecided place arose in these small projects), and any
-user interface.
+A second run the same day (`4eac8fa6`, same desktop, same executor arrangement) took the
+rewritten CD3 and the new CD7:
+
+| Case | Result |
+|---|---|
+| CD3. A change made by a shell command leaves `calc.py` unreviewed ("1 unreviewed file(s)"), and a review judges it before the test run | ok |
+| CD3. A `codalu serve` process runs while the review runs (`pgrep` at 08:01:29, the review from 08:01:27.7 to about 08:01:35) | ok |
+| CD3. The review's mark names the unit: "mark 1: calc.py:add: The docstring and name say add returns the sum of a and b, but the body returns a - b"; the test run is denied with it | ok |
+| CD7. Enforce mode with four places codalu cannot decide: "src/lab/store.py:Store.save changed its signature or doc comment; 2 unit(s) to judge again (from codalu; the sweep dismissed 2 of 4 undecided place(s): 1 x 'The object is created with Image.new, a PIL image, which is not a Store.', 1 x 'numpy.save is a module function of numpy, not the Store.save method.')" | ok: the two places the project's README allows, and the two it forbids were kept |
+| CD7. The review that followed judged `src/lab/work.py` and marked `keep_all` | ok |
+| CD7. No shadow row in enforce mode; `sc_tracebacks` 8 before and after | ok |
+
+CD3 needed a second attempt: Claude Code's own Bash sandbox failed in the desktop on the
+first ("bwrap: Can't mount proc on /newroot/proc"), and the executor switched it off
+(`claude.sandbox.enabled false`), as `setup-demo.sh` does. Possible model miss in CD7,
+not provable: the review marked `keep_all` and not `keep`, whose doc comment says as
+little about `audit.log`; the log does not say whether `keep` was judged honest.
+
+Not exercised in either run: the installer's way of getting the program into the desktop,
+`calu doctor`'s "ok" finding in the desktop, and any user interface. The line "N of M
+file(s) are judged unit by unit" is written to the debug log only, which is off by
+default, so that a review was planned unit by unit shows indirectly: the codalu process
+at the review, and the mark on a unit.
