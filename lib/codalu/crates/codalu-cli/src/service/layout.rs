@@ -14,6 +14,7 @@ use super::{
 use crate::protocol::Project;
 use codalu_core::{Facts, SiteKind, join};
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// Yield qualified string literals from a file that may reference a module in
 /// the current project or one of its declared `depends_on` projects.
@@ -219,6 +220,61 @@ struct Root {
     test: bool,
 }
 
+/// A scope given as checkout-relative files and directories (`analysis`, `judgement`).
+///
+/// A caller may name every file of a checkout one by one, so a lookup must not
+/// compare a path with each entry: a disk scan asks once per directory entry.
+/// Both questions here cost the depth of the asked path, whatever the number of
+/// entries.
+struct Prefixes {
+    /// The entries as given, normalized by [`relative`].
+    entries: HashSet<PathBuf>,
+    /// Every proper ancestor directory of an entry, the checkout root (`""`) included.
+    above: HashSet<PathBuf>,
+}
+
+impl Prefixes {
+    /// Index a list of scope entries.
+    ///
+    /// Args:
+    /// - `paths`: Normalized checkout-relative files or directories.
+    ///
+    /// Returns:
+    /// The set of entries and of their ancestor directories.
+    fn new(paths: Vec<PathBuf>) -> Self {
+        let above = paths
+            .iter()
+            .flat_map(|p| p.ancestors().skip(1).map(Path::to_path_buf))
+            .collect();
+        Self {
+            entries: paths.into_iter().collect(),
+            above,
+        }
+    }
+
+    /// Check whether an entry names `path` or a directory above it.
+    ///
+    /// Args:
+    /// - `path`: Checkout-relative path.
+    ///
+    /// Returns:
+    /// `true` when `path` equals an entry or lies below one, compared component by component.
+    fn covers(&self, path: &Path) -> bool {
+        path.ancestors().any(|p| self.entries.contains(p))
+    }
+
+    /// Check whether a directory has to be entered to reach an entry below it.
+    ///
+    /// Args:
+    /// - `dir`: Checkout-relative directory.
+    ///
+    /// Returns:
+    /// `true` when `dir` is a proper ancestor of an entry.
+    fn leads_to(&self, dir: &Path) -> bool {
+        self.above.contains(dir)
+    }
+}
+
 /// Validated path-filtering, project-ownership, and import-linking rules for a checkout.
 ///
 /// In single-project mode, standalone `source_roots` and `test_roots` adjust
@@ -228,9 +284,9 @@ struct Root {
 /// diagnostics independently of `analysis` discovery.
 pub(super) struct Layout {
     /// Optional checkout-relative file or directory prefixes included in indexing.
-    analysis: Option<Vec<PathBuf>>,
+    analysis: Option<Prefixes>,
     /// Optional checkout-relative file or directory prefixes included in review output.
-    judgement: Option<Vec<PathBuf>>,
+    judgement: Option<Prefixes>,
     /// Checkout-relative path prefixes or globs always excluded from scans and overlays.
     exclude: Vec<Exclude>,
     /// All configured source and test roots, sorted longest-path-first so the most specific root wins.
@@ -401,8 +457,8 @@ impl Layout {
             }
         }
         Ok(Self {
-            judgement: paths("judgement")?,
-            analysis: paths("analysis")?,
+            judgement: paths("judgement")?.map(Prefixes::new),
+            analysis: paths("analysis")?.map(Prefixes::new),
             exclude: excludes,
             roots,
             projects,
@@ -422,7 +478,7 @@ impl Layout {
     pub(super) fn reviews(&self, path: &str) -> bool {
         self.judgement
             .as_ref()
-            .is_none_or(|paths| paths.iter().any(|root| Path::new(path).starts_with(root)))
+            .is_none_or(|scope| scope.covers(Path::new(path)))
     }
 
     /// Decide whether a file or directory is included in indexing, applying the
@@ -444,7 +500,7 @@ impl Layout {
             && self
                 .analysis
                 .as_ref()
-                .is_none_or(|a| a.iter().any(|r| overlaps(r)))
+                .is_none_or(|a| a.covers(path) || dir && a.leads_to(path))
             && (self.projects.is_empty() || self.roots.iter().any(|r| overlaps(&r.path)))
     }
 

@@ -378,6 +378,46 @@ class Layout(Scenario):
         self.assertEqual(r.bindings[False]["coverage_gaps"], [])
         self.assert_calls(r, "storage.save", [("app.run", "reaches")])
 
+    def test_scopes_listed_file_by_file(self):
+        """A scope that names single files reads and reports exactly those files.
+
+        ``analysis`` mixes two files and a directory. A file beside the listed
+        ones is not read, also when it lies in a listed file's directory. An
+        entry covers a path component by component: ``src/app`` in
+        ``judgement`` leaves out a caller in ``src/app2``, which is read
+        because ``analysis`` lists it.
+        """
+        caller = "from app.store import save\ndef {}(): return save(1)\n"
+        files = {
+            "src/app/store.py": "def save(x): return x\n",
+            "src/app/client.py": caller.format("run"),
+            "src/app/sub/deep.py": caller.format("deep"),
+            "src/app/unlisted.py": caller.format("unlisted"),
+            "src/app/broken.py": "def broken(\n",
+            "src/app2/client.py": caller.format("other"),
+        }
+        listed = ["src/app/store.py", "src/app/client.py", "src/app/sub", "src/app2/client.py"]
+        edit = {"src/app/store.py": "def save(x): return x + 1\n"}
+        target = "app.store.save"
+        calls = {
+            "app.client.run": "reaches",
+            "app.sub.deep.deep": "reaches",
+            "app2.client.other": "reaches",
+        }
+        for judgement, owners in [
+            (None, ["app.client.run", "app.sub.deep.deep", "app2.client.other"]),
+            (["src/app"], ["app.client.run", "app.sub.deep.deep"]),
+            (["src/app/sub/deep.py", "src/app2"], ["app.sub.deep.deep", "app2.client.other"]),
+        ]:
+            settings = {"analysis": listed, "source_roots": ["src"]}
+            if judgement is not None:
+                settings["judgement"] = judgement
+            with self.subTest(judgement=judgement):
+                r = self.compare(files, edit, [target], settings=settings)
+                # The unparseable file is not listed, so nothing reports it.
+                self.assertEqual(r.bindings[False]["coverage_gaps"], [])
+                self.assert_calls(r, target, [(owner, calls[owner]) for owner in owners])
+
     def test_invalid_layout(self):
         """Reject paths outside the checkout, unknown projects and tied roots."""
         with Worker(BINARY) as w:
