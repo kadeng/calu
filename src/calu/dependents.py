@@ -396,8 +396,9 @@ MAX_ALIASES = 5
 
 
 type UnitsAround = Callable[[Sequence[tuple[str, int]]], Awaitable[list[str | None]]]
-"""Names the unit around each of some places, given as (file relative to the project
-directory, 1-based line): its dotted name, "" for the file's top level, None if not known."""
+"""Names the unit around each of some places, given as (file relative to the `root` passed
+to `find_dependents`, 1-based line): its dotted name, "" for the file's top level, None if
+not known."""
 
 
 async def find_dependents(

@@ -733,9 +733,12 @@ async def _judge_dependents(
     required, so that the state is not cleaner than it is.
 
     With codalu in use, the unit around a hit in a file calu does not parse comes from
-    codalu's outline (`codalu_link._around`). With `honesty.codalu.mode` "shadow", codalu
-    is also asked for the users of each changed unit and both answers are stored
-    (`codalu_link._shadow`); that changes nothing of what is recorded here.
+    codalu's outline (`codalu_link._around`); the search that runs after a failure or a
+    timeout does not ask it. With `honesty.codalu.mode` "shadow", codalu is also asked for
+    the users of each changed unit and both answers are stored (`codalu_link._shadow`).
+    That runs as a background task of the session (`events._spawn`), so the agent does not
+    wait for it, and it changes nothing of what is recorded here. A session without a task
+    group, which only a test has, stores no such row.
 
     Args:
         session: The session.
@@ -789,12 +792,15 @@ async def _judge_dependents(
                             message=DEPENDENTS_FALLBACK.format(cause=change.cause, why=why),
                         ),
                     )
-                    found = await find_dependents(
-                        _search_index(session, checkout), root, inside, around
-                    )
-                # In shadow mode codalu answers the same question, for the record only.
+                    # Without `around`: this search has no time limit, so it asks nobody
+                    # who could keep it waiting. A file calu cannot parse counts whole.
+                    found = await find_dependents(_search_index(session, checkout), root, inside)
+                # In shadow mode codalu answers the same question, for the record only,
+                # and in the background: the agent does not wait for it.
                 search_ms = (anyio.current_time() - started) * 1000
-                await codalu_link._shadow(session, checkout, inside, found, search_ms)
+                events._spawn(
+                    session, codalu_link._shadow, session, checkout, inside, found, search_ms
+                )
             await _warn_unconfined(session)
             async with session._honesty_lock:
                 state = await anyio.to_thread.run_sync(

@@ -1,8 +1,9 @@
 """`calu.session.codalu_link`: when a session uses codalu, and what it says when it stops.
 
-The worker is the scripted one of `fake_codalu.py`, except in the tests of the honesty
-graph, which use the real program on the scenario
-`test-scenarios/codalu/search_and_codalu_differ` and are skipped when it was not built.
+The worker is the scripted one of `fake_codalu.py`. Three tests use the real program and
+are skipped when it was not built: two of the honesty graph, on the scenario
+`test-scenarios/codalu/search_and_codalu_differ`, and the one about a review that mixes
+languages, on `test-scenarios/codalu/users_in_other_languages`.
 The sessions are built on the small repository of the honesty session tests and never run
 a turn.
 """
@@ -15,6 +16,7 @@ import pytest
 from calu.codalu.service import SHARED
 from calu.codalu.worker import CodaluLost
 from calu.config import CodaluConfig, CodaluMode
+from calu.honesty import ReviewFile
 from calu.refindex.launch import plain
 from calu.refindex.model import Place, Referrers, Unit
 from calu.refindex.search import SearchIndex
@@ -146,6 +148,42 @@ async def test_a_failure_that_is_no_lost_worker_is_only_logged(
     await codalu_link._failed(session, main, CodaluLost("the process ended"))
     assert "codalu" not in logs(rec)
     assert await codalu_link._ledger(session, main) is not None
+    await codalu_link._close(session)
+
+
+async def test_a_file_codalu_does_not_read_costs_the_other_files_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A review of a Rust file and a Kotlin file of the scenario
+    `users_in_other_languages`. codalu refuses a view that replaces a Kotlin file, so the
+    Kotlin file is left out of the views: the Rust file gets both outlines, of the text
+    read and of the earlier text, and the Kotlin file gets none."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/users_in_other_languages", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    session, rec, _store = await session_on(
+        repo, [], mode="track", codalu=CodaluConfig(mode="shadow", binary=str(BINARY))
+    )
+    session.checkouts.refresh()
+    rust = (repo / "src/c.rs").read_text("utf-8")
+    kotlin = (repo / "app/Main.kt").read_text("utf-8")
+    earlier = "pub fn print_something_c() {}\n"
+    found = await codalu_link._outlines(
+        session,
+        [
+            ReviewFile("src/c.rs", "0" * 64, rust, whole=True, earlier=earlier),
+            ReviewFile("app/Main.kt", "1" * 64, kotlin, whole=True, earlier=kotlin),
+        ],
+    )
+    assert list(found) == ["src/c.rs"]
+    now, before = found["src/c.rs"]
+    assert [(unit.name, unit.first_line, unit.last_line) for unit in now] == [
+        ("print_something_c", 1, 4),
+        ("twice", 6, 10),
+    ]
+    assert [unit.name for unit in before] == ["print_something_c"]
+    assert "codalu" not in logs(rec)
     await codalu_link._close(session)
 
 

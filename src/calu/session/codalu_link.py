@@ -258,8 +258,8 @@ class GraphUsers:
     """The users of a unit for the honesty graph: codalu's answer, else another index's.
 
     The graph is a view and blocks nothing, so this index asks codalu also in shadow mode.
-    It brings the present view up to date once, with its first question, and uses that view
-    for the questions that follow.
+    It brings the present view up to date before each question: another task of the
+    session may have replaced the view since the last one.
     """
 
     def __init__(self, session: Session, checkout: Checkout, otherwise: ReferenceIndex) -> None:
@@ -274,13 +274,12 @@ class GraphUsers:
         self._session = session
         self._checkout = checkout
         self._otherwise = otherwise
-        self._view: str | None = None
 
     async def referrers(self, unit: Unit) -> Referrers:
         """Find the places that use a unit.
 
-        Side effects: those of `_ledger` and, once, of `ViewLedger.present`; a failure of
-        codalu is noted (`_failed`); otherwise those of the other index.
+        Side effects: those of `_ledger` and of `ViewLedger.present`; a failure of codalu
+        is noted (`_failed`); otherwise those of the other index.
 
         Args:
             unit: The unit.
@@ -294,9 +293,7 @@ class GraphUsers:
         if ledger is not None:
             try:
                 async with ledger.lock:
-                    if self._view is None:
-                        self._view = await ledger.present()
-                    impact = await lookups.impact(ledger, self._view, unit)
+                    impact = await lookups.impact(ledger, await ledger.present(), unit)
             except CodaluError as exc:
                 await _failed(self._session, self._checkout, exc)
             else:
@@ -386,9 +383,9 @@ async def _outlines(
     Returns:
         Path -> (the units of the text read, the units of the earlier text; the latter is
         empty for a file without an earlier text). A file is missing when the session does
-        not use codalu in its checkout, when codalu has no facts for one of the two texts
-        (another language, a text that does not parse, a file outside the scope), and
-        after a failure.
+        not use codalu in its checkout, when codalu has no facts for the file on disk or
+        for one of the two texts (another language, a text that does not parse, a file
+        outside the scope), and after a failure.
     """
     by_checkout: dict[Path, tuple[Checkout, list[tuple[ReviewFile, str]]]] = {}
     for file in files:
@@ -404,7 +401,15 @@ async def _outlines(
         try:
             async with ledger.lock:
                 present = await ledger.present()
-                read = [(file, local) for file, local in entries if ledger.reads(local)]
+                # codalu refuses a whole view when one replaced file is outside its scope
+                # or in a language it does not read. So only the files it outlines in
+                # the present view are replaced.
+                read = [
+                    (file, local)
+                    for file, local in entries
+                    if ledger.reads(local)
+                    and await lookups.outline(ledger, present, local) is not None
+                ]
                 texts: dict[str, str | None] = {
                     local: file.text if file.whole else file.content for file, local in read
                 }

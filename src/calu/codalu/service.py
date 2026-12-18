@@ -14,13 +14,15 @@ What a caller can rely on:
   `CodaluLost`, `CodaluUnusable` or `CodaluRefused` (`calu.codalu.worker`).
 - **Views die with their worker.** The service counts the workers it has started in
   `generation`. A caller remembers the generation its views were made in and passes it with
-  every request about them. After a restart the service raises `CodaluLost` with `stale`
-  set and does not send the request, since the new worker does not know those views.
+  every request about them. Once that worker has ended, the service raises `CodaluLost`
+  with `stale` set. It sends nothing and starts nothing for such a request, since no
+  worker knows those views.
 - **A caller that stops waiting does not stop the worker.** The worker may serve other
   sessions. A cancelled query is finished in its thread and its reply is dropped. A request
   that makes or frees a view (`VIEW_METHODS`) is not left alone: the caller waits for it,
-  so that no view stays in the worker that nobody knows of. Only the request time ends a
-  worker.
+  so that no view stays in the worker that nobody knows of. A cancelled caller never ends
+  a worker. A worker ends when a request gets no reply in the request time, when its reply
+  cannot be read, and with `close`.
 
 The worker is started through `calu.refindex.launch.confined`: as the user calu works for,
 without calu's keys, inside bubblewrap where that can start.
@@ -89,8 +91,8 @@ class CodaluService:
 
         Side effects: may start the worker, which the first time also runs the program once
         for its protocol version. A request without a reply stops the worker; the next
-        request starts another one. If the caller is cancelled while a query runs, the
-        query is finished in its thread and its reply dropped.
+        request that names no view starts another one. If the caller is cancelled while a
+        query runs, the query is finished in its thread and its reply dropped.
 
         Args:
             method: The method, such as "open", "view" or "impact".
@@ -102,8 +104,8 @@ class CodaluService:
 
         Raises:
             CodaluRefused: The worker answered with a JSON-RPC error.
-            CodaluLost: No reply came; or, with `stale` set, `generation` is not the running
-                worker's and nothing was sent.
+            CodaluLost: No reply came; or, with `stale` set, the worker of `generation` has
+                ended, and nothing was sent or started.
             CodaluUnusable: There is no program calu can talk to.
         """
         return await anyio.to_thread.run_sync(
@@ -127,11 +129,14 @@ class CodaluService:
             CodaluUnusable: As `call`.
         """
         with self._lock:
-            worker = self._running()
-            if generation and generation != self.generation:
-                lost = CodaluLost("codalu was started again; the views of the old worker are gone")
+            running = self._worker is not None and self._worker.alive
+            if generation and (generation != self.generation or not running):
+                # Checked before a start: a request about views that are gone must not
+                # start a worker, least of all on a service that was closed.
+                lost = CodaluLost("the worker that held these views has ended")
                 lost.stale = True
                 raise lost
+            worker = self._running()
             try:
                 return Reply(worker.call(method, params), self.generation)
             except CodaluLost:
