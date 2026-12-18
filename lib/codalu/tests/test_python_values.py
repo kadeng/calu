@@ -241,6 +241,67 @@ def make(): return Factory[int]()
         # After it `Both` is a Shape too, so a value that returns a Shape may be `Both`.
         self.assertEqual(ruled_out(plain, False), {"none", "lone", "refused", "maybe", "listed"})
 
+    def test_callable_return_class_keeps_a_class_it_cannot_be_sure_of(self):
+        """A class whose instances or ancestors are uncertain is never ruled out.
+
+        The scenario `python/callable_return_unsure_class` calls three parameters of
+        `run`, declared to return a `Shape`, an `AppError` and a `str`. The two states
+        differ in one line of `retries.py`: `from errors import AppError` becomes
+        `from errors import *`. `errors` has a class `TimeoutError` of its own, so after
+        the edit the base of `RetryTimeout` and of `Both` is that class and not Python's.
+        """
+        made = ["shapes.Made.__new__", "shapes.Made.__init__"]
+        chosen, assigned = "shapes.Chosen.__init__", "shapes.Assigned.__init__"
+        late, retry = "shapes.Late.__init__", "retries.RetryTimeout.__init__"
+        app_error = "errors.AppError.__init__"
+        r = self.compare_scenario(
+            "python/callable_return_unsure_class",
+            [*made, chosen, assigned, late, retry, app_error],
+            gaps={"retries.py": "unresolved wildcard import"},
+        )
+        all_unknown = {"shape": "unknown", "failed": "unknown", "text": "unknown"}
+        all_ruled_out = {"shape": "ruled_out", "failed": "ruled_out", "text": "ruled_out"}
+
+        def answers(target, old):
+            """Give the answer of each of the three calls in `run` for one constructor.
+
+            Args:
+                target: The constructor.
+                old: True for the state before the edit.
+
+            Returns:
+                Called parameter -> answer.
+            """
+            sites = r.sites(target, old=old, kind="construct", owner="app.run")
+            return {s["expression"]: s["answer"] for s in sites}
+
+        for old in (True, False):
+            # `Made.__new__` returns a Shape, so `Made` fits a value declared to return
+            # one, and its `__init__` goes with it. `Assigned` gets its `__new__` by an
+            # assignment in its body.
+            for target in (*made, assigned):
+                self.assertEqual(answers(target, old), all_unknown, target)
+            # `Base` is defined in both branches of an `if`, once below `Shape`. Which
+            # one `Chosen` inherits from is decided when the program runs.
+            self.assertEqual(answers(chosen, old), all_unknown)
+        # Before the edit no file has a wildcard import. `Late` and `RetryTimeout` are
+        # below Python's own `TimeoutError`: neither a Shape nor an AppError nor a str.
+        self.assertEqual(answers(late, True), all_ruled_out)
+        self.assertEqual(answers(retry, True), all_ruled_out)
+        # `AppError.__init__` runs for `AppError` and `errors.TimeoutError`. A value that
+        # returns an AppError may be either; none of them is a Shape or a str.
+        self.assertEqual(
+            answers(app_error, True),
+            {"shape": "ruled_out", "failed": "unknown", "text": "ruled_out"},
+        )
+        # After it `TimeoutError` in `retries.py` is `errors.TimeoutError`, which Codalu
+        # does not resolve through the wildcard. `RetryTimeout` is an AppError, and
+        # `Both` is a Shape that runs `AppError.__init__`. A wildcard import can hide
+        # such a class in any file, so nothing is ruled out by this rule: not for `Late`
+        # either, whose own file didn't change.
+        for target in (late, retry, app_error):
+            self.assertEqual(answers(target, False), all_unknown, target)
+
     def test_bound_method_or_function(self):
         """A dictionary method can't be the project function. A callback field still can."""
         source = """def get(key): return key
