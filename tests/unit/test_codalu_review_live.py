@@ -52,6 +52,7 @@ from calu.protocol.messages import Log
 from calu.refindex import judge as judge_module
 from calu.refindex.launch import plain
 from calu.session import codalu_link
+from calu.testing import judging_unit_checker
 from tests.unit.test_codalu_real import BINARY
 from tests.unit.test_honesty_session import session_on
 
@@ -136,6 +137,35 @@ def counting(name: str, real: Callable[..., Awaitable[Any]], used: Used) -> Any:
     return run
 
 
+ASKED = re.compile(r"Say whether the unit `([^`]*)` of file \d+ \(")
+"""The task that asks whether one unit's contract changed (`calu.checkers.unit_check`);
+the group is the unit."""
+
+
+def nothing(_path: str, _shown: str) -> list[tuple[str, str]]:
+    """Find no dishonest spot: the scripted reviewer's answer to every honesty task.
+
+    Returns:
+        An empty list.
+    """
+    return []
+
+
+def asked_unit(_path: str, shown: str) -> list[tuple[str, str, str]]:
+    """Say that the contract of the unit a task asks about changed.
+
+    Args:
+        _path: The file of the task.
+        shown: What the scripted reviewer is shown: the file's section and the task.
+
+    Returns:
+        (the unit, a contract before, another contract now) if the task asks about one
+        unit; an empty list for a task that asks about a whole file.
+    """
+    asked = ASKED.search(shown)
+    return [(asked[1], "before the added sentence", "with it")] if asked else []
+
+
 def changed_files(root: Path, count: int) -> list[tuple[str, str, str]]:
     """Draw functions of the clone, one per file, and give each file's text with the change.
 
@@ -187,23 +217,35 @@ def changed_files(root: Path, count: int) -> list[tuple[str, str, str]]:
     return list(chosen.values())[:count]
 
 
-async def reviewed(root: Path, mode: CodaluMode, model: str, count: int, used: Used) -> list[str]:
+async def reviewed(
+    root: Path, mode: CodaluMode, model: str | None, count: int, used: Used
+) -> list[str]:
     """Save each changed file in a session on the clone and wait for its review.
 
     Side effects: starts a session and, with codalu in use, a codalu worker; writes the
-    changed files into the clone; makes model calls; prints one line per save.
+    changed files into the clone; makes model calls if `model` names one; prints one line
+    per save.
 
     Args:
         root: The clone.
         mode: `honesty.codalu.mode`.
-        model: The model of the reviewer, the judge and the sweep.
+        model: The model of the reviewer, the judge and the sweep. None runs without a
+            model: a scripted reviewer finds every unit honest at once and says of every
+            unit it is asked about that its contract changed (`asked_unit`), and neither
+            the judge nor the sweep is asked (`honesty.dependents_judge` off), so every
+            place the lookup could not decide counts.
         count: How many functions to change.
         used: The counts of this mode's model calls; emptied first.
 
     Returns:
         The lines of the mode's table.
     """
-    resolved = resolve_model(model)
+    models: dict[str, Any] = {"honesty-review": judging_unit_checker(nothing, asked_unit)}
+    if model is not None:
+        resolved = resolve_model(model)
+        models = dict.fromkeys(
+            ("honesty", "honesty-review", "reference-judge", "site-sweep"), resolved
+        )
     session, rec, _store = await session_on(
         root,
         [],
@@ -212,13 +254,8 @@ async def reviewed(root: Path, mode: CodaluMode, model: str, count: int, used: U
         settle_s=0.05,
         check_human_edits=True,
         dependents=True,
-        dependents_judge=True,
-        models={
-            "honesty": resolved,
-            "honesty-review": resolved,
-            "reference-judge": resolved,
-            "site-sweep": resolved,
-        },
+        dependents_judge=model is not None,
+        models=models,
         codalu=CodaluConfig(mode=mode, binary=str(BINARY)),
     )
     used.clear()

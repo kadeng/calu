@@ -123,10 +123,16 @@ Where it stands:
   The scope listing went from 364 ms to 153 ms, about 2.5 s per changed contract in
   every mode. `HonestyState.unreviewed` also no longer opens an unchanged file to see
   whether it is text (`_no_text`, remembered as a file's hash is): about 330 ms to
-  190 ms per call, another second per changed contract. The effect of both on a whole
-  review is not measured, for want of the key. What is left there: the scope is listed
-  again for every request to codalu though nothing changed in between, and `unreviewed`
-  runs twice in a row at several places. Neither is touched.
+  190 ms per call, another second per changed contract.
+- The effect of both on a whole review is measured without a model
+  (`tests/unit/test_codalu_review_overhead.py`, `CALU_MEASURE_OVERHEAD=1`, no key): a
+  scripted reviewer answers at once, so the time left is calu's and codalu's own, and
+  two runs give the same seconds. For 8 changed contracts: 82 s before and 50 s after
+  with "enforce", 88 s and 58 s with "shadow". That is 4 s per changed contract, of 35
+  to 47 s in the live runs. Use this test before and after any further change to the
+  bookkeeping. What is left there: the scope is listed again for every request to
+  codalu though nothing changed in between, `unreviewed` runs twice in a row at several
+  places, and calu's own time is still about 6 s per changed contract.
 - A reviewer agent (Opus, read-only) read the commits from the installer option to the
   bound-name rule and looked for users of a changed unit that are not judged again. It
   reported seven findings, and all seven are fixed, each with a scenario or a test: three
