@@ -220,8 +220,16 @@ same day gave the go for the round his answers leave (PLAN D346). The branch goe
    value. The run found that the web form's empty entry could not clear a dropdown
    whose setting has no empty value; fixed, with a database test. It also found that the
    VSCode chat shows no start-up warning of a session the editor starts; that was so
-   before this branch and is left for the owner (section AT has the cause). To do: one
-   live pass with a real Claude Code in the default mode "outline".
+   before this branch and is left for the owner (section AT has the cause). A live pass
+   with a real Claude Code and Haiku followed in the default mode "outline" (section
+   AU): SM2 and CD3 passed, the review's mark named the unit `calc.py:add`, a
+   `codalu serve` process ran during the review, the lookups were the word search's and
+   `codalu_shadow` got no row. What the two runs saw beside their scenarios is in
+   `notes/backlog.md` under "Reported and not investigated".
+
+The round is done. The branch waits for the owner's go for `main`. After the pass the
+desktop `calu-uitest-3` runs the scripted server again, with the global `honesty.mode`
+"enforce", `claude.sandbox.enabled` false and every model on Haiku.
 
 Not in this workstream:
 

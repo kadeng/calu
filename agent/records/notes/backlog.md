@@ -103,6 +103,25 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
     because its probe (`bwrap --unshare-user --unshare-net --ro-bind / / true`) passed,
     and Bash then failed in it with "bwrap: Can't mount proc on /newroot/proc". The
     probe does not try what the sandbox needs.
+- Seen in the UI run and the live pass of 2026-12-18 (`test-plan.md`, sections AT and
+  AU). None of them comes from the codalu work:
+  - The VSCode chat shows no start-up warning of a session that the editor starts. The
+    extension leaves `log` events out of a replay (`NOT_REPLAYED` in
+    `extensions/vscode/src/shared/viewState.ts`), and the session has sent its warnings
+    before the editor attaches. A person who works in VSCode alone does not learn that
+    the codalu program is missing, or that the sandbox tools are. Only
+    `calu attach --plain` showed the lines.
+  - `grep ... --exclude-dir=<the decoy folder>` was escalated by the built-in rule for
+    decoy folders: the shell parser counts the option's value as a path that is read and
+    written, and the command only leaves the folder out. The run did not find out where
+    Claude learnt the folder's name.
+  - The command checker's comment on a test run said that a file was still unreviewed,
+    after the log line "review finished ... clean". The checker saw an older honesty
+    state, and Claude repeated the remark.
+  - For a test run that the honesty gate denied, the chat printed
+    "[command checker: DENY]" while the command checker's own run was `pass`.
+  - Every search on the web settings page also lists the heading "Checkers › Overview",
+    which has no settings.
 
 ## Built, never run for real
 
