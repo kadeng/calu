@@ -1,0 +1,15 @@
+Remember to use scenario-based testing. Source code for test scenarios can be placed into the test-scenarios folder in a form that's better readable from an IDE or text editor. Do not place large code examples into global inline strings of unit tests or such unless that's really the best option or for dynamic codegen.
+
+---
+
+Same for calu, we should also have a calu test-scenarios folder, not just lib/codalu/test-scenarios
+
+---
+
+<task-notification>
+<task-id>b3aadxaln</task-id>
+<tool-use-id>toolu_01VQmf4XynuCvDdnvxdHyp8v</tool-use-id>
+<output-file>/tmp/claude-1000/-home-klondenberg-projects-calu3/c062f9ec-b35e-4986-9b0a-307fd1775acc/tasks/b3aadxaln.output</output-file>
+<status>completed</status>
+<summary>Background command "Format, lint, type-check and run the unit suite again" completed (exit code 0)</summary>
+</task-notification>
