@@ -41,7 +41,9 @@ def test_the_doctor_says_where_it_looked_when_there_is_no_program(tmp_path: Path
     assert "honesty.codalu.binary" in named.advice
     if not SHIPPED.is_file():
         (own,) = doctor.codalu_findings(tmp_path)
-        assert not own.ok and own.detail == f"no program at `{SHIPPED}`"
+        assert not own.ok and own.detail == (
+            f"no program at `{SHIPPED}` (judged with honesty.codalu.binary unset)"
+        )
 
 
 def test_the_doctor_reports_another_protocol_version(tmp_path: Path) -> None:

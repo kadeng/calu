@@ -113,14 +113,29 @@ async def test_a_worker_that_ends_gives_no_answer_and_the_next_one_has_no_old_vi
         with pytest.raises(CodaluLost) as stale:
             await service.call("outline", {"view": view, "path": "a.py"}, opened.generation)
         assert stale.value.stale is True
-        # The new worker was started for the check, and got nothing to answer.
+        # Nothing was sent and no worker was started for a view that is gone.
         assert len(sent(control)) == before
+        assert service.generation == 1
         again = await service.call("open", {"root": str(tmp_path)})
         assert again.generation == 2
         first, last = sent(control)[0]["pid"], sent(control)[-1]["pid"]
         assert first != last
     finally:
         await service.close()
+
+
+async def test_freeing_a_view_after_the_close_starts_no_worker(tmp_path: Path) -> None:
+    """A task that still holds a view when its service is closed frees it afterwards. That
+    request is stale: it starts no second worker, which nobody would stop."""
+    control = tmp_path / "control.json"
+    service = service_on(control)
+    opened = await service.call("open", {"root": str(tmp_path)})
+    await service.close()
+    before = len(sent(control))
+    with pytest.raises(CodaluLost) as stale:
+        await service.call("release", {"view": opened.result["view"]}, opened.generation)
+    assert stale.value.stale is True
+    assert (service.generation, len(sent(control))) == (1, before)
 
 
 async def test_a_request_over_its_time_stops_the_worker(tmp_path: Path) -> None:

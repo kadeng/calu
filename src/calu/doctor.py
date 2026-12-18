@@ -1202,20 +1202,25 @@ def codalu_findings(
     Returns:
         One finding. It is not ok when no program is at the place the setting names, when
         the program speaks another protocol version, and when it could not read the
-        project. Otherwise its detail has the time of the first read, the number of files
-        read and of units found, the coverage gaps by cause (the three most frequent), and
-        which of the project's languages (`CHECKED_LANGUAGES`) the program reads.
+        project. A missing program with `setting` None is reported with the note that it
+        was judged with the setting unset. Otherwise its detail has the time of the first
+        read, the number of files read and of units found, the coverage gaps by cause (the
+        three most frequent), and which of the project's languages (`CHECKED_LANGUAGES`)
+        the program reads.
     """
+    given = setting is not None
     if setting is None:
         setting = Config().honesty.codalu.binary
     binary = codalu_binary.locate(setting)
     if binary is None:
         where = setting or str(codalu_binary.SHIPPED)
+        # `calu doctor DIRECTORY` reads no stored setting, so say which place was judged.
+        unset = "" if given else " (judged with honesty.codalu.binary unset)"
         return [
             Finding(
                 "codalu",
                 False,
-                f"no program at `{where}`",
+                f"no program at `{where}`{unset}",
                 "Only needed with honesty.codalu.mode `shadow` or `enforce`. In a checkout of "
                 "calu's repository: `cargo build --locked --release` in `lib/codalu`, then set "
                 "honesty.codalu.binary to `lib/codalu/target/release/codalu`.",

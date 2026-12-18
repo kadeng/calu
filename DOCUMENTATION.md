@@ -2675,14 +2675,15 @@ name it:
 cd lib/codalu && cargo build --locked --release
 calu config set honesty.codalu.binary /path/to/calu/lib/codalu/target/release/codalu
 calu config set honesty.codalu.mode shadow
-calu doctor .
 calu codalu shadow --explain
 ```
 
 Calu looks for the program at the named path and nowhere else, so a `codalu` on the path or
-in the project is never used. `calu doctor` reports the program: whether it is there, how
-long it took to read the project, and which of the project's languages it reads. A session
-that finds no usable program says so once and goes on as with `off`. Codalu is started like
+in the project is never used. A session that finds no usable program says so once and goes
+on as with `off`. `calu doctor DIRECTORY` reads no stored setting, so it reports only a
+program that Calu ships at its own place, and says that it judged with the setting unset.
+For that program it reports how long it took to read the project and which of the project's
+languages it reads. Codalu is started like
 a language server: as the session's user, without Calu's keys, inside bubblewrap where that
 can start.
 

@@ -90,7 +90,9 @@ class ShadowRow:
     codalu_unknown_only: tuple[UnitName, ...] = ()
     """Those of `codalu_units` whose sites are all unknown, sorted."""
     codalu_ms: float = 0.0
-    """How long codalu's answer took, in milliseconds, with the refresh of its view."""
+    """How long codalu's answer took, in milliseconds, as the caller measured it. A session
+    counts the listing of the checkout's files, the refresh of its view and any wait for
+    another request of the same session."""
     answers: Mapping[str, int] = field(default_factory=dict[str, int])
     """Answer -> number of sites with it."""
     unknown_causes: Mapping[str, int] = field(default_factory=dict[str, int])

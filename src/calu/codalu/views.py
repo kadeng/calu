@@ -86,7 +86,8 @@ class ViewLedger:
         """Say whether a file is in the scope the present view was opened with.
 
         codalu refuses a derived view that replaces a file outside that scope, so a caller
-        asks before it puts a file into one.
+        asks before it puts a file into one. codalu also refuses a file of a language it
+        does not read, which this does not tell: the scope lists such files too.
 
         Args:
             path: The file, relative to the checkout's root.

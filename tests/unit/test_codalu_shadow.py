@@ -7,6 +7,7 @@ has the table of what each side finds. They are skipped when the program was not
 
 from pathlib import Path
 
+import anyio
 import pytest
 
 from calu import dependents
@@ -14,7 +15,7 @@ from calu.codalu.lookups import Gap, Impact, Site
 from calu.codalu.shadow import Missing, ShadowRow, compare, summary
 from calu.config import CodaluConfig
 from calu.refindex.launch import plain
-from calu.session import codalu_link
+from calu.session import Session, codalu_link
 from calu.session import dependents as session_dependents
 from tests.unit import test_honesty_session
 from tests.unit.scenarios import copy_scenario
@@ -27,6 +28,29 @@ repo = test_honesty_session.repo
 
 SCENARIO = "codalu/search_and_codalu_differ"
 STORE, CLIENT = "src/app/store.py", "src/app/client.py"
+
+
+async def judged(session: Session, changes: list[dependents.ContractChange]) -> bool:
+    """Run `_judge_dependents` as a started session does, and wait for its background work.
+
+    A started session has a task group for its background tasks; the sessions of these
+    tests are not started, so this gives them one for the call.
+
+    Args:
+        session: The session.
+        changes: The contract changes.
+
+    Returns:
+        What `_judge_dependents` returned, once the background tasks have ended.
+    """
+    worked = False
+    async with anyio.create_task_group() as tg:
+        session._run_state.tg = tg
+        try:
+            worked = await session_dependents._judge_dependents(session, changes)
+        finally:
+            session._run_state.tg = None
+    return worked
 
 
 def site(path: str, unit: str, answer: str, decorates: str = "") -> Site:
@@ -201,7 +225,7 @@ async def test_a_session_in_shadow_mode_stores_both_answers_and_judges_as_before
             codalu=CodaluConfig(mode=mode, binary=str(BINARY)),
         )
         session.checkouts.refresh()
-        assert await session_dependents._judge_dependents(session, [change])
+        assert await judged(session, [change])
         recorded.append({(unit.path, unit.symbol) for unit in session.honesty.recheck})
         stores.append(store)
         await codalu_link._close(session)
@@ -266,11 +290,11 @@ async def test_shadow_mode_records_a_unit_codalu_has_no_answer_for_and_a_failure
     session.checkouts.refresh()
     change = dependents.ContractChange("src/parser.py", "fields", 1, "a", "b")
     control.write_text('{"refuse": "outline"}', "utf-8")
-    assert await session_dependents._judge_dependents(session, [change])
+    assert await judged(session, [change])
     control.write_text('{"die_on": "outline"}', "utf-8")
-    assert await session_dependents._judge_dependents(session, [change])
+    assert await judged(session, [change])
     top = dependents.ContractChange("src/parser.py", "", 0, "a", "b")
-    assert await session_dependents._judge_dependents(session, [top])
+    assert await judged(session, [top])
     assert [(row.qualname, row.outcome) for row in store.shadow_rows] == [
         ("fields", "no answer"),
         ("fields", "failed"),
@@ -290,6 +314,38 @@ async def test_shadow_mode_records_a_unit_codalu_has_no_answer_for_and_a_failure
 
     monkeypatch.setattr(store, "add_codalu_shadow", refuse)
     control.write_text('{"refuse": "outline"}', "utf-8")
-    assert await session_dependents._judge_dependents(session, [change])
+    assert await judged(session, [change])
     assert session._run_state.store_failures == 0
+    await codalu_link._close(session)
+
+
+@pytest.mark.anyio
+async def test_the_agent_does_not_wait_for_the_comparison(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker takes a second for its first answer. `_judge_dependents` returns before
+    that, with the units recorded, and the row arrives when the background task ends. A
+    session without a task group stores no row."""
+    control = repo.parent / "control.json"
+    control.write_text('{"slow": {"open": 1.0}, "refuse": "outline"}', "utf-8")
+    monkeypatch.setattr(codalu_link, "confined", scripted(control))
+    session, _rec, store = await session_on(
+        repo,
+        [],
+        mode="track",
+        judging="units",
+        dependents_judge=False,
+        codalu=CodaluConfig(mode="shadow", binary=str(FAKE)),
+    )
+    session.checkouts.refresh()
+    change = dependents.ContractChange("src/parser.py", "fields", 1, "a", "b")
+    assert await session_dependents._judge_dependents(session, [change])
+    assert store.shadow_rows == []
+    async with anyio.create_task_group() as tg:
+        session._run_state.tg = tg
+        started = anyio.current_time()
+        assert await session_dependents._judge_dependents(session, [change])
+        assert anyio.current_time() - started < 0.8
+        assert store.shadow_rows == []
+    assert [row.outcome for row in store.shadow_rows] == ["no answer"]
     await codalu_link._close(session)
