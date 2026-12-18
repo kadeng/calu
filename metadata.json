@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA49YMSJTAQJ1VHR6VN0JZ8C",
+  "strategy": "manual-commit",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "agent/records/HANDOFF.md",
+    "lib/codalu/CALU_INTEGRATION_DESIGN.md",
+    "src/calu/honesty.py",
+    "tests/unit/test_honesty_scope.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 34025,
+    "cache_read_tokens": 3336643,
+    "output_tokens": 17566,
+    "api_call_count": 18
+  },
+  "redaction": {
+    "replacements": 707,
+    "layers": {
+      "betterleaks": 124,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 108,
+      "credentialed_uri": 5,
+      "entropy": 475,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
