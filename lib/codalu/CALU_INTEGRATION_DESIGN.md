@@ -1741,11 +1741,36 @@ on Calu's checkout went from about 330 ms to 190 ms outside a review, which is a
 another second per changed contract. A test counts the files opened and follows a file
 of the same size from text to bytes that are no text and back.
 
-The effect of the two changes on a whole review was not measured: the run for it
-failed after three changes, because the API key had reached its usage limit ("You
-have reached your specified API usage limits. You will regain access on 2027-01-01").
-The measurements of this day used it up. Until the owner raises the limit, no live
-measurement can be repeated with that key.
+The effect of the two changes on a whole review could not be measured with a model:
+the run for it failed after three changes, because the API key had reached its usage
+limit ("You have reached your specified API usage limits. You will regain access on
+2027-01-01"). The measurements of this day used it up. Until the owner raises the
+limit, no live measurement can be repeated with that key.
+
+**A whole review without a model: Calu's own time, before and after**
+
+The same measurement runs without a model
+(`tests/unit/test_codalu_review_overhead.py`, with `CALU_MEASURE_OVERHEAD=1`). A
+scripted reviewer finds every unit honest at once and says that the contract of each
+changed unit changed. Neither the judge nor the sweep is asked, so every place the
+lookup could not decide counts. What is left of the time is what Calu and Codalu do
+themselves, and that repeats: two runs of the same code gave the same seconds.
+
+The table has the time for 8 changed contracts, each followed until nothing was left to
+judge, on a clone of Calu at commit `c95988ee`. "Before" is the code of commit
+`bcf509e5`, before the two changes above; "after" is the code with them.
+
+| Mode | Units to judge again | Before | After | Saved per changed contract |
+|---|---|---|---|---|
+| shadow | 259 | 88 s, 88 s | 58 s, 58 s | 3.8 s |
+| enforce | 165 | 82 s, 82 s | 50 s, 50 s | 4.0 s |
+
+So a whole review is 4 s shorter per changed contract in every mode, whatever the
+provider's speed. The live reviews above took 35 to 47 s per changed contract.
+
+This run says nothing about the modes against each other for a person. Without a judge,
+"shadow" judges every unit the word search finds, 259 here against 60 with a judge,
+and the time of the judge's requests is not in it.
 
 **With a real Claude Code (2026-12-18)**
 
