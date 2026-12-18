@@ -1,6 +1,5 @@
-"""Tests of `calu.unit_texts` and of `calu.refindex.navigator.nested_names`. They read no file."""
+"""Tests of `calu.unit_texts`. They read no file."""
 
-from calu.refindex.navigator import nested_names
 from calu.unit_texts import TOP, OutlineUnit, differing, own_texts
 
 SAMPLE = """\
@@ -179,21 +178,3 @@ def test_a_comment_between_two_units_belongs_to_the_one_below() -> None:
     assert units["C.b"].text.splitlines()[0].strip() == "# Returns two."
     assert "# Returns two." not in units["C"].text
     assert "# Returns two." not in units["C.a"].text
-
-
-def test_a_nested_unit_is_named_after_the_units_its_lines_lie_in() -> None:
-    """`greet.inner`, as a server names it by its container alone, becomes the full name."""
-    named = nested_names(
-        [
-            OutlineUnit("greet.inner", 8, 9),
-            OutlineUnit("Greeter.greet", 6, 10),
-            OutlineUnit("Greeter", 3, 13),
-            OutlineUnit("plain", 20, 21),
-        ]
-    )
-    assert [unit.name for unit in named] == [
-        "Greeter",
-        "Greeter.greet",
-        "Greeter.greet.inner",
-        "plain",
-    ]

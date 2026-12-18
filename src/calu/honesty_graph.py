@@ -479,7 +479,7 @@ async def add_neighbours(
     a line that names the unit it is used by or uses. Two changed units,
     one using the other, are connected too.
 
-    The index should be a cheap one (the word search, a code navigator), because the view
+    The index should be a cheap one (the word search, codalu), because the view
     must cost no model call.
 
     At most `MAX_CALLERS` clean callers are shown per unit (the owner, 2026-11-27). A caller

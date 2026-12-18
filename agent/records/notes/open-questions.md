@@ -96,10 +96,11 @@ not. Claude's recommendation: offer it only where calu runs as another user than
 server, and only when `claude.sandbox.weaker_nested_sandbox` is on. Left as it is until
 the owner decides.
 
-## Q29. codalu: shipping, enforcing, changed imports (PLAN D344)
+## Q29. codalu: shipping, enforcing, changed imports, what is left of the language server (PLAN D344)
 
-The integration is built up to enforce mode (`lib/codalu/CALU_INTEGRATION_DESIGN.md`,
-section 8 and the build notes). Three things are the owner's to decide.
+The integration is built up to enforce mode, and the language-server stage is removed
+(`lib/codalu/CALU_INTEGRATION_DESIGN.md`, section 8 and the build notes). Five things are
+the owner's to decide. None of them holds the work back: each has a built default.
 
 **1. How the codalu program reaches an installation.** calu looks for it at
 `honesty.codalu.binary` and inside its own package (`calu/_bin/codalu`), nowhere else.
@@ -117,12 +118,18 @@ build by default; and whether the pinned compiler or the wheel is wanted.
 
 **2. When calu's own repository switches to "enforce".** The design asks for shadow rows
 from live sessions first, about 200 changed contracts with no unexplained difference.
-That needs the owner's installation: this branch installed, `calu setup` for migration
-0014, the program built and named in `honesty.codalu.binary`, `honesty.codalu.mode`
-"shadow". With `honesty.dependents_judge` on, shadow mode makes one more model call per
-changed unit that has undecided places (the sweep, on `honesty.reviewer_model`).
+That needs the owner's installation: this branch installed with `--with-codalu` and
+`calu setup` for migration 0014. The mode is "shadow" without a setting.
 
-**3. A changed import or base class: built narrower than designed, for the owner to
+**3. "shadow" as the default.** The design wants it where the program is present; it is
+built as the default everywhere, and a session without the program warns once at its
+start and behaves as with "off". With `honesty.dependents_judge` on, shadow mode makes
+one more model call per changed unit that has undecided places (the sweep, on
+`honesty.reviewer_model`). That call only measures. Open for the owner: whether every
+installation with the program should pay it, or the sweep should run in shadow mode only
+when asked for.
+
+**4. A changed import or base class: built narrower than designed, for the owner to
 confirm.** A file can start to reach another function without any contract changing:
 `from a import f` becomes `from b import f` in a module that others import `f` from. The
 design has every user of the old and the new destination judged again, which for a
@@ -131,3 +138,13 @@ Built instead: only the places whose answer differs between the judged and the p
 state are judged again (`codalu_link._rebound`). A place that reaches the same function
 in both states means what it meant. Claude chose this; the design's build notes for
 phase 5 give the reasons.
+
+**5. What is left of the language server.** No session starts one since the second
+cleanup. Three things of it are still there, each because the design or the owner asked
+for it earlier:
+
+| Left | Why it is still there | What deciding would change |
+|---|---|---|
+| `calu.refindex.lsp` and `servers.py` with their tests (about 1,400 lines) | The design keeps them as the transport of the type lookups of its section 7, which are part of phase 6 and built only if the shadow log shows that they pay | Delete them now and take them from git's history if the type lookups are built |
+| `honesty.language_servers` and `honesty.unconfined_project_servers` | The design keeps them for the same lookups. Nothing reads them, and their descriptions say so | Remove both; a stored value is then ignored |
+| The edit checker's rule that escalates an edit designed to break a language server (`defaults/checkers/edit.md`, the owner's request of 2026-12-09) | It is a checker instruction, changed only with evaluation runs | Drop it, or reword it for codalu as the design's section 4.3 says. Today nothing an agent can write decides what codalu reports as a use: the program is in calu's package and the settings are in the database |

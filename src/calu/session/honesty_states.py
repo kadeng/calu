@@ -30,8 +30,7 @@ from calu.protocol.messages import (
     Log,
 )
 from calu.refindex import ReferenceIndex, SearchIndex
-from calu.refindex.combined import CombinedIndex
-from calu.session import codalu_link, dependents, events, honesty_gate, tool_gate
+from calu.session import codalu_link, events, honesty_gate, tool_gate
 from calu.session.shared import CERTIFIER, SessionError, log
 
 if TYPE_CHECKING:
@@ -340,20 +339,16 @@ async def honesty_graph(session: Session) -> HonestyGraphResult:
 
     The clean units around the dishonest and the changed units are added for the view
     (`add_neighbours`): what each of them uses, read from its syntax, and what uses it,
-    found with the word search and with the main checkout's language server for Python,
-    the only language the graph names units in (`honesty.dependents_navigator`, or the
-    usual server with `honesty.dependents_navigator_auto`). No model is asked. If that
-    step fails, the graph is sent without them and the error is logged.
+    found with the word search, whose places the view shows as uncertain. No model is
+    asked. If that step fails, the graph is sent without them and the error is logged.
 
-    Three things are kept on the session between requests:
+    Two things are kept on the session between requests:
 
     - the word search's result per file (`SearchMemo`);
     - what was parsed of each file: the unit around each line, and the definitions and
-      imports the used units are read from (`NeighbourMemo`);
-    - the language server, if one is configured. It is started at the first request and
-      reused; a changed command starts a new one.
+      imports the used units are read from (`NeighbourMemo`).
 
-    The first two are reused while the file's modification time and size stay the same,
+    Both are reused while the file's modification time and size stay the same,
     so a file changed without a new time or size is not read again. The snapshot and the
     graph of the units that are not clean are built for each request at once; only the
     step that adds the clean units around them runs for one request at a time, and
@@ -361,11 +356,10 @@ async def honesty_graph(session: Session) -> HonestyGraphResult:
 
     With codalu in use (`honesty.codalu.mode` "shadow" or "enforce") and a session that
     works in the checkout's root, the users of a unit come from codalu
-    (`codalu_link.GraphUsers`). The search and the language server answer for a unit
-    codalu has no answer for.
+    (`codalu_link.GraphUsers`). The search answers for a unit codalu has no answer for.
 
-    Side effects: reads git and the project's files in worker threads; may start the
-    language server and ask codalu; adds to the kept search results and parsed files.
+    Side effects: reads git and the project's files in worker threads; may ask codalu;
+    adds to the kept search results and parsed files.
 
     Args:
         session: The session.
@@ -395,19 +389,15 @@ async def honesty_graph(session: Session) -> HonestyGraphResult:
     graph = await anyio.to_thread.run_sync(
         build_graph, session.workspace, snapshot, before, reviewing
     )
-    # calu's own parser finds the graph's units, in Python files only, so the server
-    # asked here is the one for Python: the name stands for any Python file.
-    navigator = dependents._navigator_for(session, "graph.py", keep=True)
     # One request at a time: a second client then finds the search results of the first.
     async with session._graph_lock:
         session._graph_memo.begin()
         await anyio.to_thread.run_sync(session._graph_files.begin)
         # One index, of the main checkout, for the whole graph: a unit of a worktree
         # gets no users from its own checkout here. The view blocks nothing.
-        search = SearchIndex(
+        index: ReferenceIndex = SearchIndex(
             session.workspace, memo=session._graph_memo, nested=session.checkouts.nested()
         )
-        index: ReferenceIndex = CombinedIndex(search, navigator)
         main = session.checkouts.main
         if main.root == session.workspace.resolve():
             # With codalu in use, the users come from it; the search answers where codalu

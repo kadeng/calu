@@ -12,6 +12,7 @@ from calu.checkers.rules import Rules
 from calu.claude import FakeRunner, FakeScript
 from calu.config import CheckerConfig, Config
 from calu.defaults import default_instructions
+from calu.honesty import ReviewFile
 from calu.protocol.messages import Event
 from calu.session import Session
 from calu.setup import CHECKER_DEFAULTS
@@ -171,44 +172,55 @@ def make_session(
 
 
 class PythonOutline:
-    """A stand-in for the index on a language server: it outlines Python text itself.
+    """A stand-in for codalu's outlines: it outlines Python text itself.
 
-    It has the one method the per-unit honesty review asks an index
-    (`calu.refindex.navigator.NavigatorIndex.outline_of`), and it starts no process. A
-    test puts it into `Session._navigators` under "python", or returns it from a patched
-    `calu.session.dependents._navigator_for`.
+    The per-unit honesty review takes the units of its files from
+    `calu.session.codalu_link._outlines`. A test replaces that function with `outlines`
+    of this class, which starts no process and needs no codalu program.
     """
 
-    def __init__(self, workspace: Path | None = None) -> None:
-        """Start with no question asked.
+    def __init__(self) -> None:
+        """Start with no question asked."""
+        self.asked: list[str] = []
+        """The path of every text that was outlined, one entry per text."""
+
+    async def outlines(
+        self, session: object, files: Sequence[ReviewFile]
+    ) -> dict[str, tuple[list[OutlineUnit], list[OutlineUnit]]]:
+        """Outline the files of a review as `codalu_link._outlines` does.
 
         Args:
-            workspace: The directory files are read from when no text is given; None if
-                the test always gives the text.
-        """
-        self.workspace = workspace
-        self.asked: list[str] = []
-        """The path of every outline that was asked for."""
+            session: The session, unused.
+            files: The files of the review.
 
-    async def outline_of(self, path: str, text: str | None = None) -> list[OutlineUnit] | None:
-        """Outline a Python text as a language server would.
+        Returns:
+            Path -> (the units of the text the review read, the units of the file's
+            earlier text, [] if it had none). A file is left out if one of its two texts
+            has no outline (`outline_of`).
+        """
+        found: dict[str, tuple[list[OutlineUnit], list[OutlineUnit]]] = {}
+        for file in files:
+            now = self.outline_of(file.path, file.text if file.whole else file.content)
+            before = [] if file.earlier is None else self.outline_of(file.path, file.earlier)
+            if now is not None and before is not None:
+                found[file.path] = (now, before)
+        return found
+
+    def outline_of(self, path: str, text: str) -> list[OutlineUnit] | None:
+        """Outline a Python text.
 
         Args:
             path: The file's name, kept in `asked`.
-            text: The text; None reads the file below `workspace`.
+            text: The text.
 
         Returns:
             Every function and class with its dotted name and its lines, a decorator
-            included; None for a path that does not end in `.py`, for text that does not
-            parse, and when no text is given and there is no workspace.
+            included; None for a path that does not end in `.py` and for text that does
+            not parse.
         """
         self.asked.append(path)
         if not path.endswith(".py"):
             return None
-        if text is None:
-            if self.workspace is None:
-                return None
-            text = (self.workspace / path).read_text(encoding="utf-8")
         try:
             tree = ast.parse(text)
         except SyntaxError:

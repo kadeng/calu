@@ -44,8 +44,8 @@ calu this rule removed about half of the hits for methods.
 Comments and strings are recognised only in Python files, with the standard library's
 `tokenize`. A Python file that cannot be tokenized, and every file of another language, is
 searched as plain text. No project code is imported or run. In another language a hit in a
-comment or a string is a place like any other. The language server or the judge settles
-it, or it stays a use to be judged (the owner, 2026-12-05).
+comment or a string is a place like any other. The judge settles it, or it stays a use to
+be judged (the owner, 2026-12-05).
 """
 
 import ast

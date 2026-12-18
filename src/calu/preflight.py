@@ -32,7 +32,6 @@ from calu.config import (
     user_env_file,
 )
 from calu.credentials import CredentialError, CredentialStore
-from calu.refindex.servers import CHECKED_LANGUAGES, missing_servers
 
 
 def claude_home() -> Path:
@@ -409,98 +408,20 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
     return []
 
 
-SERVER_ADVICE: Mapping[str, str] = {
-    "typescript": (
-        "TypeScript 7 or later as a development dependency (its `tsc --lsp`), or "
-        "typescript-language-server next to TypeScript 5 or 6"
-    ),
-    "python": "basedpyright as a development dependency (`.venv/bin/basedpyright-langserver`)",
-    "rust": "rust-analyzer (`rustup component add rust-analyzer`)",
-    "kotlin": "kotlin-language-server on the path",
-    "java": "jdtls on the path",
-    "csharp": "csharp-ls (`dotnet tool install --global csharp-ls`)",
-    "cpp": "clangd on the path",
-}
-"""Per language of `calu.refindex.servers.CHECKED_LANGUAGES`: what to install so that calu
-finds its language server."""
-
-
-def language_server_lines(
-    workspace: Path, configured: Mapping[str, Sequence[str]] | None = None
-) -> list[str]:
-    """Name each language a project has files of and no usable language server for.
-
-    Side effects: runs `git ls-files` in the directory and looks for the servers in the
-    project's tool folders and on the path (`calu.refindex.servers.missing_servers`).
-
-    Args:
-        workspace: The project directory.
-        configured: `honesty.language_servers`; None for no setting.
-
-    Returns:
-        One line per such language, the one with the most files first. A line has the
-        language's name, the number of files and what to install. It also says why an
-        installed program was passed over. Empty outside a git repository.
-    """
-    lines: list[str] = []
-    for language, count, found in missing_servers(workspace, configured):
-        passed = f" ({'; '.join(found.skipped)})" if found.skipped else ""
-        lines.append(
-            f"{CHECKED_LANGUAGES[language]}: {count} file(s), no language server{passed}. "
-            f"Install {SERVER_ADVICE[language]}."
-        )
-    return lines
-
-
-def language_server_warnings(config: Config, workspace: Path | None = None) -> list[str]:
-    """Warn about the languages of the project that have no language server.
-
-    The per-unit honesty review asks a language server for the units of a file and for
-    the code that uses a changed unit. Without one, a file of that language is judged
-    whole, and every place that holds a changed unit's name counts as a use to judge.
-
-    Side effects: those of `language_server_lines`.
-
-    Args:
-        config: The session configuration.
-        workspace: The project directory; None gives no warning.
-
-    Returns:
-        One warning that names every such language, or an empty list. The list is also
-        empty with `honesty.mode` "off" and with `honesty.judging` other than "units". It
-        is empty with `honesty.dependents_navigator_auto` off, because the user then names
-        the servers.
-    """
-    honesty = config.honesty
-    if workspace is None or honesty.mode == "off" or honesty.judging != "units":
-        return []
-    if not honesty.dependents_navigator_auto:
-        return []
-    table: dict[str, Sequence[str]] = dict(honesty.language_servers)
-    if honesty.dependents_navigator:
-        table.setdefault(".py", honesty.dependents_navigator)
-    lines = language_server_lines(workspace, table)
-    if not lines:
-        return []
-    return [
-        "The project has code in languages without a language server. "
-        + " ".join(lines)
-        + " With honesty.judging 'units', a file of such a language is judged as one unit. "
-        "The code that uses a changed unit is then found by the unit's name alone. "
-        "Another server can be named in honesty.language_servers."
-    ]
-
-
 def codalu_warnings(config: Config) -> list[str]:
     """Warn when the settings ask for codalu and no codalu program is in place.
 
+    `honesty.codalu.mode` is "shadow" unless someone set it, so this is also the warning
+    of an installation that was made without the program.
+
     Args:
         config: The session configuration.
 
     Returns:
-        One warning that names the place looked at (`calu.codalu.binary.locate`), or an
-        empty list. The list is also empty with `honesty.mode` "off" and with
-        `honesty.codalu.mode` "off": the program is then not needed.
+        One warning that names the place looked at (`calu.codalu.binary.locate`) and what
+        the session does without the program, or an empty list. The list is also empty
+        with `honesty.mode` "off" and with `honesty.codalu.mode` "off": the program is
+        then not needed.
     """
     honesty = config.honesty
     if honesty.mode == "off" or honesty.codalu.mode == "off":
@@ -508,10 +429,17 @@ def codalu_warnings(config: Config) -> list[str]:
     if codalu_binary.locate(honesty.codalu.binary) is not None:
         return []
     where = honesty.codalu.binary or str(codalu_binary.SHIPPED)
+    whole = (
+        " With honesty.judging 'units', every changed file is then judged as one unit."
+        if honesty.judging == "units"
+        else ""
+    )
     return [
         f"honesty.codalu.mode is '{honesty.codalu.mode}', but there is no codalu program at "
         f"`{where}`. The code that uses a changed unit is found by calu's word search alone, "
-        "as with the mode 'off'. honesty.codalu.binary names the program."
+        f"as with the mode 'off'.{whole} `install.sh --with-codalu` builds the program; "
+        "honesty.codalu.binary names another one; `calu config set honesty.codalu.mode off` "
+        "ends this warning."
     ]
 
 
@@ -1300,9 +1228,8 @@ def warnings(
         checkers: Names of the enabled checker definitions, for the checks that depend on
             which checkers exist rather than only on the configuration (a mapping name ->
             definition, `ProjectSettings.checkers`, is read for its names).
-        workspace: The project directory, for `setting_source_warnings`,
-            `settings_file_sandbox_warnings` and `language_server_warnings` (which runs
-            `git ls-files` there); None skips the project's files and the language check.
+        workspace: The project directory, for `setting_source_warnings` and
+            `settings_file_sandbox_warnings`; None skips the project's files.
         protection: What keeps Claude's commands from calu's logins, for
             `sandbox_off_warnings`; None if unknown (the recommendation is then shown
             whenever the sandbox is off).
@@ -1311,7 +1238,7 @@ def warnings(
         The warnings of `sandbox_warnings`, `sandbox_socket_warnings`,
         `sandbox_off_warnings`, `key_warnings`,
         `unknown_provider_warnings`, `change_warnings`, `network_warnings`,
-        `heartbeat_warnings`, `honesty_warnings`, `language_server_warnings`,
+        `heartbeat_warnings`, `honesty_warnings`,
         `codalu_warnings`, `cli_model_warnings`, `bedrock_warnings`,
         `setting_source_warnings`, `settings_file_sandbox_warnings` and
         `self_approval_warnings`.
@@ -1326,7 +1253,6 @@ def warnings(
         + network_warnings(config)
         + heartbeat_warnings(config)
         + honesty_warnings(config, checkers)
-        + language_server_warnings(config, workspace)
         + codalu_warnings(config)
         + cli_model_warnings(config)
         + bedrock_warnings(config)

@@ -16,11 +16,9 @@ find. To find out, some of them start programs or contact services:
 - `claude --version`, and `claude sandbox status` in the project directory, as the session's
   user;
 - bubblewrap once, with the smallest sandbox, to see whether it can build one here;
-- for a project directory, `git ls-files` there. Each language server found for the
-  project's languages is started once to see whether it starts
-  (`language_server_findings`). It runs as the session's user, inside bubblewrap if that can
-  start a sandbox. The codalu program, if there is one, is started the same way and reads
-  the project once (`codalu_findings`);
+- for a project directory, `git ls-files` there. The codalu program, if there is one, is
+  started once and reads the project (`codalu_findings`). It runs as the session's user,
+  inside bubblewrap if that can start a sandbox;
 - with `--db`, the database, with the user login;
 - with `--keys`, the database with the user login, to read the checker keys kept there
   (`calu.keys`), each provider whose checker key is set, with that key, and AWS STS with the
@@ -59,9 +57,8 @@ from calu.keys import DatabaseKeys, key_sources
 from calu.launch import RunAs
 from calu.refindex import launch as server_launch
 from calu.refindex.launch import Launcher
-from calu.refindex.lsp import LspClient, LspError
 from calu.refindex.search import checkout_files
-from calu.refindex.servers import CHECKED_LANGUAGES, KNOWN, find_server, project_languages
+from calu.refindex.servers import CHECKED_LANGUAGES, KNOWN
 
 VERSION_TIMEOUT_S = 10.0
 """How long `claude --version` may take before it is reported as not answering."""
@@ -1047,147 +1044,14 @@ def posture_findings(workspace: Path) -> list[Finding]:
     return findings
 
 
-SERVER_START_S = 20.0
-"""How long a language server may take to answer `initialize` in `server_start_problem`."""
-
-
-def server_start_problem(command: Sequence[str], root: Path, own_bin: Path | None) -> str:
-    """Start a language server once and say why it does not work, if it does not.
-
-    Side effects: starts the program as a session would, sends `initialize`, waits up to
-    `SERVER_START_S` for the answer, and stops the program. The program runs as the
-    session's user, without calu's keys, and inside bubblewrap if that can start a sandbox
-    (`calu.refindex.launch.confined`).
-
-    Args:
-        command: The server's command line.
-        root: The project directory.
-        own_bin: The tool folder of the project the program lies in; None for a program on
-            the path.
-
-    Returns:
-        "" if the server answered `initialize`; otherwise what went wrong, with the
-        server's own message if it gave one.
-    """
-    line = tuple(command)
-    client = LspClient(line, root, server_launch.confined(line, root, own_bin=own_bin))
-    try:
-        client.start()
-        client.request(
-            "initialize",
-            {"processId": None, "rootUri": root.as_uri(), "capabilities": {}},
-            timeout=SERVER_START_S,
-        )
-    except LspError as exc:
-        return str(exc)
-    finally:
-        client.close()
-    return ""
-
-
-def language_server_findings(
-    workspace: Path,
-    start: Callable[[Sequence[str], Path, Path | None], str] | None = None,
-    unconfined: bool | None = None,
-) -> list[Finding]:
-    """Report the language server of each language the project has files of.
-
-    The languages are those of `calu.refindex.servers.CHECKED_LANGUAGES`. The honesty
-    review with `honesty.judging` "units" asks their servers for the units of a file and
-    for the code that uses a changed unit. The report is made whatever the settings say,
-    except that `unconfined` stands for `honesty.unconfined_project_servers`.
-
-    Side effects: runs `git ls-files` in the directory. Looks for the servers in the
-    project's tool folders and on the path. Starts each server it found once (`start`). A
-    server from the project's own tools is started without a sandbox only if `unconfined`
-    allows it, as in a session (`calu.refindex.launch.sandbox_problem`).
-
-    Args:
-        workspace: The project directory.
-        start: Starts a server and returns "" or why it does not work; None for
-            `server_start_problem`.
-        unconfined: Whether a server from the project's own tools may run without a
-            sandbox (`honesty.unconfined_project_servers`); None for that setting's
-            default.
-
-    Returns:
-        One finding per language with files, the language with the most files first. A
-        finding is not ok in three cases. No usable server is installed. The server
-        cannot start. Or the server lies in the project, no sandbox can be started, and
-        `unconfined` is off. A server that starts without a sandbox is ok; its detail says
-        so, and its advice says what would confine it.
-        The list is empty if the directory is no git repository or has no file of these
-        languages.
-    """
-    start = start or server_start_problem
-    if unconfined is None:
-        unconfined = Config().honesty.unconfined_project_servers
-    findings: list[Finding] = []
-    no_sandbox: str | None = None
-    counts = project_languages(workspace)
-    for language, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
-        name = f"language server ({CHECKED_LANGUAGES[language]})"
-        advice = f"Install {preflight.SERVER_ADVICE[language]}."
-        kinds = tuple(kind for kind in KNOWN if kind.language == language)
-        found = find_server(kinds, workspace)
-        passed = "".join(f"; passed over {reason}" for reason in found.skipped)
-        if not found.command:
-            detail = f"{count} file(s), no usable server found{passed}"
-            findings.append(Finding(name, False, detail, advice))
-            continue
-        shown = " ".join(found.command)
-        own_bin = Path(found.command[0]).parent if found.own else None
-        bare = ""
-        if found.own:
-            if no_sandbox is None:
-                no_sandbox = server_launch.sandbox_problem(workspace)
-            if no_sandbox and not unconfined:
-                findings.append(
-                    Finding(
-                        name,
-                        False,
-                        f"{count} file(s), `{shown}` is installed in the project, but a "
-                        f"session does not start it without a sandbox ({no_sandbox})",
-                        f"{server_launch.sandbox_remedy(no_sandbox)}, set "
-                        "honesty.unconfined_project_servers to true, or install the server "
-                        "outside the project, on the path.",
-                    )
-                )
-                continue
-            if no_sandbox:
-                bare = f", without a sandbox ({no_sandbox})"
-        problem = start(found.command, workspace, own_bin)
-        if problem:
-            findings.append(
-                Finding(
-                    name,
-                    False,
-                    f"{count} file(s), `{shown}` is installed but cannot start: {problem}{passed}",
-                    advice,
-                )
-            )
-        else:
-            findings.append(
-                Finding(
-                    name,
-                    True,
-                    f"{count} file(s), `{shown}` starts{bare}{passed}",
-                    f"{server_launch.sandbox_remedy(no_sandbox or '')} to confine it."
-                    if bare
-                    else "",
-                )
-            )
-    return findings
-
-
 def codalu_findings(
     workspace: Path, setting: str | None = None, launcher: Launcher = server_launch.confined
 ) -> list[Finding]:
     """Report the codalu program and what it reads of a project.
 
-    codalu finds the code that uses a changed unit (`calu.codalu`). A session uses it with
-    `honesty.codalu.mode` "shadow" or "enforce"; this report is made whatever that setting
-    says.
+    codalu names the units of a file for the honesty review and finds the code that uses a
+    changed unit (`calu.codalu`). A session uses it with `honesty.codalu.mode` "shadow",
+    the default, or "enforce"; this report is made whatever that setting says.
 
     Side effects: runs `git ls-files` in the directory. Runs the program once for its
     protocol version. Then starts it as a worker, lets it read the project once and stops
@@ -1221,7 +1085,8 @@ def codalu_findings(
                 "codalu",
                 False,
                 f"no program at `{where}`{unset}",
-                "Only needed with honesty.codalu.mode `shadow` or `enforce`. `install.sh "
+                "Without it an honesty review judges every changed file whole "
+                "(honesty.codalu.mode `off` says the same without this finding). `install.sh "
                 "--with-codalu` builds it into calu's package. In a checkout of calu's "
                 "repository: `cargo build --locked --release` in `lib/codalu`, then set "
                 "honesty.codalu.binary to `lib/codalu/target/release/codalu`.",
@@ -1291,9 +1156,8 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         changeset checker and the commit links need git. The rest covers the sandbox the CLI
         would build here (`posture_findings`), the sandbox entries of the settings files that
         would keep a session from starting (`settings_file_findings`), the codalu program
-        (`codalu_findings`), the language servers of the project's languages
-        (`language_server_findings`), and the permission mode when a settings file of the
-        project sets it, with that file taken into account.
+        (`codalu_findings`), and the permission mode when a settings file of the project
+        sets it, with that file taken into account.
     """
     mode: list[Finding] = []
     if workspace.is_dir() and preflight.expected_permission_mode(Config(), workspace=workspace)[
@@ -1321,7 +1185,6 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         *posture_findings(workspace),
         *settings_file_findings(workspace),
         *(codalu_findings(workspace) if workspace.is_dir() else []),
-        *(language_server_findings(workspace) if workspace.is_dir() else []),
         *mode,
     ]
 

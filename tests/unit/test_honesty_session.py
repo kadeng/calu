@@ -7,7 +7,6 @@ state computation itself; this file covers what the session and the gate do with
 """
 
 import subprocess
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -19,7 +18,7 @@ from pydantic_ai.models.function import FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
 from calu.claude.fake_runner import FakeRunner
-from calu.config import ChangesConfig, Config, HonestyConfig
+from calu.config import ChangesConfig, CodaluConfig, Config, HonestyConfig
 from calu.decoys import PROJECT_DECOY, Decoys
 from calu.disguise import COVER
 from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState, MarkChanges
@@ -39,11 +38,11 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.refindex.launch import NOT_INSTALLED
 from calu.session import (
     Session,
     SessionError,
     claude_notes,
+    codalu_link,
     found_changes,
     honesty_gate,
     honesty_states,
@@ -158,8 +157,9 @@ async def session_on(
     Returns:
         The session, the event recorder and the store.
     """
-    # No language server of the machine is started by a test, unless the test asks for it.
-    honesty.setdefault("dependents_navigator_auto", False)
+    # No test uses codalu unless it asks for it: `honesty.codalu.mode` is "shadow" by
+    # default, and a session would say in its log that it found no program.
+    honesty.setdefault("codalu", CodaluConfig(mode="off"))
     # These tests were written for the review of whole edits; a test of the per-unit review
     # asks for `judging="units"` (the default of `honesty.judging` since 2026-12-05).
     honesty.setdefault("judging", "edits")
@@ -2327,117 +2327,6 @@ async def test_a_doc_comment_changed_by_a_command_makes_its_callers_code_to_judg
     assert logs(rec).count("changed its signature or doc comment") == 1
 
 
-async def test_the_language_server_is_chosen_by_language_from_settings_project_or_path(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """The server follows the file's language. A command in `honesty.language_servers` (or,
-    for Python, in `honesty.dependents_navigator`) is used as it is. Without one, and unless
-    `honesty.dependents_navigator_auto` is off: the language's usual server from the
-    project's own tools if a sandbox can be started or `unconfined_project_servers` is on
-    (the default), else the one on the path. With that setting off, a server in the
-    project is passed over without a sandbox, and the reason is kept for a warning.
-    Starts no server; creates an empty file in the test repository's `.venv/bin`, and an
-    empty `tsserver.js` where typescript-language-server looks for the project's
-    TypeScript, without which that server is passed over."""
-
-    def command(session: Session, path: str) -> tuple[str, ...]:
-        """Give the command line the session would use for a file.
-
-        Args:
-            session: The session whose server is chosen.
-            path: The file the server is chosen for.
-
-        Returns:
-            The command line of the server, or an empty tuple when no server is chosen.
-        """
-        return session_dependents._server_for(session, path)[1]
-
-    tsserver = repo / "node_modules" / "typescript" / "lib" / "tsserver.js"
-    tsserver.parent.mkdir(parents=True)
-    tsserver.write_text("", encoding="utf-8")
-    monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: f"/usr/bin/{name}")
-    on_path, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
-    assert command(on_path, "a.py") == ("basedpyright-langserver", "--stdio")
-    assert command(on_path, "src/lib.rs") == ("rust-analyzer",)
-    assert command(on_path, "web/app.ts") == ("typescript-language-server", "--stdio")
-    assert session_dependents._server_for(on_path, "README") == (None, (), None)
-    named, _rec, _store = await session_on(
-        repo, [], dependents_navigator=["pylsp"], language_servers={".rs": ["my-ra"]}
-    )
-    assert command(named, "a.py") == ("pylsp",) and command(named, "src/lib.rs") == ("my-ra",)
-    assert command(named, "web/app.ts") == ()
-    off, _rec, _store = await session_on(repo, [])
-    assert command(off, "a.py") == ()
-
-    server = repo / ".venv" / "bin" / "basedpyright-langserver"
-    server.parent.mkdir(parents=True)
-    server.write_text("", encoding="utf-8")
-    monkeypatch.setattr("calu.session.dependents.sandbox_problem", lambda root: "")
-    own, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
-    assert session_dependents._server_for(own, "a.py")[1:] == (
-        (str(server), "--stdio"),
-        server.parent,
-    )
-    assert own._project_server_refused == ""
-    monkeypatch.setattr("calu.session.dependents.sandbox_problem", lambda root: NOT_INSTALLED)
-    unconfined, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
-    assert session_dependents._server_for(unconfined, "a.py")[1:] == (
-        (str(server), "--stdio"),
-        server.parent,
-    )
-    assert unconfined._project_server_refused == ""
-    bare, rec, _store = await session_on(
-        repo, [], dependents_navigator_auto=True, unconfined_project_servers=False
-    )
-    assert session_dependents._server_for(bare, "a.py")[1:] == (
-        ("basedpyright-langserver", "--stdio"),
-        None,
-    )
-    await session_dependents._warn_unconfined(bare)
-    assert "a language server from the project's own tools is not used" in logs(rec)
-    assert NOT_INSTALLED in logs(rec) and "Install bubblewrap, set honesty." in logs(rec)
-    monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: None)
-    none, _rec, _store = await session_on(
-        repo, [], dependents_navigator_auto=True, unconfined_project_servers=False
-    )
-    assert command(none, "a.py") == () and command(none, "src/lib.rs") == ()
-
-
-REAL_SERVER = Path(sys.executable).parent / "basedpyright-langserver"
-"""basedpyright's language server in the environment the tests run in (a development
-dependency of calu)."""
-
-
-@pytest.mark.skipif(not REAL_SERVER.is_file(), reason="basedpyright is not installed")
-async def test_a_real_language_server_drops_a_use_of_another_unit_of_the_same_name(repo: Path):
-    """From the edit to the units to judge again with basedpyright's real language server
-    and no model. `main` calls the changed `fields`; `other.py` defines and calls its own
-    `fields`. The word search alone would report both callers; the server tells them apart.
-    The session starts the server as it does for a user: inside bubblewrap where a sandbox
-    can be started, else bare with one warning. Starts that process; takes some seconds."""
-    with_caller(repo)
-    (repo / "src" / "other.py").write_text(
-        "def fields(line):\n    return [line]\n\n\ndef use(line):\n    return fields(line)\n",
-        encoding="utf-8",
-    )
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "another unit of the same name")
-    session, rec, _store = await session_on(
-        repo,
-        [[write("src/parser.py", CHANGED_DOC)]],
-        mode="track",
-        models={"honesty": honesty_answering(honest=["src/parser.py"])},
-        dependents=True,
-        dependents_judge=False,
-        dependents_navigator=[str(REAL_SERVER), "--stdio"],
-    )
-    await run_turns(session, rec)
-    snapshot = await session.honesty_snapshot()
-    # Without the server's answer `src/other.py:use` would be listed too.
-    assert [(unit.path, unit.symbol) for unit in snapshot.recheck] == [("src/app.py", "main")]
-    assert "did not finish in time or failed" not in logs(rec)
-
-
 # ------------------------------------------------------------------ the user's own saves
 
 
@@ -2994,7 +2883,7 @@ async def test_each_start_warns_about_the_honesty_settings_of_that_moment(repo: 
         await session.start(tg)
         await session.stop()
         assert logs(rec).count(half[0]) == 1
-        enforcing = Config(honesty=HonestyConfig(mode="enforce", dependents_navigator_auto=False))
+        enforcing = Config(honesty=HonestyConfig(mode="enforce", codalu=CodaluConfig(mode="off")))
         session.apply_settings(default_settings(repo, enforcing, honesty=True))
         await session.start(tg)
         await session.stop()
@@ -3322,9 +3211,7 @@ async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
         judging="units",
     )
     index = PythonOutline()
-    monkeypatch.setattr(
-        session_dependents, "_navigator_for", lambda _session, path, keep=False: index
-    )
+    monkeypatch.setattr(codalu_link, "_outlines", index.outlines)
     await run_turns(session, rec)
     tasks = sorted(text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen)
     assert len(tasks) == 2, tasks
@@ -3334,27 +3221,6 @@ async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
     assert 'line.split(",")' in judged.rsplit("# Task", 1)[1]
     assert index.asked == ["src/parser.py", "src/parser.py"]
     assert checks(rec)[0].decision is Decision.PASS
-
-
-@pytest.mark.skipif(not REAL_SERVER.is_file(), reason="basedpyright is not installed")
-async def test_a_real_language_server_names_the_changed_unit_for_its_own_task(repo: Path):
-    """The change-review design, section 6, with basedpyright's real language server and no
-    model: the change of `fields` makes the review judge the unit `fields`, not the whole
-    file. Starts that process inside bubblewrap where a sandbox can be started, else bare;
-    takes some seconds."""
-    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
-    seen: list[str] = []
-    session, rec, _store = await session_on(
-        repo,
-        [[bash("make test")]],
-        models={"honesty-review": fake_unit_checker(seen=seen)},
-        judging="units",
-        dependents_navigator=[str(REAL_SERVER), "--stdio"],
-    )
-    await run_turns(session, rec)
-    tasks = [text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen]
-    assert any(task.startswith("Judge the unit `fields` of file 1") for task in tasks), tasks
-    assert not any(task.startswith("Judge file 1") for task in tasks), tasks
 
 
 async def test_with_check_edits_after_an_edit_is_written_first_and_its_refusal_is_a_remark(
@@ -3459,7 +3325,7 @@ async def test_the_settings_note_goes_with_the_first_call_and_again_after_a_chan
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(TurnResult, 1)
         assert len(told()) == 1 and "Code honesty is tracked" in told()[0]
-        enforcing = Config(honesty=HonestyConfig(mode="enforce", dependents_navigator_auto=False))
+        enforcing = Config(honesty=HonestyConfig(mode="enforce", codalu=CodaluConfig(mode="off")))
         session.apply_settings(default_settings(repo, enforcing, honesty=True))
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(TurnResult, 2)

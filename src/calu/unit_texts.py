@@ -1,8 +1,8 @@
 """The own text of each unit of a file, from the file's text and its outline.
 
 Part of the per-unit honesty review (`agent/records/notes/unit-graph-design.md`, section 2).
-A file's units are its functions, methods and classes as a code navigator outlines them
-(`OutlineUnit`), and its top level, named "". The own text of a
+A file's units are its functions, methods and classes as codalu outlines them
+(`OutlineUnit`, from `calu.codalu.lookups.outline`), and its top level, named "". The own text of a
 unit is the lines of its range without the lines of the units inside it. The comment and
 attribute lines directly above a unit belong to it too (`ABOVE_STARTS`).
 
@@ -18,7 +18,7 @@ when one of its own lines changes, or when a unit directly inside it appears, di
 gets another name. Two contents of a file are compared unit by unit, by name and own text
 (`differing`); no line numbers are compared, so a unit that only moved is unchanged.
 
-Nothing here reads a file, asks a navigator or knows a programming language, and the module
+Nothing here reads a file, asks codalu or knows a programming language, and the module
 imports nothing from calu.
 """
 
@@ -31,7 +31,7 @@ TOP = ""
 
 @dataclass(frozen=True)
 class OutlineUnit:
-    """One unit of a file as a navigator outlines it.
+    """One unit of a file as its outline names it.
 
     A unit is what the honesty rules call one: something that can be executed and has a
     name and documentation of its own. Inside a file these are its functions, methods and
@@ -52,7 +52,7 @@ ABOVE_STARTS = ("//", "/*", "*", "#", "--", "@")
 
 They are the starts of a line comment and of a line of a block comment in most languages,
 which covers a doc comment. They are also the starts of an attribute or annotation
-(`#[derive(...)]`, `@Override`). A navigator may leave such lines out of the unit's range.
+(`#[derive(...)]`, `@Override`). An outline may leave such lines out of the unit's range.
 A docstring's quotes are not in the list: a class's docstring can stand directly above its
 first method."""
 

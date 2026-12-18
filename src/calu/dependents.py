@@ -8,18 +8,17 @@ finds that code (the owner's requirement 50, PLAN D294,
 
 The mechanism does not depend on a language (the owner's requirement 58). Three of its four
 steps are the same for every language: the checker of the edit, the reference index (a word
-search, a language server for the file's language if the project has one, and a model that
-reads the place), and the honesty review that judges the users. What differs is how exactly
-calu knows the units of a file:
+search and a model that reads each place), and the honesty review that judges the users.
+What differs is how exactly calu knows the units of a file:
 
 - For a language calu has a parser for (`PARSED_SUFFIXES`, Python today) it compares the
   definitions itself and names the function around each place.
 - For every other language the honesty checker of the edit names the units whose contract
-  changed (`contract_changed` of its answer, `calu.session.dependents._named_contracts`), and the
-  language's code navigator names the unit around each use from its outline of the file
-  (`NavigatorIndex.units_around`): the function, method or class, as in Python. Only where
-  the project has no navigator for the language is the unit around a use not known; the
-  file's module then stands in, and the whole file is judged again.
+  changed (`contract_changed` of its answer, `calu.session.dependents._named_contracts`), and
+  the caller names the unit around each use (`name_units`; a session takes it from codalu's
+  outline of the file, `calu.session.codalu_link._around`): the function, method or class,
+  as in Python. Where nobody names it, the unit around a use is not known; the file's
+  module then stands in, and the whole file is judged again.
 
 A unit is what the honesty rules call one: a function, method, class, module, script or
 test. A file is a unit only as a module or script, for its top-level code (named "").
@@ -409,16 +408,15 @@ async def find_dependents(
 ) -> Dependents:
     """Find the units that use a changed unit.
 
-    Side effects: those of the index (reading the project's files, asking a code navigator,
-    model calls) and of `name_units`; reads the files of the places to find the unit
-    around each.
+    Side effects: those of the index (reading the project's files, model calls) and of
+    `name_units`; reads the files of the places to find the unit around each.
 
     Args:
         index: The reference index to ask.
         root: The project directory.
         change: The changed unit.
         name_units: Names the unit around a place in a file calu does not parse itself.
-            None asks the index's code navigator, if it has one (`_units_from_navigator`).
+            None: nobody names it, and such a file counts whole.
 
     Returns:
         The units around every place the index reported, confirmed or unclear, except places
@@ -453,8 +451,8 @@ async def find_dependents(
     else:
         line = change.line
         if not line and change.after and not parses(change.path):
-            # A unit the checker named has no line. A language server answers best from a
-            # position, so the first line of the file that holds the name in code is used.
+            # A unit the checker named has no line. The search leaves the definition's own
+            # line out, so the first line of the file that holds the name in code is used.
             line = _name_line(root, change.path, change.qualname.rsplit(".", 1)[-1])
         targets = [Unit(change.path, change.qualname, line)]
     complete, problem = True, ""
@@ -478,12 +476,9 @@ async def find_dependents(
                 places.extend((*found.referrers, *found.unclear))
                 complete = complete and found.complete
                 problem = problem or found.problem
-            # Places in files calu cannot parse: `name_units`, or the language's navigator,
-            # names the unit around each.
+            # Places in files calu cannot parse: `name_units` names the unit around each.
             foreign = sorted({(p.path, p.line) for p in places if not parses(p.path)})
-            names = await (
-                _units_from_navigator(index, foreign) if name_units is None else name_units(foreign)
-            )
+            names = [None] * len(foreign) if name_units is None else await name_units(foreign)
             outlined = dict(zip(foreign, names, strict=True))
             for place in places:
                 if place.path not in files:
@@ -502,7 +497,7 @@ async def find_dependents(
                         continue
                     unit = outlined.get((place.path, place.line))
                     if unit is None:
-                        # No navigator outlines this file: the unit is not known, so the
+                        # Nobody outlines this file: the unit is not known, so the
                         # file's module stands in for it and the whole file is judged. The
                         # changed file itself is left out then: the checker of the edit
                         # judged it with the change before its eyes.
@@ -661,7 +656,8 @@ def _name_line(root: Path, path: str, name: str) -> int:
     """Find the first line of a file that holds a name outside a comment line.
 
     In the file that defines a unit this is usually its definition or a declaration of it.
-    If it is a use instead, a language server still answers for the same unit from there.
+    The word search leaves the place on that line out as the definition itself. If the
+    line is a use instead, that one use is not reported.
 
     Args:
         root: The project directory.
@@ -683,34 +679,6 @@ def _name_line(root: Path, path: str, name: str) -> int:
         if not line.lstrip().startswith(COMMENT_STARTS) and word.search(line):
             return number
     return 0
-
-
-async def _units_from_navigator(
-    index: ReferenceIndex, places: Sequence[tuple[str, int]]
-) -> list[str | None]:
-    """Ask the code navigator of an index for the unit around each of some lines.
-
-    Args:
-        index: The session's index. Its navigator is used if it has one: the index itself,
-            or the `fast` stage of a combined index, when that offers `units_around`
-            (`calu.refindex.navigator.NavigatorIndex`).
-        places: (file relative to the project directory, 1-based line) per place.
-
-    Returns:
-        Per place what `NavigatorIndex.units_around` says: the dotted name of the function,
-        method or class around it, "" for the file's top level, None if that is not known.
-        All None without a navigator, and if asking it fails.
-    """
-    if not places:
-        return []
-    for candidate in (index, getattr(index, "fast", None)):
-        ask = getattr(candidate, "units_around", None)
-        if ask is not None:
-            try:
-                return list(await ask(places))
-            except Exception:  # an index of another kind may fail in its own ways
-                break
-    return [None] * len(places)
 
 
 def _dunder_owner(qualname: str) -> str:

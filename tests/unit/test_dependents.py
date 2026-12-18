@@ -1,6 +1,7 @@
 """Finding the code to judge again after a contract change (`calu.dependents`)."""
 
 import ast
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from calu.dependents import (
     find_dependents,
 )
 from calu.refindex import SearchIndex
+from calu.unit_texts import OutlineUnit
 
 pytestmark = pytest.mark.anyio
 
@@ -307,64 +309,70 @@ impl Greeter {
 """
 
 
-def symbol(name: str, kind: int, first: int, last: int, children: list | None = None) -> dict:
-    """Build one nested symbol of a `textDocument/documentSymbol` answer.
+def outlined_by(outline: dict[str, list[OutlineUnit]]) -> dependents.UnitsAround:
+    """Build the caller's naming of units from a fixed outline per file.
+
+    A session passes `find_dependents` such a function on codalu's outlines
+    (`calu.session.codalu_link._around`); this one stands in for it.
 
     Args:
-        name: The symbol's name.
-        kind: Its `SymbolKind` of the protocol.
-        first: Its first line (1-based).
-        last: Its last line.
-        children: The symbols inside it.
+        outline: File -> its units with the lines each spans.
 
     Returns:
-        The symbol with its range in the protocol's 0-based lines.
+        A function that names, for each (file, line), the smallest unit whose lines hold
+        the line; "" for a line outside every unit of an outlined file, None for a file
+        without an outline.
     """
-    span = {"start": {"line": first - 1, "character": 0}, "end": {"line": last - 1, "character": 0}}
-    return {"name": name, "kind": kind, "range": span, "children": children or []}
+
+    async def name(places: Sequence[tuple[str, int]]) -> list[str | None]:
+        """Name the unit around each place.
+
+        Args:
+            places: (file, 1-based line) per place.
+
+        Returns:
+            One name per place, as `outlined_by` says.
+        """
+        named: list[str | None] = []
+        for path, line in places:
+            if path not in outline:
+                named.append(None)
+                continue
+            around = [unit for unit in outline[path] if unit.first_line <= line <= unit.last_line]
+            around.sort(key=lambda unit: unit.last_line - unit.first_line)
+            named.append(around[0].name if around else "")
+        return named
+
+    return name
 
 
-async def test_in_any_language_the_unit_around_a_use_comes_from_the_language_server(
+async def test_in_any_language_the_unit_around_a_use_comes_from_the_callers_outline(
     tmp_path: Path,
 ) -> None:
     """Requirement 58: a unit is a function, method or class in every language. For a Rust
-    file, which calu does not parse, the language server's outline names the unit around
-    each use: the functions that call the changed one are to judge again, the function next
-    to them that does not is not, and the changed unit's own definition is left out. A line
-    that only imports the unit, and a comment that mentions it, are no use. Without a
-    language server the unit is not known, and the using file's module stands in. Starts
-    the scripted server; writes into `tmp_path`."""
-    import json
-    import sys
-
-    from calu.refindex.combined import CombinedIndex
-    from calu.refindex.lsp import lsp_index
-
+    file, which calu does not parse, the caller's outline names the unit around each use:
+    the functions that call the changed one are to judge again, the function next to them
+    that does not is not, and the changed unit's own definition is left out. A line that
+    only imports the unit, and a comment that mentions it, are no use. Without an outline
+    the unit is not known, and the using file's module stands in. Writes into `tmp_path`."""
     root = tmp_path / "project"
     (root / "src").mkdir(parents=True)
     (root / "src" / "c.rs").write_text(RUST_CALLEE, "utf-8")
     (root / "src" / "b.rs").write_text(RUST_USER, "utf-8")
     outline = {
-        "src/c.rs": [symbol("print_something_c", 12, 1, 4), symbol("twice", 12, 6, 10)],
+        "src/c.rs": [OutlineUnit("print_something_c", 1, 4), OutlineUnit("twice", 6, 10)],
         "src/b.rs": [
-            symbol("print_something_b", 12, 3, 6),
-            symbol("idle", 12, 8, 9),
-            symbol("Greeter", 23, 11, 11),
-            symbol("impl Greeter", 19, 13, 18, [symbol("greet", 6, 14, 17)]),
+            OutlineUnit("print_something_b", 3, 6),
+            OutlineUnit("idle", 8, 9),
+            OutlineUnit("Greeter", 11, 11),
+            OutlineUnit("Greeter.greet", 14, 17),
         ],
     }
-    plan = tmp_path / "script.json"
-    plan.write_text(json.dumps({"outline": outline}), "utf-8")
-    server = Path(__file__).with_name("fake_lsp_server.py")
     change = dependents.ContractChange("src/c.rs", "print_something_c", 0, "greets", "and env")
-    navigator = lsp_index(
-        root, (sys.executable, str(server), str(plan)), "", language="rust", suffixes=(".rs",)
-    )
-    with navigator:
-        found = await find_dependents(CombinedIndex(SearchIndex(root), navigator), root, change)
+    found = await find_dependents(SearchIndex(root), root, change, outlined_by(outline))
     assert set(found.units) == {
         ("src/b.rs", "print_something_b"),
-        ("src/b.rs", "impl Greeter.greet"),
+        ("src/b.rs", "Greeter.greet"),
         ("src/c.rs", "twice"),
     }
     bare = await find_dependents(SearchIndex(root), root, change)
@@ -383,24 +391,11 @@ pub fn countdown(n: u32) {
 async def test_a_unit_that_calls_itself_is_judged_again_in_any_language(tmp_path: Path) -> None:
     """A recursive unit relies on its own contract, so it is to judge again after a contract
     change, as in Python. For a file calu does not parse, only the definition's own line is
-    left out; every place inside the unit was left out before. Starts the scripted server;
-    writes into `tmp_path`."""
-    import json
-    import sys
-
-    from calu.refindex.combined import CombinedIndex
-    from calu.refindex.lsp import lsp_index
-
+    left out; every place inside the unit was left out before. Writes into `tmp_path`."""
     root = tmp_path / "project"
     (root / "src").mkdir(parents=True)
     (root / "src" / "r.rs").write_text(RUST_RECURSIVE, "utf-8")
-    plan = tmp_path / "script.json"
-    plan.write_text(json.dumps({"outline": {"src/r.rs": [symbol("countdown", 12, 1, 6)]}}), "utf-8")
-    server = Path(__file__).with_name("fake_lsp_server.py")
+    outline = {"src/r.rs": [OutlineUnit("countdown", 1, 6)]}
     change = dependents.ContractChange("src/r.rs", "countdown", 0, "counts", "and prints")
-    navigator = lsp_index(
-        root, (sys.executable, str(server), str(plan)), "", language="rust", suffixes=(".rs",)
-    )
-    with navigator:
-        found = await find_dependents(CombinedIndex(SearchIndex(root), navigator), root, change)
+    found = await find_dependents(SearchIndex(root), root, change, outlined_by(outline))
     assert set(found.units) == {("src/r.rs", "countdown")}

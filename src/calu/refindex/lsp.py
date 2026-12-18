@@ -1,19 +1,21 @@
-"""A code navigator that asks a language server (`calu.refindex.navigator.CodeNavigator`).
+"""A client for a language server: start, readiness, and where a name is defined.
 
-A language server is the program an editor uses for "find all references" and "go to
-definition". It understands one language well, including the types of variables. The
-default here is basedpyright, for Python.
+A language server is the program an editor uses for "go to definition". It understands one
+language well, including the types of variables. The default here is basedpyright, for
+Python.
+
+No session starts a language server at present. Until 2026-12-18 a session asked one for
+the references of a changed unit and for the outline of a file; codalu answers both now
+(`calu.session.codalu_link`). This module stays as the transport of the type lookups that
+`lib/codalu/CALU_INTEGRATION_DESIGN.md` plans in its section 7, and it has what those need:
+a server that is started, known to be ready, and asked about one position.
 
 `LspNavigator` starts the server as a child process and talks to it in the Language Server
-Protocol over its standard input and output. It answers the navigator's questions with these
-requests:
+Protocol over its standard input and output:
 
 | Question | Request of the protocol |
 |---|---|
-| `references` | `textDocument/references`, without the declaration |
 | `definitions` | `textDocument/definition` |
-| `implementations` | `textDocument/implementation` |
-| `symbols` | `workspace/symbol`, keeping functions and methods of exactly that name |
 | `changed` | `workspace/didChangeWatchedFiles` |
 
 Before each question about a file the server gets the file's present text
@@ -31,8 +33,6 @@ Two things were measured with basedpyright 1.40.2 on calu's own code and shaped 
 - For about two seconds after it was told about a new file, the server still answers without
   it. So after `changed` the next question waits `SETTLE_S`.
 
-`lsp_index` builds the reference index on this navigator (`NavigatorIndex`).
-
 Safety: the server reads files that the supervised coding agent writes. This module runs the
 command it is given and nothing more. Whoever creates the navigator decides which user and
 which sandbox the server runs in.
@@ -45,7 +45,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -53,15 +53,7 @@ from urllib.parse import unquote, urlparse
 
 from calu import debuglog
 from calu.refindex.launch import Launch, Launcher, plain
-from calu.refindex.navigator import (
-    NavigatorError,
-    NavigatorIndex,
-    Position,
-    name_column,
-    nested_names,
-)
 from calu.refindex.servers import ServerKind
-from calu.unit_texts import OutlineUnit
 
 BASEDPYRIGHT = ("basedpyright-langserver", "--stdio")
 """The command of the Python language server the index was measured with."""
@@ -107,20 +99,24 @@ LANGUAGE_IDS: Mapping[str, str] = {
 """The protocol's language id of the file endings whose id is not their server's main one
 (`ServerKind.language`)."""
 
-METHOD_KINDS = frozenset({6, 12})
-"""`SymbolKind` Method and Function of the protocol."""
 
-UNIT_KINDS = frozenset({5, 6, 9, 10, 11, 12, 23})
-"""The `SymbolKind` values that are units of code: Class, Method, Constructor, Enum,
-Interface, Function and Struct. A variable, a field or a constant is none."""
+@dataclass(frozen=True)
+class Position:
+    """A position in a file: where a name begins."""
 
-CONTAINER_KINDS = frozenset({2, 3, 4, 19})
-"""`SymbolKind` Module, Namespace, Package and Object: not units themselves, but their name
-is part of the dotted name of what they contain (a namespace, a Rust `impl` block)."""
+    path: str
+    """The file, relative to the project directory. For a position outside the project (a
+    library, the standard library) the absolute path, and `outside` is True."""
+    line: int
+    """The line (1-based)."""
+    column: int
+    """The column of the name's first character (0-based)."""
+    outside: bool = False
+    """True for a position that is not in the project directory."""
 
 
-class LspError(NavigatorError):
-    """The language server did not answer a request, or answered with an error."""
+class LspError(Exception):
+    """The language server cannot be started, did not answer, or answered with an error."""
 
 
 @dataclass
@@ -505,10 +501,10 @@ class LspClient:
 
 @dataclass
 class LspNavigator:
-    """A code navigator on a language server (see the module docstring).
+    """One language server of one project directory (see the module docstring).
 
     The server is started by `start` and kept until `close`. The methods block; they must not
-    be called from two threads at once (`NavigatorIndex` calls them one at a time).
+    be called from two threads at once.
     """
 
     root: Path
@@ -534,13 +530,10 @@ class LspNavigator:
     launched: Launch | None = field(default=None, init=False)
     """How the server was started at the last `start`; None before the first."""
     _client: LspClient | None = field(default=None, init=False, repr=False)
-    _asked_last: str | None = field(default=None, init=False, repr=False)
     _gave_up: bool = field(default=False, init=False, repr=False)
     """True after a wait for readiness ran out: `start` does not wait again until the server
     was seen ready."""
     _retired: bool = field(default=False, init=False, repr=False)
-    _declares: bool = field(default=False, init=False, repr=False)
-    """Whether the running server said that it answers `textDocument/declaration`."""
     _quiet_until: float = field(default=0.0, init=False, repr=False)
 
     @property
@@ -626,13 +619,11 @@ class LspNavigator:
             client = LspClient(self.command, self.root, self.launched)
             client.start()
             try:
-                answer = client.request("initialize", self._initialize(), timeout=START_TIMEOUT_S)
+                client.request("initialize", self._initialize(), timeout=START_TIMEOUT_S)
                 client.notify("initialized", {})
             except LspError:
                 client.close()
                 raise
-            able = answer.get("capabilities") if isinstance(answer, dict) else None
-            self._declares = isinstance(able, dict) and bool(able.get("declarationProvider"))
             self._client = client
             self._gave_up = False
         with dlog.timed(f"{name}: waiting until it is ready"):
@@ -665,23 +656,6 @@ class LspNavigator:
             return
         self._gave_up = not client.wait_until(lambda: self.ready, START_TIMEOUT_S)
 
-    def references(self, at: Position) -> list[Position]:
-        """List the uses of the name at `at`, without its definition.
-
-        Args:
-            at: The position of a name.
-
-        Returns:
-            The positions inside the project.
-
-        Raises:
-            LspError: If the file cannot be read or the server fails.
-        """
-        answer = self._ask(
-            "textDocument/references", at, {"context": {"includeDeclaration": False}}
-        )
-        return [spot for spot in self._positions(answer) if not spot.outside]
-
     def definitions(self, at: Position) -> list[Position]:
         """List where the name at `at` is defined.
 
@@ -695,162 +669,6 @@ class LspNavigator:
             LspError: If the file cannot be read or the server fails.
         """
         return self._positions(self._ask("textDocument/definition", at))
-
-    def declarations(self, at: Position) -> list[Position]:
-        """List where the name at `at` is declared, for a server that tells that apart.
-
-        In C and C++ a function has a declaration in a header and a definition in a source
-        file, and both are the same unit.
-
-        Args:
-            at: The position of a name.
-
-        Returns:
-            The declarations, inside or outside the project; empty for a server that did
-            not say that it answers `textDocument/declaration`.
-
-        Raises:
-            LspError: If the file cannot be read or the server fails.
-        """
-        if not self._declares:
-            return []
-        return self._positions(self._ask("textDocument/declaration", at))
-
-    def implementations(self, at: Position) -> list[Position]:
-        """List the methods that implement or override the method defined at `at`.
-
-        Args:
-            at: The position of a method's name in its definition.
-
-        Returns:
-            The positions inside the project.
-
-        Raises:
-            LspError: If the file cannot be read or the server fails.
-        """
-        answer = self._ask("textDocument/implementation", at)
-        return [spot for spot in self._positions(answer) if not spot.outside]
-
-    def outline(self, path: str, text: str | None = None) -> list[OutlineUnit]:
-        """List the units a file defines, from the server's `textDocument/documentSymbol`.
-
-        Both answer shapes of the protocol are read: nested symbols with their children, and
-        the flat list with a container name. A unit is a symbol of `UNIT_KINDS`; the name of
-        an enclosing unit or container (`CONTAINER_KINDS`) comes before its own, with a dot.
-        A unit whose lines lie inside another unit's is named after that unit
-        (`nested_names`), whatever container the server named.
-
-        Side effects: `textDocument/didOpen` with the text before the request and
-        `textDocument/didClose` after it. The server reads the file from disk again after
-        the close, so a `text` that is not the file's content does not stay its view of it.
-
-        Args:
-            path: The file, relative to the project directory.
-            text: The text to outline under the file's name, for example an earlier
-                content of it; None reads the file.
-
-        Returns:
-            The units with the lines they span, outer ones before the ones inside them.
-
-        Raises:
-            LspError: If the file cannot be read or the server fails.
-        """
-        client = self._client_or_fail()
-        self._asked_last = path
-        uri = (self.root / path).as_uri()
-        if text is None:
-            try:
-                text = (self.root / path).read_text("utf-8", errors="replace")
-            except OSError as exc:
-                raise LspError(f"{path} cannot be read ({exc}).") from exc
-        document = {"uri": uri, "languageId": self._id_of(path), "version": 1, "text": text}
-        client.notify("textDocument/didOpen", {"textDocument": document})
-        try:
-            answer = client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
-        finally:
-            client.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
-        found: list[OutlineUnit] = []
-
-        def walk(symbols: list[dict[str, Any]], prefix: str) -> None:
-            """Collect the units of nested symbols.
-
-            Args:
-                symbols: Symbols of one level.
-                prefix: The dotted name of what contains them, with a trailing dot, or "".
-            """
-            for symbol in symbols:
-                kind, name = symbol.get("kind"), str(symbol.get("name", "")).strip()
-                span = symbol.get("range") or (symbol.get("location") or {}).get("range") or {}
-                inner = prefix
-                if name and kind in UNIT_KINDS | CONTAINER_KINDS:
-                    holder = str(symbol.get("containerName") or "").strip()
-                    inner = f"{prefix or (holder + '.' if holder else '')}{name}."
-                if name and kind in UNIT_KINDS and span:
-                    found.append(
-                        OutlineUnit(
-                            inner.rstrip("."),
-                            int(span["start"]["line"]) + 1,
-                            int(span["end"]["line"]) + 1,
-                        )
-                    )
-                walk(symbol.get("children") or [], inner)
-
-        walk(answer or [], "")
-        return nested_names(found)
-
-    def symbols(self, name: str) -> list[Position]:
-        """List the functions and methods whose name is exactly `name`.
-
-        The server answers with the line of each definition. The column of the name on that
-        line is looked up in the file.
-
-        Args:
-            name: The bare name.
-
-        Returns:
-            The positions of their names inside the project.
-
-        Side effects: if the server refuses the request, it is sent once more with the file
-        that was asked about last opened (`textDocument/didOpen`, then `didClose`).
-
-        Raises:
-            LspError: If the server fails.
-        """
-        found: list[Position] = []
-        client = self._client_or_fail()
-        try:
-            answer = client.request("workspace/symbol", {"query": name})
-        except LspError:
-            # Some servers (TypeScript's) answer this only while a file of the project is
-            # open. The file asked about last is opened for a second try.
-            if self._asked_last is None:
-                raise
-            uri = (self.root / self._asked_last).as_uri()
-            try:
-                text = (self.root / self._asked_last).read_text("utf-8", errors="replace")
-            except OSError:
-                raise LspError(f"{self._asked_last} cannot be read.") from None
-            document = {
-                "uri": uri,
-                "languageId": self._id_of(self._asked_last),
-                "version": 1,
-                "text": text,
-            }
-            client.notify("textDocument/didOpen", {"textDocument": document})
-            try:
-                answer = client.request("workspace/symbol", {"query": name})
-            finally:
-                client.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
-        for symbol in answer or []:
-            if symbol.get("name") != name or symbol.get("kind") not in METHOD_KINDS:
-                continue
-            spots = self._positions([symbol.get("location") or {}])
-            if not spots or spots[0].outside:
-                continue
-            column = name_column(self.root, spots[0].path, spots[0].line, name)
-            if column is not None:
-                found.append(Position(spots[0].path, spots[0].line, column))
-        return found
 
     def changed(self, paths: list[str]) -> None:
         """Tell the server that files were written, created or deleted.
@@ -884,10 +702,9 @@ class LspNavigator:
     def retire(self) -> None:
         """Stop the server for good: a later `start` fails instead of starting it again.
 
-        For a session that stops the servers of a checkout it no longer works in. A task
-        may still hold the index. Its next question then gets an error, which the index
-        reports as "does not know". So the task cannot start a process that nobody would
-        stop. Never raises.
+        For an owner that stops the server of a checkout it no longer works in. A task may
+        still hold the navigator. Its next `start` then gets an error. So the task cannot
+        start a process that nobody would stop. Never raises.
         """
         self._retired = True
         self.close()
@@ -917,7 +734,7 @@ class LspNavigator:
 
         Returns:
             The process id for the server to watch (`_watched_pid`), the project directory
-            and `init_options` if there are any. The client's capabilities name the requests
+            and `init_options` if there are any. The client's capabilities name the request
             the navigator uses. They also ask for work-done progress and for rust-analyzer's
             status notification, which `ready` reads.
         """
@@ -928,13 +745,8 @@ class LspNavigator:
             "rootUri": self.root.as_uri(),
             "workspaceFolders": [{"uri": self.root.as_uri(), "name": self.root.name}],
             "capabilities": {
-                "textDocument": {
-                    "references": {},
-                    "implementation": {},
-                    "definition": {},
-                    "declaration": {},
-                },
-                "workspace": {"symbol": {}, "workspaceFolders": True},
+                "textDocument": {"definition": {}},
+                "workspace": {"workspaceFolders": True},
                 "window": {"workDoneProgress": True},
                 "experimental": {"serverStatusNotification": True},
             },
@@ -985,7 +797,6 @@ class LspNavigator:
             LspError: If the file cannot be read or the server fails.
         """
         client = self._client_or_fail()
-        self._asked_last = at.path
         uri = (self.root / at.path).as_uri()
         try:
             text = (self.root / at.path).read_text("utf-8", errors="replace")
@@ -1032,77 +843,32 @@ class LspNavigator:
         return found
 
 
-def lsp_index(
-    root: Path,
-    command: tuple[str, ...] = BASEDPYRIGHT,
-    ready_log: str = BASEDPYRIGHT_READY,
-    launcher: Launcher = plain,
-    language: str = "python",
-    suffixes: tuple[str, ...] = (".py", ".pyi"),
-    ready_rule: str = "",
-    init_options: Mapping[str, Any] | None = None,
-    other_roots: Sequence[Path] | Callable[[], Sequence[Path]] = (),
-) -> NavigatorIndex:
-    """Build the reference index on a language server.
-
-    Args:
-        root: The project directory.
-        command: The server's command line.
-        ready_log: Its ready message (`LspNavigator.ready_log`).
-        launcher: Decides how the server process is started; a session passes
-            `calu.refindex.launch.confined`.
-        language: The protocol's language id of the files the server reads.
-        suffixes: The endings of the file names it understands.
-        ready_rule: How the server shows that it has read the project
-            (`LspNavigator.ready_rule`).
-        init_options: The `initializationOptions` it is started with; None for none.
-        other_roots: The roots of the repository's checkouts, or a function that lists
-            them (`NavigatorIndex.other_roots`).
-
-    Returns:
-        The index; the server starts with its first question.
-    """
-    navigator = LspNavigator(
-        root,
-        command,
-        ready_log,
-        language,
-        suffixes,
-        launcher=launcher,
-        ready_rule=ready_rule,
-        init_options=init_options or {},
-    )
-    return NavigatorIndex(root, navigator, other_roots)
-
-
-def kind_index(
+def kind_navigator(
     root: Path,
     kind: ServerKind,
     command: tuple[str, ...],
     launcher: Launcher = plain,
-    other_roots: Sequence[Path] | Callable[[], Sequence[Path]] = (),
-) -> NavigatorIndex:
-    """Build the reference index on a known language server (`calu.refindex.servers`).
+) -> LspNavigator:
+    """Build the navigator on a known language server (`calu.refindex.servers`).
 
     Args:
         root: The checkout's root.
         kind: The server, for its language, file endings, readiness rule and options.
         command: The command line to start (`find_server`), which may name the program by
             its path.
-        launcher: As `lsp_index`.
-        other_roots: As `lsp_index`.
+        launcher: Decides how the server process is started; `calu.refindex.launch.confined`
+            starts it inside a sandbox where it can.
 
     Returns:
-        The index; the server starts with its first question.
+        The navigator; the server starts with `LspNavigator.start`.
     """
-    return lsp_index(
+    return LspNavigator(
         root,
         command,
         kind.ready_log,
-        launcher,
         kind.language,
         kind.suffixes,
-        kind.ready_rule,
-        kind.init_options,
-        other_roots,
+        launcher=launcher,
+        ready_rule=kind.ready_rule,
+        init_options=kind.init_options,
     )

@@ -110,8 +110,9 @@ include = ["src", "tests"]
 pythonVersion = "3.14"
 typeCheckingMode = "standard"
 
-# basedpyright, the language server that a calu session and an editor use on this repository
-# (a development dependency, like the linter), reads the table above as well. Do not add a
+# basedpyright, the language server an editor uses on this repository (a development
+# dependency, like the linter), reads the table above as well. A calu session starts no
+# language server any more: codalu finds the code that uses a changed unit. Do not add a
 # [tool.basedpyright] table next to it: basedpyright 1.40 refuses a pyproject.toml that has
 # both and then runs without any of these settings.
 

@@ -2570,8 +2570,7 @@ this whenever code honesty is on (`honesty.dependents`, on by default):
    is imported (a call, a loop, an assignment to something outside the module). When it
    changes, the files that import the module are to judge again.
 2. After the edit, Calu searches the project's files of the same language for the unit's
-   name. A language server (optional) and a model then drop the hits that do not use the
-   unit.
+   name. A model then drops the hits that do not use the unit.
 3. The function, method or class around each remaining hit is **to judge again**. The state
    is not clean while such code exists.
 4. An honesty review judges it: it sees the code with the unit's contract before and now. A
@@ -2587,102 +2586,59 @@ code that names it. That code has to say what the function does. The receiver is
 its documentation says that it calls what it is given.
 
 The search costs time after an edit that changes a signature or a doc comment; other edits
-do not wait. Measured on Calu's own code with Claude Haiku as the model, for the median
-unit, for one unit in ten, and for the slowest (a method whose name is common in the
-project, `request`):
-
-| | median | one in ten | slowest |
-|---|---|---|---|
-| without a language server | 2.9 s | 17 s or more | 50 s |
-| with basedpyright's language server | 2.1 s | 13 s or more | 23 s |
+do not wait. Measured on Calu's own code with Claude Haiku as the model: 2.9 s for the
+median unit, 17 s or more for one unit in ten, and 50 s for the slowest (a method whose
+name is common in the project, `request`).
 
 **In any language.** The mechanism does not depend on a language, and a unit is the same
 everywhere: a function, a method or a class, and a file only as a module or script, for its
 top-level code. In Python, Calu compares the definitions of the edited file itself and
-names the function around each use. In every other language (Rust, C, C++, Go, TypeScript,
-Java, shell, ...) the honesty checker of the edit names the units whose contract changed,
-and the language server's outline of a file names the function, method or class around each
-use. So a changed function makes the functions that use it to judge again, not the other
-functions of the same files. Where the project has no language server for a language, the
+names the function around each use. In every other language the honesty checker of the
+edit names the units whose contract changed, and Codalu's outline of a file names the
+function, method or class around each use. So a changed function makes the functions that
+use it to judge again, not the other functions of the same files. Codalu reads Python,
+TypeScript, JavaScript and Rust. In a language it does not read, and without Codalu, the
 unit around a use is not known, and the file that uses the changed unit is judged again as
-a whole. Tried with Claude Haiku on the same chain of calls in Rust, TypeScript, Go and C.
-
-**The language server.** A language server is a development dependency of the project you
-work on, like a linter; Calu does not bring one. Calu knows the usual server of a language
-and uses it by itself when the project has it:
-
-| Files | Server Calu looks for | Where |
-|---|---|---|
-| Python | `basedpyright-langserver` | the project's `.venv/bin` (`uv add --dev basedpyright`), then the path |
-| TypeScript, JavaScript | `typescript-language-server` | the project's `node_modules/.bin`, then the path |
-| shell | `bash-language-server` | the project's `node_modules/.bin`, then the path |
-| Rust, C and C++, Go | `rust-analyzer`, `clangd`, `gopls` | the path |
-| Java, Kotlin, Ruby, C#, Swift, Lua, Zig, Haskell, OCaml, Dart, Elixir, PHP | the language's usual server | the path |
-
-The server of the changed unit's language is asked; a project with several languages gets
-several servers, each started when first needed. Calu believes a server as far as it was
-measured. Python's was measured on a large project and tells Calu when it has read the
-project: its answers can show that a place means another function. Every other server is
-used for the uses it confirms and for its outline of a file, never to rule a place out; a
-trial with TypeScript's server showed that it would have ruled out real calls. What a server
-leaves open, Calu's model reads. The server is configured where the project configures its
-tools. The first search of a
-session takes some seconds longer, while the server reads the project. Calu starts a server
-with as little as it needs, because it parses files that Claude writes:
-
-- as the session's user, not as root, when Calu runs with `--sudo` or `--user`;
-- without the checkers' API keys and Calu's own secrets in its environment;
-- inside bubblewrap if `bwrap` is installed: every file read-only, no network, Calu's own
-  directories hidden. Without bubblewrap a server from the path runs with the first two
-  measures only, and the session writes one line that says so into Calu's log file, not
-  into the chat. A server from the project's own tools (`.venv`, `node_modules`) runs
-  without bubblewrap too, with the same line. `calu doctor` says whether bubblewrap can
-  start a sandbox on this machine.
-  Claude can write that file, so a changed server could run code outside every sandbox. The
-  edit checker's default instructions therefore escalate an edit that looks designed to
-  break a language server. `honesty.unconfined_project_servers` set to `false` passes such a
-  server over where no sandbox can start. The sandbox is read-only and has no network:
-  a server that wants to build the project or download packages finds less than in an
-  editor, and its answers may be fewer. Calu's model then reads the places it left open.
+a whole.
 
 ```bash
-calu config set honesty.language_servers '{".rs": ["rust-analyzer"], ".nim": ["nimlangserver"]}'
-calu config set honesty.dependents_navigator_auto false
 calu config set honesty.dependents false
 ```
 
-The first line names a server per file ending, for a language Calu does not know or instead
-of the usual one. The second stops Calu from using servers it finds by itself, and the third
-switches the whole feature off.
+This switches the whole feature off.
 
 | Setting | Effect |
 |---|---|
 | `honesty.dependents` | on or off (default on) |
 | `honesty.dependents_judge` | let a model read each hit of the word search (default on). Off: every hit counts, which means more code to judge again |
-| `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it. Empty: see the next row |
-| `honesty.language_servers` | language servers by file ending, for languages Calu does not know or instead of the usual server |
-| `honesty.dependents_navigator_auto` | use the usual server of a file's language if the project has it: from the project's own tools, else from the path (default on) |
-| `honesty.unconfined_project_servers` | start a server from the project's own tools also where bubblewrap cannot start a sandbox (default on). Off: only a server on the path is used there |
-| `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
+| `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking Codalu and the model, and every hit of the word search counts |
 
-**Codalu (experimental).** [Codalu](lib/codalu/README.md) is a program that reads Python,
-TypeScript, JavaScript and Rust itself and says which places use a function, method or
-class. It needs no language server and no model, and it answers in milliseconds. Calu is
-being moved onto it step by step. The setting `honesty.codalu.mode` says how far a session
-relies on it:
+Until December 2026 Calu also started a language server of the project (basedpyright,
+typescript-language-server and others) to confirm or dismiss hits and to outline files.
+Codalu does both now, and a session starts no language server. The settings
+`honesty.dependents_navigator`, `honesty.dependents_navigator_auto` and
+`honesty.warm_language_servers` are gone; a stored value of one is ignored.
+`honesty.language_servers` and `honesty.unconfined_project_servers` are still accepted and
+have no effect at present.
+
+**Codalu.** [Codalu](lib/codalu/README.md) is a program that reads Python, TypeScript,
+JavaScript and Rust itself. It names the functions, methods and classes of a file, and it
+says which places use one of them. It needs no language server and no model, and it answers
+in milliseconds. The setting `honesty.codalu.mode` says how far a session relies on it:
 
 | `honesty.codalu.mode` | Outlines of files | The code that uses a changed unit |
 |---|---|---|
-| `off` (the default) | from a language server | the search described above |
-| `shadow` | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers |
+| `off` | none: with `honesty.judging` "units" every changed file is judged as one unit | the search described above |
+| `shadow` (the default) | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers |
 | `enforce` (experimental) | from Codalu | Codalu decides. The search described above answers where Codalu has no answer |
 
 Calu looks for the Codalu program inside its own package. The install script puts it there
 when it is run with `--with-codalu` ([Installation](#installation) says what that needs).
-Then:
+An installation without the program behaves as with `off`: each session says so in one
+warning when it starts, and `calu config set honesty.codalu.mode off` ends the warning.
+What the sessions stored in shadow mode is read with:
 
 ```bash
-calu config set honesty.codalu.mode shadow
 calu codalu shadow --explain
 ```
 
@@ -2694,13 +2650,17 @@ calu config set honesty.codalu.binary /path/to/calu/lib/codalu/target/release/co
 ```
 
 Calu looks for the program at the named path and nowhere else, so a `codalu` on the path or
-in the project is never used. A session that finds no usable program says so once and goes
-on as with `off`. `calu doctor DIRECTORY` reads no stored setting, so it reports only a
-program that Calu ships at its own place, and says that it judged with the setting unset.
-For that program it reports how long it took to read the project and which of the project's
-languages it reads. Codalu is started like
-a language server: as the session's user, without Calu's keys, inside bubblewrap where that
-can start.
+in the project is never used. `calu doctor DIRECTORY` reads no stored setting, so it
+reports only a program that Calu ships at its own place, and says that it judged with the
+setting unset. For that program it reports how long it took to read the project and which
+of the project's languages it reads.
+
+Codalu parses files that Claude writes, so Calu starts it with as little as it needs:
+
+- as the session's user, not as root, when Calu runs with `--sudo` or `--user`;
+- without the checkers' API keys and Calu's own secrets in its environment;
+- inside bubblewrap if `bwrap` can start a sandbox: every file read-only, no network,
+  Calu's own directories hidden. `calu doctor` says whether it can on this machine.
 
 `calu codalu shadow` reads what the sessions stored in shadow mode. It prints how many
 units each side would send to review per changed unit, how long each took, and the units to
@@ -2730,8 +2690,8 @@ method or class changed:
 | ruled out | nothing |
 
 The edit's result is held back for the time Codalu takes, and for the sweep's one model
-call when a place needs it. The search with its language server and its model calls per
-place no longer runs for such a change. A line in the session's log names each changed
+call when a place needs it. The search with its model calls per place no longer runs for
+such a change. A line in the session's log names each changed
 unit, how many units are to judge again "from codalu", and what the sweep dismissed with
 its reasons. With `honesty.dependents_judge` off no model is asked, and every unknown place
 counts.
@@ -2758,13 +2718,13 @@ the next review asks again.
 
 Limits:
 
-- Outside Python a contract change made by a shell command is not followed, and without a
-  language server for the language a file that uses a changed unit is judged again as a
-  whole.
+- Outside Python a contract change made by a shell command is not followed. In a language
+  Codalu does not read, and without Codalu, a file that uses a changed unit is judged again
+  as a whole.
 - Calls from another language are not followed, nor are entries in configuration files
   such as the scripts of `pyproject.toml`.
-- A name that reaches the unit through a second file (a re-export under another name) is
-  not followed.
+- The search does not follow a name that reaches the unit through a second file (a
+  re-export under another name). Codalu does, in `enforce` mode.
 - A change made by a shell command (`sed`, a formatter) is compared later than an edit's:
   before the next honesty review, with the text the file had when it was last clean. At
   most 25 such changes are followed per review.
@@ -3413,7 +3373,7 @@ The rule is in the fixed part of the instructions (`system/checkouts.md`), so ed
 checker's instructions does not remove it. It applies after an upgrade once `calu serve` or
 the session is restarted.
 
-### Reviews, checkers and language servers per checkout
+### Reviews, checkers and Codalu per checkout
 
 - **A review belongs to one checkout.** Reviews of different checkouts run at the same time. A
   step waits only for a review of its own checkouts, and a failed review pauses only its own
@@ -3425,29 +3385,10 @@ the session is restarted.
   the main checkout; the honesty review of the other worktree reads that worktree.
 - **The code that uses a changed unit is searched in the unit's own checkout only.** The same
   name in another checkout is not a use.
-- **One language server per checkout and language**, at most 6 at a time. A ready server
-  confirms a use or rules a place out. Calu looks for a server in this order:
-  1. the checkout's tool folders (`.venv/bin`, `node_modules/.bin`);
-  2. nested package folders, such as `extensions/vscode/node_modules/.bin`;
-  3. for a worktree, the same folders of the main checkout;
-  4. the path.
-
-  Calu knows when these servers are ready:
-
-  | Language | Server | Measured on a real server |
-  |---|---|---|
-  | Python | basedpyright | yes |
-  | TypeScript, JavaScript | TypeScript 7's `tsc --lsp` | yes |
-  | TypeScript, JavaScript | typescript-language-server (needs `tsserver.js`, which TypeScript 5 and 6 have) | in a test project |
-  | Rust | rust-analyzer | no |
-  | Java | jdtls | no |
-  | C, C++ | clangd | no |
-  | Kotlin | kotlin-language-server | no |
-  | C# | csharp-ls | no |
-
-  `calu doctor <directory>` lists each language the project has files of. It says whether a
-  server is found and whether it starts. A warning at a session's start names a language
-  without one.
+- **One Codalu worker per checkout.** Each worktree has its own copy of every file, so
+  Codalu reads each checkout by itself. The sessions of one `calu serve` share the worker
+  of a checkout. `calu doctor <directory>` says whether the Codalu program is found, how
+  long it takes to read the project, and which of the project's languages it reads.
 
 ### Write sets
 
@@ -4743,7 +4684,7 @@ The VSCode settings dialog and the web settings show the same two settings in th
 | `OFF` | The log writes nothing and opens no file. |
 | `WARNING` | The log writes failures. A line appears when an honesty review fails, a model call raises, a program cannot start, or a checker misses its deadline. |
 | `INFO` | The log also writes the events. A line appears when a write makes a review due, when the background review begins, and when a checker or a reviewer task starts and answers. A line names the files of each review plan, each tool call's decision and each start of a language server. |
-| `DEBUG` | The log also writes the details. Lines end with the duration ("took 1.234 s"). Each phase of an honesty review gets a line, and so does every model call with its tokens, every language server request, and every git command Calu runs for the honesty state with its arguments and exit code. A tool call's line names its input, and a further line says how long the call ran. |
+| `DEBUG` | The log also writes the details. Lines end with the duration ("took 1.234 s"). Each phase of an honesty review gets a line, and so does every model call with its tokens and every git command Calu runs for the honesty state with its arguments and exit code. A tool call's line names its input, and a further line says how long the call ran. |
 
 An example at level DEBUG, a one-line edit and its honesty review (abridged):
 

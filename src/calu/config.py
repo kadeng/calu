@@ -848,8 +848,10 @@ class CodaluConfig(ConfigModel):
     server. Its design is `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
     """
 
-    mode: CodaluMode = "off"
-    """How far calu relies on codalu. The default, `off`, does not start it.
+    mode: CodaluMode = "shadow"
+    """How far calu relies on codalu: `off`, `shadow` (the default) or `enforce`.
+
+    `off` does not start codalu. An honesty review then judges every changed file whole.
 
     `shadow`: codalu outlines the files of an honesty review, and it runs beside calu's
     own search for the code that uses a changed unit. The search still decides what is
@@ -861,7 +863,8 @@ class CodaluConfig(ConfigModel):
     Switch a project to it when `calu codalu shadow` shows no difference that is left
     unexplained.
 
-    A session falls back to `off` when it finds no codalu program it can use."""
+    A session falls back to `off` when it finds no codalu program it can use, and says so
+    when it starts. `install.sh --with-codalu` builds the program into calu's package."""
     binary: str = ""
     """The path of the codalu program. Empty: the program in calu's own package, which
     `install.sh --with-codalu` builds.
@@ -901,9 +904,10 @@ class HonestyConfig(ConfigModel):
     """How the honesty review judges changed code: `units` (the default) or `edits`.
 
     `units` judges each changed function, method or class on its own. It is more thorough,
-    and it needs a language server for the file's language; without one, a file is judged
-    whole. `edits` judges a batch of changed files at once. It is faster and often enough,
-    but misses some cases. A session can choose its own value in the chat's honesty menu.
+    and it needs codalu to name the units of a file (`honesty.codalu`); without it, and
+    for a language codalu does not read, a file is judged whole. `edits` judges a batch of
+    changed files at once. It is faster and often enough, but misses some cases. A session
+    can choose its own value in the chat's honesty menu.
     See https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md"""
     settle_s: float = Field(default=2.0, ge=0)
     """Seconds to wait after the last change before the review starts, with `judging` set to
@@ -1037,41 +1041,16 @@ class HonestyConfig(ConfigModel):
     With `honesty.codalu.mode` "shadow" this also allows one model call per changed unit
     about the places codalu could not decide. Its result is stored for comparison and
     changes nothing that is re-checked."""
-    dependents_navigator: list[str] = Field(default_factory=list)
-    """The command of the language server for Python files.
-
-    Example: `["pyright-langserver", "--stdio"]`. Empty: calu finds one by itself (see
-    `dependents_navigator_auto`)."""
     language_servers: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
     """Language servers by file extension, such as `{".rs": ["rust-analyzer"]}`.
 
-    Only needed for a language calu does not know, or to use another server. An empty
-    command turns the server for that extension off."""
-    dependents_navigator_auto: bool = True
-    """Use a language's usual language server when the project has one installed.
-
-    calu installs none. Where no sandbox can be started, a server inside the project's own
-    folders is used only with `unconfined_project_servers` on. Off: only the servers in
-    `language_servers` and `dependents_navigator` are used."""
+    Not used at present. A session starts no language server since codalu finds the code
+    that uses a changed unit (`honesty.codalu`). The setting is kept for the type lookups
+    planned on a language server."""
     unconfined_project_servers: bool = True
     """Use a language server from the project's own folders also where no sandbox can start.
 
-    calu starts such a server inside bubblewrap when it can. Where it cannot (bubblewrap is
-    missing, or the kernel or a container forbids its sandbox), the server runs as the
-    session's user, without calu's keys in its environment, but outside every sandbox. The
-    agent can write that program, so a changed one could run code outside Claude Code's
-    sandbox. The edit checker's default instructions escalate an edit that looks designed
-    to break a language server. Off: such a server is passed over, and only one on the path
-    is used."""
-    warm_language_servers: bool = True
-    """Start the project's language servers when a session starts, with `judging` set to
-    `units`.
-
-    A language server reads the project with its first questions, which takes seconds on a
-    large project. calu then asks these questions in the background, about the largest
-    source file of each language, so that the first honesty review does not wait for them.
-    Each server uses memory and processor time from then on, also in a session that changes
-    no code. Off: a server starts with the first review that needs it."""
+    Not used at present, as `language_servers`."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for code that uses a changed unit may take.
 

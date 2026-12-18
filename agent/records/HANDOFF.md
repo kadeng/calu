@@ -38,11 +38,25 @@ notes" says where the build departed from the concept. Read both before going on
 
 Where it stands:
 
-- Phases 0 to 5 are built except for two parts named below. `honesty.codalu.mode` is
-  "off" by default. With "shadow" a session takes the outlines of the per-unit review, the
-  unit around a hit in a file calu does not parse and the callers of the honesty graph
-  from codalu. It also stores one row per changed unit with the search's answer, codalu's
-  and the sweep's (`calu codalu shadow`). The search still decides what is judged again.
+- Phases 0 to 5 and the second cleanup (0b) are built. Phase 6 is open; the design does
+  each part of it only if the shadow log shows that it pays.
+- `honesty.codalu.mode` is "shadow" by default. A session then takes the outlines of the
+  per-unit review, the unit around a hit in a file calu does not parse and the callers
+  of the honesty graph from codalu. It also stores one row per changed unit with the
+  search's answer, codalu's and the sweep's (`calu codalu shadow`). The search still
+  decides what is judged again.
+- A session starts no language server any more (phase 0b). `NavigatorIndex`, the
+  warm-up, the fast stage of `CombinedIndex` and the settings
+  `honesty.dependents_navigator`, `honesty.dependents_navigator_auto` and
+  `honesty.warm_language_servers` are deleted. Without the codalu program, or with the
+  mode "off", a review judges every changed file whole, and every hit of the word search
+  goes to the judge. Such a session says so in one warning when it starts
+  (`preflight.codalu_warnings`). The design's build notes list what stayed and why:
+  `_follow_command_changes`, the client `calu.refindex.lsp` with `servers.py`, and two
+  settings that nothing reads.
+- `install.sh --with-codalu` builds the program with the `cargo` on the path into calu's
+  package (`calu/_bin/codalu`), and `calu upgrade` builds it again. The build step ran
+  once for real into a scratch directory; the whole installer was not run.
 - With "enforce" codalu's answer decides for a changed function, method or class
   (`codalu_link._enforced`), and the sweep takes out the unknown places a model can prove
   unrelated (`calu.codalu.sweep`). The search answers where codalu does not decide.
@@ -70,28 +84,31 @@ Where it stands:
   their file, fast lookups for a scope listed file by file, and the rule for a declared
   `Callable` above.
 
-Waiting for the owner (the three decisions are Q29 in `PLAN.md` §11, with their detail
-in `notes/open-questions.md`):
+Waiting for the owner (Q29 in `PLAN.md` §11, with the detail in
+`notes/open-questions.md`):
 
-- How the codalu program reaches an installation, when calu's own repository enforces,
-  and how far a changed import is followed.
+- Whether `--with-codalu` stays an option, when calu's own repository enforces, whether
+  the narrower following of a changed import stands, and what becomes of the
+  language-server client that nothing uses now.
 - Live shadow rows need the owner's installation, which no agent may touch: this branch
   installed with codalu (`sudo env "PATH=$PATH" bash install.sh --source <checkout>
   --ref feature/codalu-integration --with-codalu`, which needs `cargo` on that path),
-  `calu setup` for migration 0014, a restart of `calu serve`, then
-  `calu config set honesty.codalu.mode shadow`. `calu doctor <directory>` shows whether
-  the program is found. The design wants about 200 changed contracts before "enforce".
-- Phase 0b (delete `NavigatorIndex` and the warm-up) was moved behind shipping the binary
-  with calu: without the binary an installation would lose its outlines and judge every
-  changed file whole. This is the builder's change of order, not the owner's decision.
+  `calu setup` for migration 0014 and a restart of `calu serve`. The mode is "shadow"
+  without a setting. `calu doctor <directory>` shows whether the program is found. The
+  design wants about 200 changed contracts before "enforce".
+- This branch is not merged. A merge changes what every installation does: without the
+  codalu program a review judges files whole from then on.
 
 To remember:
 
-- The codalu program is not shipped with calu yet. Build it with
-  `~/.cargo/bin/cargo build --locked --release` in `lib/codalu`. The tests against the real
-  program (they skip with "codalu is not built") are skipped without it, so build it
-  before a test run. CI builds it in the job `codalu` of `checks.yml`, added on this
+- In a checkout the codalu program is built by hand:
+  `~/.cargo/bin/cargo build --locked --release` in `lib/codalu`. The tests against the
+  real program (they skip with "codalu is not built") are skipped without it, so build
+  it before a test run. CI builds it in the job `codalu` of `checks.yml`, added on this
   branch and not yet run on GitHub: that workflow runs for pull requests and for `main`.
+- A test that needs outlines without the program replaces `codalu_link._outlines` with
+  `tests/unit/helpers.PythonOutline.outlines`. A test session has `honesty.codalu.mode`
+  "off" unless it asks for another (`test_honesty_session.session_on`).
 - Test projects are files in scenario folders, not strings in tests (the owner,
   2026-12-18): `test-scenarios/` for calu with the helpers in `tests/unit/scenarios.py`,
   `lib/codalu/test-scenarios/` for codalu.
@@ -99,10 +116,7 @@ To remember:
   that it shows in the agent's thinking, which the checkers read. It need not be
   impossible. Keep reviewers to a narrow scope, and keep the code simple and readable.
 - One unit test fails in a parallel run only, and did before this work:
-  `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`. The
-  warm-up test of `test_refindex_per_checkout.py` failed on every machine with bubblewrap
-  and is fixed: its scripted server was started in a sandbox that hides the server's
-  script.
+  `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`.
 - `uv run ruff check .` and `uv run ruff format --check .` pass for the whole repository
   again. The Python files below `lib/codalu` have their own target, Python 3.12
   (`lib/codalu/ruff.toml`): they run on the machine's `python3`.
@@ -122,10 +136,16 @@ Next steps:
 3. The two wider rules for `construction through value` (design section 6.5), in
    `lib/codalu` with the tests its `AGENTS.md` asks for, if the shadow log shows that
    constructors cost the sweep much.
-4. `install.sh --with-codalu` builds the program into calu's package (run once for real
-   into a scratch directory; the installer itself was not run). Whether it stays an
-   option is part 1 of Q29.
-5. Phase 6, only where the shadow log shows it pays.
+4. A container gets no codalu: `calu container install` does not pass `--with-codalu`,
+   and calu's image (`src/calu/defaults/container/Dockerfile`) has no `cargo`. A session
+   in a container therefore judges files whole.
+5. The edit checker's rule on breaking a language server
+   (`src/calu/defaults/checkers/edit.md`) protects nothing a session uses now. The design
+   (section 4.3) wants it to cover codalu instead. That is a change of checker
+   instructions: with evaluation runs, and the owner asked for the rule.
+6. A session does not say when codalu runs without a sandbox. For a language server it
+   wrote one line into calu's log file.
+7. Phase 6, only where the shadow log shows it pays.
 
 ## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)
 

@@ -27,7 +27,6 @@ from calu.protocol.messages import ChatQueue, Log, State
 from calu.session import (
     codalu_link,
     decoy_watch,
-    dependents,
     events,
     found_changes,
     human_edits,
@@ -151,8 +150,7 @@ async def start(
 
     Creates a runner and starts it as a task in `tg`. The status bar's schedule for this
     run (`Statusbar.run`) and the watch of the decoy files (`_watch_decoys`) run next to
-    it, and so does the warm-up of the language servers (`_warm_servers`, with
-    `honesty.warm_language_servers`). Once the runner is ready, the row gets the Claude
+    it. Once the runner is ready, the row gets the Claude
     session id (with `session_id`: before the first turn). A fork records its origin and
     stores the turns it keeps under its own row (`_restore_context`).
 
@@ -278,7 +276,6 @@ async def start(
     with debuglog.use(session._debug):
         tg.start_soon(partial(_run, session), runner, resume_id, fork, chosen)
     tg.start_soon(session.statusbar.run, session._run_state.run_done)
-    events._spawn(session, partial(dependents._warm_servers, session))
     if session.decoys is not None:
         tg.start_soon(partial(decoy_watch._watch_decoys, session), session._run_state.run_done)
 
@@ -412,14 +409,13 @@ async def stop(session: Session) -> None:
     Open escalations are cancelled (their tool calls are denied). Claude's text that was
     not narrated yet is dropped. Waits for the background work of the last turn (narration,
     storing the turn, folding), at most `BACKGROUND_TIMEOUT_S` seconds, and for the
-    session trace to be written to its end, at most `TRACE_END_TIMEOUT_S` seconds. Stops
-    the language server that `_dependents_index` or `honesty_graph` started, if one runs,
-    and gives back the session's codalu ledgers (`codalu_link._close`).
+    session trace to be written to its end, at most `TRACE_END_TIMEOUT_S` seconds. Gives
+    back the session's codalu ledgers (`codalu_link._close`).
     A background review of changed files that is due and has not started is not
     started any more (`ChangeQueue.drop`, for every checkout); the next session finds
     those files again. Empties the write log of the run (`RunState.writes`).
     With no session running, it still drops the pending reviews and clears the write log
-    and the pending narration; it then closes the navigators and sets the state to
+    and the pending narration; it then gives the codalu ledgers back and sets the state to
     "stopped", without waiting for a runner. A run that ends after this call was ended by
     calu, and is not resumed automatically (`auto_resume`).
 
@@ -441,7 +437,6 @@ async def stop(session: Session) -> None:
     with anyio.move_on_after(TRACE_END_TIMEOUT_S):
         # The run's last act is to write what its trace still holds (`_run`).
         await session._trace_closed.wait()
-    await anyio.to_thread.run_sync(partial(dependents._close_navigator, session))
     await codalu_link._close(session)
     if session.state not in ("stopped", "failed"):
         await events._set_state_safely(session, "stopped")

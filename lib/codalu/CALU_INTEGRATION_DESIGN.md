@@ -345,6 +345,10 @@ we'll cover properly later.
 Steps 1 and 2 are safe today. Step 4 waits for step 3 so that per-unit review never loses
 its outline source in between.
 
+All four steps are done (2026-12-18). The appendix "Build notes" says where step 4
+departed from the tables above: `_follow_command_changes` stayed, and neither `calu
+doctor` nor the start-up warnings report language servers.
+
 ---
 
 ## 5. Target picture
@@ -1056,7 +1060,7 @@ Each phase ends with something measurable and leaves Calu working.
 | **1. Service** (done, 2026-12-18) | `CodaluService`, `ViewLedger`, the shared file list, the two settings, `doctor`, handshake, failure and generation handling. The binary is named in the setting. Left for later phases: the judged-text function, which comes with its first user in phase 2, and the build of the binary by `install.sh`. | Unit tests with a scripted worker; a live test opens Calu's checkout; kill-the-worker tests show an incomplete answer, never an empty one. |
 | **2. Shadow log** (built, 2026-12-18; no live rows yet) | Codalu's answer beside the unchanged search and judge in `_judge_dependents` (`codalu_link._shadow`); the table `codalu_shadow` (migration 0014); `calu codalu shadow`. The honesty graph takes its callers from Codalu. Starts as early as possible, because the 200 changed contracts are the longest wait in the plan. | Rows arrive from live sessions on Calu. That needs the owner's installation: this branch installed, `calu setup` for the migration, the binary built and named in `honesty.codalu.binary`, and `honesty.codalu.mode` set to `shadow`. |
 | **3. Outlines** (done, 2026-12-18, except the graph) | Per-unit review takes outlines from a throwaway view of the two texts it read. The fallback's enclosing units come from Codalu. The honesty graph moves with phase 2, which builds the lookup of a unit's users it needs. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. Measured on Calu's 516 Python files against basedpyright: 514 equal. In the other two Codalu lists a property's setter as a unit of its own (`#2`) and the server leaves it in the class. Codalu took 0.7 s for all outlines, the server 9.2 s. No TypeScript server is installed here, so the extension's files were not compared; they were judged whole before. |
-| **0b. Cleanup, part two** (waits for the binary to ship with Calu) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
+| **0b. Cleanup, part two** (done, 2026-12-18, after `install.sh --with-codalu`; the build notes say what stayed) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
 | **4. Sweep** (built, 2026-12-18: the sweep, logged in shadow mode and used in enforce mode, and Codalu's fix in a narrow form) | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
 | **5. Enforce** (built, 2026-12-18: the lookup for a changed contract, and `changes(judged, present)` for names that mean another unit) | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
 | **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
@@ -1317,6 +1321,41 @@ another unit although no contract changed; the review asks it before a file sett
 | A unit is named as Calu's parser names it | It is named as Codalu names it, with `#2` for a second definition of a name | The outlines of the per-unit review come from Codalu in this mode and use the same names, so the setter of a property is judged again as the unit it is. The search names getter and setter alike, and the review then judges the getter only. |
 | Each dismissed site is recorded with the model's reason | One log line per changed unit: how many sites the sweep dismissed, and the three most frequent reasons | Enforce mode writes no shadow row. The session's log is what a person reads after the fact. |
 | The time limit ends the lookup | It ends the wait, except for a request that opens or refreshes a view, which is waited for | See the note on cancelled callers under phase 1. A worker that hangs costs at most its request time once, and the ledger gives up after two. |
+
+**Shipping the program, and phase 0b (2026-12-18)**
+
+`install.sh --with-codalu` builds Codalu with the `cargo` on the path and copies it into
+Calu's package (`calu/_bin/codalu`); `calu upgrade` builds it again. With that in place the
+second cleanup was done. After it a session finds the code that uses a changed unit in one
+of two ways, and gets its outlines from one place:
+
+```
+  honesty.codalu.mode     outlines of a file            users of a changed unit
+  ─────────────────────   ───────────────────────────   ──────────────────────────────
+  off, or no program      none: the file is one unit    word search, then the judge
+  shadow (the default)    Codalu                        word search, then the judge;
+                                                        Codalu beside it, for the record
+  enforce                 Codalu                        Codalu and the sweep; the search
+                                                        where Codalu does not decide
+```
+
+| Concept (sections 4 and 6.9) | Built | Why |
+|---|---|---|
+| `install.sh` builds Codalu whenever no prebuilt program fits | It builds only with `--with-codalu`, and installs no compiler | A root installation would otherwise start to compile third-party crates as root without being asked. Question Q29 has the choice for the owner. |
+| `shadow` is the default where the binary is present | `shadow` is the default everywhere. A session that finds no program says so in one warning when it starts and behaves as with `off` | A default that depends on a file would be a setting nobody can read off the configuration. The warning tells an installation without the program what it loses and how to end the warning. |
+| `_follow_command_changes` goes (section 4.1) | It stays | It serves `honesty.judging = "edits"`, where `changes` isn't used (section 6.2). Without it a contract that a shell command changed would get no users in that setting. It goes when `changes` serves that setting too. |
+| `CodeNavigator` loses three methods | The interface is gone, with `navigator.py`. `Position` moved into `lsp.py` | `NavigatorIndex` was its only user. |
+| A slimmed `LspNavigator` (start, readiness, `hold`, `hover`, `definitions`) | It keeps start, readiness, `definitions`, `changed`, `close` and `retire`. `hold` and `hover` aren't built | They belong to the type oracle (section 7), which isn't built. |
+| `calu doctor` and the start-up warnings report language servers as the type oracle's optional helpers | Neither reports language servers | Nothing uses one. A finding "no server for Python" would send people to install a program Calu doesn't start. |
+| `honesty.language_servers` and `honesty.unconfined_project_servers` name and permit the type oracle's server | Both are still accepted and read by nothing; their descriptions say so | As the concept says, they wait for the type oracle. |
+| The edit checker's rule on breaking a language server also covers the Codalu binary, its settings and inline `# codalu: implements` comments | The rule is unchanged | It is a checker instruction, which changes only with evaluation runs. The program lies in Calu's package, the settings in the database, and a declared binding makes a place `covered`, which counts as a use. So none of the three hides a caller today. |
+| The per-unit review's tests take their outlines from a language server's stand-in | They take them from a stand-in for `codalu_link._outlines` that parses Python itself (`tests/unit/helpers.PythonOutline`), and from the real program in two more runs | So the review's tests also run where Codalu isn't built. |
+
+What an installation loses without the program is what section 4.4 accepts for languages
+without an adapter, and it now holds for every language: files are judged whole, and every
+hit of the word search goes to the judge. Two things still don't reach a container:
+`calu container install` doesn't pass `--with-codalu`, and a container usually has no
+`cargo`.
 
 ---
 
