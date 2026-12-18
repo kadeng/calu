@@ -697,6 +697,18 @@ async def _counting(
     return places, impact.unread()
 
 
+def _as_read(file: ReviewFile) -> str:
+    """Return the text of a review's file as the review read it.
+
+    Args:
+        file: The file of the review.
+
+    Returns:
+        The whole text: `text` for a file shown whole, `content` for one shown as a diff.
+    """
+    return file.text if file.whole else file.content
+
+
 async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[Rebound], set[str]]:
     """Find the unchanged code whose names mean another unit since the files were judged.
 
@@ -726,6 +738,11 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
     is in the review for another edit, and its unit that uses the name has the text it
     had.
 
+    A checkout is not asked about when each of its files in the review has the text of its
+    settled content, as the files have that are in a review only because a unit of
+    theirs is judged again. The two views would hold the same texts, so no name could
+    mean another unit.
+
     Side effects: those of `_ledger` and `ViewLedger.present`; for a coverage gap those
     of `_searched`, while the ledger's lock is held; a failure of codalu is noted
     (`_failed`).
@@ -749,6 +766,8 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
     found: list[Rebound] = []
     failed: set[str] = set()
     for checkout, entries in by_checkout.values():
+        if all(_as_read(file) == file.earlier for file, _local in entries):
+            continue
         ledger = await _ledger(session, checkout)
         if ledger is None:
             continue
@@ -761,9 +780,7 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
                     if ledger.reads(local)
                     and await lookups.outline(ledger, present, local) is not None
                 ]
-                texts: dict[str, str | None] = {
-                    local: file.text if file.whole else file.content for file, local in read
-                }
+                texts: dict[str, str | None] = {local: _as_read(file) for file, local in read}
                 earlier: dict[str, str | None] = {local: file.earlier for file, local in read}
                 async with (
                     ledger.derived(present, texts) as now,
