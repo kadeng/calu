@@ -46,7 +46,8 @@
 #                       builds codalu again
 #   4b. build_codalu    only with --with-codalu: clones the same repository at the same ref
 #                       into a temporary directory, runs `cargo build --locked --release` in
-#                       its lib/codalu and copies the program into calu's package as
+#                       its lib/codalu, with the symbols stripped (the program is 12 MB so,
+#                       78 MB with them), and copies the program into calu's package as
 #                       `_bin/codalu`, the one place calu looks for it by itself. cargo takes
 #                       the crates that lib/codalu/Cargo.lock pins from crates.io and runs
 #                       their build scripts, as the user who runs this script. The script
@@ -365,7 +366,7 @@ build_codalu() {
             && git clone --quiet "$SOURCE" "$work/calu" \
             && git -C "$work/calu" checkout --quiet "$REF" \
             && cd "$work/calu/lib/codalu" \
-            && cargo build --locked --release --quiet \
+            && cargo build --locked --release --quiet --config profile.release.strip=true \
             && install -d -m 755 "$package/_bin" \
             && install -m 755 target/release/codalu "$package/_bin/codalu"
     ) || { rm -rf "$work"; fail "codalu could not be built; calu itself is installed"; }

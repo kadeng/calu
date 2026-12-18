@@ -136,7 +136,8 @@ client. Two ways to install it:
 - **`--with-codalu`** needs `cargo`, Rust's build tool, on the path; the script installs
   no compiler and stops before it installs anything when there is none. It clones the
   same repository at the same ref into a temporary directory and runs `cargo build
-  --locked --release` in its `lib/codalu`. cargo downloads the crates that
+  --locked --release` in its `lib/codalu`, with the symbols stripped, which leaves a
+  program of about 12 MB. cargo downloads the crates that
   `lib/codalu/Cargo.lock` pins from crates.io and runs their build scripts as the user who
   runs the install script. Under `sudo` the path is root's, which usually has no cargo:
   `sudo env "PATH=$PATH" bash install.sh --with-codalu` keeps yours, and the build then
