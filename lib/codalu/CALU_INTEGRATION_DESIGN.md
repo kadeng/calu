@@ -1058,7 +1058,7 @@ Each phase ends with something measurable and leaves Calu working.
 | **3. Outlines** (done, 2026-12-18, except the graph) | Per-unit review takes outlines from a throwaway view of the two texts it read. The fallback's enclosing units come from Codalu. The honesty graph moves with phase 2, which builds the lookup of a unit's users it needs. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. Measured on Calu's 516 Python files against basedpyright: 514 equal. In the other two Codalu lists a property's setter as a unit of its own (`#2`) and the server leaves it in the class. Codalu took 0.7 s for all outlines, the server 9.2 s. No TypeScript server is installed here, so the extension's files were not compared; they were judged whole before. |
 | **0b. Cleanup, part two** (waits for the binary to ship with Calu) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
 | **4. Sweep** (built, 2026-12-18: the sweep, logged in shadow mode and used in enforce mode, and Codalu's fix in a narrow form) | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
-| **5. Enforce** (the lookup is built, 2026-12-18; `changes(judged, present)` is not) | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
+| **5. Enforce** (built, 2026-12-18: the lookup for a changed contract, and `changes(judged, present)` for names that mean another unit) | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
 | **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
 
 Phases 2 and 3 are independent and can be built in parallel. Nothing in phase 6 is needed
@@ -1261,9 +1261,11 @@ Two places on one line now have an id each: a site carries its column.
 
 **Phase 5 (2026-12-18)**
 
-`codalu_link._enforced` is the whole of enforce mode so far. `_judge_dependents` asks it
-first for every changed function, method or class, and searches as before when it returns
-nothing.
+Enforce mode has two parts. `codalu_link._enforced` answers for a changed contract:
+`_judge_dependents` asks it first for every changed function, method or class, and searches
+as before when it returns nothing. `codalu_link._rebound` answers for a name that means
+another unit although no contract changed; the review asks it before a file settles
+(the second diagram).
 
 ```
   a contract change Calu holds (from the gate, the edit checker or the review)
@@ -1282,10 +1284,33 @@ nothing.
   add_recheck
 ```
 
+```
+  a review is about to settle files (`review_runs._follow_names`, per-unit review only)
+        │
+        ▼
+  judged view  = present with each reviewed file at its settled text (a new file absent)
+  read view    = present with each reviewed file as the review read it
+        │
+        ▼
+  changes(judged, read)  ──►  names whose destination differs: (old unit, new unit)
+        │
+        ▼
+  for the old and for the new unit: the places that count as a use, in both views
+        │
+        ├── counts in one view only, in a file the review did not read  ──►  add_recheck
+        └── counts in both or in neither                                ──►  nothing
+        
+  a failure of Codalu  ──►  the reviewed files do not settle; the next review asks again
+```
+
 | Concept (section 6.3) | Built | Why |
 |---|---|---|
-| Steps 1 to 3: `changes(judged, present)` adds the units and bindings that changed since the judged state | Not built. The targets are the contract changes Calu already holds | This is what section 6.2 describes for `honesty.judging = "edits"`, used for both settings. The search it replaces doesn't follow a changed binding either, so nothing that was found before is lost. A file that starts to reach a unit through a changed import or base class, with no contract change, is the case that needs `changes`. It also needs the judged text per file and the rule that a file settles only after its batch was applied. That is the next piece of work, and the user documentation names the limit. |
-| Step 5: `impact(old=judged, view=present)` | `impact` on the present view | Without a judged view there is no `old`. A user that existed only in the judged state changed since, so its file is judged anyway. |
+| Steps 1 to 3: `changes(judged, present)` adds the changed units and the changed bindings to the targets | Only the changed bindings are taken from it. A changed contract reaches `_judge_dependents` as before, from the gate, the edit checker and the review's own question | The review already asks which contracts changed in meaning, per unit. Taking the same units from `changes` too would ask twice. |
+| A changed binding always counts: every user of its destinations is judged again | Only the places whose answer differs between the two views | A re-export in a package's `__init__` would otherwise send every user of two functions to review. A place that reaches the same unit in both views means what it meant. On the scenario `rebound_names` this finds the two functions that run other code and leaves the two that don't. |
+| The judged view has every file at its settled content, from a judged-text function of the honesty state | It has the files of the review at the earlier text the review plan already carries (`ReviewFile.earlier`) | These are the files this review is about to settle, which is the batch the rule "a file settles only after its batch was applied" is about. A file that differs from its settled content and isn't in this review is in a later one. |
+| With `honesty.judging = "edits"` nothing settles and `changes` isn't used | The same: `_follow_names` runs with the per-unit review only | As the concept says. |
+| A place in a changed file is compared like any other | It is left out | Its lines moved, so the two views can't be matched by position. The per-unit review follows the units of a changed file that use what its changed lines bind (`UnitLedger.to_follow`). |
+| Step 5: `impact(old=judged, view=present)` in one request | Two requests per unit, one per view | The answers of the two views are compared, so they are needed apart. |
 | Step 6: the word search reads every file Codalu has no facts for | It reads the files a coverage gap names | A file in a language without an adapter produces no gap. The search Calu runs today reads only files of the changed unit's own language (`SearchIndex.same_language`), so such a file was never searched for a Python unit. Reading them would add coverage; it wouldn't restore any. Item 5 of section 9 (which files a view has facts for) isn't needed for this. |
 | A hit of that word search goes through triage | Every hit counts | The files a gap names are few. Codalu itself reports a place "by the text alone" in a file that doesn't parse, so both usually name the same file. |
 | Before a result is applied, `present()` is called again and the batch runs again after a write | Not built | The search it replaces has no such check. The agent whose edit is being judged waits for the result; another agent's write gets its own lookup. |

@@ -431,10 +431,26 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
     Raises:
         CodaluLost: No reply came.
     """
+    target = await target_of(_Outlines(ledger, view), unit)
+    return None if target is None else await impact_of(ledger, view, target)
+
+
+async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None:
+    """Ask codalu which places of a view may use the unit with a given id.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        target: codalu's id of the unit: its module and its dotted name.
+
+    Returns:
+        codalu's answer. None if codalu refused the target, which it does for an id the
+        view has no unit for.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
     outlines = _Outlines(ledger, view)
-    target = await target_of(outlines, unit)
-    if target is None:
-        return None
     try:
         reply = await ledger.ask("impact", view=view, targets=[target])
     except CodaluRefused:
@@ -514,3 +530,89 @@ async def lineage(ledger: ViewLedger, view: str, target: str) -> Lineage | None:
             ancestors.append(base)
             waiting.extend(bases.get(base, ()))
     return Lineage(owner, tuple(ancestors), tuple(a for a in ancestors if a not in bases))
+
+
+@dataclass(frozen=True)
+class Rebinding:
+    """A name that meant one unit in an earlier view and means another in a later one.
+
+    `from a import f` that became `from b import f` rebinds the name `f` of its module. A
+    class that got another base class rebinds every method it inherits.
+    """
+
+    name: str
+    """codalu's id of the name: its module and its dotted name there."""
+    old: str
+    """codalu's id of the unit the name meant; "" if it meant none."""
+    new: str
+    """codalu's id of the unit it means now; "" if it means none."""
+
+
+async def rebindings(ledger: ViewLedger, old: str, new: str) -> list[Rebinding]:
+    """Ask codalu which names mean another unit in a later view than in an earlier one.
+
+    Args:
+        ledger: The checkout's ledger.
+        old: The earlier view.
+        new: The later view.
+
+    Returns:
+        One entry per name codalu's `changes` reports with two different destinations, in
+        codalu's order.
+
+    Raises:
+        CodaluLost: No reply came.
+        CodaluRefused: codalu refused the request.
+    """
+    reply = await ledger.ask("changes", old=old, new=new)
+    found = [
+        Rebinding(str(row["name"]), str(row.get("old") or ""), str(row.get("new") or ""))
+        for row in reply["bindings"]
+    ]
+    return [row for row in found if row.old != row.new]
+
+
+async def contract_of(ledger: ViewLedger, view: str, target: str) -> str:
+    """Ask codalu for the contract of a unit: its signature and its doc comment.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        target: codalu's id of the unit.
+
+    Returns:
+        The signature, and the doc comment on the lines after it if there is one. "" for
+        an empty id, a unit the view does not have, and a refused request.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    if not target:
+        return ""
+    try:
+        described = (await ledger.ask("unit", view=view, target=target))["definition"]
+    except CodaluRefused:
+        return ""
+    if not described:
+        return ""
+    unit = described["unit"]
+    return "\n".join(part for part in (str(unit["signature"]), str(unit["doc"])) if part)
+
+
+async def module_of(ledger: ViewLedger, view: str, path: str) -> str:
+    """Ask codalu for the id of a file's module.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        path: The file, relative to the checkout's root.
+
+    Returns:
+        The id that every unit and name of the file begins with; "" for a file codalu
+        does not know.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    reply = await _Outlines(ledger, view).reply(path)
+    return "" if reply is None else str(reply["module"])

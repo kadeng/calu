@@ -46,9 +46,12 @@ Where it stands:
 - With "enforce" codalu's answer decides for a changed function, method or class
   (`codalu_link._enforced`), and the sweep takes out the unknown places a model can prove
   unrelated (`calu.codalu.sweep`). The search answers where codalu does not decide.
-- Not built of phase 5: `changes(judged, present)`. So a file that starts to reach a unit
-  through a changed import or base class, with no contract change, is not found. The
-  search never found it either. The design's build notes say what it needs.
+- With "enforce" and the per-unit review, a name that means another unit with no
+  contract changed (a re-export, a base class) has its users judged again before the
+  changed file settles (`codalu_link._rebound`, `review_runs._follow_names`, on codalu's
+  `changes`). Only the places whose answer differs between the judged and the present
+  state are taken. A deleted file's names are not followed yet: the review's plan holds
+  files that exist.
 - codalu's fix for `construction through value` is built in a narrow form: a call through
   a value declared `Callable[..., R]` is no construction when `R` is `None` or built-in
   types and the class is an ordinary class of the project. On calu's code it removes
@@ -112,15 +115,10 @@ Next steps:
 1. More live runs of the sweep before a project enforces: other units of calu's own
    code, a TypeScript project, and the reviewer model a session would use. Change the
    instructions only for a behaviour seen there, with a test.
-2. `changes(judged, present)` (design sections 6.2 and 6.3), once the owner answered
-   part 3 of Q29. `review_runs._review_once` asks it for the files it is about to
-   settle, before `_apply_review`, so that a changed binding (a re-export, a base class)
-   reaches its users; a file whose batch failed joins the `waiting` set there and is not
-   settled. The judged text of a file comes from `HonestyState` (`settled`,
-   `_settled_text`, the baseline). `ViewLedger.present` already takes `also` and
-   `full_hash` for this, and nothing calls them yet. Seen in a probe on the scenario
-   `judged_and_present`: the reply has `units` (old and new definition of each changed
-   unit), `bindings` (name, old and new destination) and `candidates` (ids).
+2. Of `changes(judged, present)` two things are left: the names of a file that was
+   deleted since it was judged (`ViewLedger.present(also=...)` is there for it and has
+   no caller), and the obligations and protocol matches of the reply, which belong to
+   phase 6.
 3. The two wider rules for `construction through value` (design section 6.5), in
    `lib/codalu` with the tests its `AGENTS.md` asks for, if the shadow log shows that
    constructors cost the sweep much.
