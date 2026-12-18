@@ -2666,7 +2666,7 @@ relies on it:
 |---|---|---|
 | `off` (the default) | from a language server | the search described above |
 | `shadow` | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers |
-| `enforce` | from Codalu | not built yet: the search described above decides, and nothing is stored |
+| `enforce` (experimental) | from Codalu | Codalu decides. The search described above answers where Codalu has no answer |
 
 Calu does not ship the Codalu program yet. In a checkout of Calu's repository, build it and
 name it:
@@ -2704,6 +2704,36 @@ something else. This is the sweep. It uses `honesty.reviewer_model` and costs on
 call per changed unit that has such places. In shadow mode its result is only stored. A
 unit the search found and the sweep would take out of review is listed as "dismissed by the
 sweep", and these too have to be looked at before a project relies on Codalu.
+
+In `enforce` mode Codalu's answer decides which code is judged again after a function,
+method or class changed:
+
+| Codalu says about a place | What Calu does |
+|---|---|
+| it reaches the changed unit, or it is covered by a declaration the unit implements | the function, method or class around it is judged again |
+| unknown | the same, unless the sweep dismissed every such place of that function, method or class |
+| ruled out | nothing |
+
+The edit's result is held back for the time Codalu takes, and for the sweep's one model
+call when a place needs it. The search with its language server and its model calls per
+place no longer runs for such a change. A line in the session's log names each changed
+unit, how many units are to judge again "from codalu", and what the sweep dismissed with
+its reasons. With `honesty.dependents_judge` off no model is asked, and every unknown place
+counts.
+
+Calu's own search still answers in these cases, and then nothing differs from `off`:
+
+- A file's top-level code changed. Its users are the files that import it.
+- Codalu has no answer for the changed unit: a language it does not read, a file it could
+  not parse, a unit that was removed.
+- Codalu failed, did not answer within `honesty.dependents_timeout_s`, or reported that
+  its answer is incomplete without naming a file.
+
+When Codalu names a file it could not read fully, Calu searches that file for the unit's
+name and counts every hit. Two limits are the search's too: a use in another language than
+the unit's is not found, and a name put together at run time is not found by any of them.
+What `enforce` does not do yet: it does not notice that a file started to reach a unit
+through a changed import or base class when no contract changed.
 
 Limits:
 

@@ -60,6 +60,11 @@ class Site:
     and for a unit codalu's outline does not list."""
 
 
+DEPENDENCIES = "@deps/"
+"""How the path of a coverage gap begins that is about a dependency's declaration, which
+lies outside the checkout."""
+
+
 @dataclass(frozen=True)
 class Gap:
     """Something codalu normally reads and could not: its answer is incomplete there."""
@@ -135,6 +140,22 @@ class Impact:
         kept = [site for site in self.sites if site.answer != "ruled_out" and site not in dismissed]
         units = {(site.path, site.unit) for site in kept}
         return units | {(site.path, site.decorates) for site in kept if site.decorates}
+
+    def unread(self) -> list[str] | None:
+        """Name the files of the checkout that codalu's answer may be incomplete for.
+
+        Returns:
+            The files a coverage gap names, sorted. A gap below "@deps/" is about a
+            dependency's declaration outside the checkout and names none. None if a gap
+            names no file at all: then no search of single files makes up for it.
+        """
+        files: set[str] = set()
+        for gap in self.gaps:
+            if gap.path is None:
+                return None
+            if not gap.path.startswith(DEPENDENCIES):
+                files.add(gap.path)
+        return sorted(files)
 
     def referrers(self) -> Referrers:
         """Give the answer in the form of a reference index, for a caller that wants places.

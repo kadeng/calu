@@ -732,6 +732,11 @@ async def _judge_dependents(
     waits meanwhile. Never raises: a failure is logged, and an honesty review is then
     required, so that the state is not cleaner than it is.
 
+    With `honesty.codalu.mode` "enforce", codalu's answer decides which units use a changed
+    function, method or class (`codalu_link._enforced`), within the same time. The index
+    described above is asked only where codalu does not decide: for a file's top level,
+    for a unit or a checkout codalu has no answer for, and after a failure.
+
     With codalu in use, the unit around a hit in a file calu does not parse comes from
     codalu's outline (`codalu_link._around`); the search that runs after a failure or a
     timeout does not ask it. With `honesty.codalu.mode` "shadow", codalu is also asked for
@@ -767,15 +772,24 @@ async def _judge_dependents(
             root = checkout.root
             # The index names files relative to the checkout's root.
             inside = replace(change, path=local)
+            limit = cfg.dependents_timeout_s
+            if deadline is not None:
+                limit = min(limit, deadline - anyio.current_time())
+            # In enforce mode codalu decides; None means it does not decide this change.
+            enforced = None
+            if search:
+                enforced = await codalu_link._enforced(session, checkout, inside, limit)
             if not search:
                 found = Dependents(units=())
+            elif enforced is not None:
+                found = enforced
             else:
                 index = _dependents_index(session, checkout, local)
                 # With codalu, the unit around a hit in a file calu does not parse comes
                 # from codalu's outline, not from a language server.
                 around = await codalu_link._around(session, checkout)
-                limit = cfg.dependents_timeout_s
                 if deadline is not None:
+                    # codalu may have used some of the time.
                     limit = min(limit, deadline - anyio.current_time())
                 started = anyio.current_time()
                 try:

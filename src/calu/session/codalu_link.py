@@ -42,7 +42,7 @@ from calu.codalu.sweep import Sweep, Swept, Target
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluError, CodaluUnusable
 from calu.config import default_model
-from calu.dependents import ContractChange, Dependents, UnitsAround
+from calu.dependents import ContractChange, Dependents, UnitsAround, find_dependents
 from calu.honesty import ReviewFile
 from calu.models import resolve_model
 from calu.protocol.messages import Log
@@ -394,6 +394,107 @@ async def _users(
             return impact, Swept(problem="the files changed while the places were read")
     target = Target(impact.target, change.path, change.before, change.after)
     return impact, await _sweeper(session).triage(target, undecided, lines.get)
+
+
+REASONS_SHOWN = 3
+"""How many of the sweep's reasons one log line quotes."""
+
+REASON_CHARS = 160
+"""The most characters of one reason of the sweep's model in a log line."""
+
+
+def _sweep_note(swept: Swept | None) -> str:
+    """Say in a few words what a sweep did, for a log line.
+
+    Args:
+        swept: What the sweep decided; None if none ran.
+
+    Returns:
+        "" without a sweep. Otherwise how many of the places it was asked about it
+        dismissed, the `REASONS_SHOWN` most frequent reasons with the number of places
+        each, cut to `REASON_CHARS`, and the sweep's problem if it had one.
+    """
+    if swept is None:
+        return ""
+    note = f"the sweep dismissed {len(swept.dismissed)} of {swept.asked} undecided place(s)"
+    counts: dict[str, int] = {}
+    for reason in swept.dismissed.values():
+        counts[reason] = counts.get(reason, 0) + 1
+    top = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:REASONS_SHOWN]
+    if top:
+        note += ": " + ", ".join(f"{n} x {reason[:REASON_CHARS]!r}" for reason, n in top)
+    return note + (f"; {swept.problem}" if swept.problem else "")
+
+
+async def _enforced(
+    session: Session, checkout: Checkout, change: ContractChange, limit: float
+) -> Dependents | None:
+    """Find the units that use a changed unit with codalu (`honesty.codalu.mode` "enforce").
+
+    codalu's answer for the present state of the checkout decides
+    (`lib/codalu/CALU_INTEGRATION_DESIGN.md`, section 6.3):
+
+        site "reaches" or "covered"         its unit is judged again
+        site "unknown"                      its unit is judged again, unless the sweep
+                                            dismissed every such site of the unit
+        site "ruled_out"                    nothing
+        a coverage gap that names a file    calu's word search reads that file for the
+                                            unit's name, and every hit counts
+
+    A unit is named as codalu names it. So the second definition of a name in a scope,
+    such as a property's setter, has the suffix "#2", as in the outlines of a review.
+
+    Side effects: those of `_ledger` and `_users`; for a gap, `git ls-files` and reading
+    the named files. A failure of codalu is noted (`_failed`).
+
+    Args:
+        session: The session.
+        checkout: The changed unit's checkout.
+        change: The changed unit, with its file relative to the checkout's root.
+        limit: The seconds codalu and the sweep may take together.
+
+    Returns:
+        The units to judge again, with a note on what the sweep did. None when codalu
+        does not decide this unit, and the caller then searches as it does without
+        codalu: the mode is not "enforce"; the change is of a file's top level; the
+        session does not use codalu in this checkout; a request failed or `limit` ran
+        out; codalu has no answer for the unit; or its answer has a coverage gap that
+        names no file.
+    """
+    if session.config.honesty.codalu.mode != "enforce" or not change.qualname:
+        return None
+    ledger = await _ledger(session, checkout)
+    if ledger is None:
+        return None
+    try:
+        with anyio.fail_after(max(limit, 0.001)):
+            impact, swept = await _users(session, checkout, ledger, change)
+    except TimeoutError:
+        session._debug.info(f"honesty: codalu ran out of time for {change.cause}")
+        return None
+    except CodaluError as exc:
+        await _failed(session, checkout, exc)
+        return None
+    unread = None if impact is None else impact.unread()
+    if impact is None or unread is None:
+        return None
+    units = impact.remaining(swept.dismissed if swept else ())
+    notes = ["from codalu", _sweep_note(swept)]
+    if unread:
+        # codalu has no facts for these files, or not all of them. The word search reads
+        # them, as it reads every file without codalu.
+        everywhere = dependents._search_index(session, checkout)
+        outside = everywhere.left_out
+        only = replace(
+            everywhere,
+            left_out=lambda name, listed: (
+                name not in unread or (outside is not None and outside(name, listed))
+            ),
+        )
+        searched = await find_dependents(only, checkout.root, change)
+        units |= set(searched.units)
+        notes.append(f"{len(unread)} file(s) with a coverage gap searched by word")
+    return Dependents(tuple(sorted(units)), problem="; ".join(note for note in notes if note))
 
 
 async def _shadow(

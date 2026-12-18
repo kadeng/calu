@@ -855,8 +855,11 @@ class CodaluConfig(ConfigModel):
     own search for the code that uses a changed unit. The search still decides what is
     re-checked. calu stores both answers, and `calu codalu shadow` reports them.
 
-    `enforce`: not built yet. For now it works like `shadow` without the stored answers:
-    the search decides.
+    `enforce`: codalu also decides which code is re-checked after a function, method or
+    class changed. calu's own search is used where codalu has no answer: for a file's
+    top-level code, for a language codalu does not read, and when it fails. Experimental.
+    Switch a project to it when `calu codalu shadow` shows no difference that is left
+    unexplained.
 
     A session falls back to `off` when it finds no codalu program it can use."""
     binary: str = ""
