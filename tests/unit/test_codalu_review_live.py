@@ -18,7 +18,11 @@ the units recorded to judge again, and the requests and tokens of each model.
 
 What to read from it, and what not: the times of two runs of one mode differed by a third
 on 2026-12-18, because the reviewer's answers take most of the time and their speed
-varies. Compare the requests and the units first. `CALU_MEASURE_UNITS` sets how many
+varies. So each time is split in two: the time during which a reviewer request was
+running, which is about the same work in the modes that judge unit by unit, and the time
+for everything else, which is what the mode changes: the lookup with its judge or sweep,
+codalu's requests, and calu's own bookkeeping. Compare that second part, the requests and
+the units. `CALU_MEASURE_UNITS` sets how many
 functions are changed (8), `CALU_MEASURE_MODES` which modes run ("off,shadow,enforce").
 
 The sentence added to a doc comment only weakens the promise, so that the reviewer does
@@ -67,8 +71,31 @@ MODELS = {
 }
 """What a counted model call is called here -> the module whose model call is counted."""
 
+REVIEWERS = ("unit review", "file review", "edit checker")
+"""The model calls that judge code. Their number is about the same in the modes that judge
+unit by unit, and their speed is the provider's."""
+
 type Used = dict[str, dict[str, int]]
 """Model -> its requests, input tokens, input tokens read from the cache, output tokens."""
+
+SPANS: list[tuple[str, float, float]] = []
+"""(model, start, end) of every counted model call, on the monotonic clock."""
+
+
+def covered(spans: list[tuple[float, float]]) -> float:
+    """Measure the time during which at least one of some spans was running.
+
+    Args:
+        spans: (start, end) of each span.
+
+    Returns:
+        The length of the union of the spans, in seconds.
+    """
+    total, until = 0.0, float("-inf")
+    for start, end in sorted(spans):
+        total += max(0.0, end - max(start, until))
+        until = max(until, end)
+    return total
 
 
 def counting(name: str, real: Callable[..., Awaitable[Any]], used: Used) -> Any:
@@ -93,7 +120,11 @@ def counting(name: str, real: Callable[..., Awaitable[Any]], used: Used) -> Any:
         Returns:
             The run's result.
         """
-        result = await real(*args, **kwargs)
+        started = time.monotonic()
+        try:
+            result = await real(*args, **kwargs)
+        finally:
+            SPANS.append((name, started, time.monotonic()))
         usage = result.usage() if callable(result.usage) else result.usage
         counts = used.setdefault(name, {"requests": 0, "input": 0, "cached": 0, "output": 0})
         counts["requests"] += 1
@@ -191,12 +222,13 @@ async def reviewed(root: Path, mode: CodaluMode, model: str, count: int, used: U
         codalu=CodaluConfig(mode=mode, binary=str(BINARY)),
     )
     used.clear()
-    seconds, again, lookups = 0.0, 0, 0
+    seconds, reviewing, again, lookups = 0.0, 0.0, 0, 0
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         for local, name, text in changed_files(root, count):
             before = (root / local).read_text(encoding="utf-8")
             seen = len(rec.of(Log))
+            SPANS.clear()
             started = time.monotonic()
             (root / local).write_text(text, encoding="utf-8")
             await session.human_diff(local, before, text, client="measurement")
@@ -211,13 +243,19 @@ async def reviewed(root: Path, mode: CodaluMode, model: str, count: int, used: U
                 for event in rec.of(Log)[seen:]
                 if (match := AGAIN.search(event.message))
             ]
-            seconds, again, lookups = seconds + took, again + sum(found), lookups + len(found)
-            print(f"{mode} {local}:{name}: {took:.1f} s, {sum(found)} unit(s) to judge again")
+            judging = covered([(a, b) for kind, a, b in SPANS if kind in REVIEWERS])
+            seconds, reviewing = seconds + took, reviewing + judging
+            again, lookups = again + sum(found), lookups + len(found)
+            print(
+                f"{mode} {local}:{name}: {took:.1f} s, of which {took - judging:.1f} s outside "
+                f"the reviewer's requests; {sum(found)} unit(s) to judge again"
+            )
         await codalu_link._close(session)
         await session.stop()
     lines = [
-        f"{mode}: {seconds:.0f} s, {lookups} lookup(s), {again} unit(s) to judge again, "
-        f"{len(session.honesty.open_marks)} open mark(s)"
+        f"{mode}: {seconds:.0f} s = {reviewing:.0f} s with a reviewer request running + "
+        f"{seconds - reviewing:.0f} s for everything else; {lookups} lookup(s), {again} unit(s) "
+        f"to judge again, {len(session.honesty.open_marks)} open mark(s)"
     ]
     for name, counts in sorted(used.items()):
         lines.append(

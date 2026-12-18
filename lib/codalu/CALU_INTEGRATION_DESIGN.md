@@ -1691,6 +1691,51 @@ to be judged again or the reviewer's requests would have to take less time. Phas
 aims at the first; the offline sample below bounds what it could spare at about one
 unit in twenty.
 
+**The same time, split in two.** The reviewer's requests are the same work in shadow and
+in enforce mode, and their speed is the provider's. So the test now reports each time
+in two parts: the time during which a reviewer request was running, and everything else.
+The second part is what a mode can change: the lookup with its judge or sweep, Codalu's
+requests, an appeal after a mark, and Calu's own bookkeeping. One run, the same 8
+changes:
+
+| Mode | Total | A reviewer request was running | Everything else |
+|---|---|---|---|
+| shadow | 319 s | 166 s | 153 s |
+| enforce | 303 s | 182 s | 121 s |
+
+In the part a mode can change, enforce mode needed 32 s less, a fifth. The reviewer part
+went the other way by 16 s, which is the noise that hid the difference in the totals
+above. This is one run; a second one could not be made, see below.
+
+**Where "everything else" went, and one thing taken out of it.** A timeline of single
+reviews in enforce mode showed that about 8 s of a 27 s review were neither a model
+request nor a request to Codalu:
+
+| Function | Per call | Calls per changed contract |
+|---|---|---|
+| `ViewLedger.present` (the first one of a session also opens the checkout) | 0.45 s | 5 or 6 |
+| of which `codalu_link._scope`, the listing of the checkout's 2,507 files | 0.36 s | |
+| `HonestyState.unreviewed` | 0.55 s | 6 or 7 |
+
+A profile of the listing put four fifths of it in one function, `HonestyState.key`,
+which names a file and did it with `Path.relative_to` for each file. It now names a file
+below the workspace by text and falls back to the path arithmetic for every other
+path; a test compares the two for ten kinds of path, and for a path outside the
+workspace and one through a linked directory.
+
+| | Before | After |
+|---|---|---|
+| `codalu_link._scope` on Calu's checkout | 364 ms | 153 ms |
+| `ViewLedger.present` in a review | 0.45 s | 0.24 s |
+| `HonestyState.unreviewed` in a review | 0.55 s | 0.34 s |
+
+That is about 2.5 s per changed contract, in every mode, and the word search's file
+listing gets the same gain. The effect on a whole review was not measured: the run for
+it failed after three changes, because the API key had reached its usage limit ("You
+have reached your specified API usage limits. You will regain access on 2027-01-01").
+The measurements of this day used it up. Until the owner raises the limit, no live
+measurement can be repeated with that key.
+
 **With a real Claude Code (2026-12-18)**
 
 Six scenarios were run in the test desktop with a real Claude Code, every model on Claude
