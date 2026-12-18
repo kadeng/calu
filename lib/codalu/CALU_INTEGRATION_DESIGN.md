@@ -1551,10 +1551,11 @@ is taken back.
 What the second row does and does not show: it is one run with one small model on one
 project. It shows that the form of the answer was the cause of the 107. It does not
 show that the one wrong dismissal cannot happen again; a model can still err, and a
-place it dismisses wrongly is a caller that is not judged. The tool is a scratch script
-of this session and is not in the repository. Its method is two steps: the trace's
-observed calls at `unknown` sites (`tools/check_trace.py` has the parts), then
-`Sweep.triage` per unit and the comparison of dismissed places with observed ones.
+place it dismisses wrongly is a caller that is not judged. The two rows were taken with
+scratch scripts. `scripts/manual/sweep_against_trace.py` does the same in one run, for
+any model: the trace's observed calls at `unknown` sites (`tools/check_trace.py` has
+the parts), then `Sweep.triage` per unit and the comparison of dismissed places with
+observed ones. `docs/TESTING.md` says when to run it.
 
 **Phase 6: what the numbers say so far (2026-12-18)**
 
