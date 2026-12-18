@@ -14,7 +14,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, User
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.codalu import lookups, sweep
-from calu.codalu.lookups import Impact, Site
+from calu.codalu.lookups import Impact, Lineage, Site
 from calu.codalu.scope import scope_of
 from calu.codalu.service import CodaluService
 from calu.codalu.sweep import Sweep, Target
@@ -38,7 +38,7 @@ TARGET = Target(
 )
 
 
-def unknown(path: str, line: int, unit: str, signature: str) -> Site:
+def unknown(path: str, line: int, unit: str, signature: str, column: int = 4) -> Site:
     """Build a site codalu could not decide.
 
     Args:
@@ -46,11 +46,13 @@ def unknown(path: str, line: int, unit: str, signature: str) -> Site:
         line: The line.
         unit: The unit that owns the site.
         signature: That unit's signature.
+        column: The column the site starts in; 4 is the first statement level of a
+            function.
 
     Returns:
         A call site with the answer "unknown" and the cause `CAUSE`.
     """
-    return Site(path, line, unit, "unknown", "call", CAUSE, signature=signature)
+    return Site(path, line, unit, "unknown", "call", CAUSE, signature=signature, column=column)
 
 
 EXPORT = unknown(JOBS, 8, "export", "def export(target, record):")
@@ -59,8 +61,8 @@ SECOND = unknown(JOBS, 14, "backup", "def backup(first, second, record):")
 OPENED = unknown(JOBS, 20, "report", "def report(settings, record):")
 CLOSED = unknown(JOBS, 26, "report", "def report(settings, record):")
 OTHER = unknown(JOBS, 32, "both", "def both(store: Store, other, record):")
-PLUGIN = unknown(PLUGINS, 4, "", "")
-STORED = Site(JOBS, 31, "both", "reaches", "call", "shop.store.Store.save", "", OTHER.signature)
+PLUGIN = unknown(PLUGINS, 4, "", "", 0)
+STORED = Site(JOBS, 31, "both", "reaches", "call", "shop.store.Store.save", "", OTHER.signature, 4)
 SITES = (EXPORT, FIRST, SECOND, OPENED, CLOSED, STORED, OTHER, PLUGIN)
 """Every site of `Store.save` in the scenario, in codalu's order."""
 
@@ -200,6 +202,44 @@ async def test_the_model_gets_one_listing_and_dismisses_by_id() -> None:
     ]
 
 
+async def test_the_head_names_the_class_of_the_unit_and_what_it_inherits_from() -> None:
+    """For a unit of a class, the request says which class that is, every class it
+    inherits from, and of which of those the base classes are not known. A class without
+    a base class is said to inherit from no other. A unit of no class gets no such
+    sentence."""
+    requests: list[str] = []
+    model = answering(requests, lambda text: [])
+    derived = Lineage("logs.audit.Audit", ("logs.Base", "logging.Handler"), ("logging.Handler",))
+    plain_class = Lineage("shop.store.Store", (), ())
+    for known in (derived, plain_class, None):
+        target = Target("logs.audit.Audit.emit", "src/logs/audit.py", "a", "b", known)
+        await Sweep(model).triage(target, [EXPORT], lines_of)
+    heads = [text.partition("\n\nIts contract before")[0] for text in requests]
+    start = "# The changed unit\n\n`logs.audit.Audit.emit`, defined in `src/logs/audit.py`."
+    assert heads == [
+        f"{start} It belongs to the class `logs.audit.Audit`, which inherits from: "
+        "`logs.Base`, `logging.Handler`. What these inherit from is not known: "
+        "`logging.Handler`.",
+        f"{start} It belongs to the class `shop.store.Store`, which inherits from: no other class.",
+        start,
+    ]
+
+
+async def test_two_places_on_one_line_have_an_id_each() -> None:
+    """Two calls on one line are two sites, told apart by their columns. The line shows
+    both ids from left to right, and dismissing the first leaves the second in."""
+    inner = unknown(JOBS, 8, "export", "def export(target, record):", 16)
+    requests: list[str] = []
+    groups: list[dict[str, object]] = [{"sites": ["s1"], "reason": "the outer one is a socket"}]
+    swept = await Sweep(answering(requests, lambda text: groups)).triage(
+        TARGET, [inner, EXPORT], lines_of
+    )
+    assert "  [s1,s2]     8:     target.save(record)" in requests[0]
+    assert swept.dismissed == {EXPORT: "the outer one is a socket"}
+    impact = Impact(TARGET.name, (EXPORT, inner), (), 0, {})
+    assert impact.remaining(swept.dismissed) == {(JOBS, "export")}
+
+
 async def test_an_empty_answer_and_a_failed_request_keep_every_site() -> None:
     """A model that dismisses nothing keeps all. A model that fails keeps all too, and the
     result says how many places the failed request was about."""
@@ -287,3 +327,56 @@ async def test_codalu_reports_the_sites_of_the_scenario(tmp_path: Path) -> None:
         await service.close()
     assert impact is not None and impact.target == TARGET.name
     assert impact.sites == SITES
+
+
+async def opened(tmp_path: Path, scenario: str) -> tuple[CodaluService, ViewLedger, str]:
+    """Open a scenario in the real program.
+
+    Args:
+        tmp_path: The directory to copy the scenario's files into.
+        scenario: The scenario's folder, relative to `test-scenarios`.
+
+    Returns:
+        The service, which the caller closes, a ledger on it and the present view.
+    """
+    files = scenario_files(scenario)
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, "utf-8")
+    service = CodaluService(tmp_path, BINARY, plain)
+    ledger = ViewLedger(service, lambda also: scope_of(sorted(files), lambda name: False))
+    return service, ledger, await ledger.present()
+
+
+async def test_codalu_names_the_class_of_a_unit_and_what_it_inherits_from(
+    tmp_path: Path,
+) -> None:
+    """In the scenario `declared_base_type`, `Audit.emit` belongs to `Audit`, which
+    inherits from `logging.Handler`; codalu has not read `logging`, so that class's own
+    base classes are not known. The class `Audit` itself has the same lineage. The
+    function `send` belongs to no class."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    service, ledger, view = await opened(tmp_path / "a", "codalu/declared_base_type")
+    try:
+        expected = Lineage("logs.audit.Audit", ("logging.Handler",), ("logging.Handler",))
+        assert await lookups.lineage(ledger, view, "logs.audit.Audit.emit") == expected
+        assert await lookups.lineage(ledger, view, "logs.audit.Audit") == expected
+        assert await lookups.lineage(ledger, view, "logs.use.send") is None
+        assert await lookups.lineage(ledger, view, "logs.use.no_such_unit") is None
+    finally:
+        await service.close()
+    # Classes of the project: the scenario `search_and_codalu_differ` has
+    # `Disk(Store)`, `Store(Base)` and `Cache` without a base class.
+    service, ledger, view = await opened(tmp_path / "b", "codalu/search_and_codalu_differ")
+    try:
+        store, base = "app.store.Store", "app.store.Base"
+        assert await lookups.lineage(ledger, view, "app.store.Disk") == Lineage(
+            "app.store.Disk", (store, base), ()
+        )
+        assert await lookups.lineage(ledger, view, f"{store}.save") == Lineage(store, (base,), ())
+        assert await lookups.lineage(ledger, view, "app.store.Cache.save") == Lineage(
+            "app.store.Cache", (), ()
+        )
+    finally:
+        await service.close()

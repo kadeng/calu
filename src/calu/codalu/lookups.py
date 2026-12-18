@@ -58,6 +58,24 @@ class Site:
     signature: str = ""
     """The signature of `unit` as codalu read it, decorators included; "" for the top level
     and for a unit codalu's outline does not list."""
+    column: int = 0
+    """The column the site's expression starts in, as codalu counts it. It tells two sites
+    on one line apart."""
+
+
+@dataclass(frozen=True)
+class Lineage:
+    """The class a unit belongs to, and the classes that class inherits from."""
+
+    owner: str
+    """codalu's id of the class: the unit itself if it is a class, else the class directly
+    around it."""
+    ancestors: tuple[str, ...]
+    """codalu's id of every class `owner` inherits from, directly or through another, the
+    nearest first."""
+    undeclared: tuple[str, ...]
+    """Those of `ancestors` whose declaration codalu has not read, such as a class of a
+    library. What they inherit from is not known, so `ancestors` ends there."""
 
 
 CONVENTION = "convention"
@@ -436,6 +454,7 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
                 reason=str(raw["reason"]),
                 decorates=await outlines.local(path, str(decorated)) if decorated else "",
                 signature=await outlines.signature(path, owner),
+                column=int(raw.get("column") or 0),
             )
         )
     gaps = tuple(
@@ -455,3 +474,43 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
             for witness in obligation.get("witnesses", ())
         ),
     )
+
+
+async def lineage(ledger: ViewLedger, view: str, target: str) -> Lineage | None:
+    """Ask codalu which class a unit belongs to and what that class inherits from.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        target: codalu's id of the unit (`Impact.target`).
+
+    Returns:
+        The class and its ancestors. None if the unit is neither a class nor directly
+        inside one, and if codalu refused a request.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    try:
+        described = (await ledger.ask("unit", view=view, target=target))["definition"]
+        bases: Mapping[str, Sequence[str]] = (await ledger.ask("types", view=view))["types"]
+    except CodaluRefused:
+        return None
+    owner = target
+    if owner not in bases:
+        # A member: the class around it has the unit's id with its own name at the end.
+        name = str(described["unit"]["name"]) if described else ""
+        around = described.get("enclosing_class") if described else None
+        if not around or not name or not target.endswith(name):
+            return None
+        owner = target[: len(target) - len(name)] + str(around["name"])
+        if owner not in bases:
+            return None
+    ancestors: list[str] = []
+    waiting = list(bases[owner])
+    while waiting:
+        base = waiting.pop(0)
+        if base not in ancestors:
+            ancestors.append(base)
+            waiting.extend(bases.get(base, ()))
+    return Lineage(owner, tuple(ancestors), tuple(a for a in ancestors if a not in bases))

@@ -45,7 +45,7 @@ from pydantic_ai import Agent, UsageLimits
 from pydantic_ai.models import Model
 from pydantic_ai.settings import ModelSettings
 
-from calu.codalu.lookups import Site
+from calu.codalu.lookups import Lineage, Site
 from calu.defaults.instructions import site_sweep_instructions
 from calu.markdown import fence
 from calu.models import run_bounded
@@ -81,6 +81,10 @@ class Target:
     """The unit's contract before the change: its signature and doc comment."""
     after: str
     """The contract now."""
+    lineage: Lineage | None = None
+    """The unit's class and what it inherits from; None for a unit that belongs to no
+    class. The model needs it to tell whether a declared type at a place rules the unit
+    out: an object of a subclass passes for its base class."""
 
 
 class Dismissal(BaseModel):
@@ -110,7 +114,7 @@ class Swept:
     dismissed: Mapping[Site, str] = field(default_factory=dict[Site, str])
     """Site -> the model's reason, for each site the model dismissed."""
     asked: int = 0
-    """How many sites were put to the model."""
+    """How many sites the requests showed, those of a request that failed included."""
     problem: str = ""
     """Why some sites were not put to the model, or got no answer; "" if all were asked
     and every request was answered."""
@@ -129,11 +133,12 @@ class _Chunk:
 def _chunks(sites: Sequence[Site], lines_of: LinesOf) -> tuple[list[_Chunk], int]:
     """Render the sites as chunks of a listing, one per cause and file.
 
-    The sites are numbered `s1`, `s2`, ... in the order cause, file, line. Inside a chunk
-    each unit is named once, with its signature, and each site is shown with
+    The sites are numbered `s1`, `s2`, ... in the order cause, file, line, column. Inside a
+    chunk each unit is named once, with its signature, and each site is shown with
     `CONTEXT_LINES` lines before and after it. Sites of one unit whose lines overlap or
     touch share one run of lines. A site line has its id in front and a `:` after the line
-    number; a context line has a `-`.
+    number; a context line has a `-`. A line with several sites has all their ids, from
+    left to right (`[s5,s6]`).
 
     Args:
         sites: The sites.
@@ -143,7 +148,9 @@ def _chunks(sites: Sequence[Site], lines_of: LinesOf) -> tuple[list[_Chunk], int
         The chunks in the order of the numbering, and how many sites are not shown because
         their file or line could not be read.
     """
-    ordered = sorted(sites, key=lambda site: (site.reason, site.path, site.line, site.unit))
+    ordered = sorted(
+        sites, key=lambda site: (site.reason, site.path, site.line, site.column, site.unit)
+    )
     numbered = {f"s{number}": site for number, site in enumerate(ordered, start=1)}
     groups: dict[tuple[str, str], dict[str, Site]] = {}
     hidden = 0
@@ -162,7 +169,9 @@ def _chunks(sites: Sequence[Site], lines_of: LinesOf) -> tuple[list[_Chunk], int
             signature = next(iter(mine.values())).signature
             head = " ".join(signature.split()) or (unit or "(top level of the file)")
             parts.append(f"{path} · {head}")
-            marks = {site.line: name for name, site in mine.items()}
+            marks: dict[int, list[str]] = {}
+            for name, site in mine.items():
+                marks.setdefault(site.line, []).append(name)
             shown: set[int] = set()
             for line in marks:
                 first, last = max(1, line - CONTEXT_LINES), min(len(lines), line + CONTEXT_LINES)
@@ -171,9 +180,9 @@ def _chunks(sites: Sequence[Site], lines_of: LinesOf) -> tuple[list[_Chunk], int
             for number in sorted(shown):
                 if previous and number != previous + 1:
                     parts.append("  ...")
-                name = marks.get(number, "")
-                tag = f"[{name}]" if name else ""
-                mark = ":" if name else "-"
+                names = marks.get(number, ())
+                tag = f"[{','.join(names)}]" if names else ""
+                mark = ":" if names else "-"
                 parts.append(f"  {tag:>7} {number:>5}{mark} {lines[number - 1]}".rstrip())
                 previous = number
         chunks.append(_Chunk(cause, "\n".join(parts), ids))
@@ -187,10 +196,20 @@ def _head(target: Target) -> str:
         target: The unit.
 
     Returns:
-        Its name and file, and its contract before the change and now, each quoted.
+        Its name and file; for a unit of a class, the class and every class it inherits
+        from, with those named whose own base classes are not known; and its contract
+        before the change and now, each quoted.
     """
+    belongs = ""
+    if target.lineage is not None:
+        known = target.lineage
+        inherits = ", ".join(f"`{name}`" for name in known.ancestors) or "no other class"
+        belongs = f" It belongs to the class `{known.owner}`, which inherits from: {inherits}."
+        if known.undeclared:
+            unknown = ", ".join(f"`{name}`" for name in known.undeclared)
+            belongs += f" What these inherit from is not known: {unknown}."
     return (
-        f"# The changed unit\n\n`{target.name}`, defined in `{target.path}`.\n\n"
+        f"# The changed unit\n\n`{target.name}`, defined in `{target.path}`.{belongs}\n\n"
         f"Its contract before the change:\n\n{fence(target.before)}\n\n"
         f"Its contract now:\n\n{fence(target.after)}"
     )

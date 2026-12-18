@@ -397,11 +397,14 @@ async def _users(
         undecided = impact.undecided()
         if not undecided:
             return impact, None
+        # The model has to know what the unit's class inherits from: a place whose object
+        # is declared as one of those classes may well use the unit.
+        lineage = await lookups.lineage(ledger, present, impact.target)
         paths = {site.path for site in undecided}
         lines = await anyio.to_thread.run_sync(_read_lines, checkout.root, paths)
         if await ledger.present() != present:
             return impact, Swept(problem="the files changed while the places were read")
-    target = Target(impact.target, change.path, change.before, change.after)
+    target = Target(impact.target, change.path, change.before, change.after, lineage)
     return impact, await _sweeper(session).triage(target, undecided, lines.get)
 
 
