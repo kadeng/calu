@@ -2660,7 +2660,9 @@ Codalu parses files that Claude writes, so Calu starts it with as little as it n
 - as the session's user, not as root, when Calu runs with `--sudo` or `--user`;
 - without the checkers' API keys and Calu's own secrets in its environment;
 - inside bubblewrap if `bwrap` can start a sandbox: every file read-only, no network,
-  Calu's own directories hidden. `calu doctor` says whether it can on this machine.
+  Calu's own directories hidden. `calu doctor` says whether it can on this machine. When
+  it cannot, Codalu runs without a sandbox, and Calu's log has one line per project
+  directory that says so and why ("codalu reads … without a sandbox").
 
 `calu codalu shadow` reads what the sessions stored in shadow mode. It prints how many
 units each side would send to review per changed unit, how long each took, and the units to
