@@ -1423,6 +1423,21 @@ What an installation loses without the program is what section 4.4 accepts for l
 without an adapter, and it now holds for every language: files are judged whole, and every
 hit of the word search goes to the judge.
 
+The whole installer was run for real with the option, twice, as root in a fresh
+`ubuntu:24.04` container that had `curl`, `git`, a C toolchain and rustup's `cargo`, from
+a clone of the branch (`--source file:///src --ref feature/codalu-integration`):
+
+| What | Result |
+|---|---|
+| The installer | status 0; rustup fetched the pinned toolchain 1.98.1 during the build |
+| The record `calu-install-source` | `source=`, `ref=` and `codalu=1` |
+| `_bin/codalu protocol-version` | 1 |
+| `calu doctor` on a project of one Python file | "ok codalu: … read 1 of 1 file(s) … It reads Python" |
+| Size of the program | 77.7 MB in the first run, because the release profile keeps line tables; the installer now builds with `--config profile.release.strip=true`, and the second run gave 11.6 MB |
+
+`calu upgrade` with the option was not run for real; its test runs the installer with a
+made-up `cargo`.
+
 **Containers.** The concept has the dev container build Codalu with the pinned toolchain.
 A container usually has no Rust compiler, and the pinned one is a download of several
 hundred megabytes per image. Built instead: `calu container join` copies the host's

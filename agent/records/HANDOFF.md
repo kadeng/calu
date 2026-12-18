@@ -58,8 +58,12 @@ Where it stands:
   `_follow_command_changes`, the client `calu.refindex.lsp` with `servers.py`, and two
   settings that nothing reads.
 - `install.sh --with-codalu` builds the program with the `cargo` on the path into calu's
-  package (`calu/_bin/codalu`), and `calu upgrade` builds it again. The build step ran
-  once for real into a scratch directory; the whole installer was not run.
+  package (`calu/_bin/codalu`), and `calu upgrade` builds it again. The whole installer
+  ran for real twice, as root in a fresh `ubuntu:24.04` container with rustup's cargo,
+  from a clone of the branch: it ended with status 0, the record had `codalu=1`, the
+  program answered `protocol-version` with 1, and `calu doctor` on a small project
+  reported codalu as usable. The program is built with its symbols stripped (12 MB; it
+  was 78 MB). `calu upgrade` with the option was not run for real.
 - With "enforce" codalu's answer decides for a changed function, method or class
   (`codalu_link._enforced`), and the sweep takes out the unknown places a model can prove
   unrelated (`calu.codalu.sweep`). The search answers where codalu does not decide.
