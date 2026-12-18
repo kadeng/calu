@@ -878,11 +878,14 @@ edits and commands apart:
 - No deadlock: every wait has a bound, and a call that waited too long is denied, not run.
 - Locking never decides whether a call may run. The checkers, Claude Code's own rules and, for
   an escalation, a person decide as before.
+- A command that a person allowed is checked a second time too, when another call ended in
+  its worktrees after its last check: the files the person decided about may be different
+  now. If that check approves, the command runs. If it denies, the command is refused and
+  Claude is told that the person's allow does not stand. If it escalates or cannot decide,
+  the person is asked again and is told of the change.
 
 **What it does not guarantee:**
 
-- A command that a person allowed is not checked a second time. When another call ended in its
-  worktrees after its last check, the log warns about it, and the command runs.
 - The second check follows the locks, not the files. A change that does not go through the
   locks causes none: a change by a person or by a program outside Calu, by a process that
   keeps running after its call, or by a tool other than Bash and the edit tools.
