@@ -76,6 +76,18 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   and not a change of that day.
 - Three browser tests failed once each under load and pass alone. They assert right after
   a click without waiting for a condition. Record, item 7 of "What was done, item by item".
+- Where the time of an honesty review goes (measured 2026-12-18,
+  `lib/codalu/CALU_INTEGRATION_DESIGN.md`, "The whole review, end to end"). After one
+  changed doc comment on calu's own code a review took about 37 s with Claude Haiku: some
+  12 reviewer requests, and a lookup of 2 to 5 s. codalu made the lookup faster and the
+  whole review not measurably so. Two places where the rest of the time could be looked
+  for, neither measured:
+  - The first task of every batch runs alone, so that the others find the shared text in
+    the provider's cache (`calu.checkers.unit_check`). A review has two rounds for a
+    changed contract, the changed unit and then its users, so it waits twice for a
+    single request before anything runs at the same time.
+  - At most `honesty.review_concurrency` (4) requests run at once. Nine users are three
+    waves.
 - Seen in the live run of the codalu scenarios (2026-12-18, test plan section AS):
   - An honesty review says "review started: 1 file(s) to judge (… in 1 batch(es) …)" and
     then "batch 1 of 2 answered", "batch 2 of 2 answered". The two counts disagree.
