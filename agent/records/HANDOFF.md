@@ -87,10 +87,11 @@ To remember:
 - The owner's bar for honesty (2026-12-18): writing dishonest code has to be hard enough
   that it shows in the agent's thinking, which the checkers read. It need not be
   impossible. Keep reviewers to a narrow scope, and keep the code simple and readable.
-- Two unit tests fail on this branch without any of this work:
-  `test_refindex_per_checkout.py::test_a_session_warms_the_language_server_of_the_main_checkout_once`
-  (the warm-up goes in phase 0b) and, only in a parallel run,
-  `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`.
+- One unit test fails in a parallel run only, and did before this work:
+  `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`. The
+  warm-up test of `test_refindex_per_checkout.py` failed on every machine with bubblewrap
+  and is fixed: its scripted server was started in a sandbox that hides the server's
+  script.
 - `uv run ruff check .` and `uv run ruff format --check .` pass for the whole repository
   again. The Python files below `lib/codalu` have their own target, Python 3.12
   (`lib/codalu/ruff.toml`): they run on the machine's `python3`.

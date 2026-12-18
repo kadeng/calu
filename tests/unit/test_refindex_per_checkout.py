@@ -278,13 +278,17 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
 
 @pytest.mark.anyio
 async def test_a_session_warms_the_language_server_of_the_main_checkout_once(
-    repo: Path, tmp_path_factory: pytest.TempPathFactory
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With `honesty.judging` "units", `_warm_servers` starts the language server of the
     main checkout's language and asks it about the largest file, ahead of any review. A
     second call asks nothing. With `honesty.warm_language_servers` off, or with
     `honesty.judging` "edits", no server is started. The server is the scripted one, a
-    child process of the test, and is stopped at the end."""
+    child process of the test, and is stopped at the end. It is started without
+    bubblewrap: in a sandbox it could not read its script, which lies outside the
+    project."""
+    # The session is told that no sandbox can start, so it starts the server without one.
+    monkeypatch.setattr("calu.refindex.launch.sandbox_problem", lambda root: "none in this test")
     span = {"start": {"line": 3, "character": 0}, "end": {"line": 4, "character": 0}}
     plan = tmp_path_factory.mktemp("plan") / "script.json"
     plan.write_text(
