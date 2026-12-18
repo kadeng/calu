@@ -2218,10 +2218,14 @@ export function applyEvents(state: ViewState, events: readonly ViewEvent[]): Vie
   return events.reduce(applyEvent, state);
 }
 
-/** Methods of recorded events that describe the live session and are taken from the snapshot. */
+/**
+ * Methods of recorded events that describe the live session and are taken from the snapshot.
+ * `log` is not among them: a warning or an error is a notice of the transcript, at its place.
+ * So the warnings of a session's start, which come before an editor attaches, are shown, and
+ * a reload shows the notices that were there before it.
+ */
 const NOT_REPLAYED = new Set([
   'session.state',
-  'log',
   'chat.queue',
   'auto_escalate.changed',
   'pause.changed',
