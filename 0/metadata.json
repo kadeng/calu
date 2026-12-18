@@ -1,0 +1,96 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA40VG3AR7WP7HXYRJG8Q1HH",
+  "session_id": "c062f9ec-b35e-4986-9b0a-307fd1775acc",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-18T07:28:56.964429739Z",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 4,
+  "save_step_count": 2,
+  "files_touched": [
+    "lib/codalu/crates/codalu-core/src/lib.rs",
+    "lib/codalu/crates/codalu-core/src/resolve/impact.rs",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/client.py",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/lib.rs",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/list.ts",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/store.py",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/client.py",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/lib.rs",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/list.ts",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/store.py",
+    "lib/codalu/tests/test_pyo3.py",
+    "src/calu/codalu/lookups.py",
+    "src/calu/refindex/search.py",
+    "src/calu/session/codalu_link.py",
+    "test-scenarios/codalu/same_word_other_language/README.md",
+    "test-scenarios/codalu/same_word_other_language/native/src/lib.rs",
+    "test-scenarios/codalu/same_word_other_language/src/shop/__init__.py",
+    "test-scenarios/codalu/same_word_other_language/src/shop/clean.py",
+    "test-scenarios/codalu/same_word_other_language/src/shop/client.py",
+    "test-scenarios/codalu/same_word_other_language/src/shop/store.py",
+    "test-scenarios/codalu/same_word_other_language/web/list.ts",
+    "tests/unit/test_codalu_enforce.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-fable-5-2",
+  "turn_id": "d590be928f69",
+  "checkpoint_transcript_start": 13226,
+  "transcript_lines_at_start": 13226,
+  "compact_transcript_start": 907,
+  "token_usage": {
+    "input_tokens": 134,
+    "cache_creation_tokens": 122366,
+    "cache_read_tokens": 30525727,
+    "output_tokens": 73430,
+    "api_call_count": 63,
+    "subagent_tokens": {
+      "input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "api_call_count": 0
+    }
+  },
+  "redaction": {
+    "replacements": 562,
+    "layers": {
+      "betterleaks": 109,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 68,
+      "credentialed_uri": 5,
+      "entropy": 385,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "prompt-skill-claude-code-goal-2026-12-17T23:57:34.238009715Z",
+      "event_type": "prompt_invocation",
+      "skill": {
+        "name": "goal"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "prompt_slash_command",
+        "confidence": "explicit"
+      },
+      "turn_id": "b230095dc35e",
+      "timestamp": "2026-12-17T23:57:34.238009715Z",
+      "native": {
+        "command": "/goal"
+      },
+      "collapse": {
+        "target": "user_message",
+        "label": "/goal",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 12
+  }
+}

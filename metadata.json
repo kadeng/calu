@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA40VG3AR7WP7HXYRJG8Q1HH",
+  "strategy": "manual-commit",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "lib/codalu/crates/codalu-core/src/lib.rs",
+    "lib/codalu/crates/codalu-core/src/resolve/impact.rs",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/client.py",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/lib.rs",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/list.ts",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/after/store.py",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/client.py",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/lib.rs",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/list.ts",
+    "lib/codalu/test-scenarios/cross-language/foreign_sites/before/store.py",
+    "lib/codalu/tests/test_pyo3.py",
+    "src/calu/codalu/lookups.py",
+    "src/calu/refindex/search.py",
+    "src/calu/session/codalu_link.py",
+    "test-scenarios/codalu/same_word_other_language/README.md",
+    "test-scenarios/codalu/same_word_other_language/native/src/lib.rs",
+    "test-scenarios/codalu/same_word_other_language/src/shop/__init__.py",
+    "test-scenarios/codalu/same_word_other_language/src/shop/clean.py",
+    "test-scenarios/codalu/same_word_other_language/src/shop/client.py",
+    "test-scenarios/codalu/same_word_other_language/src/shop/store.py",
+    "test-scenarios/codalu/same_word_other_language/web/list.ts",
+    "tests/unit/test_codalu_enforce.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 134,
+    "cache_creation_tokens": 122366,
+    "cache_read_tokens": 30525727,
+    "output_tokens": 73430,
+    "api_call_count": 63,
+    "subagent_tokens": {
+      "input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "api_call_count": 0
+    }
+  },
+  "redaction": {
+    "replacements": 562,
+    "layers": {
+      "betterleaks": 109,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 68,
+      "credentialed_uri": 5,
+      "entropy": 385,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
