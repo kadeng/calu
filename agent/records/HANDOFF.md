@@ -37,8 +37,12 @@ PLAN D347; not on `main`):
 
 1. Done: the task of a unit in the per-unit review ends with the contracts of what the
    unit calls or reads, from codalu's `callees` (`lookups.uses`, `codalu_link._uses`,
-   `unit_check.UnitUses`; scenario `test-scenarios/codalu/callee_contracts`). Not run
-   with a real model yet: whether the reviewer then reads fewer files is unmeasured.
+   `unit_check.UnitUses`; scenario `test-scenarios/codalu/callee_contracts`). Measured
+   once with Haiku on that scenario (`test-plan.md`, AV1): with the contracts the task
+   took one model request and no tool call, without them two requests and a read of the
+   callee's file, with the same verdict. Not measured on a real change of a real
+   project; `tests/unit/test_codalu_review_live.py` is the harness for that, and it is
+   a large run to ask the owner about first.
    The checkers' read tools of the design's section 6.7 are not built.
 2. Done: the session's debug log (`debug_log.level` DEBUG) explains a whole honesty
    review. `DOCUMENTATION.md`, "The debug log", has the table of the lines to look for,
@@ -57,9 +61,8 @@ PLAN D347; not on `main`):
 3. Half done: start-up warnings in VSCode. The chat and the web chat pane now show the
    warnings and errors of a replay as notices at their place (`log` is no longer in
    `NOT_REPLAYED`, `extensions/vscode/src/shared/viewState.ts`; the pane's bundle is
-   rebuilt). Tested in the reducer's unit test only: a look in the desktop
-   `calu-uitest-3` is owed (scenario MS3 of
-   `agent/ui-test/scenarios/12-codalu-mode-switch.md` was open for exactly this).
+   rebuilt). Seen in the desktop `calu-uitest-3`, in VSCode, after a reload and in the
+   web chat pane (scenario MS6, `test-plan.md` AV3).
    Not done, the owner's decision: which warnings go. The default configuration, with
    the sandbox tools installed and the keys set, raises one at every start: "the
    sandbox blocks every outgoing connection of a command ..."

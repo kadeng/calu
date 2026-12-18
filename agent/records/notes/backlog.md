@@ -105,8 +105,8 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
     probe does not try what the sandbox needs.
 - Seen in the UI run and the live pass of 2026-12-18 (`test-plan.md`, sections AT and
   AU). None of them comes from the codalu work:
-  - Fixed on 2026-12-18 (PLAN D347, part 3), in the reducer and its unit test; not yet
-    looked at in the desktop: the VSCode chat showed no start-up warning of a session
+  - Fixed on 2026-12-18 (PLAN D347, part 3) and seen in the desktop (`test-plan.md`,
+    AV3): the VSCode chat showed no start-up warning of a session
     that the editor starts. The extension left `log` events out of a replay, and the
     session has sent its warnings before the editor attaches. The chat now shows the
     warnings and errors of a replay as notices at their place.
