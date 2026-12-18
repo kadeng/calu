@@ -108,8 +108,9 @@ Where it stands:
   `verdict`, and only "uses something else" dismisses (`calu.codalu.sweep.Dismissal`,
   one paragraph in `site-sweep.md`, a scripted test). The second run dismissed 0 of
   the 556 and still 1,362 of 3,086 undecided places. Each is one run with one small
-  model. The two scripts are scratch files and not in the repository; the design's
-  build notes say how the measurement is made.
+  model. `scripts/manual/sweep_against_trace.py MODEL REPORT [--units N]` repeats the
+  measurement for any model (`docs/TESTING.md`); the two rows were taken with scratch
+  scripts before it existed.
 - The older sketch `src/calu/refindex/codalu.py` and `lib/codalu/tools/benchmark_calu.py`
   are deleted.
 - codalu itself got four changes on this branch: the protocol version, gaps that name
@@ -160,9 +161,9 @@ Next steps:
 
 1. More live runs of the sweep before a project enforces: a TypeScript project, and the
    reviewer model a session would use. The measurement against observed calls is the
-   one to repeat (the design's build notes, "The sweep against calls that really
-   happened"); as a tool in `lib/codalu/tools` it would be repeatable, which it is not
-   now. Change the instructions only for a behaviour seen there, with a test.
+   one to repeat: `scripts/manual/sweep_against_trace.py` (the design's build notes,
+   "The sweep against calls that really happened"). Change the instructions only for
+   a behaviour seen there, with a test.
 2. Of `changes(judged, present)` two things are left: the names of a file that was
    deleted since it was judged (`ViewLedger.present(also=...)` is there for it and has
    no caller), and the obligations and protocol matches of the reply, which belong to
