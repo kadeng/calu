@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b1tpfchcw</task-id>
+<tool-use-id>toolu_01RMkSbCA2kPSXdvdAKYy2PV</tool-use-id>
+<output-file>/tmp/claude-1000/-home-klondenberg-projects-calu3/c062f9ec-b35e-4986-9b0a-307fd1775acc/tasks/b1tpfchcw.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the database test run" completed (exit code 0)</summary>
+</task-notification>
