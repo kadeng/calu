@@ -8,8 +8,8 @@
 
 use super::{
     File, Map, Set, Site, SiteKind, Unit, View, Witness, bare, calls, indexed_path, join, last,
-    matches_target, parent, python_builtin, python_exports, relative_in, transfers, types,
-    unscoped,
+    matches_target, parent, python_builtin, python_exception, python_exports, relative_in,
+    transfers, types, unscoped,
 };
 use crate::Access;
 use rayon::prelude::*;
@@ -109,9 +109,15 @@ impl View {
     /// classes.
     ///
     /// A class is itself a callable that returns its instance. So a value declared
-    /// `Callable[P, R]` can hold class `C` only if an instance of `C` is an `R`. When `R` is
-    /// only `None` or built-in types, and `C` is an ordinary class of the project with a
-    /// plain constructor, no instance of `C` is an `R`.
+    /// `Callable[P, R]` can hold class `C` only if an instance of `C` is an `R`. That is
+    /// decided per arm of `R`, for a class `C` whose ancestors are all known
+    /// (`nominal_python_class`):
+    ///
+    /// | Arm of `R` | An instance of `C` is one |
+    /// |---|---|
+    /// | `None` or a built-in type | never |
+    /// | a class whose ancestors are all known | exactly when the arm is `C` or an ancestor of `C` |
+    /// | anything else | not known |
     ///
     /// Args:
     /// - `types`: Resolved candidate types of the called expression.
@@ -119,18 +125,56 @@ impl View {
     ///
     /// Returns:
     /// True only when there is at least one candidate type, every one is a library
-    /// `Callable` whose kept return type is `None` or built-in
-    /// (`types::kept_callable_return`), and every class is an ordinary instance type
-    /// (`python_instance`) with a plain constructor (`plain_constructor`). A class with a
-    /// metaclass, a decorator or a base outside the project is never ruled out this way.
+    /// `Callable` with a kept return type (`types::kept_callable_return`), every class is
+    /// a `nominal_python_class`, and by the table no instance of any of the classes is
+    /// any arm. A class with a metaclass, a decorator or an unknown base is never ruled
+    /// out this way, and neither is a call through a value that may return a protocol or
+    /// a class with such an ancestor.
     pub(super) fn callable_cannot_construct(&self, types: &[String], classes: &Set<&str>) -> bool {
-        !types.is_empty()
-            && types
-                .iter()
-                .all(|ty| types::kept_callable_return(ty).is_some())
-            && classes
-                .iter()
-                .all(|class| self.python_instance(class) && self.plain_constructor(class))
+        if types.is_empty() || !classes.iter().all(|class| self.nominal_python_class(class)) {
+            return false;
+        }
+        types.iter().all(|ty| {
+            types::kept_callable_return(ty).is_some_and(|arms| {
+                arms.iter().all(|arm| {
+                    types::is_none_or_builtin(arm)
+                        || (self.nominal_python_class(arm)
+                            && classes
+                                .iter()
+                                .all(|class| !self.linearizations[*class].iter().any(|c| c == arm)))
+                })
+            })
+        })
+    }
+
+    /// Check that a Python class is created the plain way and has only known ancestors.
+    ///
+    /// For such a class, calling it gives an instance of it, and that instance is an
+    /// instance of exactly the classes in its linearization. A metaclass or a decorator
+    /// can make the call return something else. A protocol admits values by their shape.
+    /// A base Codalu hasn't read could be a `str`, or could register other classes as its
+    /// own.
+    ///
+    /// Args:
+    /// - `class`: Qualified class name.
+    ///
+    /// Returns:
+    /// True when `class` has a linearization in which every entry is `object`, one of
+    /// Python's built-in exception classes (`python_exception`), or a Python class Codalu
+    /// has read that is no protocol and has no decorator and no metaclass.
+    pub(super) fn nominal_python_class(&self, class: &str) -> bool {
+        self.linearizations.get(class).is_some_and(|order| {
+            order.iter().all(|c| {
+                matches!(c.as_str(), "object" | "builtins.object")
+                    || python_exception(c)
+                    || (!self.protocols.contains(c)
+                        && self.bases.contains_key(c)
+                        && self.defs[c].0.ends_with(".py")
+                        && self.unit(c).is_some_and(|u| {
+                            u.decorators.is_empty() && calls::class_metaclass(u).is_none()
+                        }))
+            })
+        })
     }
 
     /// Check that a Python annotation describes an ordinary instance.

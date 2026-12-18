@@ -163,6 +163,84 @@ def make(): return Factory[int]()
                     len(r.sites(target, old=old, kind="construct", owner="app.run")), 11
                 )
 
+    def test_callable_return_class_rules_out_other_classes(self):
+        """A value declared to return a class can only be that class or one below it.
+
+        The scenario `python/callable_return_class` calls thirteen parameters of `run`,
+        each declared as a `Callable` with another return type. The two states differ in
+        one line: `Both(Plain)` becomes `Both(Plain, Shape)`.
+        """
+        lone, plain, shape = (f"shapes.{name}.__init__" for name in ("Lone", "Plain", "Shape"))
+        refused, decode = "errors.Refused.__init__", "errors.Decode.__init__"
+        r = self.compare_scenario(
+            "python/callable_return_class", [lone, plain, shape, refused, decode]
+        )
+        returns = {
+            "none": "None",
+            "shape": "shapes.Shape",
+            "plain": "shapes.Plain",  # imported as `Call` from collections.abc
+            "lone": "shapes.Lone",
+            "refused": "errors.Refused",  # named through its module
+            "either": "shapes.Lone or shapes.Shape",
+            "maybe": "None or shapes.Lone",
+            "listed": "list[shapes.Shape]",
+            "aliased": "shapes.Shape",  # through a type alias of another file
+        }
+        # No return type of these proves anything: a protocol admits any class by its
+        # shape, a class below `abc.ABC` can register others, `type[Lone]` is no
+        # instance, and a type variable can be any class.
+        open_ended = {"named", "abstract", "typed", "generic"}
+
+        def ruled_out(target, old):
+            """Check the sites of `run` for one constructor and name the ruled-out ones.
+
+            Args:
+                target: The constructor.
+                old: True for the state before the edit.
+
+            Returns:
+                The expressions of `run` that cannot construct the target's classes.
+                Fails the test unless `run` has all thirteen sites, each one is
+                `ruled_out` or `unknown`, and each ruled-out one gives its declared
+                return type as the reason.
+            """
+            sites = r.sites(target, old=old, kind="construct", owner="app.run")
+            answers = {s["expression"]: s["answer"] for s in sites}
+            self.assertEqual(set(answers), set(returns) | open_ended)
+            self.assertLessEqual(set(answers.values()), {"ruled_out", "unknown"})
+            out = {e for e, answer in answers.items() if answer == "ruled_out"}
+            self.assertEqual(
+                {s["expression"]: s["reason"] for s in sites if s["answer"] == "ruled_out"},
+                {e: f"callable returns {returns[e]}" for e in out},
+            )
+            return out
+
+        for old in (True, False):
+            # `Lone` has no class below it: every value that returns another class, None
+            # or a list is ruled out; `either` and `maybe` may return a Lone.
+            self.assertEqual(
+                ruled_out(lone, old), {"none", "shape", "plain", "refused", "listed", "aliased"}
+            )
+            # `Shape.__init__` runs for Shape and Circle. `Both()` runs `Plain.__init__`.
+            self.assertEqual(
+                ruled_out(shape, old), {"none", "plain", "lone", "refused", "maybe", "listed"}
+            )
+            # A class below `Exception` is an ordinary instance type: it is neither None
+            # nor a list, and no Shape, Plain or Lone.
+            self.assertEqual(
+                ruled_out(refused, old),
+                {"none", "shape", "plain", "lone", "either", "maybe", "listed", "aliased"},
+            )
+            # `json.JSONDecodeError` is a base Codalu hasn't read: nothing is ruled out.
+            self.assertEqual(ruled_out(decode, old), set())
+        # `Plain.__init__` runs for Plain and Both. Before the edit neither is a Shape.
+        self.assertEqual(
+            ruled_out(plain, True),
+            {"none", "shape", "lone", "refused", "either", "maybe", "listed", "aliased"},
+        )
+        # After it `Both` is a Shape too, so a value that returns a Shape may be `Both`.
+        self.assertEqual(ruled_out(plain, False), {"none", "lone", "refused", "maybe", "listed"})
+
     def test_bound_method_or_function(self):
         """A dictionary method can't be the project function. A callback field still can."""
         source = """def get(key): return key

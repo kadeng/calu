@@ -466,6 +466,97 @@ fn bare(t: &str) -> &str {
         .next()
         .unwrap_or("")
 }
+/// Recognize Python's built-in exception classes by their resolved name.
+///
+/// An instance of one of them is no `None`, no built-in value such as a `str`, and no
+/// instance of a project class. So a project class that inherits from one, and from
+/// nothing else outside the project, has instances whose types are all known.
+///
+/// Args:
+/// - `name`: Resolved class name. A built-in resolves to its bare name or to
+///   `builtins.<name>`; a project class of the same short name resolves to its module
+///   path and is not one.
+///
+/// Returns:
+/// True for `BaseException`, `Exception` and the classes below them in Python's built-in
+/// exception hierarchy, warnings and exception groups included. False for every other
+/// name, an exception of a library module such as `json.JSONDecodeError` included.
+fn python_exception(name: &str) -> bool {
+    matches!(
+        name.strip_prefix("builtins.").unwrap_or(name),
+        "BaseException"
+            | "BaseExceptionGroup"
+            | "GeneratorExit"
+            | "KeyboardInterrupt"
+            | "SystemExit"
+            | "Exception"
+            | "ArithmeticError"
+            | "FloatingPointError"
+            | "OverflowError"
+            | "ZeroDivisionError"
+            | "AssertionError"
+            | "AttributeError"
+            | "BufferError"
+            | "EOFError"
+            | "ExceptionGroup"
+            | "ImportError"
+            | "ModuleNotFoundError"
+            | "LookupError"
+            | "IndexError"
+            | "KeyError"
+            | "MemoryError"
+            | "NameError"
+            | "UnboundLocalError"
+            | "OSError"
+            | "EnvironmentError"
+            | "IOError"
+            | "BlockingIOError"
+            | "ChildProcessError"
+            | "ConnectionError"
+            | "BrokenPipeError"
+            | "ConnectionAbortedError"
+            | "ConnectionRefusedError"
+            | "ConnectionResetError"
+            | "FileExistsError"
+            | "FileNotFoundError"
+            | "InterruptedError"
+            | "IsADirectoryError"
+            | "NotADirectoryError"
+            | "PermissionError"
+            | "ProcessLookupError"
+            | "TimeoutError"
+            | "ReferenceError"
+            | "RuntimeError"
+            | "NotImplementedError"
+            | "PythonFinalizationError"
+            | "RecursionError"
+            | "StopAsyncIteration"
+            | "StopIteration"
+            | "SyntaxError"
+            | "IndentationError"
+            | "TabError"
+            | "SystemError"
+            | "TypeError"
+            | "ValueError"
+            | "UnicodeError"
+            | "UnicodeDecodeError"
+            | "UnicodeEncodeError"
+            | "UnicodeTranslateError"
+            | "Warning"
+            | "BytesWarning"
+            | "DeprecationWarning"
+            | "EncodingWarning"
+            | "FutureWarning"
+            | "ImportWarning"
+            | "PendingDeprecationWarning"
+            | "ResourceWarning"
+            | "RuntimeWarning"
+            | "SyntaxWarning"
+            | "UnicodeWarning"
+            | "UserWarning"
+    )
+}
+
 /// Recognize nominal Python built-in values, including standard spelling
 /// variants for the collection types. Abstract mappings and protocols
 /// are deliberately outside this set.

@@ -199,16 +199,15 @@ pub(super) fn is_none_or_builtin(ty: &str) -> bool {
 /// - `ty`: Resolved type, as `annotation` returns it.
 ///
 /// Returns:
-/// The arms of the return type for a type such as `typing.Callable[str|None]`, which
-/// `annotation` produces only when every arm is `None` or a built-in type. `None` for
-/// a `Callable` without a kept return type and for every other type.
+/// The arms of the return type for a type such as `typing.Callable[str|None]` or
+/// `typing.Callable[app.Shape]`. `annotation` produces this form only when every arm
+/// is `None`, a built-in type or a class Codalu has read. `None` for a `Callable`
+/// without a kept return type and for every other type. The caller decides what the
+/// arms prove (`View::callable_cannot_construct`).
 pub(super) fn kept_callable_return(ty: &str) -> Option<Vec<&str>> {
     let (base, args) = suffix(ty, '[', ']')?;
     let arms = parts(args, '|');
-    (is_library_callable(base)
-        && !arms.is_empty()
-        && arms.iter().all(|arm| is_none_or_builtin(arm)))
-    .then_some(arms)
+    (is_library_callable(base) && !arms.is_empty()).then_some(arms)
 }
 
 /// Project the element type obtained by one step of iteration, destructuring, or indexing.
@@ -1273,16 +1272,22 @@ impl<'a> Lookup<'a> {
                         .collect();
                 }
                 "Callable" => {
-                    // A Python `Callable[P, R]` whose `R` is only `None` or built-in types
-                    // keeps that return type: a call through such a value cannot construct
-                    // an ordinary class (`View::callable_cannot_construct`). Every other
-                    // `Callable` loses its arguments, as before.
+                    // A Python `Callable[P, R]` keeps `R` when every arm of it is `None`, a
+                    // built-in type or a class Codalu has read: a call through such a
+                    // value can construct a class only if its instance is an `R`
+                    // (`View::callable_cannot_construct`). Every other `Callable` loses
+                    // its arguments, as before: an `R` that is `Any`, `object`, a type
+                    // variable, an awaitable or a class Codalu hasn't read proves nothing.
                     if f.language.is_python()
                         && is_library_callable(&name)
                         && let [_, ret] = items.as_slice()
                     {
                         let arms = self.annotation(f, scope, ret, depth + 1);
-                        if !arms.is_empty() && arms.iter().all(|arm| is_none_or_builtin(arm)) {
+                        if !arms.is_empty()
+                            && arms.iter().all(|arm| {
+                                is_none_or_builtin(arm) || self.view.bases.contains_key(arm)
+                            })
+                        {
                             return vec![format!("{name}[{}]", arms.join("|"))];
                         }
                     }
