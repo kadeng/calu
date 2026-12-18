@@ -180,18 +180,37 @@ Where it stands:
   their file, fast lookups for a scope listed file by file, and the rule for a declared
   `Callable` above.
 
-Waiting for the owner (Q29 in `PLAN.md` §11, with the detail in
-`notes/open-questions.md`):
+**The owner answered Q23 to Q29 on 2026-12-18** (requirement 113, PLAN D345). He also
+said: the branch is not merged to `main` yet, for a reason he will explain, and no
+implementation round starts until something else is done first, which he will explain
+too. So nothing below is started. The work his answers leave:
 
-- Whether `--with-codalu` stays an option, when calu's own repository enforces, whether
-  the narrower following of a changed import stands, and what becomes of the
-  language-server client that nothing uses now.
+1. Locking: a command a person allowed after an escalation is examined again under its
+   locks when its worktree changed meanwhile (today a warning only, `locking.md`
+   decision 23). Follow-up 1 of Q24 asks who examines it.
+2. A retry after a failed honesty review is refused for 3 s, not 60 s
+   (`review_runs.REVIEW_RETRY_S`, and the denial's text that names the time).
+3. `install.sh` installs the pinned Rust compiler and builds codalu from the sources of
+   the given repository and ref. Follow-up 1 of Q29 asks whether that is the default
+   and holds for a root installation.
+4. A switch for `honesty.codalu.mode` in the VSCode extension. The setting exists and
+   the web interface's settings form has it; check both by hand as well.
+5. Backlog, not this workstream: the human diffs that did not show up for the owner.
+
+Six follow-up questions wait for the owner in `notes/open-questions.md`: two each for
+Q24, Q25 and Q29.
+
+Still waiting for the owner:
+
+- When "enforce" becomes the default. He decides after his own manual tests; no count
+  of shadow rows is required any more.
 - Live shadow rows need the owner's installation, which no agent may touch: this branch
   installed with codalu (`sudo env "PATH=$PATH" bash install.sh --source <checkout>
   --ref feature/codalu-integration --with-codalu`, which needs `cargo` on that path),
   `calu setup` for migration 0014 and a restart of `calu serve`. The mode is "shadow"
   without a setting. `calu doctor <directory>` shows whether the program is found. The
-  design wants about 200 changed contracts before "enforce".
+  design wanted about 200 changed contracts before "enforce"; the owner said on
+  2026-12-18 not to worry about hard criteria.
 - This branch is not merged. A merge changes what every installation does: without the
   codalu program a review judges files whole from then on.
 
@@ -852,8 +871,8 @@ resuming sessions (`notes/backlog.md`); a faster one-shot command.
   whose `wake` is `off`. Ask when ARC is taken up.
 - Whether about 117 MB per folder's bridge is acceptable for eight folders.
 - Whether the session traces should replace the cover name as they are written.
-- The open questions Q23 to Q28 in `PLAN.md` §11. Ask them one at a time when the work
-  reaches them.
+- The follow-up questions to Q24, Q25 and Q29 in `notes/open-questions.md`; Q23 to Q29
+  themselves are answered (requirement 113).
 - Whether the PyCharm screenshot stays in the README now that the plugin is called
   unstable there.
 - Choices of Claude's the owner has not confirmed: `changes.check_edits` defaults to
