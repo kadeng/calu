@@ -1059,7 +1059,8 @@ def cmd_upgrade(
 
     Side effects: reads calu's install record and `direct_url.json`, downloads `install.sh`
     of the chosen branch from GitHub (one HTTPS request), and runs it with bash, which
-    reinstalls calu (as root: the root installation) and records the source again. It may
+    reinstalls calu (as root: the root installation) and records the source again. If the
+    record says the installation has codalu, the script also builds codalu again. It may
     offer `calu setup`, which asks on the terminal. Then it offers to install the same
     commit in the containers `calu container join` recorded (`_upgrade_containers`); a dry
     run only prints the recorded containers.
@@ -1097,6 +1098,7 @@ def cmd_upgrade(
         args.source or found.source,
         args.ref or found.ref,
         found.origin if not (args.source or args.ref) else "given on the command line",
+        found.codalu,
     )
     try:
         url = containers.installer_url(chosen.source, chosen.ref)

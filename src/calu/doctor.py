@@ -1221,8 +1221,9 @@ def codalu_findings(
                 "codalu",
                 False,
                 f"no program at `{where}`{unset}",
-                "Only needed with honesty.codalu.mode `shadow` or `enforce`. In a checkout of "
-                "calu's repository: `cargo build --locked --release` in `lib/codalu`, then set "
+                "Only needed with honesty.codalu.mode `shadow` or `enforce`. `install.sh "
+                "--with-codalu` builds it into calu's package. In a checkout of calu's "
+                "repository: `cargo build --locked --release` in `lib/codalu`, then set "
                 "honesty.codalu.binary to `lib/codalu/target/release/codalu`.",
             )
         ]

@@ -131,7 +131,16 @@ client. Two ways to install it:
 - **Options** (after `bash -s --` when piped): `--ref <branch, tag or commit>`, `--source <git
   repository>`, `--with-sandbox` (root only: bubblewrap and socat for Claude Code's sandbox,
   and on Ubuntu 23.10 and later the AppArmor profile that lets bubblewrap create user
-  namespaces).
+  namespaces), `--with-codalu` (also builds Codalu, the program behind
+  `honesty.codalu.mode`, and puts it into Calu's package).
+- **`--with-codalu`** needs `cargo`, Rust's build tool, on the path; the script installs
+  no compiler and stops before it installs anything when there is none. It clones the
+  same repository at the same ref into a temporary directory and runs `cargo build
+  --locked --release` in its `lib/codalu`. cargo downloads the crates that
+  `lib/codalu/Cargo.lock` pins from crates.io and runs their build scripts as the user who
+  runs the install script. Under `sudo` the path is root's, which usually has no cargo:
+  `sudo env "PATH=$PATH" bash install.sh --with-codalu` keeps yours, and the build then
+  runs as root. `calu upgrade` builds Codalu again for an installation made this way.
 - **A fork.** A script read from a pipe cannot tell which repository it came from, so the
   one-liner installs `https://github.com/kadeng/calu` unless you pass `--source`
   (`... | sudo bash -s -- --source https://github.com/you/calu`), and says so. Run from a
@@ -2668,14 +2677,20 @@ relies on it:
 | `shadow` | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers |
 | `enforce` (experimental) | from Codalu | Codalu decides. The search described above answers where Codalu has no answer |
 
-Calu does not ship the Codalu program yet. In a checkout of Calu's repository, build it and
-name it:
+Calu looks for the Codalu program inside its own package. The install script puts it there
+when it is run with `--with-codalu` ([Installation](#installation) says what that needs).
+Then:
+
+```bash
+calu config set honesty.codalu.mode shadow
+calu codalu shadow --explain
+```
+
+A checkout of Calu's repository can name a program it built itself instead:
 
 ```bash
 cd lib/codalu && cargo build --locked --release
 calu config set honesty.codalu.binary /path/to/calu/lib/codalu/target/release/codalu
-calu config set honesty.codalu.mode shadow
-calu codalu shadow --explain
 ```
 
 Calu looks for the program at the named path and nowhere else, so a `codalu` on the path or

@@ -103,19 +103,17 @@ section 8 and the build notes). Three things are the owner's to decide.
 
 **1. How the codalu program reaches an installation.** calu looks for it at
 `honesty.codalu.binary` and inside its own package (`calu/_bin/codalu`), nowhere else.
-Nothing puts it there yet, so only a checkout with a Rust compiler can use codalu.
 
-| Way | What it adds to what an installation trusts |
-|---|---|
-| `install.sh` builds it when `cargo` is on the path | The crates of `lib/codalu/Cargo.lock` from crates.io, compiled as the installing user (root for a root installation). No download of a compiler |
-| `install.sh` also installs the pinned compiler | A download of rustup and a toolchain by the installer, which today pins uv by its SHA-256 and takes nothing else |
-| A wheel with a prebuilt program per platform | A release pipeline that builds it; `install.sh` installs from git today, not from PyPI |
+| Way | What it adds to what an installation trusts | State |
+|---|---|---|
+| `install.sh --with-codalu` builds it with the `cargo` on the path | The crates of `lib/codalu/Cargo.lock` from crates.io and their build scripts, run as the installing user (root for a root installation). No download of a compiler | Built, as an option a person has to give |
+| `install.sh` also installs the pinned compiler | A download of rustup and a toolchain by the installer, which today pins uv by its SHA-256 and takes nothing else | Not built |
+| A wheel with a prebuilt program per platform | A release pipeline that builds it; `install.sh` installs from git today, not from PyPI | Not built |
 
-Claude's recommendation: the first way now, since it adds no download of a tool, and the
-wheel once a project outside this repository enforces. Nothing of this is built. The
-second cleanup (phase 0b: the language server's reference requests, the warm-up, three
-settings) waits for it, because an installation without the program would otherwise lose
-its outlines.
+The design (section 6.9) has `install.sh` build codalu whenever no prebuilt program fits.
+Claude made it an option, because a root installation would otherwise start to compile
+third-party crates as root without being asked. Open for the owner: keep it an option, or
+build by default; and whether the pinned compiler or the wheel is wanted.
 
 **2. When calu's own repository switches to "enforce".** The design asks for shadow rows
 from live sessions first, about 200 changed contracts with no unexplained difference.
