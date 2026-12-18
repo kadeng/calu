@@ -2374,6 +2374,9 @@ class HonestyState:
         them). Valid for the rules in `_skip_rules` only."""
         self._skip_rules: tuple[tuple[str, ...], ExcludedFiles] | None = None
         """The `excluded` and `excluded_files` that `_skipped` was computed for."""
+        self._probed: dict[str, tuple[tuple[int, int, int, int], bool]] = {}
+        """File -> (its size, change times and inode; whether it held no text for them).
+        `_no_text` reuses an entry while the file's status is the same."""
 
     @property
     def trusted_hashes(self) -> Mapping[str, TrustSource]:
@@ -2612,6 +2615,34 @@ class HonestyState:
         if _settled(seen):
             self._hashed[key] = (seen, ids)
         return ids
+
+    def _no_text(self, key: str, path: Path, status: os.stat_result) -> bool:
+        """Tell whether a regular file is not text, reusing the last answer while it is unchanged.
+
+        The answer is reused under the rule by which `_content` reuses a hash: the file's
+        size, change times and inode are the ones the answer was found for (`_signature`).
+        Then the file is not opened. An answer is only remembered for a file whose last
+        change is `SETTLE_NS` old.
+
+        Side effects: updates `_probed`.
+
+        Args:
+            key: The file, as `key` names it.
+            path: The file's path.
+            status: The file's `lstat` result, which the caller has just read.
+
+        Returns:
+            As `holds_no_text`.
+        """
+        seen = _signature(status)
+        remembered = self._probed.get(key)
+        if remembered is not None and remembered[0] == seen:
+            return remembered[1]
+        answer = holds_no_text(path)
+        self._probed.pop(key, None)
+        if _settled(seen):
+            self._probed[key] = (seen, answer)
+        return answer
 
     @_locked
     def holding(self, digests: Collection[str]) -> list[str]:
@@ -4268,6 +4299,12 @@ class HonestyState:
         index is behind, the path is also named in `restage`: staging the file again makes
         it reviewed.
 
+        Side effects: runs `git ls-files` twice and reads the status of every listed file.
+        A listed file is opened only if its size, change times or inode differ from those
+        of an earlier look, or its last change was less than `SETTLE_NS` before that look.
+        Otherwise its hash (`_content`) and the answer whether it is text (`_no_text`) are
+        reused.
+
         Returns:
             The unreviewed files. `everything` is set when there is no baseline that counts,
             and when git could not list the files (then with `problem`).
@@ -4337,9 +4374,10 @@ class HonestyState:
                 if not at_baseline:
                     found.add(key)
                 continue
-            if stat.S_ISREG(status.st_mode) and holds_no_text(top / inside):
+            if stat.S_ISREG(status.st_mode) and self._no_text(key, top / inside, status):
                 continue  # a jar, an image, compiled output: nothing a review can read
-            ids = self._content(key)
+            # `key` names the file whose status was just read, so it is not read again.
+            ids = self._content(key, status)
             if ids is None:
                 found.add(key)
             elif entry is not None and entry[0] != GITLINK_MODE and entry[1] == ids.blob:

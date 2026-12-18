@@ -1730,7 +1730,16 @@ workspace and one through a linked directory.
 | `HonestyState.unreviewed` in a review | 0.55 s | 0.34 s |
 
 That is about 2.5 s per changed contract, in every mode, and the word search's file
-listing gets the same gain. The effect on a whole review was not measured: the run for
+listing gets the same gain.
+
+`HonestyState.unreviewed` had a second cost. It opened every listed file at every call
+to see whether the file is text, and read each file's status three times. It now
+remembers the answer under the rule by which it already remembers a file's hash: the
+same size, change times and inode, and a last change that is `SETTLE_NS` old
+(`HonestyState._no_text`). The status it has just read goes to the hash lookup. A call
+on Calu's checkout went from about 330 ms to 190 ms outside a review, which is about
+another second per changed contract. A test counts the files opened and follows a file
+of the same size from text to bytes that are no text and back. The effect on a whole review was not measured: the run for
 it failed after three changes, because the API key had reached its usage limit ("You
 have reached your specified API usage limits. You will regain access on 2027-01-01").
 The measurements of this day used it up. Until the owner raises the limit, no live

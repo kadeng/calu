@@ -121,10 +121,12 @@ Where it stands:
   of the listing was `HonestyState.key`, which now names a file below the workspace by
   text (`tests/unit/test_honesty_exclusions.py` compares it with the path arithmetic).
   The scope listing went from 364 ms to 153 ms, about 2.5 s per changed contract in
-  every mode. The effect on a whole review is not measured, for want of the key. What is
-  left there: the scope is listed again for every request to codalu though nothing
-  changed in between, and `unreviewed` runs twice in a row at several places. Neither is
-  touched.
+  every mode. `HonestyState.unreviewed` also no longer opens an unchanged file to see
+  whether it is text (`_no_text`, remembered as a file's hash is): about 330 ms to
+  190 ms per call, another second per changed contract. The effect of both on a whole
+  review is not measured, for want of the key. What is left there: the scope is listed
+  again for every request to codalu though nothing changed in between, and `unreviewed`
+  runs twice in a row at several places. Neither is touched.
 - A reviewer agent (Opus, read-only) read the commits from the installer option to the
   bound-name rule and looked for users of a changed unit that are not judged again. It
   reported seven findings, and all seven are fixed, each with a scenario or a test: three
