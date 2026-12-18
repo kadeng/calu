@@ -794,17 +794,33 @@ Two follow-ups this opens:
   | A parameter without an annotation | 16 |
   | An attribute of another object | 3 |
 
-  Most of these values are declared `Callable[[...], R]`, directly or through an alias,
-  with a return type no instance of the class could have (`None`, `bool`, `str`, an
-  awaitable). Codalu's annotation resolver drops the arguments of `Callable`
-  (`resolve/types.rs`, `annotation`), so the return type is gone when `impact` decides.
-  The fix is to keep the declared return type for this one question and to rule a class
-  out when it is not a subclass of any arm of that return type, with a claim as for every
-  answer that rests on an annotation. A return type that is `Any`, `object`, a type
-  variable or a protocol keeps the site `unknown`. This changes what the resolver holds for
-  every `Callable` type, so it is a change of its own in `lib/codalu` with the
-  perturbation tests its rules ask for. It is not built yet. Until then the sweep reads
-  these sites.
+  Many of these values are declared `Callable[[...], R]`, directly or through an alias.
+  A class is itself a callable that returns its instance, so such a value can hold class
+  `C` only if an instance of `C` is an `R`. Codalu's annotation resolver dropped the
+  arguments of `Callable` (`resolve/types.rs`, `annotation`), so `R` was gone when
+  `impact` decided.
+
+  A first, narrow fix is built (2026-12-18). The resolver keeps `R` on a Python library
+  `Callable` when every arm of `R` is `None` or a built-in type (`str`, `bool`, `int`,
+  the built-in containers). `impact` then answers `ruled_out` with the reason "callable
+  returns None" for a call through such a value, if every class that would run the
+  constructor is an ordinary class of the project: no base outside the project, no
+  metaclass, no decorator (`callable_cannot_construct`). Everything else stays
+  `unknown`: a return type that is a class, `object`, `Any`, an awaitable or a type
+  variable, a `Callable` without arguments, and every class with a base Codalu hasn't
+  read, since such a base could be a `str`.
+
+  | Constructor on Calu's checkout | Such sites before | Ruled out now | Left `unknown` |
+  |---|---|---|---|
+  | `ClaudeEngine.__init__`, `DatabaseArcStore.__init__` | 287 (the count was taken before later commits added a few) | 63 | 227 |
+  | `HonestyShared.__init__` | 239 | 58 | 181 |
+  | `LoginRefused.__init__`, `DiffScreen.__init__`, `RpcError.__init__` (a base outside the project: `Exception`, Textual's `Screen`) | 664 | 0 | 669 |
+
+  So the fix removes about a fifth of these sites for a class of the project alone, and
+  none for a class with an outside base. The sweep reads the rest. Two wider rules would
+  take more and are not built: return types that are classes of the project (rule the
+  class out when it is no subclass of the return type), and knowing that `Exception`
+  and its kin are no built-in value types.
 
 ### 6.6 `ObligationLedger`: judging `impl <= declaration` once
 
@@ -1041,7 +1057,7 @@ Each phase ends with something measurable and leaves Calu working.
 | **2. Shadow log** (built, 2026-12-18; no live rows yet) | Codalu's answer beside the unchanged search and judge in `_judge_dependents` (`codalu_link._shadow`); the table `codalu_shadow` (migration 0014); `calu codalu shadow`. The honesty graph takes its callers from Codalu. Starts as early as possible, because the 200 changed contracts are the longest wait in the plan. | Rows arrive from live sessions on Calu. That needs the owner's installation: this branch installed, `calu setup` for the migration, the binary built and named in `honesty.codalu.binary`, and `honesty.codalu.mode` set to `shadow`. |
 | **3. Outlines** (done, 2026-12-18, except the graph) | Per-unit review takes outlines from a throwaway view of the two texts it read. The fallback's enclosing units come from Codalu. The honesty graph moves with phase 2, which builds the lookup of a unit's users it needs. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. Measured on Calu's 516 Python files against basedpyright: 514 equal. In the other two Codalu lists a property's setter as a unit of its own (`#2`) and the server leaves it in the class. Codalu took 0.7 s for all outlines, the server 9.2 s. No TypeScript server is installed here, so the extension's files were not compared; they were judged whole before. |
 | **0b. Cleanup, part two** (waits for the binary to ship with Calu) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
-| **4. Sweep** (the sweep is built and logged in shadow mode, 2026-12-18; Codalu's fix is measured, not built) | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
+| **4. Sweep** (built, 2026-12-18: the sweep, logged in shadow mode and used in enforce mode, and Codalu's fix in a narrow form) | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
 | **5. Enforce** (the lookup is built, 2026-12-18; `changes(judged, present)` is not) | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
 | **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
 
@@ -1063,7 +1079,9 @@ Needed for the core:
    (section 6.3).
 3. Done: a scope listed file by file is looked up in time proportional to a path's depth.
    Before, a disk refresh of Calu's checkout with git's 2,373 files took 1.06 s; now 55 ms.
-4. A `construction through value` fix or a narrower cause, after measuring (section 6.5).
+4. Done in a first, narrow form: a call through a value declared `Callable[..., R]` is
+   ruled out as a construction when `R` is `None` or built-in types and the class is an
+   ordinary class of the project (section 6.5 has the rule and the numbers).
 5. A way to ask which files a view holds facts for. Section 6.3 needs the files of the
    shared list that Codalu didn't index, and today Calu can only ask file by file
    (`outline` answers "unknown file").
@@ -1196,7 +1214,7 @@ can be turned back in git.
 
 | Concept | Built | Why |
 |---|---|---|
-| Codalu's fix for `construction through value` comes first | The sweep came first; the fix is measured and described in section 6.5 | The fix lowers the number of sites a sweep reads for a constructor. The sweep is what the switch to `enforce` needs, and it reads those sites meanwhile. |
+| Codalu's fix for `construction through value` comes first | The sweep came first. The fix followed in a narrow form (section 6.5) | The fix lowers the number of sites a sweep reads for a constructor, by about a fifth where it applies. The sweep is what the switch to `enforce` needs, and it reads the sites that are left. |
 | The listing is grouped by cause with the expression normalised (`<x>.connect`) | Grouped by Codalu's cause as it is, then by file, then by unit | Codalu's cause already names the receiver's type where it knows one. The expression is on the site's own line. |
 | A listing over 200,000 characters is split along cause groups, then directories | It is cut at a boundary between two files of one cause, in the order cause, file | The order puts a cause's files of one directory next to each other, so the cuts fall where the concept wants them without a second rule. |
 | Past 5,000 sites the target is recorded as "users not established" and its files go to a whole review | The model isn't asked and every site stays | Keeping every unit is sound and needs no new state. It costs more review; a project that meets the bound can ask for the other behaviour. |
