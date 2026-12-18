@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01LVKFM3r3ext1np3bE4XVup",
+  "agent_id": "a9d4c6cf418481d68",
+  "subagent_type": "general-purpose",
+  "task_description": "Run live scenarios CD3 and CD7",
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 125527,
+    "cache_read_tokens": 2841882,
+    "output_tokens": 18956,
+    "api_call_count": 30
+  },
+  "started_at": "2026-12-18T07:58:24.807507872Z",
+  "completed_at": "2026-12-18T08:06:35.577516914Z"
+}
