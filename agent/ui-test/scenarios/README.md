@@ -122,6 +122,7 @@ scripts for one run. Results do not go into this folder.
 | `09-one-session-per-directory.md` | one session per directory in `calu serve` |
 | `10-regressions.md` | five bugs fixed on 2026-12-06 |
 | `11-scripted-gaps.md` | scripted scenarios, written before they were tests; tests since 2026-12-06 (`agent/ui-test/results-scripted-gaps.md`) |
+| `12-codalu-mode-switch.md` | the four values of `honesty.codalu.mode` in the VSCode settings dialog and the web settings form (2026-12-18) |
 
 ## Order of a run
 
@@ -228,6 +229,11 @@ executors can share it by file, with one desktop driver among them.
 | SG6 | No "stored" note with an own mode | scripted | P2 | 20 | AO9 at the level of the view state |
 | SG7 | `/trust` with an outside worktree's path | scripted | P2 | 30 | S1 for the path form |
 | SG8 | Honesty off: a state for a touched worktree | scripted | P3 | 20 | an open question without a pinned answer |
+| MS1 | The VSCode settings dialog offers the four codalu modes | UI scripted | P1 | 15 | a nested setting the dialog cannot show or store |
+| MS2 | The web settings form offers them, and both dialogs show one value | UI scripted | P1 | 20 | two dialogs that disagree |
+| MS3 | The start-up warning names the mode in force | UI scripted | P2 | 15 | a warning that names the old default |
+| MS4 | `calu doctor` says how to get the program | UI scripted | P3 | 5 | advice for an option that is no longer needed |
+| MS5 | A scripted session in each mode stores a shadow row only in "shadow" | UI scripted | P2 | 25 | a mode switch that does not reach the next session |
 
 ## Points marked "to confirm by the executor"
 

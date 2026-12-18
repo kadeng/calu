@@ -7,9 +7,13 @@ gone.
 
 - codalu names the units of a file for the per-unit review. Without the program, and for a
   language codalu does not read, "units" judges a file as one unit.
-- `honesty.codalu.mode` is "shadow" by default: the word search decides which code is
-  judged again, and codalu's answer is stored beside it (`calu codalu shadow`).
+- `honesty.codalu.mode` is "outline" by default since 2026-12-18: the word search decides
+  which code is judged again, and codalu is not asked. The runs recorded below were made
+  while "shadow" was the default; CD4 now sets "shadow" itself.
+- With "shadow" the search still decides, and codalu's answer is stored beside it
+  (`calu codalu shadow`).
 - With "enforce" codalu's answer decides.
+- `12-codalu-mode-switch.md` has the scenarios for switching among the four modes.
 - `calu doctor` and a start-up warning say when the program is missing.
 
 The scripted tests are `tests/unit/test_codalu_*.py` and the runs "codalu" and
@@ -140,9 +144,11 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
 - **Why:** these rows are what the owner reads before a project enforces. No live row
   exists yet.
 - **Setup:**
-  1. With the program, codalu mode unset (the default is "shadow").
+  1. With the program.
   2. `before=$(sc_db "select count(*) from codalu_shadow")`
-  3. `sc_contract sc-cd4; cd ~/work/sc-cd4`
+  3. `sc_contract sc-cd4; cd ~/work/sc-cd4`, then
+     `calu config set --project sc-cd4 honesty.codalu.mode shadow` (the default is
+     "outline" since 2026-12-18; the run recorded below was made with the mode unset).
   4. Add a function that holds the word and does not call it:
      `printf '\n\ndef label() -> str:\n    """Return the word on the save button."""\n    return "save"\n' >> report.py`
   5. `git commit -qam label && calu honesty trust HEAD --note base2`
