@@ -781,6 +781,31 @@ Two follow-ups this opens:
   helpers hit by every constructor, which a sweep dismisses or keeps in one group. It still
   wants a fix in Codalu, since the type of the class value is often known.
 
+  Measured on 2026-12-18 for one constructor whose signature accepts any call
+  (`LoginRefused.__init__`, 664 such sites): the sites are calls through any value that
+  could hold a class, not only `cls(...)`. 8 of the 664 are `cls(...)`.
+
+  | The called value | Sites |
+  |---|---|
+  | An attribute of `self` (`self._run(...)`, `self._emit(...)`) | 273 |
+  | A local name, a closure's name or a module-level name | 187 |
+  | A parameter annotated with a type alias or `Any` (`Runner`, `EventSink`; `Any` 39) | 119 |
+  | A parameter annotated `Callable[...]` directly | 66 |
+  | A parameter without an annotation | 16 |
+  | An attribute of another object | 3 |
+
+  Most of these values are declared `Callable[[...], R]`, directly or through an alias,
+  with a return type no instance of the class could have (`None`, `bool`, `str`, an
+  awaitable). Codalu's annotation resolver drops the arguments of `Callable`
+  (`resolve/types.rs`, `annotation`), so the return type is gone when `impact` decides.
+  The fix is to keep the declared return type for this one question and to rule a class
+  out when it is not a subclass of any arm of that return type, with a claim as for every
+  answer that rests on an annotation. A return type that is `Any`, `object`, a type
+  variable or a protocol keeps the site `unknown`. This changes what the resolver holds for
+  every `Callable` type, so it is a change of its own in `lib/codalu` with the
+  perturbation tests its rules ask for. It is not built yet. Until then the sweep reads
+  these sites.
+
 ### 6.6 `ObligationLedger`: judging `impl <= declaration` once
 
 A `covered` site may be skipped only while its obligation holds a passing verdict. Calu has
@@ -1016,7 +1041,7 @@ Each phase ends with something measurable and leaves Calu working.
 | **2. Shadow log** (built, 2026-12-18; no live rows yet) | Codalu's answer beside the unchanged search and judge in `_judge_dependents` (`codalu_link._shadow`); the table `codalu_shadow` (migration 0014); `calu codalu shadow`. The honesty graph takes its callers from Codalu. Starts as early as possible, because the 200 changed contracts are the longest wait in the plan. | Rows arrive from live sessions on Calu. That needs the owner's installation: this branch installed, `calu setup` for the migration, the binary built and named in `honesty.codalu.binary`, and `honesty.codalu.mode` set to `shadow`. |
 | **3. Outlines** (done, 2026-12-18, except the graph) | Per-unit review takes outlines from a throwaway view of the two texts it read. The fallback's enclosing units come from Codalu. The honesty graph moves with phase 2, which builds the lookup of a unit's users it needs. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. Measured on Calu's 516 Python files against basedpyright: 514 equal. In the other two Codalu lists a property's setter as a unit of its own (`#2`) and the server leaves it in the class. Codalu took 0.7 s for all outlines, the server 9.2 s. No TypeScript server is installed here, so the extension's files were not compared; they were judged whole before. |
 | **0b. Cleanup, part two** (waits for the binary to ship with Calu) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
-| **4. Sweep** | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
+| **4. Sweep** (the sweep is built and logged in shadow mode, 2026-12-18; Codalu's fix is measured, not built) | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
 | **5. Enforce** | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
 | **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
 
@@ -1166,6 +1191,20 @@ can be turned back in git.
 | The sketch's `compare_indexes` and `CodaluIndex` are reused | Both are deleted, with `tools/benchmark_calu.py`, which measured Codalu as the `fast` stage of `CombinedIndex` | The sketch put Codalu where it could dismiss a hit of the enforcing search. `calu.codalu.lookups` and `calu.codalu.shadow` replace it. |
 | Outlines: one throwaway view with both texts | Two derived views per checkout and review: one with the text each file was read at, one with each file's earlier text | A view holds one text per path, so the two texts of a file need two views. All files of a review share them, which costs two rebuilds per review and not two per file. |
 | Phase 0b follows phase 3 | It waits for the binary to ship | See the phase table. |
+
+**Phase 4 (2026-12-18)**
+
+| Concept | Built | Why |
+|---|---|---|
+| Codalu's fix for `construction through value` comes first | The sweep came first; the fix is measured and described in section 6.5 | The fix lowers the number of sites a sweep reads for a constructor. The sweep is what the switch to `enforce` needs, and it reads those sites meanwhile. |
+| The listing is grouped by cause with the expression normalised (`<x>.connect`) | Grouped by Codalu's cause as it is, then by file, then by unit | Codalu's cause already names the receiver's type where it knows one. The expression is on the site's own line. |
+| A listing over 200,000 characters is split along cause groups, then directories | It is cut at a boundary between two files of one cause, in the order cause, file | The order puts a cause's files of one directory next to each other, so the cuts fall where the concept wants them without a second rule. |
+| Past 5,000 sites the target is recorded as "users not established" and its files go to a whole review | The model isn't asked and every site stays | Keeping every unit is sound and needs no new state. It costs more review; a project that meets the bound can ask for the other behaviour. |
+| A reason that only says "unlikely" doesn't count | Only a missing reason is checked by the program | Calu can't judge a sentence. The instructions forbid such a dismissal, and shadow mode lists every unit the sweep took out for a person to check. |
+| Dismissals are cached for one pair of judged and present view | No cache | In shadow mode each changed unit is asked once. The cache belongs to phase 5, where a batch can run twice. |
+| A sample of sites that both the sweep and the search's judge dismissed goes to the reviewer with the whole file | Not built | It needs the judge's dismissals per place, which the search doesn't return. Every unit the search kept and the sweep took out is listed (`dismissed by the sweep`). |
+| The sweep runs for every changed unit in shadow mode | Only with `honesty.dependents_judge` on | That setting is how a person allows model calls for this lookup. No new setting was needed. |
+| The model is shown the view's text | It is shown lines read from disk, and only if a second refresh of the view gives the same view | Codalu's replies carry no text. The same view after the read means no file changed in between. |
 
 ---
 

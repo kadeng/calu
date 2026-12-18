@@ -15,7 +15,7 @@ Two outcomes look alike and are kept apart:
                                            incomplete.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -55,6 +55,9 @@ class Site:
     decorates: str = ""
     """For a site of kind "decorate": the dotted name of the decorated unit in the file.
     The decorator's behaviour applies to every call of that unit. "" otherwise."""
+    signature: str = ""
+    """The signature of `unit` as codalu read it, decorators included; "" for the top level
+    and for a unit codalu's outline does not list."""
 
 
 @dataclass(frozen=True)
@@ -100,6 +103,38 @@ class Impact:
                 if site.decorates:
                     found.add((site.path, site.decorates))
         return found
+
+    def undecided(self) -> list[Site]:
+        """Choose the unknown sites that decide whether a unit is judged again.
+
+        A unit with a site that reaches the changed unit, or is covered, is judged again
+        anyway, so its unknown sites decide nothing.
+
+        Returns:
+            The "unknown" sites with a unit (the owner, or the decorated unit of a
+            decorator site) that has no "reaches" or "covered" site. In codalu's order.
+        """
+        decided = self.units("reaches", "covered")
+        return [
+            site
+            for site in self.sites
+            if site.answer == "unknown"
+            and not {(site.path, site.unit), (site.path, site.decorates or site.unit)} <= decided
+        ]
+
+    def remaining(self, dismissed: Collection[Site]) -> set[tuple[str, str]]:
+        """Name the units to judge again once some unknown sites were dismissed.
+
+        Args:
+            dismissed: The dismissed sites (`calu.codalu.sweep`).
+
+        Returns:
+            (file, unit) of every site that reaches the changed unit, is covered, or is
+            unknown and was not dismissed; for a decorator site also the decorated unit.
+        """
+        kept = [site for site in self.sites if site.answer != "ruled_out" and site not in dismissed]
+        units = {(site.path, site.unit) for site in kept}
+        return units | {(site.path, site.decorates) for site in kept if site.decorates}
 
     def referrers(self) -> Referrers:
         """Give the answer in the form of a reference index, for a caller that wants places.
@@ -277,6 +312,28 @@ class _Outlines:
             return unit_id[len(module) + 1 :]
         return TOP
 
+    async def signature(self, path: str, name: str) -> str:
+        """Return the signature of a unit as codalu read it.
+
+        Args:
+            path: The unit's file, relative to the checkout's root.
+            name: The unit's dotted name in the file, as `local` returns it.
+
+        Returns:
+            The signature, decorators included; "" for the top level, for a unit the
+            outline does not list, and for a file codalu does not know.
+
+        Raises:
+            CodaluLost: No reply came.
+        """
+        reply = await self.reply(path)
+        if reply is None or name == TOP:
+            return ""
+        for unit in reply["units"]:
+            if unit["name"] == name:
+                return str(unit.get("signature", ""))
+        return ""
+
 
 async def target_of(outlines: _Outlines, unit: Unit) -> str | None:
     """Find codalu's id of a unit that calu names by file, dotted name and line.
@@ -339,15 +396,17 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
     for raw in reply["sites"]:
         path = str(raw["path"])
         decorated = raw.get("on_definition")
+        owner = await outlines.local(path, str(raw["owner"]))
         sites.append(
             Site(
                 path=path,
                 line=int(raw["line"]),
-                unit=await outlines.local(path, str(raw["owner"])),
+                unit=owner,
                 answer=raw["answer"],
                 kind=str(raw["kind"]),
                 reason=str(raw["reason"]),
                 decorates=await outlines.local(path, str(decorated)) if decorated else "",
+                signature=await outlines.signature(path, owner),
             )
         )
     gaps = tuple(
