@@ -187,9 +187,7 @@ Next steps:
    (`src/calu/defaults/checkers/edit.md`) protects nothing a session uses now. The design
    (section 4.3) wants it to cover codalu instead. That is a change of checker
    instructions: with evaluation runs, and the owner asked for the rule.
-6. A session does not say when codalu runs without a sandbox. For a language server it
-   wrote one line into calu's log file.
-7. Phase 6, only where the shadow log shows it pays. Look at the live rows first
+6. Phase 6, only where the shadow log shows it pays. Look at the live rows first
    (`calu codalu shadow --explain`), then at the offline bounds in the design's build
    notes: the protocol oracle could spare one reviewed owner in twenty, and the type
    oracle acts on a sixth of the undecided places, which the sweep already reads.

@@ -28,6 +28,7 @@ The worker is started through `calu.refindex.launch.confined`: as the user calu 
 without calu's keys, inside bubblewrap where that can start.
 """
 
+import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,8 @@ import anyio
 from calu.codalu import binary as binary_check
 from calu.codalu.worker import CodaluLost, CodaluUnusable, Worker
 from calu.refindex.launch import Launcher, confined
+
+log = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_S = 60.0
 """Seconds one request to a worker may take; a constant until a project needs another value."""
@@ -148,7 +151,8 @@ class CodaluService:
 
         Side effects: before the first start, asks the program for its protocol version
         (`calu.codalu.binary.unusable`) and sets `unusable` if it cannot be used. A start
-        raises `generation`.
+        raises `generation`. The first start writes one info line into calu's log if the
+        worker runs outside bubblewrap, with the reason (`Launch.note`).
 
         Returns:
             The worker.
@@ -169,6 +173,8 @@ class CodaluService:
             raise CodaluUnusable(self.unusable)
         launch = self._launcher((str(self.binary), "serve"), self.root)
         self._worker = Worker(launch, self._request_timeout_s)
+        if launch.note and self.generation == 0:
+            log.info("codalu reads %s without a sandbox: %s", self.root, launch.note)
         self.generation += 1
         return self._worker
 

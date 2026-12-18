@@ -6,8 +6,10 @@ No codalu program is needed.
 """
 
 import json
+import logging
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -122,6 +124,50 @@ async def test_a_worker_that_ends_gives_no_answer_and_the_next_one_has_no_old_vi
         assert first != last
     finally:
         await service.close()
+
+
+async def test_a_worker_outside_a_sandbox_is_said_once_in_the_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A launch that names why it has no sandbox gets one info line in calu's log at the
+    first start, with the checkout and the reason. A second worker of the same service
+    says nothing more, and a launch without such a note says nothing at all."""
+    control = tmp_path / "control.json"
+    plain_start = scripted(control)
+
+    def unconfined(command: tuple[str, ...], root: Path) -> Launch:
+        """Start the scripted worker as a launch that could not get a sandbox.
+
+        Args:
+            command: The command line calu built.
+            root: The project directory.
+
+        Returns:
+            The scripted worker's start, with a note.
+        """
+        return replace(plain_start(command, root), note="bubblewrap is not installed")
+
+    said = f"codalu reads {tmp_path} without a sandbox: bubblewrap is not installed"
+    caplog.set_level(logging.INFO, logger="calu.codalu.service")
+    service = CodaluService(tmp_path, FAKE, unconfined)
+    try:
+        opened = await service.call("open", {"root": str(tmp_path)})
+        control.write_text(json.dumps({"die_on": "impact"}), "utf-8")
+        with pytest.raises(CodaluLost):
+            await service.call("impact", {"view": "v", "targets": ["a.f"]}, opened.generation)
+        control.write_text("{}", "utf-8")
+        assert (await service.call("open", {"root": str(tmp_path)})).generation == 2
+    finally:
+        await service.close()
+    assert [record.getMessage() for record in caplog.records] == [said]
+
+    caplog.clear()
+    confined_service = CodaluService(tmp_path, FAKE, plain_start)
+    try:
+        await confined_service.call("open", {"root": str(tmp_path)})
+    finally:
+        await confined_service.close()
+    assert caplog.records == []
 
 
 async def test_freeing_a_view_after_the_close_starts_no_worker(tmp_path: Path) -> None:
