@@ -1,6 +1,6 @@
 # Questions that wait for the owner: the detail
 
-The questions are the rows Q23 to Q27 of `PLAN.md` §11. This note has what a row leaves
+The questions are the rows Q23 to Q29 of `PLAN.md` §11. This note has what a row leaves
 out. Ask the owner one question at a time, each with its context, when the work reaches
 it. When one is answered: record the owner's words in `REQUIREMENTS.md`, the decision in
 `PLAN.md`, and remove its section here.
@@ -95,3 +95,41 @@ environment stays out of reach; where calu runs as the same user as the server, 
 not. Claude's recommendation: offer it only where calu runs as another user than the
 server, and only when `claude.sandbox.weaker_nested_sandbox` is on. Left as it is until
 the owner decides.
+
+## Q29. codalu: shipping, enforcing, changed imports (PLAN D344)
+
+The integration is built up to enforce mode (`lib/codalu/CALU_INTEGRATION_DESIGN.md`,
+section 8 and the build notes). Three things are the owner's to decide.
+
+**1. How the codalu program reaches an installation.** calu looks for it at
+`honesty.codalu.binary` and inside its own package (`calu/_bin/codalu`), nowhere else.
+Nothing puts it there yet, so only a checkout with a Rust compiler can use codalu.
+
+| Way | What it adds to what an installation trusts |
+|---|---|
+| `install.sh` builds it when `cargo` is on the path | The crates of `lib/codalu/Cargo.lock` from crates.io, compiled as the installing user (root for a root installation). No download of a compiler |
+| `install.sh` also installs the pinned compiler | A download of rustup and a toolchain by the installer, which today pins uv by its SHA-256 and takes nothing else |
+| A wheel with a prebuilt program per platform | A release pipeline that builds it; `install.sh` installs from git today, not from PyPI |
+
+Claude's recommendation: the first way now, since it adds no download of a tool, and the
+wheel once a project outside this repository enforces. Nothing of this is built. The
+second cleanup (phase 0b: the language server's reference requests, the warm-up, three
+settings) waits for it, because an installation without the program would otherwise lose
+its outlines.
+
+**2. When calu's own repository switches to "enforce".** The design asks for shadow rows
+from live sessions first, about 200 changed contracts with no unexplained difference.
+That needs the owner's installation: this branch installed, `calu setup` for migration
+0014, the program built and named in `honesty.codalu.binary`, `honesty.codalu.mode`
+"shadow". With `honesty.dependents_judge` on, shadow mode makes one more model call per
+changed unit that has undecided places (the sweep, on `honesty.reviewer_model`).
+
+**3. How far a changed import or base class is followed.** A file can start to reach
+another function without any contract changing: `from a import f` becomes
+`from b import f` in a module that others import `f` from. codalu's `changes(judged,
+present)` reports such a changed binding. The design has every user of the old and the
+new destination judged again. For a re-export in a package's `__init__` that can be
+every user of two widely used functions. The search calu had before follows no changed
+binding at all, and enforce mode as built does not either. Open: build it as designed
+and accept that cost, or wait until codalu can name the places that go through the
+changed binding only.
