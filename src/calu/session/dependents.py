@@ -732,6 +732,11 @@ async def _judge_dependents(
     waits meanwhile. Never raises: a failure is logged, and an honesty review is then
     required, so that the state is not cleaner than it is.
 
+    With codalu in use, the unit around a hit in a file calu does not parse comes from
+    codalu's outline (`codalu_link._around`). With `honesty.codalu.mode` "shadow", codalu
+    is also asked for the users of each changed unit and both answers are stored
+    (`codalu_link._shadow`); that changes nothing of what is recorded here.
+
     Args:
         session: The session.
         changes: The definitions whose signature or doc comment changed, and the modules
@@ -769,6 +774,7 @@ async def _judge_dependents(
                 limit = cfg.dependents_timeout_s
                 if deadline is not None:
                     limit = min(limit, deadline - anyio.current_time())
+                started = anyio.current_time()
                 try:
                     # No time left: `fail_after` with a tiny limit times out at the
                     # first wait of the search.
@@ -786,6 +792,9 @@ async def _judge_dependents(
                     found = await find_dependents(
                         _search_index(session, checkout), root, inside, around
                     )
+                # In shadow mode codalu answers the same question, for the record only.
+                search_ms = (anyio.current_time() - started) * 1000
+                await codalu_link._shadow(session, checkout, inside, found, search_ms)
             await _warn_unconfined(session)
             async with session._honesty_lock:
                 state = await anyio.to_thread.run_sync(

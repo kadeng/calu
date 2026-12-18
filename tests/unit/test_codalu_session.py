@@ -1,7 +1,10 @@
 """`calu.session.codalu_link`: when a session uses codalu, and what it says when it stops.
 
-The worker is the scripted one of `fake_codalu.py`. The sessions are built on the small
-repository of the honesty session tests and never run a turn.
+The worker is the scripted one of `fake_codalu.py`, except in the tests of the honesty
+graph, which use the real program on the scenario
+`test-scenarios/codalu/search_and_codalu_differ` and are skipped when it was not built.
+The sessions are built on the small repository of the honesty session tests and never run
+a turn.
 """
 
 import json
@@ -12,9 +15,14 @@ import pytest
 from calu.codalu.service import SHARED
 from calu.codalu.worker import CodaluLost
 from calu.config import CodaluConfig, CodaluMode
+from calu.refindex.launch import plain
+from calu.refindex.model import Place, Referrers, Unit
+from calu.refindex.search import SearchIndex
 from calu.session import Session, codalu_link
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
+from tests.unit.scenarios import copy_scenario
+from tests.unit.test_codalu_real import BINARY
 from tests.unit.test_codalu_service import FAKE, scripted, sent
 from tests.unit.test_honesty_session import logs, session_on
 
@@ -139,3 +147,101 @@ async def test_a_failure_that_is_no_lost_worker_is_only_logged(
     assert "codalu" not in logs(rec)
     assert await codalu_link._ledger(session, main) is not None
     await codalu_link._close(session)
+
+
+class Elsewhere:
+    """An index that gives one fixed answer and counts how often it is asked."""
+
+    def __init__(self) -> None:
+        """Start with no question asked."""
+        self.asked = 0
+
+    async def referrers(self, unit: Unit) -> Referrers:
+        """Count the question and give the fixed answer.
+
+        Args:
+            unit: The unit, unused.
+
+        Returns:
+            One unclear place in `elsewhere.py`.
+        """
+        self.asked += 1
+        return Referrers(unclear=(Place("elsewhere.py", 1, 0),))
+
+
+async def test_the_graphs_users_come_from_the_other_index_when_codalu_has_none(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the mode "off", with a file codalu refuses, and after the worker died, the
+    answer is the other index's. The failure is noted and warns nobody the first time."""
+    unit = Unit("src/parser.py", "fields", 1)
+    off, _rec, control = await session_with(repo, monkeypatch, mode="off")
+    other = Elsewhere()
+    users = codalu_link.GraphUsers(off, off.checkouts.main, other)
+    assert (await users.referrers(unit)).unclear == (Place("elsewhere.py", 1, 0),)
+    assert sent(control) == []
+
+    session, rec, control = await session_with(repo, monkeypatch)
+    users = codalu_link.GraphUsers(session, session.checkouts.main, other)
+    control.write_text(json.dumps({"refuse": "outline"}), "utf-8")
+    assert (await users.referrers(unit)).unclear == (Place("elsewhere.py", 1, 0),)
+    control.write_text(json.dumps({"die_on": "outline"}), "utf-8")
+    assert (await users.referrers(unit)).unclear == (Place("elsewhere.py", 1, 0),)
+    assert other.asked == 3 and "codalu" not in logs(rec)
+    await codalu_link._close(session)
+
+
+async def test_the_graphs_users_are_codalus_sites(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For `Store.save` of the scenario, codalu's sites are the places: the caller through
+    an alias in another file is confirmed, which the word search does not find. The call
+    on a `Cache` is dismissed, and the call on an untyped value is unclear."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/search_and_codalu_differ", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    session, _rec, _store = await session_on(
+        repo, [], mode="track", codalu=CodaluConfig(mode="shadow", binary=str(BINARY))
+    )
+    session.checkouts.refresh()
+    users = codalu_link.GraphUsers(session, session.checkouts.main, SearchIndex(repo))
+    found = await users.referrers(Unit("src/app/store.py", "Store.save", 8))
+    assert [(place.path, place.line) for place in found.referrers] == [
+        ("src/app/aliases.py", 3),
+        ("src/app/client.py", 7),
+        ("src/app/client.py", 12),
+        ("src/app/client.py", 17),
+        ("src/app/client.py", 22),
+        ("src/app/far.py", 6),
+        ("src/app/store.py", 19),
+    ]
+    assert [(place.path, place.line) for place in found.unclear] == [("src/app/client.py", 32)]
+    assert (found.dismissed, found.complete, found.problem) == (1, True, "")
+    await codalu_link._close(session)
+
+
+async def test_the_honesty_graph_draws_the_callers_codalu_finds(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person marks `Store.save` of the scenario as dishonest. With codalu the graph has
+    the caller through an alias and leaves out `warm`, which calls another class's `save`.
+    Without codalu it is the other way round: the word search goes by the name."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/search_and_codalu_differ", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    callers: dict[str, set[str]] = {}
+    for mode in ("shadow", "off"):
+        session, _rec, _store = await session_on(
+            repo, [], mode="track", codalu=CodaluConfig(mode=mode, binary=str(BINARY))
+        )
+        session.checkouts.refresh()
+        await session.mark_by_hand("src/app/store.py", "Store.save", "sends it away", client="t")
+        graph = await session.honesty_graph()
+        callers[mode] = {node.id for node in graph.nodes if node.state == "caller"}
+        await codalu_link._close(session)
+    far, warm = "src/app/far.py:through_an_alias", "src/app/client.py:warm"
+    assert far in callers["shadow"] and warm not in callers["shadow"]
+    assert far not in callers["off"] and warm in callers["off"]
+    assert "src/app/client.py:keep" in callers["shadow"] & callers["off"]

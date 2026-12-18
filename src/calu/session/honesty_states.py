@@ -29,9 +29,9 @@ from calu.protocol.messages import (
     HonestyTrustResult,
     Log,
 )
-from calu.refindex import SearchIndex
+from calu.refindex import ReferenceIndex, SearchIndex
 from calu.refindex.combined import CombinedIndex
-from calu.session import dependents, events, honesty_gate, tool_gate
+from calu.session import codalu_link, dependents, events, honesty_gate, tool_gate
 from calu.session.shared import CERTIFIER, SessionError, log
 
 if TYPE_CHECKING:
@@ -359,8 +359,13 @@ async def honesty_graph(session: Session) -> HonestyGraphResult:
     step that adds the clean units around them runs for one request at a time, and
     another waits for it.
 
+    With codalu in use (`honesty.codalu.mode` "shadow" or "enforce") and a session that
+    works in the checkout's root, the users of a unit come from codalu
+    (`codalu_link.GraphUsers`). The search and the language server answer for a unit
+    codalu has no answer for.
+
     Side effects: reads git and the project's files in worker threads; may start the
-    language server; adds to the kept search results and parsed files.
+    language server and ask codalu; adds to the kept search results and parsed files.
 
     Args:
         session: The session.
@@ -402,7 +407,13 @@ async def honesty_graph(session: Session) -> HonestyGraphResult:
         search = SearchIndex(
             session.workspace, memo=session._graph_memo, nested=session.checkouts.nested()
         )
-        index = CombinedIndex(search, navigator)
+        index: ReferenceIndex = CombinedIndex(search, navigator)
+        main = session.checkouts.main
+        if main.root == session.workspace.resolve():
+            # With codalu in use, the users come from it; the search answers where codalu
+            # has no answer. codalu names files relative to the checkout's root, so this
+            # holds only for a session that works in that root.
+            index = codalu_link.GraphUsers(session, main, index)
         try:
             graph = await add_neighbours(graph, session.workspace, index, memo=session._graph_files)
         except Exception:

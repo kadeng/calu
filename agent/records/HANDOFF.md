@@ -38,13 +38,28 @@ notes" says where the build departed from the concept. Read both before going on
 
 Where it stands:
 
-- Phases 0 and 1 are done. `src/calu/codalu/` has the worker, the service per checkout, the
-  view ledger and the scope. `honesty.codalu.mode` is "off" by default, and no session
-  uses codalu yet.
-- `src/calu/refindex/codalu.py` is the older sketch. Only its test imports it. It goes
-  with phase 2, which rebuilds its shadow comparison on the new package.
+- Phases 0, 1, 2 and 3 are built. `honesty.codalu.mode` is "off" by default. With "shadow"
+  a session takes the outlines of the per-unit review, the unit around a hit in a file
+  calu does not parse and the callers of the honesty graph from codalu. It also stores one
+  row per changed unit with the search's answer and codalu's (`calu codalu shadow`). The
+  search still decides what is judged again.
+- "enforce" is not built. The setting exists and works like "shadow" without the rows.
+- The older sketch `src/calu/refindex/codalu.py` and `lib/codalu/tools/benchmark_calu.py`
+  are deleted.
 - codalu itself got three changes on this branch: the protocol version, gaps that name
   their file, and fast lookups for a scope listed file by file.
+
+Waiting for the owner:
+
+- Live shadow rows need the owner's installation, which no agent may touch: this branch
+  installed (`sudo bash install.sh --source <checkout> --ref feature/codalu-integration`),
+  `calu setup` for migration 0014, a restart of `calu serve`, the binary built, then
+  `calu config set honesty.codalu.binary <checkout>/lib/codalu/target/release/codalu` and
+  `calu config set honesty.codalu.mode shadow`. `calu doctor <directory>` shows whether
+  the program is found. The design wants about 200 changed contracts before "enforce".
+- Phase 0b (delete `NavigatorIndex` and the warm-up) was moved behind shipping the binary
+  with calu: without the binary an installation would lose its outlines and judge every
+  changed file whole. This is the builder's change of order, not the owner's decision.
 
 To remember:
 
@@ -68,17 +83,24 @@ To remember:
   codalu): open 1.7 s, refresh 55 ms, one `impact` 0.1 to 0.25 s. With `src` and `tests`
   only: open 0.6 s, refresh 9 ms.
 
-Next steps, in the design's order:
+Next steps:
 
-1. Phase 2, the shadow log: codalu beside the unchanged search and judge in
-   `_judge_dependents`, the table `codalu_shadow`, `calu codalu shadow`. It needs the
-   session's wiring (a ledger per checkout, closed with the session) and the judged-text
-   function of the honesty state.
-2. Phase 3, outlines from codalu for the per-unit review, the honesty graph and the
-   fallback's enclosing units. It does not depend on phase 2.
-3. Phase 0b, the second cleanup: `NavigatorIndex`, the warm-up and three settings go.
-4. Phases 4 to 6: the sweep, enforcement per project, then what the shadow log shows to
-   pay.
+1. Phase 4, the sweep: one grep-style listing of a target's unknown sites, judged in one
+   model call that may dismiss a site only because it does not use the target (design
+   section 6.5). It needs a new checker agent with shipped instructions, and those are
+   code: write them once, test them with scripted models, and leave a live run to a
+   session that has the owner's key. Log the sweep's answer in the shadow row.
+2. Phase 5, enforce (design sections 6.2 and 6.3). Two places change. `_judge_dependents`
+   takes codalu's units in place of the search's, with the word search for the files
+   codalu has no facts for and for every failure. `review_runs._review_once` asks
+   `changes(judged, present)` for the files it is about to settle, before
+   `_apply_review`, so that a changed binding (a re-export, a base class) reaches its
+   users; a file whose batch failed joins the `waiting` set there and is not settled.
+   The judged text of a file comes from `HonestyState` (`settled`, `_settled_text`, the
+   baseline). codalu needs a way to list the files a view has facts for (design section
+   9, item 5).
+3. Shipping the binary: `install.sh` builds it or a wheel carries it. Then phase 0b.
+4. Phase 6, only where the shadow log shows it pays.
 
 ## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)
 

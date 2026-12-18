@@ -849,21 +849,30 @@ the request timeout are constants until a project needs another value.
 `honesty.codalu.exclusions` arrives with the protocol oracle.
 
 In shadow mode Codalu touches nothing in the enforcing path. In particular it isn't put
-into `CombinedIndex`'s `fast` slot, where the sketch's `resolve()` would dismiss hits; the
-sketch's `compare_indexes` runs beside the unchanged search and judge.
+into `CombinedIndex`'s `fast` slot, where it could dismiss a hit of the enforcing search.
+`codalu_link._shadow` asks Codalu after the unchanged search and judge have answered, and
+a row that can't be stored is logged and doesn't count against the session's store.
 
-**Shadow log.** One row per target in a database table `codalu_shadow`: target, both
-referrer sets as `(path, line)`, the sets' differences split into "search only, Codalu
-ruled out", "search only, Codalu omitted", "search only, sweep dismissed" and "Codalu
-only", Codalu's answer counts and `unknown` causes, coverage gaps, pending matches, both
-latencies, and what the reviewer then decided about each owner.
+**Shadow log.** One row per changed unit in the table `codalu_shadow`
+(`calu.codalu.shadow.ShadowRow`): the unit, the units each side would send to review,
+Codalu's answer counts and `unknown` causes, coverage gaps, pending matches and both
+latencies. The two sides are compared unit by unit, because a unit is what gets judged
+again:
+
+| In the row | Meaning |
+|---|---|
+| `search_only`, "ruled out" | The search found the unit, and Codalu saw a site there and decided it uses something else. |
+| `search_only`, "defines the name" | The search hit the definition line of a unit with the changed unit's bare name. |
+| `search_only`, "no site" | The search found the unit and Codalu has no site in it at all. These are looked at first. |
+| `codalu_only` | Codalu would send the unit to review and the search didn't find it, such as a caller through an alias in another file. |
+| `codalu_unknown_only` | Units Codalu would send to review on `unknown` sites alone: the sweep's work. |
 
 **What a miss is.** A miss is a true user of the target that Codalu or the sweep dropped
 without a gap, whatever the reviewer then said about its honesty. Counting only owners
 the reviewer marked dishonest would prove little, because rechecked callers are rarely
 dishonest and "no miss in 200" would hold even with a few percent of users dropped. So
-every row where the search's judge confirmed a site and Codalu or the sweep dropped it is
-looked at and explained: either the judge was wrong, or it's a miss.
+every unit in `search_only` is looked at and explained: either the search's hit was no
+real use, or it's a miss. `calu codalu shadow --explain` lists them.
 
 **When to switch to `enforce`**, per project and language. These are what we look at, not
 a fixed bar. `calu codalu shadow` prints them; whoever owns the project decides, and the
@@ -1004,9 +1013,9 @@ Each phase ends with something measurable and leaves Calu working.
 |---|---|---|
 | **0. Cleanup, part one** (done) | Delete `CbmIndex`. Move `OutlineUnit`. Mark D343's route superseded in the records. | Suite green. |
 | **1. Service** (done, 2026-12-18) | `CodaluService`, `ViewLedger`, the shared file list, the two settings, `doctor`, handshake, failure and generation handling. The binary is named in the setting. Left for later phases: the judged-text function, which comes with its first user in phase 2, and the build of the binary by `install.sh`. | Unit tests with a scripted worker; a live test opens Calu's checkout; kill-the-worker tests show an incomplete answer, never an empty one. |
-| **2. Shadow log** | `compare_indexes` beside the unchanged search and judge in `_judge_dependents`; the shadow table; `calu codalu shadow`. Starts as early as possible, because the 200 changed contracts are the longest wait in the plan. | Rows arrive from live sessions on Calu. |
+| **2. Shadow log** (built, 2026-12-18; no live rows yet) | Codalu's answer beside the unchanged search and judge in `_judge_dependents` (`codalu_link._shadow`); the table `codalu_shadow` (migration 0014); `calu codalu shadow`. The honesty graph takes its callers from Codalu. Starts as early as possible, because the 200 changed contracts are the longest wait in the plan. | Rows arrive from live sessions on Calu. That needs the owner's installation: this branch installed, `calu setup` for the migration, the binary built and named in `honesty.codalu.binary`, and `honesty.codalu.mode` set to `shadow`. |
 | **3. Outlines** (done, 2026-12-18, except the graph) | Per-unit review takes outlines from a throwaway view of the two texts it read. The fallback's enclosing units come from Codalu. The honesty graph moves with phase 2, which builds the lookup of a unit's users it needs. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. Measured on Calu's 516 Python files against basedpyright: 514 equal. In the other two Codalu lists a property's setter as a unit of its own (`#2`) and the server leaves it in the class. Codalu took 0.7 s for all outlines, the server 9.2 s. No TypeScript server is installed here, so the extension's files were not compared; they were judged whole before. |
-| **0b. Cleanup, part two** | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. | Suite green; `shadow` is the default where the binary is present. |
+| **0b. Cleanup, part two** (waits for the binary to ship with Calu) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
 | **4. Sweep** | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
 | **5. Enforce** | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
 | **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
@@ -1144,6 +1153,19 @@ can be turned back in git.
 | The ledger keeps a judged view, advances it file by file, and has one "applied" flag per file | The judged view is derived for each batch from the honesty state's texts; the order "apply the batch, then settle" is the session's | A second copy of "what was judged" would have to be kept in step with the honesty state, also across a worker restart. Deriving it leaves one owner of that fact. The rule has to be kept where files settle, which phase 5 builds. |
 | A JSON-RPC error counts like a crash | It raises `CodaluRefused` and leaves the worker running; only a request without a reply counts as a failure | "Unknown file" is Codalu's normal answer for a language without an adapter. Restarting the worker for it would throw every session's views away. |
 | A cancelled caller stops waiting for any request | Only for queries; `open`, `view` and `release` are waited for | A view made by an abandoned request would stay in the worker with nobody holding its id. |
+
+**Phases 2 and 3 (2026-12-18)**
+
+| Concept | Built | Why |
+|---|---|---|
+| The shadow row compares both referrer sets as `(path, line)` | It compares the units each side would send to review; places aren't stored | A unit is what gets judged again. Lines differ for harmless reasons: the search reports the line of a name, Codalu the line an expression starts on, and the search also reports import lines that Calu drops later. |
+| Differences split into "Codalu ruled out", "Codalu omitted", "sweep dismissed", "Codalu only" | "ruled out", "no site", "defines the name", and "Codalu only". No sweep column yet | "defines the name" takes the search's hits on the definition lines of same-named units out of the rows to look at; on a method named `save` they were most of the noise. The sweep comes with phase 4. |
+| The row has what the reviewer then decided about each owner | Not recorded | It needs a join from the review's verdicts back to the row that caused the recheck, which nothing keeps yet. The units to explain are listed without it. |
+| Every changed unit gets a row | A change of a file's top level gets none | The search looks such a change up through import statements it parses itself, not through the index, so there is no like-for-like answer to compare. |
+| Shadow mode asks `changes(judged, present)` and `impact` over both views | It asks `impact` on the present view only | The search sees the present state only, so that is the comparable question. The judged view and `changes` come with phase 5 and get their own check there. |
+| The sketch's `compare_indexes` and `CodaluIndex` are reused | Both are deleted, with `tools/benchmark_calu.py`, which measured Codalu as the `fast` stage of `CombinedIndex` | The sketch put Codalu where it could dismiss a hit of the enforcing search. `calu.codalu.lookups` and `calu.codalu.shadow` replace it. |
+| Outlines: one throwaway view with both texts | Two derived views per checkout and review: one with the text each file was read at, one with each file's earlier text | A view holds one text per path, so the two texts of a file need two views. All files of a review share them, which costs two rebuilds per review and not two per file. |
+| Phase 0b follows phase 3 | It waits for the binary to ship | See the phase table. |
 
 ---
 

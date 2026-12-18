@@ -2656,6 +2656,44 @@ switches the whole feature off.
 | `honesty.unconfined_project_servers` | start a server from the project's own tools also where bubblewrap cannot start a sandbox (default on). Off: only a server on the path is used there |
 | `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
 
+**Codalu (experimental).** [Codalu](lib/codalu/README.md) is a program that reads Python,
+TypeScript, JavaScript and Rust itself and says which places use a function, method or
+class. It needs no language server and no model, and it answers in milliseconds. Calu is
+being moved onto it step by step. The setting `honesty.codalu.mode` says how far a session
+relies on it:
+
+| `honesty.codalu.mode` | Outlines of files | The code that uses a changed unit |
+|---|---|---|
+| `off` (the default) | from a language server | the search described above |
+| `shadow` | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers |
+| `enforce` | from Codalu | not built yet: the search described above decides, and nothing is stored |
+
+Calu does not ship the Codalu program yet. In a checkout of Calu's repository, build it and
+name it:
+
+```bash
+cd lib/codalu && cargo build --locked --release
+calu config set honesty.codalu.binary /path/to/calu/lib/codalu/target/release/codalu
+calu config set honesty.codalu.mode shadow
+calu doctor .
+calu codalu shadow --explain
+```
+
+Calu looks for the program at the named path and nowhere else, so a `codalu` on the path or
+in the project is never used. `calu doctor` reports the program: whether it is there, how
+long it took to read the project, and which of the project's languages it reads. A session
+that finds no usable program says so once and goes on as with `off`. Codalu is started like
+a language server: as the session's user, without Calu's keys, inside bubblewrap where that
+can start.
+
+`calu codalu shadow` reads what the sessions stored in shadow mode. It prints how many
+units each side would send to review per changed unit, how long each took, and the units to
+explain: units the search found that Codalu would not have sent to review. With `--explain`
+it lists them with what Codalu held against each. "ruled out" means Codalu saw the place and
+decided it uses something else. "defines the name" means the search hit the definition of
+another unit with the same name. "no site" means Codalu saw no use there at all, and those
+are the ones to look at before a project relies on Codalu.
+
 Limits:
 
 - Outside Python a contract change made by a shell command is not followed, and without a

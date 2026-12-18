@@ -105,6 +105,7 @@ from calu.arc import cli as arc_cli
 from calu.arc.model import ArcError
 from calu.attach import attach, unreachable
 from calu.claude.transcripts import transcripts, user_inputs
+from calu.codalu import shadow as codalu_shadow
 from calu.config import (
     ANTHROPIC_HAIKU,
     BEDROCK_EU_HAIKU,
@@ -7476,6 +7477,49 @@ def _honesty_trust(args: argparse.Namespace, store: CredentialStore) -> None:
     _herd_command(store, untrust)
 
 
+def cmd_codalu(args: argparse.Namespace, store: CredentialStore) -> None:
+    """Report what the sessions recorded in codalu's shadow mode (`calu codalu shadow`).
+
+    With `honesty.codalu.mode` "shadow" a session stores, for each changed unit, the units
+    calu's search sent to review and the units codalu would have sent
+    (`calu.codalu.shadow`). This prints the summary of the newest rows, and with
+    `--explain` also each unit that only the search found, with what codalu held against
+    it.
+
+    Args:
+        args: Parsed arguments (`action`, `explain`, `limit`).
+        store: The credential store.
+
+    Raises:
+        CliError: If there is no user login (`_user_target`).
+        CredentialError: On a wrong password.
+        psycopg.Error: On database errors.
+    """
+
+    async def work(db: Db) -> str:
+        """Read the newest rows and render the report.
+
+        Args:
+            db: The connection.
+
+        Returns:
+            The lines of `calu.codalu.shadow.summary`, and with `--explain` an empty line
+            and the lines of `calu.codalu.shadow.to_explain`.
+        """
+        stored = await db.all(
+            "SELECT checkout, path, qualname, outcome, problem, target, search_ms, codalu_ms,"
+            " details FROM codalu_shadow ORDER BY id DESC LIMIT %s",
+            (args.limit,),
+        )
+        rows = [codalu_shadow.from_stored(*columns) for columns in stored]
+        lines = codalu_shadow.summary(rows)
+        if args.explain:
+            lines += ["", *codalu_shadow.to_explain(rows)]
+        return "\n".join(lines)
+
+    _herd_command(store, work)
+
+
 def cmd_honesty(args: argparse.Namespace, store: CredentialStore) -> None:
     """Show, edit or reset the honesty rules, or manage the trusted commits.
 
@@ -8972,6 +9016,28 @@ def build_parser() -> argparse.ArgumentParser:
         "than this many days; user records are never removed",
     )
     honesty.set_defaults(handler=cmd_honesty)
+
+    codalu = sub.add_parser(
+        "codalu",
+        help="codalu's shadow log: what calu's search found and what codalu would have found",
+        description=(
+            "calu codalu shadow [--explain] [--limit N]: the summary of the rows that "
+            "sessions stored with honesty.codalu.mode 'shadow'"
+        ),
+    )
+    codalu.add_argument("action", choices=["shadow"])
+    codalu.add_argument(
+        "--explain",
+        action="store_true",
+        help="also list each unit that only the search found, with what codalu held against it",
+    )
+    codalu.add_argument(
+        "--limit",
+        type=int,
+        default=1000,
+        help="how many rows to read, the newest first (default: 1000)",
+    )
+    codalu.set_defaults(handler=cmd_codalu)
 
     traces = sub.add_parser(
         "traces",

@@ -16,15 +16,123 @@ Two outcomes look alike and are kept apart:
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluRefused
+from calu.refindex.model import Place, Referrers, Unit
 from calu.unit_texts import TOP, OutlineUnit
 
 MODULE = "module"
 """The kind of an outline entry that is no unit of its own: the file's top level, and a
 namespace, whose name only goes into the names of the units inside it."""
+
+Answer = Literal["reaches", "covered", "unknown", "ruled_out"]
+"""What codalu says about one site (`lib/codalu/DESIGN_FINAL.md`, section 2): the site
+uses the target, it can dispatch to it through another declaration, codalu cannot tell,
+or the site is proven to use something else."""
+
+
+@dataclass(frozen=True)
+class Site:
+    """One place that may use a target, as codalu's `impact` reports it."""
+
+    path: str
+    """The file, relative to the checkout's root."""
+    line: int
+    """The line the site's expression starts on (1-based)."""
+    unit: str
+    """The unit that runs the site, by its dotted name in the file; `TOP` for the file's
+    top level, which also owns a decorator line and a default argument."""
+    answer: Answer
+    """What codalu says about the site."""
+    kind: str
+    """The site's syntax, such as "call", "construct", "reference", "decorate", "import"."""
+    reason: str
+    """The rule that gave the answer; for "unknown" its cause, such as "unresolved member
+    on ?"."""
+    decorates: str = ""
+    """For a site of kind "decorate": the dotted name of the decorated unit in the file.
+    The decorator's behaviour applies to every call of that unit. "" otherwise."""
+
+
+@dataclass(frozen=True)
+class Gap:
+    """Something codalu normally reads and could not: its answer is incomplete there."""
+
+    path: str | None
+    """The file the gap is about, relative to the checkout's root; a name below `@deps/`
+    for a dependency's declaration; None for a gap about no single file."""
+    cause: str
+    """Why: a parse error, a read error, a budget that ran out."""
+
+
+@dataclass(frozen=True)
+class Impact:
+    """What codalu says about the users of one unit in a view."""
+
+    target: str
+    """codalu's id of the unit: its module and its dotted name."""
+    sites: tuple[Site, ...]
+    """Every site codalu classified, the ruled-out ones included."""
+    gaps: tuple[Gap, ...]
+    """The coverage gaps of the reply. With a gap, a user may be missing from `sites`."""
+    pending_matches: int
+    """How many structural protocol matches that nobody judged yet the answer rests on."""
+    unknown_causes: Mapping[str, int]
+    """Cause -> number of "unknown" sites with it, as codalu groups them."""
+
+    def units(self, *answers: Answer) -> set[tuple[str, str]]:
+        """Name the units that own a site with one of some answers.
+
+        Args:
+            *answers: The answers that count.
+
+        Returns:
+            (file, unit) of each such site. For a decorator site also (file, the
+            decorated unit).
+        """
+        found: set[tuple[str, str]] = set()
+        for site in self.sites:
+            if site.answer in answers:
+                found.add((site.path, site.unit))
+                if site.decorates:
+                    found.add((site.path, site.decorates))
+        return found
+
+    def referrers(self) -> Referrers:
+        """Give the answer in the form of a reference index, for a caller that wants places.
+
+        Returns:
+            The sites that reach the unit or are covered as confirmed places, the unknown
+            ones as unclear places, and the ruled-out ones counted as dismissed. Each place
+            has its file and line; its column is 0 and its text empty. With a coverage gap
+            the answer is not complete and names the first gap.
+        """
+
+        def places(*answers: Answer) -> tuple[Place, ...]:
+            """Turn the sites with some answers into places.
+
+            Args:
+                *answers: The answers that count.
+
+            Returns:
+                One place per such site, in codalu's order.
+            """
+            return tuple(Place(s.path, s.line, 0) for s in self.sites if s.answer in answers)
+
+        problem = ""
+        if self.gaps:
+            first = self.gaps[0]
+            problem = f"codalu has a coverage gap ({first.path or 'no file'}: {first.cause})."
+        return Referrers(
+            referrers=places("reaches", "covered"),
+            unclear=places("unknown"),
+            dismissed=sum(1 for site in self.sites if site.answer == "ruled_out"),
+            complete=not self.gaps,
+            problem=problem,
+        )
 
 
 def outline_units(reply: Mapping[str, Any]) -> list[OutlineUnit]:
@@ -111,3 +219,145 @@ async def units_around(
         units = outlines[path]
         found.append(None if units is None else unit_around(units, line))
     return found
+
+
+class _Outlines:
+    """The outline replies of one view, each file asked for once."""
+
+    def __init__(self, ledger: ViewLedger, view: str) -> None:
+        """Start with no reply.
+
+        Args:
+            ledger: The checkout's ledger.
+            view: A view of the ledger.
+        """
+        self._ledger = ledger
+        self._view = view
+        self._replies: dict[str, Mapping[str, Any] | None] = {}
+
+    async def reply(self, path: str) -> Mapping[str, Any] | None:
+        """Return codalu's outline reply for a file.
+
+        Args:
+            path: The file, relative to the checkout's root.
+
+        Returns:
+            The reply, also for a file with a coverage gap; None if codalu refused the
+            request, which it does for a file it does not know.
+
+        Raises:
+            CodaluLost: No reply came.
+        """
+        if path not in self._replies:
+            try:
+                self._replies[path] = await self._ledger.ask("outline", view=self._view, path=path)
+            except CodaluRefused:
+                self._replies[path] = None
+        return self._replies[path]
+
+    async def local(self, path: str, unit_id: str) -> str:
+        """Turn codalu's id of a unit into the unit's dotted name in its file.
+
+        Args:
+            path: The unit's file, relative to the checkout's root.
+            unit_id: codalu's id: the file's module name, a dot and the dotted name; the
+                module name alone for the file's top level.
+
+        Returns:
+            The dotted name; `TOP` for the top level, for an id that does not begin with
+            the file's module name (the owner of a place in a configuration file), and
+            for a file codalu does not know.
+
+        Raises:
+            CodaluLost: No reply came.
+        """
+        reply = await self.reply(path)
+        module = "" if reply is None else str(reply["module"])
+        if module and unit_id.startswith(module + "."):
+            return unit_id[len(module) + 1 :]
+        return TOP
+
+
+async def target_of(outlines: _Outlines, unit: Unit) -> str | None:
+    """Find codalu's id of a unit that calu names by file, dotted name and line.
+
+    Args:
+        outlines: The outlines of the view.
+        unit: The unit. With several definitions of its name in the file (a property's
+            getter and setter, a definition per branch), the one that begins nearest to
+            `unit.line` is meant, and the first one if the line is not known.
+
+    Returns:
+        The id; None if codalu does not know the file or the file has no such unit.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    reply = await outlines.reply(unit.path)
+    if reply is None or not reply["module"]:
+        return None
+    module = str(reply["module"])
+    if not unit.qualname:
+        return module
+    named = [
+        entry
+        for entry in reply["units"]
+        if entry["kind"] != MODULE and str(entry["name"]).split("#")[0] == unit.qualname
+    ]
+    if not named:
+        return None
+    chosen = (
+        min(named, key=lambda entry: abs(int(entry["line"]) - unit.line)) if unit.line else named[0]
+    )
+    return f"{module}.{chosen['name']}"
+
+
+async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
+    """Ask codalu which places of a view may use a unit.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        unit: The unit, as calu names it.
+
+    Returns:
+        codalu's answer. None if codalu has no answer for this unit: it does not know the
+        file, the file has no such unit, or it refused the target.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    outlines = _Outlines(ledger, view)
+    target = await target_of(outlines, unit)
+    if target is None:
+        return None
+    try:
+        reply = await ledger.ask("impact", view=view, targets=[target])
+    except CodaluRefused:
+        return None
+    sites: list[Site] = []
+    for raw in reply["sites"]:
+        path = str(raw["path"])
+        decorated = raw.get("on_definition")
+        sites.append(
+            Site(
+                path=path,
+                line=int(raw["line"]),
+                unit=await outlines.local(path, str(raw["owner"])),
+                answer=raw["answer"],
+                kind=str(raw["kind"]),
+                reason=str(raw["reason"]),
+                decorates=await outlines.local(path, str(decorated)) if decorated else "",
+            )
+        )
+    gaps = tuple(
+        Gap(gap.get("path"), str(gap.get("cause") or gap.get("io") or ""))
+        for gap in reply["coverage_gaps"]
+    )
+    return Impact(
+        target=target,
+        sites=tuple(sites),
+        gaps=gaps,
+        pending_matches=len(reply["protocol_matches"]),
+        unknown_causes=dict(reply["unknown_causes"]),
+    )
