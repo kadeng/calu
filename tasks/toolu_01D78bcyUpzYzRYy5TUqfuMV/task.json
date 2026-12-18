@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01D78bcyUpzYzRYy5TUqfuMV",
+  "agent_id": "aa7d05748d5dde89b",
+  "subagent_type": "general-purpose",
+  "task_description": "Review calu.codalu integration code",
+  "token_usage": {
+    "input_tokens": 53,
+    "cache_creation_tokens": 156188,
+    "cache_read_tokens": 3047655,
+    "output_tokens": 22964,
+    "api_call_count": 27
+  },
+  "started_at": "2026-12-18T01:13:22.804461937Z",
+  "completed_at": "2026-12-18T01:17:05.76404398Z"
+}

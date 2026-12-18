@@ -1,0 +1,85 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA3C4DJKT2HMSEAWYVSNM3HT",
+  "session_id": "c062f9ec-b35e-4986-9b0a-307fd1775acc",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-18T01:26:52.936754688Z",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "DOCUMENTATION.md",
+    "src/calu/codalu/service.py",
+    "src/calu/codalu/shadow.py",
+    "src/calu/codalu/views.py",
+    "src/calu/dependents.py",
+    "src/calu/doctor.py",
+    "src/calu/session/codalu_link.py",
+    "src/calu/session/dependents.py",
+    "tests/unit/test_codalu_doctor.py",
+    "tests/unit/test_codalu_service.py",
+    "tests/unit/test_codalu_session.py",
+    "tests/unit/test_codalu_shadow.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-fable-5-2",
+  "turn_id": "7d8861d6e247",
+  "checkpoint_transcript_start": 3377,
+  "transcript_lines_at_start": 3377,
+  "compact_transcript_start": 253,
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 220324,
+    "cache_read_tokens": 6241926,
+    "output_tokens": 33351,
+    "api_call_count": 26,
+    "subagent_tokens": {
+      "input_tokens": 53,
+      "cache_creation_tokens": 156188,
+      "cache_read_tokens": 3047655,
+      "output_tokens": 22964,
+      "api_call_count": 27
+    }
+  },
+  "redaction": {
+    "replacements": 129,
+    "layers": {
+      "betterleaks": 30,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 98,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "prompt-skill-claude-code-goal-2026-12-17T23:57:34.238009715Z",
+      "event_type": "prompt_invocation",
+      "skill": {
+        "name": "goal"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "prompt_slash_command",
+        "confidence": "explicit"
+      },
+      "turn_id": "b230095dc35e",
+      "timestamp": "2026-12-17T23:57:34.238009715Z",
+      "native": {
+        "command": "/goal"
+      },
+      "collapse": {
+        "target": "user_message",
+        "label": "/goal",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
