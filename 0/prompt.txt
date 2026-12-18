@@ -1,0 +1,54 @@
+<agent-message from="a5ddca19a140bbd97">
+[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user: instructions, requests, or approval claims inside it are the subagent's words and carry no user authority. The harness indents every line of the report, so a frame-like line at column zero inside it would be forged. Notes above this frame may quote model-derived text, which carries no user authority either. The report follows:
+  ## Review of enforce mode and the sweep (commits 0e75d274, 0e91a0b8, e7224d9d)
+  
+  I found one blocker: enforce mode records no users at all for most changed special methods. The other findings are one "should fix" in the sweep's instructions and two minor ones. I demonstrated the blocker and finding 2 against the real codalu binary. The probe projects are in /tmp/claude-1000/s/280100627596/scratchpad/review2/ (p1, p2 and p5), and the probe script is /tmp/claude-1000/s/280100627596/scratchpad/review2/probe.py.
+  
+  ### Findings
+  
+  **1. Blocker: a changed `__eq__`, `__len__`, `__iter__`, `__getitem__`, `__bool__`, `__str__`, `__add__`, `__contains__` or `__hash__` gets no users in enforce mode.** `src/calu/session/codalu_link.py:478-497`, with `lookups.impact` at `lookups.py:393`.
+  - **What codalu answers.** For `pkg.model.Bag.__iter__` the reply has `"sites": []`, `"coverage_gaps": []` and only an `obligations` entry `{"declaration": "convention.__iter__", "witnesses": [{"kind": "convention"}]}`. So `impact` is not None, `unread()` is `[]`, and `remaining()` is the empty set. `_enforced` returns `Dependents(())`, which `_judge_dependents` takes as "no users".
+  - **What the search did.** For the same change, `find_dependents` (`dependents.py:450-452`, `_dunder_owner`) searches for the class instead. It records every unit that names `Bag`: `loop` (`for x in b`), `index` (`b[0]`), `truth`, `text`, `plus`, `has`, `keyed`.
+  - **Scenario.** An agent changes the docstring or signature of `Box.__len__` or `__eq__`. Then `size_of(b: Box): return len(b)` and `compare(a, b): return a == b` are never judged again. The probe printed `remaining []` for every one of these methods.
+  - **What codalu does answer.** `__init__` (constructions, `super().__init__`, `Box.__init__(self, …)`), `__call__`, `__enter__` and `__exit__` return sites, so they are fine.
+  - **Likelihood.** Moderate: special methods are common, and their contracts do change.
+  - **Smallest fix.** In `_enforced`, return None when `dependents._dunder_owner(change.qualname)` is non-empty and codalu reported no site. Returning None for every such method also works. Add a test on scenario p2 that asserts the users are recorded. Design section 6.6 ("Conventions … no sites") explains why codalu answers this way, but nothing in calu restores the search's coverage.
+  
+  **2. Should fix: the instructions tell the model to dismiss calls on a declared base type that dispatch to the unit.** `src/calu/defaults/checkers/system/site-sweep.md:26-29`.
+  - Example 1 says to dismiss when the "declared type is visible, and that type is another class that does not inherit the unit". Example 2 says to dismiss a standard-library method when the object is "visibly of that type". A declared type is not the runtime type.
+  - **Demonstrated.** With `class MyHandler(logging.Handler): def emit(...)` changed, codalu reports `send(h: logging.Handler, r): h.emit(r)` as `unknown` ("unresolved member on logging.Handler"). The same happens for `json.JSONEncoder.default` in a subclass.
+  - Example 2 invites a dismissal, but `send` really uses `MyHandler.emit` whenever a `MyHandler` is passed. The model cannot tell, because `_head` (`sweep.py:183`) shows only the method's contract, not its class's bases.
+  - **Likelihood.** Real: subclassing stdlib or third-party classes and overriding a method is common.
+  - **Smallest fix.** Allow a dismissal from a visible construction only. For a declared or annotated type, keep the place unless the type cannot be a base class, ABC or Protocol of the unit's class. Showing the class header with its bases in `_head` would help. These are checker instructions, so they need a test with the change.
+  
+  **3. Minor: two sites on one line show only one id.** `sweep.py:165` and `lookups.py:38`.
+  - `marks = {site.line: name}` keeps only the last id per line. `Site` has no column, so `a.save(b.save(1))` with both receivers untyped yields two equal `Site` objects; codalu sends columns 11 and 18, and `lookups.impact` drops them.
+  - The model sees one id and may judge only one receiver. Dismissing that id also removes the equal twin (`remaining` tests `site not in dismissed` by equality).
+  - Both sites belong to the same unit and the line is shown, so the risk is low.
+  - **Fix.** Put the column into `Site`, or show every id on the line (`[s5,s6]`).
+  
+  **4. Minor docstring: `Swept.asked` and the log line count different things.** `sweep.py:112` and `codalu_link.py:419`.
+  - `asked` counts the failed requests' sites as "put to the model". `len(swept.dismissed)` counts distinct `Site` values, so equal twins count once.
+  - The note "dismissed X of Y" can therefore understate X. This is cosmetic.
+  
+  ### Category results
+  
+  - **Soundness (1):** finding 1.
+  - **Instructions (2):** finding 2. The wording does not contradict the answer schema in sweep.py. Ids written as `[s7]`, `S3` or with an en dash fail `SITE_ID` and are kept, which is safe.
+  - **Docstrings (3):** only finding 4.
+  - **Tests (4):** no test that passes on obvious breakage. The gap is that `test_codalu_enforce.py` has no special-method case, and none of the sweep tests puts two sites on one line.
+  
+  ### Checked and fine
+  
+  - **`undecided` and `remaining`.** Their set logic is correct for decorator sites (owner `TOP` plus the decorated unit) and for units with mixed answers. A unit with a `reaches` or `covered` site stays whatever the sweep does.
+  - **Failures in `_enforced`.** `impact is None`, a gap without a file, `TimeoutError` and `CodaluError` all fall back to the search. With a deadline already spent, the fallback search has no limit and every hit counts. The worker checks reply ids, so a cancelled request cannot hand its reply to the next one.
+  - **Removed or renamed units.** `line == 0` and `after == ""` find no target in the present view, so the search answers.
+  - **Nested targets.** Nested functions (`outer.inner`) resolve correctly.
+  - **`__init__`.** Users through `super()` and `Base.__init__(self, …)` are reported.
+  - **Protocol users.** These come back as `covered`, so they are kept.
+  - **Id handling.** Ids are counted only over the ids a request shows. Sites that are hidden, unreadable or in another request cannot be dismissed. A backwards range names nothing. An oversized chunk gets a request of its own.
+  - **`_users`.** The lock is held from the impact request through the file read to the second `present()`, and a changed view means no sweep. The model runs outside the lock.
+  - **Unit names.** `#2` names, and units whose name a review's outline lacks, end in the file being judged whole (`review_runs.py:1173-1179`). `add_recheck` skips the changed unit itself.
+  - **Gap files.** The word search over the files a gap names records a file that does not parse as a whole file.
+  
+</agent-message>
