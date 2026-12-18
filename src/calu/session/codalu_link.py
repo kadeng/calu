@@ -1,7 +1,7 @@
 """A session's use of codalu: one view ledger per checkout, and the outlines of files.
 
 The functions take the session as their first argument. `honesty.codalu.mode` decides
-whether a session uses codalu at all. With "shadow" or "enforce" it does: `_ledger` gives
+whether a session uses codalu at all. With every mode but "off" it does: `_ledger` gives
 the view ledger of a checkout (`calu.codalu.views`), made on first use and kept until the
 session stops (`_close`).
 

@@ -119,6 +119,27 @@ async def test_settings_are_read_set_validated_and_unset(
         # `prepare` stored this one in the global scope.
         assert rows["claude.sandbox.enabled"]["is_set"] is True
         assert rows["claude.sandbox.enabled"]["value"] is False
+        # The editor's settings dialog switches codalu among its four modes with this row.
+        codalu = rows["honesty.codalu.mode"]
+        assert (codalu["kind"], codalu["value"], codalu["is_set"]) == ("choice", "outline", False)
+        assert codalu["choices"] == ["off", "outline", "shadow", "enforce"]
+        for mode in ("shadow", "enforce", "off", "outline"):
+            assert await editor.request(
+                "ide.settings.set", {"key": "honesty.codalu.mode", "value": mode, "project": None}
+            ) == {"value": mode}
+        with pytest.raises(Failed):
+            await editor.request(
+                "ide.settings.set",
+                {"key": "honesty.codalu.mode", "value": "sometimes", "project": None},
+            )
+        chosen = {r["key"]: r for r in (await editor.request("ide.settings.get"))["rows"]}
+        assert (
+            chosen["honesty.codalu.mode"]["value"],
+            chosen["honesty.codalu.mode"]["is_set"],
+        ) == (
+            "outline",
+            True,
+        )
 
         assert await editor.request(
             "ide.settings.set", {"key": "claude.model", "value": "sonnet", "project": None}

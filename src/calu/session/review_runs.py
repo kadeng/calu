@@ -1125,7 +1125,7 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     units need an honesty task and which a contract question (`UnitLedger.plan`).
 
     The outlines come from codalu (`codalu_link._outlines`): where the session uses it
-    (`honesty.codalu.mode` "shadow" or "enforce", and the program is installed) and it
+    (`honesty.codalu.mode` is not "off", and the program is installed) and it
     has facts for the file.
 
     A file gets no plan, and is then judged as one unit, when codalu does not outline

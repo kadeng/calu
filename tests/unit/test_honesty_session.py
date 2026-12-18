@@ -157,7 +157,7 @@ async def session_on(
     Returns:
         The session, the event recorder and the store.
     """
-    # No test uses codalu unless it asks for it: `honesty.codalu.mode` is "shadow" by
+    # No test uses codalu unless it asks for it: `honesty.codalu.mode` is "outline" by
     # default, and a session would say in its log that it found no program.
     honesty.setdefault("codalu", CodaluConfig(mode="off"))
     # These tests were written for the review of whole edits; a test of the per-unit review

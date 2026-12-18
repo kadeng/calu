@@ -5,6 +5,7 @@ program read the scenario `test-scenarios/codalu/search_and_codalu_differ`, whos
 has the table of what each side finds. They are skipped when the program was not built.
 """
 
+import json
 from collections.abc import Collection
 from pathlib import Path
 
@@ -252,10 +253,11 @@ async def test_a_session_in_shadow_mode_stores_both_answers_and_judges_as_before
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`_judge_dependents` for `Store.save` in the scenario, with the word search and no
-    judge. The units recorded as to judge again are the search's, with and without shadow
-    mode. The stored row has what the scenario's README lists: the caller through an alias
-    in another file only codalu finds, `warm` is ruled out, and two definitions of other
-    `save` methods are hits of the search on their own lines."""
+    judge. The units recorded as to judge again are the search's in the modes "off",
+    "outline" and "shadow". Only "shadow" stores a row. The stored row has what the
+    scenario's README lists: the caller through an alias in another file only codalu
+    finds, `warm` is ruled out, and two definitions of other `save` methods are hits of
+    the search on their own lines."""
     if not BINARY.is_file():
         pytest.skip("codalu is not built")
     copy_scenario(SCENARIO, repo)
@@ -263,7 +265,7 @@ async def test_a_session_in_shadow_mode_stores_both_answers_and_judges_as_before
     change = dependents.ContractChange(STORE, "Store.save", 8, "keeps it here", "and there")
     recorded: list[set[tuple[str, str]]] = []
     stores = []
-    for mode in ("off", "shadow"):
+    for mode in ("off", "outline", "shadow"):
         session, _rec, store = await session_on(
             repo,
             [],
@@ -289,9 +291,9 @@ async def test_a_session_in_shadow_mode_stores_both_answers_and_judges_as_before
         (STORE, "Cache.save"),
         (STORE, "Store.size"),
     }
-    assert recorded == [searched, searched]
-    assert stores[0].shadow_rows == []
-    (row,) = stores[1].shadow_rows
+    assert recorded == [searched, searched, searched]
+    assert stores[0].shadow_rows == [] and stores[1].shadow_rows == []
+    (row,) = stores[2].shadow_rows
     assert (row.checkout, row.path, row.qualname) == (str(repo), STORE, "Store.save")
     assert (row.outcome, row.target) == ("compared", "app.store.Store.save")
     assert set(row.search_units) == searched and row.search_complete
@@ -352,6 +354,45 @@ async def test_a_method_used_by_convention_is_recorded_as_without_an_answer(
     assert (constructed.qualname, constructed.outcome) == ("Bag.__init__", "compared")
     assert constructed.codalu_units == (("src/pkg/use.py", "make"),)
     await codalu_link._close(session)
+
+
+@pytest.mark.anyio
+async def test_the_mode_outline_asks_codalu_nothing_about_a_changed_unit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the scripted worker, which logs every request: the lookup for a changed unit
+    sends codalu no request in the mode "outline", the default, and stores no row. The
+    sweep's model is not asked. The same lookup in the mode "shadow" opens a view and asks
+    for the file's outline, which shows that the log would have caught a request."""
+    control = repo.parent / "control.json"
+    log = control.with_name(control.name + ".log")
+    monkeypatch.setattr(codalu_link, "confined", scripted(control))
+    assert CodaluConfig().mode == "outline"
+
+    def never(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise AssertionError("the model was asked")
+
+    change = dependents.ContractChange("src/parser.py", "fields", 1, "a", "b")
+    sent: dict[str, list[str]] = {}
+    for mode in ("outline", "shadow"):
+        log.unlink(missing_ok=True)
+        session, _rec, store = await session_on(
+            repo,
+            [],
+            mode="track",
+            judging="units",
+            models={"site-sweep": FunctionModel(never), "reference-judge": TestModel()},
+            codalu=CodaluConfig(mode=mode, binary=str(FAKE)),
+        )
+        session.checkouts.refresh()
+        assert await judged(session, [change])
+        await codalu_link._close(session)
+        lines = log.read_text("utf-8").splitlines() if log.exists() else []
+        sent[mode] = [json.loads(line)["method"] for line in lines]
+        if mode == "outline":
+            assert store.shadow_rows == []
+    assert sent["outline"] == []
+    assert sent["shadow"][:2] == ["open", "outline"]
 
 
 @pytest.mark.anyio

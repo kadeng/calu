@@ -2,55 +2,33 @@
 
 The owner answered Q23 to Q29 of `PLAN.md` §11 on 2026-12-18, and six follow-up questions
 the same day. His words are requirement 113 in `REQUIREMENTS.md`, and what they settle is
-D345 in `PLAN.md`. The sections of the questions as they were asked are in this file at
-commit `2eb52710`, the six follow-ups at commit `b235af24`.
+D345 in `PLAN.md`. The sections of the questions as they were asked are in this file as
+it stood before the commit "Records: the owner's answers to Q23 to Q29", the six
+follow-ups before the commit "Records: the owner's answers to the six follow-up
+questions".
 
-This note now has three things: the two points still open, what the owner asked back and
-what the code says to it, and how Claude read an answer where it took a reading. When a
-point is answered: record the owner's words in `REQUIREMENTS.md`, the decision in
-`PLAN.md`, and remove it here.
-
-The owner also said on 2026-12-18 that the branch is not merged to `main` yet and that no
-implementation round starts until something else is done first, which he will explain.
-The work the answers leave is listed in `HANDOFF.md` and is not started.
+This note now has three things: what is still open, what the owner asked back and what
+the code says to it, and how Claude read an answer where it took a reading. When a point
+is answered: record the owner's words in `REQUIREMENTS.md`, the decision in `PLAN.md`,
+and remove it here.
 
 ## Still open
 
-### 1. "shadow" is the default today, and the owner takes it for a testing mode
+Nothing. The owner answered the last two points on 2026-12-18 (requirement 113, its last
+paragraph; `PLAN.md` D346):
 
-The owner: "shadow mode overhead is paid for when shadow mode is enabled. We won't have a
-lot of shadow mode usage, shadow mode is just a vehicle for (manual) testing, nobody
-would use this for real."
+- The default of `honesty.codalu.mode` is a fourth value, "outline": codalu for the
+  outlines, the word search decides, nothing is recorded. "shadow" is for testing.
+- `install.sh` and the Rust toolchain: "As mentioned, implement that." The owner did not
+  correct Claude's reading, so it is what gets built: `install.sh` uses the `cargo` on the
+  path when that one can build codalu at the pinned version (with rustup it fetches the
+  pinned toolchain beside the others and changes no default). Otherwise it installs the
+  pinned toolchain into a directory of calu's own, and touches neither `~/.cargo`,
+  `~/.rustup`, the shell profile nor the path. It never changes or removes an
+  installation it finds.
 
-As built, `honesty.codalu.mode` is "shadow" without a setting. So every installation that
-has the codalu program runs shadow mode, and pays for the comparison and the sweep's
-model call. What each value does today:
-
-| Mode | The review judges | Who decides which users are judged again | Extra |
-|---|---|---|---|
-| "off" | files whole (no outlines without codalu) | word search and its judge | none |
-| "shadow" (the default) | unit by unit | word search and its judge | a comparison row per changed unit, and the sweep's model call, both only recorded |
-| "enforce" | unit by unit | codalu and the sweep | none |
-
-No value gives "unit by unit, the search decides, nothing recorded". So until the owner
-makes "enforce" the default, the choice is between three defaults: "off", which gives up
-the review unit by unit; "shadow" as now, with a testing mode's overhead for everyone;
-or a fourth value that uses codalu for the outlines only. Claude's recommendation: the
-fourth value as the default and "shadow" for testing, because it keeps what a session
-does today and takes the overhead away. It is the owner's to decide.
-
-### 2. The Rust toolchain of `install.sh`: Claude's reading, to confirm
-
-The owner: "it should not *replace* an existing rust toolchain, it may use it, but not
-replace without explicit user authorization."
-
-Claude's reading for the build: `install.sh` uses the `cargo` on the path when that one
-can build codalu at the pinned version (with rustup it fetches the pinned toolchain
-beside the others and changes no default). Otherwise it installs the pinned toolchain
-into a directory of calu's own, and touches neither `~/.cargo`, `~/.rustup`, the shell
-profile nor the path. It never changes or removes an installation it finds. Open: whether
-a toolchain of calu's own beside an existing one counts as "not replacing" and needs no
-question.
+The owner also said that the branch goes to `main` once it is good, and that good
+includes a UI test.
 
 ## What the owner asked back, and what the code says
 
@@ -113,8 +91,8 @@ review stacks up behind another. It is documented in `change-review-design.md`, 
   included, from the sources of the given repository and ref.
 - **Q29, parts 2 and 3**: "enforce" becomes the default when the owner says so, after his
   own manual tests, without a fixed count of shadow rows. Until then the mode has to be
-  switchable everywhere a setting can be changed. `honesty.codalu.mode` exists, and the
-  web interface's settings form has it. The VSCode extension has no switch for it.
+  switchable everywhere a setting can be changed. `honesty.codalu.mode` exists, the web
+  interface's settings form has it, and the VSCode dialog lists it among all settings.
 - **Q29, part 4**: the narrower following of a changed import stands
   (`codalu_link._rebound`); it may be reviewed later.
 - **Q29, part 5**: `calu.refindex.lsp`, `servers.py`, `honesty.language_servers` and

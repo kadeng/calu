@@ -354,7 +354,7 @@ async def honesty_graph(session: Session) -> HonestyGraphResult:
     step that adds the clean units around them runs for one request at a time, and
     another waits for it.
 
-    With codalu in use (`honesty.codalu.mode` "shadow" or "enforce") and a session that
+    With codalu in use (`honesty.codalu.mode` is not "off") and a session that
     works in the checkout's root, the users of a unit come from codalu
     (`codalu_link.GraphUsers`). The search answers for a unit codalu has no answer for.
 

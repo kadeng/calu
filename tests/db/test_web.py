@@ -1,5 +1,6 @@
 """The web interface against a real database: the pages, resolving, minting, editing."""
 
+import re
 import socket
 from datetime import UTC, datetime
 
@@ -598,6 +599,40 @@ async def test_a_refused_value_is_reported_at_its_field_and_the_rest_is_saved(
             rows = await admin.rules(db, rule_list="command-deny")
             assert [r.pattern for r in rows if r.enabled] == ["^sudo( |$)"]
             assert (await admin.instructions(db, "edit")).strip()
+    finally:
+        await conn.close()
+
+
+async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_page(
+    db_url: str,
+) -> None:
+    """`honesty.codalu.mode` is a select with the four modes, and "outline" is selected
+    while nothing is stored. A post stores each of the other three, and the page then shows
+    the stored one selected. A value that is no mode is not stored."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        async with await client_for(db) as client:
+            page = (await client.get("/settings")).text
+            start = page.index('name="honesty.codalu.mode"')
+            select = page[start : page.index("</select>", start)]
+            assert re.findall(r'<option value="([^"]*)" (selected)?>', select) == [
+                ("", ""),  # the entry that stores no value
+                ("off", ""),
+                ("outline", "selected"),
+                ("shadow", ""),
+                ("enforce", ""),
+            ]
+            for mode in ("shadow", "enforce", "off"):
+                await client.post("/settings", data={"honesty.codalu.mode": mode})
+                assert (await admin.settings(db))["honesty"]["codalu"] == {"mode": mode}
+                page = (await client.get("/settings")).text
+                start = page.index('name="honesty.codalu.mode"')
+                select = page[start : page.index("</select>", start)]
+                assert f'<option value="{mode}" selected>' in select
+            await client.post("/settings", data={"honesty.codalu.mode": "sometimes"})
+            assert (await admin.settings(db))["honesty"]["codalu"] == {"mode": "off"}
     finally:
         await conn.close()
 

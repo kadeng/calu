@@ -837,7 +837,7 @@ strictest."""
 COMMIT_ENFORCING: frozenset[HonestyMode] = frozenset({"enforce-commit", "enforce"})
 """The modes in which a commit needs a clean honesty state."""
 
-CodaluMode = Literal["off", "shadow", "enforce"]
+CodaluMode = Literal["off", "outline", "shadow", "enforce"]
 """How far calu relies on codalu (`calu.codalu`), from not at all to fully."""
 
 
@@ -848,14 +848,21 @@ class CodaluConfig(ConfigModel):
     server. Its design is `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
     """
 
-    mode: CodaluMode = "shadow"
-    """How far calu relies on codalu: `off`, `shadow` (the default) or `enforce`.
+    mode: CodaluMode = "outline"
+    """How far calu relies on codalu: `off`, `outline` (the default), `shadow` or
+    `enforce`.
 
     `off` does not start codalu. An honesty review then judges every changed file whole.
 
-    `shadow`: codalu outlines the files of an honesty review, and it runs beside calu's
-    own search for the code that uses a changed unit. The search still decides what is
-    re-checked. calu stores both answers, and `calu codalu shadow` reports them.
+    `outline`: codalu outlines the files of an honesty review, so that the review can
+    judge a file unit by unit. calu's own search decides which code is re-checked after a
+    unit changed. codalu is not asked that question, and nothing is stored about it.
+
+    `shadow`: as `outline`, and codalu is also asked for the code that uses a changed
+    unit, beside calu's own search. The search still decides what is re-checked. calu
+    stores both answers, and `calu codalu shadow` reports them. This mode costs time and
+    model calls that change no result. It is for comparing the two before a switch to
+    `enforce`.
 
     `enforce`: codalu also decides which code is re-checked after a function, method or
     class changed. calu's own search is used where codalu has no answer: for a file's

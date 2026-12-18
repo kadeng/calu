@@ -411,7 +411,7 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
 def codalu_warnings(config: Config) -> list[str]:
     """Warn when the settings ask for codalu and no codalu program is in place.
 
-    `honesty.codalu.mode` is "shadow" unless someone set it, so this is also the warning
+    `honesty.codalu.mode` is "outline" unless someone set it, so this is also the warning
     of an installation that was made without the program.
 
     Args:
