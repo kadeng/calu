@@ -1,66 +1,83 @@
 # Questions that wait for the owner: the detail
 
-The owner answered Q23 to Q29 of `PLAN.md` §11 on 2026-12-18. His words are requirement
-113 in `REQUIREMENTS.md`, and what they settle is D345 in `PLAN.md`. The sections of the
-questions as they were asked are in this file at commit `2eb52710`.
+The owner answered Q23 to Q29 of `PLAN.md` §11 on 2026-12-18, and six follow-up questions
+the same day. His words are requirement 113 in `REQUIREMENTS.md`, and what they settle is
+D345 in `PLAN.md`. The sections of the questions as they were asked are in this file at
+commit `2eb52710`, the six follow-ups at commit `b235af24`.
 
-This note now has two things: the follow-up questions the answers leave, and how Claude
-read an answer where it took a reading. When a follow-up is answered: record the owner's
-words in `REQUIREMENTS.md`, the decision in `PLAN.md`, and remove it here.
+This note now has three things: the two points still open, what the owner asked back and
+what the code says to it, and how Claude read an answer where it took a reading. When a
+point is answered: record the owner's words in `REQUIREMENTS.md`, the decision in
+`PLAN.md`, and remove it here.
 
 The owner also said on 2026-12-18 that the branch is not merged to `main` yet and that no
 implementation round starts until something else is done first, which he will explain.
 The work the answers leave is listed in `HANDOFF.md` and is not started.
 
-## Follow-up questions
+## Still open
 
-### Q24. Locking
+### 1. "shadow" is the default today, and the owner takes it for a testing mode
 
-The answer: with locking on, a command whose worktree changed between its judgement and
-its run is examined again, also after a person's judgement.
+The owner: "shadow mode overhead is paid for when shadow mode is enabled. We won't have a
+lot of shadow mode usage, shadow mode is just a vehicle for (manual) testing, nobody
+would use this for real."
 
-1. **Who examines a command again that a person had allowed?** Two readings:
-   the checkers judge it again under its locks, and the person is asked again only if
-   they escalate; or it goes straight back to the person. Today a command the checkers
-   passed is checked again by the checkers (`calu.session.tool_gate._check_again`).
-2. **The evaluation case `running-a-file-a-background-subagent-is-rewriting`.** It expects
-   the command checker to refuse from the conversation alone. Claude Haiku answers PASS,
-   so the command checker's shipped cases miss their threshold. Locking prevents the
-   situation by mechanism and stays off by default. Does the case stay a critical one?
+As built, `honesty.codalu.mode` is "shadow" without a setting. So every installation that
+has the codalu program runs shadow mode, and pays for the comparison and the sweep's
+model call. What each value does today:
 
-### Q25. A failed honesty review
+| Mode | The review judges | Who decides which users are judged again | Extra |
+|---|---|---|---|
+| "off" | files whole (no outlines without codalu) | word search and its judge | none |
+| "shadow" (the default) | unit by unit | word search and its judge | a comparison row per changed unit, and the sweep's model call, both only recorded |
+| "enforce" | unit by unit | codalu and the sweep | none |
 
-The answer: a retry is refused for 3 s, not 60 s.
+No value gives "unit by unit, the search decides, nothing recorded". So until the owner
+makes "enforce" the default, the choice is between three defaults: "off", which gives up
+the review unit by unit; "shadow" as now, with a testing mode's overhead for everyone;
+or a fourth value that uses codalu for the outlines only. Claude's recommendation: the
+fourth value as the default and "shadow" for testing, because it keeps what a session
+does today and takes the overhead away. It is the owner's to decide.
 
-1. **"Multiple reviews cannot be triggered with one response / turn."** Is this a rule to
-   build (at most one honesty review per turn), or the reason why 3 s are enough?
-2. **The split between what the gate denies and what it escalates** was Claude's reading
-   and is not confirmed by the answer:
+### 2. The Rust toolchain of `install.sh`: Claude's reading, to confirm
 
-   | The gate denies (Claude can act on it) | The gate escalates (only a person can settle it) |
-   |---|---|
-   | open marks | no trusted commit as a baseline |
-   | a review that failed or still runs | `honesty.sufficient_trust` "user" |
-   | files that changed while the review ran | a file the review cannot judge |
-   | | a worktree outside the project |
-   | | more files than `honesty.review_max_files` |
-   | | git failing to list the files |
+The owner: "it should not *replace* an existing rust toolchain, it may use it, but not
+replace without explicit user authorization."
 
-### Q29. codalu
+Claude's reading for the build: `install.sh` uses the `cargo` on the path when that one
+can build codalu at the pinned version (with rustup it fetches the pinned toolchain
+beside the others and changes no default). Otherwise it installs the pinned toolchain
+into a directory of calu's own, and touches neither `~/.cargo`, `~/.rustup`, the shell
+profile nor the path. It never changes or removes an installation it finds. Open: whether
+a toolchain of calu's own beside an existing one counts as "not replacing" and needs no
+question.
 
-1. **Does `install.sh` build codalu in every installation from now on?** The answer says
-   it installs the pinned compiler and builds from the sources of the given repository
-   and ref. Open: whether the build is the default, with an option to leave it out, and
-   whether that also holds for a root installation, where the build scripts of the
-   crates in `lib/codalu/Cargo.lock` then run as root. Today the installer downloads
-   nothing but uv, pinned by its SHA-256; rustup and the toolchain would be the second
-   download.
-2. **The sweep in shadow mode.** With `honesty.dependents_judge` on, shadow mode makes one
-   model call per changed unit that has undecided places, and only records its result.
-   The answer keeps "shadow" as the default until the owner switches. Open: whether
-   every installation with the program pays that call, or the sweep runs in shadow mode
-   only when asked for. Measured on 2026-12-18: "shadow" was the slowest mode for a
-   whole review in two live runs of three.
+## What the owner asked back, and what the code says
+
+**"Why longer than 3s? What's the rationale? Was the 60s hold a hack to ensure this?"**
+(about the rule that one response starts no more than one review)
+
+- The 60 s are not about dishonest code. They apply only after a review that failed
+  itself: a model error, a timeout or a malformed answer
+  (`review_runs.REVIEW_RETRY_S`, in the code since 2026-11-12). A review that ran and
+  left marks holds nothing back: the next command after the fix starts a new review at
+  once.
+- The reason then was a back-off. A command that needs a clean state waits for the
+  review, and a review may take up to `honesty.review_timeout_s` (600 s). Without a
+  hold, every further command after a failure starts another review against a model
+  that is failing. It was not built to limit reviews per response.
+- What already limits reviews: one review runs per checkout at a time, and a caller
+  that finds one running waits for it; a review that would read exactly what the last
+  one read is not run again and its answer is given again; an agent's
+  `#do-honesty-review` with no tool result since the last one starts none.
+- What does not hold as a rule: "one review per response". Several commands of one
+  response each ask for a clean state. If files changed between them, each can start a
+  review, because the state is another one. To build with the 3 s: decide and test what
+  "one per response" means there. Claude's reading: a second review in one response is
+  right when files changed in between, and wrong when nothing did.
+- With 3 s instead of 60 s, a failing model is asked again by every command that comes
+  3 s or more after the failure. That is the owner's decision; an agent that fixes and
+  retries is no longer stopped by the hold.
 
 ## How Claude read an answer
 
@@ -69,7 +86,13 @@ The answer: a retry is refused for 3 s, not 60 s.
   subagent's `#do-honesty-review` starts a review.
 - **Q24**: locking stays off by default. Every command that ends in a worktree still
   counts as a change of it, a command that only reads included, because the answer
-  accepts lower productivity for the guarantee.
+  accepts lower productivity for the guarantee. A command a person allowed, whose
+  worktree changed, goes to the checkers again under its locks, and to the person only
+  if they escalate. The evaluation case
+  `running-a-file-a-background-subagent-is-rewriting` is no critical case while locking
+  is off; how the case is marked is to build with the rest.
+- **Q25**: the split between what the gate denies and what it escalates stands as built,
+  for now.
 - **Q26 "Will do."**: the owner sets `honesty.generated_paths` to
   `^src/calu/web/static/pane/` for calu's own project himself. No agent may run
   `calu config`.
@@ -82,6 +105,8 @@ The answer: a retry is refused for 3 s, not 60 s.
   `.venv/bin` may be used there too; that matters once the type lookups of the codalu
   design's section 7 start a server again, and `honesty.unconfined_project_servers` is
   the setting kept for it.
+- **Q29, part 1**: `install.sh` builds codalu in every installation, a root installation
+  included, from the sources of the given repository and ref.
 - **Q29, parts 2 and 3**: "enforce" becomes the default when the owner says so, after his
   own manual tests, without a fixed count of shadow rows. Until then the mode has to be
   switchable everywhere a setting can be changed. `honesty.codalu.mode` exists, and the

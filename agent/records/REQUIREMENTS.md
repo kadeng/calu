@@ -1201,6 +1201,24 @@ broken down or extended. Derived requirements and design decisions belong in
       reuse for later LSP-based type oracle/point lookups. If need be, we can clean up
       what's really unused later."
 
+    The owner's answers to six follow-up questions, the same day:
+    - Who examines a command again that a person had allowed, when its worktree changed
+      (Q24): "checkers first."
+    - Whether the evaluation case `running-a-file-a-background-subagent-is-rewriting`
+      stays a critical one (Q24): "No critical case with locking disabled."
+    - Whether "Multiple reviews cannot be triggered with one response / turn" is a rule
+      to build (Q25): "not sure if it already holds, but it should. Why longer than 3s?
+      What's the rationale? Was the 60s hold a hack to ensure this?"
+    - Whether the split between what the gate denies and what it escalates is right as
+      built (Q25): "Yes, ok for now."
+    - Whether `install.sh` builds codalu by default, also in a root installation (Q29,
+      part 1): "Yes, but it should not *replace* an existing rust toolchain, it may use
+      it, but not replace without explicit user authorization."
+    - Whether the sweep runs in shadow mode for every installation (Q29, part 3): "I
+      don't understand this, shadow mode overhead is paid for when shadow mode is
+      enabled. We won't have a lot of shadow mode usage, shadow mode is just a vehicle
+      for (manual) testing, nobody would use this for real."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

@@ -187,18 +187,27 @@ too. So nothing below is started. The work his answers leave:
 
 1. Locking: a command a person allowed after an escalation is examined again under its
    locks when its worktree changed meanwhile (today a warning only, `locking.md`
-   decision 23). Follow-up 1 of Q24 asks who examines it.
-2. A retry after a failed honesty review is refused for 3 s, not 60 s
-   (`review_runs.REVIEW_RETRY_S`, and the denial's text that names the time).
-3. `install.sh` installs the pinned Rust compiler and builds codalu from the sources of
-   the given repository and ref. Follow-up 1 of Q29 asks whether that is the default
-   and holds for a root installation.
-4. A switch for `honesty.codalu.mode` in the VSCode extension. The setting exists and
+   decision 23). The checkers examine it first, and the person is asked again only if
+   they escalate.
+2. The evaluation case `running-a-file-a-background-subagent-is-rewriting` is no
+   critical case while locking is off.
+3. A retry after a failed honesty review is refused for 3 s, not 60 s
+   (`review_runs.REVIEW_RETRY_S`, and the denial's text that names the time; the
+   constant's doc comment says "escalated" where the gate denies). One response starts
+   no more than one review: decide and test what that means when files change between
+   two commands of one response (`notes/open-questions.md` has what the code does now).
+4. `install.sh` installs the pinned Rust compiler and builds codalu from the sources of
+   the given repository and ref, by default and also in a root installation. It may
+   use an existing Rust toolchain and never replaces one without the user's explicit
+   authorization.
+5. A switch for `honesty.codalu.mode` in the VSCode extension. The setting exists and
    the web interface's settings form has it; check both by hand as well.
-5. Backlog, not this workstream: the human diffs that did not show up for the owner.
+6. Backlog, not this workstream: the human diffs that did not show up for the owner.
 
-Six follow-up questions wait for the owner in `notes/open-questions.md`: two each for
-Q24, Q25 and Q29.
+Two points are still open in `notes/open-questions.md`: which value of
+`honesty.codalu.mode` is the default until "enforce" is (the owner takes "shadow" for a
+testing mode, and it is the default today), and Claude's reading of "not replace an
+existing rust toolchain".
 
 Still waiting for the owner:
 
