@@ -1,0 +1,70 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA3XQZMJBRCC2HGRBXPS90QM",
+  "session_id": "c062f9ec-b35e-4986-9b0a-307fd1775acc",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-18T06:34:38.130710637Z",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "DOCUMENTATION.md",
+    "agent/records/HANDOFF.md",
+    "src/calu/codalu/service.py",
+    "tests/unit/test_codalu_service.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-fable-5-2",
+  "turn_id": "14cfa1c94d8f",
+  "checkpoint_transcript_start": 13027,
+  "transcript_lines_at_start": 13027,
+  "compact_transcript_start": 891,
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 17907,
+    "cache_read_tokens": 5781422,
+    "output_tokens": 6789,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 525,
+    "layers": {
+      "betterleaks": 109,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 52,
+      "credentialed_uri": 5,
+      "entropy": 364,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "prompt-skill-claude-code-goal-2026-12-17T23:57:34.238009715Z",
+      "event_type": "prompt_invocation",
+      "skill": {
+        "name": "goal"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "prompt_slash_command",
+        "confidence": "explicit"
+      },
+      "turn_id": "b230095dc35e",
+      "timestamp": "2026-12-17T23:57:34.238009715Z",
+      "native": {
+        "command": "/goal"
+      },
+      "collapse": {
+        "target": "user_message",
+        "label": "/goal",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 8
+  }
+}
