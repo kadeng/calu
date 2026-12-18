@@ -1,0 +1,180 @@
+"""`calu.codalu.lookups`: codalu's outlines as calu's units, and the unit around a line.
+
+The tests with the real program read the scenario
+`test-scenarios/codalu/users_in_other_languages`: a function in Rust and one in TypeScript,
+each with users in its own language, and a Kotlin file, which codalu does not read. They
+are skipped when the program was not built.
+"""
+
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+
+import pytest
+
+from calu import dependents
+from calu.codalu import lookups
+from calu.codalu.scope import Scope, scope_of
+from calu.codalu.service import CodaluService
+from calu.codalu.views import ViewLedger
+from calu.refindex.launch import plain
+from calu.refindex.search import SearchIndex, checkout_files
+from calu.unit_texts import OutlineUnit
+from tests.unit.scenarios import copy_scenario
+from tests.unit.test_codalu_real import BINARY
+
+pytestmark = pytest.mark.anyio
+
+SCENARIO = "codalu/users_in_other_languages"
+
+
+def test_a_module_and_a_namespace_are_no_units_of_an_outline() -> None:
+    """Entries of the kind "module" are left out: the file's top level and a namespace.
+    The units inside a namespace keep its name in theirs. A second definition of a name
+    keeps codalu's suffix."""
+    reply = {
+        "units": [
+            {"name": "", "kind": "module", "line": 1, "end_line": 9},
+            {"name": "NS", "kind": "module", "line": 1, "end_line": 3},
+            {"name": "NS.inside", "kind": "function", "line": 2, "end_line": 2},
+            {"name": "Box", "kind": "class", "line": 4, "end_line": 9},
+            {"name": "Box.size", "kind": "get", "line": 5, "end_line": 6},
+            {"name": "Box.size#2", "kind": "set", "line": 7, "end_line": 8},
+        ]
+    }
+    assert lookups.outline_units(reply) == [
+        OutlineUnit("NS.inside", 2, 2),
+        OutlineUnit("Box", 4, 9),
+        OutlineUnit("Box.size", 5, 6),
+        OutlineUnit("Box.size#2", 7, 8),
+    ]
+
+
+def test_the_unit_around_a_line_is_the_innermost_one() -> None:
+    """A line inside a method inside a class belongs to the method, also on the method's
+    first and last line. A line of the class outside every method belongs to the class, and
+    a line outside every unit to the top level."""
+    units = [
+        OutlineUnit("Box", 4, 12),
+        OutlineUnit("Box.keep", 6, 9),
+        OutlineUnit("Box.keep.inner", 7, 8),
+        OutlineUnit("after", 14, 15),
+    ]
+    around = {line: lookups.unit_around(units, line) for line in (1, 4, 5, 6, 7, 8, 9, 12, 13, 14)}
+    assert around == {
+        1: "",
+        4: "Box",
+        5: "Box",
+        6: "Box.keep",
+        7: "Box.keep.inner",
+        8: "Box.keep.inner",
+        9: "Box.keep",
+        12: "Box",
+        13: "",
+        14: "after",
+    }
+
+
+@pytest.fixture
+async def ledger(tmp_path: Path) -> AsyncIterator[ViewLedger]:
+    """A ledger on a copy of the scenario, with the real program.
+
+    Skips the test if the program was not built. Stops the worker at the end.
+
+    Args:
+        tmp_path: The test's temporary directory.
+
+    Yields:
+        The ledger; its scope is every file of the copy.
+    """
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario(SCENARIO, tmp_path)
+    service = CodaluService(tmp_path, BINARY, plain)
+
+    def scope(also: frozenset[str]) -> Scope:
+        """Build the scope from the files on disk.
+
+        Args:
+            also: Unused.
+
+        Returns:
+            The scope, with no file left out.
+        """
+        return scope_of(checkout_files(tmp_path).names, lambda name: False)
+
+    yield ViewLedger(service, scope)
+    await service.close()
+
+
+async def test_the_unit_around_a_place_comes_from_codalus_outline(ledger: ViewLedger) -> None:
+    """In Rust a method of an `impl` block is named after its type. In TypeScript an arrow
+    function inside a method is a unit of its own, and a setter has the suffix "#2". A
+    line outside every unit is the top level. For the Kotlin file codalu has no facts, so
+    its place is not known."""
+    present = await ledger.present()
+    places = [
+        ("src/b.rs", 1),
+        ("src/b.rs", 5),
+        ("src/b.rs", 16),
+        ("web/client.ts", 3),
+        ("web/client.ts", 10),
+        ("web/client.ts", 11),
+        ("web/client.ts", 19),
+        ("app/Main.kt", 5),
+    ]
+    assert await lookups.units_around(ledger, present, places) == [
+        "",
+        "print_something_b",
+        "Greeter.greet",
+        "",
+        "Recorder.keep.stored",
+        "Recorder.keep",
+        "Recorder.latest#2",
+        None,
+    ]
+
+
+async def test_a_text_that_does_not_parse_has_no_outline(ledger: ViewLedger) -> None:
+    """A view in which a file is cut off in the middle of a function reports a coverage gap
+    for that file. `outline` then gives None, and still gives the units of the other
+    files of the view."""
+    present = await ledger.present()
+    broken = "pub fn twice() {\n    print_something_c(\n"
+    async with ledger.derived(present, {"src/c.rs": broken}) as view:
+        assert await lookups.outline(ledger, view, "src/c.rs") is None
+        whole = await lookups.outline(ledger, view, "src/b.rs")
+    assert whole is not None and [unit.name for unit in whole] == [
+        "print_something_b",
+        "idle",
+        "Greeter",
+        "Greeter.greet",
+    ]
+
+
+async def test_the_word_search_names_its_users_by_codalus_units(ledger: ViewLedger) -> None:
+    """`find_dependents` with the word search alone knows no unit in a Rust file and takes
+    the whole file for the user. With codalu's outlines it names the three units that
+    call the changed function, and leaves out the unit that does not."""
+    root = ledger.root
+    change = dependents.ContractChange("src/c.rs", "print_something_c", 0, "greets", "and env")
+    present = await ledger.present()
+
+    async def around(places: Sequence[tuple[str, int]]) -> list[str | None]:
+        """Name the unit around each place from the present view.
+
+        Args:
+            places: (file, line) per place.
+
+        Returns:
+            What `lookups.units_around` gives.
+        """
+        return await lookups.units_around(ledger, present, places)
+
+    bare = await dependents.find_dependents(SearchIndex(root), root, change)
+    assert set(bare.units) == {("src/b.rs", "")}
+    found = await dependents.find_dependents(SearchIndex(root), root, change, around)
+    assert set(found.units) == {
+        ("src/b.rs", "print_something_b"),
+        ("src/b.rs", "Greeter.greet"),
+        ("src/c.rs", "twice"),
+    }

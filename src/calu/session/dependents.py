@@ -36,7 +36,7 @@ from calu.refindex.launch import confined, sandbox_problem, sandbox_remedy
 from calu.refindex.lsp import LspNavigator, kind_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.servers import ServerKind, find_server, kinds_for, largest_files
-from calu.session import events, honesty_states, review_runs
+from calu.session import codalu_link, events, honesty_states, review_runs
 from calu.session.shared import log
 
 if TYPE_CHECKING:
@@ -379,6 +379,26 @@ def _checkout_path(session: Session, path: str | Path) -> tuple[Checkout, str]:
     return session.checkouts.main, str(path)
 
 
+def _nested(session: Session, checkout: Checkout) -> list[str]:
+    """Name the other checkouts that lie inside a checkout's directory.
+
+    Their files are not the checkout's: neither the word search nor codalu reads them.
+
+    Args:
+        session: The session.
+        checkout: A checkout of the registry.
+
+    Returns:
+        The root of each worktree below the checkout's root, relative to that root.
+    """
+    root = checkout.root
+    return [
+        other.root.relative_to(root).as_posix()
+        for other in session.checkouts.others
+        if other.root != root and root in other.root.parents
+    ]
+
+
 def _search_index(session: Session, checkout: Checkout) -> SearchIndex:
     """Build the word search of one checkout.
 
@@ -394,11 +414,7 @@ def _search_index(session: Session, checkout: Checkout) -> SearchIndex:
         walk, when git could not list the files, costs a git call.
     """
     root = checkout.root
-    nested = [
-        other.root.relative_to(root).as_posix()
-        for other in session.checkouts.others
-        if other.root != root and root in other.root.parents
-    ]
+    nested = _nested(session, checkout)
     state = session._states.get(root)
     if state is None:
         return SearchIndex(root, nested=nested)
@@ -747,6 +763,9 @@ async def _judge_dependents(
                 found = Dependents(units=())
             else:
                 index = _dependents_index(session, checkout, local)
+                # With codalu, the unit around a hit in a file calu does not parse comes
+                # from codalu's outline, not from a language server.
+                around = await codalu_link._around(session, checkout)
                 limit = cfg.dependents_timeout_s
                 if deadline is not None:
                     limit = min(limit, deadline - anyio.current_time())
@@ -754,7 +773,7 @@ async def _judge_dependents(
                     # No time left: `fail_after` with a tiny limit times out at the
                     # first wait of the search.
                     with anyio.fail_after(max(limit, 0.001)):
-                        found = await find_dependents(index, root, inside)
+                        found = await find_dependents(index, root, inside, around)
                 except Exception as exc:
                     why = "timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
                     await events._emit_safely(
@@ -764,7 +783,9 @@ async def _judge_dependents(
                             message=DEPENDENTS_FALLBACK.format(cause=change.cause, why=why),
                         ),
                     )
-                    found = await find_dependents(_search_index(session, checkout), root, inside)
+                    found = await find_dependents(
+                        _search_index(session, checkout), root, inside, around
+                    )
             await _warn_unconfined(session)
             async with session._honesty_lock:
                 state = await anyio.to_thread.run_sync(

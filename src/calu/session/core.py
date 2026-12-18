@@ -31,6 +31,7 @@ from calu.checkouts import Checkout, Checkouts
 from calu.claude.runner import ClaudeRunner, EventSink, Fork, GateResult, HumanAnswer
 from calu.claude.transcripts import TurnText
 from calu.clock import ClockJump
+from calu.codalu.views import ViewLedger
 from calu.comments import Comment
 from calu.config import EMPTY_CHAT_SUMMARY, AutoEscalate, Effort
 from calu.context import ContextBuilder
@@ -373,6 +374,15 @@ class Session:
         self._navigators_warmed: set[tuple[Path, str]] = set()
         """The servers, by the same key, that `_warm_servers` asked their first questions
         or is asking them. Emptied when the servers are stopped (`_close_navigator`)."""
+        self._codalu: dict[Path, ViewLedger] = {}
+        """The view ledgers of codalu by checkout root (`codalu_link._ledger`), each made on
+        first use and kept until the session stops or its checkout is gone."""
+        self._codalu_off = ""
+        """Why this session does not use codalu though `honesty.codalu.mode` asks for it;
+        "" while it does, or was not asked to (`codalu_link._switch_off`)."""
+        self._codalu_gave_up: set[Path] = set()
+        """The checkout roots whose ledger gave up and for which the user was told
+        (`codalu_link._failed`)."""
         self._sandbox_problem: str | None = None
         """Why no sandbox can be started for a language server ("" if one can); None until
         `_server_for` asked (`calu.refindex.launch.sandbox_problem`)."""
