@@ -1098,7 +1098,7 @@ Each phase ends with something measurable and leaves Calu working.
 | **0b. Cleanup, part two** (done, 2026-12-18, after `install.sh --with-codalu`; the build notes say what stayed) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
 | **4. Sweep** (built, 2026-12-18: the sweep, logged in shadow mode and used in enforce mode, and Codalu's fix for a declared `Callable`, section 6.5) | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
 | **5. Enforce** (built, 2026-12-18: the lookup for a changed contract, and `changes(judged, present)` for names that mean another unit) | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
-| **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
+| **6. Cheaper, on data** (no part built; the build notes have an offline sample of 2026-12-18 and what it says for each part) | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
 
 Phases 2 and 3 are independent and can be built in parallel. Nothing in phase 6 is needed
 for soundness, which is why it can wait for numbers.
@@ -1421,6 +1421,41 @@ held a made-up installation of Calu (a script in the place of its Python):
 
 A whole `calu container join` with these steps was not run, and no container with
 another C library than glibc (Alpine) was tried.
+
+**Phase 6: what the numbers say so far (2026-12-18)**
+
+Phase 6 builds a part only if it pays. The shadow log of live sessions is the measure
+the plan names, and no live row exists yet. What can be measured without it is an upper
+bound for each part: `impact` for 300 random functions and methods of `src/calu`, on the
+whole checkout as a session sees it (git's file list, 4,368 functions and methods in
+`src/calu`), with the program of this date.
+
+| | |
+|---|---|
+| Targets with no owner that is only `unknown` | 198 of 300 |
+| Owners to review per target (`reaches` or `covered`) | 4.5 mean, 2 median |
+| Owners that are only `unknown`, per target | 21.7 mean, 0 median, 514 worst |
+| Sites: `reaches` / `covered` / `ruled_out` / `unknown` | 1,849 / 84 / 7,429 / 11,111 |
+| One `impact` request | 222 ms median, 1.3 s worst |
+
+| Cause of `unknown` | Sites |
+|---|---|
+| `cannot establish destination of <expr>` | 4,156 |
+| `construction through value` | 2,900 |
+| `unresolved member on ?` (the receiver has no type) | 1,786 |
+| `unresolved member on <type>` | 1,778 |
+| `cooperative super` | 271 |
+
+| Part of phase 6 | What it acts on | Measured | So |
+|---|---|---|---|
+| Protocol oracle and obligation ledger (6.4, 6.6) | Owners that are in review only because a declaration covers them | 63 of 1,335 owners to review; 84 of the 300 targets have a pending protocol match | Not built. It could spare one owner in twenty at most. |
+| Type oracle (section 7) | `unknown` places whose receiver has no type | 1,786 of 11,111 `unknown` sites | Not built. The sweep reads all `unknown` places of a unit in one model call, and in the live run it dismissed 39 of 45. The oracle would bring a language server per checkout back, which phase 0b removed. It pays only if live sweeps turn out too long or dismiss too little. |
+| The reviewer's context and tools (6.7) | The tokens a review task spends on reading files | Not measured: it needs review tasks of live sessions | Not built. |
+| Prebuilt wheels (6.9) | Installations without `cargo` | No project besides this repository enforces | Not built. `install.sh --with-codalu` and the copy into a container cover this repository. |
+
+These numbers are from random functions, not from the contracts sessions changed, and a
+changed contract is more often a widely used function. So they bound what a part could
+spare and don't replace the shadow log.
 
 ---
 

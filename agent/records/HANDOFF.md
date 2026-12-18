@@ -39,7 +39,10 @@ notes" says where the build departed from the concept. Read both before going on
 Where it stands:
 
 - Phases 0 to 5 and the second cleanup (0b) are built. Phase 6 is open; the design does
-  each part of it only if the shadow log shows that it pays.
+  each part of it only if the shadow log shows that it pays. No live row exists. An
+  offline sample of 300 functions of `src/calu` bounds what each part could spare, and by
+  it no part is worth building now (the design's build notes, "Phase 6: what the numbers
+  say so far").
 - `honesty.codalu.mode` is "shadow" by default. A session then takes the outlines of the
   per-unit review, the unit around a hit in a file calu does not parse and the callers
   of the honesty graph from codalu. It also stores one row per changed unit with the
@@ -152,7 +155,10 @@ Next steps:
    instructions: with evaluation runs, and the owner asked for the rule.
 6. A session does not say when codalu runs without a sandbox. For a language server it
    wrote one line into calu's log file.
-7. Phase 6, only where the shadow log shows it pays.
+7. Phase 6, only where the shadow log shows it pays. Look at the live rows first
+   (`calu codalu shadow --explain`), then at the offline bounds in the design's build
+   notes: the protocol oracle could spare one reviewed owner in twenty, and the type
+   oracle acts on a sixth of the undecided places, which the sweep already reads.
 
 ## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)
 
