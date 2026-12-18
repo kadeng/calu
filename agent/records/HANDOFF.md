@@ -51,9 +51,12 @@ Where it stands:
   search never found it either. The design's build notes say what it needs.
 - Not built of phase 4: codalu's fix for `construction through value`. Section 6.5 of the
   design has the measurement and the fix.
-- No model has read the sweep's instructions yet
-  (`defaults/checkers/system/site-sweep.md`). Every test scripts the model. A live run on
-  calu's own code with the reviewer model is the first thing to do with a key.
+- The sweep's instructions (`defaults/checkers/system/site-sweep.md`) were read by a real
+  model twice, Claude Haiku with the key in `~/.env`: the live test
+  `tests/unit/test_codalu_sweep_live.py` passed, and one run on calu's own code dismissed
+  39 of 45 undecided places of `FakeRunner.stop` and kept the real caller. The design's
+  build notes have the table. The Fireworks key in this environment was refused (401), so
+  the live test has not run on Nemotron Lightning.
 - The older sketch `src/calu/refindex/codalu.py` and `lib/codalu/tools/benchmark_calu.py`
   are deleted.
 - codalu itself got three changes on this branch: the protocol version, gaps that name
@@ -95,10 +98,9 @@ To remember:
 
 Next steps:
 
-1. A live run of the sweep (`tests/unit/test_dependents_live.py` is the model for a
-   live test: marker `live`, Nemotron Lightning on Fireworks). Read what the model
-   dismisses on the scenario `test-scenarios/codalu/unknown_sites` and on calu's own
-   code. Change the instructions only for a behaviour seen there, with a test.
+1. More live runs of the sweep before a project enforces: other units of calu's own
+   code, a TypeScript project, and the reviewer model a session would use. Change the
+   instructions only for a behaviour seen there, with a test.
 2. `changes(judged, present)` (design sections 6.2 and 6.3). `review_runs._review_once`
    asks it for the files it is about to settle, before `_apply_review`, so that a changed
    binding (a re-export, a base class) reaches its users; a file whose batch failed
