@@ -204,6 +204,7 @@ executors can share it by file, with one desktop driver among them.
 | CD4 | Shadow mode stores a row per changed contract | live | P1 | 20 | no data to decide on enforcing |
 | CD5 | Enforce mode: codalu decides | live | P1 | 20 | a user of a changed unit that is not judged again |
 | CD6 | Without the program, or in another language, the file is one unit | live | P2 | 15 | a file that is not judged at all |
+| CD7 | Enforce mode with places codalu cannot decide: the sweep in a session | live | P1 | 15 | a real caller the sweep dismissed |
 | AT1 | A subagent's shell change, remark with its next call | live | P1 | 15 | AO14: an unmeasured delivery |
 | AT2 | The change is the subagent's last call | live | P2 | 10 | a lost or unframed remark (AO15) |
 | AT3 | A read-only command is not blamed | live | P1 | 15 | the misattribution the owner met (AO13) |

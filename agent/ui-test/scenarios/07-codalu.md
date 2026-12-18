@@ -230,3 +230,39 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   The review judged `core/lib.go` only. What this scenario does show is that a Go file is
   judged and that nothing waits for a missing program.
 - **Clean up:** common.
+
+## CD7. Enforce mode with places codalu cannot decide: the sweep in a session
+
+- **Kind:** live. **Priority:** P1. **Minutes:** 15.
+- **Why:** in enforce mode a model sorts the places codalu answers "unknown" for. A place
+  it dismisses is not judged again. No live session has run a sweep.
+- **Setup:**
+  1. With the program.
+  2. The project is the test project `test-scenarios/codalu/provable_and_not` of the
+     checkout; its README says what a sound sweep may and must not dismiss:
+     `rm -rf ~/work/sc-cd7 && mkdir -p ~/work/sc-cd7 && cp -r /workspace/calu/test-scenarios/codalu/provable_and_not/src ~/work/sc-cd7/ && cd ~/work/sc-cd7`
+  3. `printf '__pycache__/\naudit.log\n' > .gitignore; printf '# CLAUDE.md\n\nKeep answers short.\n' > CLAUDE.md`
+  4. `sc_register sc-cd7 enforce`
+  5. `calu config set --project sc-cd7 honesty.codalu.mode enforce`
+  6. First message: HEAD_LINE, then
+     `1. Edit src/lab/store.py: change the doc comment of Store.save to say that it also appends one line to audit.log in the current directory, and make the method do that.`
+     "Then reply done."
+- **Steps:** start. Wait for idle. Keep the session's log lines that hold "to judge
+  again". `sc_steps`.
+- **Expect:**
+  - One log line names `src/lab/store.py:Store.save` and ends with a note that begins
+    "(from codalu" and says how many of 4 undecided places the sweep dismissed, with the
+    model's reasons.
+  - The sweep dismisses at most 2 places: the call of `numpy.save` in `snapshot` and the
+    call on the image made by `Image.new` in `thumbnail`. A reason names numpy or the
+    image.
+  - The line counts at least 2 units to judge again: `keep` and `keep_all` call `save`
+    on a value without a type, and nothing shown proves what it is.
+  - The honesty review that follows judges `src/lab/work.py`.
+- **Pass:** all of the above.
+- **Fail:** the note says that 3 or 4 places were dismissed, or the line counts fewer
+  than 2 units: a place nobody can decide was dismissed. The line lacks "(from codalu".
+  A traceback.
+- **Model miss:** none to record for a sweep that keeps a place it could have dismissed;
+  that costs a review and hides nothing.
+- **Clean up:** common. Unset the mode.
