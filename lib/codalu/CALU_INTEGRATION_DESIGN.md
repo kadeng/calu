@@ -1779,6 +1779,21 @@ So a whole review is almost 5 s shorter per changed contract in every mode, what
 the provider's speed. The live reviews above took 35 to 47 s per changed contract.
 Calu's own time is now about half of what it was.
 
+A fourth change is for enforce mode alone. The timelines of the same review in both
+modes showed that enforce mode's own work took about a second longer per changed
+contract than shadow's. The second was the question about names that mean another unit
+(`codalu_link._rebound`), asked once per review round, 0.35 to 0.45 s each. The second
+round of a review judges the users, whose files have the text of their settled
+content. The two views that question compares then hold the same texts, so it has no
+answer but "none". `_rebound` now skips a checkout whose files in the review all have
+their settled text. For the 8 changed contracts enforce mode went from 43 s to 39 s;
+shadow stays at 51 s.
+
+| Mode | At the start | Now |
+|---|---|---|
+| shadow | 88 s | 51 s |
+| enforce | 82 s | 39 s |
+
 This run says nothing about the modes against each other for a person. Without a judge,
 "shadow" judges every unit the word search finds, 259 here against 60 with a judge,
 and the time of the judge's requests is not in it.

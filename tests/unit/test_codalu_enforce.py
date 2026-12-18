@@ -523,3 +523,44 @@ async def test_a_failed_lookup_of_names_holds_the_files_back(
     file = ReviewFile("src/parser.py", "0" * 64, "x = 1\n", whole=True, earlier="x = 0\n")
     assert await codalu_link._rebound(session, [file]) == ([], {"src/parser.py"})
     await codalu_link._close(session)
+
+
+async def test_files_at_their_settled_text_are_not_asked_about(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file is in a review with the text of its settled content when only a unit of it
+    is judged again. No name can mean another unit then, and codalu is not asked: the
+    scripted worker, which dies at `changes`, is never reached. That holds for a file
+    shown whole and for one shown as a diff, whose whole text is its `content`.
+
+    One file of the review with another text than its settled one is enough for the
+    question to be asked, and a new file, which has no settled content, is too. The
+    failure then names every file of the review."""
+    control = repo.parent / "control.json"
+    control.write_text('{"die_on": "changes"}', "utf-8")
+    monkeypatch.setattr(codalu_link, "confined", scripted(control))
+    session, _rec = await enforcing(repo, FAKE)
+    same = ReviewFile("src/parser.py", "0" * 64, "x = 1\n", whole=True, earlier="x = 1\n")
+    as_diff = ReviewFile(
+        "src/tool.py", "0" * 64, "@@ a diff @@\n", whole=False, content="y = 1\n", earlier="y = 1\n"
+    )
+    assert await codalu_link._rebound(session, [same, as_diff]) == ([], set())
+    changed = ReviewFile("src/other.py", "0" * 64, "z = 2\n", whole=True, earlier="z = 1\n")
+    assert await codalu_link._rebound(session, [same, changed]) == (
+        [],
+        {"src/parser.py", "src/other.py"},
+    )
+    await codalu_link._close(session)
+
+    session, _rec = await enforcing(repo, FAKE)
+    new = ReviewFile("src/new.py", "0" * 64, "x = 1\n", whole=True, earlier=None)
+    assert await codalu_link._rebound(session, [new]) == ([], {"src/new.py"})
+    await codalu_link._close(session)
+
+    # A diff that reads like the settled text is not the file's text: `content` is.
+    moved = ReviewFile(
+        "src/tool.py", "0" * 64, "y = 1\n", whole=False, content="y = 2\n", earlier="y = 1\n"
+    )
+    session, _rec = await enforcing(repo, FAKE)
+    assert await codalu_link._rebound(session, [moved]) == ([], {"src/tool.py"})
+    await codalu_link._close(session)
