@@ -6,6 +6,7 @@ with a README that lists what is expected. The tests with the real program are s
 when it was not built; the fallbacks are tested with the scripted worker.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu import dependents
-from calu.codalu.lookups import Gap, Impact
+from calu.codalu.lookups import Gap, Impact, Site
 from calu.config import CodaluConfig, CodaluMode
 from calu.honesty import ReviewFile
 from calu.refindex.launch import plain
@@ -102,6 +103,30 @@ def test_the_files_to_search_are_the_ones_a_gap_names() -> None:
     assert Impact("m.f", (), (*named, Gap(None, "budget")), 0, {}).unread() is None
 
 
+def test_a_carried_site_stands_and_falls_with_the_site_it_follows(tmp_path: Path) -> None:
+    """`TOTAL = f()` at the top level and `budget`, which reads `TOTAL`. codalu's site is
+    unknown here; calu adds a site for `budget` that follows it. The sweep is asked about
+    codalu's site alone. While that site stands, both units are judged again. Once the
+    sweep dismissed it, neither is. A function that reads another name gets no site."""
+    (tmp_path / "m.py").write_text(
+        "TOTAL = f()\nOTHER = 1\n\n\ndef budget():\n    return TOTAL\n\n\n"
+        "def spare():\n    return OTHER\n",
+        encoding="utf-8",
+    )
+    source = Site("m.py", 1, "", "unknown", "call", "unresolved member on ?")
+    impact = codalu_link._with_carried(tmp_path, Impact("lib.f", (source,), (), 0, {}))
+    carried = replace(
+        source, unit="budget", kind="carried", reason="reads a name bound on line 1", carried=source
+    )
+    assert impact.sites == (source, carried)
+    assert impact.undecided() == [source]
+    assert impact.remaining(()) == {("m.py", ""), ("m.py", "budget")}
+    assert impact.remaining([source]) == set()
+    # A ruled-out site carries nothing.
+    ruled_out = Impact("lib.f", (replace(source, answer="ruled_out"),), (), 0, {})
+    assert codalu_link._with_carried(tmp_path, ruled_out) is ruled_out
+
+
 async def test_codalu_decides_which_units_are_judged_again(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -144,6 +169,46 @@ async def test_codalu_decides_which_units_are_judged_again(
         (store, "Cache.save"),
         (store, "Store.size"),
     }
+
+
+async def test_a_use_outside_a_function_body_belongs_to_the_unit_whose_text_holds_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario `class_body_use`: `default_limit` is used in the body of the class
+    `Settings`, in a default value of `padded`'s signature, in the method `reset` and at
+    the top level. codalu names the top level as the owner of the first two, because that
+    code runs at import. The per-unit review cuts a file by lines, so the units judged
+    again are the class and the function.
+
+    The class attribute `limit` and the module's `TOTAL` get their values from
+    `default_limit`. `Settings.describe` reads `self.limit` and `budget` reads `TOTAL`:
+    both are judged again, as the word search has it. `Settings.name`, a method of the
+    same class that reads neither, and `unrelated` are not recorded. With the mode off the
+    word search names exactly the same units."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/class_body_use", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    settings = "src/pkg/settings.py"
+    change = dependents.ContractChange(
+        "src/pkg/limits.py", "default_limit", 1, "Return the default limit: 10.", "Return 20."
+    )
+    users = {
+        (settings, "Settings"),
+        (settings, "Settings.describe"),
+        (settings, "Settings.reset"),
+        (settings, "padded"),
+        (settings, ""),
+        (settings, "budget"),
+    }
+    session, _rec = await enforcing(repo)
+    assert await session_dependents._judge_dependents(session, [change])
+    assert recorded(session) == users
+    await codalu_link._close(session)
+
+    off, _rec = await enforcing(repo, mode="off")
+    assert await session_dependents._judge_dependents(off, [change])
+    assert recorded(off) == users
 
 
 async def test_the_sweep_takes_units_out_and_the_log_says_why(

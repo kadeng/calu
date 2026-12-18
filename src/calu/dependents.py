@@ -528,15 +528,7 @@ async def find_dependents(
                     continue
                 unit = around[place.line - 1] if 1 <= place.line <= len(around) else ""
                 units.add((place.path, unit))
-                if unit == "":
-                    assigned = _assigned(tree.body, place.line)
-                    units.update((place.path, user) for user in _users(tree, assigned))
-                elif isinstance(owner_class := _definition(tree, unit), ast.ClassDef):
-                    assigned = _assigned(owner_class.body, place.line)
-                    units.update(
-                        (place.path, f"{unit}.{method}")
-                        for method in _attribute_users(owner_class, assigned)
-                    )
+                units.update((place.path, user) for user in _bound_users(tree, unit, place.line))
         rounds = following
         if not rounds:
             break
@@ -838,6 +830,71 @@ def _attribute_users(owner: ast.ClassDef, names: set[str]) -> set[str]:
             for node in ast.walk(method)
         )
     }
+
+
+def _bound_users(tree: ast.Module, unit: str, line: int) -> set[str]:
+    """Name the units that read a name which a line outside every function body binds.
+
+    `TOTAL = default_limit()` at the top level gives `TOTAL` a value that comes from
+    `default_limit`, so a function of the file that reads `TOTAL` relies on it too. The
+    same holds for an attribute bound in a class body and the methods that read it.
+
+    Args:
+        tree: The parsed file.
+        unit: The unit around the line: "" for the top level, or a dotted name.
+        line: The 1-based line of a use.
+
+    Returns:
+        For a line at the top level: the units of the file that read a name the line's
+        statement assigns (`_users`). For a line in a class body: the methods of that
+        class that read such a name as an attribute, by their dotted names
+        (`_attribute_users`). Empty for a line inside a function or method, and for a
+        statement that assigns nothing.
+    """
+    if unit == "":
+        return _users(tree, _assigned(tree.body, line))
+    owner = _definition(tree, unit)
+    if isinstance(owner, ast.ClassDef):
+        return {
+            f"{unit}.{method}" for method in _attribute_users(owner, _assigned(owner.body, line))
+        }
+    return set()
+
+
+def users_of_bound_names(
+    root: Path, places: Sequence[tuple[str, int, str]]
+) -> dict[tuple[str, int, str], set[str]]:
+    """Find, for uses outside function bodies, the units that read what those lines bind.
+
+    The search for the code that uses a changed unit follows a name one step when the use
+    stands at the top level of a file or in a class body (`_bound_users`). A caller that
+    gets its places from somewhere else, such as codalu, asks here for the same step.
+
+    Side effects: reads and parses each named file that calu parses, once.
+
+    Args:
+        root: The project directory.
+        places: (file relative to `root`, 1-based line, the unit around the line: "" for
+            the top level) per place.
+
+    Returns:
+        Place -> the units of its file that read a name the place's line binds, for the
+        places that have such a unit. A place in a file calu does not parse, in a file
+        that cannot be parsed, or inside a function has no entry.
+    """
+    trees: dict[str, ast.Module | None] = {}
+    found: dict[tuple[str, int, str], set[str]] = {}
+    for place in places:
+        path, line, unit = place
+        if not parses(path):
+            continue
+        if path not in trees:
+            trees[path] = _parse(root, path)
+        tree = trees[path]
+        users = set[str]() if tree is None else _bound_users(tree, unit, line)
+        if users:
+            found[place] = users
+    return found
 
 
 def enclosing(tree: ast.Module | None, line: int) -> str:
