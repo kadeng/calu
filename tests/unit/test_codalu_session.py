@@ -20,7 +20,7 @@ from calu.honesty import ReviewFile
 from calu.refindex.launch import plain
 from calu.refindex.model import Place, Referrers, Unit
 from calu.refindex.search import SearchIndex
-from calu.session import Session, codalu_link
+from calu.session import Session, codalu_link, review_runs
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
 from tests.unit.scenarios import copy_scenario
@@ -185,6 +185,54 @@ async def test_a_file_codalu_does_not_read_costs_the_other_files_nothing(
     assert [unit.name for unit in before] == ["print_something_c"]
     assert "codalu" not in logs(rec)
     await codalu_link._close(session)
+
+
+async def test_what_the_judged_units_use_is_asked_in_the_text_the_review_read(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario `callee_contracts`, in the default mode "outline". The review read a
+    text of `jobs.py` in which `keep` also calls `opened`, which the file on disk does
+    not. `keep` is the one unit that differs from the earlier text, so it is the one
+    asked about. Its uses are those of the text read: `Store.save`, `Store.size` and
+    `open_store`, each with signature and doc comment and with its file named as the
+    review names files, and the unresolved `other.save`. With the mode "off" nothing is
+    asked and nothing comes back."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/callee_contracts", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    path = "src/shop/jobs.py"
+    on_disk = (repo / path).read_text("utf-8")
+    read = on_disk.replace(
+        "    return store.size()\n", "    opened('x')\n    return store.size()\n"
+    )
+    assert read != on_disk
+    file = ReviewFile(path, "0" * 64, read, whole=True, earlier=on_disk)
+    found = []
+    for mode in ("outline", "off"):
+        session, rec, _store = await session_on(
+            repo, [], mode="track", codalu=CodaluConfig(mode=mode, binary=str(BINARY))
+        )
+        session.checkouts.refresh()
+        plans = await review_runs._unit_plans(session, [file])
+        found.append((plans, await codalu_link._uses(session, [file], plans)))
+        assert "codalu" not in logs(rec)
+        await codalu_link._close(session)
+    plans, uses = found[0]
+    assert plans[path].judge == ("keep",)
+    assert list(uses) == [(path, "keep")]
+    kept = uses[path, "keep"]
+    assert [(used.name, used.path) for used in kept.used] == [
+        ("shop.store.Store.save", "src/shop/store.py"),
+        ("shop.store.open_store", "src/shop/store.py"),
+        ("shop.store.Store.size", "src/shop/store.py"),
+    ]
+    assert kept.used[1].contract == (
+        "def open_store(path: str) -> Store:\n"
+        "Open the store at `path`, creating its file if it is missing."
+    )
+    assert kept.unresolved == ("other.save",)
+    assert found[1] == ({}, {})
 
 
 class Elsewhere:

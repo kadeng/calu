@@ -1244,6 +1244,29 @@ broken down or extended. Derived requirements and design decisions belong in
     this is basically the scenario locking is solving, so unless you have a perfect
     and simple lock-free solution, that's the tradeoff I accept."
 
+114. What comes after the codalu integration (stated 2026-12-18, after the branch went to
+    `main`). The owner: "Good, now start implementing what comes next: Providing callee
+    contracts, ensuring there are no startup warnings in VSCode and ensuring we have
+    proper diagnostic logging."
+
+    Claude asked what each of the last two means, with options, and the owner chose:
+    - Start-up warnings in VSCode: both of "show them in the chat" (a session the
+      editor starts shows its start-up warnings in the VSCode chat) and "remove the
+      causes" (a normal installation produces no avoidable start-up warning).
+    - Diagnostic logging: "the whole honesty review": codalu's worker, requests and
+      fallbacks and the callee lookups, and the whole review path, so that one debug log
+      explains where a review's time went and why each unit was judged.
+
+    The order (the same day): "The startup errors have the lowest priority of these,
+    maybe do that later if its complicated."
+
+    What follows these (the same day): "Once we have the diagnostic logging and callees,
+    I want to focus work a bit on driving down the wait times / slowdown for honesty
+    enforcement in engorce mode ( honesty set to enforce, "units", codalu usage set to
+    enforce, no shadow mode ). Ideas I have there: 1.) Minimize need for the honesty
+    checker to read additional code by providing callee docs and signaturs for a given
+    evaluated unit up front." The message named this one idea.
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

@@ -24,7 +24,8 @@ checkout. It does not raise.
 """
 
 import os
-from collections.abc import Collection, Sequence
+import time
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -32,6 +33,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 
+from calu.checkers.unit_check import UnitUses, Used
 from calu.checkouts import Checkout
 from calu.codalu import lookups
 from calu.codalu.binary import SHIPPED, locate
@@ -60,6 +62,7 @@ from calu.refindex.model import ReferenceIndex, Referrers, Unit
 from calu.refindex.search import checkout_files
 from calu.session import dependents, events
 from calu.session.shared import log
+from calu.unit_ledger import UnitPlan
 from calu.unit_texts import OutlineUnit
 
 if TYPE_CHECKING:
@@ -969,4 +972,78 @@ async def _outlines(
             were = [] if file.earlier is None else before.get(local)
             if units is not None and were is not None:
                 found[file.path] = (units, were)
+    return found
+
+
+async def _uses(
+    session: Session, files: Sequence[ReviewFile], plans: Mapping[str, UnitPlan]
+) -> dict[tuple[str, str], UnitUses]:
+    """Ask codalu what each unit to judge calls or reads, for the unit's review task.
+
+    The question is put to a view with the text the review read of each planned file, as
+    `_outlines` does, so the names of the plan are the names of that view.
+
+    Side effects: those of `_ledger` and `ViewLedger.present`; a failure is noted
+    (`_failed`) and costs the units of that checkout this part of their tasks. Writes one
+    line to the debug log at level INFO: how many units were asked about, how many
+    definitions and unresolved expressions came back, and the time.
+
+    Args:
+        session: The session.
+        files: The files of the review.
+        plans: Path -> the plan of each file that is judged unit by unit (`_unit_plans`).
+
+    Returns:
+        (path, unit) -> what the unit uses, for each unit of `UnitPlan.judge` that uses
+        something. A definition's file is named as the review names files. Empty where
+        the session does not use codalu, and for a checkout after a failure.
+    """
+    by_checkout: dict[Path, tuple[Checkout, list[tuple[ReviewFile, str]]]] = {}
+    for file in files:
+        plan = plans.get(file.path)
+        if plan is not None and plan.judge:
+            checkout, local = dependents._checkout_path(session, file.path)
+            by_checkout.setdefault(checkout.root, (checkout, []))[1].append((file, local))
+    found: dict[tuple[str, str], UnitUses] = {}
+    asked = 0
+    started = time.monotonic()
+    for checkout, entries in by_checkout.values():
+        ledger = await _ledger(session, checkout)
+        if ledger is None:
+            continue
+        try:
+            async with ledger.lock:
+                present = await ledger.present()
+                texts: dict[str, str | None] = {local: _as_read(file) for file, local in entries}
+                async with ledger.derived(present, texts) as view:
+                    for file, local in entries:
+                        # The review names files from the session's directory, codalu
+                        # from the checkout's root.
+                        above = file.path[: -len(local)] if file.path.endswith(local) else ""
+                        for name in plans[file.path].judge:
+                            asked += 1
+                            answer = await lookups.uses(ledger, view, local, name)
+                            if answer is None or not (answer.callees or answer.unresolved):
+                                continue
+                            found[file.path, name] = UnitUses(
+                                tuple(
+                                    Used(
+                                        used.target,
+                                        above + used.path,
+                                        "\n".join(p for p in (used.signature, used.doc) if p),
+                                    )
+                                    for used in answer.callees
+                                ),
+                                answer.unresolved,
+                            )
+        except CodaluError as exc:
+            await _failed(session, checkout, exc)
+    if asked:
+        session._debug.info(
+            f"honesty: review: codalu named what {asked} unit(s) use: "
+            f"{sum(len(uses.used) for uses in found.values())} definition(s) with their "
+            f"contract, {sum(len(uses.unresolved) for uses in found.values())} expression(s) "
+            "not resolved",
+            took=time.monotonic() - started,
+        )
     return found

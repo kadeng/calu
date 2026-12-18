@@ -628,6 +628,76 @@ async def contract_of(ledger: ViewLedger, view: str, target: str) -> str:
     return "\n".join(part for part in (str(unit["signature"]), str(unit["doc"])) if part)
 
 
+@dataclass(frozen=True)
+class Callee:
+    """A definition that a unit calls or reads, with its contract as codalu read it."""
+
+    target: str
+    """codalu's id of the definition, e.g. "shop.store.Store.save"."""
+    path: str
+    """The definition's file, relative to the checkout's root."""
+    signature: str
+    doc: str
+    """The doc comment's text; "" if the definition has none."""
+
+
+@dataclass(frozen=True)
+class Uses:
+    """What one unit calls or reads (codalu's `callees`)."""
+
+    callees: tuple[Callee, ...] = ()
+    """The definitions of the project that the unit's calls, reads and decorators resolve
+    to. Each is listed once, in the order of its first use. The unit itself is left out."""
+    unresolved: tuple[str, ...] = ()
+    """The expressions codalu resolved to no definition of the project, each once, in the
+    order of first use: code from outside the project, or a value whose type the code does
+    not show."""
+
+
+async def uses(ledger: ViewLedger, view: str, path: str, name: str) -> Uses | None:
+    """Ask codalu what a unit of a view calls or reads.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        path: The unit's file, relative to the checkout's root.
+        name: The unit's name in codalu's outline of the file (`OutlineUnit.name`, with a
+            suffix like "#2" for a second definition); "" for the file's top level.
+
+    Returns:
+        What the unit uses; an empty `Uses` for a unit without such a place. None if
+        codalu has no facts for the file, and if it refused the request, which it does
+        for a name the file does not have.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    reply = await _Outlines(ledger, view).reply(path)
+    if reply is None or not reply["module"]:
+        return None
+    module = str(reply["module"])
+    target = f"{module}.{name}" if name else module
+    try:
+        rows = (await ledger.ask("callees", view=view, target=target))["callees"]
+    except CodaluRefused:
+        return None
+    callees: dict[str, Callee] = {}
+    unresolved: dict[str, None] = {}
+    for row in rows:
+        definitions = row["definitions"]
+        if not definitions:
+            unresolved.setdefault(str(row["expression"]))
+        for found in definitions:
+            unit = found["unit"]
+            key = str(found["id"])
+            if key != target:
+                callees.setdefault(
+                    key,
+                    Callee(key, str(found["path"]), str(unit["signature"]), str(unit["doc"] or "")),
+                )
+    return Uses(tuple(callees.values()), tuple(unresolved))
+
+
 async def module_of(ledger: ViewLedger, view: str, path: str) -> str:
     """Ask codalu for the id of a file's module.
 

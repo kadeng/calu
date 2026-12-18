@@ -74,13 +74,13 @@ def test_the_unit_around_a_line_is_the_innermost_one() -> None:
     }
 
 
-@pytest.fixture
-async def ledger(tmp_path: Path) -> AsyncIterator[ViewLedger]:
-    """A ledger on a copy of the scenario, with the real program.
+async def ledger_on(scenario: str, tmp_path: Path) -> AsyncIterator[ViewLedger]:
+    """Open a ledger on a copy of a scenario, with the real program.
 
     Skips the test if the program was not built. Stops the worker at the end.
 
     Args:
+        scenario: The scenario's folder below `test-scenarios`.
         tmp_path: The test's temporary directory.
 
     Yields:
@@ -88,7 +88,7 @@ async def ledger(tmp_path: Path) -> AsyncIterator[ViewLedger]:
     """
     if not BINARY.is_file():
         pytest.skip("codalu is not built")
-    copy_scenario(SCENARIO, tmp_path)
+    copy_scenario(scenario, tmp_path)
     service = CodaluService(tmp_path, BINARY, plain)
 
     def scope(also: frozenset[str]) -> Scope:
@@ -104,6 +104,76 @@ async def ledger(tmp_path: Path) -> AsyncIterator[ViewLedger]:
 
     yield ViewLedger(service, scope)
     await service.close()
+
+
+@pytest.fixture
+async def ledger(tmp_path: Path) -> AsyncIterator[ViewLedger]:
+    """A ledger on a copy of `SCENARIO` (`ledger_on`).
+
+    Args:
+        tmp_path: The test's temporary directory.
+
+    Yields:
+        The ledger.
+    """
+    async for found in ledger_on(SCENARIO, tmp_path):
+        yield found
+
+
+@pytest.fixture
+async def shop(tmp_path: Path) -> AsyncIterator[ViewLedger]:
+    """A ledger on a copy of the scenario `codalu/callee_contracts` (`ledger_on`).
+
+    Args:
+        tmp_path: The test's temporary directory.
+
+    Yields:
+        The ledger.
+    """
+    async for found in ledger_on("codalu/callee_contracts", tmp_path):
+        yield found
+
+
+async def test_what_a_unit_uses_comes_with_the_contracts(shop: ViewLedger) -> None:
+    """The scenario's README has the table. `keep` calls `Store.save` twice on a typed
+    parameter: it is listed once, with its signature and doc comment, and `Store.size`
+    after it. The call on the untyped `other` stays unresolved. `nightly` reaches `keep`
+    in its own file and `open_store` under the name it was imported as. `countdown`
+    calls only itself, which is not listed. A name the file does not have gives None, as
+    a file codalu does not know does."""
+    view = await shop.present()
+    jobs = "src/shop/jobs.py"
+    keep = await lookups.uses(shop, view, jobs, "keep")
+    assert keep == lookups.Uses(
+        (
+            lookups.Callee(
+                "shop.store.Store.save",
+                "src/shop/store.py",
+                "def save(self, record: dict) -> None:",
+                "Keep the record on this machine.\n\n        Args:\n            record: What to "
+                "keep.\n        ",
+            ),
+            lookups.Callee(
+                "shop.store.Store.size",
+                "src/shop/store.py",
+                "def size(self) -> int:",
+                "Return the number of records kept.",
+            ),
+        ),
+        ("other.save",),
+    )
+    nightly = await lookups.uses(shop, view, jobs, "nightly")
+    assert nightly is not None
+    assert [(used.target, used.path) for used in nightly.callees] == [
+        ("shop.jobs.keep", jobs),
+        ("shop.store.open_store", "src/shop/store.py"),
+    ]
+    assert nightly.callees[1].signature == "def open_store(path: str) -> Store:"
+    assert nightly.unresolved == ("json.loads",)
+    assert await lookups.uses(shop, view, jobs, "countdown") == lookups.Uses()
+    assert await lookups.uses(shop, view, jobs, "idle") == lookups.Uses()
+    assert await lookups.uses(shop, view, jobs, "no_such_unit") is None
+    assert await lookups.uses(shop, view, "README.md", "keep") is None
 
 
 async def test_the_unit_around_a_place_comes_from_codalus_outline(ledger: ViewLedger) -> None:
