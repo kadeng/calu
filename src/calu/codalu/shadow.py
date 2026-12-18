@@ -352,7 +352,9 @@ def summary(rows: Sequence[ShadowRow]) -> list[str]:
         rows: The rows.
 
     Returns:
-        Lines of text: how many rows there are by outcome; for the compared ones the units
+        Lines of text: how many rows there are by outcome, each row being one lookup (a
+        unit whose contract changed once can have two, one at the edit and one after its
+        review); for the compared ones the units
         to explain, by what was held against them; the units only codalu found; the
         units sent to review per changed unit by each side, as mean and median, and how
         many of codalu's rest on unknown sites alone; if a sweep ran for a row, what the
@@ -364,7 +366,7 @@ def summary(rows: Sequence[ShadowRow]) -> list[str]:
         return ["No shadow rows yet."]
     compared = [row for row in rows if row.outcome == "compared"]
     lines = [
-        f"{len(rows)} changed unit(s): {len(compared)} compared, "
+        f"{len(rows)} lookup(s) of a changed unit: {len(compared)} compared, "
         f"{sum(1 for row in rows if row.outcome == 'no answer')} without an answer of codalu, "
         f"{sum(1 for row in rows if row.outcome == 'failed')} failed"
     ]

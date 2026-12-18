@@ -2256,3 +2256,63 @@ shows; `minSeconds` at its default 6. A worktree `.claude/worktrees/agent-x` was
 
 Not exercised: closing a shown tab by hand (the next diff should open at once; unit-tested in
 `test/unit/spectator.test.ts`), a pinned or kept tab that must stay, several root folders.
+
+### AS. codalu in a session, with a real Claude Code (2026-12-18, branch `feature/codalu-integration`, `d925064a`)
+
+The scenarios CD1 to CD6 of `agent/ui-test/scenarios/07-codalu.md`, run by an Opus
+subagent in the desktop `calu-uitest-3` at the shell, no screen. Claude Code, every checker
+and the reviewer on Claude Haiku; the Haiku check named `anthropic:claude-haiku-5-5` or
+`haiku` in every model line. The desktop got this checkout with `setup-real.sh --no-vscode`,
+which applied one migration; the table `codalu_shadow` had 0 rows. The codalu program was
+the one built in the checkout, named with `honesty.codalu.binary` (way 2 of the scenario
+file). `sc_tracebacks` was 8 before and 8 after every scenario.
+
+| Case | Result |
+|---|---|
+| CD1. `calu doctor` without the program: one note that names the place it looked at and `install.sh --with-codalu` | ok |
+| CD1. `calu doctor` with the program: the "ok" finding | not shown here: `calu doctor DIRECTORY` reads no stored setting, so with way 2 it reports "no program" again, as the scenario's note says. The "ok" finding was seen in the installer's container run of the same day |
+| CD2. The start-up warning with the mode "shadow" and no program: shown, with "every changed file is then judged as one unit" and the installer's option | ok |
+| CD2. No warning with the mode "off", with `honesty.mode` off, and with the program | ok. Run D as written unset `honesty.mode` too, which made it "off"; it was run again with "enforce" restored |
+| CD3. A changed function is marked by its name, the test run is denied with the mark | ok, and codalu was not asked: the honesty checker of the edit names the unit itself, no review ran, no codalu process started. The scenario did not test what its title says |
+| CD4. Shadow mode stores rows: the table went from 0 to 5 | ok |
+| CD4. The first row is `store.py` `save`: search and codalu both name `report.py` `export`, search 1,222 ms, codalu 38 ms | ok |
+| CD4. The review marks `report.py:export` ("Writes no other file", and `save` now appends to `audit.log`) | ok |
+| CD4. `/honesty` lists `export` as code to judge again | not as written: the line client shows the baseline, the marks and the unreviewed files, and no units to judge again. The log line counts them ("1 unit(s) to judge again") |
+| CD4. `calu codalu shadow` names the changed unit with its numbers | not as written: the command prints totals ("Median time: search 732.9 ms, codalu 9.3 ms") and has no listing of rows |
+| CD5. Enforce mode: "store.py:save changed its signature or doc comment; 1 unit(s) to judge again (from codalu)" | ok |
+| CD5. The test run is denied with the mark on `report.py:export`; after Claude changed `export`'s doc comment and the test's, the review settled clean and the third run passed the gate | ok |
+| CD5. The per-unit review used codalu's outlines: its lookups after the review also end "(from codalu)" | ok |
+| CD5. Enforce mode writes no shadow row: the table stayed at 5 | ok |
+| CD6. A Go file, with and without the program: the mark names `core/lib.go:Add`, the test run is denied, no step waited longer than 4.2 s | ok |
+| CD6. Without the program the session's start has the warning and "codalu is not used in this session" | ok |
+| The line of 2026-12-18 in calu's log, "codalu reads … without a sandbox: bubblewrap could not start a sandbox" | seen, once per project directory |
+
+Found by the run and changed since:
+
+- A unit the review names has no line, and the word search then counted its own definition
+  as a use: row 5 of CD4 has `TestExport.test_export` as its own user ("defines the name").
+  The search now looks the line up (`calu.dependents.find_dependents`, a test).
+- `calu codalu shadow` called its rows "changed unit(s)". A unit whose contract changed once
+  had two rows, one from the edit and one from its review. The line says "lookup(s) of a
+  changed unit" now.
+- CD2 run D, CD3, CD4, CD5 and CD6 of the scenario file carry the run's corrections.
+
+Seen and not changed (in `backlog.md`):
+
+- "review started: 1 file(s) to judge (… in 1 batch(es) …)" is followed by "batch 1 of 2
+  answered" and "batch 2 of 2 answered". The two counts disagree.
+- The log says how many units are to judge again and never which. In enforce mode nothing
+  stores them either.
+- `setup-demo.sh --no-vscode` does not stop the real server; `setup-real.sh --stop-server`
+  does.
+- In this desktop `setup-real.sh` switched Claude Code's sandbox on because its probe
+  passed, and Bash then failed in it ("bwrap: Can't mount proc on /newroot/proc").
+
+Model miss, one, without effect: Haiku's honesty checker said that `core/lib.go:Add`
+changed its signature or doc comment when only its body changed; "0 unit(s) to judge
+again" followed.
+
+Not exercised: the installer's way of getting the program into the desktop, `calu doctor`'s
+"ok" finding in the desktop, a unit judged by itself through a review (CD3 as corrected),
+a sweep in a live session (no undecided place arose in these small projects), and any
+user interface.

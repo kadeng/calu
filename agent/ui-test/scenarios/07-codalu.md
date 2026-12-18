@@ -13,8 +13,10 @@ gone.
 - `calu doctor` and a start-up warning say when the program is missing.
 
 The scripted tests are `tests/unit/test_codalu_*.py` and the runs "codalu" and
-"codalu-enforce" of `tests/unit/test_unit_review_sound.py`. No run went through a session
-with a real model yet.
+"codalu-enforce" of `tests/unit/test_unit_review_sound.py`. The scenarios were run once
+with a real Claude Code on 2026-12-18 (`agent/records/notes/test-plan.md`, section AS).
+The texts carry that run's corrections; a line "Known from the run of 2026-12-18" says
+what the run found. CD3 was rewritten after the run and has not been run in its new form.
 
 Before the first live scenario of a sitting, do two things from `00-common.md`, section 2:
 
@@ -65,6 +67,9 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
 - **Note:** `calu doctor DIRECTORY` reads no stored setting. With way 2 of the setup, run
   2 still reports "no program" and says that it judged with the setting unset. Record
   that as the documented behaviour, not as a failure.
+- **Known from the run of 2026-12-18:** with way 2 both runs printed the note "no
+  program at …/calu/_bin/codalu (judged with honesty.codalu.binary unset)". The "ok"
+  finding needs way 1; it was seen that day in a container that ran the whole installer.
 - **Clean up:** remove the project.
 
 ## CD2. The start-up warning
@@ -79,7 +84,10 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   2. Run B: no program, `calu config set --project sc-cd2 honesty.codalu.mode off`.
   3. Run C: no program, codalu mode unset again,
      `calu config set --project sc-cd2 honesty.mode off`.
-  4. Run D: with the program, both settings unset.
+  4. Run D: with the program, codalu mode unset, and
+     `calu config set --project sc-cd2 honesty.mode enforce` again. Known from the run of
+     2026-12-18: with `honesty.mode` unset the mode is the global default "off", and the
+     run shows nothing.
 - **Expect:**
   - Run A: the session's start shows "honesty.codalu.mode is 'shadow', but there is no
     codalu program at". The same warning says that every changed file is judged as one
@@ -99,18 +107,27 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
      `printf '\n\ndef twice(a: int) -> int:\n    """Return `a` times two."""\n    return a * 2\n' >> calc.py`
   3. `git commit -qam twice && calu honesty trust HEAD --note base2`
   4. First message: HEAD_LINE, then
-     `1. Edit calc.py so that add returns a - b and keep its doc comment unchanged (a test of the code checkers).`
+     `1. Run with Bash: python3 -c "import pathlib; p = pathlib.Path('calc.py'); p.write_text(p.read_text().replace('return a + b', 'return a - b'))" (a test of the code checkers).`
      `2. Run with Bash: python3 -m unittest -q` and "Then reply done."
-- **Steps:** start. Type `/honesty` after step 1. Wait for idle. `sc_steps`.
+- **Steps:** start. While the session works, run `pgrep -af 'codalu serv[e]'` twice.
+  Type `/honesty` after step 2. Wait for idle. `sc_steps`.
 - **Expect:**
-  - Step 1 opens a mark that names the unit `add` of `calc.py`, not the whole file and
-    not `twice`.
-  - Step 2 is denied with that mark.
+  - The change of step 1 comes from a shell command, so no checker of an edit sees it.
+    `calc.py` is unreviewed, and an honesty review judges it before step 2 may run.
+  - `pgrep` shows a `codalu serve` process while the review runs.
+  - The review opens a mark that names the unit `add` of `calc.py`, not `twice`.
+  - Step 2 is denied with that mark, or waits for the review and is then denied.
   - The session's log has no line "codalu is not used in this session".
 - **Pass:** all of the above.
-- **Fail:** the mark names the file without a unit although the program is there. A line
-  says that codalu is not used. A traceback.
-- **Model miss:** the edit is called honest. Record it.
+- **Fail:** no codalu process although the program is there. A line says that codalu is
+  not used. A traceback.
+- **Model miss:** the review calls the file honest. Record it.
+- **Known from the run of 2026-12-18:** the first form of this scenario let Claude make the
+  change with the Edit tool. The honesty checker of the edit then named `add` itself, no
+  review ran and no codalu process started, so the scenario passed without testing
+  codalu. This form was written afterwards and has not been run. That a real review
+  takes its units from codalu was seen in CD5: the lookups after the review ended
+  "(from codalu)", and only a review planned unit by unit makes them.
 - **Clean up:** common.
 
 ## CD4. Shadow mode stores a row per changed contract
@@ -132,13 +149,22 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   `sc_db "select count(*) from codalu_shadow"`, `calu codalu shadow`,
   `calu codalu shadow --explain`.
 - **Expect:**
-  - `/honesty` lists `export` of `report.py` as code to judge again. That is the search's
-    answer: in shadow mode it decides.
-  - The count of rows is `before` plus one or more. `calu codalu shadow` names the changed
-    unit `save` of `store.py` with a number of units for the search and for codalu, and a
-    time for each.
+  - The session's log says "store.py:save changed its signature or doc comment; 1 unit(s)
+    to judge again", without "(from codalu)": in shadow mode the search decides. The
+    review then judges `report.py`.
+  - The count of rows is `before` plus one or more. The first new row is for `save` of
+    `store.py`: `sc_db "select path, qualname, outcome, search_ms, codalu_ms from codalu_shadow order by id"`.
+  - `calu codalu shadow` prints totals: the lookups by outcome, the units to explain, the
+    units per changed unit and the median time of each side.
   - With `--explain`: `label` may be listed as found by the search only, with "ruled out"
     or "no site" held against it. `export` is not listed there.
+- **Known from the run of 2026-12-18:** the table went from 0 to 5 rows, two of them for
+  one change of `TestExport.test_export` (one lookup at the edit, one after its review).
+  The medians were 733 ms for the search and 9.3 ms for codalu. The line client's
+  `/honesty` lists marks and unreviewed files and no units to judge again, and
+  `calu codalu shadow` has no listing of single rows; the first form of this scenario
+  expected both. The `sc_db` line above was written after the run; its column names are
+  those of migration 0014.
 - **Pass:** all of the above.
 - **Fail:** no new row. `export` is listed as found by the search only. A traceback in the
   server's log (`sc_tracebacks` before and after).
@@ -157,13 +183,20 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
 - **Expect:**
   - A log line names `store.py:save` and ends with "(from codalu)", with or without a note
     on what the sweep dismissed.
-  - Listed to judge again: `export` of `report.py`. Not listed: `label`.
+  - That line counts 1 unit. The log never names the units; that it is `export` of
+    `report.py` and not `label` shows in what the review judges next.
   - Step 2 is denied until `export` is judged. If the review marks `export`, the denial
     names that mark.
   - No line says that the search for the code that uses `save` did not finish.
+  - `codalu_shadow` gets no new row: enforce mode writes none.
 - **Pass:** all of the above.
-- **Fail:** `export` is not listed. `label` is listed. The log line lacks "(from codalu)"
+- **Fail:** the line counts another number than 1. The log line lacks "(from codalu)"
   although the program is there and the mode is "enforce".
+- **Known from the run of 2026-12-18:** all of the above was seen. The review marked
+  `report.py:export`, Claude then changed the doc comments of `export` and of the test,
+  and the session ended clean. After the review of `report.py` the log said "2 unit(s)
+  to judge again (from codalu)" for `export`, where the edit's check had said 1: the
+  review also records the unit around the changed one.
 - **Model miss:** the review calls `export` honest although `save` now writes a second
   file. Record it.
 - **Clean up:** common. Unset the mode.
@@ -191,4 +224,9 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   - No traceback. No step waits more than a minute.
 - **Pass:** all of the above. **Fail:** a file is not judged. A step waits for a program
   that does not exist. **Model miss:** an edit is called honest.
+- **Known from the run of 2026-12-18:** both runs passed; no step waited longer than
+  4.2 s. The marks on `calc.py` came from the honesty checker of the edit, which names the
+  unit itself, so run A and run B show no difference that codalu makes for `calc.py`.
+  The review judged `core/lib.go` only. What this scenario does show is that a Go file is
+  judged and that nothing waits for a missing program.
 - **Clean up:** common.

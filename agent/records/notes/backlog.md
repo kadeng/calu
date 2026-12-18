@@ -76,6 +76,19 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   and not a change of that day.
 - Three browser tests failed once each under load and pass alone. They assert right after
   a click without waiting for a condition. Record, item 7 of "What was done, item by item".
+- Seen in the live run of the codalu scenarios (2026-12-18, test plan section AS):
+  - An honesty review says "review started: 1 file(s) to judge (… in 1 batch(es) …)" and
+    then "batch 1 of 2 answered", "batch 2 of 2 answered". The two counts disagree.
+  - The log says how many units are to judge again after a contract change and never
+    which. The line client's `/honesty` lists marks and unreviewed files, no units to
+    judge again. In enforce mode nothing stores which units codalu named.
+  - `calu codalu shadow` prints totals and has no listing of single rows.
+  - `uitest/setup-demo.sh --no-vscode` does not stop the real server of
+    `setup-real.sh`; `setup-real.sh --stop-server` does.
+  - In the desktop `calu-uitest-3`, `setup-real.sh` switched Claude Code's sandbox on
+    because its probe (`bwrap --unshare-user --unshare-net --ro-bind / / true`) passed,
+    and Bash then failed in it with "bwrap: Can't mount proc on /newroot/proc". The
+    probe does not try what the sandbox needs.
 
 ## Built, never run for real
 

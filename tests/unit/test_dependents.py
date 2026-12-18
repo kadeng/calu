@@ -380,6 +380,30 @@ async def test_in_any_language_the_unit_around_a_use_comes_from_the_callers_outl
     assert set(bare.units) == {("src/b.rs", "")}
 
 
+async def test_a_python_unit_named_without_a_line_is_not_its_own_user(tmp_path: Path) -> None:
+    """The review and the checkers name a changed unit without its line. The search then
+    looks the line up, so the definition is no use of the unit: the units found are the
+    same as with the line given, and the unit itself is not among them. Seen in a live
+    run on 2026-12-18, where a changed test method was recorded as its own user. A unit
+    that calls itself still is one: only the definition's line is left out. Writes into
+    `tmp_path`."""
+    root = copy_scenario("codalu/class_body_use", tmp_path / "project")
+    limits = "src/pkg/limits.py"
+    named = dependents.ContractChange(limits, "default_limit", 0, "Return 10.", "Return 20.")
+    with_line = dependents.ContractChange(limits, "default_limit", 1, "Return 10.", "Return 20.")
+    found = await find_dependents(SearchIndex(root), root, named)
+    assert (limits, "default_limit") not in found.units
+    assert found.units == (await find_dependents(SearchIndex(root), root, with_line)).units
+    assert len(found.units) == 6
+
+    (root / "src/pkg/count.py").write_text(
+        "def down(n):\n    return down(n - 1) if n else 0\n\n\ndef idle():\n    return 0\n", "utf-8"
+    )
+    recursive = dependents.ContractChange("src/pkg/count.py", "down", 0, "counts", "and more")
+    found = await find_dependents(SearchIndex(root), root, recursive)
+    assert set(found.units) == {("src/pkg/count.py", "down")}
+
+
 async def test_a_use_above_the_definition_is_not_taken_for_the_definition(tmp_path: Path) -> None:
     """The scenario `dependents/use_above_definition`: `main` calls `helper` on line 3,
     and `helper` is defined on line 7. The checker named `helper` without a line, so calu

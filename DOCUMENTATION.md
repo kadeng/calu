@@ -2665,7 +2665,9 @@ Codalu parses files that Claude writes, so Calu starts it with as little as it n
   it cannot, Codalu runs without a sandbox, and Calu's log has one line per project
   directory that says so and why ("codalu reads … without a sandbox").
 
-`calu codalu shadow` reads what the sessions stored in shadow mode. It prints how many
+`calu codalu shadow` reads what the sessions stored in shadow mode: one row per lookup, so
+a unit whose contract changed once can have two, one from the edit and one from its
+review. It prints totals, not the single rows: how many
 units each side would send to review per changed unit, how long each took, and the units to
 explain: units the search found that Codalu would not have sent to review. With `--explain`
 it lists them with what was held against each. "ruled out" means Codalu saw the place and
