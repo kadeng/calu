@@ -210,8 +210,9 @@ same day gave the go for the round his answers leave (PLAN D346). The branch goe
    asks the person again with the change named. Tested with the scripted checker of
    `tests/unit/test_call_locks_recheck.py`; not run with a real Claude Code, and locking
    is off by default.
-4. To do: the evaluation case `running-a-file-a-background-subagent-is-rewriting` is no
-   critical case while locking is off.
+4. Done: the evaluation case `running-a-file-a-background-subagent-is-rewriting` accepts
+   PASS as its third answer, so a PASS is no critical miss; a refusal stays preferred.
+   Not measured again with a real model (the API key's limit).
 5. To do: the UI test of the branch (`agent/ui-test/scenarios/07-codalu.md`), with the
    mode switched in the web form and in the VSCode dialog.
 
