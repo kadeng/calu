@@ -74,7 +74,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from calu.checkers.symbols import changed_definitions, definition_lines, parsed_definitions
-from calu.refindex import ReferenceIndex, Unit
+from calu.refindex import Place, ReferenceIndex, Unit
 
 type DEFINITION = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 """A syntax node that names a unit."""
@@ -446,14 +446,15 @@ async def find_dependents(
     if not change.qualname:
         return await _importers(index, root, change.path)
     owner = _dunder_owner(change.qualname)
+    guessed = 0
     if owner:
         targets = [Unit(change.path, owner, _definition_line(root, change.path, owner))]
     else:
         line = change.line
         if not line and change.after and not parses(change.path):
-            # A unit the checker named has no line. The search leaves the definition's own
-            # line out, so the first line of the file that holds the name in code is used.
-            line = _name_line(root, change.path, change.qualname.rsplit(".", 1)[-1])
+            # A unit the checker named has no line. The first line of the file that holds
+            # the name in code is taken for its definition, which the judge is shown.
+            line = guessed = _name_line(root, change.path, change.qualname.rsplit(".", 1)[-1])
         targets = [Unit(change.path, change.qualname, line)]
     complete, problem = True, ""
     # Per file: its tree, the unit around each line and the lines of its import statements,
@@ -476,6 +477,11 @@ async def find_dependents(
                 places.extend((*found.referrers, *found.unclear))
                 complete = complete and found.complete
                 problem = problem or found.problem
+            if guessed and depth == 0:
+                # The search left the guessed line out as the unit's definition. It may be
+                # a use that stands above the definition, so it counts as a place too. If
+                # it is the definition, the rule for the unit's own line drops it below.
+                places.append(Place(change.path, guessed, 0))
             # Places in files calu cannot parse: `name_units` names the unit around each.
             foreign = sorted({(p.path, p.line) for p in places if not parses(p.path)})
             names = [None] * len(foreign) if name_units is None else await name_units(foreign)
@@ -648,8 +654,9 @@ def _name_line(root: Path, path: str, name: str) -> int:
     """Find the first line of a file that holds a name outside a comment line.
 
     In the file that defines a unit this is usually its definition or a declaration of it.
-    The word search leaves the place on that line out as the definition itself. If the
-    line is a use instead, that one use is not reported.
+    It can be a use that stands above the definition. The word search leaves the place on
+    that line out as the definition itself, so `find_dependents` counts the line as a
+    place again.
 
     Args:
         root: The project directory.

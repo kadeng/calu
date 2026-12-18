@@ -1,6 +1,6 @@
 """Tests of `calu.unit_texts`. They read no file."""
 
-from calu.unit_texts import TOP, OutlineUnit, differing, own_texts
+from calu.unit_texts import TOP, OutlineUnit, differing, own_texts, variants
 
 SAMPLE = """\
 import os
@@ -109,6 +109,22 @@ def test_two_units_of_one_name_are_numbered() -> None:
     units = own_texts(text, [OutlineUnit("f", 1, 2), OutlineUnit("f", 3, 4)])
     assert list(units) == [TOP, "f", "f#2"]
     assert "return 2" in units["f#2"].text
+
+
+def test_a_name_without_a_number_stands_for_every_definition_of_it() -> None:
+    """calu's parser and the word search name a property's getter and setter alike. Such a
+    name stands for both units of an outline, and for the units of the same name inside a
+    numbered one. A numbered name stands for that one unit. A name that only begins like
+    another, and a name the outline does not have, stand for nothing more."""
+    names = ["", "Box", "Box.size", "Box.size#2", "Box.size#2.check", "Box.sized", "f", "f#2"]
+    assert variants(names, "Box.size") == {"Box.size", "Box.size#2"}
+    assert variants(names, "Box.size#2") == {"Box.size#2"}
+    assert variants(names, "Box.size.check") == {"Box.size#2.check"}
+    assert variants(names, "f") == {"f", "f#2"}
+    assert variants(names, "Box.sized") == {"Box.sized"}
+    assert variants(names, TOP) == {TOP}
+    assert variants(names, "Box.gone") == set()
+    assert variants(names, "f#3") == set()
 
 
 def test_a_unit_beyond_the_text_is_left_out() -> None:

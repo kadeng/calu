@@ -10,7 +10,9 @@ Calu's side.
 
 ```text
 test-scenarios/
-  codalu/     projects that Calu's Codalu integration reads (calu.codalu)
+  codalu/       projects that Calu's Codalu integration reads (calu.codalu)
+  dependents/   projects for the word search for the code that uses a changed unit
+                (calu.dependents)
 ```
 
 A scenario is a folder below its category:

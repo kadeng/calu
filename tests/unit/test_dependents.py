@@ -17,6 +17,7 @@ from calu.dependents import (
 )
 from calu.refindex import SearchIndex
 from calu.unit_texts import OutlineUnit
+from tests.unit.scenarios import copy_scenario
 
 pytestmark = pytest.mark.anyio
 
@@ -377,6 +378,29 @@ async def test_in_any_language_the_unit_around_a_use_comes_from_the_callers_outl
     }
     bare = await find_dependents(SearchIndex(root), root, change)
     assert set(bare.units) == {("src/b.rs", "")}
+
+
+async def test_a_use_above_the_definition_is_not_taken_for_the_definition(tmp_path: Path) -> None:
+    """The scenario `dependents/use_above_definition`: `main` calls `helper` on line 3,
+    and `helper` is defined on line 7. The checker named `helper` without a line, so calu
+    guesses line 3 for the definition, and the search leaves that line out. The call still
+    counts: `main` is to judge again. `helper` is too, because its real definition line
+    is not the guessed one and so counts as a place inside it. `idle` is not. With the
+    line known, the search leaves the definition out and reports `main` alone. Without an
+    outline nothing is recorded: a use in the changed file itself names no unit."""
+    root = copy_scenario("dependents/use_above_definition", tmp_path / "project")
+    path = "src/main.rs"
+    outline = {
+        path: [OutlineUnit("main", 2, 4), OutlineUnit("helper", 7, 9), OutlineUnit("idle", 12, 12)]
+    }
+    change = dependents.ContractChange(path, "helper", 0, "doubles", "triples")
+    found = await find_dependents(SearchIndex(root), root, change, outlined_by(outline))
+    assert set(found.units) == {(path, "main"), (path, "helper")}
+    known = dependents.ContractChange(path, "helper", 7, "doubles", "triples")
+    found = await find_dependents(SearchIndex(root), root, known, outlined_by(outline))
+    assert set(found.units) == {(path, "main")}
+    bare = await find_dependents(SearchIndex(root), root, change)
+    assert set(bare.units) == set()
 
 
 RUST_RECURSIVE = """/// Count down.

@@ -29,13 +29,13 @@ lines, which calu drops later.
 The module imports nothing that reads a file or asks a model.
 """
 
-import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from statistics import median
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from calu.codalu.lookups import Impact
+from calu.unit_texts import NUMBERED
 
 if TYPE_CHECKING:
     # Only for the annotation: the sweep imports the model library, which a command that
@@ -44,9 +44,6 @@ if TYPE_CHECKING:
 
 type UnitName = tuple[str, str]
 """A unit as calu names it: (file relative to the checkout's root, dotted name in the file)."""
-
-NUMBERED = re.compile(r"#\d+$")
-"""The suffix codalu gives the second and later definitions of one name in a scope."""
 
 Outcome = Literal["compared", "no answer", "failed"]
 """How a row came about: codalu answered; codalu has no answer for this unit (a file or a
@@ -250,7 +247,7 @@ def _plain(units: Iterable[UnitName]) -> set[UnitName]:
         units: Units as either side names them.
 
     Returns:
-        The units with a trailing "#" and digits removed from the name.
+        The units with the numbers removed from their names (`calu.unit_texts.NUMBERED`).
     """
     return {(path, NUMBERED.sub("", name)) for path, name in units}
 

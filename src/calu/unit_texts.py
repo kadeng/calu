@@ -22,11 +22,37 @@ Nothing here reads a file, asks codalu or knows a programming language, and the 
 imports nothing from calu.
 """
 
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 TOP = ""
 """The name of the unit that is a file's top level: its lines outside every other unit."""
+
+NUMBERED = re.compile(r"#\d+(?=\.|$)")
+"""The number an outline gives the second and later definitions of one name in a scope: a
+property's setter is `Box.size#2`, a function inside it `Box.size#2.check`."""
+
+
+def variants(names: Iterable[str], name: str) -> set[str]:
+    """Choose the units of an outline that a unit's name stands for.
+
+    calu's own parser of Python and the word search name a property's getter and its
+    setter alike, `Box.size`, without saying which of the two they mean. An outline names
+    the setter `Box.size#2`. So a name without a number stands for every definition of
+    it.
+
+    Args:
+        names: The names of an outline's units.
+        name: A unit's name, with numbers or without.
+
+    Returns:
+        `name` if the outline has it. For a name without a number also every unit of the
+        outline that has this name once its numbers are removed. Empty if the outline has
+        none of them.
+    """
+    plain = NUMBERED.sub("", name) == name
+    return {unit for unit in names if unit == name or (plain and NUMBERED.sub("", unit) == name)}
 
 
 @dataclass(frozen=True)

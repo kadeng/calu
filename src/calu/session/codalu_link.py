@@ -572,20 +572,42 @@ async def _enforced(
     units = impact.remaining(swept.dismissed if swept else ())
     notes = ["from codalu", _sweep_note(swept)]
     if unread:
-        # codalu has no facts for these files, or not all of them. The word search reads
-        # them, as it reads every file without codalu.
-        everywhere = dependents._search_index(session, checkout)
-        outside = everywhere.left_out
-        only = replace(
-            everywhere,
+        units |= await _searched(session, checkout, change, unread)
+        notes.append(f"{len(unread)} file(s) with a coverage gap searched by word")
+    return Dependents(tuple(sorted(units)), problem="; ".join(note for note in notes if note))
+
+
+async def _searched(
+    session: Session, checkout: Checkout, change: ContractChange, unread: Collection[str] | None
+) -> set[tuple[str, str]]:
+    """Find by word the units that may use a unit, in the files codalu could not read.
+
+    codalu has no facts for these files, or not all of them. The word search reads them,
+    as it reads every file without codalu, and counts every hit.
+
+    Side effects: the search reads the files (`calu.dependents.find_dependents`). No model
+    is asked: the index is the search alone.
+
+    Args:
+        session: The session.
+        checkout: The unit's checkout.
+        change: The unit, with its file relative to the checkout's root.
+        unread: The files to search, relative to the checkout's root; None for every file
+            the search reads, for an answer that is incomplete without naming a file.
+
+    Returns:
+        (file, unit) of the units around the hits.
+    """
+    index = dependents._search_index(session, checkout)
+    if unread is not None:
+        outside = index.left_out
+        index = replace(
+            index,
             left_out=lambda name, listed: (
                 name not in unread or (outside is not None and outside(name, listed))
             ),
         )
-        searched = await find_dependents(only, checkout.root, change)
-        units |= set(searched.units)
-        notes.append(f"{len(unread)} file(s) with a coverage gap searched by word")
-    return Dependents(tuple(sorted(units)), problem="; ".join(note for note in notes if note))
+    return set((await find_dependents(index, checkout.root, change)).units)
 
 
 @dataclass(frozen=True)
@@ -607,7 +629,9 @@ class Rebound:
     """(file relative to the checkout's root, unit) of the code to judge again, sorted."""
 
 
-async def _counting(ledger: ViewLedger, view: str, target: str) -> dict[tuple[str, int, int], str]:
+async def _counting(
+    ledger: ViewLedger, view: str, target: str
+) -> tuple[dict[tuple[str, int, int], str], list[str] | None]:
     """Find the places of a view that count as uses of a unit.
 
     Args:
@@ -617,19 +641,22 @@ async def _counting(ledger: ViewLedger, view: str, target: str) -> dict[tuple[st
 
     Returns:
         (file, line, column) -> the unit around the place, for every site codalu did not
-        rule out. Empty for no unit and for a unit the view does not have.
+        rule out; and the files codalu could not read fully for this answer
+        (`Impact.unread`), None if its answer is incomplete without naming a file. Both
+        are empty for no unit and for a unit the view does not have.
 
     Raises:
         CodaluLost: No reply came.
     """
     impact = await lookups.impact_of(ledger, view, target) if target else None
     if impact is None:
-        return {}
-    return {
+        return {}, []
+    places = {
         (site.path, site.line, site.column): site.unit
         for site in impact.sites
         if site.answer != "ruled_out"
     }
+    return places, impact.unread()
 
 
 async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[Rebound], set[str]]:
@@ -646,14 +673,24 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
     (`lookups.rebindings`). For the unit a name meant and the unit it means now, the
     places that count as a use are compared between the two views:
 
-        counts in one view only        the unit around the place is to judge again
-        counts in both, or in neither  nothing: the place means what it meant
+        in a file outside the review
+          counts in one view only        the unit around the place is to judge again
+          counts in both, or in neither  nothing: the place means what it meant
+        in a file of the review          its lines moved, so places cannot be compared:
+                                         every unit of it that now uses the unit the name
+                                         means is to judge again (the unit it meant, if
+                                         it means none now)
+        in a file codalu could not       calu's word search reads the file for the name,
+        read fully (a coverage gap)      and every hit counts (`_searched`); for a gap
+                                         that names no file it reads every file
 
-    A place in one of the review's own files is left out. Its lines moved, and the review
-    follows the units of a changed file that use what its changed lines bind.
+    A file of the review can hold such code without having changed the name itself: it
+    is in the review for another edit, and its unit that uses the name has the text it
+    had.
 
-    Side effects: those of `_ledger` and `ViewLedger.present`; a failure of codalu is
-    noted (`_failed`).
+    Side effects: those of `_ledger` and `ViewLedger.present`; for a coverage gap those
+    of `_searched`, while the ledger's lock is held; a failure of codalu is noted
+    (`_failed`).
 
     Args:
         session: The session.
@@ -705,31 +742,45 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
                             pairs[row.old, row.new] = row.name
                     for (old, new), name in pairs.items():
                         units: set[tuple[str, str]] = set()
+                        unread: set[str] | None = set()
                         for target in (old, new):
-                            was = await _counting(ledger, before, target)
-                            is_now = await _counting(ledger, now, target)
+                            was, _gaps = await _counting(ledger, before, target)
+                            is_now, gaps = await _counting(ledger, now, target)
                             units |= {
                                 (place[0], was.get(place, is_now.get(place, "")))
                                 for place in was.keys() ^ is_now.keys()
                                 if place[0] not in texts
                             }
-                        if not units:
-                            continue
+                            if target == (new or old):
+                                units |= {
+                                    (place[0], unit)
+                                    for place, unit in is_now.items()
+                                    if place[0] in texts
+                                }
+                            unread = None if unread is None or gaps is None else unread | set(gaps)
                         module = max(
                             (m for m in modules if m and name.startswith(f"{m}.")),
                             key=len,
                             default="",
                         )
-                        found.append(
-                            Rebound(
-                                checkout,
-                                modules.get(module, "") if module else "",
-                                name[len(module) + 1 :] if module else name,
-                                await lookups.contract_of(ledger, before, old),
-                                await lookups.contract_of(ledger, now, new),
-                                tuple(sorted(units)),
+                        path = modules.get(module, "") if module else ""
+                        local_name = name[len(module) + 1 :] if module else name
+                        was_contract = await lookups.contract_of(ledger, before, old)
+                        contract = await lookups.contract_of(ledger, now, new)
+                        if unread is None or unread:
+                            named = ContractChange(path, local_name, 0, was_contract, contract)
+                            units |= await _searched(session, checkout, named, unread)
+                        if units:
+                            found.append(
+                                Rebound(
+                                    checkout,
+                                    path,
+                                    local_name,
+                                    was_contract,
+                                    contract,
+                                    tuple(sorted(units)),
+                                )
                             )
-                        )
         except CodaluError as exc:
             await _failed(session, checkout, exc)
             failed.update(file.path for file, _local in entries)

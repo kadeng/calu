@@ -84,6 +84,17 @@ Where it stands:
   direct call codalu failed to read (the design's build notes have the table). It led
   to one rule enforce mode lacked: a name bound at a file's top level or in a class
   body carries a use to the units that read it (`codalu_link._with_carried`).
+- A reviewer agent (Opus, read-only) read the commits from the installer option to the
+  bound-name rule and looked for users of a changed unit that are not judged again. It
+  reported seven findings, and all seven are fixed, each with a scenario or a test: three
+  wrong `ruled_out` answers of the rule on a declared `Callable`, a lost caller in a file
+  calu does not parse, two gaps of `_rebound`, and a setter that a name without a
+  number did not stand for. The design's build notes have the table. The trace check
+  was not run again after these fixes; the stricter rule only turns `ruled_out` into
+  `unknown`.
+- Live scenarios for a run with a real Claude Code are written and not run:
+  `agent/ui-test/scenarios/07-codalu.md` (CD1 to CD6). They replace the language-server
+  scenarios.
 - The sweep's instructions (`defaults/checkers/system/site-sweep.md`) were read by a real
   model twice, Claude Haiku with the key in `~/.env`: the live test
   `tests/unit/test_codalu_sweep_live.py` passed, and one run on calu's own code dismissed
@@ -149,7 +160,11 @@ Next steps:
    `Callable`: the values without such a declaration (an attribute of `self`, a local
    name). A rule for them needs the type of the value that was assigned, which is more
    than an annotation; only worth building if the shadow log shows that constructors
-   cost the sweep much.
+   cost the sweep much. The rule on a declared `Callable` rules nothing out while any
+   Python file of the view has a wildcard import, and calu's own checkout has such
+   files among codalu's fixtures. So on calu itself the rule is off at present. It
+   comes back when codalu resolves a wildcard import of a module it has read (the
+   design, section 6.5); that is not built.
 4. A container gets the host's codalu program by copy (`containers.codalu_steps`, steps
    3b and 3c of `calu container join`, and again in `calu upgrade`). The two steps ran
    for real against throwaway containers of `ubuntu:24.04` and `debian:12-slim` with a
