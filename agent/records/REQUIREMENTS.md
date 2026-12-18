@@ -1163,6 +1163,43 @@ broken down or extended. Derived requirements and design decisions belong in
     import graph: "shouldn't we also have an import graph, so we can build the index
     preferentially for the subset of code that's imported?" On type hierarchy: "type
     hierarchy should not be used if it doesn't work".
+113. The owner's answers to the open questions Q23 to Q29 of `PLAN.md` §11 (stated
+    2026-12-18, on the branch `feature/codalu-integration`). Before the answers: "We do
+    not merge to main yet, I will shortly explain why." and "do not start a new round of
+    implementation steps just yet, there is something we need to do before that".
+    - Q23 (the subagent checker): "agreed".
+    - Q24 (locking): "A changed worktree in locking mode between judgement and execution
+      must lead to a re-examination. This guarantee is what locking mode is there for and
+      it also applies to human judgement. Locking mode is off by default, when it is
+      applied it means the user is ready to accept lower productivity for better
+      guarantees."
+    - Q25 (a failed honesty review): "A failed review should not be denied for a minute,
+      an agent can easily restore honesty in 5 seconds, then run 3 retries in the next 20
+      seconds and give up trying, stopping an overnight coding run for no reason at all.
+      Block retries for 3 seconds, not more. Multiple reviews cannot be triggered with one
+      response / turn."
+    - Q26 (generated files of calu's own repository): "Will do."
+    - Q27 (human diffs): "Human diffs will have to work in the end, this needs to be a
+      todo item. Not in this workstream, though."
+    - Q28 (helper programs where `/proc` cannot be mounted): "In calu, the sandbox is only
+      one of a multitude of layers that together increase security. We are not
+      implementing sandboxed security against changing LSPs, we do not bullet-proof
+      against malicious agents capable of hiding thinking for complex evasion scenarios.
+      So we should allow using LSPs inside .venv/bin even in these scenarios.."
+    - Q29, part 1 (how the codalu program reaches an installation): "install.sh also
+      installs the pinned compiler. install.sh must build from the sources of a given git
+      repo/remote commit/branch, no matter if there's a given release or not."
+    - Q29, parts 2 and 3 (when a project enforces; "shadow" as the default): "I will
+      decide when we switch to enforce by default, it should be an option already to
+      switch. Don't worry about hard criteria, but they will certainly involve that the
+      mode is reliable and fast enough and it will involve manual testing by me. The
+      configuration settings (also in the web UI and VSCode extension ) must allow to
+      switch this."
+    - Q29, part 4 (a changed import or base class, built narrower than designed): "Agreed
+      for now, we might want to review this later. Likely a rare case."
+    - Q29, part 5 (what is left of the language server): "We keep these unused to allow
+      reuse for later LSP-based type oracle/point lookups. If need be, we can clean up
+      what's really unused later."
 
 ## Soft goals and priorities
 

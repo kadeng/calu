@@ -31,6 +31,7 @@ names are its headings.
 
 | What | When | Detail |
 |---|---|---|
+| Human diffs have to work: the owner's own saves in VSCode did not show up as diffs (PLAN D253). "Human diffs will have to work in the end, this needs to be a todo item. Not in this workstream, though." | 2026-12-18 | Requirement 113 (Q27). Not diagnosed. Still unknown: which file, which VSCode folder, and whether a session was attached. An earlier offer: a log line per save that says why a save was not recorded |
 | Subagent task notifications and result handbacks shown as formatted text, not as XML; the whole context after a compaction stays visible | 2026-11-27 | Record, "Backlog (the owner, 2026-11-27): subagent messages as formatted text" |
 | A stronger advisor model for honesty the small model is unsure about (HONEST, DISHONEST or UNSURE, with a budget) | 2026-11-27 | Record, "a stronger advisor model"; the appeal of requirement 67 is the related, scheduled piece |
 | Tool documentation for the checkers: a description of each tool and its parameters, treated as untrusted text | 2026-11-20 | Record, "Tool documentation for the checkers" |
