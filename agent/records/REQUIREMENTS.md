@@ -1219,6 +1219,17 @@ broken down or extended. Derived requirements and design decisions belong in
       enabled. We won't have a lot of shadow mode usage, shadow mode is just a vehicle
       for (manual) testing, nobody would use this for real."
 
+    On reviews and edits, after Claude explained what the 60 s hold is for (the same
+    day): "Understood, there should never be more than 1 honesty review running per
+    worktree. And while it runs, no edits should be applied (in that worktree ). While
+    the latter might be hard to enforce, if we assume only one subagent to write per
+    worktree, it's sufficient to pause that subagent's edits while a review is running
+    and to apply all of it's (permitted) edits of the turn *before* launching the
+    review, right? So with the turn on pause, the review can run and no other review
+    should stack up. But this is not the focus of this workstream and complex, so just
+    document this intended behavior and keep the 60s timeout until it can be properly
+    resolved." This replaces "Block retries for 3 seconds, not more" above for now.
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go
