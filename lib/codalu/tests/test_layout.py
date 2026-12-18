@@ -387,17 +387,7 @@ class Layout(Scenario):
         ``judgement`` leaves out a caller in ``src/app2``, which is read
         because ``analysis`` lists it.
         """
-        caller = "from app.store import save\ndef {}(): return save(1)\n"
-        files = {
-            "src/app/store.py": "def save(x): return x\n",
-            "src/app/client.py": caller.format("run"),
-            "src/app/sub/deep.py": caller.format("deep"),
-            "src/app/unlisted.py": caller.format("unlisted"),
-            "src/app/broken.py": "def broken(\n",
-            "src/app2/client.py": caller.format("other"),
-        }
         listed = ["src/app/store.py", "src/app/client.py", "src/app/sub", "src/app2/client.py"]
-        edit = {"src/app/store.py": "def save(x): return x + 1\n"}
         target = "app.store.save"
         calls = {
             "app.client.run": "reaches",
@@ -413,7 +403,9 @@ class Layout(Scenario):
             if judgement is not None:
                 settings["judgement"] = judgement
             with self.subTest(judgement=judgement):
-                r = self.compare(files, edit, [target], settings=settings)
+                r = self.compare_scenario(
+                    "config/scopes_listed_file_by_file", [target], settings=settings
+                )
                 # The unparseable file is not listed, so nothing reports it.
                 self.assertEqual(r.bindings[False]["coverage_gaps"], [])
                 self.assert_calls(r, target, [(owner, calls[owner]) for owner in owners])

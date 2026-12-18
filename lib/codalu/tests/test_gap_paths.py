@@ -7,15 +7,17 @@ file with invalid UTF-8 is written by the test, since a scenario file has to
 be valid UTF-8.
 """
 
+import hashlib
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from codalu import Worker
 from scenario import BINARY, copy_scenario
 
-from codalu import Worker
-
+SCHEMA_OF_VERSION_1 = "18ea6498fae66662bbe7e889d2d4164a5b5ed075effcbb0be2897bfa3e415861"
+"""SHA-256 of the output of ``codalu schema`` at protocol version 1."""
 PYTHON_SYNTAX = "Expected `)`, found newline at byte range 64..65"
 TS_SYNTAX = "JavaScript or TypeScript syntax error"
 AMBIGUOUS = "ambiguous unit Shape, include the module"
@@ -136,6 +138,18 @@ class ProtocolVersion(unittest.TestCase):
             [BINARY, "protocol-version", "extra"], capture_output=True, text=True, check=False
         )
         self.assertEqual((done.returncode, done.stdout), (2, ""))
+
+    def test_the_request_schema_belongs_to_this_version(self):
+        """The request schema is the one recorded for protocol version 1.
+
+        A caller compares the version alone before its first request. So a
+        change of the requests has to raise ``PROTOCOL_VERSION`` in
+        ``crates/codalu-cli/src/protocol.rs``. When this test fails, raise the
+        version, then record the new hash and the new version here and in
+        ``test_prints_the_version_and_a_newline``.
+        """
+        schema = subprocess.run([BINARY, "schema"], capture_output=True, check=True).stdout
+        self.assertEqual(hashlib.sha256(schema).hexdigest(), SCHEMA_OF_VERSION_1)
 
 
 if __name__ == "__main__":
