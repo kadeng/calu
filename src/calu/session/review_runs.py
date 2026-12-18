@@ -946,11 +946,13 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         by_file, waiting = await _follow_unit_contracts(session, outcome)
     with dlog.timed("honesty: review: users of changed units (unit verdicts)"):
         by_unit, more, of_units = await _follow_units(session, unit_plans, plan.files, outcome)
-    run.followed = by_file or by_unit
+    with dlog.timed("honesty: review: users of names that mean another unit (codalu)"):
+        by_name, held = await _follow_names(session, plan.files)
+    run.followed = by_file or by_unit or by_name
     judged = {
         path: of_units.get(path, review)
         for path, review in outcome.results.items()
-        if path not in waiting | more
+        if path not in waiting | more | held
     }
     async with session._honesty_lock:
         if not honesty_states._listed(session, checkout):
@@ -1268,6 +1270,57 @@ async def _follow_units(
             recheck=tuple(u.id for u in by_path[path].recheck if u.symbol in honest),
         )
     return bool(_recheck_ids(session) - before), waiting, results
+
+
+async def _follow_names(session: Session, files: Sequence[ReviewFile]) -> tuple[bool, set[str]]:
+    """Record the unchanged code whose names mean another unit since the files were judged.
+
+    Only with `honesty.codalu.mode` "enforce" and the per-unit review (`_judges_units`),
+    whose plan knows each file's settled text. `codalu_link._rebound` finds the code. A
+    changed import or base class changes no contract, so nothing else in the review asks
+    for its users.
+
+    Side effects: those of `codalu_link._rebound`; changes the honesty state
+    (`HonestyState.add_recheck`), emits a `log` event per name and `honesty.update`.
+
+    Args:
+        session: The session.
+        files: The files of the round.
+
+    Returns:
+        (True if units to judge again were newly recorded; the files whose names could
+        not be looked up: the caller must not apply their results, so they do not settle
+        and the next review asks again).
+    """
+    if not _judges_units(session):
+        return False, set()
+    rebound, held = await codalu_link._rebound(session, files)
+    before = _recheck_ids(session)
+    for found in rebound:
+        root = found.checkout.root
+        async with session._honesty_lock:
+            state = await anyio.to_thread.run_sync(
+                partial(honesty_states._state_of, session), found.checkout
+            )
+            # The state names files as the session does.
+            cause = f"{state.key(root / found.path)}:{found.name}" if found.path else found.name
+            units = [(state.key(root / path), unit) for path, unit in found.units]
+            added = await anyio.to_thread.run_sync(
+                state.add_recheck, cause, found.before, found.after, units
+            )
+        await events._emit_safely(
+            session,
+            Log(
+                level="info",
+                message=(
+                    f"honesty: {cause} means another unit than before; "
+                    f"{len(added)} unit(s) to judge again (from codalu)"
+                ),
+            ),
+        )
+    if rebound:
+        await session.announce_honesty()
+    return bool(_recheck_ids(session) - before), held
 
 
 async def _follow_unit(

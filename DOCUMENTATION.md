@@ -2732,8 +2732,14 @@ Calu's own search still answers in these cases, and then nothing differs from `o
 When Codalu names a file it could not read fully, Calu searches that file for the unit's
 name and counts every hit. Two limits are the search's too: a use in another language than
 the unit's is not found, and a name put together at run time is not found by any of them.
-What `enforce` does not do yet: it does not notice that a file started to reach a unit
-through a changed import or base class when no contract changed.
+With `honesty.judging` "units", `enforce` also finds code that runs something else without
+any contract having changed: a module that others import a name from now imports it from
+elsewhere, or a class got another base class. Before a reviewed file settles, Calu lets
+Codalu compare the state it judged with the present one. A place that used the old
+function and no longer does, or uses the new one and did not before, has its function
+judged again. The log line reads "… means another unit than before". The search never
+followed such a change. If Codalu fails at this step, the reviewed files do not settle and
+the next review asks again.
 
 Limits:
 

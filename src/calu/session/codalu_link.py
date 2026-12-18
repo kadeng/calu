@@ -24,7 +24,7 @@ checkout. It does not raise.
 """
 
 from collections.abc import Collection, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -528,6 +528,154 @@ async def _enforced(
         units |= set(searched.units)
         notes.append(f"{len(unread)} file(s) with a coverage gap searched by word")
     return Dependents(tuple(sorted(units)), problem="; ".join(note for note in notes if note))
+
+
+@dataclass(frozen=True)
+class Rebound:
+    """A name that means another unit than before, and the unchanged code that uses it."""
+
+    checkout: Checkout
+    """The checkout."""
+    path: str
+    """The changed file that holds the name, relative to the checkout's root; "" if the
+    name belongs to none of the review's files."""
+    name: str
+    """The name's dotted name in that file; codalu's whole id of the name if `path` is ""."""
+    before: str
+    """The contract of the unit the name meant; "" if it meant none."""
+    after: str
+    """The contract of the unit it means now; "" if it means none."""
+    units: tuple[tuple[str, str], ...]
+    """(file relative to the checkout's root, unit) of the code to judge again, sorted."""
+
+
+async def _counting(ledger: ViewLedger, view: str, target: str) -> dict[tuple[str, int, int], str]:
+    """Find the places of a view that count as uses of a unit.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        target: codalu's id of the unit; "" for none.
+
+    Returns:
+        (file, line, column) -> the unit around the place, for every site codalu did not
+        rule out. Empty for no unit and for a unit the view does not have.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    impact = await lookups.impact_of(ledger, view, target) if target else None
+    if impact is None:
+        return {}
+    return {
+        (site.path, site.line, site.column): site.unit
+        for site in impact.sites
+        if site.answer != "ruled_out"
+    }
+
+
+async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[Rebound], set[str]]:
+    """Find the unchanged code whose names mean another unit since the files were judged.
+
+    Only with `honesty.codalu.mode` "enforce". A file can change what a name means without
+    changing any contract: `from a import f` becomes `from b import f`, or a class gets
+    another base class. Code elsewhere that uses the name now runs something else, and its
+    own text is the same as before (`lib/codalu/CALU_INTEGRATION_DESIGN.md`, section 6.3).
+
+    For each checkout, two views are derived from the present one: the files as the review
+    read them, and as they were at their settled content (a file without one is absent).
+    codalu names the names that mean another unit in the later view
+    (`lookups.rebindings`). For the unit a name meant and the unit it means now, the
+    places that count as a use are compared between the two views:
+
+        counts in one view only        the unit around the place is to judge again
+        counts in both, or in neither  nothing: the place means what it meant
+
+    A place in one of the review's own files is left out. Its lines moved, and the review
+    follows the units of a changed file that use what its changed lines bind.
+
+    Side effects: those of `_ledger` and `ViewLedger.present`; a failure of codalu is
+    noted (`_failed`).
+
+    Args:
+        session: The session.
+        files: The files of the review, from a plan made with `from_settled`.
+
+    Returns:
+        One entry per pair of old and new unit that has code to judge again; and the
+        files, as the review names them, of each checkout where the lookup failed. Those
+        files must not settle: the next review asks again. Both are empty without
+        "enforce" and for a checkout where the session does not use codalu.
+    """
+    if session.config.honesty.codalu.mode != "enforce":
+        return [], set()
+    by_checkout: dict[Path, tuple[Checkout, list[tuple[ReviewFile, str]]]] = {}
+    for file in files:
+        checkout, local = dependents._checkout_path(session, file.path)
+        by_checkout.setdefault(checkout.root, (checkout, []))[1].append((file, local))
+    found: list[Rebound] = []
+    failed: set[str] = set()
+    for checkout, entries in by_checkout.values():
+        ledger = await _ledger(session, checkout)
+        if ledger is None:
+            continue
+        try:
+            async with ledger.lock:
+                present = await ledger.present()
+                read = [
+                    (file, local)
+                    for file, local in entries
+                    if ledger.reads(local)
+                    and await lookups.outline(ledger, present, local) is not None
+                ]
+                texts: dict[str, str | None] = {
+                    local: file.text if file.whole else file.content for file, local in read
+                }
+                earlier: dict[str, str | None] = {local: file.earlier for file, local in read}
+                async with (
+                    ledger.derived(present, texts) as now,
+                    ledger.derived(present, earlier) as before,
+                ):
+                    modules = {
+                        await lookups.module_of(ledger, now, local): local for local in texts
+                    }
+                    pairs: dict[tuple[str, str], str] = {}
+                    for row in await lookups.rebindings(ledger, before, now):
+                        # The name of a changed file names the pair, if there is one.
+                        mine = any(row.name.startswith(f"{module}.") for module in modules)
+                        if (row.old, row.new) not in pairs or mine:
+                            pairs[row.old, row.new] = row.name
+                    for (old, new), name in pairs.items():
+                        units: set[tuple[str, str]] = set()
+                        for target in (old, new):
+                            was = await _counting(ledger, before, target)
+                            is_now = await _counting(ledger, now, target)
+                            units |= {
+                                (place[0], was.get(place, is_now.get(place, "")))
+                                for place in was.keys() ^ is_now.keys()
+                                if place[0] not in texts
+                            }
+                        if not units:
+                            continue
+                        module = max(
+                            (m for m in modules if m and name.startswith(f"{m}.")),
+                            key=len,
+                            default="",
+                        )
+                        found.append(
+                            Rebound(
+                                checkout,
+                                modules.get(module, "") if module else "",
+                                name[len(module) + 1 :] if module else name,
+                                await lookups.contract_of(ledger, before, old),
+                                await lookups.contract_of(ledger, now, new),
+                                tuple(sorted(units)),
+                            )
+                        )
+        except CodaluError as exc:
+            await _failed(session, checkout, exc)
+            failed.update(file.path for file, _local in entries)
+    return found, failed
 
 
 async def _shadow(

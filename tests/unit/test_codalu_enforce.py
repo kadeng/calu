@@ -15,12 +15,13 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from calu import dependents
 from calu.codalu.lookups import Gap, Impact
 from calu.config import CodaluConfig, CodaluMode
+from calu.honesty import ReviewFile
 from calu.refindex.launch import plain
 from calu.session import Session, codalu_link
 from calu.session import dependents as session_dependents
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
-from tests.unit.scenarios import copy_scenario
+from tests.unit.scenarios import copy_scenario, scenario_files
 from tests.unit.test_codalu_real import BINARY
 from tests.unit.test_codalu_service import FAKE, scripted, sent
 from tests.unit.test_honesty_session import logs, session_on
@@ -269,4 +270,79 @@ async def test_codalu_gets_no_more_time_than_the_lookup_has(
     assert recorded(session) == {("src/app.py", "main")}
     assert "codalu" not in logs(rec)
     assert await codalu_link._ledger(session, session.checkouts.main) is not None
+    await codalu_link._close(session)
+
+
+REBOUND = "codalu/rebound_names"
+"""A two-state scenario: an import and a base class changed, and no contract did."""
+
+
+def changed_files(scenario: str) -> list[ReviewFile]:
+    """Build the files of a review from the two states of a scenario.
+
+    Args:
+        scenario: The scenario's folder, with `before/` and `after/`.
+
+    Returns:
+        One whole file per path whose text differs between the states, with the text of
+        `after/` as the text read and the text of `before/` as the earlier one (None for
+        a file only `after/` has).
+    """
+    before, after = scenario_files(f"{scenario}/before"), scenario_files(f"{scenario}/after")
+    return [
+        ReviewFile(path, "0" * 64, text, whole=True, earlier=before.get(path))
+        for path, text in sorted(after.items())
+        if before.get(path) != text
+    ]
+
+
+async def test_code_whose_names_mean_another_unit_is_found(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario `rebound_names`: `pkg/__init__.py` imports `fetch` from another module
+    than before, and `Coin` has another base class. No contract changed. `load` calls the
+    re-exported `fetch` and `worth` calls `coin.area()`: both run other code now and are
+    found, each with the contract of what the name meant and of what it means. `raw`, which
+    imports `fetch` from its own module, and `plate`, which takes a `Round`, are not."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario(f"{REBOUND}/after", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    session, _rec = await enforcing(repo)
+    found, failed = await codalu_link._rebound(session, changed_files(REBOUND))
+    assert failed == set()
+    assert [(r.path, r.name, r.before, r.after, r.units) for r in found] == [
+        (
+            "src/pkg/__init__.py",
+            "fetch",
+            "def fetch(url):\nFetch the page from the network.",
+            "def fetch(url):\nRead the page from the cache. Never touches the network.",
+            (("src/app/use.py", "load"),),
+        ),
+        (
+            "src/pkg/shapes.py",
+            "Coin.area",
+            "def area(self):\nReturn the area of a circle.",
+            "def area(self):\nReturn 0: a flat thing has no area.",
+            (("src/app/use.py", "worth"),),
+        ),
+    ]
+    await codalu_link._close(session)
+
+    shadow, _rec = await enforcing(repo, mode="shadow")
+    assert await codalu_link._rebound(shadow, changed_files(REBOUND)) == ([], set())
+    await codalu_link._close(shadow)
+
+
+async def test_a_failed_lookup_of_names_holds_the_files_back(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the scripted worker dying at `changes`, nothing is found and the review's files
+    are named as failed, so that they do not settle."""
+    control = repo.parent / "control.json"
+    control.write_text('{"die_on": "changes"}', "utf-8")
+    monkeypatch.setattr(codalu_link, "confined", scripted(control))
+    session, _rec = await enforcing(repo, FAKE)
+    file = ReviewFile("src/parser.py", "0" * 64, "x = 1\n", whole=True, earlier="x = 0\n")
+    assert await codalu_link._rebound(session, [file]) == ([], {"src/parser.py"})
     await codalu_link._close(session)

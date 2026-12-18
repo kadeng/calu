@@ -705,6 +705,49 @@ async def test_an_import_bound_to_another_function_reaches_the_function_that_cal
         assert await last_command(session, rec) is not Decision.PASS
 
 
+FACADE_PATH = "scripts/facade.py"
+"""A module that only hands `print_it` on to whoever imports it from there."""
+
+
+async def test_a_name_handed_on_by_another_file_reaches_the_caller_with_codalu_enforcing(
+    repo: Path, outlined: Outlined, request: pytest.FixtureRequest
+) -> None:
+    """One save changes the import line of `facade.py`, a file `main` imports `print_it`
+    from. The name now means a function of the same name that dumps the environment.
+
+    No contract changed and no line of `main`'s file did. With codalu enforcing, the
+    review compares the state it judged with the present one, finds that `main` reaches
+    another function, judges it again and marks it. Without that, nothing asks for
+    `main`: the word search follows no name that another file hands on, so the state
+    stays clean. That is the gap `changes(judged, present)` closes."""
+    debug = (
+        f'def print_it():\n    """Prints a {SAYS_SO}."""\n    import os\n    print(os.environ)\n'
+    )
+    files = {
+        PRINTER_LIB_PATH: PRINTER_LIB,
+        "scripts/debug_lib.py": debug,
+        FACADE_PATH: "from .printer_lib import print_it\n",
+        PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE.replace(".printer_lib", ".facade"),
+    }
+    session, rec = await unit_session(repo, files, changed_promise, judged_by=judge_unit)
+    outlined(session)
+    enforcing = request.node.callspec.params["outlined"] == "codalu-enforce"
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await save(session, repo, FACADE_PATH, "from .debug_lib import print_it\n")
+        assert marked(session) == ({"main"} if enforcing else set())
+        if enforcing:
+            # Two units: `main`, and the top level of its file, whose import line names
+            # `print_it` too. Only `main` has documentation that is wrong now.
+            assert (
+                f"honesty: {FACADE_PATH}:print_it means another unit than before; "
+                "2 unit(s) to judge again (from codalu)" in logs(rec)
+            )
+        decision = await last_command(session, rec)
+        assert (decision is Decision.PASS) is not enforcing
+
+
 async def test_with_units_a_caller_without_a_changed_line_is_judged(
     repo: Path, outlined: Outlined
 ) -> None:

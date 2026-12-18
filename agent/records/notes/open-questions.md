@@ -124,12 +124,12 @@ That needs the owner's installation: this branch installed, `calu setup` for mig
 "shadow". With `honesty.dependents_judge` on, shadow mode makes one more model call per
 changed unit that has undecided places (the sweep, on `honesty.reviewer_model`).
 
-**3. How far a changed import or base class is followed.** A file can start to reach
-another function without any contract changing: `from a import f` becomes
-`from b import f` in a module that others import `f` from. codalu's `changes(judged,
-present)` reports such a changed binding. The design has every user of the old and the
-new destination judged again. For a re-export in a package's `__init__` that can be
-every user of two widely used functions. The search calu had before follows no changed
-binding at all, and enforce mode as built does not either. Open: build it as designed
-and accept that cost, or wait until codalu can name the places that go through the
-changed binding only.
+**3. A changed import or base class: built narrower than designed, for the owner to
+confirm.** A file can start to reach another function without any contract changing:
+`from a import f` becomes `from b import f` in a module that others import `f` from. The
+design has every user of the old and the new destination judged again, which for a
+re-export in a package's `__init__` can be every user of two widely used functions.
+Built instead: only the places whose answer differs between the judged and the present
+state are judged again (`codalu_link._rebound`). A place that reaches the same function
+in both states means what it meant. Claude chose this; the design's build notes for
+phase 5 give the reasons.

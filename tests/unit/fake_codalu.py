@@ -7,8 +7,9 @@ protocol on its standard input and output, with made-up answers:
 - `serve` answers one JSON-RPC request per line. `open` and `view` make a view and count
   its handles as codalu does: `view` without `files` returns the base view again and adds a
   handle, `view` with `files` makes a new one, `release` frees one handle. A request that
-  names a view without a handle gets the error -32602. Every other method gets its own
-  parameters back as `{"echo": {...}}`.
+  names a view without a handle gets the error -32602. `outline` answers with a file of
+  the module `m` without units. Every other method gets its own parameters back as
+  `{"echo": {...}}`.
 
 `CONTROL` is a JSON file that the test may rewrite between requests. The worker reads it
 before each request:
@@ -98,6 +99,8 @@ def serve(path: Path) -> None:
         elif method == "release":
             handles[params["view"]] -= 1
             result = {"released": params["view"]}
+        elif method == "outline":
+            result = {"path": params["path"], "module": "m", "units": [], "coverage_gaps": []}
         else:
             result = {"echo": params, "handles": dict(handles)}
         reply: dict[str, Any] = {"jsonrpc": "2.0", "id": request["id"]}
