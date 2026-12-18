@@ -989,6 +989,43 @@ def test_an_unchanged_file_is_not_opened_again(repo: Path, monkeypatch: pytest.M
     assert second["README"] == sha("# changed\n") and second["src/parser.py"] == sha(PARSER)
 
 
+def test_the_list_of_unreviewed_files_opens_no_unchanged_file(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`unreviewed` asks of every listed file whether it is text and hashes the text ones.
+    A second call opens no file.
+
+    The repository lists five files: the three tracked ones, a new text file and a new
+    file that is no text. All five are probed, the four text files are hashed. The hidden
+    `.gitignore` is among them, because the file is left out only after the look.
+
+    The answer follows the bytes. The new text file, rewritten with as many bytes that are
+    no text, leaves the list, and comes back when it holds text again. A file whose change
+    is too recent to be remembered is opened at every call.
+    """
+    new, text, no_text = repo / "src" / "new.py", "x = 1\n", b"\x00\x01\x02\x03\x04\x05"
+    new.write_text(text, encoding="utf-8")
+    (repo / "logo.bin").write_bytes(no_text)
+    age(repo)
+    calls = count_reads(monkeypatch)
+    state = HonestyState(repo)
+    head = honesty_module.resolve_commit(repo, "HEAD")
+    state.baseline = Baseline(head.commit_id, head.tree_id, "user")
+    assert state.unreviewed().paths == ("src/new.py",)
+    assert calls == {"hashed": 4, "probed": 5}
+    assert state.unreviewed().paths == ("src/new.py",)
+    assert calls == {"hashed": 4, "probed": 5}, "an unchanged file was opened again"
+    assert len(no_text) == len(text.encode())
+    new.write_bytes(no_text)
+    assert state.unreviewed().paths == ()
+    assert calls == {"hashed": 4, "probed": 6}
+    assert state.unreviewed().paths == ()
+    assert calls == {"hashed": 4, "probed": 7}, "an answer about a recent change was reused"
+    new.write_text("y = 2\n", encoding="utf-8")
+    assert state.unreviewed().paths == ("src/new.py",)
+    assert calls == {"hashed": 5, "probed": 8}
+
+
 async def test_a_withdrawal_reads_only_the_files_that_held_the_content(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
