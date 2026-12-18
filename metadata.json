@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA3SGARNBQBSCBK17JXCSX8J",
+  "strategy": "manual-commit",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "lib/codalu/CALU_INTEGRATION_DESIGN.md",
+    "lib/codalu/crates/codalu-core/src/resolve/impact.rs",
+    "lib/codalu/test-scenarios/python/callable_return_unsure_class/after/retries.py",
+    "lib/codalu/test-scenarios/python/callable_return_unsure_class/before/app.py",
+    "lib/codalu/test-scenarios/python/callable_return_unsure_class/before/errors.py",
+    "lib/codalu/test-scenarios/python/callable_return_unsure_class/before/retries.py",
+    "lib/codalu/test-scenarios/python/callable_return_unsure_class/before/shapes.py",
+    "lib/codalu/tests/test_python_values.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 206841,
+    "cache_read_tokens": 6789022,
+    "output_tokens": 42584,
+    "api_call_count": 36
+  },
+  "redaction": {
+    "replacements": 463,
+    "layers": {
+      "betterleaks": 109,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 24,
+      "credentialed_uri": 5,
+      "entropy": 330,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
