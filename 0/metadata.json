@@ -1,0 +1,79 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA4FQM2T1YNZPY3NEH9R3Z32",
+  "session_id": "c062f9ec-b35e-4986-9b0a-307fd1775acc",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-18T11:49:01.556028745Z",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "agent/records/HANDOFF.md",
+    "agent/records/PLAN.md",
+    "agent/records/REQUIREMENTS.md",
+    "agent/records/notes/backlog.md",
+    "agent/records/notes/open-questions.md",
+    "agent/records/notes/plan-archive.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-fable-5-2",
+  "turn_id": "40429890cdda",
+  "checkpoint_transcript_start": 16598,
+  "transcript_lines_at_start": 16598,
+  "compact_transcript_start": 1170,
+  "token_usage": {
+    "input_tokens": 54,
+    "cache_creation_tokens": 39827,
+    "cache_read_tokens": 6263548,
+    "output_tokens": 22131,
+    "api_call_count": 21,
+    "subagent_tokens": {
+      "input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "api_call_count": 0
+    }
+  },
+  "redaction": {
+    "replacements": 740,
+    "layers": {
+      "betterleaks": 124,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 111,
+      "credentialed_uri": 5,
+      "entropy": 505,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "prompt-skill-claude-code-goal-2026-12-17T23:57:34.238009715Z",
+      "event_type": "prompt_invocation",
+      "skill": {
+        "name": "goal"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "prompt_slash_command",
+        "confidence": "explicit"
+      },
+      "turn_id": "b230095dc35e",
+      "timestamp": "2026-12-17T23:57:34.238009715Z",
+      "native": {
+        "command": "/goal"
+      },
+      "collapse": {
+        "target": "user_message",
+        "label": "/goal",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 34
+  }
+}
