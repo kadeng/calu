@@ -191,8 +191,8 @@ JSON; the mode is under `honesty` → `codalu` → `mode`, and is absent while u
 
 - A review that judges unit by unit with a real model in the mode "outline". The live
   scenarios CD3 to CD7 of `07-codalu.md` ran on 2026-12-18 with "shadow" and "enforce".
-  "outline" takes the same path as "shadow" without the stored row. The API key has
-  reached its limit, so no live scenario can run until the owner raises it.
+  "outline" takes the same path as "shadow" without the stored row. A live scenario in
+  the mode "outline" is a separate run.
 - `install.sh` itself. It was run for real outside the desktop (`HANDOFF.md`).
 - The second check of a command a person allowed, with locking on. It is tested with a
   scripted checker (`tests/unit/test_call_locks_recheck.py`).

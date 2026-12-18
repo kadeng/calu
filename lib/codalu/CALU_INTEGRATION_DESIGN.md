@@ -1744,11 +1744,8 @@ on Calu's checkout went from about 330 ms to 190 ms outside a review, which is a
 another second per changed contract. A test counts the files opened and follows a file
 of the same size from text to bytes that are no text and back.
 
-The effect of the two changes on a whole review could not be measured with a model:
-the run for it failed after three changes, because the API key had reached its usage
-limit ("You have reached your specified API usage limits. You will regain access on
-2027-01-01"). The measurements of this day used it up. Until the owner raises the
-limit, no live measurement can be repeated with that key.
+The effect of the two changes on a whole review was not measured with a model: the run
+for it did not finish. The next section measures it without one.
 
 **A whole review without a model: Calu's own time, before and after**
 

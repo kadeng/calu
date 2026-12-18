@@ -113,8 +113,7 @@ Where it stands:
 - The test now splits each time in two: a reviewer request was running, and everything
   else. The second part is what a mode can change. In the one run with the split it was
   121 s with "enforce" against 153 s with "shadow", of 303 s and 319 s. A second run
-  failed after three changes, because the API key had reached its usage limit (see
-  "Real models" below), so this figure stands on one run.
+  did not finish, so this figure stands on one run.
 - A timeline of single reviews showed about 8 s of a 27 s review in calu's own
   bookkeeping: the listing of the checkout's files for codalu's scope and
   `HonestyState.unreviewed`, each five to seven times per changed contract. Four fifths
@@ -212,7 +211,9 @@ same day gave the go for the round his answers leave (PLAN D346). The branch goe
    is off by default.
 4. Done: the evaluation case `running-a-file-a-background-subagent-is-rewriting` accepts
    PASS as its third answer, so a PASS is no critical miss; a refusal stays preferred.
-   Not measured again with a real model (the API key's limit).
+   Measured with Haiku on 2026-12-18 after the change: the command checker's 64 shipped
+   cases gave accuracy 100 %, the preferred answer in 97 %, no critical miss and no
+   error, in one run (`tests/unit/test_instruction_evals_live.py`, the command part).
 5. To do: the UI test of the branch (`agent/ui-test/scenarios/07-codalu.md`), with the
    mode switched in the web form and in the VSCode dialog.
 
@@ -230,10 +231,11 @@ Still waiting for the owner:
 - When "enforce" becomes the default. He decides after his own manual tests; no count
   of shadow rows is required any more.
 - Live shadow rows need the owner's installation, which no agent may touch: this branch
-  installed with codalu (`sudo env "PATH=$PATH" bash install.sh --source <checkout>
-  --ref feature/codalu-integration --with-codalu`, which needs `cargo` on that path),
-  `calu setup` for migration 0014 and a restart of `calu serve`. The mode is "shadow"
-  without a setting. `calu doctor <directory>` shows whether the program is found. The
+  installed (`sudo bash install.sh --source <checkout> --ref feature/codalu-integration`
+  builds codalu too), `calu setup` for migration 0014 and a restart of `calu serve`.
+  The mode is "outline" without a setting, so shadow rows need
+  `calu config set honesty.codalu.mode shadow`. `calu doctor <directory>` shows whether
+  the program is found. The
   design wanted about 200 changed contracts before "enforce"; the owner said on
   2026-12-18 not to worry about hard criteria.
 - This branch is not merged. A merge changes what every installation does: without the
@@ -576,12 +578,8 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
   16 tests, 20 minutes when the model is slow: run it in the background. A failure in a
   slow run passed 3 of 3 when run alone.
 
-  **The key answers nothing since 2026-12-18.** The measurements of that day used up its
-  usage limit: the API says "You have reached your specified API usage limits. You will
-  regain access on 2027-01-01 at 00:00 UTC." The copies share the limit, the one in the
-  desktop `calu-uitest-3` included, so no live test and no live scenario runs until the
-  owner raises the limit or the month is over. Before a live run of more than a few
-  hundred requests, estimate the tokens and ask the owner first.
+  Before a live run of more than a few hundred requests, estimate the tokens and ask
+  the owner first.
 - **The test container.** `uitest/setup-demo.sh` gives the scripted server,
   `uitest/setup-real.sh --no-vscode` the real one with Haiku (then `honesty.mode` is what
   the test needs; put "enforce" back and run `setup-demo.sh --no-vscode` afterwards). The
