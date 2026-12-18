@@ -1739,8 +1739,10 @@ same size, change times and inode, and a last change that is `SETTLE_NS` old
 (`HonestyState._no_text`). The status it has just read goes to the hash lookup. A call
 on Calu's checkout went from about 330 ms to 190 ms outside a review, which is about
 another second per changed contract. A test counts the files opened and follows a file
-of the same size from text to bytes that are no text and back. The effect on a whole review was not measured: the run for
-it failed after three changes, because the API key had reached its usage limit ("You
+of the same size from text to bytes that are no text and back.
+
+The effect of the two changes on a whole review was not measured: the run for it
+failed after three changes, because the API key had reached its usage limit ("You
 have reached your specified API usage limits. You will regain access on 2027-01-01").
 The measurements of this day used it up. Until the owner raises the limit, no live
 measurement can be repeated with that key.
