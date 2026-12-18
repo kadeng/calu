@@ -17,7 +17,7 @@ from pydantic_ai.models.test import TestModel
 from calu import dependents
 from calu.codalu.lookups import Gap, Impact, Site
 from calu.codalu.shadow import Missing, ShadowRow, compare, summary, to_explain
-from calu.codalu.sweep import Swept
+from calu.codalu.sweep import DISMISSES, Swept
 from calu.config import CodaluConfig
 from calu.refindex.launch import plain
 from calu.session import Session, codalu_link
@@ -423,7 +423,7 @@ async def test_shadow_mode_records_what_the_sweep_would_take_out(
         requests.append(
             next(str(p.content) for p in messages[-1].parts if isinstance(p, UserPromptPart))
         )
-        groups = [{"sites": ["s1-s3"], "reason": "the test's sockets"}]
+        groups = [{"sites": ["s1-s3"], "reason": "the test's sockets", "verdict": DISMISSES}]
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"dismiss": groups})])
 
     jobs = "src/shop/jobs.py"

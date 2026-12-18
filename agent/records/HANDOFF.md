@@ -101,6 +101,15 @@ Where it stands:
   39 of 45 undecided places of `FakeRunner.stop` and kept the real caller. The design's
   build notes have the table. The Fireworks key in this environment was refused (401), so
   the live test has not run on Nemotron Lightning.
+- The sweep was then measured against calls that really happened: the 556 observed calls
+  of the core trace that stand at `unknown` places, for 95 units of calu, with Haiku.
+  The first run dismissed 108 of those places. In 107 the model's reason said the place
+  stays; the answer had no way to take a listed group back. Each group now has a
+  `verdict`, and only "uses something else" dismisses (`calu.codalu.sweep.Dismissal`,
+  one paragraph in `site-sweep.md`, a scripted test). The second run dismissed 0 of
+  the 556 and still 1,362 of 3,086 undecided places. Each is one run with one small
+  model. The two scripts are scratch files and not in the repository; the design's
+  build notes say how the measurement is made.
 - The older sketch `src/calu/refindex/codalu.py` and `lib/codalu/tools/benchmark_calu.py`
   are deleted.
 - codalu itself got four changes on this branch: the protocol version, gaps that name
@@ -149,9 +158,11 @@ To remember:
 
 Next steps:
 
-1. More live runs of the sweep before a project enforces: other units of calu's own
-   code, a TypeScript project, and the reviewer model a session would use. Change the
-   instructions only for a behaviour seen there, with a test.
+1. More live runs of the sweep before a project enforces: a TypeScript project, and the
+   reviewer model a session would use. The measurement against observed calls is the
+   one to repeat (the design's build notes, "The sweep against calls that really
+   happened"); as a tool in `lib/codalu/tools` it would be repeatable, which it is not
+   now. Change the instructions only for a behaviour seen there, with a test.
 2. Of `changes(judged, present)` two things are left: the names of a file that was
    deleted since it was judged (`ViewLedger.present(also=...)` is there for it and has
    no caller), and the obligations and protocol matches of the reply, which belong to

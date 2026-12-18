@@ -17,7 +17,7 @@ from calu.codalu import lookups, sweep
 from calu.codalu.lookups import Impact, Lineage, Site
 from calu.codalu.scope import scope_of
 from calu.codalu.service import CodaluService
-from calu.codalu.sweep import Sweep, Target
+from calu.codalu.sweep import DISMISSES, KEEPS, Sweep, Target
 from calu.codalu.views import ViewLedger
 from calu.refindex.launch import plain
 from calu.refindex.model import Unit
@@ -103,6 +103,10 @@ src/shop/plugins.py · (top level of the file)
 """The places of the scenario as a request shows them, inside its code fence."""
 
 
+GONE = {"verdict": DISMISSES}
+"""The verdict of a scripted group that dismisses its places."""
+
+
 def lines_of(path: str) -> Sequence[str] | None:
     """Give the lines of a file of the scenario.
 
@@ -179,12 +183,21 @@ def test_the_units_that_remain_are_those_of_the_sites_that_stay() -> None:
 async def test_the_model_gets_one_listing_and_dismisses_by_id() -> None:
     """One request shows the unit's contract before and now and all six places. The
     model's answer dismisses a range, a single id, an id it was not shown and one group
-    without a reason: only the range and the single id with a reason fall away."""
+    without a reason: only the range and the single id with a reason fall away.
+
+    A fifth group has a reason and the verdict that keeps. A real model wrote such
+    groups (Claude Haiku, 2026-12-18: "the call goes to the unit; nothing here
+    dismissed"), and every listed place counted as dismissed then. Its place stays."""
     requests: list[str] = []
     groups: list[dict[str, object]] = [
-        {"sites": ["s2-s3"], "reason": "first and second are  sockets\nof the test"},
-        {"sites": ["s6", "s9", "every one", "s5-s4"], "reason": "the plugin module"},
-        {"sites": ["s1"], "reason": "  "},
+        {"sites": ["s2-s3"], "reason": "first and second are  sockets\nof the test", **GONE},
+        {"sites": ["s6", "s9", "every one", "s5-s4"], "reason": "the plugin module", **GONE},
+        {"sites": ["s1"], "reason": "  ", **GONE},
+        {
+            "sites": ["s4", "s5"],
+            "reason": "the call goes to the unit; nothing here dismissed",
+            "verdict": KEEPS,
+        },
     ]
     swept = await Sweep(answering(requests, lambda text: groups)).triage(TARGET, SWEPT, lines_of)
     assert swept.dismissed == {
@@ -230,7 +243,9 @@ async def test_two_places_on_one_line_have_an_id_each() -> None:
     both ids from left to right, and dismissing the first leaves the second in."""
     inner = unknown(JOBS, 8, "export", "def export(target, record):", 16)
     requests: list[str] = []
-    groups: list[dict[str, object]] = [{"sites": ["s1"], "reason": "the outer one is a socket"}]
+    groups: list[dict[str, object]] = [
+        {"sites": ["s1"], "reason": "the outer one is a socket", **GONE}
+    ]
     swept = await Sweep(answering(requests, lambda text: groups)).triage(
         TARGET, [inner, EXPORT], lines_of
     )
@@ -276,7 +291,7 @@ async def test_a_long_listing_is_split_and_an_id_counts_only_where_it_was_shown(
         """
         file = "jobs" if "[s1]" in text else "plugins"
         seen[file] = "[s6]" in text
-        return [{"sites": ["s1", "s6"], "reason": f"seen in {file}"}]
+        return [{"sites": ["s1", "s6"], "reason": f"seen in {file}", **GONE}]
 
     swept = await Sweep(answering(requests, dismiss)).triage(TARGET, SWEPT, lines_of)
     assert seen == {"jobs": False, "plugins": True}
@@ -295,7 +310,7 @@ async def test_a_site_without_lines_and_too_many_sites_are_not_asked_about(
     in the listing and stays although the model dismisses everything. Past the limit of
     sites no request is made."""
     requests: list[str] = []
-    everything = answering(requests, lambda text: [{"sites": ["s1-s99"], "reason": "all"}])
+    everything = answering(requests, lambda text: [{"sites": ["s1-s99"], "reason": "all", **GONE}])
     gone = unknown("src/shop/gone.py", 3, "f", "def f():")
     beyond = unknown(PLUGINS, 40, "", "")
     swept = await Sweep(everything).triage(TARGET, [EXPORT, gone, beyond], lines_of)
