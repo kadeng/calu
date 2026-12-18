@@ -319,6 +319,42 @@ async def test_a_session_in_shadow_mode_stores_both_answers_and_judges_as_before
 
 
 @pytest.mark.anyio
+async def test_a_method_used_by_convention_is_recorded_as_without_an_answer(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Bag.__len__` of the scenario `special_methods`: codalu has no place for `len(bag)`
+    and says the method is used by convention. The row says "no answer" and lists no unit
+    to explain, and the sweep's model is not asked. `Bag.__init__`, for which codalu has
+    the construction in `make`, is compared."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/special_methods", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+
+    def never(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise AssertionError("the model was asked")
+
+    session, _rec, store = await session_on(
+        repo,
+        [],
+        mode="track",
+        judging="units",
+        models={"site-sweep": FunctionModel(never), "reference-judge": TestModel()},
+        codalu=CodaluConfig(mode="shadow", binary=str(BINARY)),
+    )
+    session.checkouts.refresh()
+    for method in ("__len__", "__init__"):
+        change = dependents.ContractChange("src/pkg/model.py", f"Bag.{method}", 2, "a", "b")
+        assert await judged(session, [change])
+    by_convention, constructed = store.shadow_rows
+    assert (by_convention.qualname, by_convention.outcome) == ("Bag.__len__", "no answer")
+    assert by_convention.search_only == () and by_convention.codalu_units == ()
+    assert (constructed.qualname, constructed.outcome) == ("Bag.__init__", "compared")
+    assert constructed.codalu_units == (("src/pkg/use.py", "make"),)
+    await codalu_link._close(session)
+
+
+@pytest.mark.anyio
 async def test_shadow_mode_records_a_unit_codalu_has_no_answer_for_and_a_failure(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

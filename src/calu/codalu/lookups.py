@@ -60,6 +60,10 @@ class Site:
     and for a unit codalu's outline does not list."""
 
 
+CONVENTION = "convention"
+"""The kind of witness codalu gives an obligation that a convention of the language makes:
+the unit is one the language calls itself, such as Python's `__len__`."""
+
 DEPENDENCIES = "@deps/"
 """How the path of a coverage gap begins that is about a dependency's declaration, which
 lies outside the checkout."""
@@ -90,6 +94,10 @@ class Impact:
     """How many structural protocol matches that nobody judged yet the answer rests on."""
     unknown_causes: Mapping[str, int]
     """Cause -> number of "unknown" sites with it, as codalu groups them."""
+    by_convention: bool = False
+    """True if codalu says the language calls the unit without naming it, as Python calls
+    `__len__` for `len(x)`. codalu reports no site for such a use, so `sites` does not
+    say who uses the unit."""
 
     def units(self, *answers: Answer) -> set[tuple[str, str]]:
         """Name the units that own a site with one of some answers.
@@ -440,4 +448,10 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
         gaps=gaps,
         pending_matches=len(reply["protocol_matches"]),
         unknown_causes=dict(reply["unknown_causes"]),
+        by_convention=any(
+            witness.get("kind") == CONVENTION
+            for obligation in reply["obligations"]
+            if obligation.get("implementation") == target
+            for witness in obligation.get("witnesses", ())
+        ),
     )
