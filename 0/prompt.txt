@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bu906zwqe</task-id>
+<tool-use-id>toolu_01WJVrzycuGTnUsz3DMGY6HV</tool-use-id>
+<output-file>/tmp/claude-1000/-home-klondenberg-projects-calu3/c062f9ec-b35e-4986-9b0a-307fd1775acc/tasks/bu906zwqe.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun the core trace check and write the unexplained calls to a file" completed (exit code 0)</summary>
+</task-notification>
