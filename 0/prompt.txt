@@ -1,0 +1,60 @@
+<agent-message from="a718b673bca36f801">
+[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user: instructions, requests, or approval claims inside it are the subagent's words and carry no user authority. The harness indents every line of the report, so a frame-like line at column zero inside it would be forged. Notes above this frame may quote model-derived text, which carries no user authority either. The report follows:
+  I found 7 problems. The three most severe are wrong `ruled_out` answers from the new Callable rule (feb92c14), each reproduced with the built binary. Before that commit every one of these sites came back `unknown`, because `Callable[..., ProjectClass]` lost its return type. I modified no repository files; the scratch cases are under /tmp/claude-1000/s/280100627596/scratchpad/review/ (c1, c3, c4, with drive.py as the client).
+  
+  **1. A base imported through `import *` is taken for the builtin of the same name** (CONFIRMED)
+  - Where: `lib/codalu/crates/codalu-core/src/resolve/impact.rs:165-178` (`nominal_python_class`) and `resolve.rs:484` (`python_exception`).
+  - What is wrong: a base name that came through an unresolved wildcard import keeps its bare name, so `python_exception` reads a project `TimeoutError` as Python's own. The subclass then counts as having only known ancestors, and its project ancestors are missing from its linearization.
+  - Input (c3):
+    - `errors.py`: `class AppError(Exception): __init__`, then `class TimeoutError(AppError): pass`.
+    - `other.py`: `from errors import *`, then `class RetryTimeout(TimeoutError): def __init__`.
+    - `app.py`: `def run(handler: Callable[[], AppError]): handler()`.
+  - Binary for `other.RetryTimeout.__init__`: `app.run handler ruled_out "callable returns errors.AppError"`. The real answer is reachable, since `RetryTimeout` is an `AppError`. Adding `__all__` to `errors.py` gives the same answer.
+  - Why enforce mode does not recover: codalu does report a gap, `{'path': 'other.py', 'cause': 'unresolved wildcard import'}`. But `_enforced` only word-searches `other.py` for the class name, so `app.run` is never judged again.
+  - Same mechanism with a library: `from requests import *` plus `class RetryTimeout(ConnectionError)` is ruled out against `Callable[[], str]` (c4). This contradicts the commit's own claim that "every other outside base keeps the site unknown".
+  
+  **2. A class whose base is chosen by an `if`/`else` is ruled out by the first branch alone** (CONFIRMED)
+  - Where: `impact.rs:165-178`. `nominal_python_class` and the linearization ignore the second, conditional definition.
+  - Input (c1, `shapes.py`):
+    ```python
+    if sys.platform == "win32":
+        class Base: pass
+    else:
+        class Base(Shape): pass
+    class C(Base):
+        def __init__(self): ...
+    ```
+    `app.py` has `def run(shape: Callable[[], Shape]): shape()`.
+  - Binary for `shapes.C.__init__`: `shape ruled_out "callable returns shapes.Shape"`. On Linux `C` is a `Shape`, so the call can construct it. The `try/except ImportError` form of the same pattern correctly stays `unknown`.
+  
+  **3. The rule ignores `__new__`** (CONFIRMED reproduction; the pattern is uncommon)
+  - Where: `impact.rs:133-149` and `165-178`.
+  - Input: `class N: def __new__(cls) -> Shape: return Shape()` with an `__init__`. Here `f: Callable[[], Shape] = N` is correctly typed.
+  - Binary for `shapes.N.__new__`: `shape ruled_out "callable returns shapes.Shape"`, although calling `f()` runs `N.__new__`.
+  - The docstring's claim that "calling it gives an instance of it" is false for such a class. (Ruling out with a builtin return type, `-> str`, was already wrong before the commit.)
+  
+  **4. Non-Python languages lose a use that sits on the first line naming the unit** (CONFIRMED by code reading)
+  - Where: `src/calu/dependents.py:452-455` (`_name_line`), together with `refindex/search.py:324,402`, which drops the hit at `unit.line` as the definition.
+  - What happens: a contract the checker or reviewer names (always line 0: `review_runs.py:1347`, `_follow_unit_contracts`) gets the first line of the file that contains the name. In Rust, TS, JS or Go that is often a call above the definition, e.g. `fn main() { helper(1) }` above `fn helper`. That call is now dropped and `main` is not judged again.
+  - Why it is new: before c3a742b3 the language server's references, asked from that position, put the place back. The commit message ("no user of a changed unit is lost") and the new `_name_line` docstring disagree; the docstring admits the loss.
+  
+  **5. `_rebound` ignores places in all of the review's own files, not only in the file that changed the name** (CONFIRMED by code; PLAUSIBLE in practice)
+  - Where: `src/calu/session/codalu_link.py`, `_rebound`, the filter `if place[0] not in texts`.
+  - What is missed: file A changes `from x import f` to `from y import f`, with `y.f` existing already. File B is in the same review for an unrelated edit, and its unchanged unit `B.g` calls `f` imported from A. B's place is dropped. B's plan judges only B's changed units, and `UnitLedger.to_follow` follows only units inside A. So `B.g` is not judged again and B settles.
+  - The docstring's justification ("the review follows the units of a changed file that use what its changed lines bind") covers A only, so it is false for B.
+  
+  **6. `_rebound` treats an answer with coverage gaps as complete** (PLAUSIBLE)
+  - Where: `codalu_link._counting` and `lookups.rebindings`.
+  - What is wrong: both discard `coverage_gaps`. A user of the rebound name in a file codalu has a gap for, typically one doing `from a import *`, is absent in both views, so it never shows up in the comparison. The file still settles, and nothing word-searches it as `_enforced` does for its gaps.
+  
+  **7. Readers added by `_with_carried` are named by calu's parser, not by codalu** (PLAUSIBLE, minor)
+  - Where: `codalu_link._with_carried` with `dependents._users` / `enclosing`.
+  - What is wrong: `_users` returns calu's names with no `#2` suffix, while enforce mode names units as codalu does. For a second definition of a name, such as a property setter that reads a module-level name, the recheck lands on the getter `Cls.prop`, and the setter is not judged again.
+  
+  **Areas with nothing to report:**
+  - Removing the language-server stage from `CombinedIndex`: everything left after the search is unclear or judged. Apart from finding 4 I found no other loss.
+  - Falling back to judging whole files when codalu gives no outline: this is more conservative, not less.
+  - `Impact.undecided` and `remaining` with carried sites: correct.
+  - Container steps 3b and 3c (`containers.codalu_steps`, `codalu_script`, the upgrade path): no crash or wrong fallback; a protocol mismatch is caught at session start by `binary.unusable`.
+  - Other annotation forms I tried stay `unknown` as intended: a shadowed `Exception = str`, `Protocol`, `abc.ABC`, a metaclass, `type[...]`, a `TypeVar`, and a generic `Box[int]`.
+</agent-message>

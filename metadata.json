@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.13.1",
+  "checkpoint_id": "01MA3RZD30HSP10VKJ9QY8Y8EZ",
+  "strategy": "manual-commit",
+  "branch": "feature/codalu-integration",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "agent/ui-test/scenarios/00-common.md",
+    "agent/ui-test/scenarios/07-codalu.md",
+    "agent/ui-test/scenarios/README.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 33127,
+    "cache_read_tokens": 8156793,
+    "output_tokens": 18128,
+    "api_call_count": 11,
+    "subagent_tokens": {
+      "input_tokens": 68,
+      "cache_creation_tokens": 167482,
+      "cache_read_tokens": 3673304,
+      "output_tokens": 34339,
+      "api_call_count": 34
+    }
+  },
+  "redaction": {
+    "replacements": 453,
+    "layers": {
+      "betterleaks": 109,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 24,
+      "credentialed_uri": 5,
+      "entropy": 320,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
