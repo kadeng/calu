@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XkVbiaWdY177CvbPttGhrS",
+  "agent_id": "a9d8f519c18b3352d",
+  "subagent_type": "general-purpose",
+  "task_description": "Run live codalu scenarios",
+  "token_usage": {
+    "input_tokens": 118,
+    "cache_creation_tokens": 151262,
+    "cache_read_tokens": 6439015,
+    "output_tokens": 32986,
+    "api_call_count": 59
+  },
+  "started_at": "2026-12-18T07:30:40.500009521Z",
+  "completed_at": "2026-12-18T07:48:15.029971147Z"
+}
