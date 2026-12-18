@@ -202,10 +202,14 @@ same day gave the go for the round his answers leave (PLAN D346). The branch goe
    nothing of Rust), and the whole script as root in a fresh `debian:stable-slim`
    container (gcc installed, codalu in the package, nothing writable by others). Not run
    for real: a user whose own rustup lacks the pinned version, aarch64, dnf and zypper.
-3. To build: locking. A command a person allowed after an escalation is examined again
-   under its locks when its worktree changed meanwhile (today a warning only,
-   `locking.md` decision 23). The checkers examine it first, and the person is asked
-   again only if they escalate.
+3. Done: locking. A command a person allowed after an escalation is checked again under
+   its locks when another call ended in its worktree meanwhile (`tool_gate.ask`;
+   `locking.md` section 9 has the diagram and the rules, and its decision 23 is
+   overruled). An approval lets it run, a denial refuses it and tells Claude that the
+   person's allow does not stand, and an escalation or a check that could not decide
+   asks the person again with the change named. Tested with the scripted checker of
+   `tests/unit/test_call_locks_recheck.py`; not run with a real Claude Code, and locking
+   is off by default.
 4. To do: the evaluation case `running-a-file-a-background-subagent-is-rewriting` is no
    critical case while locking is off.
 5. To do: the UI test of the branch (`agent/ui-test/scenarios/07-codalu.md`), with the

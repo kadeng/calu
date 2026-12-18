@@ -30,7 +30,7 @@ from calu.context import StepRecord
 from calu.dependents import ContractChange
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
-from calu.gate import Decided, PendingNarration, unrecorded
+from calu.gate import GATE_BUDGET_S, Decided, PendingNarration, unrecorded
 from calu.ignored_files import written_paths
 from calu.protocol.messages import CheckResult as CheckResultEvent
 from calu.protocol.messages import EditDiff, HonestyFileStatus, HonestyUnitStatus, Log
@@ -175,12 +175,13 @@ CHECKED_AGAIN_SUMMARY = "Checked again after another call ended in {where}: {sum
 """The summary of the second check's record in the checkers' context (`_record_check`)."""
 
 
-NOT_CHECKED_AGAIN_LOG = (
-    "{tool} of {who}: another call ended in {where} after the last check of this command. "
-    "A person allowed the command, so it runs without another check"
+CHECKED_AGAIN_AFTER_ALLOW = (
+    "A person allowed this command. Another call ended in {where} after the last check of "
+    "the command, so it was checked again while it held its locks, and that check decides. "
+    "The second check decided: {reason}"
 )
-"""The log warning when a command that a person allowed gets its locks and `CallLocks.stale`
-names a change (`Session.ask`)."""
+"""The reason of a DENY or ESCALATE that the second check gave for a command a person had
+allowed (`ask`, the owner's answer to Q24). `reason` is the second check's own reason."""
 
 
 def _same_text(one: str, other: str) -> bool:
@@ -889,7 +890,7 @@ async def _check_again(
     step: Step,
     step_id: int | None,
     pending: PendingNarration,
-    first: Decided,
+    first: Decided | None,
     remark: str,
     changed: Sequence[str],
     limit_s: float,
@@ -899,7 +900,8 @@ async def _check_again(
     Another call ended in a worktree of the command after its first check began
     (`CallLocks.stale`). The first check may have judged files that are different now.
     The command holds its locks, so no call that takes locks writes there during this
-    check. The second decision replaces the first:
+    check. The second decision replaces the first, and also a person's allow (`ask`
+    passes None for `first`):
 
         a `log` event: where the other call ended, the command is checked again
           │
@@ -915,7 +917,9 @@ async def _check_again(
 
     If the second check reached a verdict, the lock generations read at the take count as
     the checked ones from then on (`CallLocks.checked_again`). A second check that failed
-    or ran out of time leaves them, so a later take reports the change again.
+    or ran out of time leaves them, so a later take reports the change again. After a
+    person's allow they count in both cases: a check that failed there goes to the person
+    with the change named, and the person's next answer is given knowing it.
 
     If the second check is the first to say that the command writes outside its
     checkouts, the command holds the global lock only shared. Its locks are then given
@@ -926,7 +930,8 @@ async def _check_again(
         step: The tool call, which holds its locks.
         step_id: Its `steps` row, or None if it could not be stored.
         pending: Claude's thinking and text before the call, as the first check left it.
-        first: The first decision. Its `hold_left` is carried over.
+        first: The first decision, whose `hold_left` is carried over. None when a person
+            allowed the command and this check follows that answer.
         remark: The first check's remark for Claude, which has not been sent yet; "" for
             none. It is dropped, unless the second check makes the same remark.
         changed: Where another call ended (`CallLocks.stale`), not empty.
@@ -950,12 +955,14 @@ async def _check_again(
         ),
     )
     again = await session.gate.decide_again(step, pending, limit_s, where)
-    again.hold_left = first.hold_left
+    if first is not None:
+        again.hold_left = first.hold_left
     raw_remark = again.decision.comment.strip()
     reached = again.source != "internal"  # the check ran to a verdict
     if reached and not again.decision.decision.approves:
+        frame = CHECKED_AGAIN if first is not None else CHECKED_AGAIN_AFTER_ALLOW
         again.decision = again.decision.model_copy(
-            update={"reason": CHECKED_AGAIN.format(where=where, reason=again.decision.reason)}
+            update={"reason": frame.format(where=where, reason=again.decision.reason)}
         )
     retake = False
     if any(
@@ -977,7 +984,7 @@ async def _check_again(
         if again.decision.decision.approves:
             again.decision = unrecorded(again.decision, exc)
             again.source = "internal"
-    if reached:
+    if reached or first is None:
         session.locks.checked_again(step)
     approved = again.decision.decision.approves
     if approved and not comment and raw_remark and _same_text(raw_remark, remark):
@@ -1203,9 +1210,22 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
     session traces before it runs (`_finalize_for_commit`); if that pass fails, the
     answer becomes a denial with the reason.
 
-    A command that the human allowed is not checked a second time (D276). When it has its
-    locks and another call ended in its worktrees since its last check
-    (`CallLocks.stale`), a `log` warning says so, and the command runs.
+    A command that the human allowed is checked a second time when it has its locks and
+    another call ended in its worktrees since its last check (`CallLocks.stale`): the
+    files the human decided about may be different now (the owner's answer to Q24). With
+    locking off `stale` names nothing, and no second check runs.
+
+        the human allows ──► the call takes its locks ──► `stale` names a change?
+                                                             │ no ──► it runs
+                                                             ▼ yes
+                                          the checkers decide again (`_check_again`)
+            PASS, ALLOW ──► it runs
+            DENY ──► the call is refused; the human's allow does not stand
+            ESCALATE ──► the locks are given back and the human is asked again, with
+                         the change and the second check's reason; then from the top
+
+    A remark the second check makes for Claude is kept for the call's agent
+    (`found_changes._add_remark`), because this answer has no place for it.
 
     Side effects on the locks and the write set: the call gives its locks back before the
     question and takes them again when the human allows it; a call that is not allowed
@@ -1218,7 +1238,8 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
         cannot be stored, the step is denied with `DB_UNREACHABLE`, because no human could
         see it. If the human allowed the call but its locks cannot be taken (in time, or
         the locking backend refuses them), the answer is a denial whose message gives the
-        reason; the human's allow does not stand.
+        reason; the human's allow does not stand. The same holds when the second check
+        denies the command: the message is that check's reason.
     """
     # No call holds locks while a person decides about it (D276): a call that Claude Code
     # asks about after the hook allowed it gives them back first, and closes its write-set
@@ -1227,31 +1248,58 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
     session.locks.release(step)
     before = session.write_sets.drop_before(step.tool_use_id or "")
     allowed = False
+    key = step.tool_use_id or ""
     try:
-        answer = (await _ask(session, step)).answer
-        if not answer.allow:
-            return answer
-        refused, _ = await trace_files._finalize_for_commit(session, step)
-        if refused:
-            return HumanAnswer(allow=False, message=refused, note=answer.note)
-        busy = await session.locks.take(step, None)
-        if busy:
-            return HumanAnswer(allow=False, message=busy, note=answer.note)
-        changed = session.locks.stale(step)
-        if changed:
-            # No second check here (D276): the person's decision stands. The log says
-            # that the command runs on files that no check has seen.
-            who = f"subagent {step.agent_id}" if step.agent_id else "the main agent"
-            await events._emit_safely(
-                session,
-                Log(
-                    level="warning",
-                    message=NOT_CHECKED_AGAIN_LOG.format(
-                        tool=step.tool_name, who=who, where=", ".join(changed)
-                    ),
-                ),
-            )
-        allowed = True
+        while True:
+            answer = (await _ask(session, step)).answer
+            if not answer.allow:
+                return answer
+            refused, _ = await trace_files._finalize_for_commit(session, step)
+            if refused:
+                return HumanAnswer(allow=False, message=refused, note=answer.note)
+            while True:
+                busy = await session.locks.take(step, None)
+                if busy:
+                    return HumanAnswer(allow=False, message=busy, note=answer.note)
+                changed = session.locks.stale(step)
+                if not changed:
+                    allowed = True
+                    break
+                # The files the person decided about may be different now: the checkers
+                # decide again while the command holds its locks (Q24).
+                again, remark, retake = await _check_again(
+                    session,
+                    step,
+                    session._run_state.peek(key).step_id,
+                    PendingNarration([]),
+                    None,
+                    "",
+                    changed,
+                    float(GATE_BUDGET_S),
+                )
+                if remark:
+                    found_changes._add_remark(session, step.agent_id, disguise(remark))
+                decision = again.decision
+                if decision.decision.approves:
+                    if retake:
+                        continue  # the second check widened the locks; take them again
+                    allowed = True
+                elif decision.decision is Decision.DENY:
+                    # Claude reads this reason: the checkers' words in it name the cover.
+                    words = checker_words(again, decision, again.source)
+                    return HumanAnswer(
+                        allow=False,
+                        message=disguise_within(decision.reason, words),
+                        note=answer.note,
+                    )
+                elif step.tool_use_id:
+                    # ESCALATE: the person is asked again, with the second check's reason.
+                    call = session._run_state.call(step.tool_use_id)
+                    call.pending_reason = (decision.reason, again.source)
+                    call.pending_rule = decision.suggested_rule
+                break
+            if allowed:
+                break
     finally:
         if not allowed:
             # Denied, refused, or this call was cancelled: the call's turn is given up, so

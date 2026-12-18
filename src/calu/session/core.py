@@ -1451,9 +1451,10 @@ class Session:
         session traces before it runs (`_finalize_for_commit`); if that pass fails, the
         answer becomes a denial with the reason.
 
-        A command that the human allowed is not checked a second time (D276). When it has its
-        locks and another call ended in its worktrees since its last check
-        (`CallLocks.stale`), a `log` warning says so, and the command runs.
+        A command that the human allowed is checked a second time when it has its locks and
+        another call ended in its worktrees since its last check (`CallLocks.stale`). An
+        approval lets it run, a denial refuses it although the human allowed it, and an
+        escalation asks the human again (`tool_gate.ask` has the diagram).
 
         Side effects on the locks and the write set: the call gives its locks back before the
         question and takes them again when the human allows it; a call that is not allowed
@@ -1466,7 +1467,8 @@ class Session:
             cannot be stored, the step is denied with `DB_UNREACHABLE`, because no human could
             see it. If the human allowed the call but its locks cannot be taken (in time, or
             the locking backend refuses them), the answer is a denial whose message gives the
-            reason; the human's allow does not stand.
+            reason; the human's allow does not stand. The same holds when the second check
+            denies the command.
         """
         return await tool_gate.ask(self, step)
 

@@ -84,11 +84,10 @@ lock, the global lock last.
 | 20 | A call that did not run releases without an advance (`Lease.release(changed=False)`) | Calls give their locks back before a person decides and when an escalation holds them. Without this, a command would make itself stale |
 | 21 | The global lock has a generation too. An edit outside the worktrees advances it, and so does a command that writes outside | This closes the same gap for an edit outside the worktrees that lands between a command's check and its locks |
 | 22 | The file backend advances every generation when a process ends while it holds a lock (`lost`) | Nobody can say what that process changed, and a counter per lock that only its holder advances would miss it |
-| 23 | A command that a person allowed is not checked a second time; a log warning names the change | Locking never changes who approves a call. A second check that denied there would overrule the person |
+| 23 | Overruled by the owner on 2026-12-18 (requirement 113, Q24) and rebuilt: a command that a person allowed is checked a second time when its worktree changed. Before that: no second check, a log warning named the change | The owner: "A changed worktree in locking mode between judgement and execution must lead to a re-examination. This guarantee is what locking mode is there for and it also applies to human judgement." The checkers examine first; the person is asked again only if they escalate or cannot decide |
 
 Decisions 18 to 23 were made by the agent that built the second check (2026-11-27). The owner
-has not seen them yet. Decision 23 is the one most worth the owner's look: it leaves a command
-unchecked against a change that landed while a person decided.
+has seen decision 23 and overruled it (2026-12-18); he has not seen 18 to 22.
 
 ## 4. The component
 
@@ -449,10 +448,6 @@ Session._checked
 
 Its limits:
 
-- **A command that a person allowed is not checked again** (`Session.ask`). When another call
-  ended in its worktrees since its last check, a log warning says so, and the command runs.
-  Reason: locking never changes who approves a call. This is decision 23, which the owner has
-  not confirmed. The alternative is a second check in `ask` whose DENY overrules the person.
 - **It follows the locks, not the files.** A change that does not go through the locks causes
   no second check: a person, a program outside Calu, a process that keeps running after its
   call, a tool that is neither a command nor an edit (e.g. an MCP tool that writes files), and
@@ -466,8 +461,30 @@ Its limits:
 - Nested worktrees are separate locks (see "Not built"): an edit in a worktree below the main
   checkout causes no second check of a command in the main checkout.
 
+**A command that a person allowed** (`tool_gate.ask`, built 2026-12-18 on the owner's answer
+to Q24). No call holds locks while a person decides, so other calls can end in the command's
+worktree meanwhile. After the allow the command takes its locks, and `stale` says whether
+that happened:
+
+```
+  the person allows ──► take the locks ──► stale?
+                                             │ no ──► the command runs
+                                             ▼ yes
+                              the checkers decide again (`_check_again`)
+     PASS, ALLOW ──► the command runs
+     DENY        ──► refused; Claude is told that the person's allow does not stand
+     ESCALATE    ──► the locks go back, the person is asked again with the change named
+                     and the second check's reason; after the next allow, from the top
+```
+
+| Rule | Why |
+|---|---|
+| The second check has the gate's whole budget, not the hook's rest | `ask` runs in Claude Code's permission callback, which has no time limit of the hook |
+| After this second check the generations read at the take count as checked, also when the check failed or ran out of time | The person is asked next and is told of the change. Without this, a checker model that is down would make every allow end in another question |
+| A check that failed in the hook (not in `ask`) leaves the generations | The person's allow is then followed by a second check in `ask`, so the checkers get one more chance before the command runs |
+| A remark of the second check goes to the call's agent with its next call | The answer of `ask` has no place for a remark |
+
 Not built:
-- A second check of a command that a person allowed (above).
 - Processes that keep running after their call.
 - Calu's own writes (the final trace pass before a commit) are not under the locks.
 - Tickets follow the order in which the hooks run; that is the order of issue as long as Claude
