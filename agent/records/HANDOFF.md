@@ -99,6 +99,17 @@ Where it stands:
   per site), as in the word search; Python callers of a Rust item exported with PyO3
   stay. `scripts/manual/compare_lookup_modes.py` repeats the measurement; the design's
   build notes have the table and what it does not show. No reviewer ran in it.
+- The whole review was measured too, and there enforce mode is **not** shown to be
+  faster. For 8 changed doc comments, each followed until the review had nothing left
+  to judge: 283 to 375 s with "enforce" (4 runs), 319 to 427 s with "shadow" (3 runs),
+  290 and 316 s with "off" (2 runs). Enforce asks no judge, 57 requests fewer per run,
+  and names the same units every time. The review of the users is most of the time,
+  about 100 reviewer requests in both modes that judge unit by unit, and the reviewer's
+  speed varies more between runs than the lookup saves. Without the program a file is
+  judged whole, in half as many requests. `tests/unit/test_codalu_review_live.py`
+  repeats it (`CALU_MEASURE_REVIEW=1`, the live layer). The lookup is a tenth of a
+  review; to make the review faster, fewer units have to be judged or the reviewer's
+  requests have to be quicker, and neither is this plan's lookup.
 - A reviewer agent (Opus, read-only) read the commits from the installer option to the
   bound-name rule and looked for users of a changed unit that are not judged again. It
   reported seven findings, and all seven are fixed, each with a scenario or a test: three

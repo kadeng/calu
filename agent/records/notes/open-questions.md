@@ -121,6 +121,19 @@ from live sessions first, about 200 changed contracts with no unexplained differ
 That needs the owner's installation: this branch installed with `--with-codalu` and
 `calu setup` for migration 0014. The mode is "shadow" without a setting.
 
+What was measured on 2026-12-18 without the owner's installation, for this decision (the
+design's build notes have the tables):
+
+| Question | Measured | Result |
+|---|---|---|
+| Does codalu rule out a call that happens? | The runtime trace of calu's core tests, 3,506 observed calls | None ruled out |
+| Does the sweep dismiss a call that happens? | 556 observed calls at undecided places, 95 units, Claude Haiku | 0 of 556 after the answer got a verdict per group; 108 before, of which one was a wrong dismissal in earnest |
+| Is the lookup faster? | 40 units, both paths, Claude Haiku | 201 s against 346 s; 15 model requests against 327 |
+| Is the whole review faster? | 8 changes, 2 to 4 runs per mode | Not shown: 283 to 375 s with "enforce", 319 to 427 s with "shadow", 290 and 316 s with "off". Enforce asks no judge (57 requests fewer per run); the review of the users is most of the time and the same size |
+| Does it work in a session with a real Claude Code? | Seven scenarios, Claude Haiku | All passed, enforce mode and a sweep among them |
+
+Each is one or a few runs with one small model on one project.
+
 **3. "shadow" as the default.** The design wants it where the program is present; it is
 built as the default everywhere, and a session without the program warns once at its
 start and behaves as with "off". With `honesty.dependents_judge` on, shadow mode makes
@@ -128,6 +141,14 @@ one more model call per changed unit that has undecided places (the sweep, on
 `honesty.reviewer_model`). That call only measures. Open for the owner: whether every
 installation with the program should pay it, or the sweep should run in shadow mode only
 when asked for.
+
+Measured on 2026-12-18: with the program, "shadow" was the slowest of the three modes
+for a whole review in two runs of three (360, 427 and 319 s for 8 changes; "off" 290 and
+316 s; "enforce" 283 to 375 s). It pays for the search's judge and for judging units one
+by one, which without the program does not happen: a file is then judged whole, in
+about half as many reviewer requests. So installing the program changes how a review
+judges, before any mode is chosen. What that buys is a mark on a unit and no review of
+unchanged units, not time.
 
 **4. A changed import or base class: built narrower than designed, for the owner to
 confirm.** A file can start to reach another function without any contract changing:

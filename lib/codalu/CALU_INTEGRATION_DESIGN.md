@@ -1642,6 +1642,55 @@ What the table does not show:
 The measurement was made with a scratch script. `scripts/manual/compare_lookup_modes.py`
 does the same for any model and any source folder.
 
+**The whole review, end to end (2026-12-18): the lookup is a tenth of it**
+
+The table above is of the lookup alone. A whole honesty review after a contract change
+is more: the changed unit is judged, the review asks whether its contract changed, the
+lookup finds the users, and each user is judged. This was measured as a person's save
+in a session on a clone of Calu, with a scripted Claude and Claude Haiku as reviewer,
+judge and sweep. Each run saves a changed doc comment for the same 8 functions and
+waits after each until the review has nothing left to judge
+(`tests/unit/test_codalu_review_live.py`, run with `CALU_MEASURE_REVIEW=1`).
+
+| `honesty.codalu.mode` | Runs | Time for the 8 changes | Units to judge again | Reviewer requests | Judge requests | Sweep requests |
+|---|---|---|---|---|---|---|
+| off (no Codalu: files are judged whole) | 2 | 290 s, 316 s | 65, 81 | 51, 65 | 58, 58 | 0 |
+| shadow (the default) | 3 | 360 s, 427 s, 319 s | 60, 63, 60 | 102, 101, 101 | 57, 57, 57 | 4 each, for the record |
+| enforce | 4 | 298 s, 294 s, 283 s, 375 s | 59, 58, 58, 58 | 99, 98, 94, 93 | 0 | 4 each |
+
+What it shows:
+
+- **Enforce mode asks no judge.** 57 requests with 0.40 M input tokens per run fall away,
+  and 4 sweep requests with 0.03 M take their place. That is certain and the same in
+  every run.
+- **The review of the users is most of the work, and its size is about the same.** Per
+  change the lookup takes a few seconds of about 37. The modes that judge unit by unit
+  send some 100 reviewer requests either way. So the 40 % that the lookup saves is a
+  tenth or less of the whole.
+- **In time, enforce mode is not shown to be faster end to end.** Its four runs took 283
+  to 375 s and shadow's three took 319 to 427 s. The means are 312 s and 369 s, and the
+  ranges overlap: in the last run enforce was the slower one. The reviewer's answers
+  take most of the time and their speed varies from run to run by more than the lookup
+  saves.
+- **Against a session without Codalu, enforce mode is no faster either** (290 and 316 s).
+  Without outlines a changed file is one reviewer request; with them each unit is one,
+  about twice as many. Most of their input is the batch's shared text, which the
+  provider reads from its cache (3.9 M of 4.4 M input tokens in one enforce run), so
+  the cost is less than twice. What the unit-by-unit review buys is not speed: a mark
+  names a unit, and a unit that did not change is not judged with its file.
+- **The default, shadow, was the slowest of the three** in two runs of three. It pays for
+  the search's judge and for the unit-by-unit review, and for a sweep whose result it
+  only records.
+- **Enforce mode's answers repeat.** The units to judge again per change were the same
+  in all four runs but for one change. The search and its judge moved: for one change 3
+  units in one run and 15 in the next, for another 14 and 35.
+
+So the plan's promise holds for the lookup and for the model calls, and it does not show
+in the time of a whole review. To make the review itself faster, fewer units would have
+to be judged again or the reviewer's requests would have to take less time. Phase 6
+aims at the first; the offline sample below bounds what it could spare at about one
+unit in twenty.
+
 **With a real Claude Code (2026-12-18)**
 
 Six scenarios were run in the test desktop with a real Claude Code, every model on Claude
