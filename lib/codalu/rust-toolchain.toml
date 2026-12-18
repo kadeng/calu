@@ -1,5 +1,6 @@
 # The compiler for codalu. The same version is in docker/dev.Dockerfile and in the UI test
-# containers; change them together.
+# containers; change them together. calu's install.sh reads `channel` from this file and
+# builds codalu with that version; it expects a plain version number there.
 [toolchain]
 channel = "1.98.1"
 components = ["rustfmt", "clippy"]

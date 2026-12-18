@@ -1393,8 +1393,9 @@ another unit although no contract changed; the review asks it before a file sett
 
 **Shipping the program, and phase 0b (2026-12-18)**
 
-`install.sh --with-codalu` builds Codalu with the `cargo` on the path and copies it into
-Calu's package (`calu/_bin/codalu`); `calu upgrade` builds it again. With that in place the
+`install.sh` builds Codalu and copies it into Calu's package (`calu/_bin/codalu`), and
+`calu upgrade` builds it again. On that day it did so only with `--with-codalu` and with
+the `cargo` on the path; the table below has what it does now. With that in place the
 second cleanup was done. After it a session finds the code that uses a changed unit in one
 of two ways, and gets its outlines from one place:
 
@@ -1411,7 +1412,7 @@ of two ways, and gets its outlines from one place:
 
 | Concept (sections 4 and 6.9) | Built | Why |
 |---|---|---|
-| `install.sh` builds Codalu whenever no prebuilt program fits | It builds only with `--with-codalu`, and installs no compiler | A root installation would otherwise start to compile third-party crates as root without being asked. Question Q29 has the choice for the owner. |
+| `install.sh` builds Codalu whenever no prebuilt program fits | Since 2026-12-18 it builds Codalu in every installation, a root installation included, unless it is run with `--without-codalu`. A build that fails is a warning (an error with `--with-codalu`). It gets the compiler itself, in the version `rust-toolchain.toml` pins: a user's rustup adds that version beside its toolchains, a `cargo` of that version is used, and otherwise, and always as root, the script installs a rustup of its own (pinned, SHA-256 checked) and the compiler into a directory of Calu's own, which it removes after the build. Before that day it built only with `--with-codalu` and installed no compiler | The owner's answer to Q29: the script installs the pinned compiler and builds from the given repository and ref, also for root; it may use an existing Rust toolchain and never replaces one. `calu container join` passes `--without-codalu` and copies the host's program, so nothing is built in a container. |
 | `shadow` is the default where the binary is present | `outline` is the default everywhere since 2026-12-18 (before that: `shadow`). A session that finds no program says so in one warning when it starts and behaves as with `off` | A default that depends on a file would be a setting nobody can read off the configuration. The warning tells an installation without the program what it loses and how to end the warning. `shadow` costs a second lookup and a model call per changed unit that change no result, and the owner wants it for testing only. `outline` keeps what a session does by default and stores nothing. |
 | `_follow_command_changes` goes (section 4.1) | It stays | It serves `honesty.judging = "edits"`, where `changes` isn't used (section 6.2). Without it a contract that a shell command changed would get no users in that setting. It goes when `changes` serves that setting too. |
 | `CodeNavigator` loses three methods | The interface is gone, with `navigator.py`. `Position` moved into `lsp.py` | `NavigatorIndex` was its only user. |
@@ -1863,7 +1864,7 @@ whole checkout as a session sees it (git's file list, 4,368 functions and method
 | Protocol oracle and obligation ledger (6.4, 6.6) | Owners that are in review only because a declaration covers them | 63 of 1,335 owners to review; 84 of the 300 targets have a pending protocol match | Not built. It could spare one owner in twenty at most. |
 | Type oracle (section 7) | `unknown` places whose receiver has no type | 1,786 of 11,111 `unknown` sites | Not built. The sweep reads all `unknown` places of a unit in one model call, and in the live run it dismissed 39 of 45. The oracle would bring a language server per checkout back, which phase 0b removed. It pays only if live sweeps turn out too long or dismiss too little. |
 | The reviewer's context and tools (6.7) | The tokens a review task spends on reading files | Not measured: it needs review tasks of live sessions | Not built. |
-| Prebuilt wheels (6.9) | Installations without `cargo` | No project besides this repository enforces | Not built. `install.sh --with-codalu` and the copy into a container cover this repository. |
+| Prebuilt wheels (6.9) | Installations without `cargo` | No project besides this repository enforces | Not built, and no longer needed for that case: `install.sh` gets the compiler itself and builds, and a container gets the host's program. A wheel would still save the minutes of the build. |
 
 These numbers are from random functions, not from the contracts sessions changed, and a
 changed contract is more often a widely used function. So they bound what a part could

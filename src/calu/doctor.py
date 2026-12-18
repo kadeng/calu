@@ -1086,8 +1086,9 @@ def codalu_findings(
                 False,
                 f"no program at `{where}`{unset}",
                 "Without it an honesty review judges every changed file whole "
-                "(honesty.codalu.mode `off` says the same without this finding). `install.sh "
-                "--with-codalu` builds it into calu's package. In a checkout of calu's "
+                "(honesty.codalu.mode `off` says the same without this finding). `install.sh` "
+                "builds it into calu's package, and `calu upgrade` runs that script again; "
+                "its output says why a build failed. In a checkout of calu's "
                 "repository: `cargo build --locked --release` in `lib/codalu`, then set "
                 "honesty.codalu.binary to `lib/codalu/target/release/codalu`.",
             )

@@ -193,7 +193,8 @@ the container the server is not running: it needs the password again.
   program into the container (its steps 3b and 3c) when the host's calu has one, and says
   so. If its output says that codalu was not put into calu, or that the host has none, a
   session in the container judges each changed file whole and says so when it starts.
-  On the host `install.sh --with-codalu` builds the program; it needs Rust's `cargo`.
+  On the host `install.sh` builds the program, with a Rust compiler it fetches itself when
+  there is none; its output says why if the build failed.
 - **The code-honesty skill**: every calu session gets it already. Copy it into the project
   (`.claude/skills/honest-code/`, from the path this session's instructions name) only when
   the person also wants it in Claude Code sessions without calu.

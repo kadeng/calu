@@ -11,8 +11,10 @@
 #   --source URL     install from this git repository (default: the GitHub repository; run
 #                    from a checkout without --source and --ref, the script asks, step 1a)
 #   --with-sandbox   also install bubblewrap and socat for Claude Code's sandbox (root only)
-#   --with-codalu    also build codalu (lib/codalu, Rust) with the `cargo` on the path and put
-#                    it into calu's package; `honesty.codalu.mode` needs that program
+#   --without-codalu do not build codalu (lib/codalu, Rust), the program `honesty.codalu.mode`
+#                    needs. Without this option the script builds it (step 4b)
+#   --with-codalu    fail when codalu cannot be built. Without this option a build that fails
+#                    is a warning, because calu works without the program
 #   --help           print this text
 #
 # What it does, in this order (each step is one function below):
@@ -42,18 +44,45 @@
 #                       (the file calu-install-source there: `source=URL`, `ref=REF`), so that
 #                       `calu upgrade` (`sudo calu upgrade` for root's) runs this script again
 #                       from the same repository and branch. It goes when calu is uninstalled.
-#                       With --with-codalu the file also has `codalu=1`, and an upgrade
-#                       builds codalu again
-#   4b. build_codalu    only with --with-codalu: clones the same repository at the same ref
+#                       With --with-codalu the file also has `codalu=1`, with
+#                       --without-codalu `codalu=0`, and an upgrade passes the same option
+#   4b. build_codalu    unless --without-codalu: clones the same repository at the same ref
 #                       into a temporary directory, runs `cargo build --locked --release` in
 #                       its lib/codalu, with the symbols stripped (the program is 12 MB so,
 #                       78 MB with them), and copies the program into calu's package as
 #                       `_bin/codalu`, the one place calu looks for it by itself. cargo takes
 #                       the crates that lib/codalu/Cargo.lock pins from crates.io and runs
-#                       their build scripts, as the user who runs this script. The script
-#                       installs no compiler: without `cargo` on the path it stops in step 1,
-#                       before anything is installed. Run with sudo, the path is root's:
-#                       `sudo env "PATH=$PATH" bash install.sh --with-codalu` keeps yours
+#                       their build scripts, as the user who runs this script: as root in a
+#                       root installation. The build takes a few minutes. When it fails, the
+#                       script says why and goes on (with --with-codalu it stops): calu is
+#                       installed by then, and a session without the program judges every
+#                       changed file whole.
+#       get_rust        the compiler for that build, in the version that
+#                       lib/codalu/rust-toolchain.toml pins. The script changes no Rust
+#                       installation it finds:
+#                         a user with rustup on PATH   that rustup adds the pinned version
+#                                                      beside its toolchains (`rustup
+#                                                      toolchain install`); its default
+#                                                      toolchain stays as it is
+#                         a user with cargo on PATH    used if its rustc is the pinned version
+#                         otherwise, and as root       rustup RUSTUP_VERSION is downloaded, its
+#                                                      SHA-256 checked against the value
+#                                                      written below, and it installs the
+#                                                      pinned version into a directory of
+#                                                      calu's own: ROOT_HOME/rust as root,
+#                                                      else $XDG_STATE_HOME/calu/rust
+#                                                      (~/.local/state/calu/rust). Nothing is
+#                                                      written to ~/.cargo, ~/.rustup, a shell
+#                                                      profile or the PATH
+#                       rustup downloads the compiler from static.rust-lang.org and checks it
+#                       against the hashes of that release's manifest; this script holds no
+#                       hash of the compiler itself. As root the script never uses a rustup or
+#                       cargo it finds on the PATH: one in a user's directory would let that
+#                       user run code as root. calu's own directory (about 800 MB during the
+#                       build) is removed when the build ends, so every upgrade downloads
+#                       the compiler again; a version your rustup added stays with your
+#                       rustup. cargo links with the C compiler `cc`: as root the script
+#                       installs gcc if it is missing, a user is told
 #   5. add_sandbox      only with --with-sandbox: bubblewrap and socat, and on Ubuntu 23.10 and
 #                       later an AppArmor profile that lets bubblewrap create user namespaces
 #   6. say_next         prints the next commands
@@ -91,6 +120,14 @@ UV_VERSION="0.12.23"
 UV_SHA256_X86_64="9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6"
 UV_SHA256_AARCH64="6524bd338177ed50d035d39354e12545e993bbeba2ecbddf0480c5b3a81d313f"
 
+# rustup, pinned the same way: the version and the SHA-256 of its installer `rustup-init`, as
+# published with the release
+# (https://static.rust-lang.org/rustup/archive/1.29.4/<target>/rustup-init.sha256). It is
+# downloaded only where step 4b finds no Rust installation it may use.
+RUSTUP_VERSION="1.29.4"
+RUSTUP_SHA256_X86_64="dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
+RUSTUP_SHA256_AARCH64="62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125"
+
 say() { printf 'calu install: %s\n' "$*" >&2; }
 fail() { say "error: $*"; exit 1; }
 is_root() { [ "$(id -u)" -eq 0 ]; }
@@ -98,7 +135,7 @@ is_root() { [ "$(id -u)" -eq 0 ]; }
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
     cat >&2 <<'EOF'
-Usage: install.sh [--ref REF] [--source URL] [--with-sandbox] [--with-codalu]
+Usage: install.sh [--ref REF] [--source URL] [--with-sandbox] [--without-codalu | --with-codalu]
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
 EOF
@@ -118,18 +155,21 @@ install_packages() {
     fi
 }
 
-# Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX, CODALU and GIVEN (1
-# when --source or --ref was given, else 0). Prints the usage and exits on --help; fails on an
-# unknown option, a bad --ref, a --source that is empty, starts with "-" or holds white space,
-# a system that is not Linux, --with-sandbox without root, or --with-codalu without cargo.
+# Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX, GIVEN (1 when --source
+# or --ref was given, else 0) and CODALU: "try" (build codalu, a failure is a warning),
+# "must" (--with-codalu: a failure ends the script) or "no" (--without-codalu); of the two
+# options the later one counts. Prints the usage and exits on --help; fails on an unknown
+# option, a bad --ref, a --source that is empty, starts with "-" or holds white space, a
+# system that is not Linux, or --with-sandbox without root.
 check_system() {
-    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 CODALU=0 GIVEN=0
+    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 CODALU="try" GIVEN=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --ref) [ $# -ge 2 ] || fail "--ref needs a value"; REF="$2"; GIVEN=1; shift 2 ;;
             --source) [ $# -ge 2 ] || fail "--source needs a value"; SOURCE="$2"; GIVEN=1; shift 2 ;;
             --with-sandbox) SANDBOX=1; shift ;;
-            --with-codalu) CODALU=1; shift ;;
+            --with-codalu) CODALU="must"; shift ;;
+            --without-codalu) CODALU="no"; shift ;;
             -h|--help) usage; exit 0 ;;
             *) usage; fail "unknown option: $1" ;;
         esac
@@ -139,9 +179,6 @@ check_system() {
     [ "$(uname -s)" = "Linux" ] || fail "calu runs on Linux (WSL2, a container or an SSH host count)"
     if [ "$SANDBOX" -eq 1 ] && ! is_root; then
         fail "--with-sandbox installs system packages; run the script with sudo"
-    fi
-    if [ "$CODALU" -eq 1 ] && ! command -v cargo >/dev/null 2>&1; then
-        fail "--with-codalu builds codalu with cargo, and there is no cargo on the path. Install Rust (https://rustup.rs), or leave the option out. Under sudo the path is root's: sudo env \"PATH=\$PATH\" bash install.sh --with-codalu"
     fi
 }
 
@@ -343,35 +380,144 @@ record_source() {
     (
         umask 022
         printf 'source=%s\nref=%s\n' "$SOURCE" "$REF" >"$env_dir/$RECORD_NAME.tmp"
-        if [ "$CODALU" -eq 1 ]; then printf 'codalu=1\n' >>"$env_dir/$RECORD_NAME.tmp"; fi
+        case "$CODALU" in
+            must) printf 'codalu=1\n' >>"$env_dir/$RECORD_NAME.tmp" ;;
+            no) printf 'codalu=0\n' >>"$env_dir/$RECORD_NAME.tmp" ;;
+        esac
         mv -f "$env_dir/$RECORD_NAME.tmp" "$env_dir/$RECORD_NAME"
     )
     say "recorded for \`calu upgrade\`: $SOURCE at $REF"
 }
 
-# Step 4b. Only with --with-codalu. Builds codalu from the same source and ref and copies it
-# into calu's package as _bin/codalu. Fails if the clone or the build fails; calu itself is
-# installed by then.
-build_codalu() {
-    [ "$CODALU" -eq 1 ] || return 0
-    local env_dir package work
+# Prints the directory of calu's own rustup and compiler: ROOT_HOME/rust as root, else
+# $XDG_STATE_HOME/calu/rust. It exists only while codalu is built.
+own_rust_dir() {
+    if is_root; then
+        printf '%s\n' "$ROOT_HOME/rust"
+    else
+        printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/calu/rust"
+    fi
+}
+
+# Step 4b, the compiler. Argument: the Rust version to build with. Sets CARGO to the words
+# that run that version's cargo. Which Rust installation it takes is the table at the top of
+# this file. Only its last case downloads rustup: into `own_rust_dir`, which it empties first
+# and which the caller removes after the build. Returns 1, after saying why, when no compiler
+# is in place. Every command is followed by `||`: the caller runs this where bash does not
+# stop at a failing command.
+get_rust() {
+    local channel="$1" dir arch expected
+    if ! is_root; then
+        if command -v rustup >/dev/null 2>&1; then
+            say "Rust $channel comes from your rustup ($(command -v rustup)), beside the toolchains it has"
+            rustup toolchain install "$channel" --profile minimal --no-self-update >/dev/null \
+                || { say "rustup could not install Rust $channel"; return 1; }
+            CARGO=(rustup run "$channel" cargo)
+            return 0
+        fi
+        if command -v cargo >/dev/null 2>&1 \
+            && [ "$(rustc --version 2>/dev/null | cut -d' ' -f2)" = "$channel" ]; then
+            CARGO=("$(command -v cargo)")
+            return 0
+        fi
+    fi
+    dir="$(own_rust_dir)"
+    local -a own=(env "RUSTUP_HOME=$dir/rustup" "CARGO_HOME=$dir/cargo")
+    case "$(uname -m)" in
+        x86_64|amd64) arch="x86_64"; expected="$RUSTUP_SHA256_X86_64" ;;
+        aarch64|arm64) arch="aarch64"; expected="$RUSTUP_SHA256_AARCH64" ;;
+        *) say "no rustup build is pinned for $(uname -m)"; return 1 ;;
+    esac
+    { rm -rf "$dir" && mkdir -p "$dir"; } || return 1
+    say "downloading rustup $RUSTUP_VERSION ($arch) and checking its SHA-256"
+    # Into calu's own directory: a temporary directory may forbid running programs.
+    curl -fsSLo "$dir/rustup-init" \
+        "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$arch-unknown-linux-gnu/rustup-init" \
+        || { say "rustup could not be downloaded"; return 1; }
+    if [ "$(sha256sum "$dir/rustup-init" | cut -d' ' -f1)" != "$expected" ]; then
+        say "the downloaded rustup-init does not have the SHA-256 written in this script; it was not run"
+        return 1
+    fi
+    chmod 0755 "$dir/rustup-init" || return 1
+    # --no-modify-path: no shell profile is changed. The path check is skipped because
+    # another Rust on the PATH is no obstacle: this one is used by its full path only.
+    "${own[@]}" RUSTUP_INIT_SKIP_PATH_CHECK=yes "$dir/rustup-init" -y -q --no-modify-path \
+        --profile minimal --default-toolchain none >/dev/null \
+        || { say "rustup could not be installed into $dir"; return 1; }
+    say "Rust $channel goes into $dir for this build, calu's own; no other Rust installation is changed"
+    "${own[@]}" "$dir/cargo/bin/rustup" toolchain install "$channel" --profile minimal \
+        --no-self-update >/dev/null \
+        || { say "rustup could not install Rust $channel into $dir"; return 1; }
+    CARGO=("${own[@]}" "$dir/cargo/bin/rustup" run "$channel" cargo)
+}
+
+# Step 4b, the linker. cargo links with the C compiler `cc`. As root, installs gcc when `cc` is
+# missing. Returns 1, after saying why, when there is none afterwards.
+need_linker() {
+    if command -v cc >/dev/null 2>&1; then return 0; fi
+    if ! is_root; then
+        say "the C compiler \`cc\` is missing, and codalu's build links with it; install it (e.g. sudo apt install gcc)"
+        return 1
+    fi
+    say "installing gcc (codalu's build links with it)"
+    if command -v apt-get >/dev/null 2>&1; then
+        (install_packages gcc libc6-dev) || return 1
+    else
+        (install_packages gcc) || return 1
+    fi
+    command -v cc >/dev/null 2>&1 || { say "gcc was installed, and there is still no \`cc\`"; return 1; }
+}
+
+# Step 4b, the build itself. Clones SOURCE at REF, reads the pinned Rust version, gets that
+# compiler (`get_rust`) and a linker, builds codalu and copies it into calu's package as
+# _bin/codalu. Returns 1, after saying why, when a step fails. The clone and calu's own Rust
+# directory (`own_rust_dir`) are removed in both cases. Call it as the condition of an `if`:
+# it relies on bash not stopping at a failure.
+codalu_build() {
+    local env_dir package work status
     if is_root; then env_dir="$ROOT_HOME/calu"; else env_dir="$("$UV" tool dir)/calu"; fi
-    package="$("$env_dir/bin/python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')"
-    [ -d "$package" ] || fail "calu's package directory was not found in $env_dir"
-    work="$(mktemp -d)"
-    say "building codalu from $SOURCE at $REF with $(command -v cargo)"
-    # One chain of `&&`: bash does not stop at a failing command inside `( ... ) ||`.
+    package="$("$env_dir/bin/python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')" \
+        || return 1
+    [ -d "$package" ] || { say "calu's package directory was not found in $env_dir"; return 1; }
+    work="$(mktemp -d)" || return 1
     (
-        umask 022 \
-            && git clone --quiet "$SOURCE" "$work/calu" \
-            && git -C "$work/calu" checkout --quiet "$REF" \
-            && cd "$work/calu/lib/codalu" \
-            && cargo build --locked --release --quiet --config profile.release.strip=true \
-            && install -d -m 755 "$package/_bin" \
-            && install -m 755 target/release/codalu "$package/_bin/codalu"
-    ) || { rm -rf "$work"; fail "codalu could not be built; calu itself is installed"; }
-    rm -rf "$work"
+        umask 022
+        local channel
+        local -a CARGO
+        { git clone --quiet "$SOURCE" "$work/calu" && git -C "$work/calu" checkout --quiet "$REF"; } \
+            || { say "$SOURCE at $REF could not be cloned"; exit 1; }
+        cd "$work/calu/lib/codalu" || { say "$SOURCE at $REF has no lib/codalu"; exit 1; }
+        channel="$(sed -n 's/^channel *= *"\([0-9][0-9.]*\)" *$/\1/p' rust-toolchain.toml 2>/dev/null | head -1)"
+        [ -n "$channel" ] || { say "lib/codalu/rust-toolchain.toml names no Rust version"; exit 1; }
+        need_linker || exit 1
+        get_rust "$channel" || exit 1
+        say "building codalu from $SOURCE at $REF with Rust $channel; this takes a few minutes"
+        "${CARGO[@]}" build --locked --release --quiet --config profile.release.strip=true \
+            || { say "cargo could not build codalu"; exit 1; }
+        { install -d -m 755 "$package/_bin" \
+            && install -m 755 target/release/codalu "$package/_bin/codalu"; } \
+            || { say "the program could not be copied to $package/_bin"; exit 1; }
+    )
+    status=$?
+    rm -rf "$work" "$(own_rust_dir)"
+    [ "$status" -eq 0 ] || return 1
     say "codalu is at $package/_bin/codalu"
+}
+
+# Step 4b. Unless --without-codalu: builds codalu from the same source and ref into calu's
+# package (`codalu_build`). A build that fails ends the script with --with-codalu; without
+# that option the script says what a session does without the program and goes on. calu
+# itself is installed by then in both cases.
+build_codalu() {
+    if [ "$CODALU" = "no" ]; then
+        say "codalu is not built (--without-codalu); an honesty review judges every changed file whole"
+        return 0
+    fi
+    if codalu_build; then return 0; fi
+    if [ "$CODALU" = "must" ]; then
+        fail "codalu could not be built; calu itself is installed"
+    fi
+    say "warning: codalu could not be built (see above). calu itself is installed and works without it: an honesty review then judges every changed file whole. Run this script again when the cause is fixed; --without-codalu skips the build."
 }
 
 # Step 5. Only with --with-sandbox (root). Installs bubblewrap and socat. On Ubuntu 23.10 and

@@ -663,6 +663,10 @@ def sandbox_notes(container: Container, installing: Sequence[str]) -> list[str]:
 def install_step(name: str, source: str, ref: str, installer: str) -> Step:
     """Build step 3: `install.sh` run as root in the container, from standard input.
 
+    The script gets `--without-codalu`: it would otherwise download a Rust compiler and
+    build codalu in the container for some minutes. Steps 3b and 3c copy the host's
+    program instead (`codalu_steps`).
+
     Args:
         name: The container.
         source: The repository to install calu from.
@@ -683,6 +687,7 @@ def install_step(name: str, source: str, ref: str, installer: str) -> Step:
         source,
         "--ref",
         ref,
+        "--without-codalu",
         stdin=True,
     )
     return Step(
@@ -739,10 +744,10 @@ echo "codalu is in calu's package (protocol version $found)"
 def codalu_steps(name: str, program: Path | None, version: int) -> tuple[list[Step], str]:
     """Build steps 3b and 3c: the host's codalu program copied into the container's calu.
 
-    A container has no Rust compiler as a rule, so `install.sh --with-codalu` cannot build
-    the program there. The host's program is copied instead and checked in the container
-    (`codalu_script`). Neither step stops a join: without the program a session works,
-    and judges every changed file whole.
+    Step 3 tells `install.sh` not to build the program in the container (`install_step`).
+    The host's program is copied instead and checked in the container (`codalu_script`).
+    Neither step stops a join: without the program a session works, and judges every
+    changed file whole.
 
     Args:
         name: The container.
@@ -757,7 +762,7 @@ def codalu_steps(name: str, program: Path | None, version: int) -> tuple[list[St
     if program is None:
         return [], (
             f"step 3b: the host's calu has no codalu program, so {name} gets none "
-            "(`install.sh --with-codalu` builds it on the host); a session there judges "
+            "(`install.sh` builds it on the host); a session there judges "
             "every changed file whole"
         )
     return [

@@ -871,10 +871,11 @@ class CodaluConfig(ConfigModel):
     unexplained.
 
     A session falls back to `off` when it finds no codalu program it can use, and says so
-    when it starts. `install.sh --with-codalu` builds the program into calu's package."""
+    when it starts. `install.sh` builds the program into calu's package, unless it is run
+    with `--without-codalu`."""
     binary: str = ""
     """The path of the codalu program. Empty: the program in calu's own package, which
-    `install.sh --with-codalu` builds.
+    `install.sh` builds.
 
     calu looks nowhere else: not on the `PATH`, not in the project. In a checkout of
     calu's own repository, build the program with `cargo build --locked --release` in

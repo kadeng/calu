@@ -6,7 +6,6 @@ used and nothing is installed.
 """
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -157,99 +156,6 @@ def test_install_sh_records_the_source_and_ref_it_installed(tmp_path: Path) -> N
     assert refused.returncode != 0 and "--source takes a git repository URL" in refused.stderr
 
 
-def with_codalu_from(tmp_path: Path, builds: bool) -> subprocess.CompletedProcess[str]:
-    """Run `check_system`, `record_source` and `build_codalu` of `install.sh` with stand-ins.
-
-    Side effects: makes a git repository below `tmp_path` with a file `lib/codalu/marker`,
-    as the source. Puts three made-up programs in place: `uv`, which names
-    `tmp_path/tools` as its tool directory; the tool environment's `python`, which names
-    `tmp_path/package` as calu's package; and `cargo`, first on the path, which writes
-    `target/release/codalu` with the marker's text, or fails if `builds` is False. Then
-    runs bash with the script's functions as this user.
-
-    Args:
-        tmp_path: The test's directory.
-        builds: Whether the made-up cargo succeeds.
-
-    Returns:
-        The finished bash process.
-    """
-    source = tmp_path / "source"
-    (source / "lib" / "codalu").mkdir(parents=True)
-    (source / "lib" / "codalu" / "marker").write_text("built from the source\n")
-    for command in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "x"]):
-        subprocess.run(
-            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *command],
-            cwd=source,
-            check=True,
-            capture_output=True,
-        )
-    (tmp_path / "package").mkdir()
-    programs = {
-        tmp_path / "uv": f'echo "{tmp_path / "tools"}"',
-        tmp_path / "tools" / "calu" / "bin" / "python": f'echo "{tmp_path / "package"}"',
-        tmp_path / "path" / "cargo": (
-            "mkdir -p target/release && cp marker target/release/codalu" if builds else "exit 1"
-        ),
-    }
-    for program, body in programs.items():
-        program.parent.mkdir(parents=True, exist_ok=True)
-        program.write_text(f"#!/bin/sh\n{body}\n")
-        program.chmod(0o755)
-    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
-    body = f'{functions}\nUV="{tmp_path / "uv"}"\ncheck_system "$@"\nrecord_source\nbuild_codalu\n'
-    return subprocess.run(
-        ["bash", "-c", body, "install.sh", "--with-codalu", "--source", f"file://{source}"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "PATH": f"{tmp_path / 'path'}{os.pathsep}{os.environ['PATH']}"},
-    )
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="the build step as a user")
-def test_install_sh_builds_codalu_into_the_package_and_records_it(tmp_path: Path) -> None:
-    """`--with-codalu` clones the source at the ref, runs cargo in its `lib/codalu` and
-    copies the result into calu's package as `_bin/codalu`, executable. The record gets
-    `codalu=1`, which `read_record` reads. A build that fails ends the script with an error
-    and leaves no program."""
-    done = with_codalu_from(tmp_path / "a", builds=True)
-    assert done.returncode == 0, done.stderr
-    program = tmp_path / "a" / "package" / "_bin" / "codalu"
-    assert program.read_text() == "built from the source\n" and os.access(program, os.X_OK)
-    record = tmp_path / "a" / "tools" / "calu" / upgrade.RECORD_NAME
-    assert record.read_text().endswith("ref=main\ncodalu=1\n")
-    found = upgrade.read_record(record, os.geteuid())
-    assert found is not None and found.codalu
-    failed = with_codalu_from(tmp_path / "b", builds=False)
-    assert failed.returncode != 0 and "codalu could not be built" in failed.stderr
-    assert not (tmp_path / "b" / "package" / "_bin").exists()
-
-
-def test_install_sh_refuses_with_codalu_without_cargo(tmp_path: Path) -> None:
-    """Without `cargo` on the path the script stops in its first step, before anything is
-    installed, and says how to get one."""
-    (tmp_path / "bin").mkdir()
-    for name in ("uname", "id"):
-        (tmp_path / "bin" / name).symlink_to(shutil.which(name) or name)
-    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
-    done = subprocess.run(
-        [
-            shutil.which("bash") or "bash",
-            "-c",
-            f'{functions}\ncheck_system "$@"\n',
-            "x",
-            "--with-codalu",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={"PATH": str(tmp_path / "bin")},
-    )
-    assert done.returncode != 0
-    assert "there is no cargo on the path" in done.stderr and "rustup.rs" in done.stderr
-
-
 def test_the_source_comes_from_the_record_then_direct_url_then_the_default(
     tmp_path: Path,
 ) -> None:
@@ -324,10 +230,11 @@ def test_calu_upgrade_downloads_the_recorded_branchs_script_and_runs_it(
     assert ran[0][0] == "bash" and ran[0][2:] == ["--source", FORK, "--ref", "feature/x"]
     assert not Path(ran[0][1]).exists(), "the downloaded script is removed afterwards"
     assert "recorded by install.sh" in capsys.readouterr().out
-    # An installation that has codalu gets it built again.
-    (tmp_path / upgrade.RECORD_NAME).write_text(f"source={FORK}\nref=feature/x\ncodalu=1\n")
-    cli.cmd_upgrade(args, None, fetch, run)  # type: ignore[arg-type]
-    assert ran[1][2:] == ["--source", FORK, "--ref", "feature/x", "--with-codalu"]
+    # An installation made with a codalu option gets the same option again.
+    for line, option in (("codalu=1", "--with-codalu"), ("codalu=0", "--without-codalu")):
+        (tmp_path / upgrade.RECORD_NAME).write_text(f"source={FORK}\nref=feature/x\n{line}\n")
+        cli.cmd_upgrade(args, None, fetch, run)  # type: ignore[arg-type]
+        assert ran[-1][2:] == ["--source", FORK, "--ref", "feature/x", option]
     del fetched[1:], ran[1:]
     capsys.readouterr()
     other = cli.build_parser().parse_args(["upgrade", "--ref", "main", "--dry-run"])
