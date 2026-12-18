@@ -1,0 +1,243 @@
+"""`honesty.codalu.mode` "enforce": codalu's answer decides which units are judged again.
+
+The tests call `_judge_dependents` on a session that never runs a turn and read what its
+honesty state records. The projects are scenarios below `test-scenarios/codalu/`, each
+with a README that lists what is expected. The tests with the real program are skipped
+when it was not built; the fallbacks are tested with the scripted worker.
+"""
+
+from pathlib import Path
+
+import pytest
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from calu import dependents
+from calu.codalu.lookups import Gap, Impact
+from calu.config import CodaluConfig, CodaluMode
+from calu.refindex.launch import plain
+from calu.session import Session, codalu_link
+from calu.session import dependents as session_dependents
+from tests.unit import test_honesty_session
+from tests.unit.helpers import Recorder
+from tests.unit.scenarios import copy_scenario
+from tests.unit.test_codalu_real import BINARY
+from tests.unit.test_codalu_service import FAKE, scripted, sent
+from tests.unit.test_honesty_session import logs, session_on
+
+pytestmark = pytest.mark.anyio
+
+repo = test_honesty_session.repo
+"""The fixture of the honesty session tests: a small git repository in a temporary folder."""
+
+
+def never(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """Stand in for a model that must not be asked.
+
+    Args:
+        messages: The request.
+        info: The agent's tools.
+
+    Raises:
+        AssertionError: Always.
+    """
+    raise AssertionError("a model was asked")
+
+
+async def enforcing(
+    root: Path,
+    binary: Path = BINARY,
+    *,
+    judge: bool = False,
+    sweep: FunctionModel | None = None,
+    mode: CodaluMode = "enforce",
+) -> tuple[Session, Recorder]:
+    """Build a session on a scenario's files with codalu in a given mode.
+
+    Args:
+        root: The repository, with the scenario's files in it.
+        binary: The codalu program.
+        judge: The value of `honesty.dependents_judge`, which also allows the sweep.
+        sweep: The sweep's model; one that fails the test when asked if None.
+        mode: The value of `honesty.codalu.mode`.
+
+    Returns:
+        The session, with the checkouts read, and the recorder of its events.
+    """
+    session, rec, _store = await session_on(
+        root,
+        [],
+        mode="track",
+        judging="units",
+        dependents_judge=judge,
+        models={
+            "site-sweep": sweep or FunctionModel(never),
+            "reference-judge": FunctionModel(never),
+        },
+        codalu=CodaluConfig(mode=mode, binary=str(binary)),
+    )
+    session.checkouts.refresh()
+    return session, rec
+
+
+def recorded(session: Session) -> set[tuple[str, str]]:
+    """Name the units a session holds as to judge again.
+
+    Args:
+        session: The session.
+
+    Returns:
+        (file, unit) of each.
+    """
+    return {(unit.path, unit.symbol) for unit in session.honesty.recheck}
+
+
+def test_the_files_to_search_are_the_ones_a_gap_names() -> None:
+    """A gap about a dependency's declaration names no file of the checkout. One gap
+    without a file makes the answer one that no search of single files completes."""
+    named = (Gap("b.py", "syntax error"), Gap("@deps/vendor.pyi", "x"), Gap("a.py", "x"))
+    assert Impact("m.f", (), named, 0, {}).unread() == ["a.py", "b.py"]
+    assert Impact("m.f", (), (), 0, {}).unread() == []
+    assert Impact("m.f", (), (*named, Gap(None, "budget")), 0, {}).unread() is None
+
+
+async def test_codalu_decides_which_units_are_judged_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Store.save` of the scenario `search_and_codalu_differ`. In enforce mode the units
+    are codalu's: the caller through an alias in another file is recorded, which the word
+    search misses; `warm`, which calls another class's `save`, and the two other `save`
+    methods are not. The setter has codalu's name. No model is asked. With the mode off,
+    the same call records what the word search finds."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/search_and_codalu_differ", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    store, client = "src/app/store.py", "src/app/client.py"
+    change = dependents.ContractChange(store, "Store.save", 8, "keeps it here", "and there")
+    session, rec = await enforcing(repo)
+    assert await session_dependents._judge_dependents(session, [change])
+    shared = {
+        ("src/app/aliases.py", ""),
+        (client, "keep"),
+        (client, "keep_in_vault"),
+        (client, "keep_on_disk"),
+        (client, "keep_somewhere"),
+        (client, "loose"),
+    }
+    assert recorded(session) == shared | {
+        ("src/app/far.py", "through_an_alias"),
+        (store, "Store.size#2"),
+    }
+    assert logs(rec) == (
+        f"honesty: {store}:Store.save changed its signature or doc comment; "
+        "8 unit(s) to judge again (from codalu)"
+    )
+    await codalu_link._close(session)
+
+    off, _rec = await enforcing(repo, mode="off")
+    assert await session_dependents._judge_dependents(off, [change])
+    assert recorded(off) == shared | {
+        (client, "warm"),
+        (store, "Base.save"),
+        (store, "Cache.save"),
+        (store, "Store.size"),
+    }
+
+
+async def test_the_sweep_takes_units_out_and_the_log_says_why(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Store.save` of the scenario `unknown_sites`, with model calls allowed. The sweep's
+    model dismisses the places of `export` and `backup`: they are not recorded, and the log
+    line quotes the reason. `both` stays, since one of its places reaches the unit, and so
+    do `report` and the top level of `plugins.py`, which the model did not dismiss."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/unknown_sites", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+
+    def dismiss(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        groups = [{"sites": ["s1-s3"], "reason": "sockets of the test"}]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"dismiss": groups})])
+
+    jobs = "src/shop/jobs.py"
+    change = dependents.ContractChange("src/shop/store.py", "Store.save", 2, "a", "b")
+    session, rec = await enforcing(repo, judge=True, sweep=FunctionModel(dismiss))
+    assert await session_dependents._judge_dependents(session, [change])
+    assert recorded(session) == {(jobs, "report"), (jobs, "both"), ("src/shop/plugins.py", "")}
+    assert (
+        "3 unit(s) to judge again (from codalu; the sweep dismissed 3 of 6 undecided "
+        "place(s): 3 x 'sockets of the test')" in logs(rec)
+    )
+    await codalu_link._close(session)
+
+    kept, _rec = await enforcing(repo)
+    assert await session_dependents._judge_dependents(kept, [change])
+    assert recorded(kept) == recorded(session) | {(jobs, "export"), (jobs, "backup")}
+    await codalu_link._close(kept)
+
+
+async def test_a_file_that_does_not_parse_is_judged_again_whole(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Store.save` of the scenario `half_written_user`: `place` reaches the unit, and
+    `refunds.py`, which no parser reads, is recorded as a whole file. The log says that a
+    file with a coverage gap was searched by word."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/half_written_user", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    change = dependents.ContractChange("src/shop/store.py", "Store.save", 2, "a", "b")
+    session, rec = await enforcing(repo)
+    assert await session_dependents._judge_dependents(session, [change])
+    assert recorded(session) == {("src/shop/orders.py", "place"), ("src/shop/refunds.py", "")}
+    assert "(from codalu; 1 file(s) with a coverage gap searched by word)" in logs(rec)
+    await codalu_link._close(session)
+
+
+async def test_where_codalu_does_not_decide_the_search_does(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the scripted worker on the small repository of the honesty tests, where
+    `main` in `src/app.py` calls `fields`. A unit codalu refuses to outline, a worker that
+    dies, and a change of a file's top level are all answered by the word search, so
+    `main` is recorded each time. codalu is not asked about a top-level change at all."""
+    test_honesty_session.with_caller(repo)
+    control = repo.parent / "control.json"
+    monkeypatch.setattr(codalu_link, "confined", scripted(control))
+    change = dependents.ContractChange("src/parser.py", "fields", 1, "a", "b")
+    for plan in ('{"refuse": "outline"}', '{"die_on": "outline"}'):
+        control.write_text(plan, "utf-8")
+        session, rec = await enforcing(repo, FAKE)
+        assert await session_dependents._judge_dependents(session, [change])
+        assert recorded(session) == {("src/app.py", "main")}
+        assert "from codalu" not in logs(rec)
+        await codalu_link._close(session)
+
+    control.write_text("{}", "utf-8")
+    session, _rec = await enforcing(repo, FAKE)
+    before = len(sent(control))
+    top = dependents.ContractChange("src/parser.py", "", 0, "a", "b")
+    assert await session_dependents._judge_dependents(session, [top])
+    assert len(sent(control)) == before
+    assert recorded(session) == {("src/app.py", "")}
+    await codalu_link._close(session)
+
+
+async def test_codalu_gets_no_more_time_than_the_lookup_has(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker needs a second to read the checkout and the lookup has none left: the
+    word search answers, and the session goes on using codalu afterwards."""
+    test_honesty_session.with_caller(repo)
+    control = repo.parent / "control.json"
+    control.write_text('{"slow": {"open": 1.0}}', "utf-8")
+    monkeypatch.setattr(codalu_link, "confined", scripted(control))
+    session, rec = await enforcing(repo, FAKE)
+    change = dependents.ContractChange("src/parser.py", "fields", 1, "a", "b")
+    assert await session_dependents._judge_dependents(session, [change], deadline=0.0)
+    assert recorded(session) == {("src/app.py", "main")}
+    assert "codalu" not in logs(rec)
+    assert await codalu_link._ledger(session, session.checkouts.main) is not None
+    await codalu_link._close(session)

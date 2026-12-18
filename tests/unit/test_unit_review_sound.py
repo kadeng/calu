@@ -530,19 +530,21 @@ type Outlined = Callable[[Session], None]
 """Gives a session its source of outlines (the fixture `outlined`)."""
 
 
-@pytest.fixture(params=["navigator", "codalu"])
+@pytest.fixture(params=["navigator", "codalu", "codalu-enforce"])
 def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Outlined]:
-    """Run a test twice: with outlines from a stand-in navigator, and from codalu.
+    """Run a test three times: with outlines from a stand-in navigator, from codalu, and
+    from codalu while it also decides which units use a changed unit.
 
-    Both have to give the per-unit review the same units, so every test that takes this
-    fixture checks the same outcome for both.
+    All three have to give the per-unit review the same units, and in these tests codalu
+    and the word search find the same users. So every test that takes this fixture checks
+    the same outcome for all three.
 
     Side effects: the "codalu" run starts the real codalu program, without a sandbox, on
     the test's repository. It is skipped when the program was not built. After the test it
     fails the run if codalu outlined no file: the test would then have passed without it.
 
     Args:
-        request: Names the run: "navigator" or "codalu".
+        request: Names the run: "navigator", "codalu" or "codalu-enforce".
         monkeypatch: Replaces `calu.session.dependents._navigator_for` for the test. In
             the "codalu" run it also makes the session start codalu without a sandbox and
             counts the files `codalu_link._outlines` outlined.
@@ -550,8 +552,9 @@ def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
     Yields:
         A function that sets a session up for the run. For "navigator" it is
         `with_outline`. For "codalu" it switches `honesty.codalu.mode` to "shadow" with
-        the built program, and leaves the session without any navigator, so that a unit
-        the test sees judged can only come from codalu's outline.
+        the built program, for "codalu-enforce" to "enforce". Both leave the session
+        without any navigator, so that a unit the test sees judged can only come from
+        codalu's outline.
     """
     if request.param == "navigator":
 
@@ -593,7 +596,8 @@ def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
         monkeypatch.setattr(session_dependents, "_navigator_for", lambda *_args, **_more: None)
         monkeypatch.setattr(codalu_link, "confined", plain)
         monkeypatch.setattr(codalu_link, "_outlines", counted)
-        session.config.honesty.codalu = CodaluConfig(mode="shadow", binary=str(CODALU))
+        mode = "enforce" if request.param == "codalu-enforce" else "shadow"
+        session.config.honesty.codalu = CodaluConfig(mode=mode, binary=str(CODALU))
 
     yield use_codalu
     assert count[0] > 0, "codalu outlined no file in this test"

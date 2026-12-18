@@ -38,12 +38,22 @@ notes" says where the build departed from the concept. Read both before going on
 
 Where it stands:
 
-- Phases 0, 1, 2 and 3 are built. `honesty.codalu.mode` is "off" by default. With "shadow"
-  a session takes the outlines of the per-unit review, the unit around a hit in a file
-  calu does not parse and the callers of the honesty graph from codalu. It also stores one
-  row per changed unit with the search's answer and codalu's (`calu codalu shadow`). The
-  search still decides what is judged again.
-- "enforce" is not built. The setting exists and works like "shadow" without the rows.
+- Phases 0 to 5 are built except for two parts named below. `honesty.codalu.mode` is
+  "off" by default. With "shadow" a session takes the outlines of the per-unit review, the
+  unit around a hit in a file calu does not parse and the callers of the honesty graph
+  from codalu. It also stores one row per changed unit with the search's answer, codalu's
+  and the sweep's (`calu codalu shadow`). The search still decides what is judged again.
+- With "enforce" codalu's answer decides for a changed function, method or class
+  (`codalu_link._enforced`), and the sweep takes out the unknown places a model can prove
+  unrelated (`calu.codalu.sweep`). The search answers where codalu does not decide.
+- Not built of phase 5: `changes(judged, present)`. So a file that starts to reach a unit
+  through a changed import or base class, with no contract change, is not found. The
+  search never found it either. The design's build notes say what it needs.
+- Not built of phase 4: codalu's fix for `construction through value`. Section 6.5 of the
+  design has the measurement and the fix.
+- No model has read the sweep's instructions yet
+  (`defaults/checkers/system/site-sweep.md`). Every test scripts the model. A live run on
+  calu's own code with the reviewer model is the first thing to do with a key.
 - The older sketch `src/calu/refindex/codalu.py` and `lib/codalu/tools/benchmark_calu.py`
   are deleted.
 - codalu itself got three changes on this branch: the protocol version, gaps that name
@@ -85,22 +95,21 @@ To remember:
 
 Next steps:
 
-1. Phase 4, the sweep: one grep-style listing of a target's unknown sites, judged in one
-   model call that may dismiss a site only because it does not use the target (design
-   section 6.5). It needs a new checker agent with shipped instructions, and those are
-   code: write them once, test them with scripted models, and leave a live run to a
-   session that has the owner's key. Log the sweep's answer in the shadow row.
-2. Phase 5, enforce (design sections 6.2 and 6.3). Two places change. `_judge_dependents`
-   takes codalu's units in place of the search's, with the word search for the files
-   codalu has no facts for and for every failure. `review_runs._review_once` asks
-   `changes(judged, present)` for the files it is about to settle, before
-   `_apply_review`, so that a changed binding (a re-export, a base class) reaches its
-   users; a file whose batch failed joins the `waiting` set there and is not settled.
-   The judged text of a file comes from `HonestyState` (`settled`, `_settled_text`, the
-   baseline). codalu needs a way to list the files a view has facts for (design section
-   9, item 5).
-3. Shipping the binary: `install.sh` builds it or a wheel carries it. Then phase 0b.
-4. Phase 6, only where the shadow log shows it pays.
+1. A live run of the sweep (`tests/unit/test_dependents_live.py` is the model for a
+   live test: marker `live`, Nemotron Lightning on Fireworks). Read what the model
+   dismisses on the scenario `test-scenarios/codalu/unknown_sites` and on calu's own
+   code. Change the instructions only for a behaviour seen there, with a test.
+2. `changes(judged, present)` (design sections 6.2 and 6.3). `review_runs._review_once`
+   asks it for the files it is about to settle, before `_apply_review`, so that a changed
+   binding (a re-export, a base class) reaches its users; a file whose batch failed
+   joins the `waiting` set there and is not settled. The judged text of a file comes
+   from `HonestyState` (`settled`, `_settled_text`, the baseline). `ViewLedger.present`
+   already takes `also` and `full_hash` for this, and nothing calls them yet.
+3. codalu's fix for `construction through value` (design section 6.5), in `lib/codalu`
+   with the tests its `AGENTS.md` asks for.
+4. Shipping the binary: `install.sh` builds it or a wheel carries it. CI does not build
+   codalu, so its real-program tests are skipped there. Then phase 0b.
+5. Phase 6, only where the shadow log shows it pays.
 
 ## Planned on 2026-12-12: the code index (requirement 112, PLAN D343)
 

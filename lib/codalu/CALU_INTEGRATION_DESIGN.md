@@ -1042,7 +1042,7 @@ Each phase ends with something measurable and leaves Calu working.
 | **3. Outlines** (done, 2026-12-18, except the graph) | Per-unit review takes outlines from a throwaway view of the two texts it read. The fallback's enclosing units come from Codalu. The honesty graph moves with phase 2, which builds the lookup of a unit's users it needs. | On Calu and on the VSCode extension, unit names and own texts equal the language server's outline for every file, or each difference is explained. Measured on Calu's 516 Python files against basedpyright: 514 equal. In the other two Codalu lists a property's setter as a unit of its own (`#2`) and the server leaves it in the class. Codalu took 0.7 s for all outlines, the server 9.2 s. No TypeScript server is installed here, so the extension's files were not compared; they were judged whole before. |
 | **0b. Cleanup, part two** (waits for the binary to ship with Calu) | Delete `NavigatorIndex`, the reference requests, the warm-up, three settings. `CombinedIndex` shrinks to search plus judge. Until Calu ships the binary, an installation without it would lose its outlines with this cleanup and judge every changed file whole. So the language server stays as the outline source behind Codalu until then. | Suite green; `shadow` is the default where the binary is present. |
 | **4. Sweep** (the sweep is built and logged in shadow mode, 2026-12-18; Codalu's fix is measured, not built) | First Codalu's fix for `construction through value`, the largest cause. Then the grep-style listing, its checker agent and instructions, logged in shadow mode. | `unknown` owners per target after the sweep, against the 11.7 mean before; one model call per target in the usual case; the audit's findings. |
-| **5. Enforce** | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
+| **5. Enforce** (the lookup is built, 2026-12-18; `changes(judged, present)` is not) | The switch of section 6.8, per project. `covered` counts as `reaches`. | The three things section 6.8 looks at are in good shape, and the project's owner switches. |
 | **6. Cheaper, on data** | Each only if the shadow log shows it pays: the protocol oracle and the obligation ledger (share of reviewed owners that were `covered` or pending); the reviewer's context and tools of section 6.7; the type oracle (section 7); prebuilt wheels once another project enforces. | Per item: the measured drop in owners judged or model calls per changed contract. |
 
 Phases 2 and 3 are independent and can be built in parallel. Nothing in phase 6 is needed
@@ -1205,6 +1205,40 @@ can be turned back in git.
 | A sample of sites that both the sweep and the search's judge dismissed goes to the reviewer with the whole file | Not built | It needs the judge's dismissals per place, which the search doesn't return. Every unit the search kept and the sweep took out is listed (`dismissed by the sweep`). |
 | The sweep runs for every changed unit in shadow mode | Only with `honesty.dependents_judge` on | That setting is how a person allows model calls for this lookup. No new setting was needed. |
 | The model is shown the view's text | It is shown lines read from disk, and only if a second refresh of the view gives the same view | Codalu's replies carry no text. The same view after the read means no file changed in between. |
+
+**Phase 5 (2026-12-18)**
+
+`codalu_link._enforced` is the whole of enforce mode so far. `_judge_dependents` asks it
+first for every changed function, method or class, and searches as before when it returns
+nothing.
+
+```
+  a contract change Calu holds (from the gate, the edit checker or the review)
+        │
+        ▼
+  impact(present view, the unit)  ──►  no answer, a failure, out of time,
+        │                              or a gap that names no file
+        │                                    │
+        ▼                                    ▼
+  the sweep, if model calls are allowed      the search with its judge, as with "off"
+        │
+        ▼
+  units of the sites that stay  +  the word search's hits in the files a gap names
+        │
+        ▼
+  add_recheck
+```
+
+| Concept (section 6.3) | Built | Why |
+|---|---|---|
+| Steps 1 to 3: `changes(judged, present)` adds the units and bindings that changed since the judged state | Not built. The targets are the contract changes Calu already holds | This is what section 6.2 describes for `honesty.judging = "edits"`, used for both settings. The search it replaces doesn't follow a changed binding either, so nothing that was found before is lost. A file that starts to reach a unit through a changed import or base class, with no contract change, is the case that needs `changes`. It also needs the judged text per file and the rule that a file settles only after its batch was applied. That is the next piece of work, and the user documentation names the limit. |
+| Step 5: `impact(old=judged, view=present)` | `impact` on the present view | Without a judged view there is no `old`. A user that existed only in the judged state changed since, so its file is judged anyway. |
+| Step 6: the word search reads every file Codalu has no facts for | It reads the files a coverage gap names | A file in a language without an adapter produces no gap. The search Calu runs today reads only files of the changed unit's own language (`SearchIndex.same_language`), so such a file was never searched for a Python unit. Reading them would add coverage; it wouldn't restore any. Item 5 of section 9 (which files a view has facts for) isn't needed for this. |
+| A hit of that word search goes through triage | Every hit counts | The files a gap names are few. Codalu itself reports a place "by the text alone" in a file that doesn't parse, so both usually name the same file. |
+| Before a result is applied, `present()` is called again and the batch runs again after a write | Not built | The search it replaces has no such check. The agent whose edit is being judged waits for the result; another agent's write gets its own lookup. |
+| A unit is named as Calu's parser names it | It is named as Codalu names it, with `#2` for a second definition of a name | The outlines of the per-unit review come from Codalu in this mode and use the same names, so the setter of a property is judged again as the unit it is. The search names getter and setter alike, and the review then judges the getter only. |
+| Each dismissed site is recorded with the model's reason | One log line per changed unit: how many sites the sweep dismissed, and the three most frequent reasons | Enforce mode writes no shadow row. The session's log is what a person reads after the fact. |
+| The time limit ends the lookup | It ends the wait, except for a request that opens or refreshes a view, which is waited for | See the note on cancelled callers under phase 1. A worker that hangs costs at most its request time once, and the ledger gives up after two. |
 
 ---
 
