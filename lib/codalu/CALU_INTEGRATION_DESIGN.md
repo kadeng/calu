@@ -1765,8 +1765,19 @@ judge, on a clone of Calu at commit `c95988ee`. "Before" is the code of commit
 | shadow | 259 | 88 s, 88 s | 58 s, 58 s | 3.8 s |
 | enforce | 165 | 82 s, 82 s | 50 s, 50 s | 4.0 s |
 
-So a whole review is 4 s shorter per changed contract in every mode, whatever the
-provider's speed. The live reviews above took 35 to 47 s per changed contract.
+With this instrument a third change was made and measured. The loop of `unreviewed`
+over the listed files, and the one in `codalu_link._scope`, built a `Path` object or
+three for each file. They now join the paths as text. A call of `unreviewed` went from
+190 ms to 94 ms, the scope listing from 153 ms to 113 ms.
+
+| Mode | Before all three | After all three | Saved per changed contract |
+|---|---|---|---|
+| shadow | 88 s | 51 s | 4.6 s |
+| enforce | 82 s | 43 s | 4.9 s |
+
+So a whole review is almost 5 s shorter per changed contract in every mode, whatever
+the provider's speed. The live reviews above took 35 to 47 s per changed contract.
+Calu's own time is now about half of what it was.
 
 This run says nothing about the modes against each other for a person. Without a judge,
 "shadow" judges every unit the word search finds, 259 here against 60 with a judge,

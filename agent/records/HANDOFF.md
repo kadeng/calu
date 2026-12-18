@@ -127,12 +127,14 @@ Where it stands:
 - The effect of both on a whole review is measured without a model
   (`tests/unit/test_codalu_review_overhead.py`, `CALU_MEASURE_OVERHEAD=1`, no key): a
   scripted reviewer answers at once, so the time left is calu's and codalu's own, and
-  two runs give the same seconds. For 8 changed contracts: 82 s before and 50 s after
-  with "enforce", 88 s and 58 s with "shadow". That is 4 s per changed contract, of 35
-  to 47 s in the live runs. Use this test before and after any further change to the
-  bookkeeping. What is left there: the scope is listed again for every request to
-  codalu though nothing changed in between, `unreviewed` runs twice in a row at several
-  places, and calu's own time is still about 6 s per changed contract.
+  two runs give the same seconds. For 8 changed contracts: 82 s before and 43 s after
+  with "enforce", 88 s and 51 s with "shadow", the third change included (paths joined
+  as text in the two loops over a checkout's files). That is almost 5 s per changed
+  contract, of 35 to 47 s in the live runs. Use this test before and after any further
+  change to the bookkeeping. What is left there: the scope is listed again for every
+  request to codalu though nothing changed in between (113 ms each, five times),
+  `unreviewed` runs twice in a row at several places (94 ms each, eight times), and
+  calu's own time is still about 4 s for a changed contract with few users.
 - A reviewer agent (Opus, read-only) read the commits from the installer option to the
   bound-name rule and looked for users of a changed unit that are not judged again. It
   reported seven findings, and all seven are fixed, each with a scenario or a test: three
