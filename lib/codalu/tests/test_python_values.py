@@ -118,6 +118,51 @@ def make(): return Factory[int]()
             {s["expression"] for s in r.sites(target, kind="construct")}, {"make", "other", "cls"}
         )
 
+    def test_callable_return_rules_out_construction(self):
+        """A value declared to return None or a built-in cannot be an ordinary class."""
+        log, text, odd = "app.Log.__init__", "app.Text.__init__", "app.Odd.__init__"
+        r = self.compare_scenario("python/callable_return_rules_out_construction", [log, text, odd])
+        through_value = {
+            "make": "unknown",  # declared to return a Log: it may be the class itself
+            "base": "unknown",  # declared to return an object
+            "anything": "unknown",  # declared to return Any
+            "bare": "unknown",  # a Callable without arguments
+            "later": "unknown",  # an awaitable: a class may define __await__
+            "other": "unknown",  # no annotation
+        }
+        ruled_out = {
+            "done": "callable returns None",
+            "flag": "callable returns bool",
+            "maybe": "callable returns None or str",
+            "aliased": "callable returns None",  # Callable under another name
+            "hook": "callable returns None",  # through a type alias of another file
+        }
+        for old in (True, False):
+            in_run = [s for s in r.sites(log, old=old, kind="construct") if s["owner"] == "app.run"]
+            self.assertEqual(
+                {s["expression"]: s["answer"] for s in in_run},
+                {**through_value, **dict.fromkeys(ruled_out, "ruled_out")},
+            )
+            self.assertEqual(
+                {s["expression"]: s["reason"] for s in in_run if s["answer"] == "ruled_out"},
+                ruled_out,
+            )
+            # A later assignment of the class wins over the parameter's annotation.
+            self.assertEqual(
+                r.answers(log, expression="done", old=old),
+                {"app.run": "ruled_out", "app.rebound": "reaches"},
+            )
+            # A class with a built-in base, or with a metaclass, is never ruled out this
+            # way: its instance may be a str, and its metaclass decides what a call gives.
+            for target in (text, odd):
+                self.assertEqual(
+                    {s["answer"] for s in r.sites(target, old=old, kind="construct")},
+                    {"unknown"},
+                )
+                self.assertEqual(
+                    len(r.sites(target, old=old, kind="construct", owner="app.run")), 11
+                )
+
     def test_bound_method_or_function(self):
         """A dictionary method can't be the project function. A callback field still can."""
         source = """def get(key): return key

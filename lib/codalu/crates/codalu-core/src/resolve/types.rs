@@ -166,6 +166,51 @@ pub(super) fn generic(ty: &str) -> Option<(&str, &str)> {
     suffix(ty, '[', ']').or_else(|| suffix(ty, '<', '>'))
 }
 
+/// Recognize the resolved name of Python's library type for callables.
+///
+/// Args:
+/// - `name`: Resolved type name, without type arguments.
+///
+/// Returns:
+/// True for `typing.Callable`, `collections.abc.Callable` and
+/// `typing_extensions.Callable`. A project type of the same short name is not one.
+pub(super) fn is_library_callable(name: &str) -> bool {
+    matches!(
+        name,
+        "typing.Callable" | "collections.abc.Callable" | "typing_extensions.Callable"
+    )
+}
+
+/// Say whether a resolved Python type is `None` or one of the built-in types.
+///
+/// Args:
+/// - `ty`: Resolved type spelling, possibly with arguments.
+///
+/// Returns:
+/// True for `None`, `NoneType` and every type `python_builtin` accepts. An instance of
+/// an ordinary project class is none of these.
+pub(super) fn is_none_or_builtin(ty: &str) -> bool {
+    matches!(ty, "None" | "NoneType") || super::python_builtin(ty)
+}
+
+/// Read the return type that `annotation` kept on a Python library `Callable`.
+///
+/// Args:
+/// - `ty`: Resolved type, as `annotation` returns it.
+///
+/// Returns:
+/// The arms of the return type for a type such as `typing.Callable[str|None]`, which
+/// `annotation` produces only when every arm is `None` or a built-in type. `None` for
+/// a `Callable` without a kept return type and for every other type.
+pub(super) fn kept_callable_return(ty: &str) -> Option<Vec<&str>> {
+    let (base, args) = suffix(ty, '[', ']')?;
+    let arms = parts(args, '|');
+    (is_library_callable(base)
+        && !arms.is_empty()
+        && arms.iter().all(|arm| is_none_or_builtin(arm)))
+    .then_some(arms)
+}
+
 /// Project the element type obtained by one step of iteration, destructuring, or indexing.
 ///
 /// Supports `T[]` arrays, fixed tuples (selecting `index` or all positions when `None`),
@@ -1227,7 +1272,22 @@ impl<'a> Lookup<'a> {
                         .flat_map(|t| self.annotation(f, scope, t, depth + 1))
                         .collect();
                 }
-                "Callable" => return vec![name],
+                "Callable" => {
+                    // A Python `Callable[P, R]` whose `R` is only `None` or built-in types
+                    // keeps that return type: a call through such a value cannot construct
+                    // an ordinary class (`View::callable_cannot_construct`). Every other
+                    // `Callable` loses its arguments, as before.
+                    if f.language.is_python()
+                        && is_library_callable(&name)
+                        && let [_, ret] = items.as_slice()
+                    {
+                        let arms = self.annotation(f, scope, ret, depth + 1);
+                        if !arms.is_empty() && arms.iter().all(|arm| is_none_or_builtin(arm)) {
+                            return vec![format!("{name}[{}]", arms.join("|"))];
+                        }
+                    }
+                    return vec![name];
+                }
                 _ if self.view.bases.contains_key(&name) => return vec![name],
                 _ => {}
             }

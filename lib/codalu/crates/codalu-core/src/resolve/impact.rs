@@ -105,6 +105,34 @@ impl View {
         )
     }
 
+    /// Decide whether a called Python value, by its declared type, cannot be one of some
+    /// classes.
+    ///
+    /// A class is itself a callable that returns its instance. So a value declared
+    /// `Callable[P, R]` can hold class `C` only if an instance of `C` is an `R`. When `R` is
+    /// only `None` or built-in types, and `C` is an ordinary class of the project with a
+    /// plain constructor, no instance of `C` is an `R`.
+    ///
+    /// Args:
+    /// - `types`: Resolved candidate types of the called expression.
+    /// - `classes`: Classes whose construction would run the queried constructor.
+    ///
+    /// Returns:
+    /// True only when there is at least one candidate type, every one is a library
+    /// `Callable` whose kept return type is `None` or built-in
+    /// (`types::kept_callable_return`), and every class is an ordinary instance type
+    /// (`python_instance`) with a plain constructor (`plain_constructor`). A class with a
+    /// metaclass, a decorator or a base outside the project is never ruled out this way.
+    pub(super) fn callable_cannot_construct(&self, types: &[String], classes: &Set<&str>) -> bool {
+        !types.is_empty()
+            && types
+                .iter()
+                .all(|ty| types::kept_callable_return(ty).is_some())
+            && classes
+                .iter()
+                .all(|class| self.python_instance(class) && self.plain_constructor(class))
+    }
+
     /// Check that a Python annotation describes an ordinary instance.
     /// A protocol can admit a free function by its shape. An unknown base
     /// might also supply a callable or an open-ended interface.
@@ -1958,6 +1986,25 @@ impl View {
                     || (s.expr == "cls" && plan.classes.contains(t.as_str()))
             }) {
                 ("reaches", "declared class value".into())
+            } else if f.language.is_python()
+                && !shadowed_import
+                && self.callable_cannot_construct(&types, &plan.classes)
+            {
+                // The annotation is trusted here, so the answer carries its claims.
+                let evidence = self.evidence(f, scope, &s.expr);
+                claims = evidence.claims;
+                origins = evidence.origins;
+                let mut returns: Vec<&str> = types
+                    .iter()
+                    .filter_map(|ty| types::kept_callable_return(ty))
+                    .flatten()
+                    .collect();
+                returns.sort_unstable();
+                returns.dedup();
+                (
+                    "ruled_out",
+                    format!("callable returns {}", returns.join(" or ")),
+                )
             } else {
                 ("unknown", "construction through value".into())
             }

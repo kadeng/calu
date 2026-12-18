@@ -49,8 +49,12 @@ Where it stands:
 - Not built of phase 5: `changes(judged, present)`. So a file that starts to reach a unit
   through a changed import or base class, with no contract change, is not found. The
   search never found it either. The design's build notes say what it needs.
-- Not built of phase 4: codalu's fix for `construction through value`. Section 6.5 of the
-  design has the measurement and the fix.
+- codalu's fix for `construction through value` is built in a narrow form: a call through
+  a value declared `Callable[..., R]` is no construction when `R` is `None` or built-in
+  types and the class is an ordinary class of the project. On calu's code it removes
+  about a fifth of such sites for those classes and none for a class with a base outside
+  the project. Section 6.5 of the design has the rule, the numbers and two wider rules
+  that are not built.
 - The sweep's instructions (`defaults/checkers/system/site-sweep.md`) were read by a real
   model twice, Claude Haiku with the key in `~/.env`: the live test
   `tests/unit/test_codalu_sweep_live.py` passed, and one run on calu's own code dismissed
@@ -59,8 +63,9 @@ Where it stands:
   the live test has not run on Nemotron Lightning.
 - The older sketch `src/calu/refindex/codalu.py` and `lib/codalu/tools/benchmark_calu.py`
   are deleted.
-- codalu itself got three changes on this branch: the protocol version, gaps that name
-  their file, and fast lookups for a scope listed file by file.
+- codalu itself got four changes on this branch: the protocol version, gaps that name
+  their file, fast lookups for a scope listed file by file, and the rule for a declared
+  `Callable` above.
 
 Waiting for the owner (the three decisions are Q29 in `PLAN.md` §11, with their detail
 in `notes/open-questions.md`):
@@ -116,8 +121,9 @@ Next steps:
    `full_hash` for this, and nothing calls them yet. Seen in a probe on the scenario
    `judged_and_present`: the reply has `units` (old and new definition of each changed
    unit), `bindings` (name, old and new destination) and `candidates` (ids).
-3. codalu's fix for `construction through value` (design section 6.5), in `lib/codalu`
-   with the tests its `AGENTS.md` asks for.
+3. The two wider rules for `construction through value` (design section 6.5), in
+   `lib/codalu` with the tests its `AGENTS.md` asks for, if the shadow log shows that
+   constructors cost the sweep much.
 4. Shipping the binary, as the owner decides in part 1 of Q29. Then phase 0b.
 5. Phase 6, only where the shadow log shows it pays.
 
