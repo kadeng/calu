@@ -2553,7 +2553,17 @@ class HonestyState:
             The path relative to the workspace with forward slashes, or the normalised
             absolute path for a file outside the workspace.
         """
-        absolute = Path(os.path.normpath(self.workspace / path))
+        # Text first: this runs once per file of a checkout, several times per review, and
+        # `Path.relative_to` cost four fifths of listing a checkout's files (measured
+        # 2026-12-18 on 2,500 files). For a normalised path below the workspace the text
+        # after the workspace's own is what `relative_to` returns.
+        workspace = os.fspath(self.workspace)
+        normal = os.path.normpath(os.path.join(workspace, path))
+        if normal == workspace:
+            return "."
+        if normal.startswith(workspace + os.sep) and not workspace.endswith(os.sep):
+            return normal[len(workspace) + 1 :].replace(os.sep, "/")
+        absolute = Path(normal)
         try:
             return absolute.relative_to(self.workspace).as_posix()
         except ValueError:

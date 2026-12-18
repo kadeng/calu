@@ -110,6 +110,21 @@ Where it stands:
   repeats it (`CALU_MEASURE_REVIEW=1`, the live layer). The lookup is a tenth of a
   review; to make the review faster, fewer units have to be judged or the reviewer's
   requests have to be quicker, and neither is this plan's lookup.
+- The test now splits each time in two: a reviewer request was running, and everything
+  else. The second part is what a mode can change. In the one run with the split it was
+  121 s with "enforce" against 153 s with "shadow", of 303 s and 319 s. A second run
+  failed after three changes, because the API key had reached its usage limit (see
+  "Real models" below), so this figure stands on one run.
+- A timeline of single reviews showed about 8 s of a 27 s review in calu's own
+  bookkeeping: the listing of the checkout's files for codalu's scope and
+  `HonestyState.unreviewed`, each five to seven times per changed contract. Four fifths
+  of the listing was `HonestyState.key`, which now names a file below the workspace by
+  text (`tests/unit/test_honesty_exclusions.py` compares it with the path arithmetic).
+  The scope listing went from 364 ms to 153 ms, about 2.5 s per changed contract in
+  every mode. The effect on a whole review is not measured, for want of the key. What is
+  left there: the scope is listed again for every request to codalu though nothing
+  changed in between, and `unreviewed` runs twice in a row at several places. Neither is
+  touched.
 - A reviewer agent (Opus, read-only) read the commits from the installer option to the
   bound-name rule and looked for users of a changed unit that are not judged again. It
   reported seven findings, and all seven are fixed, each with a scenario or a test: three
@@ -504,6 +519,13 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
 
   16 tests, 20 minutes when the model is slow: run it in the background. A failure in a
   slow run passed 3 of 3 when run alone.
+
+  **The key answers nothing since 2026-12-18.** The measurements of that day used up its
+  usage limit: the API says "You have reached your specified API usage limits. You will
+  regain access on 2027-01-01 at 00:00 UTC." The copies share the limit, the one in the
+  desktop `calu-uitest-3` included, so no live test and no live scenario runs until the
+  owner raises the limit or the month is over. Before a live run of more than a few
+  hundred requests, estimate the tokens and ask the owner first.
 - **The test container.** `uitest/setup-demo.sh` gives the scripted server,
   `uitest/setup-real.sh --no-vscode` the real one with Haiku (then `honesty.mode` is what
   the test needs; put "enforce" back and run `setup-demo.sh --no-vscode` afterwards). The

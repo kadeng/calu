@@ -6,6 +6,7 @@ as before. The last test is about the checkers' header: a session with honesty o
 the other checkouts too.
 """
 
+import os
 from pathlib import Path
 
 import anyio
@@ -203,6 +204,42 @@ def test_a_worktree_below_a_hidden_folder_is_checked_from_its_own_root(repo: Pat
     # For the main checkout the same file lies below its hidden folder `.claude`.
     assert main.left_out_reason(new) == "honesty.exclude_hidden `.claude`"
     assert main.unreviewed().paths == ()
+
+
+def test_a_file_s_name_in_the_state_is_what_path_arithmetic_gives(tmp_path: Path) -> None:
+    """`HonestyState.key` names a file below the workspace by text, without `pathlib`,
+    because it runs once per file of a checkout. The name is the one
+    `Path.relative_to` gives: for a relative path, an absolute one, one with `..` or `.`
+    in it, a `Path` object, and the workspace itself. A sibling directory whose name only
+    begins like the workspace's is outside it, as is a path that leaves it with `..`; such
+    a file has its absolute path for a name. A file reached through a linked directory
+    is named by where it lies."""
+    workspace = tmp_path / "work"
+    (workspace / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "work2").mkdir()
+    (tmp_path / "linked").symlink_to(workspace / "src")
+    state = HonestyState(workspace)
+    inside = [
+        "a.py",
+        "src/pkg/a.py",
+        "src/./pkg/../pkg/a.py",
+        "src//pkg/a.py",
+        str(workspace / "src" / "a.py"),
+        Path("src") / "pkg" / "a.py",
+        workspace / "src" / "pkg" / "a.py",
+        ".",
+        str(workspace),
+        "src/..",
+    ]
+    for path in inside:
+        normal = Path(os.path.normpath(workspace.resolve() / path))
+        assert state.key(path) == normal.relative_to(workspace.resolve()).as_posix(), path
+    assert state.key("src/pkg/a.py") == "src/pkg/a.py"
+    assert state.key(".") == "."
+    assert state.key(tmp_path / "work2" / "a.py") == f"{tmp_path.resolve()}/work2/a.py"
+    assert state.key("../work2/a.py") == f"{tmp_path.resolve()}/work2/a.py"
+    assert state.key("../a.py") == f"{tmp_path.resolve()}/a.py"
+    assert state.key(tmp_path / "linked" / "pkg" / "a.py") == "src/pkg/a.py"
 
 
 def test_a_worktree_outside_the_project_is_checked_from_its_own_root(
