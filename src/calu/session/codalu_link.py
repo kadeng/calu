@@ -67,7 +67,7 @@ if TYPE_CHECKING:
 
 CODALU_OFF = (
     "honesty: codalu is not used in this session ({why}). calu's word search finds the code "
-    "that uses a changed unit, and files are outlined without codalu"
+    "that uses a changed unit, and an honesty review judges every changed file whole"
 )
 """The warning when a session finds no codalu program it can use (`_switch_off`)."""
 
