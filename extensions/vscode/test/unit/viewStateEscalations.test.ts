@@ -280,7 +280,7 @@ describe('attaching', () => {
       { method: 'assistant.delta', params: { message_id: 'm', text: 'wor', seq: 3 } },
       { method: 'escalation.request', params: { escalation_id: 'e-gone', tool_name: 'Bash', tool_input: {}, reason: '', rendered: '', seq: 4 } },
       { method: 'escalation.request', params: { escalation_id: 'e-open', tool_use_id: 't2', tool_name: 'Bash', tool_input: {}, reason: 'r', rendered: '', seq: 5 } },
-      { method: 'log', params: { level: 'error', message: 'old noise', seq: 6 } },
+      { method: 'log', params: { level: 'info', message: 'not shown: an info line', seq: 6 } },
       { method: 'ui.clear', params: {} },
       'junk',
     ],
@@ -335,6 +335,28 @@ describe('attaching', () => {
     let t = applyAttach(initialViewState(), { session_id: 'S', snapshot: {}, events: [delta('Buil')] });
     t = applyEvent(t, ev('assistant.text', { agent_id: null, message_id: 'm1', text: 'Built.' }));
     expect(t.items[MAIN].map((i) => (i.kind === 'assistant' ? i.text : ''))).toEqual(['Built.']);
+  });
+
+  it('shows the warnings and errors of the replay at their place, once, and no info line', () => {
+    // A session sends its start-up warnings before an editor attaches: they reach the chat
+    // only through the replay.
+    const events = [
+      { method: 'log', params: { level: 'warning', message: 'codalu is not installed', seq: 1 } },
+      { method: 'log', params: { level: 'info', message: 'honesty: review started', seq: 2 } },
+      { method: 'user.input', params: { text: 'go', seq: 3 } },
+      { method: 'log', params: { level: 'error', message: 'Claude session failed', seq: 4 } },
+    ];
+    const shown = (s: ReturnType<typeof initialViewState>) =>
+      s.items[MAIN].map((i) => (i.kind === 'notice' ? `${i.level}: ${i.text}` : i.kind));
+    const expected = ['warning: codalu is not installed', 'user', 'error: Claude session failed'];
+    const first = applyAttach(initialViewState(), { session_id: 'S', snapshot: {}, events });
+    expect(shown(first)).toEqual(expected);
+    // A reload attaches again and gets the same events: the notices are not added twice.
+    const again = applyAttach(first, { session_id: 'S', snapshot: {}, events });
+    expect(shown(again)).toEqual(expected);
+    // A warning that arrives while attached is added after them, as before.
+    const live = applyEvent(again, ev('log', { level: 'warning', message: 'late', seq: 5 }));
+    expect(shown(live)).toEqual([...expected, 'warning: late']);
   });
 
   it('survives a snapshot and events of the wrong type, and ignores a result without a session id', () => {

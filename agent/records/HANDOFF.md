@@ -54,11 +54,16 @@ PLAN D347; not on `main`):
    - A review asks codalu for the same outline several times (the present view, the
      text read, the earlier text, then the lookups). Each takes about a millisecond,
      so this is not where time goes.
-3. To build, lowest priority, "maybe later if it's complicated": start-up warnings in
-   VSCode. Show them in the chat (the extension leaves `log` events out of a replay,
-   `NOT_REPLAYED` in `extensions/vscode/src/shared/viewState.ts`; replaying warnings
-   and errors in their place is the simple form), and go through the warnings a fresh
-   installation raises and remove the avoidable ones.
+3. Half done: start-up warnings in VSCode. The chat and the web chat pane now show the
+   warnings and errors of a replay as notices at their place (`log` is no longer in
+   `NOT_REPLAYED`, `extensions/vscode/src/shared/viewState.ts`; the pane's bundle is
+   rebuilt). Tested in the reducer's unit test only: a look in the desktop
+   `calu-uitest-3` is owed (scenario MS3 of
+   `agent/ui-test/scenarios/12-codalu-mode-switch.md` was open for exactly this).
+   Not done, the owner's decision: which warnings go. The default configuration, with
+   the sandbox tools installed and the keys set, raises one at every start: "the
+   sandbox blocks every outgoing connection of a command ..."
+   (`preflight.network_warnings`, D39). It was put there on purpose.
 
 After these the owner wants the waiting time of full enforce mode driven down
 (`honesty.mode` "enforce", `honesty.judging` "units", `honesty.codalu.mode` "enforce",
