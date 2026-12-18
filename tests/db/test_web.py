@@ -606,9 +606,11 @@ async def test_a_refused_value_is_reported_at_its_field_and_the_rest_is_saved(
 async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_page(
     db_url: str,
 ) -> None:
-    """`honesty.codalu.mode` is a select with the four modes, and "outline" is selected
-    while nothing is stored. A post stores each of the other three, and the page then shows
-    the stored one selected. A value that is no mode is not stored."""
+    """`honesty.codalu.mode` is a select with the four modes and no empty entry, and
+    "outline" is selected while nothing is stored. A post stores each of the other three,
+    and the page then shows the stored one selected. A value that is no mode is not stored,
+    and an empty value removes the stored one. `claude.effort`, which may be empty, keeps
+    its empty entry."""
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
@@ -617,13 +619,21 @@ async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_p
             page = (await client.get("/settings")).text
             start = page.index('name="honesty.codalu.mode"')
             select = page[start : page.index("</select>", start)]
+            # No empty entry: the setting has no empty value (the UI run of 2026-12-18
+            # found that saving "—" was refused for every such dropdown).
             assert re.findall(r'<option value="([^"]*)" (selected)?>', select) == [
-                ("", ""),  # the entry that stores no value
                 ("off", ""),
                 ("outline", "selected"),
                 ("shadow", ""),
                 ("enforce", ""),
             ]
+            # A setting that may be empty keeps its empty entry.
+            start = page.index('name="claude.effort"')
+            effort = page[start : page.index("</select>", start)]
+            assert re.findall(r'<option value="([^"]*)" (selected)?>', effort)[0] == (
+                "",
+                "selected",
+            )
             for mode in ("shadow", "enforce", "off"):
                 await client.post("/settings", data={"honesty.codalu.mode": mode})
                 assert (await admin.settings(db))["honesty"]["codalu"] == {"mode": mode}
@@ -633,6 +643,13 @@ async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_p
                 assert f'<option value="{mode}" selected>' in select
             await client.post("/settings", data={"honesty.codalu.mode": "sometimes"})
             assert (await admin.settings(db))["honesty"]["codalu"] == {"mode": "off"}
+            # An empty value, as an older page's "—" posts it, removes the stored one.
+            answer = await client.post("/settings", data={"honesty.codalu.mode": ""})
+            assert "value refused" not in answer.text and "Not saved" not in answer.text
+            assert (await admin.settings(db)).get("honesty", {}).get("codalu", {}) == {}
+            page = (await client.get("/settings")).text
+            start = page.index('name="honesty.codalu.mode"')
+            assert '<option value="outline" selected>' in page[start : start + 600]
     finally:
         await conn.close()
 

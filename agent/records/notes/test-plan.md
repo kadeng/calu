@@ -2335,3 +2335,72 @@ Not exercised in either run: the installer's way of getting the program into the
 file(s) are judged unit by unit" is written to the debug log only, which is off by
 default, so that a review was planned unit by unit shows indirectly: the codalu process
 at the review, and the mark on a unit.
+
+### AT. The four codalu modes in the settings dialogs (2026-12-18, branch `feature/codalu-integration`, `df888b05`)
+
+The scenarios MS1 to MS5 of `agent/ui-test/scenarios/12-codalu-mode-switch.md`, run by an
+Opus subagent in the desktop `calu-uitest-3` on the scripted backend: no model, no key, no
+real Claude Code. The extension was built from this checkout (`check-types`, 597 unit tests,
+`build`, `package`) and installed with `uitest-code`; `setup-demo.sh` then put this
+checkout's working tree into the desktop. Before the run `honesty.codalu.mode` and
+`honesty.codalu.binary` were unset, `honesty.mode` was unset ("off"), the honesty checker
+was enabled, and `codalu_shadow` had 6 rows from earlier runs. The desktop's calu has no
+codalu program in its package; the program built in the checkout is at
+`~/work/calu/lib/codalu/target/release/codalu`. Calu's `serve.log` had 8 tracebacks before
+the run and 8 after it; the scripted server's log had none. Evidence:
+`~/.cache/calu-uitest-3/share/run-ms/`; `screenshots/ms-*.png`.
+
+"Exercised" means the executor changed the value through the screen and read the stored
+value in the desktop afterwards; "looked at" means only the screen was read.
+
+| Case | Result |
+|---|---|
+| MS1. The command is "calu: Open Settings". Under "All settings" › "Honesty" the row "Codalu › mode" (`honesty.codalu.mode`) shows `outline`, is not marked, says `Default: "outline"`, and its description names `off`, `outline`, `shadow` and `enforce` (looked at) | ok |
+| MS1. The search `codalu` leaves only the section "Honesty", "5 settings found": the two codalu rows and `judging`, `dependents_judge` and `language_servers`, whose descriptions name codalu (looked at) | ok |
+| MS1. The open select lists `off`, `outline`, `shadow`, `enforce` in this order, with no empty entry (looked at) | ok |
+| MS1. `shadow`, `enforce`, `off`, `outline` chosen in turn (exercised): after each the dialog shows "Saved" at the top, the row shows the value with the label "Modified" and "Reset to default", and `calu config list` prints it as `global (set)`. `outline` is stored as `{"mode": "outline"}` | ok |
+| MS1. "Reset to default" (exercised): the row shows `outline` unmarked, the line reads `outline default`, and the stored JSON is `"codalu": {}` | ok |
+| MS2. The web page `/settings`, search `codalu`, group "Code honesty", field "Mode": the select offers "—", `off`, `outline`, `shadow`, `enforce` (looked at) | ok |
+| MS2. While nothing is stored the page selects `outline`, not "—", and marks nothing; the badge "modified" and the link "Reset" appear only for a stored value (looked at; the point the scenario left to the executor) | ok |
+| MS2. `enforce` chosen and saved with "Save changes" (exercised): after the reload the select shows `enforce` with "modified", and the stored value is `enforce` | ok |
+| MS2. The VSCode dialog, closed and opened again, shows `enforce` with "Modified" (looked at). A dialog left open keeps showing the old value until it is opened again | ok |
+| MS2. `shadow` chosen in VSCode (exercised); the reloaded web page shows `shadow` | ok |
+| MS2. The entry "—" chosen on the web page and saved | fixed after the run, in the commit "The web settings form offers no empty entry for a setting that has no empty value"; the fix has a database test and was not looked at again in the desktop. What the run saw: refused with "1 value refused. Nothing you typed is lost: Code honesty › Mode" and, under the field, "Not saved: the configuration would be invalid: honesty.codalu.mode: Input should be 'off', 'outline', 'shadow' or 'enforce'". The stored value stayed `shadow`. The same happens for `honesty.mode` ("Input should be 'off', 'track', 'enforce-commit' …"), so it is the form's "—" for every choice field, not the nested codalu field. Screenshot `ms-web-dash-refused.png` |
+| MS2. The field's "Reset" link and "Save changes" (exercised, in place of "—"): the stored JSON has no `mode` under `honesty.codalu`, and the reopened VSCode row shows `outline` unmarked | ok |
+| MS3. Run A, no program and the mode unset, `honesty.mode` "track": the session's events have "honesty.codalu.mode is 'outline', but there is no codalu program at `…/site-packages/calu/_bin/codalu`. … `install.sh` builds the program (`calu upgrade` runs it again, …)" | ok |
+| MS3. Run B (`honesty.codalu.mode off`) and run C (the program named with `honesty.codalu.binary`, the mode unset): no codalu warning | ok |
+| MS3. Where the warning shows (the point the scenario left to the executor) | open: the VSCode chat showed none of the session's start-up warnings, neither the codalu one nor the three about the sandbox and the logins, also not after "Developer: Reload Window". The scripted server's tmux output and calu's `serve.log` do not have them either. A `calu attach --plain` started in `~/work/demo` after the start printed them all as `[warning]` lines; that is where they were read for runs A to C |
+| MS4. `calu doctor ~/work/demo` without the program: "codalu: no program at `…/calu/_bin/codalu` (judged with honesty.codalu.binary unset)", with the advice "`install.sh` builds it into calu's package, and `calu upgrade` runs that script again …", and no `--with-codalu` | ok. The finding is printed with the word `note`, not "not ok"; the summary says "ready, with 2 note(s) above" |
+| MS4. With the program: "ok codalu: `…/calu/_bin/codalu` read 2 of 3 file(s) in 0.0 s: 6 units, no coverage gap. It reads Python" | ok. `calu doctor DIRECTORY` reads no stored setting, so the executor copied the checkout's program into the desktop's calu package for this one command and removed it afterwards |
+| MS5. Each mode set in the VSCode dialog (exercised for `shadow`, `enforce`, `off`; `outline` was the unset value), then a new session with `scenario: honesty` and the message `next`: in all four the mark opens in turn 1 ("Honesty: 1 mark") and is gone after turn 2 ("Honesty: clean"), and the session ends idle | ok |
+| MS5. `codalu_shadow` stays at 6 rows in every mode, `shadow` included | ok as written, but the scenario cannot tell the modes apart: no line "… changed its signature or doc comment" showed in any mode, `git status` in `~/work/demo` was clean after both turns (the scripted edits do not reach the file), no review ran, and `pgrep` found no `codalu serve` process. D4 of the run of 2026-12-06 did not show, because no review ran |
+
+What the run saw that the scenarios did not expect:
+
+- The web form's "—" cannot unset a stored choice (the open row of MS2). In
+  `calu.web.settings`, `parse` turns an empty choice into None, and `save` then calls
+  `admin.set_setting` with None; only a field listed for a reset, or a Markdown field,
+  is unset. The field's "Reset" link unsets it.
+- The VSCode chat shows no start-up warnings of a scripted session (the open row of MS3).
+  The plain client gets them from the same session, so the session sends them. The run did
+  not look into which side drops them. The lead looked afterwards: the extension leaves
+  `log` events out of a replay on purpose (`NOT_REPLAYED` in
+  `extensions/vscode/src/shared/viewState.ts`), and a session that the editor starts has
+  sent its start-up warnings before the editor attaches. So the chat shows a warning only
+  if it arrives while the chat is attached. This holds for every start-up warning, was so
+  before this branch, and is left for the owner: the documentation says that a session
+  without the codalu program says so when it starts, and a person who works in VSCode
+  alone does not see it.
+- The scenario's way of reading the value works: `calu config list` prints
+  `honesty.codalu.mode   outline   default` while unset and
+  `honesty.codalu.mode   shadow   global (set)   default: "outline"` while set.
+- `scenario: tour` leaves `greeter.py` changed in `~/work/demo` after some runs; the
+  executor restored it with `git checkout` before MS5.
+- MS3's tour sessions each wait twice, on the escalated `git push` and on a question. The
+  executor denied the push with `calu resolve` and declined the question in the chat.
+
+Stored settings at the end, as before the run: `honesty.mode`, `honesty.codalu.mode` and
+`honesty.codalu.binary` unset (the global `honesty` object is
+`{"codalu": {}, "appeal_model": "anthropic:claude-haiku-5-5"}`), the honesty checker
+enabled. `calu web` and the browser the executor started are stopped; the scripted server
+in the tmux session `calu-fake` and VSCode still run.

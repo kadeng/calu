@@ -214,8 +214,14 @@ same day gave the go for the round his answers leave (PLAN D346). The branch goe
    Measured with Haiku on 2026-12-18 after the change: the command checker's 64 shipped
    cases gave accuracy 100 %, the preferred answer in 97 %, no critical miss and no
    error, in one run (`tests/unit/test_instruction_evals_live.py`, the command part).
-5. To do: the UI test of the branch (`agent/ui-test/scenarios/07-codalu.md`), with the
-   mode switched in the web form and in the VSCode dialog.
+5. The UI test of the branch. Done with the scripted backend (`test-plan.md`, section
+   AT; scenarios `agent/ui-test/scenarios/12-codalu-mode-switch.md`): the four modes can
+   be chosen in the VSCode settings dialog and in the web form, and both show one stored
+   value. The run found that the web form's empty entry could not clear a dropdown
+   whose setting has no empty value; fixed, with a database test. It also found that the
+   VSCode chat shows no start-up warning of a session the editor starts; that was so
+   before this branch and is left for the owner (section AT has the cause). To do: one
+   live pass with a real Claude Code in the default mode "outline".
 
 Not in this workstream:
 
