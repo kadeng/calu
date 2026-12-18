@@ -16,9 +16,9 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from calu import dependents
 from calu.codalu.lookups import Gap, Impact, Site
 from calu.config import CodaluConfig, CodaluMode
-from calu.honesty import ReviewFile
+from calu.honesty import RecheckUnit, ReviewFile
 from calu.refindex.launch import plain
-from calu.session import Session, codalu_link
+from calu.session import Session, codalu_link, review_runs
 from calu.session import dependents as session_dependents
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
@@ -397,6 +397,77 @@ async def test_code_whose_names_mean_another_unit_is_found(
     shadow, _rec = await enforcing(repo, mode="shadow")
     assert await codalu_link._rebound(shadow, changed_files(REBOUND)) == ([], set())
     await codalu_link._close(shadow)
+
+
+async def test_a_rebound_name_is_followed_into_the_reviews_files_and_into_unread_ones(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario `rebound_in_review`: `pkg/__init__.py` imports `fetch` from another
+    module than before. Two files use the re-exported name, and neither changed a line
+    that does.
+
+    `use.py` is in the same review for another edit, a function added above `load`. Its
+    lines moved, so its places cannot be compared with the judged state: every unit of
+    it that uses the new `fetch` now is found. That is `load`. `raw` imports the old one
+    from its own module and means what it meant; `tidy` and `idle` use neither.
+
+    `starred.py` gets `fetch` through a wildcard import, which codalu does not resolve:
+    it reports a coverage gap for the file. calu's word search reads the file for the
+    name and finds `pull`, not `spare`."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    scenario = "codalu/rebound_in_review"
+    copy_scenario(f"{scenario}/after", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    session, _rec = await enforcing(repo)
+    files = changed_files(scenario)
+    assert [file.path for file in files] == ["src/app/use.py", "src/pkg/__init__.py"]
+    found, failed = await codalu_link._rebound(session, files)
+    assert failed == set()
+    assert [(r.path, r.name, r.units) for r in found] == [
+        (
+            "src/pkg/__init__.py",
+            "fetch",
+            (("src/app/starred.py", "pull"), ("src/app/use.py", "load")),
+        )
+    ]
+    await codalu_link._close(session)
+
+
+async def test_a_unit_to_judge_again_holds_every_definition_of_its_name(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Store.size` of the scenario `search_and_codalu_differ` is a property with a
+    setter, which codalu's outline names `Store.size#2`. calu's parser and the word
+    search name both `Store.size`. A unit to judge again under that name makes the review
+    judge the getter and the setter. Under the setter's own name it is the setter alone.
+    A name the file does not have leaves the file without a plan, so it is judged whole."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/search_and_codalu_differ", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    session, _rec = await enforcing(repo)
+    path = "src/app/store.py"
+    text = (repo / path).read_text(encoding="utf-8")
+
+    async def judged(symbol: str) -> tuple[str, ...] | None:
+        """Plan the review of the store's file with one unit to judge again.
+
+        Args:
+            symbol: The unit's name.
+
+        Returns:
+            The units the plan judges; None if the file has no plan.
+        """
+        again = RecheckUnit(1, path, symbol, "src/app/client.py:keep", "before", "after")
+        file = ReviewFile(path, "0" * 64, text, whole=True, earlier=text, recheck=(again,))
+        plans = await review_runs._unit_plans(session, [file])
+        return plans[path].judge if path in plans else None
+
+    assert await judged("Store.size") == ("Store.size", "Store.size#2")
+    assert await judged("Store.size#2") == ("Store.size#2",)
+    assert await judged("Store.gone") is None
+    await codalu_link._close(session)
 
 
 async def test_a_failed_lookup_of_names_holds_the_files_back(

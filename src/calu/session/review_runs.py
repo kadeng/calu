@@ -57,7 +57,7 @@ from calu.session import (
 )
 from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, _add_changes, log
 from calu.unit_ledger import UnitChange, UnitPlan
-from calu.unit_texts import own_texts
+from calu.unit_texts import own_texts, variants
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -1160,9 +1160,13 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
                 continue
             now, before = by_codalu[file.path]
             units = own_texts(text, now)
-            held = {mark.symbol for mark in file.marks} | {u.symbol for u in file.recheck}
+            named = {mark.symbol for mark in file.marks} | {u.symbol for u in file.recheck}
+            # A name without a number stands for every definition of it, a property's
+            # setter beside its getter (`variants`).
+            meant = [variants(units, symbol) for symbol in named]
+            held = set[str]().union(*meant)
             # A mark without a unit is about the whole file, not about its top level.
-            if not held <= set(units) or any(not mark.symbol for mark in file.marks):
+            if not all(meant) or any(not mark.symbol for mark in file.marks):
                 whole.setdefault("a mark or a unit to judge again names no unit", []).append(
                     file.path
                 )
@@ -1251,9 +1255,15 @@ async def _follow_units(
             waiting.add(path)
             continue
         honest = {unit for unit, said in verdicts.items() if said}
+        # A unit to judge again is done when every definition its name stands for was
+        # judged honest.
         results[path] = replace(
             review,
-            recheck=tuple(u.id for u in by_path[path].recheck if u.symbol in honest),
+            recheck=tuple(
+                u.id
+                for u in by_path[path].recheck
+                if (meant := variants(plan.now, u.symbol)) and meant <= honest
+            ),
         )
     return bool(_recheck_ids(session) - before), waiting, results
 

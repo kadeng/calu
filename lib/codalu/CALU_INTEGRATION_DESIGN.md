@@ -1492,6 +1492,24 @@ has that site's answer, the sweep isn't asked about it, and it goes when the swe
 dismisses its source. The scenario `class_body_use` has both forms, and the test checks
 that enforce mode and the search name the same units.
 
+**A review of the last commits, and what it changed (2026-12-18)**
+
+A reviewer agent read the commits from the installer option to the bound-name rule,
+read-only, and was asked for one thing: a unit that uses a changed unit and is not
+judged again although it was before, or should be. It reported seven findings. All seven
+were checked and fixed; none is left open.
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 to 3 | Three wrong `ruled_out` answers of the rule on a declared `Callable`: a class with `__new__`, a base defined in both branches of an `if`, a base bound by a wildcard import. | Codalu, section 6.5 above. |
+| 4 | A unit of a file Calu does not parse, named by a checker without a line: Calu takes the first line that holds the name for the definition, and the search leaves that line out. If the line is a call above the definition, the caller was lost. A language server used to put it back. | `find_dependents` counts the guessed line as a place. If it is the definition, the rule for the unit's own line drops it. Scenario `dependents/use_above_definition`. |
+| 5 | `_rebound` left out every place in a file of the review, because its lines moved. A file that is in the review for another edit can hold an unchanged unit that uses the rebound name. | In a file of the review, every unit that now uses the unit the name means is judged again. Scenario `codalu/rebound_in_review`. |
+| 6 | `_rebound` took an answer with a coverage gap for complete. | The files a gap names are searched by word for the name, as `_enforced` does (`_searched`, shared by both); a gap that names no file makes the search read every file. Same scenario: a user behind a wildcard import. |
+| 7 | A unit Calu's own parser names has no number, so `Box.size` stood for the getter alone, and a setter that reads a carried name was not judged. | The cause is general and older than Codalu's use: the same held for every unit the word search finds, in shadow mode too. A name without a number now stands for every definition of it when a file's review is planned (`calu.unit_texts.variants`), and a unit to judge again is done when all of them were judged honest. |
+
+Nothing was found in the removal of the language-server stage beyond finding 4, in the
+fallback to whole files, or in the container steps.
+
 **Phase 6: what the numbers say so far (2026-12-18)**
 
 Phase 6 builds a part only if it pays. The shadow log of live sessions is the measure
