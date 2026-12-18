@@ -24,23 +24,29 @@ checkout. It does not raise.
 """
 
 from collections.abc import Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import anyio
 
 from calu.checkouts import Checkout
 from calu.codalu import lookups
 from calu.codalu.binary import SHIPPED, locate
 from calu.codalu.scope import Scope, scope_of
 from calu.codalu.service import SHARED
+from calu.codalu.shadow import ShadowRow, compare
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluError, CodaluUnusable
-from calu.dependents import UnitsAround
+from calu.dependents import ContractChange, Dependents, UnitsAround
 from calu.honesty import ReviewFile
 from calu.protocol.messages import Log
 from calu.refindex.launch import confined
+from calu.refindex.model import ReferenceIndex, Referrers, Unit
 from calu.refindex.search import checkout_files
 from calu.session import dependents, events
+from calu.session.shared import log
 from calu.unit_texts import OutlineUnit
 
 if TYPE_CHECKING:
@@ -246,6 +252,119 @@ async def _around(session: Session, checkout: Checkout) -> UnitsAround | None:
             return [None] * len(places)
 
     return around
+
+
+class GraphUsers:
+    """The users of a unit for the honesty graph: codalu's answer, else another index's.
+
+    The graph is a view and blocks nothing, so this index asks codalu also in shadow mode.
+    It brings the present view up to date once, with its first question, and uses that view
+    for the questions that follow.
+    """
+
+    def __init__(self, session: Session, checkout: Checkout, otherwise: ReferenceIndex) -> None:
+        """Remember whom to ask.
+
+        Args:
+            session: The session.
+            checkout: The checkout whose units are asked about.
+            otherwise: The index to ask when codalu has no answer: the session does not
+                use it there, it has no facts for the unit, or the request failed.
+        """
+        self._session = session
+        self._checkout = checkout
+        self._otherwise = otherwise
+        self._view: str | None = None
+
+    async def referrers(self, unit: Unit) -> Referrers:
+        """Find the places that use a unit.
+
+        Side effects: those of `_ledger` and, once, of `ViewLedger.present`; a failure of
+        codalu is noted (`_failed`); otherwise those of the other index.
+
+        Args:
+            unit: The unit.
+
+        Returns:
+            codalu's sites as places (`calu.codalu.lookups.Impact.referrers`) if codalu
+            answered, else what the other index returns. Never raises for a failure of
+            codalu.
+        """
+        ledger = await _ledger(self._session, self._checkout)
+        if ledger is not None:
+            try:
+                async with ledger.lock:
+                    if self._view is None:
+                        self._view = await ledger.present()
+                    impact = await lookups.impact(ledger, self._view, unit)
+            except CodaluError as exc:
+                await _failed(self._session, self._checkout, exc)
+            else:
+                if impact is not None:
+                    return impact.referrers()
+        return await self._otherwise.referrers(unit)
+
+
+async def _shadow(
+    session: Session,
+    checkout: Checkout,
+    change: ContractChange,
+    found: Dependents,
+    search_ms: float,
+) -> None:
+    """Record what codalu would have found for a changed unit, beside what the search found.
+
+    Only with `honesty.codalu.mode` "shadow", and only for a function, method or class: a
+    change of a file's top level is looked up through its importers, which the search
+    reads from the import statements themselves. Nothing here changes which units are
+    judged again. Never raises.
+
+    Side effects: those of `_ledger` and `ViewLedger.present`; asks codalu for the users of
+    the unit in the present view; stores one row (`SessionStore.add_codalu_shadow`), also
+    when codalu has no answer or failed. A failure of codalu is noted (`_failed`). A row
+    that cannot be stored is written to calu's log and does not count as a failure of the
+    session's store.
+
+    Args:
+        session: The session.
+        checkout: The changed unit's checkout.
+        change: The changed unit, with its file relative to the checkout's root.
+        found: What calu's search found for it.
+        search_ms: How long that took, in milliseconds.
+    """
+    if session.config.honesty.codalu.mode != "shadow" or not change.qualname:
+        return
+    try:
+        ledger = await _ledger(session, checkout)
+        if ledger is None:
+            return
+        row = ShadowRow(str(checkout.root), change.path, change.qualname, "no answer")
+        started = anyio.current_time()
+        try:
+            async with ledger.lock:
+                present = await ledger.present()
+                unit = Unit(change.path, change.qualname, change.line)
+                impact = await lookups.impact(ledger, present, unit)
+        except CodaluError as exc:
+            await _failed(session, checkout, exc)
+            row = replace(row, outcome="failed", problem=f"{type(exc).__name__}: {exc}")
+        else:
+            if impact is not None:
+                row = compare(
+                    row.checkout,
+                    row.path,
+                    row.qualname,
+                    found.units,
+                    found.complete,
+                    search_ms,
+                    impact,
+                    (anyio.current_time() - started) * 1000,
+                )
+        # Not through the recorder: a failed write there counts towards stopping the
+        # session, and shadow mode must not be able to do that.
+        await session.store.add_codalu_shadow(row)
+    except Exception:
+        log.exception("comparing codalu with the search failed")
 
 
 async def _outlines(

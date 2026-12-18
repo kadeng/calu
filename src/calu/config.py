@@ -851,11 +851,12 @@ class CodaluConfig(ConfigModel):
     mode: CodaluMode = "off"
     """How far calu relies on codalu. The default, `off`, does not start it.
 
-    `shadow`: codalu runs beside calu's own search for the code that uses a changed unit.
-    The search still decides what is re-checked, and calu records where the two differ.
+    `shadow`: codalu outlines the files of an honesty review, and it runs beside calu's
+    own search for the code that uses a changed unit. The search still decides what is
+    re-checked. calu stores both answers, and `calu codalu shadow` reports them.
 
-    `enforce`: codalu decides what is re-checked. calu's own search is used for files
-    codalu cannot read and whenever codalu fails.
+    `enforce`: not built yet. For now it works like `shadow` without the stored answers:
+    the search decides.
 
     A session falls back to `off` when it finds no codalu program it can use."""
     binary: str = ""

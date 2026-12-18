@@ -23,10 +23,9 @@ See [DESIGN_FINAL.md](DESIGN_FINAL.md) for Codalu's full specification and
   on live edits. Always treat a worker timeout, crash, or non-empty `coverage_gaps` as
   incomplete and fall back to the existing broad search.
 - **Codalu side:** Use `codalu serve` over JSON-RPC 2.0 (`open`, `view`, `changes`,
-  `impact`, `bindings`, `outline`, `release`). A standalone, additive reference-index
-  adapter sketch already exists in `src/calu/refindex/codalu.py` (`CodaluIndex`,
-  `ProtocolVerdictCache`, `compare_indexes`) and can be adapted to whatever refindex
-  interface Calu has after the fork merges.
+  `impact`, `bindings`, `outline`, `release`). Calu's side is the package
+  `src/calu/codalu/`; its shadow comparison is `calu.codalu.shadow`. The earlier adapter
+  sketch `src/calu/refindex/codalu.py` is gone.
 
 ## 2. Supply two views and project scopes per checkout
 
