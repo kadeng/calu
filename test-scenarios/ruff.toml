@@ -1,0 +1,4 @@
+# The scenarios are test input: code that is unformatted, incomplete or wrong on purpose.
+# Excluding every file keeps the repository-wide `ruff check .` and `ruff format --check .`
+# away from them.
+exclude = ["**"]

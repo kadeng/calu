@@ -773,6 +773,7 @@ def _checker_panes(src: Sources, used: set[str]) -> list[Pane]:
             ),
         )
     )
+    honesty.groups.append(Group("codalu", _section_fields(src, "honesty.codalu", used)))
     honesty.groups.append(Group("More", _section_fields(src, "honesty", used)))
     found.append(honesty)
 

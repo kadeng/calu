@@ -1,0 +1,45 @@
+# Calu test scenarios
+
+This directory holds small source projects that Calu's tests in [`../tests/`](../tests/)
+open. Each one is a checkout you can read in an editor, so you see what a test runs against
+without decoding strings in the test. Codalu has its own scenarios in
+[`../lib/codalu/test-scenarios/`](../lib/codalu/test-scenarios/); the ones here are for
+Calu's side.
+
+## Layout
+
+```text
+test-scenarios/
+  codalu/     projects that Calu's Codalu integration reads (calu.codalu)
+```
+
+A scenario is a folder below its category:
+
+- A scenario with one state has its files directly in the folder.
+- A scenario with two states has `before/` and `after/`. For the honesty tests `before/`
+  is the state Calu judged last and `after/` is the checkout on disk now.
+- A `README.md` in the scenario says what the two states are and what differs. It is not
+  part of the project the tests open.
+
+## How tests use them
+
+`tests/unit/scenarios.py` has the helpers:
+
+| Helper | Use |
+|---|---|
+| `copy_scenario(name, dest)` | Copy one state into a temporary directory. A test that needs files on disk works on the copy. |
+| `scenario_files(name)` | Read one state as `path -> text`. |
+| `judged_overlay(name)` | For a scenario with two states: the files of `before/` that `after/` lacks or has with another content, and `None` for the files only `after/` has. This is the overlay that turns the present view into the judged one. |
+
+Tests never change the files here. What stays inline in a test: a case of a few lines, a
+file a test writes while it runs to show a change, and generated input.
+
+## Kept away from the project's tools
+
+The scenarios hold code that is unformatted, incomplete or wrong on purpose.
+
+- **pytest** collects from `tests/` only (`testpaths` in `pyproject.toml`).
+- **ruff** skips every file here: [`ruff.toml`](ruff.toml) excludes `**`.
+- **pyright** includes `src` and `tests` only.
+- A Calu session on this repository should leave the folder out of its honesty checks
+  (`honesty.excluded_paths`), like `lib/codalu/test-scenarios`.

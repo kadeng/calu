@@ -90,6 +90,76 @@ GIT_TIMEOUT_S = 20.0
 """Longest the listing of the files may take."""
 
 
+@dataclass(frozen=True)
+class CheckoutFiles:
+    """The files of one checkout, as `checkout_files` lists them."""
+
+    names: list[str]
+    """The paths relative to the checkout's root, sorted."""
+    by_git: bool
+    """True if git listed them: its tracked files and the untracked ones it does not ignore.
+    False if the directory was walked."""
+    problem: str = ""
+    """Why the files could not be listed; "" if they were. `names` is then empty."""
+
+
+def checkout_files(root: Path, nested: Sequence[str] = ()) -> CheckoutFiles:
+    """List the files of a checkout: what the word search reads and what codalu is given.
+
+    Both take their files from here, so they cannot disagree about what the project is
+    (`lib/codalu/CALU_INTEGRATION_DESIGN.md`, section 6.1).
+
+    In a git repository git lists the files (`git ls-files --cached --others
+    --exclude-standard`). Elsewhere the directory is walked, without directories named
+    `.git` and without directories that hold a `.git` of their own (another repository or a
+    git worktree). Either way the files below `nested` are dropped.
+
+    Side effects: runs git in `root`, for at most `GIT_TIMEOUT_S`, or walks the directory.
+    At level DEBUG the current debug log names the git command and its duration
+    (`calu.debuglog.run`).
+
+    Args:
+        root: The checkout's root directory.
+        nested: Directories below `root`, relative to it, that are checkouts of their own.
+
+    Returns:
+        The files; with `problem` set and no file if git could not be started or ran out
+        of time.
+    """
+    inside = tuple(name.rstrip("/") + "/" for name in nested if name.strip("/."))
+    try:
+        done = debuglog.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=root,
+            capture_output=True,
+            timeout=GIT_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return CheckoutFiles([], False, f"The files could not be listed ({type(exc).__name__}).")
+    by_git = done.returncode == 0
+    if by_git:
+        names = sorted(set(os.fsdecode(done.stdout).split("\0")) - {""})
+    else:
+        names = []
+        for directory, below, files in os.walk(root):
+            relative = os.path.relpath(directory, root)
+            below[:] = [
+                name
+                for name in below
+                if name != ".git" and not os.path.lexists(os.path.join(directory, name, ".git"))
+            ]
+            names.extend(
+                os.path.normpath(os.path.join(relative, name))
+                for name in files
+                if os.path.isfile(os.path.join(directory, name))
+            )
+        names.sort()
+    if inside:
+        names = [name for name in names if not name.startswith(inside)]
+    return CheckoutFiles(names, by_git)
+
+
 @dataclass
 class _Lexed:
     """The tokens of a Python source that `_outside` needs, for any name."""
@@ -341,48 +411,18 @@ class SearchIndex:
     def _files(self) -> tuple[list[str], str]:
         """List the files to search, relative to the project directory.
 
-        In a git repository git lists them. Elsewhere the directory is walked, without
-        directories named `.git` and without directories that hold a `.git` of their own
-        (another repository or a git worktree). Either way the files below `nested` and the
-        files `left_out` names are dropped. At level DEBUG the current debug log names the git
-        command and its duration (`calu.debuglog.run`).
+        These are the checkout's files (`checkout_files`) without the files `left_out`
+        names.
 
         Returns:
             (the paths, sorted; "" or the reason the list is not complete).
         """
-        nested = tuple(name.rstrip("/") + "/" for name in self.nested if name.strip("/."))
-        try:
-            done = debuglog.run(
-                ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                cwd=self.root,
-                capture_output=True,
-                timeout=GIT_TIMEOUT_S,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return [], f"The files could not be listed ({type(exc).__name__})."
-        listed = done.returncode == 0
-        if listed:
-            names = sorted(set(os.fsdecode(done.stdout).split("\0")) - {""})
-        else:
-            names = []
-            for directory, below, files in os.walk(self.root):
-                inside = os.path.relpath(directory, self.root)
-                below[:] = [
-                    name
-                    for name in below
-                    if name != ".git" and not os.path.lexists(os.path.join(directory, name, ".git"))
-                ]
-                names.extend(
-                    os.path.normpath(os.path.join(inside, name))
-                    for name in files
-                    if os.path.isfile(os.path.join(directory, name))
-                )
-            names.sort()
-        if nested:
-            names = [name for name in names if not name.startswith(nested)]
+        found = checkout_files(self.root, self.nested)
+        if found.problem:
+            return [], found.problem
+        names = found.names
         if self.left_out is not None:
-            names = [name for name in names if not self.left_out(name, listed)]
+            names = [name for name in names if not self.left_out(name, found.by_git)]
         if len(names) > MAX_FILES:
             return names[:MAX_FILES], f"Only {MAX_FILES} of {len(names)} files were searched."
         return names, ""

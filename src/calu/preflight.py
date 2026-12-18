@@ -18,6 +18,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from calu import asuser
+from calu.codalu import binary as codalu_binary
 from calu.config import (
     KEYLESS_PREFIXES,
     PROVIDER_KEYS,
@@ -487,6 +488,30 @@ def language_server_warnings(config: Config, workspace: Path | None = None) -> l
         + " With honesty.judging 'units', a file of such a language is judged as one unit. "
         "The code that uses a changed unit is then found by the unit's name alone. "
         "Another server can be named in honesty.language_servers."
+    ]
+
+
+def codalu_warnings(config: Config) -> list[str]:
+    """Warn when the settings ask for codalu and no codalu program is in place.
+
+    Args:
+        config: The session configuration.
+
+    Returns:
+        One warning that names the place looked at (`calu.codalu.binary.locate`), or an
+        empty list. The list is also empty with `honesty.mode` "off" and with
+        `honesty.codalu.mode` "off": the program is then not needed.
+    """
+    honesty = config.honesty
+    if honesty.mode == "off" or honesty.codalu.mode == "off":
+        return []
+    if codalu_binary.locate(honesty.codalu.binary) is not None:
+        return []
+    where = honesty.codalu.binary or str(codalu_binary.SHIPPED)
+    return [
+        f"honesty.codalu.mode is '{honesty.codalu.mode}', but there is no codalu program at "
+        f"`{where}`. The code that uses a changed unit is found by calu's word search alone, "
+        "as with the mode 'off'. honesty.codalu.binary names the program."
     ]
 
 
@@ -1287,7 +1312,7 @@ def warnings(
         `sandbox_off_warnings`, `key_warnings`,
         `unknown_provider_warnings`, `change_warnings`, `network_warnings`,
         `heartbeat_warnings`, `honesty_warnings`, `language_server_warnings`,
-        `cli_model_warnings`, `bedrock_warnings`,
+        `codalu_warnings`, `cli_model_warnings`, `bedrock_warnings`,
         `setting_source_warnings`, `settings_file_sandbox_warnings` and
         `self_approval_warnings`.
     """
@@ -1302,6 +1327,7 @@ def warnings(
         + heartbeat_warnings(config)
         + honesty_warnings(config, checkers)
         + language_server_warnings(config, workspace)
+        + codalu_warnings(config)
         + cli_model_warnings(config)
         + bedrock_warnings(config)
         + setting_source_warnings(config, workspace=workspace)

@@ -19,7 +19,8 @@ find. To find out, some of them start programs or contact services:
 - for a project directory, `git ls-files` there. Each language server found for the
   project's languages is started once to see whether it starts
   (`language_server_findings`). It runs as the session's user, inside bubblewrap if that can
-  start a sandbox;
+  start a sandbox. The codalu program, if there is one, is started the same way and reads
+  the project once (`codalu_findings`);
 - with `--db`, the database, with the user login;
 - with `--keys`, the database with the user login, to read the checker keys kept there
   (`calu.keys`), each provider whose checker key is set, with that key, and AWS STS with the
@@ -31,6 +32,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.util import find_spec
@@ -41,6 +44,10 @@ from dotenv import dotenv_values
 
 from calu import __version__, admin, asuser, launch, logins, preflight
 from calu.changes import default_root
+from calu.codalu import binary as codalu_binary
+from calu.codalu.scope import scope_of
+from calu.codalu.service import REQUEST_TIMEOUT_S as CODALU_REQUEST_TIMEOUT_S
+from calu.codalu.worker import CodaluError, CodaluRefused, Worker
 from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, Config, user_env_file
 from calu.credentials import CredentialStore
 from calu.db import Db, applied_versions, earlier_migrations, migrations
@@ -51,7 +58,9 @@ from calu.db.target import PasswordAuth
 from calu.keys import DatabaseKeys, key_sources
 from calu.launch import RunAs
 from calu.refindex import launch as server_launch
+from calu.refindex.launch import Launcher
 from calu.refindex.lsp import LspClient, LspError
+from calu.refindex.search import checkout_files
 from calu.refindex.servers import CHECKED_LANGUAGES, KNOWN, find_server, project_languages
 
 VERSION_TIMEOUT_S = 10.0
@@ -1171,6 +1180,100 @@ def language_server_findings(
     return findings
 
 
+def codalu_findings(
+    workspace: Path, setting: str | None = None, launcher: Launcher = server_launch.confined
+) -> list[Finding]:
+    """Report the codalu program and what it reads of a project.
+
+    codalu finds the code that uses a changed unit (`calu.codalu`). A session uses it with
+    `honesty.codalu.mode` "shadow" or "enforce"; this report is made whatever that setting
+    says.
+
+    Side effects: runs `git ls-files` in the directory. Runs the program once for its
+    protocol version. Then starts it as a worker, lets it read the project once and stops
+    it. The program runs as `launcher` decides: by default as the session's user, without
+    calu's keys, inside bubblewrap if that can start a sandbox.
+
+    Args:
+        workspace: The project directory.
+        setting: The value of `honesty.codalu.binary`; None for that setting's default.
+        launcher: How the program is started; another one for tests.
+
+    Returns:
+        One finding. It is not ok when no program is at the place the setting names, when
+        the program speaks another protocol version, and when it could not read the
+        project. Otherwise its detail has the time of the first read, the number of files
+        read and of units found, the coverage gaps by cause (the three most frequent), and
+        which of the project's languages (`CHECKED_LANGUAGES`) the program reads.
+    """
+    if setting is None:
+        setting = Config().honesty.codalu.binary
+    binary = codalu_binary.locate(setting)
+    if binary is None:
+        where = setting or str(codalu_binary.SHIPPED)
+        return [
+            Finding(
+                "codalu",
+                False,
+                f"no program at `{where}`",
+                "Only needed with honesty.codalu.mode `shadow` or `enforce`. In a checkout of "
+                "calu's repository: `cargo build --locked --release` in `lib/codalu`, then set "
+                "honesty.codalu.binary to `lib/codalu/target/release/codalu`.",
+            )
+        ]
+    problem = codalu_binary.unusable(binary, workspace, launcher)
+    if problem:
+        return [Finding("codalu", False, problem, "Install the codalu that belongs to this calu.")]
+    files = checkout_files(workspace)
+    if files.problem:
+        return [Finding("codalu", False, f"`{binary}` is usable. {files.problem}")]
+    scope = scope_of(files.names, lambda name: False)
+    suffixes = {
+        suffix: kind.language
+        for kind in KNOWN
+        if kind.language in CHECKED_LANGUAGES
+        for suffix in kind.suffixes
+    }
+    first: dict[str, str] = {}
+    for name in scope.analysis:
+        language = suffixes.get(os.path.splitext(name)[1])
+        if language is not None:
+            first.setdefault(language, name)
+    try:
+        worker = Worker(launcher((str(binary), "serve"), workspace), CODALU_REQUEST_TIMEOUT_S)
+    except CodaluError as exc:
+        return [Finding("codalu", False, str(exc))]
+    read, unread = [], []
+    try:
+        started = time.monotonic()
+        opened = worker.call("open", scope.open_params(workspace))
+        seconds = time.monotonic() - started
+        for language, name in sorted(first.items()):
+            try:
+                worker.call("outline", {"view": opened["view"], "path": name})
+                read.append(CHECKED_LANGUAGES[language])
+            except CodaluRefused:
+                unread.append(CHECKED_LANGUAGES[language])
+    except CodaluError as exc:
+        return [Finding("codalu", False, f"`{binary}` could not read the project: {exc}")]
+    finally:
+        worker.close()
+    causes = Counter(str(gap.get("cause") or "read error") for gap in opened["coverage_gaps"])
+    gaps = "no coverage gap"
+    if causes:
+        shown = "; ".join(f"{count} x {cause}" for cause, count in causes.most_common(3))
+        gaps = f"{sum(causes.values())} coverage gap(s) ({shown})"
+    detail = (
+        f"`{binary}` read {opened['files']} of {len(scope.analysis)} file(s) in "
+        f"{seconds:.1f} s: {opened['units']} units, {gaps}"
+    )
+    if read:
+        detail += f". It reads {', '.join(read)}"
+    if unread:
+        detail += f". It does not read {', '.join(unread)}: calu's word search covers those"
+    return [Finding("codalu", True, detail)]
+
+
 def workspace_findings(workspace: Path) -> list[Finding]:
     """Check one project directory.
 
@@ -1181,9 +1284,10 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         Findings for the directory itself and for whether it is a git repository. The
         changeset checker and the commit links need git. The rest covers the sandbox the CLI
         would build here (`posture_findings`), the sandbox entries of the settings files that
-        would keep a session from starting (`settings_file_findings`), the language servers of
-        the project's languages (`language_server_findings`), and the permission mode when a
-        settings file of the project sets it, with that file taken into account.
+        would keep a session from starting (`settings_file_findings`), the codalu program
+        (`codalu_findings`), the language servers of the project's languages
+        (`language_server_findings`), and the permission mode when a settings file of the
+        project sets it, with that file taken into account.
     """
     mode: list[Finding] = []
     if workspace.is_dir() and preflight.expected_permission_mode(Config(), workspace=workspace)[
@@ -1210,6 +1314,7 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         ),
         *posture_findings(workspace),
         *settings_file_findings(workspace),
+        *(codalu_findings(workspace) if workspace.is_dir() else []),
         *(language_server_findings(workspace) if workspace.is_dir() else []),
         *mode,
     ]
