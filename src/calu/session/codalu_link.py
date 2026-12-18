@@ -23,6 +23,7 @@ answer:
 checkout. It does not raise.
 """
 
+import os
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -141,6 +142,8 @@ def _scope(session: Session, checkout: Checkout, also: frozenset[str]) -> Scope:
         raise CodaluError(found.problem)
     state = session._states.get(root)
     listed = frozenset(found.names)
+    # The root as text: `left_out` runs once per file of the checkout.
+    above = os.fspath(root)
 
     def left_out(name: str) -> bool:
         """Say whether the honesty checks leave a file of the checkout out.
@@ -153,7 +156,7 @@ def _scope(session: Session, checkout: Checkout, also: frozenset[str]) -> Scope:
         """
         if state is None:
             return False
-        return state.left_out(state.key(root / name), found.by_git and name in listed)
+        return state.left_out(state.key(os.path.join(above, name)), found.by_git and name in listed)
 
     return scope_of([*found.names, *also], left_out)
 
