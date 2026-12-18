@@ -115,8 +115,9 @@ def test_the_doctor_reads_a_project_with_the_real_program(tmp_path: Path) -> Non
 
 def test_a_session_is_warned_only_when_the_mode_needs_a_missing_program(tmp_path: Path) -> None:
     """With honesty on and `honesty.codalu.mode` "shadow", a missing program gives one
-    warning that names the place. No warning with the codalu mode "off", with honesty
-    "off", or with a program at the named place."""
+    warning that names the place. So does the default mode, "outline", when only the
+    place is set. No warning with the codalu mode "off", with honesty "off", or with a
+    program at the named place."""
     missing = str(tmp_path / "codalu")
 
     def warnings(honesty: str, mode: str, binary: str) -> list[str]:
@@ -137,6 +138,11 @@ def test_a_session_is_warned_only_when_the_mode_needs_a_missing_program(tmp_path
 
     (warning,) = warnings("track", "shadow", missing)
     assert f"no codalu program at `{missing}`" in warning and "'shadow'" in warning
+    by_default = Config.model_validate(
+        {"honesty": {"mode": "track", "codalu": {"binary": missing}}}
+    )
+    (unset,) = preflight.codalu_warnings(by_default)
+    assert f"no codalu program at `{missing}`" in unset and "'outline'" in unset
     assert warnings("track", "off", missing) == []
     assert warnings("off", "enforce", missing) == []
     assert warnings("enforce", "enforce", str(FAKE)) == []

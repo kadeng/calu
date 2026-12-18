@@ -1050,8 +1050,8 @@ def codalu_findings(
     """Report the codalu program and what it reads of a project.
 
     codalu names the units of a file for the honesty review and finds the code that uses a
-    changed unit (`calu.codalu`). A session uses it with `honesty.codalu.mode` "shadow",
-    the default, or "enforce"; this report is made whatever that setting says.
+    changed unit (`calu.codalu`). A session uses it with every `honesty.codalu.mode` but
+    "off"; this report is made whatever that setting says.
 
     Side effects: runs `git ls-files` in the directory. Runs the program once for its
     protocol version. Then starts it as a worker, lets it read the project once and stops

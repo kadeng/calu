@@ -180,35 +180,37 @@ Where it stands:
   their file, fast lookups for a scope listed file by file, and the rule for a declared
   `Callable` above.
 
-**The owner answered Q23 to Q29 on 2026-12-18** (requirement 113, PLAN D345). He also
-said: the branch is not merged to `main` yet, for a reason he will explain, and no
-implementation round starts until something else is done first, which he will explain
-too. So nothing below is started. The work his answers leave:
+**The owner answered Q23 to Q29 on 2026-12-18** (requirement 113, PLAN D345), and the
+same day gave the go for the round his answers leave (PLAN D346). The branch goes to
+`main` once it is good, and the owner said that good includes a UI test. A push to
+`main` still needs his go. The round, in this order:
 
-1. Locking: a command a person allowed after an escalation is examined again under its
-   locks when its worktree changed meanwhile (today a warning only, `locking.md`
-   decision 23). The checkers examine it first, and the person is asked again only if
-   they escalate.
-2. The evaluation case `running-a-file-a-background-subagent-is-rewriting` is no
+1. Done: `honesty.codalu.mode` has a fourth value, "outline", and it is the default
+   (codalu for the outlines, the word search decides, nothing recorded). The web form
+   and the VSCode dialog offer the four values; both are tested below the UI, and the
+   UI test of step 5 has to switch the mode in both by hand.
+2. To build: `install.sh` installs the pinned Rust compiler and builds codalu from the
+   sources of the given repository and ref, by default and also in a root installation.
+   It uses an existing rustup or cargo and never changes one; where there is none, the
+   pinned toolchain goes into a directory of calu's own (`notes/open-questions.md`
+   has the reading the owner let stand).
+3. To build: locking. A command a person allowed after an escalation is examined again
+   under its locks when its worktree changed meanwhile (today a warning only,
+   `locking.md` decision 23). The checkers examine it first, and the person is asked
+   again only if they escalate.
+4. To do: the evaluation case `running-a-file-a-background-subagent-is-rewriting` is no
    critical case while locking is off.
-3. Not in this workstream, and the 60 s hold after a failed review stays until it is
-   built (the owner, later the same day): no edit is applied in a worktree while its
-   review runs. The intended behaviour is section 16 of
-   `notes/change-review-design.md`, and it is in the backlog. One thing to fix when
-   that code is touched: the doc comment of `review_runs.REVIEW_RETRY_S` says
-   "escalated" where the gate denies.
-4. `install.sh` installs the pinned Rust compiler and builds codalu from the sources of
-   the given repository and ref, by default and also in a root installation. It may
-   use an existing Rust toolchain and never replaces one without the user's explicit
-   authorization.
-5. A switch for `honesty.codalu.mode` in the VSCode extension. The setting exists and
-   the web interface's settings form has it; check both by hand as well.
-6. Backlog, not this workstream: the human diffs that did not show up for the owner.
+5. To do: the UI test of the branch (`agent/ui-test/scenarios/07-codalu.md`), with the
+   mode switched in the web form and in the VSCode dialog.
 
-Two points are still open in `notes/open-questions.md`: which value of
-`honesty.codalu.mode` is the default until "enforce" is (the owner takes "shadow" for a
-testing mode, and it is the default today), and Claude's reading of "not replace an
-existing rust toolchain".
+Not in this workstream:
+
+- The 60 s hold after a failed review stays until this is built: no edit is applied in
+  a worktree while its review runs. The intended behaviour is section 16 of
+  `notes/change-review-design.md`, and it is in the backlog. One thing to fix when that
+  code is touched: the doc comment of `review_runs.REVIEW_RETRY_S` says "escalated"
+  where the gate denies.
+- The human diffs that did not show up for the owner are in the backlog.
 
 Still waiting for the owner:
 

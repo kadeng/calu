@@ -953,6 +953,7 @@ One setting decides how much Codalu is trusted. Every step up is a decision per 
 | `honesty.codalu.mode` | Outlines | Users of a changed unit |
 |---|---|---|
 | `off` | none: files are judged whole | search + judge |
+| `outline` (added 2026-12-18, the default) | Codalu | search + judge; Codalu isn't asked and nothing is logged |
 | `shadow` | Codalu | search + judge **enforces**, unchanged; Codalu runs beside it and every difference is logged |
 | `enforce` | Codalu | Codalu, with the fallback on failures and for files without facts |
 
@@ -1401,7 +1402,8 @@ of two ways, and gets its outlines from one place:
   honesty.codalu.mode     outlines of a file            users of a changed unit
   ─────────────────────   ───────────────────────────   ──────────────────────────────
   off, or no program      none: the file is one unit    word search, then the judge
-  shadow (the default)    Codalu                        word search, then the judge;
+  outline (the default)   Codalu                        word search, then the judge
+  shadow                  Codalu                        word search, then the judge;
                                                         Codalu beside it, for the record
   enforce                 Codalu                        Codalu and the sweep; the search
                                                         where Codalu does not decide
@@ -1410,7 +1412,7 @@ of two ways, and gets its outlines from one place:
 | Concept (sections 4 and 6.9) | Built | Why |
 |---|---|---|
 | `install.sh` builds Codalu whenever no prebuilt program fits | It builds only with `--with-codalu`, and installs no compiler | A root installation would otherwise start to compile third-party crates as root without being asked. Question Q29 has the choice for the owner. |
-| `shadow` is the default where the binary is present | `shadow` is the default everywhere. A session that finds no program says so in one warning when it starts and behaves as with `off` | A default that depends on a file would be a setting nobody can read off the configuration. The warning tells an installation without the program what it loses and how to end the warning. |
+| `shadow` is the default where the binary is present | `outline` is the default everywhere since 2026-12-18 (before that: `shadow`). A session that finds no program says so in one warning when it starts and behaves as with `off` | A default that depends on a file would be a setting nobody can read off the configuration. The warning tells an installation without the program what it loses and how to end the warning. `shadow` costs a second lookup and a model call per changed unit that change no result, and the owner wants it for testing only. `outline` keeps what a session does by default and stores nothing. |
 | `_follow_command_changes` goes (section 4.1) | It stays | It serves `honesty.judging = "edits"`, where `changes` isn't used (section 6.2). Without it a contract that a shell command changed would get no users in that setting. It goes when `changes` serves that setting too. |
 | `CodeNavigator` loses three methods | The interface is gone, with `navigator.py`. `Position` moved into `lsp.py` | `NavigatorIndex` was its only user. |
 | A slimmed `LspNavigator` (start, readiness, `hold`, `hover`, `definitions`) | It keeps start, readiness, `definitions`, `changed`, `close` and `retire`. `hold` and `hover` aren't built | They belong to the type oracle (section 7), which isn't built. |

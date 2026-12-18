@@ -1230,6 +1230,20 @@ broken down or extended. Derived requirements and design decisions belong in
     document this intended behavior and keep the 60s timeout until it can be properly
     resolved." This replaces "Block retries for 3 seconds, not more" above for now.
 
+    The go for the next implementation round (the same day). Claude had asked four
+    things: whether what had to happen before the round was done; which value of
+    `honesty.codalu.mode` is the default until "enforce" is, with the recommendation of
+    a fourth value that uses codalu for the outlines only; its reading of "not replace
+    an existing rust toolchain"; and it had listed that the evaluation case
+    `running-a-file-a-background-subagent-is-rewriting` is no critical case while
+    locking is off. The owner: "1.) Yes, that was it, once this branch is good, it can
+    go to main. But by good, I mean also tested in a UI test. I agree with your
+    recommendation under 2, add that fourth variant. Ensure that we can switch among
+    the four with a config setting that's accessible through the settings dialog in
+    the web UI and VSCode extension. 3.) As mentioned, implement that. 4.) Correct,
+    this is basically the scenario locking is solving, so unless you have a perfect
+    and simple lock-free solution, that's the tradeoff I accept."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

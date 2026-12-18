@@ -59,6 +59,24 @@ describe('settings model', () => {
     expect(controlKind({ kind: 'choice', choices: [] })).toBe('text');
   });
 
+  it('offers the four codalu modes as a select in the honesty section', () => {
+    // The row as `ide.settings.get` sends it for `honesty.codalu.mode` (tests/db/test_ide_bridge_db.py).
+    const modes = ['off', 'outline', 'shadow', 'enforce'];
+    const sent = [
+      row('honesty', 'section', { description: 'Code honesty.' }),
+      row('honesty.codalu', 'section', { description: 'codalu' }),
+      row('honesty.codalu.mode', 'choice', { type: 'one of `off`, `outline`, `shadow`, `enforce`', choices: modes, value: 'outline', default: '"outline"', default_value: 'outline' }),
+      row('honesty.codalu.binary', 'text', { value: '' }),
+    ];
+    const [honesty] = buildSections(sent);
+    expect(honesty.rows.map((r) => r.key)).toEqual(['honesty.codalu.mode', 'honesty.codalu.binary']);
+    // No empty entry: the setting always has one of the four values.
+    expect(honesty.rows[0]).toMatchObject({ label: 'Codalu › mode', control: 'select', choices: modes, value: 'outline', modified: false });
+    expect(buildSections(sent, 'codalu mode')[0].rows.map((r) => r.key)).toEqual(['honesty.codalu.mode']);
+    expect(parseControlValue(honesty.rows[0], 'enforce')).toEqual({ ok: true, value: 'enforce' });
+    expect(parseControlValue(honesty.rows[0], 'sometimes').ok).toBe(false);
+  });
+
   it('groups rows by the first key segment, in calu\'s order, without the section rows', () => {
     const sections = buildSections(rows);
     expect(sections.map((s) => [s.id, s.rows.map((r) => r.key)])).toEqual([

@@ -2630,7 +2630,8 @@ in milliseconds. The setting `honesty.codalu.mode` says how far a session relies
 | `honesty.codalu.mode` | Outlines of files | The code that uses a changed unit |
 |---|---|---|
 | `off` | none: with `honesty.judging` "units" every changed file is judged as one unit | the search described above |
-| `shadow` (the default) | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers |
+| `outline` (the default) | from Codalu | the search described above. Codalu is not asked |
+| `shadow` | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers. This costs time and model calls that change no result; it is for comparing the two before a switch to `enforce` |
 | `enforce` (experimental) | from Codalu | Codalu decides. The search described above answers where Codalu has no answer |
 
 Calu looks for the Codalu program inside its own package. The install script puts it there
