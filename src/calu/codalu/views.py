@@ -27,6 +27,8 @@ Two rules keep a session from waiting on a worker that does not work:
   `present()` starts from the disk.
 """
 
+import re
+import time
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -34,12 +36,81 @@ from typing import Any
 
 import anyio
 
+from calu import debuglog
 from calu.codalu.scope import Scope
 from calu.codalu.service import CodaluService
-from calu.codalu.worker import CodaluError, CodaluLost
+from calu.codalu.worker import CodaluError, CodaluLost, CodaluRefused
 
 FAILURES_ALLOWED = 2
 """How many requests of one session may go without a reply before its ledger gives up."""
+
+
+VIEW_ID_CHARS = 12
+"""How much of a view's id a line of the debug log shows. The id is a SHA-256 in hex."""
+
+NAMES_SHOWN = 3
+"""Up to how many strings of a list parameter a line of the debug log writes out."""
+
+_VIEW_ID = re.compile(r"[0-9a-f]{64}")
+
+
+def _short(value: str) -> str:
+    """Shorten one value for a line of the debug log.
+
+    Args:
+        value: The value as text.
+
+    Returns:
+        The first `VIEW_ID_CHARS` characters of a view's id; any other value as
+        `calu.debuglog.cut` leaves it.
+    """
+    return value[:VIEW_ID_CHARS] if _VIEW_ID.fullmatch(value) else debuglog.cut(value)
+
+
+def asked(method: str, params: Mapping[str, Any]) -> str:
+    """Name a request to codalu for a line of the debug log.
+
+    Args:
+        method: The method.
+        params: Its parameters.
+
+    Returns:
+        The method and each parameter as "name=value". A view's id is cut to its first
+        `VIEW_ID_CHARS` characters, and any other long value as `calu.debuglog.cut` does.
+        A list of up to `NAMES_SHOWN` strings, such as the targets of an `impact`, is
+        written out. A longer list and a mapping, such as the files of an `open` or the
+        texts of a `view`, are given by their length alone. So no file's text gets into
+        the log.
+    """
+    parts = [method]
+    for name, value in params.items():
+        if isinstance(value, list) and len(value) <= NAMES_SHOWN:  # pyright: ignore[reportUnknownArgumentType]
+            names = ",".join(_short(str(item)) for item in value)  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+            parts.append(f"{name}={names}")
+        elif isinstance(value, (list, tuple, dict, set, frozenset)):
+            parts.append(f"{name}={len(value)}")  # pyright: ignore[reportUnknownArgumentType]
+        else:
+            parts.append(f"{name}={_short(str(value))}")
+    return " ".join(parts)
+
+
+def answered(result: Mapping[str, Any]) -> str:
+    """Say what a reply of codalu holds, for a line of the debug log.
+
+    Args:
+        result: The result of the reply.
+
+    Returns:
+        The view the reply names, if it names one, and the length of each list in it, such
+        as "7 sites, 0 coverage_gaps"; "answered" for a reply with neither.
+    """
+    parts = [f"view {_short(str(result['view']))}"] if "view" in result else []
+    parts += [
+        f"{len(value)} {name}"  # pyright: ignore[reportUnknownArgumentType]
+        for name, value in result.items()
+        if isinstance(value, list)
+    ]
+    return ", ".join(parts) or "answered"
 
 
 class ViewLedger:
@@ -112,7 +183,8 @@ class ViewLedger:
         Side effects: lists the checkout's files (`scope`). Opens the checkout in the
         worker if the ledger holds no view, the worker was started again, or the scope
         changed since the view was opened; otherwise asks the worker to read the changed
-        files again. Frees the view it replaces.
+        files again. Frees the view it replaces. An opening is written to the current
+        debug log at level INFO, with the reason, the number of files and the time.
 
         Args:
             also: Files, relative to the checkout's root, that the scope has to hold though
@@ -134,12 +206,24 @@ class ViewLedger:
         scope = await anyio.to_thread.run_sync(self._scope, frozenset(also))
         self._forget_if_restarted()
         if self._present is None or scope != self._opened:
+            if self._opened is None:
+                why = "the session holds no view of it"
+            elif scope != self._opened:
+                why = "a file was added or removed, or an import root changed"
+            else:
+                why = "the view was lost with its worker"
+            started = time.monotonic()
             await self._free(self._present)
             self._present = None
             reply = await self._call("open", scope.open_params(self.root), fresh=True)
             self._opened = scope
             self._files = frozenset(scope.analysis)
             self._present = str(reply["view"])
+            debuglog.current().info(
+                f"codalu: opened {self.root} ({why}): {len(scope.analysis)} file(s) read, "
+                f"users reported in {len(scope.judgement)}",
+                time.monotonic() - started,
+            )
             return self._present
         earlier = self._present
         refresh: dict[str, Any] = {"base": earlier}
@@ -216,6 +300,9 @@ class ViewLedger:
 
         Side effects: a request without a reply raises `failures` and drops the present
         view, unless the worker was lost before by someone else (`CodaluLost.stale`).
+        Writes one line per request to the current debug log (`asked`, `answered`): a
+        reply and a refusal at level DEBUG with the time, a request without a reply at
+        WARNING, and one about views of a worker that has ended at INFO.
 
         Args:
             method: The method.
@@ -235,13 +322,33 @@ class ViewLedger:
                 f"codalu gave no reply to {FAILURES_ALLOWED} requests of this session; "
                 "it is not asked again"
             )
+        dlog = debuglog.current()
+        started = time.monotonic()
         try:
             reply = await self.service.call(method, params, 0 if fresh else self._generation)
         except CodaluLost as exc:
             self._present = None
-            if not exc.stale:
+            took = time.monotonic() - started
+            if exc.stale:
+                dlog.info(f"codalu: {asked(method, params)}: not sent: {exc}", took)
+            else:
                 self.failures += 1
+                dlog.warning(
+                    f"codalu: {asked(method, params)}: no reply: {exc} (failure "
+                    f"{self.failures} of {FAILURES_ALLOWED} of this session)",
+                    took,
+                )
             raise
+        except CodaluRefused as exc:
+            dlog.debug(
+                f"codalu: {asked(method, params)}: refused: {exc}", time.monotonic() - started
+            )
+            raise
+        if dlog.debug_on:
+            dlog.debug(
+                f"codalu: {asked(method, params)}: {answered(reply.result)}",
+                time.monotonic() - started,
+            )
         if fresh:
             self._generation = reply.generation
         return reply.result

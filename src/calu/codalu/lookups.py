@@ -654,7 +654,9 @@ class Uses:
     not show."""
 
 
-async def uses(ledger: ViewLedger, view: str, path: str, name: str) -> Uses | None:
+async def uses(
+    ledger: ViewLedger, view: str, path: str, name: str, module: str | None = None
+) -> Uses | None:
     """Ask codalu what a unit of a view calls or reads.
 
     Args:
@@ -663,6 +665,8 @@ async def uses(ledger: ViewLedger, view: str, path: str, name: str) -> Uses | No
         path: The unit's file, relative to the checkout's root.
         name: The unit's name in codalu's outline of the file (`OutlineUnit.name`, with a
             suffix like "#2" for a second definition); "" for the file's top level.
+        module: The id of the file's module in this view, as `module_of` returns it, for
+            a caller that asks about several units of one file. None asks codalu for it.
 
     Returns:
         What the unit uses; an empty `Uses` for a unit without such a place. None if
@@ -672,10 +676,10 @@ async def uses(ledger: ViewLedger, view: str, path: str, name: str) -> Uses | No
     Raises:
         CodaluLost: No reply came.
     """
-    reply = await _Outlines(ledger, view).reply(path)
-    if reply is None or not reply["module"]:
+    if module is None:
+        module = await module_of(ledger, view, path)
+    if not module:
         return None
-    module = str(reply["module"])
     target = f"{module}.{name}" if name else module
     try:
         rows = (await ledger.ask("callees", view=view, target=target))["callees"]

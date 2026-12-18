@@ -25,6 +25,7 @@ checkout. It does not raise.
 
 import os
 import time
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -169,20 +170,24 @@ async def _failed(session: Session, checkout: Checkout, exc: CodaluError) -> Non
 
     Side effects: an unusable program switches codalu off for the session, with one
     warning (`_switch_off`). When the checkout's ledger has given up, one warning says so.
-    Every failure is written to the session's debug log.
+    Every failure is written to the session's debug log at level WARNING.
 
     Args:
         session: The session.
         checkout: The checkout the request was about.
         exc: What the request raised.
     """
-    session._debug.info(f"honesty: codalu: {checkout.root}: {type(exc).__name__}: {exc}")
+    session._debug.warning(f"honesty: codalu: {checkout.root}: {type(exc).__name__}: {exc}")
     if isinstance(exc, CodaluUnusable):
         await _switch_off(session, str(exc))
         return
     ledger = session._codalu.get(checkout.root)
     if ledger is not None and ledger.given_up and checkout.root not in session._codalu_gave_up:
         session._codalu_gave_up.add(checkout.root)
+        session._debug.warning(
+            f"honesty: codalu: {checkout.root}: not asked again in this session; the "
+            "word search decides from now on"
+        )
         await events._emit_safely(
             session,
             Log(level="warning", message=CODALU_GAVE_UP.format(root=checkout.root, why=exc)),
@@ -192,8 +197,8 @@ async def _failed(session: Session, checkout: Checkout, exc: CodaluError) -> Non
 async def _switch_off(session: Session, why: str) -> None:
     """Stop using codalu in this session and say so once.
 
-    Side effects: sets `Session._codalu_off`, gives the ledgers back and emits one `log`
-    event of level "warning".
+    Side effects: sets `Session._codalu_off`, gives the ledgers back, emits one `log`
+    event of level "warning" and writes a WARNING to the debug log.
 
     Args:
         session: The session.
@@ -202,6 +207,7 @@ async def _switch_off(session: Session, why: str) -> None:
     if session._codalu_off:
         return
     session._codalu_off = why
+    session._debug.warning(f"honesty: codalu is switched off for this session: {why}")
     await _close(session)
     await events._emit_safely(session, Log(level="warning", message=CODALU_OFF.format(why=why)))
 
@@ -575,7 +581,10 @@ async def _enforced(
     such as a property's setter, has the suffix "#2", as in the outlines of a review.
 
     Side effects: those of `_ledger` and `_users`; for a gap, `git ls-files` and reading
-    the named files. A failure of codalu is noted (`_failed`).
+    the named files. A failure of codalu is noted (`_failed`). In "enforce" mode each
+    call writes one line to the debug log at level INFO: either codalu's sites by
+    answer, the number of units to judge again, what the sweep did and the time, or
+    that the word search decides and why (a timeout at WARNING).
 
     Args:
         session: The session.
@@ -591,30 +600,70 @@ async def _enforced(
         out; codalu has no answer for the unit; its answer has a coverage gap that
         names no file; or the language calls the unit by a convention (`_by_convention`).
     """
-    if session.config.honesty.codalu.mode != "enforce" or not change.qualname:
+    if session.config.honesty.codalu.mode != "enforce":
+        return None
+    dlog = session._debug
+    started = time.monotonic()
+
+    def searched(why: str, failed: bool = False) -> None:
+        """Write to the debug log that the word search decides this unit.
+
+        Args:
+            why: The reason codalu does not decide.
+            failed: True writes the line at WARNING, for a reason that is a failure.
+        """
+        text = f"honesty: users of {change.cause}: the word search decides: {why}"
+        (dlog.warning if failed else dlog.info)(text, time.monotonic() - started)
+
+    if not change.qualname:
+        searched("codalu is not asked about the top level of a file")
         return None
     ledger = await _ledger(session, checkout)
     if ledger is None:
+        searched(
+            "the session does not use codalu in this checkout"
+            + (f" ({session._codalu_off})" if session._codalu_off else "")
+        )
         return None
     try:
         with anyio.fail_after(max(limit, 0.001)):
             impact, swept = await _users(session, checkout, ledger, change)
     except TimeoutError:
-        session._debug.info(f"honesty: codalu ran out of time for {change.cause}")
+        searched(f"codalu and the sweep ran out of their time ({limit:.1f} s)", failed=True)
         return None
     except CodaluError as exc:
         await _failed(session, checkout, exc)
+        searched(f"the request to codalu failed ({type(exc).__name__})", failed=True)
         return None
-    unread = None if impact is None else impact.unread()
-    if impact is None or unread is None:
+    if impact is None:
+        searched(
+            "codalu has no answer for this unit: it does not read the file or names no such unit"
+        )
+        return None
+    unread = impact.unread()
+    if unread is None:
+        searched("codalu's answer has a coverage gap that names no file")
         return None
     if _by_convention(change, impact):
+        searched("the language calls this unit by a convention, and codalu reports no such use")
         return None
     units = impact.remaining(swept.dismissed if swept else ())
     notes = ["from codalu", _sweep_note(swept)]
     if unread:
         units |= await _searched(session, checkout, change, unread)
         notes.append(f"{len(unread)} file(s) with a coverage gap searched by word")
+    if dlog.info_on:
+        counts = Counter(site.answer for site in impact.sites)
+        answers = ", ".join(f"{counts[answer]} {answer}" for answer in sorted(counts)) or "none"
+        parts = [
+            f"sites: {answers}",
+            f"{len(units)} unit(s) to judge again",
+            *(note for note in notes[1:] if note),
+        ]
+        dlog.info(
+            f"honesty: users of {change.cause}: codalu decides: " + "; ".join(parts),
+            time.monotonic() - started,
+        )
     return Dependents(tuple(sorted(units)), problem="; ".join(note for note in notes if note))
 
 
@@ -748,7 +797,8 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
 
     Side effects: those of `_ledger` and `ViewLedger.present`; for a coverage gap those
     of `_searched`, while the ledger's lock is held; a failure of codalu is noted
-    (`_failed`).
+    (`_failed`). In "enforce" mode one line of the debug log at level INFO says how many
+    such names were found, for how many files the lookup failed, and the time.
 
     Args:
         session: The session.
@@ -762,6 +812,7 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
     """
     if session.config.honesty.codalu.mode != "enforce":
         return [], set()
+    started = time.monotonic()
     by_checkout: dict[Path, tuple[Checkout, list[tuple[ReviewFile, str]]]] = {}
     for file in files:
         checkout, local = dependents._checkout_path(session, file.path)
@@ -842,6 +893,14 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
         except CodaluError as exc:
             await _failed(session, checkout, exc)
             failed.update(file.path for file, _local in entries)
+    first = ", ".join(f"{entry.path}:{entry.name}" for entry in found[:5])
+    session._debug.info(
+        "honesty: review: names that mean another unit than in the judged state: "
+        f"{len(found)} with code to judge again"
+        + (f" (the first: {first})" if found else "")
+        + (f"; the lookup failed for {len(failed)} file(s), which do not settle" if failed else ""),
+        time.monotonic() - started,
+    )
     return found, failed
 
 
@@ -862,7 +921,8 @@ async def _shadow(
     Side effects: those of `_ledger` and `_users`; stores one row
     (`SessionStore.add_codalu_shadow`), also when codalu has no answer or failed. A
     failure of codalu is noted (`_failed`). A row that cannot be stored is written to
-    calu's log and does not count as a failure of the session's store.
+    calu's log and does not count as a failure of the session's store. A stored row gets
+    a line in the debug log at level DEBUG, with codalu's outcome and the time.
 
     Args:
         session: The session.
@@ -902,6 +962,11 @@ async def _shadow(
         # Not through the recorder: a failed write there counts towards stopping the
         # session, and shadow mode must not be able to do that.
         await session.store.add_codalu_shadow(row)
+        session._debug.debug(
+            f"honesty: shadow: users of {change.cause}: row stored, codalu's outcome: "
+            f"{row.outcome}",
+            anyio.current_time() - started,
+        )
     except Exception:
         log.exception("comparing codalu with the search failed")
 
@@ -1020,9 +1085,10 @@ async def _uses(
                         # The review names files from the session's directory, codalu
                         # from the checkout's root.
                         above = file.path[: -len(local)] if file.path.endswith(local) else ""
+                        module = await lookups.module_of(ledger, view, local)
                         for name in plans[file.path].judge:
                             asked += 1
-                            answer = await lookups.uses(ledger, view, local, name)
+                            answer = await lookups.uses(ledger, view, local, name, module)
                             if answer is None or not (answer.callees or answer.unresolved):
                                 continue
                             found[file.path, name] = UnitUses(
