@@ -6,8 +6,8 @@ a sequence of saves from `agent/records/notes/units-review-soundness.md` (sectio
 `honesty.judging` "units" and ends with a command that runs project code. One test,
 `test_a_command_is_refused_after_the_saves_of_a_scenario`, runs in the mode "edits" too.
 The scripted models answer from what a request shows them, so a test passes only if the
-review showed the change that matters. No real model is called, and no language server is
-started: each file is one unit here.
+review showed the change that matters. No real model is called. Without the fixture
+`outlined` nothing outlines a file, so each file is one unit.
 
 Every test writes small Python files below the test repository.
 """
@@ -504,25 +504,20 @@ async def test_a_caller_that_its_file_s_diff_does_not_show_is_judged(repo: Path)
 
 
 def with_outline(session: Session, monkeypatch: pytest.MonkeyPatch) -> PythonOutline:
-    """Give the session an outline of Python files, and no language server.
+    """Give the session an outline of Python files, without codalu.
 
     The stand-in answers the review's question for the units of a file. The lookup of the
-    code that uses a unit gets no index beside the word search.
+    code that uses a unit gets the word search alone.
 
     Args:
-        session: The session.
-        monkeypatch: Replaces `calu.session.dependents._navigator_for` for the test, for
-            every session.
+        session: The session, unused: the stand-in answers for every session.
+        monkeypatch: Replaces `calu.session.codalu_link._outlines` for the test.
 
     Returns:
         The stand-in.
     """
     index = PythonOutline()
-    monkeypatch.setattr(
-        session_dependents,
-        "_navigator_for",
-        lambda _session, path, keep=False: index if keep else None,
-    )
+    monkeypatch.setattr(codalu_link, "_outlines", index.outlines)
     return index
 
 
@@ -530,10 +525,10 @@ type Outlined = Callable[[Session], None]
 """Gives a session its source of outlines (the fixture `outlined`)."""
 
 
-@pytest.fixture(params=["navigator", "codalu", "codalu-enforce"])
+@pytest.fixture(params=["stand-in", "codalu", "codalu-enforce"])
 def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Outlined]:
-    """Run a test three times: with outlines from a stand-in navigator, from codalu, and
-    from codalu while it also decides which units use a changed unit.
+    """Run a test three times: with outlines from a stand-in, from codalu, and from codalu
+    while it also decides which units use a changed unit.
 
     All three have to give the per-unit review the same units, and in these tests codalu
     and the word search find the same users. So every test that takes this fixture checks
@@ -544,29 +539,29 @@ def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
     fails the run if codalu outlined no file: the test would then have passed without it.
 
     Args:
-        request: Names the run: "navigator", "codalu" or "codalu-enforce".
-        monkeypatch: Replaces `calu.session.dependents._navigator_for` for the test. In
-            the "codalu" run it also makes the session start codalu without a sandbox and
-            counts the files `codalu_link._outlines` outlined.
+        request: Names the run: "stand-in", "codalu" or "codalu-enforce".
+        monkeypatch: Replaces `calu.session.codalu_link._outlines` for the test: with the
+            stand-in's, or in the "codalu" runs with a function that counts the files
+            codalu outlined. In those runs it also makes the session start codalu without
+            a sandbox.
 
     Yields:
-        A function that sets a session up for the run. For "navigator" it is
-        `with_outline`. For "codalu" it switches `honesty.codalu.mode` to "shadow" with
-        the built program, for "codalu-enforce" to "enforce". Both leave the session
-        without any navigator, so that a unit the test sees judged can only come from
-        codalu's outline.
+        A function that sets a session up for the run. For "stand-in" it is
+        `with_outline`, which outlines Python text with Python's own parser and needs no
+        codalu program. For "codalu" it switches `honesty.codalu.mode` to "shadow" with
+        the built program, for "codalu-enforce" to "enforce".
     """
-    if request.param == "navigator":
+    if request.param == "stand-in":
 
-        def use_navigator(session: Session) -> None:
-            """Give the session the stand-in navigator.
+        def use_stand_in(session: Session) -> None:
+            """Give the session the stand-in's outlines.
 
             Args:
                 session: The session.
             """
             with_outline(session, monkeypatch)
 
-        yield use_navigator
+        yield use_stand_in
         return
     if not CODALU.is_file():
         pytest.skip("codalu is not built")
@@ -593,7 +588,6 @@ def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
         Args:
             session: The session.
         """
-        monkeypatch.setattr(session_dependents, "_navigator_for", lambda *_args, **_more: None)
         monkeypatch.setattr(codalu_link, "confined", plain)
         monkeypatch.setattr(codalu_link, "_outlines", counted)
         mode = "enforce" if request.param == "codalu-enforce" else "shadow"

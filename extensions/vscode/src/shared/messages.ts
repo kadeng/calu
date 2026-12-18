@@ -312,8 +312,9 @@ export const HONESTY_MODES = ['off', 'track', 'enforce-commit', 'enforce'] as co
 export type HonestyMode = (typeof HONESTY_MODES)[number];
 /**
  * Values of calu's setting `honesty.judging`: "edits" judges a batch of changed files in one
- * request; "units" judges each changed unit by its own text, which needs a language server
- * for the file's language to find the units (a file without one is judged whole).
+ * request; "units" judges each changed unit by its own text, which needs calu's codalu
+ * program to find the units (without it, and in a language it does not read, a file is
+ * judged whole).
  */
 export const HONESTY_JUDGINGS = ['units', 'edits'] as const;
 /** A way of judging honesty. */

@@ -1,8 +1,11 @@
-"""How calu starts a language server for the reference index.
+"""How calu starts a helper program that reads the project: codalu, or a language server.
 
-A language server parses the files of the project, which the supervised agent writes, and
-reads the project's own configuration files. calu starts it itself, outside Claude Code's
-sandbox. So it is started with as little as it needs (the owner's decision of 2026-11-29):
+Such a program parses the files of the project, which the supervised agent writes, and
+may read the project's own configuration files. calu starts it itself, outside Claude
+Code's sandbox. So it is started with as little as it needs (the owner's decision of
+2026-11-29). A session starts codalu this way (`calu.session.codalu_link`). No session
+starts a language server at present; what this module says about one is kept with the
+client in `calu.refindex.lsp`.
 
 - as the user calu works for, not as calu's own user, when calu runs privileged
   (`calu.asuser.child`);
@@ -11,8 +14,9 @@ sandbox. So it is started with as little as it needs (the owner's decision of 20
   system read-only, an empty `/tmp`, calu's own directories hidden, no network, its own
   process and IPC namespaces.
 
-Without bubblewrap the server starts with the first two measures only, and `Launch.note`
-says why; the session logs that once as a warning.
+Without bubblewrap the program starts with the first two measures only, and `Launch.note`
+says why. A session does not report that for codalu; `calu doctor` says whether bubblewrap
+can start a sandbox on the machine.
 
 Where the server comes from (the owner, 2026-11-29): a language server belongs to the project
 a session works in, as a development dependency like a linter, not to calu.
@@ -220,12 +224,12 @@ def sandbox_remedy(problem: str, restricted: Callable[[], bool] | None = None) -
 
 
 def confined(command: tuple[str, ...], root: Path, own_bin: Path | None = None) -> Launch:
-    """Decide how a language server is started for a session: confined as far as possible.
+    """Decide how a helper program is started for a session: confined as far as possible.
 
     Side effects: those of `sandbox_problem`.
 
     Args:
-        command: The language server's command line.
+        command: The command line of codalu or of a language server.
         root: The project directory.
         own_bin: For a server from the project's own tools (`calu.refindex.servers.locate`):
             the directory it lies in. That directory then comes first on the server's path,

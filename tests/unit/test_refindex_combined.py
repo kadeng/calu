@@ -1,12 +1,10 @@
 """The reference judge and the combined index (`calu.refindex.judge`, `.combined`).
 
-The judge's model is a function that answers by markers in the request; the fast index is a
-small class with fixed answers. No language server and no model is started.
+The judge's model is a function that answers by markers in the request. No model is started.
 """
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -14,10 +12,9 @@ from pydantic_ai import ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from calu.refindex import Place, Referrers, SearchIndex, Unit
+from calu.refindex import Place, SearchIndex, Unit
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import CONTEXT_LINES, Answer, MatchJudge
-from calu.refindex.model import Resolution
 
 pytestmark = pytest.mark.anyio
 
@@ -86,68 +83,34 @@ def judging(requests: list[str]) -> FunctionModel:
     return FunctionModel(answer)
 
 
-@dataclass
-class FastIndex:
-    """A fast index with fixed answers: it confirms `typed.py` and resolves `other.py` away."""
-
-    asked: list[str] = field(default_factory=list)
-
-    async def referrers(self, unit: Unit) -> Referrers:
-        """Report the one place it knows as a reference.
-
-        Args:
-            unit: The unit, unused.
-
-        Returns:
-            The call in `typed.py`.
-        """
-        return Referrers(referrers=(Place("typed.py", 2, 10, "store.save(1)"),))
-
-    async def resolve(self, place: Place, unit: Unit) -> Resolution:
-        """Resolve a place in `other.py` to another definition, and nothing else.
-
-        Args:
-            place: The place.
-            unit: The unit, unused.
-
-        Returns:
-            `OTHER` for `other.py`, else `UNKNOWN`.
-        """
-        self.asked.append(place.path)
-        return Resolution.OTHER if place.path == "other.py" else Resolution.UNKNOWN
-
-
-async def test_each_stage_sees_only_what_the_one_before_could_not_settle(tmp_path: Path) -> None:
-    """The owner's design: the search finds four places. The fast index confirms one and
-    explains one away, and is not asked about the one it confirmed. The judge reads the two
-    that are left: the binding in another language is a referrer from its excerpt, and the
-    call whose receiver is defined out of the excerpt's reach is settled from the whole
-    file, which the judge asked for."""
+async def test_the_judge_reads_every_place_the_search_found(tmp_path: Path) -> None:
+    """The owner's design: the search finds four places, and the judge reads them all. The
+    binding in another language is a referrer from its excerpt. The call whose receiver is
+    defined out of the excerpt's reach is settled from the whole file, which the judge
+    asked for. The two calls the judge is unsure about stay unclear, so nothing is lost."""
     root = project(tmp_path)
     requests: list[str] = []
-    fast = FastIndex()
     index = CombinedIndex(
-        SearchIndex(root, same_language=False), fast, MatchJudge(root, judging(requests))
+        SearchIndex(root, same_language=False), MatchJudge(root, judging(requests))
     )
     answer = await index.referrers(UNIT)
     assert [(p.path, p.line) for p in answer.referrers] == [
         ("far.py", CONTEXT_LINES + 5),
         ("glue.rs", 1),
-        ("typed.py", 2),
     ]
-    assert answer.unclear == () and answer.complete
-    assert answer.dismissed == 2  # the definition itself and the call in other.py
-    assert sorted(fast.asked) == ["far.py", "glue.rs", "other.py"]
+    assert sorted((p.path, p.line) for p in answer.unclear) == [("other.py", 2), ("typed.py", 2)]
+    assert answer.complete
+    assert answer.dismissed == 1  # the definition itself
     assert len(requests) == 2
-    assert "other.py" not in requests[0] and "typed.py" not in requests[0]
+    assert "other.py" in requests[0] and "typed.py" in requests[0]
     assert "`Store.save`, defined in `store.py`, line 2" in requests[0]
     assert "thing = Store()" not in requests[0] and "thing = Store()" in requests[1]
     assert f">> {CONTEXT_LINES + 5}: thing.save(3)" in requests[1]
 
 
-async def test_without_a_fast_index_and_a_judge_every_place_stays_unclear(tmp_path: Path) -> None:
-    """An index that knows nothing hides no referrer: the combination without its two
-    optional stages is the word search."""
+async def test_without_a_judge_every_place_stays_unclear(tmp_path: Path) -> None:
+    """An index that knows nothing hides no referrer: the combination without its judge is
+    the word search."""
     root = project(tmp_path)
     answer = await CombinedIndex(SearchIndex(root, same_language=False)).referrers(UNIT)
     assert answer.referrers == () and len(answer.unclear) == 4
@@ -161,16 +124,16 @@ async def test_a_judge_that_fails_leaves_its_places_unclear(tmp_path: Path) -> N
 
     root = project(tmp_path)
     index = CombinedIndex(
-        SearchIndex(root, same_language=False), FastIndex(), MatchJudge(root, FunctionModel(broken))
+        SearchIndex(root, same_language=False), MatchJudge(root, FunctionModel(broken))
     )
     answer = await index.referrers(UNIT)
-    assert [p.path for p in answer.referrers] == ["typed.py"]
-    assert sorted(p.path for p in answer.unclear) == ["far.py", "glue.rs"]
+    assert answer.referrers == ()
+    assert sorted(p.path for p in answer.unclear) == ["far.py", "glue.rs", "other.py", "typed.py"]
 
 
 async def test_a_place_the_judges_answer_leaves_out_stays_unclear(tmp_path: Path) -> None:
-    """A judge stand-in answers "no" for `far.py` and leaves `glue.rs` out of its answer:
-    `far.py` is dismissed, `glue.rs` stays unclear and is not lost."""
+    """A judge stand-in answers "no" for `far.py` and leaves the other places out of its
+    answer: `far.py` is dismissed, the others stay unclear and are not lost."""
 
     class Partial(MatchJudge):
         """A judge that answers only about `far.py`."""
@@ -192,12 +155,12 @@ async def test_a_place_the_judges_answer_leaves_out_stays_unclear(tmp_path: Path
 
     root = project(tmp_path)
     index = CombinedIndex(
-        SearchIndex(root, same_language=False), FastIndex(), Partial(root, FunctionModel(unused))
+        SearchIndex(root, same_language=False), Partial(root, FunctionModel(unused))
     )
     answer = await index.referrers(UNIT)
-    assert [p.path for p in answer.referrers] == ["typed.py"]
-    assert [p.path for p in answer.unclear] == ["glue.rs"]
-    assert answer.dismissed == 3  # the definition, other.py and far.py
+    assert answer.referrers == ()
+    assert sorted(p.path for p in answer.unclear) == ["glue.rs", "other.py", "typed.py"]
+    assert answer.dismissed == 2  # the definition and far.py
 
 
 async def test_a_place_the_judge_cannot_see_in_context_stays_unclear_without_a_question(
@@ -230,31 +193,6 @@ async def test_a_place_the_judge_cannot_see_in_context_stays_unclear_without_a_q
     monkeypatch.setattr("calu.refindex.judge.WHOLE_FILE_BYTES", 1)
     answers = await judge.judge(UNIT, places)
     assert set(answers.values()) == {"no"} and asked
-
-
-async def test_a_fast_index_that_is_not_ready_adds_its_problem_and_loses_nothing(
-    tmp_path: Path,
-) -> None:
-    """A fast index without an answer names its problem; its places go on to the judge or
-    stay unclear, so the answer is still complete."""
-
-    @dataclass
-    class NotReady:
-        async def referrers(self, unit: Unit) -> Referrers:
-            """Answer as an index whose server is not ready.
-
-            Args:
-                unit: The unit, unused.
-
-            Returns:
-                No referrers and the problem.
-            """
-            return Referrers(complete=False, problem="The language server is not ready.")
-
-    root = project(tmp_path)
-    answer = await CombinedIndex(SearchIndex(root, same_language=False), NotReady()).referrers(UNIT)
-    assert len(answer.unclear) == 4 and answer.complete
-    assert "The fast index: The language server is not ready." in answer.problem
 
 
 async def test_a_place_whose_surroundings_did_not_change_is_not_judged_twice(

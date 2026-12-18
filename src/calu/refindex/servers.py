@@ -1,10 +1,9 @@
-"""Which language server reads which files, and where a session finds it.
+"""Which language server reads which files, and where it is found in a checkout.
 
-The reference index asks a language server which places use a unit
-(`calu.refindex.navigator`). Each language has its own server. A session uses the server
-of the language of the unit that changed, if the project has one: calu installs none. A
-language server is a development dependency of the project a session works in, like a
-linter (the owner, requirements 57 and 58).
+No session starts a language server at present (`calu.refindex.lsp` says why this stays).
+Each language has its own server, and calu installs none: a language server is a
+development dependency of the project a session works in, like a linter (the owner,
+requirements 57 and 58).
 
 `KNOWN` lists the servers calu knows by name, so that a project needs no setting for them.
 `honesty.language_servers` names a server for any other file ending, or another command for
@@ -22,8 +21,7 @@ project can run only the one that fits its TypeScript version (`unusable`).
 
 A server's readiness rule decides how far calu believes it (`ServerKind.ready_rule`,
 implemented by `calu.refindex.lsp.LspNavigator`). Only an answer of a ready server can show
-that a place means another unit. A server that is not ready confirms uses and outlines
-files, and dismisses nothing. Each rule and what it rests on:
+that a place means another unit. Each rule and what it rests on:
 
 - **"log"** (basedpyright). Ready when a log message matches `ready_log`. Measured on
   calu's code (`agent/records/notes/spike-results.md`).
@@ -80,10 +78,7 @@ NESTED_TTL_S = 60.0
 """How long the package folders found in a checkout are remembered."""
 
 GIT_TIMEOUT_S = 10.0
-"""Longest wait for git's answer to which package folders it ignores, or which files it lists."""
-
-WARM_FILE_BYTES = 1_000_000
-"""The largest file `largest_files` names for the first question to a language server."""
+"""Longest wait for git's answer to which package folders it ignores."""
 
 
 @dataclass(frozen=True)
@@ -174,9 +169,8 @@ CHECKED_LANGUAGES: Mapping[str, str] = {
     "csharp": "C#",
     "cpp": "C and C++",
 }
-"""The languages whose server calu uses where it is installed (requirement 109, rule 8), by
-their protocol id, with the name a person reads. `calu doctor` and the start-up warnings
-name each of them that a project has files of and no server for."""
+"""The languages `calu doctor` names in its report on codalu, by their protocol id, with the
+name a person reads: for each that a project has files of, whether codalu reads it."""
 
 
 def kinds_for(path: str, configured: Mapping[str, Sequence[str]]) -> tuple[ServerKind, ...]:
@@ -499,125 +493,3 @@ def locate(
     """
     found = find_server((kind,), root, near, fallback)
     return found.command, found.own
-
-
-def project_languages(root: Path) -> dict[str, int]:
-    """Count the files a project has of each language of `CHECKED_LANGUAGES`.
-
-    Side effects: runs `git ls-files` in the directory (tracked and untracked files, not
-    what git ignores).
-
-    Args:
-        root: The project directory.
-
-    Returns:
-        Language id -> number of files, for the languages with at least one file. Empty if
-        git cannot list the files (no repository, no git, a timeout).
-    """
-    suffixes: dict[str, str] = {}
-    for kind in KNOWN:
-        if kind.language in CHECKED_LANGUAGES:
-            for suffix in kind.suffixes:
-                suffixes[suffix] = kind.language
-    counts: dict[str, int] = {}
-    for name in _project_files(root):
-        language = suffixes.get(os.path.splitext(name)[1])
-        if language is not None:
-            counts[language] = counts.get(language, 0) + 1
-    return counts
-
-
-def _project_files(root: Path) -> list[str]:
-    """List the files of a project that git does not ignore.
-
-    Side effects: runs `git ls-files` in the directory, for at most `GIT_TIMEOUT_S`.
-
-    Args:
-        root: The project directory.
-
-    Returns:
-        The tracked and the untracked files that git does not ignore, relative to `root`.
-        Empty if git cannot list them (no repository, no git, a timeout).
-    """
-    try:
-        done = subprocess.run(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            cwd=root,
-            capture_output=True,
-            timeout=GIT_TIMEOUT_S,
-            check=False,
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return []
-    if done.returncode != 0:
-        return []
-    return [name for name in os.fsdecode(done.stdout).split("\0") if name]
-
-
-def largest_files(root: Path, limit: int = WARM_FILE_BYTES) -> dict[str, str]:
-    """Name the largest source file a project has of each language in `KNOWN`.
-
-    A session asks a language server about this file first (`NavigatorIndex.warm`): the
-    first question to a server costs the most for a large file.
-
-    Side effects: those of `_project_files`; asks the file system for the size of each
-    file of a known language.
-
-    Args:
-        root: The project directory.
-        limit: The size in bytes above which a file is passed over. A larger file is
-            usually generated or data.
-
-    Returns:
-        Language id -> the path, relative to `root`, of its largest file of at most
-        `limit` bytes. A language without such a file has no entry. Of two files of one
-        size the one whose path sorts first is named. The entries are in the order of the
-        number of files of each language, the language with the most files first.
-    """
-    suffixes = {suffix: kind.language for kind in KNOWN for suffix in kind.suffixes}
-    best: dict[str, tuple[int, str]] = {}
-    counts: dict[str, int] = {}
-    for name in sorted(_project_files(root)):
-        language = suffixes.get(os.path.splitext(name)[1])
-        if language is None:
-            continue
-        counts[language] = counts.get(language, 0) + 1
-        try:
-            size = (root / name).stat().st_size
-        except OSError:
-            continue
-        if size <= limit and size > best.get(language, (-1, ""))[0]:
-            best[language] = (size, name)
-    order = sorted(best, key=lambda language: (-counts[language], language))
-    return {language: best[language][1] for language in order}
-
-
-def missing_servers(
-    root: Path, configured: Mapping[str, Sequence[str]] | None = None
-) -> list[tuple[str, int, Located]]:
-    """Name the languages a project has files of and no usable language server for.
-
-    Side effects: those of `project_languages` and `find_server`.
-
-    Args:
-        root: The project directory.
-        configured: `honesty.language_servers`; None for no setting. A language whose
-            ending has a configured command counts as served, also an empty one: the user
-            decided.
-
-    Returns:
-        (language id, number of files, what `find_server` found) per language of
-        `CHECKED_LANGUAGES` with files and no command to start, the language with the most
-        files first.
-    """
-    table = configured or {}
-    missing: list[tuple[str, int, Located]] = []
-    counts = project_languages(root)
-    for language, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
-        kinds = tuple(kind for kind in KNOWN if kind.language == language)
-        if any(ending and ending in kinds[0].suffixes for ending in table):
-            continue
-        found = find_server(kinds, root)
-        if not found.command:
-            missing.append((language, count, found))
-    return missing

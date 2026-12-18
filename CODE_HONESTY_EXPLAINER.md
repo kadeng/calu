@@ -351,8 +351,9 @@ avoids that:
   body that keeps its promise does not touch its callers. Neither does a change that only
   adds something, like a new optional parameter.
 - **The search for callers is narrowed in steps.** A plain text search finds every place
-  that mentions the name. A language server (if the project has one) and a small model then
-  drop the places that do not really call the changed code.
+  that mentions the name. A small model then drops the places that do not really call the
+  changed code. Codalu, a program that reads the code itself, can take over this step
+  (`honesty.codalu.mode` "enforce", experimental).
 - **It stops early.** Once a caller's documentation covers the new behaviour, its own
   callers are not checked.
 
@@ -385,8 +386,8 @@ its resumes and forks keep the choice.
 
 `honesty.judging` decides how the honesty review asks its model.
 
-- **`units`** (the default) is more thorough but slower, and it needs a language server
-  for the language. The review asks about each changed function or class on its own, and
+- **`units`** (the default) is more thorough but slower, and it needs Codalu to name the
+  functions and classes of a file. The review asks about each changed function or class on its own, and
   also asks whether its contract changed since its callers were last checked. It is
   designed to catch case 2 above in more situations: a change made by a shell command, or a
   change that went through several dishonest steps first. `units` is new and still being
@@ -394,6 +395,8 @@ its resumes and forks keep the choice.
 - **`edits`** is faster and often enough, but it misses some cases. The review looks at a
   batch of changed files and gives one answer for all of them.
 
-Without a language server, `units` judges each changed file as one unit. A session can
+Codalu reads Python, TypeScript, JavaScript and Rust; the install script builds it with
+`--with-codalu`. Without it, and for other languages, `units` judges each changed file as
+one unit. A session can
 choose its own value in the honesty menu of the chat pane and of VSCode; other sessions
 keep the default.

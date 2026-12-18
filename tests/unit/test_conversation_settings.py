@@ -12,7 +12,7 @@ import pytest
 
 from calu import conversation_settings
 from calu.claude.runner import Fork
-from calu.config import ClaudeConfig, Config, HonestyConfig
+from calu.config import ClaudeConfig, CodaluConfig, Config, HonestyConfig
 from calu.context.turns import TurnRecord
 from calu.protocol.messages import ConversationSettingsChanged
 from calu.session import SessionError
@@ -22,7 +22,7 @@ pytestmark = pytest.mark.anyio
 
 STORED = Config(
     claude=ClaudeConfig(effort="high", report_verbosity="default"),
-    honesty=HonestyConfig(mode="enforce", judging="units", dependents_navigator_auto=False),
+    honesty=HonestyConfig(mode="enforce", judging="units", codalu=CodaluConfig(mode="off")),
 )
 
 
@@ -201,7 +201,7 @@ async def test_a_rewind_before_a_turn_inherits_the_conversations_settings(
     conversation's values as its own. It runs with mode "enforce" and effort "high"."""
     stored = Config(
         claude=ClaudeConfig(effort="low"),
-        honesty=HonestyConfig(mode="track", dependents_navigator_auto=False),
+        honesty=HonestyConfig(mode="track", codalu=CodaluConfig(mode="off")),
     )
     session, _rec, store = make_session(tmp_path, [], stored)
     original = {"honesty.mode": "enforce", "claude.effort": "high"}

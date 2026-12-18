@@ -420,11 +420,10 @@ flowchart TD
 ```
 
 Calu finds the code that uses a changed contract with a text search over the project. The
-text search reports every place that mentions the name. A language server makes this step
-faster if the project has one. It confirms the places that really use the code and rules
-out the others. Calu does not rely on the language server completely. The text search
-still supplies every candidate, and a small model judges the places that the language
-server cannot settle.
+text search reports every place that mentions the name, and a small model judges which of
+them really use the code. Codalu, a program that comes with Calu and reads Python,
+TypeScript, JavaScript and Rust itself, can take over this step (experimental). It also
+names the functions and classes of a file, so that the review can judge them one by one.
 
 ### Before code runs or is committed
 

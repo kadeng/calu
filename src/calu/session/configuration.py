@@ -40,7 +40,7 @@ from calu.gate import route_checkers
 from calu.models import resolve_model
 from calu.protocol.messages import AutoEscalateChanged, Log, StatusbarUpdate
 from calu.run_state import PendingHonesty
-from calu.session import claude_notes, dependents, events, honesty_gate, honesty_states, trace_files
+from calu.session import claude_notes, events, honesty_gate, honesty_states, trace_files
 from calu.session.shared import log
 from calu.store import ProjectSettings
 from calu.temp_rules import applies_to, prompt_part
@@ -452,9 +452,7 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
     and during a run Claude hears of it at once (`_tell_reporting`). A changed `traces`
     section ends the running trace file and, if tracing is on, starts a new one
     (`_follow_traces`). A changed `statusbar.lines` is sent to the
-    clients at once as `statusbar.update`, while a run is active. During a run the
-    language servers are warmed in the background if the new settings ask for it and
-    they were not warmed yet (`_warm_servers`).
+    clients at once as `statusbar.update`, while a run is active.
 
     The auto-escalation categories follow the stored ones only when the stored ones
     changed. A client may have chosen other categories for this session
@@ -508,9 +506,6 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
             partial(events._emit_safely, session),
             StatusbarUpdate(**session.statusbar.info().model_dump()),
         )
-    # Honesty may have been switched on, or its way of judging changed: the language
-    # servers are warmed now, if the new settings ask for it and a run is active.
-    events._spawn(session, partial(dependents._warm_servers, session))
     session.rules = settings.rules
     session.policy = ToolPolicy(
         overrides=session.config.tool_routes, default=session.config.default_route

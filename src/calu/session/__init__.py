@@ -31,7 +31,7 @@ public methods. The work is in functions that take the session as their first ar
     honesty_states  the honesty state of each checkout, marks set by hand
     honesty_gate    the honesty state at the gate and after a tool result, trust
     review_runs     the honesty review
-    dependents      changed contracts, the code that uses them, language servers
+    dependents      changed contracts and the code that uses them
     claude_notes    the notes for Claude: markers, appeals, settings, marks
     decoy_watch     the decoy files
     trace_files     the trace files

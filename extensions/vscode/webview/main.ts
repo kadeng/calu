@@ -726,9 +726,9 @@ function buildHonestyMenu(): HTMLElement {
 
 /**
  * Build the selector of the honesty menu for the way of judging (`honesty.judging` of the
- * attached conversation): "Units" and "Edits", with a note that recommends "Units" when a
- * language server for the project's language is installed. Whether one is installed is not
- * checked here. The user knows it.
+ * attached conversation): "Units" and "Edits", with a note that recommends "Units" when
+ * calu was installed with its codalu program. Whether it was is not checked here. A
+ * session without the program says so when it starts.
  *
  * @param attached True if a session is attached (the entries are disabled otherwise).
  * @param modeOff True if the honesty mode is "off" (nothing is judged then; disabled).
@@ -757,7 +757,7 @@ function buildJudgingEntries(attached: boolean, modeOff: boolean): HTMLElement {
     el(
       'div',
       'menu-note',
-      'Recommended: "Units" if a language server for the project\'s language is installed (for Python, basedpyright or pyright). Without one, "Units" judges each file whole.',
+      'Recommended: "Units" if Calu was installed with Codalu (install.sh --with-codalu), for Python, TypeScript, JavaScript and Rust. Without it, "Units" judges each file whole.',
       { role: 'presentation' },
     ),
   );

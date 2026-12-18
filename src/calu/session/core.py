@@ -72,7 +72,6 @@ from calu.protocol.messages import (
 )
 from calu.recorder import Recorder
 from calu.refindex.judge import MatchJudge
-from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
 from calu.run_state import RunState
 from calu.session import (
@@ -364,16 +363,6 @@ class Session:
         self._human_checks = anyio.Lock()
         """Held while a written change is checked (`_check_written`: a save of the user, a
         file a command changed), so that they are checked one after the other."""
-        self._navigators: dict[tuple[Path, str], NavigatorIndex] = {}
-        """The language servers of this session by checkout root and language id
-        (`calu.refindex.servers`), in the order of their last use. Each is started with its
-        first question. It is kept until the session stops, its checkout is gone, or
-        `LANGUAGE_SERVERS` others were used after it (`_navigator_for`)."""
-        self._navigators_warned: set[tuple[Path, str]] = set()
-        """The servers, by the same key, that `_warn_unconfined` has spoken about."""
-        self._navigators_warmed: set[tuple[Path, str]] = set()
-        """The servers, by the same key, that `_warm_servers` asked their first questions
-        or is asking them. Emptied when the servers are stopped (`_close_navigator`)."""
         self._codalu: dict[Path, ViewLedger] = {}
         """The view ledgers of codalu by checkout root (`codalu_link._ledger`), each made on
         first use and kept until the session stops or its checkout is gone."""
@@ -383,12 +372,6 @@ class Session:
         self._codalu_gave_up: set[Path] = set()
         """The checkout roots whose ledger gave up and for which the user was told
         (`codalu_link._failed`)."""
-        self._sandbox_problem: str | None = None
-        """Why no sandbox can be started for a language server ("" if one can); None until
-        `_server_for` asked (`calu.refindex.launch.sandbox_problem`)."""
-        self._project_server_refused = ""
-        """Why a language server from the project's own tools was not used; "" if it was,
-        there is none, or `_warn_unconfined` has said so."""
         self._followed: dict[tuple[str, str], str] = {}
         """(checkout directory, path in it) -> the SHA-256 of the content of an unreviewed
         file whose contract changes `_follow_command_changes` has followed already."""

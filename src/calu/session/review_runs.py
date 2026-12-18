@@ -1124,21 +1124,19 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     Both are cut into own texts (`calu.unit_texts.own_texts`), and the ledger says which
     units need an honesty task and which a contract question (`UnitLedger.plan`).
 
-    The outlines come from codalu where the session uses it and it has facts for the file
-    (`codalu_link._outlines`), and otherwise from the code navigator of the file's
-    language.
+    The outlines come from codalu (`codalu_link._outlines`): where the session uses it
+    (`honesty.codalu.mode` "shadow" or "enforce", and the program is installed) and it
+    has facts for the file.
 
-    A file gets no plan, and is then judged as one unit, when neither codalu nor a
-    navigator outlines both texts, when an open mark or a unit to judge again names no
-    unit of the outline, and when an open mark names no unit at all: that mark is about
-    the whole file.
+    A file gets no plan, and is then judged as one unit, when codalu does not outline
+    both texts, when an open mark or a unit to judge again names no unit of the outline,
+    and when an open mark names no unit at all: that mark is about the whole file.
 
-    Side effects: asks codalu (`codalu_link._outlines`); may start a language server
-    (`_navigator_for`) and asks it for outlines, in a worker thread; changes the ledger
-    as `UnitLedger.plan` does. Writes one line to the debug log at level INFO: how many
-    files got a plan, how many of those codalu outlined, and for the others the reason
-    with the number and the first names of the files. Never raises: a file whose units
-    cannot be named is logged and gets no plan.
+    Side effects: asks codalu (`codalu_link._outlines`); changes the ledger as
+    `UnitLedger.plan` does. Writes one line to the debug log at level INFO: how many
+    files got a plan, and for the others the reason with the number and the first names
+    of the files. Never raises: a file whose units cannot be named is logged and gets no
+    plan.
 
     Args:
         session: The session.
@@ -1157,20 +1155,10 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     for file in files:
         try:
             text = file.text if file.whole else file.content
-            if file.path in by_codalu:
-                now, before = by_codalu[file.path]
-            else:
-                index = dependents._navigator_for(session, file.path, keep=True)
-                if index is None:
-                    whole.setdefault("no language server", []).append(file.path)
-                    continue
-                # The server runs in the file's checkout and names files relative to it.
-                local = dependents._checkout_path(session, file.path)[1]
-                now = await index.outline_of(local, text)
-                before = [] if file.earlier is None else await index.outline_of(local, file.earlier)
-                if now is None or before is None:
-                    whole.setdefault("no outline", []).append(file.path)
-                    continue
+            if file.path not in by_codalu:
+                whole.setdefault("no outline from codalu", []).append(file.path)
+                continue
+            now, before = by_codalu[file.path]
             units = own_texts(text, now)
             held = {mark.symbol for mark in file.marks} | {u.symbol for u in file.recheck}
             # A mark without a unit is about the whole file, not about its top level.
@@ -1194,10 +1182,8 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     reasons = "; ".join(
         f"{reason}: {len(paths)} ({_some(paths)})" for reason, paths in sorted(whole.items())
     )
-    outlined = sum(1 for path in found if path in by_codalu)
     session._debug.info(
         f"honesty: review: {len(found)} of {len(files)} file(s) are judged unit by unit"
-        + (f" ({outlined} outlined by codalu)" if outlined else "")
         + (f"; judged whole: {reasons}" if reasons else "")
     )
     return found

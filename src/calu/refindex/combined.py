@@ -1,92 +1,56 @@
 """The combined reference index: search first, then explain away (the owner's idea).
 
-It finds the code that refers to a unit in three stages. Each stage is cheaper than the next
-one, and each later stage only looks at what the earlier ones could not decide.
+It finds the code that refers to a unit in two stages. The second stage only looks at what
+the first could not decide.
 
 1. **Search.** The word search lists every place where the unit's name occurs. Nothing is
    missed, but most of these places mean something else.
-2. **Fast index** (optional), for example a language server:
-   - A place it reports as a reference is a referrer.
-   - For each other place it is asked what the name there refers to. If that is the unit,
-     the place is a referrer. If it is another definition, the place is dropped. If it does
-     not know, the place goes on to the next stage.
-   - If its list of references is not complete, it drops no place. A call through a base
-     class or an interface resolves to the base method, which is "another definition".
-     Only the list of references shows that such a call uses the unit. Without a complete
-     list, "another definition" counts as "does not know".
-3. **Judge** (optional). A model reads each place that is left: "yes" makes it a referrer,
-   "no" drops it, "unsure" leaves it unclear.
+2. **Judge** (optional). A model reads each place: "yes" makes it a referrer, "no" drops
+   it, "unsure" leaves it unclear.
 
-Why this order is safe: the two later stages can only confirm a place or drop it with a
-reason. A stage that is missing, not ready or knows nothing leaves its places unclear. So a
-weak index never hides a referrer; it only leaves more work for the judge.
+Why this order is safe: the judge can only confirm a place or drop it with a reason.
+Without a judge every place stays unclear. A referrer can be lost in one way only: the
+judge wrongly says "no".
 
-A referrer can be lost in two ways only: the fast index wrongly says "another definition",
-or the judge wrongly says "no".
+A third stage stood between the two until 2026-12-18: a language server that confirmed or
+dismissed places. codalu took its role, and a session asks codalu before this index
+(`calu.session.codalu_link`, `lib/codalu/CALU_INTEGRATION_DESIGN.md` section 4).
 """
 
 from dataclasses import dataclass
 
 from calu.refindex.judge import MatchJudge
-from calu.refindex.model import Place, ReferenceIndex, Referrers, Resolution, Resolver, Unit
+from calu.refindex.model import Place, ReferenceIndex, Referrers, Unit
 
 
 @dataclass
 class CombinedIndex:
-    """A word search whose hits a fast index and a judge sort (see the module docstring)."""
+    """A word search whose hits a judge sorts (see the module docstring)."""
 
     search: ReferenceIndex
     """The complete index, usually a `SearchIndex`; its unclear places are the candidates."""
-    fast: ReferenceIndex | None = None
-    """An index whose confirmed referrers are taken as they are, e.g. a `NavigatorIndex`. If it
-    is a `Resolver` too, it is asked about every other candidate."""
     judge: MatchJudge | None = None
-    """The model that reads what is left over."""
+    """The model that reads the candidates."""
 
     async def referrers(self, unit: Unit) -> Referrers:
         """Find the places that reference `unit`.
 
-        Side effects: those of the three stages: reading the project's files, asking a
-        language server, model calls.
+        Side effects: those of the two stages: reading the project's files, model calls.
 
         Args:
             unit: The unit.
 
         Returns:
-            The referrers the fast index or the judge confirmed, the places nobody could
-            settle as unclear, and the number of dismissed occurrences. Not `complete` if the
-            search was not. The fast index's own answer may be incomplete, because the
-            index is not ready, not installed, or failed. Its problem is then added to
-            `problem`, and it dismisses no place: "another definition" from it counts as
-            "does not know". The answer stays complete, because the search's places are
-            still judged or unclear.
+            The referrers the search or the judge confirmed, the places the judge could
+            not settle as unclear, and the number of dismissed occurrences. `complete` and
+            `problem` are the search's.
         """
         found = await self.search.referrers(unit)
         confirmed: dict[tuple[str, int], Place] = {(p.path, p.line): p for p in found.referrers}
         dismissed = found.dismissed
-        problem = found.problem
-        left: list[Place] = list(found.unclear)
-        if self.fast is not None:
-            known = await self.fast.referrers(unit)
-            if known.problem:
-                problem = f"{problem} The fast index: {known.problem}".strip()
-            for place in known.referrers:
-                confirmed.setdefault((place.path, place.line), place)
-            left = [place for place in left if (place.path, place.line) not in confirmed]
-            if isinstance(self.fast, Resolver):
-                undecided: list[Place] = []
-                for place in left:
-                    answer = await self.fast.resolve(place, unit)
-                    if answer is Resolution.UNIT:
-                        confirmed[place.path, place.line] = place
-                    elif answer is Resolution.OTHER and known.complete:
-                        dismissed += 1
-                    else:
-                        undecided.append(place)
-                left = undecided
-        unclear = left
-        if self.judge is not None and left:
-            unclear = []
+        unclear: list[Place] = list(found.unclear)
+        if self.judge is not None and unclear:
+            left, unclear = unclear, []
             answers = await self.judge.judge(unit, left)
             for place in left:
                 # A place the judge's answer leaves out counts as "unsure".
@@ -102,5 +66,5 @@ class CombinedIndex:
             unclear=tuple(unclear),
             dismissed=dismissed,
             complete=found.complete,
-            problem=problem,
+            problem=found.problem,
         )

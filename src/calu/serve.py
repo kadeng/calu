@@ -1025,7 +1025,7 @@ class Server:
           conversation up again.
         - An `old` that is stopped or failed gets no warning and no line, only the call of
           `Session.stop`. The call counts as calu's stop. It also drops the pending reviews
-          of `old`, clears its write log and closes its navigators. The session may have had
+          of `old`, clears its write log and gives back its codalu ledgers. The session may have had
           a resume pending, because its Claude Code ended by itself (D282). That resume does not
           happen, so `old` cannot stop `new` that way.
         - A stop that takes longer than `STOP_WAIT_S` seconds is abandoned where it is, and

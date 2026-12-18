@@ -1160,7 +1160,7 @@ async def _record_checked(session: Session, pending: PendingHonesty) -> None:
     The order closes a gap. The verdict can make the state clean: a doc comment that now
     says what the code does closes the mark on its unit. The code that uses the unit is
     not clean then, because it was judged against the old contract. Looking it up takes
-    time (a search, maybe a language server and a model). If the verdict were recorded
+    time (a search, maybe codalu and a model). If the verdict were recorded
     first, a command of another agent, or of Claude after a person's save, would find a
     clean state in between and run. So the units to judge again are recorded
     (`_judge_dependents`) while the old verdict still stands, and the new verdict

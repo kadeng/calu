@@ -4,28 +4,22 @@ Why calu needs it: when the documented behaviour of a unit changes, the code tha
 unit relied on the old description and has to be checked again for honesty
 (`agent/records/notes/honesty-dependencies-design.md`).
 
-All implementations answer the same question through one interface, `ReferenceIndex`, so
+The implementations answer the same question through one interface, `ReferenceIndex`, so
 that one can be exchanged for another (the owner's requirement 52):
 
 - `SearchIndex` (`search.py`): a word search over the project's files. Slow, and it misses
   nothing. It cannot tell which occurrences really mean the unit, so it reports them all as
   "unclear".
-- `NavigatorIndex` (`navigator.py`): asks a code navigator, a program that answers
-  "where is this name used, where is it defined" for one language. The interface
-  `CodeNavigator` names only those questions, so the program can be exchanged.
-  `lsp.LspNavigator` is the one built: a language server, basedpyright by default
-  (`lsp.lsp_index`). Fast and exact for one language; what it cannot work out is silently
-  missing.
-- `CombinedIndex` (`combined.py`): the word search first, then a fast index, then a model
-  (`judge.py`) for the places nothing cheaper could decide.
+- `CombinedIndex` (`combined.py`): the word search first, then a model (`judge.py`) for the
+  places it found.
 
-`SearchIndex` and `CombinedIndex` follow one rule: they never answer "nothing refers to this"
-merely because they know nothing. What they cannot decide is reported as unclear, and a
-checker reads those places.
+Both follow one rule: they never answer "nothing refers to this" merely because they know
+nothing. What they cannot decide is reported as unclear, and a checker reads those places.
 
-`NavigatorIndex` does not follow this rule. It reports only the places it confirms and no
-unclear ones, and a place it cannot work out is missing from the answer. It is meant as the
-fast stage of `CombinedIndex`, where the word search finds the places it misses.
+This index is what a session asks where codalu has no answer, and what shadow mode
+compares codalu with (`calu.session.codalu_link`). The package also holds the client for a
+language server (`lsp.py`, `servers.py`), which no session uses at present, and the way a
+helper program is started in a sandbox (`launch.py`), which codalu uses too.
 
 Importing this package does not load a model library. `judge` and `combined` use Pydantic
 AI; import them by their module names.

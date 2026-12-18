@@ -188,9 +188,11 @@ the container the server is not running: it needs the password again.
   as comments. No password, key or token in it. Commit only when the person asks.
 - **The editor**: see step 7a; always ask about it when the container has an unprivileged
   user.
-- **Language servers** for calu's honesty checks: the language's server installed in the
-  container (for Python `basedpyright`, e.g. as a dev dependency of the project). calu finds
-  it in the project's tools or on the path; `honesty.language_servers` names another one.
+- **Codalu** for calu's honesty checks: calu's own program that names the functions of a
+  file, so that a review judges them one by one. `calu container install` does not build
+  it. calu's `install.sh` builds it with `--with-codalu`, which needs Rust's `cargo` in the
+  container. Without it a session says so when it starts and judges each changed file
+  whole.
 - **The code-honesty skill**: every calu session gets it already. Copy it into the project
   (`.claude/skills/honest-code/`, from the path this session's instructions name) only when
   the person also wants it in Claude Code sessions without calu.
