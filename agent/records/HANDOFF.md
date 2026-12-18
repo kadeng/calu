@@ -78,8 +78,9 @@ To remember:
 
 - The codalu program is not shipped with calu yet. Build it with
   `~/.cargo/bin/cargo build --locked --release` in `lib/codalu`. The tests against the real
-  program (`tests/unit/test_codalu_real.py`, one in `test_codalu_doctor.py`) are skipped
-  without it, so build it before a test run. CI does not build it yet.
+  program (they skip with "codalu is not built") are skipped without it, so build it
+  before a test run. CI builds it in the job `codalu` of `checks.yml`, added on this
+  branch and not yet run on GitHub: that workflow runs for pull requests and for `main`.
 - Test projects are files in scenario folders, not strings in tests (the owner,
   2026-12-18): `test-scenarios/` for calu with the helpers in `tests/unit/scenarios.py`,
   `lib/codalu/test-scenarios/` for codalu.
@@ -90,8 +91,9 @@ To remember:
   `test_refindex_per_checkout.py::test_a_session_warms_the_language_server_of_the_main_checkout_once`
   (the warm-up goes in phase 0b) and, only in a parallel run,
   `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`.
-- `uv run ruff check .` reports six findings in `lib/codalu/tests` and `lib/codalu/tools`
-  that were there before this work.
+- `uv run ruff check .` and `uv run ruff format --check .` pass for the whole repository
+  again. The Python files below `lib/codalu` have their own target, Python 3.12
+  (`lib/codalu/ruff.toml`): they run on the machine's `python3`.
 - Measured on calu's own checkout with git's file list (2,373 files, 1,740 read by
   codalu): open 1.7 s, refresh 55 ms, one `impact` 0.1 to 0.25 s. With `src` and `tests`
   only: open 0.6 s, refresh 9 ms.

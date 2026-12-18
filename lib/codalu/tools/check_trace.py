@@ -123,7 +123,7 @@ def main():
             if not (root / path).is_file():
                 parser.error(f"missing {root / path}")
         targets = ("calu.",)
-        callers = ("calu.",) + tuple(path[:-3].replace("/", ".") + "." for path in tests)
+        callers = ("calu.", *(path[:-3].replace("/", ".") + "." for path in tests))
     else:
         suites = SUITES if options.expanded else {"machine": SUITES["machine"]}
         tests = [f"tests/unit/test_{name}.py" for name in suites]
@@ -190,9 +190,7 @@ def main():
                 except (RuntimeError, ValueError):
                     continue
                 ruled_keys = {
-                    (s["owner"], s["line"])
-                    for s in imp["sites"]
-                    if s["answer"] == "ruled_out"
+                    (s["owner"], s["line"]) for s in imp["sites"] if s["answer"] == "ruled_out"
                 }
                 for edge in missed:
                     if edge["target"] == target and (edge["owner"], edge["line"]) in ruled_keys:

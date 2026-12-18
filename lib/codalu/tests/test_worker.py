@@ -509,11 +509,7 @@ def run():
     def test_outline_emits_one_based_lines_and_skips_nested_git_worktrees(self):
         """`outline` reports 1-based line spans and disk scans skip nested `.git` checkouts."""
         (self.root / "app.py").write_text(
-            "def first():\n"
-            "    return 1\n\n"
-            "class Box:\n"
-            "    def run(self):\n"
-            "        return 2\n"
+            "def first():\n    return 1\n\nclass Box:\n    def run(self):\n        return 2\n"
         )
         nested = self.root / ".worktrees" / "wt1"
         nested.mkdir(parents=True)

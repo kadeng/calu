@@ -87,9 +87,7 @@ def main() -> int:
     parser.add_argument(
         "--analysis", nargs="*", default=["src", "tests/unit"], help="directories to index"
     )
-    parser.add_argument(
-        "--source-roots", nargs="*", default=["src"], help="Python import roots"
-    )
+    parser.add_argument("--source-roots", nargs="*", default=["src"], help="Python import roots")
     parser.add_argument(
         "--simulate",
         type=int,
@@ -148,9 +146,7 @@ def main() -> int:
             bound_view = worker.call(
                 "view",
                 base=view,
-                declared_bindings=[
-                    {"provider": match["provider"], "protocol": match["protocol"]}
-                ],
+                declared_bindings=[{"provider": match["provider"], "protocol": match["protocol"]}],
             )["view"]
             broken_view = worker.call(
                 "view",
@@ -177,9 +173,7 @@ def main() -> int:
                 and noop_diff.get("protocol_unmatches", []) == []
             )
             status = "OK" if ok else "FAIL"
-            print(
-                f"  [{status}] decouple {match['provider']}.{member} from {match['protocol']}"
-            )
+            print(f"  [{status}] decouple {match['provider']}.{member} from {match['protocol']}")
             if not ok:
                 failures += 1
         print(

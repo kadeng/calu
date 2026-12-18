@@ -1,0 +1,5 @@
+# codalu's Python files (its client, its tests and its tools) run on the machine's own
+# `python3`, which can be older than the Python calu needs. So they are checked and formatted
+# for Python 3.12. Everything else is calu's configuration.
+extend = "../../pyproject.toml"
+target-version = "py312"

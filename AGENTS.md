@@ -39,7 +39,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `docker-compose.yml`, `docker/dev.Dockerfile` | Development system `dev` and test database `caludb` |
 | `scripts/wsl-test.sh` | Format check, lint, type check and tests in WSL |
 | `scripts/db-tests.sh` | The database layer (`uv run pytest -m 'db and not live and not browser'`, extra pytest arguments passed on); the form a sandboxed Calu session can run outside the sandbox (DOCUMENTATION.md, "Developing Calu inside Calu") |
-| `.github/workflows/checks.yml` | CI: the same checks, the database and browser layers, and the installed wheel |
+| `.github/workflows/checks.yml` | CI: the same checks, the database and browser layers, the installed wheel, and the job `codalu`, which builds and tests `lib/codalu` and runs calu's tests that need the built program |
 | `.github/workflows/vscode-extension.yml` | Builds and tests the VSCode extension as `calu.vsix` (artifact `calu-vsix`); a push to `main` replaces the file on the pre-release `vscode-extension-latest`; `release.yml` calls it and attaches the file to a tag's draft release |
 | `.github/workflows/release.yml` | Builds the wheel for a `v*` tag and publishes it to PyPI; needs a one-time PyPI and environment setup, described at the top of the file |
 | `scripts/manual/` | Scripts that `docs/TESTING.md` tells a person to run by hand against the real `claude`: `smoke_session.py`, `smoke_serve.py`, `smoke_privileged.sh`, `acp_host.py`, `hook_timeout.py`, `settings_widen.sh`, `probe.sh`, `get-socat.sh`, `run_builtin_cases.py`, and the worktree runs (`worktrees.sh`, `worktrees.py`, `worktrees_l.sh` with its `worktrees_probe.py` and `worktrees_leakcheck.py`). The experiments that only measured something were removed from `main` on 2026-11-28; their scripts are in the branch `archive/spikes`, their results in `agent/records/notes/spike-results.md` |
@@ -186,7 +186,8 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
   `uv run pyright`.
 - `scripts/wsl-test.sh [pytest args]`: all of the above
 - Sync with `uv sync`. calu is one package without optional extras: the web interface and the full-screen terminal client are ordinary dependencies.
-- CI runs the same checks on every push and pull request, plus the browser layer and the installed wheel (`.github/workflows/checks.yml`). The live layer never runs in CI.
+- CI runs the same checks on every push and pull request, plus the browser layer, the installed wheel and codalu's build and tests (`.github/workflows/checks.yml`). The live layer never runs in CI.
+- The tests that use the real codalu program are skipped where it is not built. Before a run that should include them: `~/.cargo/bin/cargo build --locked --release` in `lib/codalu`. The Python files below `lib/codalu` are formatted and checked for Python 3.12 (`lib/codalu/ruff.toml`), because they run on the machine's own `python3`.
 - Every `calu ...` line in the documentation's code blocks is parsed by the real parser in a test (`tests/unit/test_documented_commands.py`), so a renamed flag or a stale example fails the suite rather than a reader's terminal.
 
 ## Coding rules (from sitl, agent/records/PLAN.md D11)
