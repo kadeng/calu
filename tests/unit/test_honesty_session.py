@@ -13,8 +13,9 @@ from typing import Any
 
 import anyio
 import pytest
+from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
 from calu.claude.fake_runner import FakeRunner
@@ -791,43 +792,46 @@ async def test_with_judging_units_the_review_asks_one_request_per_file(repo: Pat
     assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
 
 
-async def test_with_judging_units_an_edit_of_the_edit_tools_is_judged_before_its_write(
+async def test_with_judging_units_an_edit_of_the_edit_tools_is_judged_by_the_review(
     repo: Path,
 ):
-    """Requirement 80: with `honesty.judging` "units" too, the honesty checker judges an
-    edit of the edit tools before it is written, as with "edits". Its mark opens with the
-    edit, and the background review does not judge the same content again: only files
-    changed otherwise go to the queue."""
+    """Requirement 115: with `honesty.judging` "units" no edit waits for an honesty
+    judgement. The honesty checker is enabled and is not asked: its model here fails the
+    test when it is. The edit is written, and the review that gathers the changes judges
+    the file and opens the mark."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
         [[write("src/parser.py", CHANGED)], [bash("ls")]],
         mode="track",
         models={
-            "honesty": honesty_answering(
-                dishonest=[("src/parser.py", "fields", "returns the fields unsorted")]
+            "honesty": FunctionModel(not_asked),
+            "honesty-review": fake_unit_checker(
+                {"src/parser.py": [("fields", "returns the fields unsorted")]}, seen=seen
             ),
-            "honesty-review": fake_unit_checker(seen=seen),
         },
         judging="units",
         settle_s=0,
     )
     await run_turns(session, rec, 2)
     assert [mark.label() for mark in session.honesty.open_marks] == ["src/parser.py:fields"]
-    assert session.honesty.open_marks[0].opened_by != "the honesty review"
-    assert seen == [], "the queue judged an edit the gate had judged"
+    assert session.honesty.open_marks[0].opened_by == "the honesty review"
+    assert len(judged(seen)) == 1, "the review judged the edit once"
+    assert [check.decision for check in checks(rec)] == [Decision.PASS, Decision.PASS]
 
 
-async def test_with_judging_units_a_write_that_settles_a_mark_closes_it_at_once(repo: Path):
+async def test_with_judging_units_a_write_that_settles_a_mark_is_judged_before_the_run(repo: Path):
     """`honesty.judging` "units", mode "enforce". A file carries a mark. Claude rewrites it
-    with the Write tool and runs the tests in the same turn. The honesty checker of the
-    write finds the file honest, the mark closes, and the command runs, without a review."""
+    with the Write tool and runs the tests in the same turn. The write does not wait for
+    an honesty judgement. The command needs a clean state, so the review runs before it,
+    though the time to gather changes (3 s here) is not over. It finds the file honest,
+    the mark closes, and the command runs."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
         [[write("src/parser.py", CHANGED), bash("make test")]],
         models={
-            "honesty": honesty_answering(honest=["src/parser.py"]),
+            "honesty": FunctionModel(not_asked),
             "honesty-review": fake_unit_checker(seen=seen),
         },
         judging="units",
@@ -837,7 +841,33 @@ async def test_with_judging_units_a_write_that_settles_a_mark_closes_it_at_once(
     await run_turns(session, rec)
     assert [check.decision for check in checks(rec)] == [Decision.PASS, Decision.PASS]
     assert session.honesty.open_marks == []
-    assert seen == []
+    assert len(judged(seen)) == 1, "one review, started by the command"
+
+
+def judged(requests: list[str]) -> list[str]:
+    """Choose the requests of a per-unit review that judge honesty.
+
+    Args:
+        requests: The texts of the requests a review's model got.
+
+    Returns:
+        Those whose task begins with "Judge"; a task that asks which contracts changed is
+        left out.
+    """
+    return [text for text in requests if text.rsplit("# Task", 1)[-1].lstrip().startswith("Judge")]
+
+
+def not_asked(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """Stand in for a model that must not be asked.
+
+    Args:
+        messages: The request.
+        info: The agent's tools.
+
+    Raises:
+        AssertionError: Always.
+    """
+    raise AssertionError("the honesty checker was asked about an edit")
 
 
 async def test_enforce_refuses_a_command_that_writes_code_and_runs_it_in_one_line(repo: Path):

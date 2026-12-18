@@ -2540,3 +2540,34 @@ The desktop's state at the end: `honesty.mode` "enforce" again, `honesty.codalu.
 `honesty.codalu.binary` unset, `claude.sandbox.enabled` false, no session, `calu web` and
 the browser stopped, the scripted server in the tmux session `calu-fake`. The key files
 were not touched.
+
+**AV4. Where three edits and a test run wait (requirement 115; `ae2f0a3e` plus the change
+that takes the honesty checker out of the gate).** A measurement by hand with Claude Haiku
+as every checker, one run per variant: full enforce mode (`honesty.mode` "enforce",
+judging "units", codalu "enforce") on `test-scenarios/codalu/callee_contracts`. A scripted
+Claude makes three honest Edit calls on `src/shop/jobs.py` (a body rewritten, a doc
+comment made more exact, a `return None` added with its doc comment) and then runs
+`make test`. The numbers are from the session's debug log.
+
+| | The honesty checker before each edit (as until this day) | The edits gathered for the review (`honesty.settle_s` 1.2) |
+|---|---|---|
+| Wait of the three edits | 4.2 + 4.6 + 2.2 = 11.0 s | 1.3 + 2.3 + 1.2 = 4.8 s |
+| Wait of `make test` | 1.2 s | 9.0 s: it waits for the review |
+| The whole turn | 12.3 s | 13.8 s |
+| Model answers | 7: three of the edit checker, three of the honesty checker, one of the command checker | 11: three of the edit checker, one of the command checker, seven of the review |
+
+The edits wait less than half as long. The turn is not faster, because the review does
+more than the three calls of the honesty checker did. Its log names three causes:
+
+1. Two model calls per changed unit: the honesty task and the question whether the
+   contract changed (0.7 to 4.1 s and 2.0 to 3.3 s each). The honesty checker answered
+   both in one call.
+2. The contract question about `countdown` said its contract changed. That recorded the
+   file's top level as to judge again (the unit around a changed one), which cost a
+   second round and a task with two requests and two reads (2.8 s).
+3. The review began 1.2 s after the first edit, while the second edit still waited for
+   its edit check (1.2 to 2.3 s per edit, longer than the gathering time). So the first
+   round judged one unit, and the two others came with the second.
+
+One run each on a toy project: the two totals are within what two runs of one variant
+can differ by. The split of the wait and the causes are what to read from it.

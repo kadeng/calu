@@ -202,7 +202,8 @@ async def test_a_foreign_worktree_stays_out_of_a_session_that_never_uses_it(repo
     one reviewed. This session searches, reads the worktree's log with `git -C`, edits a file
     of the main checkout and runs the tests there. Nothing of the worktree is reviewed,
     marked or counted, and nothing of it holds up a step. No read-only call schedules a
-    background review."""
+    background review: the one review that is scheduled is of the main checkout, for the
+    edit."""
     await leave_foreign_worktree(repo)
     seen: list[str] = []
     session, rec, store = await session_on(
@@ -230,7 +231,7 @@ async def test_a_foreign_worktree_stays_out_of_a_session_that_never_uses_it(repo
     snapshot = await session.honesty_snapshot()
     assert [check.decision.value for check in checks(rec)][-1] == "PASS"
     assert not any("worktrees/old" in request for request in seen), "the worktree was reviewed"
-    assert reviews == [], "a read-only call or a judged edit scheduled a background review"
+    assert reviews == [{repo.resolve()}], "one background review, of the edit's checkout"
     assert states(session) == {repo.resolve()}
     assert snapshot.marks == ()
     assert not [path for path in snapshot.unreviewed.paths if path.startswith(".claude/")]

@@ -916,12 +916,20 @@ class HonestyConfig(ConfigModel):
     for a language codalu does not read, a file is judged whole. `edits` judges a batch of
     changed files at once. It is faster and often enough, but misses some cases. A session
     can choose its own value in the chat's honesty menu.
-    See https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md"""
-    settle_s: float = Field(default=2.0, ge=0)
-    """Seconds to wait after the last change before the review starts, with `judging` set to
-    `units`.
 
-    Several quick edits in a row are then reviewed together."""
+    It also decides who judges an edit of Claude's edit tools. With `units` the review
+    does, after the edit is written: it gathers the edits of `settle_s` seconds and judges
+    them together, and no edit waits for it. With `edits` the honesty checker judges each
+    edit before it is written.
+    See https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md"""
+    settle_s: float = Field(default=1.2, ge=0)
+    """Seconds to gather changes before the honesty review judges them, with `judging` set
+    to `units`.
+
+    The time counts from the last change, so edits that follow each other within it are
+    judged together, in one review. No edit waits for this: an edit is written as soon as
+    the edit checkers approve it. A command that runs the code does not wait it out either:
+    it starts the review at once."""
     queue_capacity: int = Field(default=32, ge=1)
     """How many changed files may wait for review, with `judging` set to `units`.
 

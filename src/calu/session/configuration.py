@@ -191,11 +191,11 @@ def _build_route_checkers(session: Session) -> dict[Route, list[Checker]]:
         session: The session.
 
     Returns:
-        Route -> its checkers (`_route_checkers`). In both settings of
-        `honesty.judging` the edit route has its honesty checker, so an edit of the edit
-        tools is judged before it is written and can be refused (requirement 80). With
-        "units" only files changed otherwise (shell commands, the user's saves) are
-        judged from the queue (`_note_change`).
+        Route -> its checkers (`_route_checkers`). The edit route has its honesty checker
+        in both settings of `honesty.judging`, but the gate asks it only with "edits".
+        With "units" every change is judged from the queue (`_note_change`): the edits
+        of the edit tools, and the files that shell commands and the user's saves
+        changed (requirement 115, `StepGate.run_checkers`).
     """
     session._rules_part = _temporary_part(session)
     edit = _route_checkers(session, Route.EDIT, session.config.edit_checker)

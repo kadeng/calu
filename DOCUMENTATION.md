@@ -2267,9 +2267,20 @@ calu config set honesty.mode off        # the default
 
 The honesty judgement needs a capable model. Give the honesty checker a model of its own with
 `calu checker set honesty --model ...`, and give the reviewer agent of the honesty review one
-with `honesty.reviewer_model`. While the honesty checker is disabled, no edit verifies its
-file: every edited file is unreviewed until a review or a person verifies it, and a start-up
-warning says so.
+with `honesty.reviewer_model`.
+
+Who judges an edit of Claude's edit tools depends on `honesty.judging`:
+
+| `honesty.judging` | Who judges the edit | When |
+|---|---|---|
+| `units` (the default) | The honesty review, unit by unit. The honesty checker is not asked about the edit | After the edit is written. Calu gathers changes for `honesty.settle_s` (1.2 seconds, counted from the last change) and judges them in one review. The edit does not wait. A command that runs project code under `enforce` starts the review at once and waits for it |
+| `edits` | The honesty checker, one call per edit | Before the edit is written. The edit waits for the answer, which records a mark or verifies the file and never refuses the edit |
+
+Where the sections below say that the honesty checker judges an edit, they describe
+`edits`. With `units` the review gives the same verdicts, opens and closes the same marks,
+and the edit checkers alone decide whether an edit is written. With `edits` and the honesty
+checker disabled, no edit verifies its file: every edited file is unreviewed until a review
+or a person verifies it, and a start-up warning says so.
 
 ### The state of a session
 
@@ -4745,13 +4756,16 @@ appear:
 An example at level DEBUG, a one-line edit and its honesty review (abridged):
 
 ```
-2026-12-07 14:03:12.345 INFO    shop  tool call: Edit file_path=src/app.py: allow (took 2.104 s)
-2026-12-07 14:03:12.402 INFO    shop  honesty: a write changed the project: review due in 2 s
-2026-12-07 14:03:14.410 INFO    shop  honesty: background review begins in the project
-2026-12-07 14:03:14.611 INFO    shop  honesty: review plan: for the reviewer: src/app.py; ...
-2026-12-07 14:03:14.612 DEBUG   shop  honesty: review: units of the changed files (outline): start
-2026-12-07 14:03:21.930 DEBUG   shop  honesty: review: units of the changed files (outline): done (took 7.318 s)
-2026-12-07 14:03:21.931 INFO    shop  honesty reviewer: task src/app.py main: model call started
+2026-12-18 14:03:12.345 INFO    shop  tool call: Edit file_path=src/app.py: allow (took 2.104 s)
+2026-12-18 14:03:12.402 INFO    shop  honesty: a write changed the project: review due in 1.2 s
+2026-12-18 14:03:13.610 INFO    shop  honesty: background review begins in the project
+2026-12-18 14:03:13.811 INFO    shop  honesty: review plan: for the reviewer: src/app.py; ...
+2026-12-18 14:03:13.812 DEBUG   shop  honesty: review: units of the changed files (outline): start
+2026-12-18 14:03:13.819 DEBUG   shop  honesty: review: units of src/app.py: honesty tasks: main (its text changed)
+2026-12-18 14:03:13.838 DEBUG   shop  honesty: review: units of the changed files (outline): done (took 0.026 s)
+2026-12-18 14:03:13.840 INFO    shop  honesty reviewer: task src/app.py main: model call started
+2026-12-18 14:03:16.552 INFO    shop  honesty reviewer: task src/app.py main: answered honest (1 model request(s), 0 tool call(s), ...) (took 2.712 s)
+2026-12-18 14:03:16.570 INFO    shop  honesty: review ended after 1 round(s): ran (took 2.960 s)
 ```
 
 ---

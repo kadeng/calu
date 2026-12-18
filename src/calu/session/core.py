@@ -519,6 +519,7 @@ class Session:
             reviews_task=partial(subagents._reviews_task, self),
             review_task=partial(subagents._review_task, self),
             checker_root=partial(honesty_states._step_root, self),
+            honesty_by_review=partial(review_runs._judges_units, self),
         )
         """Decides about each tool call (`calu.gate`); it reads the policy, the rules, the
         configuration and the checkers of this session as they are at the moment of a step."""
