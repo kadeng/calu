@@ -66,12 +66,14 @@ Where it stands:
   `changes`). Only the places whose answer differs between the judged and the present
   state are taken. A deleted file's names are not followed yet: the review's plan holds
   files that exist.
-- codalu's fix for `construction through value` is built in a narrow form: a call through
-  a value declared `Callable[..., R]` is no construction when `R` is `None` or built-in
-  types and the class is an ordinary class of the project. On calu's code it removes
-  about a fifth of such sites for those classes and none for a class with a base outside
-  the project. Section 6.5 of the design has the rule, the numbers and two wider rules
-  that are not built.
+- codalu's fix for `construction through value` is built with its two wider rules: a call
+  through a value declared `Callable[..., R]` is no construction of class `C` when no
+  instance of `C` can be an `R`. `R` may be `None`, built-in types or classes codalu has
+  read; `C` may inherit from Python's built-in exception classes. On calu's code it
+  removes about a fifth of such sites, for an ordinary class and for one below
+  `Exception`, and none for a class with another outside base. Four in five such sites
+  are called through a value without a `Callable` declaration; the sweep reads those.
+  Section 6.5 of the design has the rules and the numbers.
 - The sweep's instructions (`defaults/checkers/system/site-sweep.md`) were read by a real
   model twice, Claude Haiku with the key in `~/.env`: the live test
   `tests/unit/test_codalu_sweep_live.py` passed, and one run on calu's own code dismissed
@@ -133,9 +135,11 @@ Next steps:
    deleted since it was judged (`ViewLedger.present(also=...)` is there for it and has
    no caller), and the obligations and protocol matches of the reply, which belong to
    phase 6.
-3. The two wider rules for `construction through value` (design section 6.5), in
-   `lib/codalu` with the tests its `AGENTS.md` asks for, if the shadow log shows that
-   constructors cost the sweep much.
+3. What is left of `construction through value` after the rules for a declared
+   `Callable`: the values without such a declaration (an attribute of `self`, a local
+   name). A rule for them needs the type of the value that was assigned, which is more
+   than an annotation; only worth building if the shadow log shows that constructors
+   cost the sweep much.
 4. A container gets no codalu: `calu container install` does not pass `--with-codalu`,
    and calu's image (`src/calu/defaults/container/Dockerfile`) has no `cargo`. A session
    in a container therefore judges files whole.
