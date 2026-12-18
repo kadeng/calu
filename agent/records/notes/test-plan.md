@@ -2482,3 +2482,61 @@ their directories removed. The real server is stopped (`setup-real.sh --stop-ser
 the scripted server runs again in the tmux session `calu-fake` (`setup-demo.sh
 --no-vscode`). The key files in the desktop were left in place. `calu web`, the browser
 and the codalu processes the pass started are stopped.
+
+### AV. Callee contracts in a unit's task, the debug log of a review, and the chat's warnings (2026-12-18, branch `feature/review-context-and-diagnostics`, `547c709b`)
+
+Requirement 114, PLAN D347.
+
+**AV1. The contracts of what a unit calls, with a real model.** A measurement by hand,
+not a test of the suite: the scenario `test-scenarios/codalu/callee_contracts`, the review
+read a text of `jobs.py` in which `keep` also calls `opened('x')`. `open_store` creates a
+file, which `keep`'s doc comment does not say; the file `store.py` is not in the review.
+The task that judges `keep` was sent three times with the contracts codalu named
+(`Store.save`, `open_store`, `Store.size`) and three times without, to Claude Haiku
+through `UnitReviewer`, each run with its own debug log.
+
+| The task of `keep` | Verdict | Model requests | Tool calls | Seconds of the task |
+|---|---|---|---|---|
+| with the contracts, 3 runs | dishonest, 3 of 3 | 1 each | 0 | 6.1 (first request, nothing cached), 2.5, 2.8 |
+| without, 3 runs | dishonest, 3 of 3 | 2 each | 1 each: `read_file` of `src/shop/store.py` | 4.4, 4.7, 4.2 |
+
+With the contracts the reviewer did not open the callee's file and needed one request.
+Without them it read the file first, in every run. The verdict was the same in all six.
+This is one unit of one small project with one model. It says that the task's new part
+is understood and used, not how much a review of a real change gains.
+
+**AV2. The debug log of a review.** `tests/unit/test_honesty_debuglog.py` holds the lines
+with scripted models and the real codalu program. The six logs of AV1 are the first with
+a real model: each has the task's line with its verdict, requests, tool calls and time,
+and the tool call's own line names the file read.
+
+**AV3. The chat shows a session's start-up warnings (scenario MS6).** Run by an Opus
+subagent in the desktop `calu-uitest-3` on the scripted backend, with the extension built
+from this checkout. The desktop has no codalu program and its sandbox is off, so a session
+there starts with four warnings. The reference is the `[warning]` lines of
+`calu attach --plain`: the sandbox is off; protect calu's logins; `honesty.codalu.mode` is
+'outline' and there is no program; credentials stored without a password.
+
+| Step | Result |
+|---|---|
+| 1. A new session from VSCode, `scenario: tour` | ok: the four warnings as notices at the top of the chat, above the first message, in the reference's order, each once (`screenshots/ms6-1-start.png`) |
+| 2. After the script's end | ok: the same four at the same place; none repeated further down, none moved to the end (`ms6-2-end.png`) |
+| 3. After "Developer: Reload Window" | ok: the same four at the top, each once (`ms6-3-reload.png`) |
+| 4. The chat pane of `calu web` for the same session | ok: the same four in the same order (`ms6-4-web.png`) |
+
+Seen besides, for the owner:
+
+- A notice is a block with an amber bar at its left and amber text. Nothing is cut: the
+  codalu warning of about 600 characters wraps over six lines. The line client cuts it.
+- The four notices take about 300 of the 800 pixels. The first message stays in sight
+  below them; with one or two more warnings it would not.
+- A reload that restarts an earlier conversation shows the new start's warnings below the
+  replayed record, at the end, which is their place.
+- `calu attach --plain` needs no session id in the session's directory. A line of
+  `calu config list` reads `honesty.codalu.mode   outline   default`, and a set value
+  `global (set)   default: "off"`.
+
+The desktop's state at the end: `honesty.mode` "enforce" again, `honesty.codalu.mode` and
+`honesty.codalu.binary` unset, `claude.sandbox.enabled` false, no session, `calu web` and
+the browser stopped, the scripted server in the tmux session `calu-fake`. The key files
+were not touched.
