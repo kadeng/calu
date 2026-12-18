@@ -1220,6 +1220,27 @@ units for the same method without its judge. Two runs don't prove the instructio
 show that the listing is enough for a small model to decide by identity, and that it keeps
 what it can't see.
 
+A review then found two things the first version got wrong or left open, and both are
+fixed:
+
+- **A method the language calls by convention.** Codalu reports no site for `len(x)` or
+  `a == b`. For `__len__` and `__eq__` its reply has an obligation of the kind
+  "convention" and nothing else, which enforce mode took for "no users". Now such a unit
+  isn't decided by Codalu (`codalu_link._by_convention`): the search looks for the
+  places of its class, as it always did. `__init__`, `__call__`, `__enter__` and
+  `__exit__` have sites and stay with Codalu.
+- **A declared type is not the object's class.** `handler.emit(record)` with
+  `handler: logging.Handler` runs `Audit.emit` when `Audit` inherits from
+  `logging.Handler`. The first instructions let a model dismiss a call on "a type of the
+  standard library". Haiku kept the place in three runs all the same, so this was a risk
+  in the wording, not a failure seen. The head of a request now names the unit's class
+  and every class it inherits from (`lookups.lineage`, from Codalu's `unit` and `types`),
+  and the instructions say that a declared type rules the unit out only if it is none of
+  them. With the new text Haiku keeps the place and still dismisses 40 of the 45 places
+  of `FakeRunner.stop` (scenario `declared_base_type`, second live test).
+
+Two places on one line now have an id each: a site carries its column.
+
 **Phase 5 (2026-12-18)**
 
 `codalu_link._enforced` is the whole of enforce mode so far. `_judge_dependents` asks it
