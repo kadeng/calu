@@ -140,9 +140,12 @@ Next steps:
    name). A rule for them needs the type of the value that was assigned, which is more
    than an annotation; only worth building if the shadow log shows that constructors
    cost the sweep much.
-4. A container gets no codalu: `calu container install` does not pass `--with-codalu`,
-   and calu's image (`src/calu/defaults/container/Dockerfile`) has no `cargo`. A session
-   in a container therefore judges files whole.
+4. A container gets the host's codalu program by copy (`containers.codalu_steps`, steps
+   3b and 3c of `calu container join`, and again in `calu upgrade`). The two steps ran
+   for real against throwaway containers of `ubuntu:24.04` and `debian:12-slim` with a
+   made-up installation (the design's build notes have the table). A whole
+   `calu container join` with them was not run; `calu doctor` in the container shows
+   the result.
 5. The edit checker's rule on breaking a language server
    (`src/calu/defaults/checkers/edit.md`) protects nothing a session uses now. The design
    (section 4.3) wants it to cover codalu instead. That is a change of checker

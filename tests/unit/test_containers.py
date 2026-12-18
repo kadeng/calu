@@ -71,6 +71,7 @@ def given(
     install_missing: bool = False,
     password: bool = True,
     env_file: str | None = None,
+    codalu: Path | None = None,
 ) -> containers.JoinInput:
     """Build the input of `plan_join` as `calu container join` does.
 
@@ -79,6 +80,8 @@ def given(
         install_missing: The answer of step 3a.
         password: Whether the host's store has a user password.
         env_file: The host's env file for a store without one.
+        codalu: The codalu program of the host's calu; None for a host without one. With
+            a program the host's calu speaks the made-up protocol version 7.
 
     Returns:
         The input, with a login entry made with test cost parameters for the container's
@@ -95,6 +98,8 @@ def given(
         ),
         password=password,
         env_file=env_file,
+        codalu=codalu,
+        codalu_version=7,
     )
 
 
@@ -510,6 +515,124 @@ def test_credential_set_entry_stores_what_another_machine_encrypted(
     plain["secret"] = base64.b64encode(b"{not a login").decode()
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(plain) + "\n"))
     assert cli.main(["credential", "set", "user", "--entry"], store_factory=lambda: store) == 1
+
+
+def test_a_join_copies_the_hosts_codalu_program_after_the_installation() -> None:
+    """A container has no Rust compiler as a rule, so the host's program is copied: step
+    3b with `docker cp` into root's installation, step 3c as root in the container, with
+    the protocol version the host's calu speaks. Both come right after step 3 and stop no
+    join. A container that has calu already gets them too, because the program of an
+    earlier calu may be another. A host without the program copies nothing and says so."""
+    program = Path("/usr/local/lib/calu/calu/lib/python3.14/site-packages/calu/_bin/codalu")
+    fresh = container(networks=frozenset({"bridge"}), calu="", programs=frozenset({"curl", "bash"}))
+    plan = containers.plan_join(fresh, given(fresh, install_missing=True, codalu=program))
+    assert numbers(plan) == ["2", "3", "3b", "3c", "3a", "4", "6"]
+    copy, check = plan.steps[2:4]
+    assert copy.args == ("docker", "cp", str(program), "mydev:/usr/local/lib/calu/codalu.new")
+    assert check.args == (
+        "docker", "exec", "-u", "root", "mydev",
+        "sh", "-c", containers.codalu_script("/usr/local/lib/calu"), "sh", "7",
+    )  # fmt: skip
+    assert not copy.fatal and not check.fatal and copy.stdin is None and check.stdin is None
+    assert "codalu" not in "\n".join(plan.notes)
+
+    joined = containers.plan_join(container(), given(container(), codalu=program))
+    assert numbers(joined) == ["3b", "3c", "4", "6"]
+
+    without = containers.plan_join(fresh, given(fresh, install_missing=True))
+    assert numbers(without) == ["2", "3", "3a", "4", "6"]
+    assert "step 3b: the host's calu has no codalu program, so mydev gets none" in "\n".join(
+        without.notes
+    )
+
+
+def codalu_home(tmp_path: Path, program: str, old: str | None = None) -> Path:
+    """Make up root's installation of calu with a copied codalu program beside it.
+
+    Side effects: writes below `tmp_path`: `home/calu/bin/python`, a shell script that
+    prints the package directory `home/package`; `home/codalu.new`, a shell script with
+    the body `program`; and, if `old` is given, `home/package/_bin/codalu` with that text,
+    as an earlier join left it.
+
+    Args:
+        tmp_path: The test's directory.
+        program: The body of the copied program, in shell.
+        old: The text of a program an earlier join put into the package; None for none.
+
+    Returns:
+        The installation's directory, `home`.
+    """
+    home = tmp_path / "home"
+    package = home / "package"
+    (home / "calu" / "bin").mkdir(parents=True)
+    package.mkdir()
+    python = home / "calu" / "bin" / "python"
+    python.write_text(f'#!/bin/sh\necho "{package}"\n')
+    python.chmod(0o755)
+    (home / "codalu.new").write_text(f"#!/bin/sh\n{program}\n")
+    if old is not None:
+        (package / "_bin").mkdir()
+        (package / "_bin" / "codalu").write_text(old)
+    return home
+
+
+def put_codalu(home: Path, version: str) -> subprocess.CompletedProcess[str]:
+    """Run the script of step 3c for real, on a made-up installation.
+
+    Args:
+        home: `codalu_home`.
+        version: The protocol version calu speaks.
+
+    Returns:
+        The finished `sh` process.
+    """
+    return subprocess.run(
+        ["sh", "-c", containers.codalu_script(str(home)), "sh", version],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_step_3c_puts_a_program_that_answers_into_calus_package(tmp_path: Path) -> None:
+    """The script of step 3c, run for real with `sh`: a copied program that answers with
+    calu's protocol version ends up as `_bin/codalu` of calu's package, executable, in the
+    place of an earlier one, and the copy beside the installation is gone."""
+    home = codalu_home(tmp_path, "echo 7", old="an earlier program")
+    done = put_codalu(home, "7")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout == "codalu is in calu's package (protocol version 7)\n"
+    program = home / "package" / "_bin" / "codalu"
+    assert program.read_text() == "#!/bin/sh\necho 7\n"
+    assert program.stat().st_mode & 0o777 == 0o755
+    assert not (home / "codalu.new").exists()
+
+
+@pytest.mark.parametrize(
+    ("program", "said"),
+    [
+        ("echo 6", "codalu was not put into calu: 6 (calu speaks protocol version 7)."),
+        (
+            "echo 'GLIBC_2.39 not found' >&2; exit 1",
+            "codalu was not put into calu: it does not start here: GLIBC_2.39 not found "
+            "(calu speaks protocol version 7).",
+        ),
+    ],
+    ids=["another protocol version", "does not start"],
+)
+def test_step_3c_leaves_no_program_that_calu_cannot_use(
+    tmp_path: Path, program: str, said: str
+) -> None:
+    """A program built on the host may not start in the container, or may speak another
+    protocol version than the container's calu. The script then leaves no program in
+    calu's package, not the copied one and not the one of an earlier join, says why and
+    exits with 1. A session there finds no program and says so."""
+    home = codalu_home(tmp_path, program, old="an earlier program")
+    done = put_codalu(home, "7")
+    assert done.returncode == 1
+    assert done.stdout == f"{said}\nA session here judges every changed file whole.\n"
+    assert not (home / "package" / "_bin" / "codalu").exists()
+    assert not (home / "codalu.new").exists()
 
 
 def test_the_version_line_names_the_commit_when_it_is_known(

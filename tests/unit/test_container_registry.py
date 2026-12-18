@@ -167,6 +167,32 @@ def test_upgrade_installs_the_new_commit_in_the_running_recorded_container(
     assert "Docker container down: not running, left as it is" in out
     assert "Docker container up has " + NEW in out and "container keeps running" in out
     assert "--stop" not in out and "docker st" not in out
+    # This machine's calu has no codalu program here, so none is copied, and that is said.
+    assert not any(args[:2] == ["docker", "cp"] for args, _stdin in docker.seen)
+    assert "Docker container up: step 3b: the host's calu has no codalu program" in out
+
+
+def test_upgrade_copies_this_machines_codalu_program_into_the_container_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new installation in a container has no codalu program. When this machine's calu
+    has one, the upgrade copies it into `up` after the installer ran there and puts it
+    into calu's package with the protocol version this calu speaks. The stopped container
+    gets nothing."""
+    registry_of_four()
+    program = tmp_path / "codalu"
+    program.write_text("")
+    monkeypatch.setattr(cli.codalu_binary, "locate", lambda setting: program)
+    docker, _fetched = upgrade_with(["--containers"], tmp_path, monkeypatch)
+    commands = [args for args, _stdin in docker.seen]
+    install = next(index for index, args in enumerate(commands) if "--source" in args)
+    version = str(cli.codalu_binary.PROTOCOL_VERSION)
+    script = containers.codalu_script("/usr/local/lib/calu")
+    assert commands[install + 1 : install + 3] == [
+        ["docker", "cp", str(program), "up:/usr/local/lib/calu/codalu.new"],
+        ["docker", "exec", "-u", "root", "up", "sh", "-c", script, "sh", version],
+    ]
+    assert not any("down" in " ".join(args[:6]) and "cp" in args for args in commands)
 
 
 def test_upgrade_without_a_terminal_or_with_no_containers_installs_nothing(

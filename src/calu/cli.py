@@ -105,6 +105,7 @@ from calu.arc import cli as arc_cli
 from calu.arc.model import ArcError
 from calu.attach import attach, unreachable
 from calu.claude.transcripts import transcripts, user_inputs
+from calu.codalu import binary as codalu_binary
 from calu.codalu import shadow as codalu_shadow
 from calu.config import (
     ANTHROPIC_HAIKU,
@@ -2850,6 +2851,8 @@ def _join_container(
         ),
         password=password is not None,
         env_file=env_text,
+        codalu=codalu_binary.locate(""),
+        codalu_version=codalu_binary.PROTOCOL_VERSION,
     )
     plan = containers.plan_join(container, given)
     # What a step leaves out is said before the steps run; the closing remarks (the
@@ -2958,8 +2961,11 @@ def _upgrade_containers(
     empty answer is yes (`--containers` answers yes, `--no-containers` no; without a
     terminal the answer is no).
     On yes each gets step 3 of the join: `install.sh` of the new commit, run as root in the
-    container. A `calu serve` that runs there keeps the old code until the person restarts
-    that server in its tmux session, which the output says; the container keeps running.
+    container. Then steps 3b and 3c copy this machine's codalu program into the new
+    installation, if this machine's calu has one (`containers.codalu_steps`); a failure of
+    these two is said and stops nothing. A `calu serve` that runs there keeps the old code
+    until the person restarts that server in its tmux session, which the output says; the
+    container keeps running.
 
     Side effects: runs `<prefix>/bin/calu --version` (`_installed_version_line`), docker
     commands, one download of `install.sh` per container upgraded, the installer in each,
@@ -3032,7 +3038,13 @@ def _upgrade_containers(
         try:
             installer = fetch(containers.installer_url(source, commit))
             step = containers.install_step(name, source, commit, installer)
-            containers.carry_out(containers.Plan(steps=(step,)), docker, print)
+            # The new installation has no codalu program; the host's is copied again.
+            copies, without = containers.codalu_steps(
+                name, codalu_binary.locate(""), codalu_binary.PROTOCOL_VERSION
+            )
+            containers.carry_out(containers.Plan(steps=(step, *copies)), docker, print)
+            if without:
+                print(f"calu upgrade: Docker container {name}: {without}")
         except containers.ContainerError as exc:
             print(f"calu upgrade: Docker container {name}: {exc}", file=sys.stderr)
             failed.append(name)
