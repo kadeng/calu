@@ -10,7 +10,7 @@
     <label class="st-switch"><input type="checkbox" id="{{ id }}" name="{{ f.name }}" {{ 'checked' if f.value }}{{ off }}><span aria-hidden="true"></span></label>
   {%- elif f.kind == 'choice' -%}
     <select id="{{ id }}" name="{{ f.name }}"{{ off }}>
-      <option value="" {{ 'selected' if f.value is none }}>—</option>
+      {% if not f.required %}<option value="" {{ 'selected' if f.value is none }}>—</option>{% endif %}
       {% for choice in f.choices %}<option value="{{ choice }}" {{ 'selected' if f.text == choice }}>{{ choice }}</option>{% endfor %}
     </select>
   {%- elif f.kind == 'model' -%}

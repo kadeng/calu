@@ -90,13 +90,17 @@ JSON; the mode is under `honesty` → `codalu` → `mode`, and is absent while u
   4. In VSCode, reload the settings dialog (close and open it) and look at the row
      "Codalu › mode". Screenshot.
   5. In the VSCode dialog choose `shadow`. Reload the web page. Screenshot.
-  6. On the web page choose the entry that stores no value ("—") and save. Read the
-     stored value, and look at the VSCode row after reopening the dialog.
+  6. On the web page use the field's "Reset" link and save. Read the stored value, and
+     look at the VSCode row after reopening the dialog.
 - **Expect:**
-  - Step 1: the select offers "—" and then `off`, `outline`, `shadow`, `enforce`. While
-    nothing is stored, `outline` is shown as the value in force. To confirm by the
-    executor: whether the page selects `outline` or "—" then, and how it marks a value
-    that is inherited; record what it shows.
+  - Step 1: the select offers `off`, `outline`, `shadow`, `enforce` and no empty entry.
+    While nothing is stored it selects `outline` and shows neither the badge "modified"
+    nor "Reset"; both appear for a stored value.
+    Known from the run of 2026-12-18: the select then had an empty entry "—", and saving
+    it was refused ("1 value refused ... Input should be 'off', 'outline', 'shadow' or
+    'enforce'"), for every dropdown of a setting without an empty value. Fixed the same
+    day: such a dropdown has no empty entry. `claude.effort`, which may be empty, keeps
+    its "—".
   - Steps 2 and 3: after the reload the select shows `enforce`, and the stored value is
     `enforce`.
   - Step 4: the VSCode row shows `enforce`, marked as modified.
@@ -131,9 +135,11 @@ JSON; the mode is under `honesty` → `codalu` → `mode`, and is absent while u
     codalu program at" and names `install.sh` and `calu upgrade`.
   - Runs B and C: no such warning.
 - **Pass:** all three. **Fail:** a warning in B or C, none in A, or another mode named.
-- **To confirm by the executor:** where the scripted server shows start-up warnings (the
-  chat, or only the server's log in the tmux session `calu-fake`). If only the log has
-  them, read them there and say so.
+- **Known from the run of 2026-12-18:** the VSCode chat shows none of a session's
+  start-up warnings, and neither the scripted server's output nor `serve.log` has them.
+  Read them with `calu attach --plain` in the session's directory: it prints them as
+  `[warning]` lines. The extension leaves `log` events out of a replay, and the session
+  has sent these before the editor attaches (`test-plan.md`, section AT).
 - **Clean up:** restore `honesty.codalu.binary` and `honesty.mode` to what they were.
 
 ## MS4. `calu doctor` says how to get the program
@@ -146,7 +152,8 @@ JSON; the mode is under `honesty` → `codalu` → `mode`, and is absent while u
      `codalu` finding.
   2. With the program: the same command.
 - **Expect:**
-  - Step 1: the finding `codalu` is not ok. Its advice says that `install.sh` builds the
+  - Step 1: the finding `codalu` is printed as a `note` (it is not essential), not as
+    `ok`. Its advice says that `install.sh` builds the
     program into calu's package and that `calu upgrade` runs that script again. It does
     not name the option `--with-codalu`.
   - Step 2: the finding is ok and names the program, the files and the units it read.
@@ -170,11 +177,12 @@ JSON; the mode is under `honesty` → `codalu` → `mode`, and is absent while u
      units to judge again, if it shows any.
 - **Expect:**
   - `outline`, `enforce` and `off`: the count does not change.
-  - `shadow`: to confirm by the executor whether the scripted scenario changes a
-    contract at all (its first edit changes a docstring). If a line "... changed its
-    signature or doc comment" shows, the count grows by one row per such line. If no such
-    line shows in any mode, the scenario cannot tell the modes apart: record that, and
-    the counts.
+  - `shadow`: the count does not change either.
+    Known from the run of 2026-12-18: the scripted scenario cannot tell the modes apart.
+    Its edits do not reach the file, no line "... changed its signature or doc comment"
+    shows, no review runs and no `codalu serve` process starts. So this scenario shows
+    that a session runs the same after each switch, and nothing about what a mode does.
+    That needs a live session (`07-codalu.md`, CD3 and CD4).
   - In every mode the scenario's own course is the same: the mark opens in turn 1 and is
     gone after turn 2.
 - **Pass:** no new row outside `shadow`, and the same course in all four modes. **Fail:**

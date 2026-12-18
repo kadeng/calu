@@ -185,6 +185,9 @@ class Field:
     key: str = ""
     """What the command line calls this value, shown for reference; "" if it has no key."""
     choices: tuple[str, ...] = ()
+    required: bool = False
+    """For a dropdown: True if the setting has no empty value, so its dropdown offers no
+    empty entry. An empty value posted for it removes the stored one, as "Reset" does."""
     suggestions: tuple[str, ...] = ()
     base: Any = None
     is_set: bool = False
@@ -599,7 +602,11 @@ async def _save_field(
             "editor and nothing was stored. Compare it with the stored text (this page in "
             "another tab), then save again to replace the stored text with yours"
         )
-    elif item.name in resets or (item.name in MARKDOWN and new is None):
+    elif (
+        item.name in resets
+        or (item.name in MARKDOWN and new is None)
+        or (item.required and new is None)
+    ):
         if item.is_set:
             await admin.unset_setting(db, item.name, src.project)
             result.count += 1
@@ -1285,6 +1292,7 @@ def _config_field(src: Sources, path: str) -> Field | None:
         value=stored if stored is not None else base,
         key=path,
         choices=choices,
+        required=kind == "choice" and _without_none(info.annotation) is info.annotation,
         suggestions=MODEL_SUGGESTIONS if path == "claude.model" else (),
         options=MODEL_OPTIONS if is_model else (),
         doc=MODELS_DOC if is_model else None,
