@@ -113,8 +113,10 @@ Where it stands:
   unit(s) to judge again (from codalu)", the test run denied with the mark on the
   caller, and the session clean after Claude corrected the doc comments. Shadow mode
   stored its first five live rows (median 733 ms for the search, 9.3 ms for codalu). The
-  first form of CD3 never made calu ask codalu and was rewritten; the new form has not
-  been run. No sweep ran in a live session: the small projects had no undecided place.
+  first form of CD3 never made calu ask codalu and was rewritten. A second run took the
+  new CD3 and CD7, a sweep in a live session; both passed. In CD7 the sweep dismissed 2
+  of 4 undecided places, the two the project's README allows (a call of `numpy.save`, a
+  call on an image made by `Image.new`), and kept the two nobody can decide.
   The desktop is back on the scripted server; its key files were left as they were.
 - That run showed a unit named without a line recorded as its own user by the word
   search. The search looks the line up now (`find_dependents`).

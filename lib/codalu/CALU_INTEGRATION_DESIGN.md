@@ -1662,8 +1662,19 @@ Haiku (`agent/ui-test/scenarios/07-codalu.md`; results in section AS of
 One defect of the search showed in the rows and is fixed: a unit that the review names
 has no line, and the search then counted the unit's own definition as a use
 (`find_dependents` looks the line up now). Two of the scenarios did not test what they
-were written for; the test plan says which, and the scenario file is corrected. No sweep
-ran in a live session, because these small projects have no undecided place.
+were written for; the test plan says which, and the scenario file is corrected.
+
+A second run took the corrected scenario and one for the sweep:
+
+- **A review that takes its units from Codalu.** A change made by a shell command left
+  the file unreviewed; a `codalu serve` process ran during the review, and the mark was on
+  the unit `add`.
+- **The sweep in a session.** On the project `provable_and_not`, with four places Codalu
+  cannot decide, the session logged "2 unit(s) to judge again (from codalu; the sweep
+  dismissed 2 of 4 undecided place(s): 1 x 'The object is created with Image.new, a PIL
+  image, which is not a Store.', 1 x 'numpy.save is a module function of numpy, not the
+  Store.save method.')". Those are the two places a reader can decide, and the two on a
+  value without a type were kept.
 
 **Phase 6: what the numbers say so far (2026-12-18)**
 
