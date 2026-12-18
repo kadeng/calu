@@ -18,9 +18,9 @@ result, and most of it falls away in groups. The sweep gives a model the same li
 
 The rules that keep it sound:
 
-- **Kept unless dismissed.** The model lists what falls away and nothing else. A site it
-  overlooks, an id it gets wrong, a dismissal without a reason, a request that fails: the
-  site stays.
+- **Kept unless dismissed.** The model lists what falls away, and says for each group
+  that it does (`Dismissal.verdict`). A site it overlooks, an id it gets wrong, a group
+  without a reason or with the verdict that keeps, a request that fails: the site stays.
 - **Dismissed for one ground only**: the code at the site does not use the unit. Whether
   the change matters to a real user is the honesty reviewer's question. The instructions
   say so (`defaults/checkers/system/site-sweep.md`).
@@ -38,6 +38,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 import anyio
 from pydantic import BaseModel, Field
@@ -87,6 +88,18 @@ class Target:
     out: an object of a subclass passes for its base class."""
 
 
+DISMISSES = "uses something else"
+"""The verdict of a group whose places fall away."""
+
+KEEPS = "may use the unit"
+"""The verdict of a group that the model listed and then found it cannot dismiss. Seen
+with a real model (Claude Haiku, 2026-12-18): it listed places whose reason said that
+the call goes to the unit. Without a verdict every listed group counted as dismissed."""
+
+Verdict = Literal["uses something else", "may use the unit"]
+"""What a group says about its places: `DISMISSES` or `KEEPS`."""
+
+
 class Dismissal(BaseModel):
     """One group of sites that fall away (field descriptions are shown to the model)."""
 
@@ -95,6 +108,12 @@ class Dismissal(BaseModel):
     )
     reason: str = Field(
         description="One sentence: what the code at these places uses instead of the unit."
+    )
+    verdict: Verdict = Field(
+        description=(
+            f'"{DISMISSES}" if the reason names what the code uses instead of the unit. '
+            f'"{KEEPS}" if the places may use the unit after all: they are kept then.'
+        )
     )
 
 
@@ -312,9 +331,10 @@ class Sweep:
         Returns:
             The dismissed sites with the model's reasons, and how many sites were asked
             about. A site stays (is not in `dismissed`) when the model did not dismiss it,
-            dismissed it without a reason, its lines could not be shown, its request
-            failed, or there are more than `SITES_LIMIT` sites; `problem` then says which
-            of the last three happened. Never raises for a model error.
+            dismissed it without a reason, listed it in a group with the verdict `KEEPS`,
+            its lines could not be shown, its request failed, or there are more than
+            `SITES_LIMIT` sites; `problem` then says which of the last three happened.
+            Never raises for a model error.
         """
         if len(sites) > SITES_LIMIT:
             return Swept(problem=f"{len(sites)} places are more than the sweep reads")
@@ -346,7 +366,7 @@ class Sweep:
                     return
             for group in run.output.dismiss:
                 reason = " ".join(group.reason.split())
-                if not reason:
+                if not reason or group.verdict != DISMISSES:
                     continue
                 for written in group.sites:
                     for site in _named(written, ids):

@@ -15,6 +15,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu import dependents
 from calu.codalu.lookups import Gap, Impact, Site
+from calu.codalu.sweep import DISMISSES
 from calu.config import CodaluConfig, CodaluMode
 from calu.honesty import RecheckUnit, ReviewFile
 from calu.refindex.launch import plain
@@ -224,7 +225,7 @@ async def test_the_sweep_takes_units_out_and_the_log_says_why(
     monkeypatch.setattr(codalu_link, "confined", plain)
 
     def dismiss(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        groups = [{"sites": ["s1-s3"], "reason": "sockets of the test"}]
+        groups = [{"sites": ["s1-s3"], "reason": "sockets of the test", "verdict": DISMISSES}]
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"dismiss": groups})])
 
     jobs = "src/shop/jobs.py"

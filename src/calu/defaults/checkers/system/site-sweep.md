@@ -60,3 +60,8 @@ check. When in doubt, keep.
 for the same reason, written as single ids (`s3`) or ranges (`s4-s9`), and `reason`, one
 sentence that says what the code at these places uses instead of the unit. Leave out every
 place you keep. An empty list keeps all places.
+
+A group also has a `verdict`. It is "uses something else" for a group you dismiss. If you
+have written a group and its reason says that the places use the unit, or that nothing
+shown rules it out, the verdict is "may use the unit": those places are kept, as if you
+had left the group out.

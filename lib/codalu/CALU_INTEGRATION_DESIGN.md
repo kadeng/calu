@@ -885,6 +885,15 @@ Two follow-ups this opens:
   refusal can go. That is not built. Until then these sites go to the sweep, which costs
   lines in one model request and no correctness.
 
+  A condition between the two was considered and not built, because it rests on
+  reasoning about what Codalu does not model. A wildcard import changes only the names
+  of its own file. So it can mislead this rule in two ways: a class defined in that file
+  has uncertain bases, and a `Callable` annotation written in that file may name
+  something else. A file that re-exports with `from .x import *` and defines no class,
+  the usual `__init__.py`, would then not switch the rule off. Whoever builds it has to
+  check, with scenarios, what Codalu resolves through such a re-export when two wildcard
+  imports of one file export the same name.
+
 ### 6.6 `ObligationLedger`: judging `impl <= declaration` once
 
 A `covered` site may be skipped only while its obligation holds a passing verdict. Calu has
@@ -1509,6 +1518,43 @@ were checked and fixed; none is left open.
 
 Nothing was found in the removal of the language-server stage beyond finding 4, in the
 fallback to whole files, or in the container steps.
+
+**The sweep against calls that really happened (2026-12-18)**
+
+The runtime trace gives the sweep a ground truth. In the core run, 556 observed calls
+stand at places Codalu answers `unknown`, for 95 units, and each of them is at an
+undecided place. If the sweep dismisses such a place, it hides a caller that a test
+has run. All 95 units went to the sweep with Claude Haiku, the model the owner allowed
+for testing, with the contract of each unit as "before" and one made-up sentence added
+as "now".
+
+| Run | Undecided places | Dismissed | Places with an observed call | Of these dismissed |
+|---|---|---|---|---|
+| The instructions as they were | 3,086 | 1,432 | 556 | 108, for 5 units |
+| With a verdict per group | 3,086 | 1,362 | 556 | 0 |
+
+In 107 of the 108 the model's own reason said that the place stays: "the call goes to
+the unit; nothing here dismissed", "this is not dismissed", "this entry is withdrawn".
+It had listed a group and then taken it back in the reason. The answer had no place for
+that, and Calu took every listed group for a dismissal. 104 of them were calls of
+`Session.start` in tests. One of the 108 was a wrong dismissal in earnest:
+`await self.after_response(...)` in `calu.acp.peer`, a slot that held
+`Bridge.after_response` when the tests ran. The instructions say to keep a value that
+comes from elsewhere.
+
+The answer got a field for it. Each group has a `verdict`, and only "uses something
+else" dismisses; a group with "may use the unit" is kept
+(`calu.codalu.sweep.Dismissal`, one paragraph in `site-sweep.md`). This changes checker
+instructions, on behaviour seen with a real model, with a scripted test for a group that
+is taken back.
+
+What the second row does and does not show: it is one run with one small model on one
+project. It shows that the form of the answer was the cause of the 107. It does not
+show that the one wrong dismissal cannot happen again; a model can still err, and a
+place it dismisses wrongly is a caller that is not judged. The tool is a scratch script
+of this session and is not in the repository. Its method is two steps: the trace's
+observed calls at `unknown` sites (`tools/check_trace.py` has the parts), then
+`Sweep.triage` per unit and the comparison of dismissed places with observed ones.
 
 **Phase 6: what the numbers say so far (2026-12-18)**
 
