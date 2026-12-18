@@ -1557,6 +1557,76 @@ any model: the trace's observed calls at `unknown` sites (`tools/check_trace.py`
 the parts), then `Sweep.triage` per unit and the comparison of dismissed places with
 observed ones. `docs/TESTING.md` says when to run it.
 
+**Is enforce mode faster? Measured on Calu's own code (2026-12-18)**
+
+The plan's promise is that honesty enforcement gets faster. Until this measurement
+nothing in these notes showed it: the timings above are of single requests to Codalu.
+This one is of the whole lookup a session makes after a contract changed
+(`_judge_dependents`): the time the agent waits, the model requests, and the units
+recorded to judge again, each of which costs a reviewer task afterwards.
+
+How: a clone of the checkout, 40 functions and methods of `src/calu` drawn at random
+with a fixed seed, each with one made-up sentence added to its contract. Each was
+looked up twice by a session, with `honesty.codalu.mode` "off" (word search, then the
+judge model) and "enforce" (Codalu, then the sweep's model), `honesty.dependents_judge`
+on, Claude Haiku for both models. One run per row.
+
+| Run | Mode | Wait, total | Median per unit | Model requests | Input tokens | Units to judge again |
+|---|---|---|---|---|---|---|
+| 1 | off | 352 s | 3.1 s | 330 | 2.67 M | 336 |
+| 1 | enforce | 266 s | 1.65 s | 29 | 2.08 M | 452 |
+| 2 | off | 346 s | 3.0 s | 327 | 2.64 M | 413 |
+| 2 | enforce, with the language rule below | 201 s | 1.64 s | 15 | 0.12 M | 238 |
+
+Run 1 showed that enforce mode waited less and asked the model far less often, and
+that it recorded **more** units than the search. Looking at five of the units with the
+largest difference gave the cause: places in other languages. Codalu matches members
+by name in every language it reads. `items.is_empty()` in a Rust file was an `unknown`
+site of the Python method `PerCall.is_empty`, and `host.sessions` in the TypeScript
+extension one of `StoreAdmin.sessions`. The word search reads only the files of the
+unit's own language (`SearchIndex.same_language`, the owner's rule of 2026-11-27,
+taken because 40 % of the search's hits on Calu were the same word in the extensions).
+Enforce mode did not follow that rule, so those places went to the sweep, which
+dismissed most and kept some.
+
+The rule now holds in enforce mode too, with one difference that Codalu makes possible:
+
+| A place Codalu answers `unknown` | Counted |
+|---|---|
+| in code of the unit's own language, or in a file that is no code (a configuration file) | yes |
+| in code of another language, where Codalu models a binding for this unit (a Rust item exported to Python with PyO3, used from Python) | yes |
+| in code of another language, without such a binding | no |
+
+Codalu says which is which per site, with two flags that change no answer: `foreign`
+and `bound` (`View::foreign_site`, `Language::same_runtime`). Calu leaves out the
+undecided sites that are foreign and not bound (`codalu_link._within_language`). The
+scenarios `codalu/same_word_other_language` and Codalu's `cross-language/foreign_sites`
+have all three rows of the table.
+
+Run 2 is with that rule. Against the search in the same run, enforce mode waited 42 %
+less in total, made 15 model requests where the search made 327, used a twentieth of
+the input tokens, and recorded 238 units where the search recorded 413. The first
+lookup of a session includes Codalu's first read of the checkout (4.8 s here), and it
+is in the totals.
+
+What the table does not show:
+
+- It is one run per row with one small model. The search's own result moved from 336
+  to 413 units between the two runs, mostly through one unit (`SessionLink.stop`: 82,
+  then 166), so differences of that size between two rows are noise.
+- It measures the lookup, not the reviews that follow it. Fewer units to judge mean
+  fewer reviewer tasks, but no reviewer was run.
+- The units recorded by the two modes are not the same units. Whether enforce mode
+  leaves out one that matters is what the trace measurements above are for.
+- On Calu's checkout every enforce lookup also searches 511 files by word: Codalu
+  reports 1,853 coverage gaps there, nearly all "duplicate definition" in the before
+  and after copies of the scenario folders, and each gap names its file. That time is
+  in the totals. No setting leaves a folder out of the honesty checks, so a project
+  with such fixtures cannot avoid it today.
+
+The measurement was made with a scratch script. `scripts/manual/compare_lookup_modes.py`
+does the same for any model and any source folder.
+
 **Phase 6: what the numbers say so far (2026-12-18)**
 
 Phase 6 builds a part only if it pays. The shadow log of live sessions is the measure
