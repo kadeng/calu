@@ -196,6 +196,35 @@ async def test_a_file_that_does_not_parse_is_judged_again_whole(
     await codalu_link._close(session)
 
 
+@pytest.mark.parametrize(
+    ("method", "by_codalu", "users"),
+    [
+        ("__init__", True, {"make"}),
+        ("__enter__", True, {"within"}),
+        ("__len__", False, {"make", "count", "same", "within"}),
+        ("__eq__", False, {"make", "count", "same", "within"}),
+    ],
+)
+async def test_a_method_the_language_calls_by_convention_is_searched_for_by_its_class(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, method: str, by_codalu: bool, users: set[str]
+) -> None:
+    """The special methods of `Bag` in the scenario `special_methods`. codalu has places for
+    `__init__` and `__enter__` and decides them. For `__len__` and `__eq__` it has none and
+    says they are used by convention: the search for the class's name answers, so `count`,
+    which calls `len(bag)`, and `same`, which compares two bags, are recorded. `nothing`,
+    which calls `len` on something else, never is."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/special_methods", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    change = dependents.ContractChange("src/pkg/model.py", f"Bag.{method}", 2, "a", "b")
+    session, rec = await enforcing(repo)
+    assert await session_dependents._judge_dependents(session, [change])
+    assert recorded(session) == {("src/pkg/use.py", user) for user in users}
+    assert ("from codalu" in logs(rec)) is by_codalu
+    await codalu_link._close(session)
+
+
 async def test_where_codalu_does_not_decide_the_search_does(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

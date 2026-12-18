@@ -42,7 +42,13 @@ from calu.codalu.sweep import Sweep, Swept, Target
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluError, CodaluUnusable
 from calu.config import default_model
-from calu.dependents import ContractChange, Dependents, UnitsAround, find_dependents
+from calu.dependents import (
+    ContractChange,
+    Dependents,
+    UnitsAround,
+    _dunder_owner,
+    find_dependents,
+)
 from calu.honesty import ReviewFile
 from calu.models import resolve_model
 from calu.protocol.messages import Log
@@ -355,7 +361,8 @@ async def _users(
 
     The sweep's model is asked only with `honesty.dependents_judge` on, which is the
     setting that allows model calls for this lookup, and only if an unknown site decides
-    whether a unit is judged again (`Impact.undecided`).
+    whether a unit is judged again (`Impact.undecided`). It is not asked about a unit the
+    language calls by convention (`_by_convention`): codalu's answer is not used for it.
 
     The model is shown lines read from disk. To know that these are the lines codalu
     reported the sites on, the present view is brought up to date a second time after the
@@ -384,6 +391,8 @@ async def _users(
         unit = Unit(change.path, change.qualname, change.line)
         impact = await lookups.impact(ledger, present, unit)
         if impact is None or not session.config.honesty.dependents_judge:
+            return impact, None
+        if _by_convention(change, impact):
             return impact, None
         undecided = impact.undecided()
         if not undecided:
@@ -426,6 +435,25 @@ def _sweep_note(swept: Swept | None) -> str:
     return note + (f"; {swept.problem}" if swept.problem else "")
 
 
+def _by_convention(change: ContractChange, impact: Impact) -> bool:
+    """Say whether a unit is one the language calls without naming it.
+
+    codalu's sites do not tell who uses such a unit. Python calls `__len__` for `len(x)`
+    and `__eq__` for `a == b`. codalu reports no site
+    for such a call. calu's search looks for the places of the unit's class instead
+    (`calu.dependents.find_dependents`), and that answer is the one to take.
+
+    Args:
+        change: The changed unit.
+        impact: codalu's answer for it.
+
+    Returns:
+        True if codalu says so itself (`Impact.by_convention`), and for a method with a
+        double-underscore name for which codalu reports no site at all.
+    """
+    return impact.by_convention or bool(_dunder_owner(change.qualname) and not impact.sites)
+
+
 async def _enforced(
     session: Session, checkout: Checkout, change: ContractChange, limit: float
 ) -> Dependents | None:
@@ -458,8 +486,8 @@ async def _enforced(
         does not decide this unit, and the caller then searches as it does without
         codalu: the mode is not "enforce"; the change is of a file's top level; the
         session does not use codalu in this checkout; a request failed or `limit` ran
-        out; codalu has no answer for the unit; or its answer has a coverage gap that
-        names no file.
+        out; codalu has no answer for the unit; its answer has a coverage gap that
+        names no file; or the language calls the unit by a convention (`_by_convention`).
     """
     if session.config.honesty.codalu.mode != "enforce" or not change.qualname:
         return None
@@ -477,6 +505,8 @@ async def _enforced(
         return None
     unread = None if impact is None else impact.unread()
     if impact is None or unread is None:
+        return None
+    if _by_convention(change, impact):
         return None
     units = impact.remaining(swept.dismissed if swept else ())
     notes = ["from codalu", _sweep_note(swept)]
@@ -537,7 +567,9 @@ async def _shadow(
             await _failed(session, checkout, exc)
             row = replace(row, outcome="failed", problem=f"{type(exc).__name__}: {exc}")
         else:
-            if impact is not None:
+            # A unit the language calls by convention stays "no answer": codalu's sites
+            # do not say who uses it, so there is nothing to compare.
+            if impact is not None and not _by_convention(change, impact):
                 row = compare(
                     row.checkout,
                     row.path,

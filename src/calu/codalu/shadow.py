@@ -50,7 +50,8 @@ NUMBERED = re.compile(r"#\d+$")
 
 Outcome = Literal["compared", "no answer", "failed"]
 """How a row came about: codalu answered; codalu has no answer for this unit (a file or a
-language it does not read); or the request failed."""
+language it does not read, or a method the language calls by convention, for which codalu
+reports no places); or the request failed."""
 
 Why = Literal["no site", "dismissed by the sweep", "ruled out", "defines the name"]
 """What was held against a unit that only the search found, in the order a person looks at
