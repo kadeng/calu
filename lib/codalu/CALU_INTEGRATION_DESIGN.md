@@ -1388,9 +1388,39 @@ of two ways, and gets its outlines from one place:
 
 What an installation loses without the program is what section 4.4 accepts for languages
 without an adapter, and it now holds for every language: files are judged whole, and every
-hit of the word search goes to the judge. Two things still don't reach a container:
-`calu container install` doesn't pass `--with-codalu`, and a container usually has no
-`cargo`.
+hit of the word search goes to the judge.
+
+**Containers.** The concept has the dev container build Codalu with the pinned toolchain.
+A container usually has no Rust compiler, and the pinned one is a download of several
+hundred megabytes per image. Built instead: `calu container join` copies the host's
+program into the container and keeps it only if it works there
+(`containers.codalu_steps`), and `calu upgrade` does the same for the containers it
+upgrades.
+
+```
+  host's calu has _bin/codalu?
+     no  ──►  note: the container gets none
+     yes ──►  3b  docker cp  host program ──► <root's installation>/codalu.new
+              3c  as root in the container: into calu's package as _bin/codalu, mode 755
+                    codalu protocol-version  ==  the version calu speaks ?
+                       yes ──► kept
+                       no, or it does not start ──► removed; the join goes on
+```
+
+The copy is checked by running it, so a container with an older C library than the
+host's, or another processor, ends without a program and its sessions say so.
+
+Run for real on 2026-12-18 with the built program, against two throwaway containers that
+held a made-up installation of Calu (a script in the place of its Python):
+
+| Container | C library | Steps 3b and 3c |
+|---|---|---|
+| `ubuntu:24.04` | glibc 2.39 | the program is in the package, owned by root, mode 755, and answers with protocol version 1 |
+| `debian:12-slim` | glibc 2.36 | the same |
+| `debian:12-slim`, asked for protocol version 99 | | step 3c exits with 1 and the program of the run before is removed |
+
+A whole `calu container join` with these steps was not run, and no container with
+another C library than glibc (Alpine) was tried.
 
 ---
 

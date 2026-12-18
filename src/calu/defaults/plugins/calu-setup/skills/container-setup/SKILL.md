@@ -189,10 +189,11 @@ the container the server is not running: it needs the password again.
 - **The editor**: see step 7a; always ask about it when the container has an unprivileged
   user.
 - **Codalu** for calu's honesty checks: calu's own program that names the functions of a
-  file, so that a review judges them one by one. `calu container install` does not build
-  it. calu's `install.sh` builds it with `--with-codalu`, which needs Rust's `cargo` in the
-  container. Without it a session says so when it starts and judges each changed file
-  whole.
+  file, so that a review judges them one by one. `calu container join` copies the host's
+  program into the container (its steps 3b and 3c) when the host's calu has one, and says
+  so. If its output says that codalu was not put into calu, or that the host has none, a
+  session in the container judges each changed file whole and says so when it starts.
+  On the host `install.sh --with-codalu` builds the program; it needs Rust's `cargo`.
 - **The code-honesty skill**: every calu session gets it already. Copy it into the project
   (`.claude/skills/honest-code/`, from the path this session's instructions name) only when
   the person also wants it in Claude Code sessions without calu.

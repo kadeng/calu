@@ -9,6 +9,8 @@ network and reaches it as `calu-db:5432`:
     1  the database runs, on the network `calu`      (the caller, as `calu db up`)
     2  docker network connect calu NAME         ──►  on the network
     3  install.sh of the host's calu commit     ──►  calu, as root (skipped when there)
+    3b the host's codalu program, if it has one ──►  docker cp into root's installation
+    3c                                          ──►  into calu's package, if it starts there
     3a Claude Code, socat, bubblewrap           ──►  only what the owner agreed to
     4  the `user` login for calu-db:5432        ──►  calu credential set user --entry
        (encrypted with the same user password,       (standard input; never on a command
@@ -19,8 +21,9 @@ network and reaches it as `calu-db:5432`:
     7  a row of `containers`                         (the caller, with the user login)
        and an entry of the file registry             (the caller, `calu.container_registry`)
 
-`calu upgrade` uses `survey` and `install_step` for the recorded containers: which still
-exist with another calu than the host's new one, and the same step 3 for them.
+`calu upgrade` uses `survey`, `install_step` and `codalu_steps` for the recorded containers:
+which still exist with another calu than the host's new one, and the same steps 3, 3b and
+3c for them.
 
 A container on the host's network (`--network host`) cannot be connected to another network.
 For it, step 2 is left out, and the login of step 4 is for 127.0.0.1 on the port the host
@@ -42,6 +45,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from importlib import metadata
+from pathlib import Path
 from typing import Literal
 
 from calu import logins
@@ -527,6 +531,11 @@ class JoinInput:
     """The host's env file, to copy when there is no user password; None for no copy."""
     notes: tuple[str, ...] = field(default=())
     """Notes of the caller, printed first."""
+    codalu: Path | None = None
+    """The codalu program of the host's calu, to copy into the container's calu; None if
+    the host's calu has none."""
+    codalu_version: int = 0
+    """The codalu protocol version the host's calu speaks; read only with `codalu`."""
 
 
 def login_entry(
@@ -687,6 +696,86 @@ def install_step(name: str, source: str, ref: str, installer: str) -> Step:
     )
 
 
+ROOT_HOME = "/usr/local/lib/calu"
+"""Where `install.sh` puts root's installation, in a container as on a host (the script's
+`ROOT_HOME`). calu's own environment is the directory `calu` below it."""
+
+
+def codalu_script(home: str) -> str:
+    """Build the shell script that puts a copied codalu program into a container's calu.
+
+    The script expects the program at `<home>/codalu.new` and the protocol version calu
+    speaks as its first argument. It asks the Python of calu's environment
+    (`<home>/calu/bin/python`) for calu's package directory, moves the program there as
+    `_bin/codalu` with mode 755 and runs `codalu protocol-version`. If the program does
+    not start or answers with another version, it removes the program again, says why and
+    exits with 1. A program built on the host may not start in a container with an older C
+    library or another processor.
+
+    Args:
+        home: The directory of root's installation; `ROOT_HOME` outside tests.
+
+    Returns:
+        The script, for `sh -c SCRIPT sh VERSION`.
+    """
+    return f"""set -e
+new={shlex.quote(home)}/codalu.new
+python={shlex.quote(home)}/calu/bin/python
+package=$("$python" -c 'import calu, os; print(os.path.dirname(calu.__file__))')
+install -d -m 755 "$package/_bin"
+install -m 755 "$new" "$package/_bin/codalu"
+rm -f "$new"
+found=$("$package/_bin/codalu" protocol-version 2>&1) || found="it does not start here: $found"
+if [ "$found" != "$1" ]; then
+    rm -f "$package/_bin/codalu"
+    echo "codalu was not put into calu: $found (calu speaks protocol version $1)."
+    echo "A session here judges every changed file whole."
+    exit 1
+fi
+echo "codalu is in calu's package (protocol version $found)"
+"""
+
+
+def codalu_steps(name: str, program: Path | None, version: int) -> tuple[list[Step], str]:
+    """Build steps 3b and 3c: the host's codalu program copied into the container's calu.
+
+    A container has no Rust compiler as a rule, so `install.sh --with-codalu` cannot build
+    the program there. The host's program is copied instead and checked in the container
+    (`codalu_script`). Neither step stops a join: without the program a session works,
+    and judges every changed file whole.
+
+    Args:
+        name: The container.
+        program: The codalu program of the host's calu (`calu.codalu.binary.SHIPPED`);
+            None if the host's calu has none.
+        version: The protocol version the host's calu speaks.
+
+    Returns:
+        (the two steps, ""); or ([], a note that says why nothing is copied) without a
+        program. Nothing is run.
+    """
+    if program is None:
+        return [], (
+            f"step 3b: the host's calu has no codalu program, so {name} gets none "
+            "(`install.sh --with-codalu` builds it on the host); a session there judges "
+            "every changed file whole"
+        )
+    return [
+        Step(
+            "3b",
+            f"copy the host's codalu program into {name}",
+            ("docker", "cp", str(program), f"{name}:{ROOT_HOME}/codalu.new"),
+            fatal=False,
+        ),
+        Step(
+            "3c",
+            f"put codalu into calu's package in {name} and check that it starts there",
+            tuple(_exec(name, "sh", "-c", codalu_script(ROOT_HOME), "sh", str(version))),
+            fatal=False,
+        ),
+    ], ""
+
+
 def installed_line(name: str, run: Runner) -> str:
     """Ask a running container which calu it has.
 
@@ -803,7 +892,8 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
     the network already and for one on the host's network, which reaches the database at
     127.0.0.1 (its `given.login_entry` must then come from `login_entry(...,
     host_network=True)`). Steps 3 to 6 run as root in the
-    container (`docker exec -u root`). Nothing is run here.
+    container (`docker exec -u root`), except step 3b, which copies the host's codalu
+    program with `docker cp` (`codalu_steps`). Nothing is run here.
 
     Args:
         container: What `inspect` found; it must run.
@@ -849,6 +939,12 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
         )
     else:
         notes.append(f"step 3: {given.install.note}")
+    # An installation of calu removes the program of the one before, so it is copied at
+    # every join.
+    copies, without = codalu_steps(name, given.codalu, given.codalu_version)
+    steps.extend(copies)
+    if without:
+        notes.append(without)
     # calu is in the container after step 3 in every case that gets here, and with it
     # Claude Code.
     bundled = bool(container.calu) or given.install.needed

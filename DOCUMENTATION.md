@@ -4313,6 +4313,7 @@ shell script.
 | 1 | the database runs and is on the network `calu` | as `calu db up` |
 | 2 | the container joins the network | `docker network connect calu mydev`; skipped when it is on it, and for a container on the host's network (`--network host`), which Docker cannot connect to another network and which reaches the database at 127.0.0.1 as the host does |
 | 3 | Calu is installed in the container, in the host's version | the host downloads `install.sh` of the commit its Calu was installed from and runs it in the container as root (`docker exec`); skipped when `calu --version` in the container names that commit |
+| 3b, 3c | Codalu, if the host's Calu has it (`install.sh --with-codalu`) | the host copies its Codalu program into the container (`docker cp`) and puts it into Calu's package there, as root. A container has no Rust compiler as a rule, so nothing is built there. The program is kept only if it starts in the container and speaks the protocol version of the container's Calu; a container with an older C library than the host's, or another processor, may not run it. Without it `join` goes on, and a session there says at its start that it judges every changed file whole |
 | 3a | Claude Code, socat and bubblewrap | names each missing one and asks; on a yes it runs Claude Code's installer and the container's `apt-get`, `dnf` or `apk`; on a no it prints the commands. `--yes` and `--no-install` answer in advance |
 | 4 | the `user` login for `calu-db:5432` (on the host's network: for 127.0.0.1 and the port the host publishes, 5433 by default) | the host builds the entry, encrypted with your user password, and hands it to `calu credential set user --entry` in the container on standard input: never on a command line, never in a file on the way |
 | 5 | the checker keys | nothing to copy: the container reads them from the database with its login and the user password ([Keys in the database](#keys-in-the-database)). Only a store without a user password gets a copy of the env file, as `/etc/calu/.env`, mode 600 |
@@ -4348,7 +4349,7 @@ After it upgraded the host, `calu upgrade` goes through the recorded containers:
 
 | The container | What `calu upgrade` does |
 |---|---|
-| runs, with another Calu than the host's new one | offered: one question for all of them; on yes each gets `install.sh` of the host's new commit, run as root in it (step 3 of `join`) |
+| runs, with another Calu than the host's new one | offered: one question for all of them; on yes each gets `install.sh` of the host's new commit, run as root in it (step 3 of `join`), and then the host's Codalu program again if the host has one (steps 3b and 3c) |
 | runs, with the host's new Calu | says it is up to date |
 | exists and does not run | names it and keeps it in the record; it does not start it. Once it runs, `calu upgrade --containers` installs Calu there |
 | is gone, or its name belongs to a new container (another id) | forgets it; `join` records a new container again |
