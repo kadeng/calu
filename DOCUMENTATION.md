@@ -2705,8 +2705,12 @@ Calu's own search still answers in these cases, and then nothing differs from `o
   its answer is incomplete without naming a file.
 
 When Codalu names a file it could not read fully, Calu searches that file for the unit's
-name and counts every hit. Two limits are the search's too: a use in another language than
-the unit's is not found, and a name put together at run time is not found by any of them.
+name and counts every hit. In a Python file a use can stand outside every function, as in
+`TOTAL = default_limit()` at the top level or in an attribute of a class. The functions
+and methods of that file that read `TOTAL` or the attribute are judged again as well,
+with Codalu as with the search. Two limits are the search's too: a use in another language
+than the unit's is not found, and a name put together at run time is not found by any of
+them.
 With `honesty.judging` "units", `enforce` also finds code that runs something else without
 any contract having changed: a module that others import a name from now imports it from
 elsewhere, or a class got another base class. Before a reviewed file settles, Calu lets

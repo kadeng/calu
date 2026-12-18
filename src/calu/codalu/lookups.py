@@ -44,7 +44,9 @@ class Site:
     """The line the site's expression starts on (1-based)."""
     unit: str
     """The unit that runs the site, by its dotted name in the file; `TOP` for the file's
-    top level, which also owns a decorator line and a default argument."""
+    top level. The top level also runs a decorator line, the body of a class and a
+    default value in a signature, since all of them run when the module is imported;
+    `decorates` then names the unit whose text holds the site."""
     answer: Answer
     """What codalu says about the site."""
     kind: str
@@ -53,14 +55,23 @@ class Site:
     """The rule that gave the answer; for "unknown" its cause, such as "unresolved member
     on ?"."""
     decorates: str = ""
-    """For a site of kind "decorate": the dotted name of the decorated unit in the file.
-    The decorator's behaviour applies to every call of that unit. "" otherwise."""
+    """The unit on whose definition the site stands, by its dotted name in the file
+    (codalu's `on_definition`): the decorated unit for a decorator, whose behaviour applies
+    to every call of that unit; the class for a place in a class's body; the function for
+    a default value in its signature. "" for a site inside a function body or at the top
+    level."""
     signature: str = ""
     """The signature of `unit` as codalu read it, decorators included; "" for the top level
     and for a unit codalu's outline does not list."""
     column: int = 0
     """The column the site's expression starts in, as codalu counts it. It tells two sites
     on one line apart."""
+    carried: Site | None = None
+    """For a site calu added itself: the site of codalu it follows from. `unit` then reads
+    a name that the line of `carried` binds, at the top level of the file or in a class
+    body (`calu.dependents.users_of_bound_names`). Such a site has the answer of
+    `carried`, shares its file and line, and stands or falls with it. None for a site of
+    codalu."""
 
 
 @dataclass(frozen=True)
@@ -142,14 +153,17 @@ class Impact:
         anyway, so its unknown sites decide nothing.
 
         Returns:
-            The "unknown" sites with a unit (the owner, or the decorated unit of a
-            decorator site) that has no "reaches" or "covered" site. In codalu's order.
+            The "unknown" sites of codalu with a unit (the owner, or the decorated unit
+            of a decorator site) that has no "reaches" or "covered" site. In codalu's
+            order. A site calu added (`Site.carried`) is not among them: it follows the
+            site it was carried from.
         """
         decided = self.units("reaches", "covered")
         return [
             site
             for site in self.sites
             if site.answer == "unknown"
+            and site.carried is None
             and not {(site.path, site.unit), (site.path, site.decorates or site.unit)} <= decided
         ]
 
@@ -162,8 +176,14 @@ class Impact:
         Returns:
             (file, unit) of every site that reaches the changed unit, is covered, or is
             unknown and was not dismissed; for a decorator site also the decorated unit.
+            A site calu added (`Site.carried`) counts while the site it was carried from
+            does.
         """
-        kept = [site for site in self.sites if site.answer != "ruled_out" and site not in dismissed]
+        kept = [
+            site
+            for site in self.sites
+            if site.answer != "ruled_out" and (site.carried or site) not in dismissed
+        ]
         units = {(site.path, site.unit) for site in kept}
         return units | {(site.path, site.decorates) for site in kept if site.decorates}
 

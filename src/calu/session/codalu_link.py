@@ -34,7 +34,7 @@ import anyio
 from calu.checkouts import Checkout
 from calu.codalu import lookups
 from calu.codalu.binary import SHIPPED, locate
-from calu.codalu.lookups import Impact
+from calu.codalu.lookups import Impact, Site
 from calu.codalu.scope import Scope, scope_of
 from calu.codalu.service import SHARED
 from calu.codalu.shadow import ShadowRow, compare
@@ -48,6 +48,7 @@ from calu.dependents import (
     UnitsAround,
     _dunder_owner,
     find_dependents,
+    users_of_bound_names,
 )
 from calu.honesty import ReviewFile
 from calu.models import resolve_model
@@ -354,10 +355,65 @@ def _sweeper(session: Session) -> Sweep:
     return Sweep(resolve_model(model))
 
 
+def _with_carried(root: Path, impact: Impact) -> Impact:
+    """Add the units that read a name which a site outside every function body binds.
+
+    codalu reports the place where a unit is used. `TOTAL = default_limit()` at the top
+    level of a file hands the result on under the name `TOTAL`, and a class attribute
+    does the same for the methods that read it. The word search follows such a name one
+    step (`calu.dependents.users_of_bound_names`), and so does this, with the same code,
+    so that enforce mode judges again what the search would.
+
+    For a worker thread: reads and parses the Python files of the sites.
+
+    Args:
+        root: The checkout's root.
+        impact: codalu's answer.
+
+    Returns:
+        The answer with one more site per unit that reads such a name, for each site of
+        codalu that is not ruled out: with the file, line and answer of that site, the
+        kind "carried", and `Site.carried` naming the site. The same answer if there is
+        no such unit.
+    """
+    sources = [site for site in impact.sites if site.answer != "ruled_out"]
+
+    def place(site: Site) -> tuple[str, int, str]:
+        """Name a site as the search does: its file, its line and the unit around it.
+
+        Args:
+            site: A site of codalu.
+
+        Returns:
+            The unit is the class for a place in a class's body (`Site.decorates`), else
+            the unit that runs the site.
+        """
+        return site.path, site.line, site.decorates or site.unit
+
+    readers = users_of_bound_names(root, [place(site) for site in sources])
+    added = [
+        replace(
+            site,
+            unit=reader,
+            kind="carried",
+            reason=f"reads a name bound on line {site.line}",
+            decorates="",
+            signature="",
+            carried=site,
+        )
+        for site in sources
+        for reader in sorted(readers.get(place(site), ()))
+    ]
+    return replace(impact, sites=(*impact.sites, *added)) if added else impact
+
+
 async def _users(
     session: Session, checkout: Checkout, ledger: ViewLedger, change: ContractChange
 ) -> tuple[Impact | None, Swept | None]:
     """Ask codalu for the users of a changed unit, and the sweep about its unknown sites.
+
+    The answer has calu's own sites for names bound outside function bodies added
+    (`_with_carried`).
 
     The sweep's model is asked only with `honesty.dependents_judge` on, which is the
     setting that allows model calls for this lookup, and only if an unknown site decides
@@ -390,6 +446,8 @@ async def _users(
         present = await ledger.present()
         unit = Unit(change.path, change.qualname, change.line)
         impact = await lookups.impact(ledger, present, unit)
+        if impact is not None:
+            impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
         if impact is None or not session.config.honesty.dependents_judge:
             return impact, None
         if _by_convention(change, impact):

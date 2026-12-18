@@ -77,6 +77,13 @@ Where it stands:
   `Exception`, and none for a class with another outside base. Four in five such sites
   are called through a value without a `Callable` declaration; the sweep reads those.
   Section 6.5 of the design has the rules and the numbers.
+- codalu's runtime trace check ran on calu's tests with the present program
+  (`lib/codalu/tools/check_trace.py --expanded` and `--core`, from the repository root
+  with `uv run python`): 3,502 observed calls in the core run, none ruled out though it
+  happened. The 372 calls without a site at their line were sorted by kind; none is a
+  direct call codalu failed to read (the design's build notes have the table). It led
+  to one rule enforce mode lacked: a name bound at a file's top level or in a class
+  body carries a use to the units that read it (`codalu_link._with_carried`).
 - The sweep's instructions (`defaults/checkers/system/site-sweep.md`) were read by a real
   model twice, Claude Haiku with the key in `~/.env`: the live test
   `tests/unit/test_codalu_sweep_live.py` passed, and one run on calu's own code dismissed

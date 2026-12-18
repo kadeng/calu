@@ -1422,6 +1422,52 @@ held a made-up installation of Calu (a script in the place of its Python):
 A whole `calu container join` with these steps was not run, and no container with
 another C library than glibc (Alpine) was tried.
 
+**The runtime trace check, and a rule it led to (2026-12-18)**
+
+Section 6.8 names Codalu's runtime trace check as one of the things to look at before a
+project enforces. `tools/check_trace.py` runs Calu's tests under a profiler and asks, for
+every call that really happened, what Codalu says about that caller and line. Run with
+the program of this date, after the rules for a declared `Callable`:
+
+| Run | Tests | Observed calls | `reaches` | `unknown` | `covered` | by convention | ruled out though it happened | no site at that line |
+|---|---|---|---|---|---|---|---|---|
+| `--expanded` (21 leaf suites) | 267 | 963 to 257 targets | 921 | 13 | 4 | 25 | 0 | 0 |
+| `--core` (the session, the gate and their kin, all of `src/calu` indexed) | 387 | 3,502 to 1,217 targets | 2,505 | 556 | 39 | 30 | 0 | 372 |
+
+No call that happened was ruled out. The tool only counts the 372 calls without a site,
+so each was looked at by its source line:
+
+| Kind | Calls | Why Codalu has no site there |
+|---|---|---|
+| A call of a method decorated with `@_locked` (`calu.honesty`): it runs the decorator's inner function `held` | 214 | The line names the decorated method. For the decorator and its inner function, Codalu's site is the decoration, and the unit judged again is the decorated method, as section 6.3 has it. |
+| A call through a value: `await sink(event)`, `await func(*args)`, `self._nested()` | 153 | The line names a parameter or an attribute, not the function. By the honesty rules the user is the code that passes the function, and Codalu has a site there. |
+| A module's `__getattr__`, run by `from calu.checkers import ...` | 4 | The language calls it. In enforce mode the search answers for such a unit (`_by_convention`). |
+| A direct call inside a `lambda` in a class body (`Field(default_factory=lambda: changeset_limits())`) | 1 | Codalu has the site, on that line, as a use by the module with the class as the definition it stands on. The profiler names the class as the caller, so the tool didn't match the two. |
+
+The calls were sorted by one test: whether the calling line holds the called function's
+name. Apart from the decorated methods it does in three: twice as the attribute
+`self._nested`, which stores the method `nested`, and once in the lambda of the last row.
+So none of the 372 is a direct call that Codalu failed to read.
+
+Looking at the class-body case showed a difference to the search that no site explains.
+A name bound at the top level of a file or in a class body carries a use one step:
+
+```python
+TOTAL = default_limit()          # Codalu: a site, owned by the top level
+
+def budget():
+    return TOTAL                 # no site: `budget` doesn't name `default_limit`
+```
+
+The word search has judged `budget` again in this case since before Codalu
+(`calu.dependents`, for the files Calu parses), and the same for a class attribute and
+the methods that read it. Enforce mode did not. Calu now adds these units to Codalu's
+answer with the search's own code (`codalu_link._with_carried`,
+`calu.dependents.users_of_bound_names`). An added site follows the site it comes from: it
+has that site's answer, the sweep isn't asked about it, and it goes when the sweep
+dismisses its source. The scenario `class_body_use` has both forms, and the test checks
+that enforce mode and the search name the same units.
+
 **Phase 6: what the numbers say so far (2026-12-18)**
 
 Phase 6 builds a part only if it pays. The shadow log of live sessions is the measure
