@@ -1,0 +1,245 @@
+"""Compare the word search with codalu's enforce mode on the same contract changes.
+
+After a unit's contract changed, a session looks up the code that uses it and records the
+units to judge again (`calu.session.dependents._judge_dependents`). The agent waits
+meanwhile, and every recorded unit costs a reviewer task later. This script measures
+that lookup for a random sample of functions and methods of a checkout, twice:
+
+    honesty.codalu.mode "off"      word search, then the judge model
+    honesty.codalu.mode "enforce"  codalu, then the sweep's model
+
+For each mode it prints the time waited, the model requests and tokens, and the number
+of units recorded, per unit and in total, and writes the rows as JSON.
+
+    git clone --local . /tmp/calu-clone
+    cd lib/codalu && ~/.cargo/bin/cargo build --locked --release && cd ../..
+    ANTHROPIC_API_KEY=... uv run python scripts/manual/compare_lookup_modes.py \
+        /tmp/calu-clone src/calu anthropic:claude-haiku-5-5 /tmp/modes.json --units 40
+
+Give it a clone, not the checkout you work in: it builds sessions on the directory with
+the tests' helper, which is written for throwaway repositories. The model is named as a
+session names its checkers' model, with its key in the environment. The contract shown
+as "now" is the unit's first line and doc line with one made-up sentence added.
+
+One run is not a measurement of a model. On 2026-12-18 the search's own number of units
+moved from 336 to 413 between two runs of the same 40 units. Run it twice and compare
+the rows of one run with each other, not across runs. It measures the lookup only: no
+reviewer runs. It prints no environment value.
+"""
+
+import argparse
+import ast
+import json
+import random
+import re
+import statistics
+import sys
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import anyio
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY))
+
+from calu.codalu import sweep as sweep_module
+from calu.config import CodaluConfig, CodaluMode
+from calu.dependents import ContractChange
+from calu.models import resolve_model
+from calu.protocol.messages import Log
+from calu.refindex import judge as judge_module
+from calu.session import codalu_link
+from calu.session import dependents as session_dependents
+from tests.unit.test_honesty_session import session_on
+
+BINARY = REPOSITORY / "lib/codalu/target/release/codalu"
+ADDED = " Also appends one line to the audit log."
+"""The sentence added to a unit's contract as its contract "now"."""
+RECORDED = re.compile(r"; (\d+) unit\(s\) to judge again(.*)")
+"""The session's log line about one lookup: the number of new units and its note."""
+
+USED: dict[str, dict[str, int]] = {}
+"""Model -> requests and tokens of the lookup that is running."""
+
+
+def counting(name: str, real: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """Wrap a model call so that its request and its tokens are counted in `USED`.
+
+    Args:
+        name: "judge" or "sweep".
+        real: `calu.models.run_bounded`, as the module holds it.
+
+    Returns:
+        A function with the same arguments and result.
+    """
+
+    async def run(*args: Any, **kwargs: Any) -> Any:
+        """Make the call and count it.
+
+        Args:
+            *args: Passed on.
+            **kwargs: Passed on.
+
+        Returns:
+            The run's result.
+        """
+        result = await real(*args, **kwargs)
+        usage = result.usage() if callable(result.usage) else result.usage
+        used = USED.setdefault(name, {"requests": 0, "input": 0, "output": 0})
+        used["requests"] += 1
+        used["input"] += int(getattr(usage, "input_tokens", 0) or 0)
+        used["output"] += int(getattr(usage, "output_tokens", 0) or 0)
+        return result
+
+    return run
+
+
+def sample(root: Path, folder: str, count: int) -> list[ContractChange]:
+    """Draw functions and methods of a folder's Python files, with a fixed seed.
+
+    Side effects: reads and parses the Python files below `root / folder`.
+
+    Args:
+        root: The checkout.
+        folder: The folder to draw from, relative to it.
+        count: How many units to draw.
+
+    Returns:
+        A contract change per drawn unit: a top-level function or a method of a top-level
+        class whose name does not start with two underscores. Its contract before is its
+        name and the first line of its doc comment, and its contract now has `ADDED`
+        appended.
+    """
+    found: list[ContractChange] = []
+    for path in sorted((root / folder).rglob("*.py")):
+        local = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        scopes = [("", tree.body)] + [
+            (node.name + ".", node.body) for node in tree.body if isinstance(node, ast.ClassDef)
+        ]
+        for prefix, body in scopes:
+            for node in body:
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if node.name.startswith("__"):
+                    continue
+                doc = (ast.get_docstring(node) or "").split("\n")[0]
+                before = f"def {node.name}(...):\n{doc}"
+                found.append(
+                    ContractChange(local, prefix + node.name, node.lineno, before, before + ADDED)
+                )
+    random.Random(20261218).shuffle(found)
+    return found[:count]
+
+
+async def looked_up(
+    root: Path, mode: CodaluMode, model: str, changes: list[ContractChange]
+) -> list[dict[str, object]]:
+    """Let one session look up the users of each changed unit in one mode.
+
+    Side effects: builds a session on `root` (`session_on`), which reads the repository;
+    starts codalu in enforce mode; makes model calls; prints one line per unit.
+
+    Args:
+        root: The checkout, a clone made for this run.
+        mode: `honesty.codalu.mode`.
+        model: The model of the judge and of the sweep.
+        changes: The changed units.
+
+    Returns:
+        One row per unit: the mode, the unit, the seconds the lookup took, the units
+        recorded to judge again (None if the session logged no such line), whether the
+        lookup worked, the note of its log line, and the requests and tokens per model.
+    """
+    resolved = resolve_model(model)
+    session, rec, _store = await session_on(
+        root,
+        [],
+        mode="track",
+        judging="units",
+        dependents_judge=True,
+        models={"site-sweep": resolved, "reference-judge": resolved},
+        codalu=CodaluConfig(mode=mode, binary=str(BINARY)),
+    )
+    session.checkouts.refresh()
+    rows: list[dict[str, object]] = []
+    for change in changes:
+        USED.clear()
+        seen = len(rec.of(Log))
+        started = time.monotonic()
+        worked = await session_dependents._judge_dependents(session, [change])
+        seconds = round(time.monotonic() - started, 2)
+        said = [RECORDED.search(event.message) for event in rec.of(Log)[seen:]]
+        line = next((match for match in said if match), None)
+        rows.append(
+            {
+                "mode": mode,
+                "unit": f"{change.path}:{change.qualname}",
+                "seconds": seconds,
+                "units": int(line.group(1)) if line else None,
+                "worked": worked,
+                "note": line.group(2).strip() if line else "",
+                "models": {name: dict(used) for name, used in USED.items()},
+            }
+        )
+        print(f"{mode} {rows[-1]['unit']}: {seconds} s, {rows[-1]['units']} unit(s)", flush=True)
+    await codalu_link._close(session)
+    return rows
+
+
+def summary(mode: str, rows: list[dict[str, Any]]) -> str:
+    """Add up the rows of one mode.
+
+    Args:
+        mode: The mode.
+        rows: Its rows.
+
+    Returns:
+        One line: the time waited in total and in the median, the model requests and
+        tokens, the units recorded, and how many lookups did not work.
+    """
+    seconds = [float(row["seconds"]) for row in rows]
+    used = [stats for row in rows for stats in row["models"].values()]
+    return (
+        f"{mode}: waited {sum(seconds):.0f} s in total, {statistics.median(seconds):.2f} s in "
+        f"the median; {sum(u['requests'] for u in used)} model request(s), "
+        f"{sum(u['input'] for u in used)} input and {sum(u['output'] for u in used)} output "
+        f"tokens; {sum(int(row['units'] or 0) for row in rows)} unit(s) to judge again; "
+        f"{sum(1 for row in rows if not row['worked'])} lookup(s) did not work"
+    )
+
+
+async def main() -> None:
+    """Run the sample through both modes, print the sums and write the rows.
+
+    Side effects: those of `sample` and `looked_up`; replaces the model call of the judge
+    and of the sweep in this process by a counting one; writes the report file.
+
+    Raises:
+        SystemExit: The codalu program is not built.
+    """
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument("checkout", type=Path, help="a clone of the repository to measure on")
+    parser.add_argument("folder", help="the folder to draw units from, such as src/calu")
+    parser.add_argument("model", help="the model of the judge and the sweep")
+    parser.add_argument("report", type=Path, help="the JSON file to write")
+    parser.add_argument("--units", type=int, default=40, help="how many units to draw")
+    options = parser.parse_args()
+    if not BINARY.is_file():
+        raise SystemExit(f"codalu is not built: {BINARY}")
+    judge_module.run_bounded = counting("judge", judge_module.run_bounded)
+    sweep_module.run_bounded = counting("sweep", sweep_module.run_bounded)
+    root = options.checkout.resolve()
+    changes = sample(root, options.folder, options.units)
+    rows: list[dict[str, object]] = []
+    for mode in ("off", "enforce"):
+        rows += await looked_up(root, mode, options.model, changes)
+    options.report.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    for mode in ("off", "enforce"):
+        print(summary(mode, [row for row in rows if row["mode"] == mode]))
+
+
+if __name__ == "__main__":
+    anyio.run(main)

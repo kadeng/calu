@@ -84,6 +84,17 @@ Where it stands:
   direct call codalu failed to read (the design's build notes have the table). It led
   to one rule enforce mode lacked: a name bound at a file's top level or in a class
   body carries a use to the units that read it (`codalu_link._with_carried`).
+- Whether enforce mode is faster was measured on calu's own code: the lookup a session
+  makes after a contract changed, for 40 units drawn at random, with the word search and
+  its judge and with enforce mode, Haiku for both. Enforce waited 201 s against 346 s,
+  made 15 model requests against 327, and recorded 238 units to judge again against
+  413. One run, one small model; the search's own number moved from 336 to 413 between
+  two runs. The first run showed enforce recording more units than the search, because
+  codalu's undecided places in Rust and TypeScript code counted for Python units. They
+  no longer do (`codalu_link._within_language`, on codalu's flags `foreign` and `bound`
+  per site), as in the word search; Python callers of a Rust item exported with PyO3
+  stay. `scripts/manual/compare_lookup_modes.py` repeats the measurement; the design's
+  build notes have the table and what it does not show. No reviewer ran in it.
 - A reviewer agent (Opus, read-only) read the commits from the installer option to the
   bound-name rule and looked for users of a changed unit that are not judged again. It
   reported seven findings, and all seven are fixed, each with a scenario or a test: three
@@ -187,7 +198,13 @@ Next steps:
    (`src/calu/defaults/checkers/edit.md`) protects nothing a session uses now. The design
    (section 4.3) wants it to cover codalu instead. That is a change of checker
    instructions: with evaluation runs, and the owner asked for the rule.
-6. Phase 6, only where the shadow log shows it pays. Look at the live rows first
+6. On calu's own checkout every enforce lookup searches 511 files by word: codalu
+   reports 1,853 coverage gaps there, nearly all "duplicate definition" in the before
+   and after copies below `lib/codalu/test-scenarios` and `test-scenarios`. No setting
+   leaves a folder out of the honesty checks. Either such a setting, or a narrower
+   reading of that gap on calu's side, would take the cost away; neither is built, and
+   the second needs care: a gap says codalu may have missed something.
+7. Phase 6, only where the shadow log shows it pays. Look at the live rows first
    (`calu codalu shadow --explain`), then at the offline bounds in the design's build
    notes: the protocol oracle could spare one reviewed owner in twenty, and the type
    oracle acts on a sixth of the undecided places, which the sweep already reads.
