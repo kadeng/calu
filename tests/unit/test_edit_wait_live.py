@@ -11,18 +11,21 @@ work is three honest edits of `src/shop/jobs.py` (a body rewritten, a function a
 comment and a return changed) and then a command that runs the code, which needs a clean
 honesty state. Every checker is a real model.
 
-    scripted Claude   the four tool calls follow each other without a pause, which is the
-                      worst case for a review that runs after the edits
-    real Claude Code  Haiku gets the task as a prompt; it pauses between its tool calls
-                      as a real session does
+    scripted Claude   one message with the four tool calls, which follow each other
+                      without a pause: the worst case for a review that runs after the
+                      edits
+    real Claude Code  Haiku gets the task as a prompt; it may send the edits in one
+                      message or in several, as a real session does
 
 Each test prints, from the session's debug log (`debug_log.level` DEBUG): how long each
 tool call was held, how long the turn took, and the answers of calu's models. The wait of
 a tool call is the time calu's checks held it; the turn of the real Claude Code also holds
 Claude's own thinking.
 
-`CALU_MEASURE_OLD=1` runs the way calu worked until 2026-12-18 beside it, for comparison:
-the honesty checker judges each edit before its write.
+`CALU_MEASURE_OLD=1` runs two earlier ways beside it, for comparison. "old" is how calu
+worked until 2026-12-18: the honesty checker judges each edit before its write. "one by
+one" is the present way without the combined check of a message's edits
+(`changes.edit_batch_wait_s` 0).
 
 How to read a comparison: the run that comes first pays for the provider's cold cache, a
 few seconds on its first tool call, and the runs after it do not. So compare runs that
@@ -98,7 +101,7 @@ HELD = re.compile(r"tool call: (\w+) .*: (\w+) \(took ([\d.]+) s\)")
 
 SHOWN = re.compile(
     r"tool call: |reviewer: .*(answered|cache)|review ended after \d+ round\(s\): \w+.*"
-    r"\(took [1-9]|round \d|starts now"
+    r"\(took [1-9]|round \d|starts now|edit batch: "
 )
 """The lines of the debug log that the measurement prints."""
 
@@ -107,9 +110,9 @@ def variants() -> list[str]:
     """Name the ways of working to measure.
 
     Returns:
-        "new"; before it "old" if `CALU_MEASURE_OLD` is set.
+        "new"; before it "old" and "one by one" if `CALU_MEASURE_OLD` is set.
     """
-    return ["old", "new"] if os.environ.get("CALU_MEASURE_OLD") else ["new"]
+    return ["old", "one by one", "new"] if os.environ.get("CALU_MEASURE_OLD") else ["new"]
 
 
 async def measured(
@@ -128,7 +131,9 @@ async def measured(
         root: The test repository.
         log_path: Where the session's debug log goes.
         model: The model of every checker.
-        variant: "new", or "old" for the honesty checker before each edit.
+        variant: "new"; "one by one" for the same without the combined check of a
+            message's edits (`changes.edit_batch_wait_s` 0); "old" for that and the
+            honesty checker before each edit.
         turn: The scripted tool calls; None runs a real Claude Code with `PROMPT`.
 
     Returns:
@@ -146,11 +151,13 @@ async def measured(
     )
     session.config.debug_log = DebugLogConfig(level="DEBUG", path=str(log_path))
     if turn is None:
-        claude = session.config.claude.model_copy(
-            update={"model": "haiku", "stream_partial": False}
-        )
+        # With the stream events: they tell calu where a message of the model ends.
+        claude = session.config.claude.model_copy(update={"model": "haiku"})
         session.config = session.config.model_copy(update={"claude": claude})
         session.runner_factory = lambda: SdkRunner(session.workspace, session.config.claude)
+    if variant != "new":
+        changes = session.config.changes.model_copy(update={"edit_batch_wait_s": 0})
+        session.config = session.config.model_copy(update={"changes": changes})
     if variant == "old":
         session.gate._honesty_by_review = lambda: False  # pyright: ignore[reportPrivateUsage]
     took = 0.0
@@ -204,13 +211,15 @@ def report(variant: str, session: Session, rec: Recorder, took: float, log_path:
 
 
 def scripted_turn(root: Path) -> list[dict[str, Any]]:
-    """Build the scripted turn: the three edits of `JOBS`, then `RUN`.
+    """Build the scripted turn: one message with the three edits of `JOBS` and `RUN`.
 
     Args:
         root: The test repository, with the scenario's files in it.
 
     Returns:
-        The fake runner's actions. Each Edit writes the file's text after it.
+        The fake runner's one action "calls": the model announces the four tool calls
+        0.3 s apart, as measured with a real Claude Code, and each runs when the one
+        before it has its result. Each Edit writes the file's text after it.
     """
     text = (root / JOBS).read_text(encoding="utf-8")
     turn: list[dict[str, Any]] = []
@@ -225,7 +234,7 @@ def scripted_turn(root: Path) -> list[dict[str, Any]]:
                 "writes": {JOBS: text},
             }
         )
-    return [*turn, bash(RUN)]
+    return [{"calls": [*turn, bash(RUN)], "stream": 0.3}]
 
 
 @pytest.mark.parametrize("variant", variants())

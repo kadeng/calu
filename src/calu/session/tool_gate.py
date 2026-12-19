@@ -39,6 +39,7 @@ from calu.session import (
     claude_notes,
     configuration,
     dependents,
+    edit_batches,
     events,
     found_changes,
     honesty_gate,
@@ -228,9 +229,10 @@ def checker_words(decided: Decided, result: CheckDecision, source: str) -> list[
 
     Returns:
         The reason and the comment of each checker that ran, stripped and without empty
-        ones. When `source` is "checker" and no checker run is listed (the subagent checker
-        on a task), the whole reason of `result`, which is then the checker's words in a
-        frame that does not name calu.
+        ones, and the checker texts the decision took from another call's check
+        (`Decided.borrowed`). When `source` is "checker" and no checker run is listed
+        (the subagent checker on a task), the whole reason of `result`, which is then the
+        checker's words in a frame that does not name calu.
     """
     words = [
         text
@@ -238,6 +240,7 @@ def checker_words(decided: Decided, result: CheckDecision, source: str) -> list[
         for text in (run.decision.reason.strip(), run.decision.comment.strip())
         if text
     ]
+    words += [text for text in decided.borrowed if text.strip()]
     if source == "checker" and not decided.runs:
         words.append(result.reason)
     return words
@@ -688,7 +691,9 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
         # that may be dishonest or whose contract did not change.
         contracts = [] if by_review else await dependents._contract_changes(session, step)
         configuration._follow_temporary_rules(session)
-        decided = await session.gate.decide(step, pending)
+        # The gate decides; for an edit maybe about all the edits of its message to the
+        # same file at once, or from such a check of an edit before it.
+        decided = await edit_batches.decide(session, step, pending)
     except Exception as exc:
         log.exception("pre_tool_use failed")
         decided = session.gate.failed(step, exc)
