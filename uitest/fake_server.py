@@ -85,6 +85,8 @@ answered with "Echo: <message>".
                  `greeter.py` (edit tool), then six shell commands that each write their own
                  `spectator_<n>.py` (a diff per command, "changed by a command"). Each run
                  writes new texts. Needs a git repository as the project.
+    hello        one turn with one sentence and no tool call: a session that is idle at
+                 once, for a client's test that starts a session and writes to it.
 
 A message that begins with "/" is answered with a line that names the command: Claude Code's
 own commands (`/compact`, `/usage`, `/clear`) are not played.
@@ -585,6 +587,18 @@ def late(_workspace: Path) -> FakeScript:
     return late_finding("deny")
 
 
+def hello(_workspace: Path) -> FakeScript:
+    """Build the scenario `hello`: one turn that says one sentence.
+
+    Args:
+        _workspace: The project directory of the session; unused.
+
+    Returns:
+        The script.
+    """
+    return FakeScript(turns=[[{"text": "Hello from the scripted session."}]])
+
+
 def latask(_workspace: Path) -> FakeScript:
     """Build the scenario `latask`: the edit checker puts a shell edit to a person.
 
@@ -1066,6 +1080,7 @@ SCENARIOS: dict[str, Callable[[Path], FakeScript]] = {
     "tasks": tasks,
     "late": late,
     "latask": latask,
+    "hello": hello,
     "spectator": spectator,
 }
 """The scenarios by the name a first message `scenario: <name>` chooses."""

@@ -182,6 +182,25 @@ def _number(params: dict[str, Any], key: str) -> int | None:
     return value
 
 
+def _named_directory(named: str) -> Path:
+    """Read the `directory` of `ide.start`.
+
+    Args:
+        named: The directory as the client wrote it.
+
+    Returns:
+        The path, with a leading `~` replaced by the home directory of the bridge's user.
+        Whether it exists is not looked at: the server that starts the session decides.
+
+    Raises:
+        RpcError: `INVALID_PARAMS` for a relative path.
+    """
+    directory = Path(named).expanduser()
+    if not directory.is_absolute():
+        raise RpcError(INVALID_PARAMS, "directory is an absolute path, or one that begins with ~")
+    return directory
+
+
 def finding_json(finding: doctor.Finding) -> dict[str, Any]:
     """Render one finding of the environment check for the editor.
 
@@ -491,7 +510,9 @@ class Bridge:
 
         Returns:
             `bridge_version` (calu's version), `protocol_version` (of the session protocol),
-            `workspace` and `capabilities` (`calu.ide.files.CAPABILITIES`: what this bridge
+            `workspace`, `hostname` (the name under which this bridge's host stands in the
+            session lists, so that a client can tell the sessions of this host from those
+            of others) and `capabilities` (`calu.ide.files.CAPABILITIES`: what this bridge
             has beyond the first version of the protocol).
         """
         log.info(
@@ -505,6 +526,7 @@ class Bridge:
             "bridge_version": __version__,
             "protocol_version": PROTOCOL_VERSION,
             "workspace": str(self.workspace),
+            "hostname": self.hostname,
             "capabilities": list(CAPABILITIES),
         }
 
@@ -928,15 +950,21 @@ class Bridge:
     async def _start(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.start`: ask the running `calu serve` for a session and attach to it.
 
-        Side effects: writes a `session_requests` row for this host, OS user and workspace
-        and waits for its outcome (withdrawn if no server claims it, or if the editor goes
-        away meanwhile); sets the session's name if one was given; mints a client token;
-        detaches from the session attached before.
+        Side effects: writes a `session_requests` row for this host and OS user, and for
+        the workspace or the directory the request names, and waits for its outcome
+        (withdrawn if no server claims it, or if the editor goes away meanwhile); sets the
+        session's name if one was given; mints a client token; detaches from the session
+        attached before.
 
         Args:
             params: `kind` ("new", "resume" or "fork"; default "new"), `claude_session_id`
                 (for resume and fork), `fork_before_turn`, `prompt`, `model`, `effort`,
-                `project`, `name`, `password`.
+                `project`, `name`, `password`, and `directory`: where the session works, an
+                absolute path or one that begins with `~` (the home of the bridge's user);
+                without it the bridge's workspace. A client whose bridge runs in no project,
+                such as the phone app, names it. The server decides whether it starts a
+                session there (`calu.serve`: the directory has to exist and to be in the
+                server's projects directory).
 
         Returns:
             As `ide.attach`.
@@ -944,7 +972,8 @@ class Bridge:
         Raises:
             RpcError: `NO_SERVER` if no server answered (the message names the command);
                 `SERVER_REFUSED` if the server did not start the session (its message);
-                `INVALID_PARAMS` for parameters that contradict each other;
+                `INVALID_PARAMS` for parameters that contradict each other and for a
+                `directory` that is a relative path;
                 `NEEDS_PASSWORD` or `NO_DATABASE`.
         """
         kind = _text(params, "kind") or "new"
@@ -962,11 +991,13 @@ class Bridge:
                 INVALID_PARAMS,
                 f"a session's name has at most {herd.MAX_NAME_CHARS} characters",
             )
+        named = _text(params, "directory")
+        directory = _named_directory(named) if named else self.workspace
         user = self.user or _os_user()
         wanted = SessionRequest(
             hostname=self.hostname,
             os_user=user,
-            directory=str(self.workspace),
+            directory=str(directory),
             kind=kind,  # type: ignore[arg-type]  # checked against KINDS above
             claude_session_id=conversation if kind != "new" else None,
             fork_before_turn=before_turn,
