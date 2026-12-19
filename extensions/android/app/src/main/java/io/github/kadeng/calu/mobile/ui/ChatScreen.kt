@@ -1,0 +1,306 @@
+package io.github.kadeng.calu.mobile.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.kadeng.calu.mobile.R
+import io.github.kadeng.calu.mobile.app.Controller
+import io.github.kadeng.calu.mobile.app.Link
+import io.github.kadeng.calu.mobile.chat.ChatPhase
+import io.github.kadeng.calu.mobile.chat.ChatState
+import io.github.kadeng.calu.mobile.chat.ChatStatus
+import io.github.kadeng.calu.mobile.chat.TranscriptRow
+import io.github.kadeng.calu.mobile.chat.TranscriptRows
+import io.github.kadeng.calu.mobile.chat.chatStatus
+import io.github.kadeng.calu.mobile.chat.isWorking
+import io.github.kadeng.calu.mobile.chat.takesInput
+import io.github.kadeng.calu.state.MAIN
+import io.github.kadeng.calu.state.QueuedView
+import io.github.kadeng.calu.state.ToolItem
+import kotlinx.coroutines.launch
+
+/**
+ * The chat with one session, over the whole screen.
+ *
+ *     ┌──────────────────────────────┐
+ *     │ ←  project            idle   │  the session and where it runs
+ *     ├──────────────────────────────┤
+ *     │            the user's text ▐ │  the transcript: messages, tool calls with the
+ *     │ Claude's answer              │  checkers' decisions, diffs, steps that wait
+ *     │ Edit · a.py  +3 −1   ALLOW   │
+ *     │ ┌ diff ────────────────────┐ │
+ *     ├──────────────────────────────┤
+ *     │ ◌ Claude is working…         │  what the session does now
+ *     │ ( Reply to Claude…     ) (↑) │  the input; the button stops the turn while Claude
+ *     └──────────────────────────────┘  works and the field is empty
+ *
+ * A tap on a subagent's entry shows that subagent's transcript, without the input; back
+ * returns to the main one, and from there to the session list.
+ *
+ * @param chat The chat's state.
+ * @param link The connection to the server, for the line that says it is not online.
+ * @param messages Shows the app's one-off messages.
+ * @param controller The app's actions.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, controller: Controller) {
+    var agent by rememberSaveable(chat.session.id) { mutableStateOf(MAIN) }
+    val back = { if (agent != MAIN) agent = MAIN else controller.closeChat() }
+    BackHandler(onBack = back)
+    val rows = remember(chat.session.id) { TranscriptRows() }
+    val entries = remember(chat.view, agent) { rows.of(chat.view, agent) }
+    val status = chatStatus(chat)
+    val open = takesInput(chat)
+    val actions = remember(controller) {
+        EntryActions(controller::decideChat, controller::answerChat) { agent = it }
+    }
+    Scaffold(
+        modifier = Modifier.testTag(Tags.CHAT),
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = back, modifier = Modifier.testTag(Tags.BACK)) {
+                        Icon(painterResource(R.drawable.ic_back), contentDescription = "Back")
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            if (agent == MAIN) sessionTitle(chat.session) else chat.view.subagents[agent]?.description ?: "Subagent",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            if (agent == MAIN) chat.session.where else "Subagent of ${sessionTitle(chat.session)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(messages) },
+        bottomBar = {
+            Column(Modifier.navigationBarsPadding().imePadding()) {
+                StatusLine(status, controller::retryChat)
+                if (agent == MAIN) {
+                    Composer(chat, open, controller::sendChat, controller::interruptChat, controller::takeUnsentChat)
+                }
+            }
+        },
+    ) { inner ->
+        Column(Modifier.fillMaxSize().padding(inner)) {
+            if (link !is Link.Online) OfflineLine(link, controller)
+            Transcript(
+                entries,
+                queue = if (agent == MAIN) chat.view.queue else emptyList(),
+                chat = chat,
+                canDecide = open,
+                actions = actions,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/**
+ * The entries of a transcript, oldest first, and below them the messages that wait for Claude.
+ *
+ * The list stays at its end while entries arrive, as long as the user has not scrolled away
+ * from it. After the user scrolled up, a button at the lower edge returns to the end.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Transcript(
+    entries: List<TranscriptRow>,
+    queue: List<QueuedView>,
+    chat: ChatState,
+    canDecide: Boolean,
+    actions: EntryActions,
+    modifier: Modifier = Modifier,
+) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var follow by remember { mutableStateOf(true) }
+    val end = entries.size + queue.size
+    // Changes when the newest entry grows or gets its diff, so that the list follows it too.
+    val newest = entries.lastOrNull()
+    val grown = (newest?.row?.text?.length ?: 0) + ((newest?.item as? ToolItem)?.let { chat.diffs[it.toolUseId]?.size } ?: 0)
+    LaunchedEffect(list.isScrollInProgress) {
+        if (!list.isScrollInProgress) follow = !list.canScrollForward
+    }
+    LaunchedEffect(end, grown) {
+        if (follow && end > 0) list.scrollToItem(end)
+    }
+    Box(modifier.fillMaxWidth()) {
+        if (end == 0) {
+            Text(
+                if (chat.phase == ChatPhase.Attached) "Nothing was said here yet." else "",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        LazyColumn(
+            Modifier.fillMaxSize().testTag(Tags.TRANSCRIPT),
+            state = list,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(entries, key = { it.item.id }) { entry ->
+                val diffs = (entry.item as? ToolItem)?.let { chat.diffs[it.toolUseId] }.orEmpty()
+                TranscriptEntry(entry, diffs, canDecide, actions)
+            }
+            items(queue, key = { "queued-${it.id}" }) { QueuedMessage(it.text) }
+            item(key = "end") { Spacer(Modifier.height(1.dp)) }
+        }
+        // Not while the keyboard is open: the list is short then, and the button would cover it.
+        if (!follow && !WindowInsets.isImeVisible) {
+            SmallFloatingActionButton(
+                onClick = {
+                    follow = true
+                    scope.launch { list.animateScrollToItem(end) }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).testTag(Tags.TO_END),
+            ) {
+                Icon(painterResource(R.drawable.ic_expand), contentDescription = "To the newest message")
+            }
+        }
+    }
+}
+
+/** The line above the input: what the session does now, and the button that helps if something went wrong. */
+@Composable
+private fun StatusLine(status: ChatStatus, onRetry: () -> Unit) {
+    val (text, busy, action) = when (status) {
+        ChatStatus.Idle, ChatStatus.Offline -> return
+        ChatStatus.Opening -> Triple("Opening the session…", true, null)
+        ChatStatus.Working -> Triple("Claude is working…", true, null)
+        ChatStatus.WaitsForYou -> Triple("A step waits for your decision.", false, null)
+        ChatStatus.Ended -> Triple("This session has ended. The server can continue the conversation.", false, "Continue")
+        is ChatStatus.Failed -> Triple(status.message, false, "Try again")
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        Text(
+            text,
+            color = if (status is ChatStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp).testTag(Tags.CHAT_STATUS),
+        )
+        if (action != null) TextButton(onClick = onRetry, modifier = Modifier.testTag(Tags.CHAT_RETRY)) { Text(action) }
+    }
+}
+
+/**
+ * The input: a field that grows to six lines, and one round button. The button sends the
+ * text; while Claude works and the field is empty it stops the turn instead. A sent text
+ * leaves the field at once and comes back if the session did not take it. The keyboard's
+ * enter key makes a new line and sends nothing.
+ *
+ * @param enabled False while the session takes no message.
+ * @param onTakeUnsent Tells the chat that the field took [ChatState.unsent] back.
+ */
+@Composable
+private fun Composer(
+    chat: ChatState,
+    enabled: Boolean,
+    onSend: (String) -> Unit,
+    onStop: () -> Unit,
+    onTakeUnsent: () -> Unit,
+) {
+    var text by rememberSaveable(chat.session.id) { mutableStateOf("") }
+    LaunchedEffect(chat.unsent) {
+        val unsent = chat.unsent ?: return@LaunchedEffect
+        if (text.isBlank()) text = unsent
+        onTakeUnsent()
+    }
+    val working = isWorking(chat.view)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OutlinedTextField(
+            text, { text = it },
+            placeholder = { Text("Reply to Claude…") },
+            shape = RoundedCornerShape(24.dp),
+            maxLines = 6,
+            modifier = Modifier.weight(1f).testTag(Tags.CHAT_INPUT),
+        )
+        if (working && text.isBlank()) {
+            FilledIconButton(
+                onClick = onStop,
+                enabled = enabled,
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.padding(bottom = 4.dp).testTag(Tags.CHAT_STOP),
+            ) { Icon(painterResource(R.drawable.ic_stop), contentDescription = "Stop Claude") }
+        } else {
+            FilledIconButton(
+                onClick = {
+                    onSend(text)
+                    text = ""
+                },
+                enabled = enabled && text.isNotBlank() && !chat.sending,
+                modifier = Modifier.padding(bottom = 4.dp).testTag(Tags.CHAT_SEND),
+            ) { Icon(painterResource(R.drawable.ic_send), contentDescription = "Send") }
+        }
+    }
+}

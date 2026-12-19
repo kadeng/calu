@@ -1,5 +1,7 @@
 package io.github.kadeng.calu.mobile.app
 
+import io.github.kadeng.calu.mobile.chat.BridgeSessionLink
+import io.github.kadeng.calu.mobile.chat.SessionLink
 import io.github.kadeng.calu.mobile.herd.BridgeHerd
 import io.github.kadeng.calu.mobile.herd.Escalation
 import io.github.kadeng.calu.mobile.herd.Herd
@@ -9,8 +11,14 @@ import io.github.kadeng.calu.mobile.ssh.SshTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** A connection that was opened and greeted: the [herd] and the calu [version] of the server. */
-data class Connected(val herd: Herd, val version: String)
+/**
+ * A connection that was opened and greeted.
+ *
+ * @property herd The lists and decisions of every session.
+ * @property version The calu version of the server.
+ * @property chat The same connection for the chat with one session; it ends with [herd].
+ */
+data class Connected(val herd: Herd, val version: String, val chat: SessionLink)
 
 /** Opens the connection to a calu server. The app's is [SshConnector]; tests script one. */
 fun interface Connector {
@@ -49,7 +57,7 @@ class SshConnector(private val vault: KeyVault) : Connector {
             val bridge = SshBridge.open(target, vault.identity(), trustedHostKey)
             val herd = BridgeHerd(bridge.rpc, bridge::close)
             try {
-                Connected(herd, herd.initialize())
+                Connected(herd, herd.initialize(), BridgeSessionLink(bridge.rpc))
             } catch (failed: Exception) {
                 herd.close()
                 throw failed

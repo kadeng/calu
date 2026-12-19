@@ -28,18 +28,22 @@ import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.data.MemorySettings
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.rpc.RpcError
 import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
 import io.github.kadeng.calu.mobile.testing.FakeVault
 import io.github.kadeng.calu.mobile.testing.RecordingNotifier
 import io.github.kadeng.calu.mobile.testing.escalation
+import io.github.kadeng.calu.mobile.testing.jsonOf
 import io.github.kadeng.calu.mobile.testing.session
+import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.mobile.ui.CaluScreen
 import io.github.kadeng.calu.mobile.ui.Tags
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.JsonArray
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -290,13 +294,15 @@ class ScreensTest {
     }
 
     @Test
-    fun sessionsAndHistory() {
+    fun anEndedSessionShowsItsHistoryAndIsContinuedInAChat() {
         val herd = FakeHerd().apply {
             allSessions.add(session("a", name = "release", openEscalations = 2))
             allSessions.add(session("b", where = "buildbox:/home/kai/old", endedAt = "2026-12-03T09:30:00+00:00"))
-            turns["a"] = (1..60).map {
+            turns["b"] = (1..60).map {
                 Turn(it, "## Turn $it\n\nThe user asked for step **$it**.\n\n```\nmake test-$it\n```", "")
             }
+            // The server continues the ended session as a new one.
+            chat.continuedAs = "c"
         }
         online(herd)
         compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
@@ -308,16 +314,198 @@ class ScreensTest {
         compose.await(Tags.session("b"))
         compose.onNodeWithText("old").assertIsDisplayed()
 
-        compose.onNodeWithTag(Tags.session("a")).performClick()
+        compose.onNodeWithTag(Tags.session("b")).performClick()
         compose.await(Tags.HISTORY)
         compose.onNodeWithText("The newest 50 of 60 turns.").assertIsDisplayed()
         compose.onNodeWithText("Turn 11", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag(Tags.MORE_HISTORY).performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag(Tags.MORE_HISTORY).fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("Turn 1", useUnmergedTree = true).assertIsDisplayed()
+        // Reading the history attaches nothing: only "Continue" asks the server for a session.
+        assertEquals(emptyList<Pair<String, Int>>(), herd.chat.attached)
+
+        compose.onNodeWithTag(Tags.CONTINUE_CHAT).performClick()
+        compose.await(Tags.CHAT_INPUT)
+        assertEquals(listOf("b" to 0), herd.chat.attached)
+        assertEquals(listOf(false), herd.chat.automatic)
 
         compose.onNodeWithTag(Tags.BACK).performClick()
-        compose.onNodeWithTag(Tags.session("a")).assertIsDisplayed()
+        compose.await(Tags.session("a"))
+        compose.onAllNodesWithTag(Tags.HISTORY).assertCountEquals(0)
+    }
+
+    /** The events of a short conversation: a request, an edit the checkers allowed, and the answer. */
+    private fun FakeHerd.holdsAnEdit() {
+        allSessions.add(session("a", name = "release"))
+        chat.recorded += listOf(
+            sessionEvent("user.input", 1, "text" to "Rename the flag"),
+            sessionEvent("assistant.text", 2, "text" to "I will **rename** it.", "message_id" to "m1"),
+            sessionEvent(
+                "tool.use", 3,
+                "tool_use_id" to "t1", "name" to "Edit", "input" to jsonOf("file_path" to "/home/kai/project/app.py"),
+            ),
+            sessionEvent(
+                "edit.diff", 4,
+                "tool_use_id" to "t1", "path" to "app.py",
+                "before" to "import sys\ndebug = True\nprint(debug)\n",
+                "after" to "import sys\nverbose = True\nprint(debug)\n",
+            ),
+            sessionEvent(
+                "check.result", 5,
+                "tool_use_id" to "t1", "tool_name" to "Edit", "route" to "edit", "decision" to "ALLOW",
+                "reason" to "The edit renames one variable.",
+            ),
+            sessionEvent("tool.result", 6, "tool_use_id" to "t1", "content" to "The file was updated."),
+            sessionEvent("assistant.text", 7, "text" to "Renamed.", "message_id" to "m2"),
+            sessionEvent("turn.result", 8, "subtype" to "success"),
+        )
+    }
+
+    /** Open the chat with the session "a" from the session list. */
+    private fun openChat() {
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.await(Tags.session("a"))
+        compose.onNodeWithTag(Tags.session("a")).performClick()
+        compose.await(Tags.CHAT_INPUT)
+    }
+
+    @Test
+    fun aChatShowsTheConversationWithTheDiffOfAnEdit() {
+        val herd = FakeHerd().apply { holdsAnEdit() }
+        online(herd)
+        openChat()
+
+        compose.awaitText("Renamed.")
+        compose.onNodeWithTag(Tags.USER_MESSAGE).assertTextEquals("Rename the flag")
+        compose.onNodeWithText("I will rename it.").assertIsDisplayed()
+        // The edit's line names the file, the size of the change and the checkers' decision.
+        compose.onNodeWithText("app.py", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("+1 −1", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("ALLOW", useUnmergedTree = true).assertIsDisplayed()
+        // The diff is in the transcript without a tap: the removed and the added line.
+        compose.onNodeWithTag(Tags.DIFF).assertIsDisplayed()
+        compose.onNodeWithText("2 − debug = True", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("2 + verbose = True", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("turn done", useUnmergedTree = true).assertIsDisplayed()
+
+        // A tap on the edit's line opens what the checker said and what the tool returned.
+        compose.onAllNodesWithTag(Tags.DETAIL).assertCountEquals(0)
+        compose.onNodeWithTag(Tags.OPENING).performClick()
+        compose.onNodeWithTag(Tags.DETAIL).assertTextContains("Reason: The edit renames one variable.", substring = true)
+        compose.onNodeWithTag(Tags.DETAIL).assertTextContains("The file was updated.", substring = true)
+    }
+
+    @Test
+    fun aMessageIsSentAndShownWhileItWaitsAndWhenClaudeTookIt() {
+        val herd = FakeHerd().apply { holdsAnEdit() }
+        online(herd)
+        openChat()
+        compose.onNodeWithTag(Tags.CHAT_SEND).assertIsNotEnabled()
+
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Now run the tests")
+        compose.onNodeWithTag(Tags.CHAT_SEND).assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
+        assertEquals(
+            jsonOf("text" to "Now run the tests", "delivery" to "queued", "to" to "main"),
+            herd.chat.calls.single { it.first == "chat.send" }.second,
+        )
+        // The field is empty again, so the button has nothing to send.
+        compose.onNodeWithTag(Tags.CHAT_SEND).assertIsNotEnabled()
+
+        val waiting = JsonArray(listOf(jsonOf("id" to "q1", "text" to "Now run the tests", "delivery" to "queued", "to" to "main")))
+        herd.chat.emit(sessionEvent("chat.queue", 9, "messages" to waiting))
+        compose.await(Tags.QUEUED_MESSAGE)
+        compose.onNodeWithTag(Tags.QUEUED_MESSAGE).assertTextEquals("Now run the tests")
+
+        herd.chat.emit(sessionEvent("chat.queue", 10, "messages" to JsonArray(emptyList())))
+        herd.chat.emit(sessionEvent("user.input", 11, "text" to "Now run the tests"))
+        herd.chat.emit(sessionEvent("session.state", 12, "state" to "running"))
+        compose.awaitGone(Tags.QUEUED_MESSAGE)
+        compose.onAllNodesWithTag(Tags.USER_MESSAGE).assertCountEquals(2)
+        compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("Claude is working…")
+    }
+
+    @Test
+    fun whileClaudeWorksTheButtonStopsTheTurnUnlessTextIsWritten() {
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            chat.sessionState = "running"
+        }
+        online(herd)
+        openChat()
+
+        compose.onAllNodesWithTag(Tags.CHAT_SEND).assertCountEquals(0)
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Use the staging database")
+        compose.onAllNodesWithTag(Tags.CHAT_STOP).assertCountEquals(0)
+        compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
+        // A message during a turn is written into the turn.
+        assertEquals(
+            jsonOf("text" to "Use the staging database", "delivery" to "inject", "to" to "main"),
+            herd.chat.calls.single { it.first == "chat.send" }.second,
+        )
+
+        compose.onNodeWithTag(Tags.CHAT_STOP).performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "interrupt" } }
+    }
+
+    @Test
+    fun aStepThatWaitsIsDeniedInTheChatWithANote() {
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            chat.sessionState = "escalated"
+            chat.escalations += jsonOf(
+                "escalation_id" to "e1",
+                "tool_use_id" to "t9",
+                "tool_name" to "Bash",
+                "tool_input" to jsonOf("command" to "rm -rf build"),
+                "reason" to "The command deletes files.",
+                "rendered" to "```\nrm -rf build\n```",
+            )
+        }
+        online(herd)
+        openChat()
+
+        compose.await(Tags.ESCALATION_CARD)
+        compose.onNodeWithText("The command deletes files.").assertIsDisplayed()
+        compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("A step waits for your decision.")
+        compose.onNodeWithTag(Tags.NOTE).performTextInput("keep the build folder")
+        compose.onNodeWithTag(Tags.DENY).performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "escalation.decide" } }
+        assertEquals(
+            jsonOf("escalation_id" to "e1", "decision" to "deny", "note" to "keep the build folder"),
+            herd.chat.calls.single { it.first == "escalation.decide" }.second,
+        )
+        // Until the session says so, the card stays, with its buttons off.
+        compose.onNodeWithTag(Tags.ALLOW).assertIsNotEnabled()
+
+        herd.chat.emit(
+            sessionEvent("escalation.resolved", 9, "escalation_id" to "e1", "decision" to "deny", "note" to "keep the build folder"),
+        )
+        compose.awaitGone(Tags.ESCALATION_CARD)
+        compose.onNodeWithTag(Tags.ESCALATION_CLOSED).assertTextEquals("Denied: keep the build folder")
+    }
+
+    @Test
+    fun backClosesTheChatAndASessionThatCannotBeAttachedSaysWhy() {
+        val herd = FakeHerd().apply { holdsAnEdit() }
+        online(herd)
+        openChat()
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.await(Tags.session("a"))
+        compose.waitUntil(5_000) { herd.chat.detached == 1 }
+
+        herd.chat.failure = RpcError(-32013, "No calu server runs on buildbox.")
+        compose.onNodeWithTag(Tags.session("a")).performClick()
+        compose.await(Tags.CHAT_RETRY)
+        compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("No calu server runs on buildbox.")
+        // Nothing can be written to a session that is not attached.
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("hello")
+        compose.onNodeWithTag(Tags.CHAT_SEND).assertIsNotEnabled()
+
+        compose.onNodeWithTag(Tags.CHAT_RETRY).performClick()
+        compose.awaitText("Renamed.")
+        compose.onNodeWithTag(Tags.CHAT_SEND).assertIsEnabled()
     }
 
     @Test

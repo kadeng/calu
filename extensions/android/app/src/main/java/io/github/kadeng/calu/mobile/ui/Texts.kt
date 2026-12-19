@@ -44,12 +44,38 @@ object Tags {
     const val MUTE_FOREVER = "mute-forever"
     const val UNMUTE = "unmute"
     const val DISCONNECT = "disconnect"
+    const val CONTINUE_CHAT = "continue-chat"
+    const val CHAT = "chat"
+    const val TRANSCRIPT = "transcript"
+    const val CHAT_STATUS = "chat-status"
+    const val CHAT_RETRY = "chat-retry"
+    const val CHAT_INPUT = "chat-input"
+    const val CHAT_SEND = "chat-send"
+    const val CHAT_STOP = "chat-stop"
+    const val TO_END = "to-end"
+    const val USER_MESSAGE = "user-message"
+    const val QUEUED_MESSAGE = "queued-message"
+    const val ASSISTANT = "assistant"
+    const val TOOL = "tool"
+    const val OPENING = "opening"
+    const val DETAIL = "detail"
+    const val SUBAGENT = "subagent"
+    const val CHECKER_NOTE = "checker-note"
+    const val DIFF = "diff"
+    const val DIFF_MORE = "diff-more"
+    const val ESCALATION_CARD = "escalation-card"
+    const val ESCALATION_CLOSED = "escalation-closed"
+    const val ANSWER = "answer"
+    const val ANSWER_TEXT = "answer-text"
 
     /** The tag of the card of the escalation [id] in the list. */
     fun escalation(id: Int) = "escalation-$id"
 
     /** The tag of the row of the session [id] in the list. */
     fun session(id: String) = "session-$id"
+
+    /** The tag of the chip of the option [label] of a question Claude asked. */
+    fun option(label: String) = "option-$label"
 }
 
 /**

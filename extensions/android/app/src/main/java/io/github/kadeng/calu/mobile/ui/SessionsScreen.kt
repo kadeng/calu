@@ -35,13 +35,16 @@ import io.github.kadeng.calu.mobile.app.HistoryState
 import io.github.kadeng.calu.mobile.herd.SessionInfo
 
 /**
- * The sessions of every host, and the history of the one that was tapped.
+ * The sessions of every host. A tap on one that runs opens the chat with it. A tap on one
+ * that has ended shows its recorded turns, with a button that continues the conversation in
+ * a chat.
  *
  * @param state The app's state.
  * @param now Milliseconds since the epoch, for the ages.
  * @param onShowEnded Chooses whether the sessions that ended last are listed.
  * @param onOpen Opens the history of a session, asking for that many turns.
  * @param onClose Closes the history.
+ * @param onChat Opens the chat with a session.
  */
 @Composable
 fun SessionsScreen(
@@ -50,11 +53,20 @@ fun SessionsScreen(
     onShowEnded: (Boolean) -> Unit,
     onOpen: (SessionInfo, Int) -> Unit,
     onClose: () -> Unit,
+    onChat: (SessionInfo) -> Unit,
 ) {
     val history = state.history
     if (history != null) {
         BackHandler(onBack = onClose)
-        HistoryView(history, onClose) { onOpen(history.session, HISTORY_MOST) }
+        HistoryView(
+            history,
+            onBack = onClose,
+            onMore = { onOpen(history.session, HISTORY_MOST) },
+            onContinue = {
+                onClose()
+                onChat(history.session)
+            },
+        )
         return
     }
     Column(Modifier.fillMaxSize()) {
@@ -80,7 +92,7 @@ fun SessionsScreen(
                 Card(
                     Modifier
                         .fillMaxWidth()
-                        .clickable { onOpen(session, HISTORY_FIRST) }
+                        .clickable { if (session.endedAt == null) onChat(session) else onOpen(session, HISTORY_FIRST) }
                         .testTag(Tags.session(session.id)),
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -130,9 +142,11 @@ fun sessionStatus(session: SessionInfo, now: Long): String {
  * @param history The session and its turns; null turns show a progress ring.
  * @param onBack Returns to the list.
  * @param onMore Asks for the most turns the server gives.
+ * @param onContinue Opens the chat with the session, which asks the server to continue the
+ *   conversation as a new session.
  */
 @Composable
-private fun HistoryView(history: HistoryState, onBack: () -> Unit, onMore: () -> Unit) {
+private fun HistoryView(history: HistoryState, onBack: () -> Unit, onMore: () -> Unit, onContinue: () -> Unit) {
     val turns = history.turns
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -144,6 +158,7 @@ private fun HistoryView(history: HistoryState, onBack: () -> Unit, onMore: () ->
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(end = 12.dp),
             )
+            TextButton(onClick = onContinue, modifier = Modifier.testTag(Tags.CONTINUE_CHAT)) { Text("Continue") }
         }
         if (turns == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

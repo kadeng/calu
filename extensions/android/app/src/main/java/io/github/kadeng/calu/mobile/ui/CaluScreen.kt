@@ -56,8 +56,9 @@ private enum class Tab(val label: String, val icon: Int, val tag: String) {
 
 /**
  * The whole app: the connection screen until the first connection is online, then the three
- * tabs. After a failure that needs the user, the connection screen comes back. Above both, the
- * questions of the connection (host key, password).
+ * tabs, or the chat with a session while one is open. After a failure that needs the user,
+ * the connection screen comes back. Above all of them, the questions of the connection (host
+ * key, password).
  *
  * @param controller The app's state and actions.
  * @param notificationsAllowed False if Android does not let the app post notifications.
@@ -67,13 +68,33 @@ private enum class Tab(val label: String, val icon: Int, val tag: String) {
 fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onAllowNotifications: () -> Unit = {}) {
     val state by controller.state.collectAsStateWithLifecycle()
     CaluTheme {
-        if (state.loaded) {
-            MainScreen(state, controller, notificationsAllowed, onAllowNotifications)
-        } else {
-            ConnectScreen(state, controller)
+        val chat = state.chat
+        // The chosen tab is kept here, so that it is the same again after a chat was closed.
+        var tab by rememberSaveable { mutableStateOf(Tab.WAITING) }
+        val messages = messagesOf(state, controller)
+        when {
+            !state.loaded -> ConnectScreen(state, controller)
+            chat != null -> ChatScreen(chat, state.link, messages, controller)
+            else -> MainScreen(state, controller, tab, { tab = it }, messages, notificationsAllowed, onAllowNotifications)
         }
         LinkQuestions(state.link, controller)
     }
+}
+
+/**
+ * The place that shows the app's one-off messages. Each message of the state is taken from
+ * it (`controller.dismissMessage`) and shown once.
+ */
+@Composable
+private fun messagesOf(state: AppState, controller: Controller): SnackbarHostState {
+    val messages = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            controller.dismissMessage()
+            messages.showSnackbar(it)
+        }
+    }
+    return messages
 }
 
 /**
@@ -106,23 +127,22 @@ private fun tickingNow(): Long {
  * The three tabs with their bar, the line about a connection that is not online, and the one-off
  * messages. Opening the Waiting or Sessions tab while online asks the server for fresh data
  * (`controller.refresh`).
+ *
+ * @param tab The tab that is shown.
+ * @param onTab Takes the tab the user chose.
+ * @param messages Shows the app's one-off messages.
  */
 @Composable
 private fun MainScreen(
     state: AppState,
     controller: Controller,
+    tab: Tab,
+    onTab: (Tab) -> Unit,
+    messages: SnackbarHostState,
     notificationsAllowed: Boolean,
     onAllowNotifications: () -> Unit,
 ) {
-    var tab by rememberSaveable { mutableStateOf(Tab.WAITING) }
     val now = tickingNow()
-    val messages = remember { SnackbarHostState() }
-    LaunchedEffect(state.message) {
-        state.message?.let {
-            controller.dismissMessage()
-            messages.showSnackbar(it)
-        }
-    }
     Scaffold(
         snackbarHost = { SnackbarHost(messages) },
         bottomBar = {
@@ -131,7 +151,7 @@ private fun MainScreen(
                     NavigationBarItem(
                         selected = tab == entry,
                         onClick = {
-                            tab = entry
+                            onTab(entry)
                             if (entry != Tab.SETTINGS && state.link is Link.Online) controller.refresh()
                         },
                         label = {
@@ -165,6 +185,7 @@ private fun MainScreen(
                     onShowEnded = controller::setShowEnded,
                     onOpen = controller::openHistory,
                     onClose = controller::closeHistory,
+                    onChat = controller::openChat,
                 )
                 Tab.SETTINGS -> SettingsScreen(state, controller, now, notificationsAllowed, onAllowNotifications)
             }
@@ -174,7 +195,7 @@ private fun MainScreen(
 
 /** The line above the tabs while the connection is not online: its state, and a "Connect now" button that connects again. */
 @Composable
-private fun OfflineLine(link: Link, controller: Controller) {
+internal fun OfflineLine(link: Link, controller: Controller) {
     val text = when (link) {
         is Link.Failed -> if (link.retrying) "Connection lost, trying again. ${link.message}" else link.message
         Link.Connecting -> "Connecting…"

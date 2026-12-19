@@ -1,7 +1,6 @@
 package io.github.kadeng.calu.mobile.rpc
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.serialization.json.Json
@@ -24,6 +23,9 @@ class RpcError(val code: Int, message: String) : Exception(message)
 /** The connection ended before a request was answered, or a request was made after its end. */
 class RpcClosed(reason: String) : Exception(reason)
 
+/** How many notifications of the bridge may wait for a slow collector. */
+const val EVENT_BUFFER = 4096
+
 /** A notification of the bridge: a message with a [method] and no id. */
 data class RpcEvent(val method: String, val params: JsonObject)
 
@@ -40,19 +42,17 @@ data class RpcEvent(val method: String, val params: JsonObject)
 class RpcClient(private val writeLine: suspend (String) -> Unit) {
     private val nextId = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<JsonElement>>()
-    private val notifications = MutableSharedFlow<RpcEvent>(
-        extraBufferCapacity = 64,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
+    private val notifications = MutableSharedFlow<RpcEvent>(extraBufferCapacity = EVENT_BUFFER)
 
     @Volatile
     private var closedBecause: String? = null
     private val ended = CompletableDeferred<String>()
 
     /**
-     * The bridge's notifications, in the order they arrived; the oldest are dropped beyond 64
-     * unread. A notification that arrives while nothing collects is lost, so a caller starts
-     * collecting before it sends the request that causes notifications.
+     * The bridge's notifications, in the order they arrived. A notification that arrives
+     * while nothing collects is lost, so a caller starts collecting before it sends the
+     * request that causes notifications. None is lost to a collector that is slow: when
+     * [EVENT_BUFFER] of them wait unread, [feed] closes the connection instead.
      */
     val events: SharedFlow<RpcEvent> = notifications
 
@@ -89,7 +89,10 @@ class RpcClient(private val writeLine: suspend (String) -> Unit) {
 
     /**
      * Take one line the bridge wrote: an answer completes its request, a notification goes to
-     * [events]. A line that is no JSON-RPC message is ignored.
+     * [events]. A line that is no JSON-RPC message is ignored. A notification that finds
+     * [EVENT_BUFFER] others unread closes the connection ([close]), because a chat that
+     * skipped an event of its session would show a wrong transcript; the caller connects
+     * again and reads the session's state anew.
      *
      * @param line The line, without its newline.
      */
@@ -104,7 +107,7 @@ class RpcClient(private val writeLine: suspend (String) -> Unit) {
         val method = (message["method"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (method != null) {
             val params = message["params"] as? JsonObject ?: JsonObject(emptyMap())
-            notifications.tryEmit(RpcEvent(method, params))
+            if (!notifications.tryEmit(RpcEvent(method, params))) close("The app fell behind the server's events.")
             return
         }
         val waiting = id?.let { pending[it] } ?: return

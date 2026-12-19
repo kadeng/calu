@@ -1,0 +1,95 @@
+package io.github.kadeng.calu.mobile.chat
+
+import io.github.kadeng.calu.json.objOrEmpty
+import io.github.kadeng.calu.json.str
+import io.github.kadeng.calu.mobile.rpc.RpcClient
+import io.github.kadeng.calu.state.ViewEvent
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * What the chat asks of a connection: one session attached at a time, its events, and the
+ * requests of the session protocol. [BridgeSessionLink] is `calu ide`; tests script one.
+ */
+interface SessionLink {
+    /**
+     * Attach the connection to a session; a session attached before is detached. A session
+     * that no longer runs is continued by the calu server as a new session, if a server runs.
+     *
+     * @param sessionId The session's id.
+     * @param afterSeq 0 for every event the session still holds; otherwise only the events
+     *   after that sequence number.
+     * @param automatic True if the app attaches by itself, after a connection was restored.
+     *   The bridge then does not continue an ended session while another session works in
+     *   its directory, because that would stop the other one.
+     * @return The bridge's answer: `session_id` (the attached session, which differs from
+     *   [sessionId] after a continuation), `snapshot`, `events` and `complete` (false if
+     *   events after [afterSeq] are missing).
+     * @throws io.github.kadeng.calu.mobile.rpc.RpcError if the bridge refuses, e.g. because no
+     *   server runs that could continue an ended session.
+     * @throws io.github.kadeng.calu.mobile.rpc.RpcClosed if the connection ended.
+     */
+    suspend fun attach(sessionId: String, afterSeq: Int, automatic: Boolean): JsonObject
+
+    /** Detach from the attached session. Its events stop. */
+    suspend fun detach()
+
+    /**
+     * Send one request of the session protocol to the attached session.
+     *
+     * @param method The request, e.g. "chat.send".
+     * @return The session's result.
+     * @throws io.github.kadeng.calu.mobile.rpc.RpcError if the session or the bridge refuses.
+     * @throws io.github.kadeng.calu.mobile.rpc.RpcClosed if the connection ended.
+     */
+    suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement
+
+    /**
+     * What the bridge reports about the attached session, as events for the view model's
+     * reducer: each event of the session under its own method, and the state of the bridge's
+     * connection to the session as `ui.link`. An event that arrives while nothing collects
+     * is lost, so a caller collects before it attaches.
+     */
+    val events: Flow<ViewEvent>
+}
+
+/**
+ * [SessionLink] over the bridge protocol of `calu ide`: `ide.attach`, `ide.detach`,
+ * `session.call`, and the notifications `session.event` and `ide.link`.
+ *
+ * @param rpc The JSON-RPC client of a running `calu ide`.
+ */
+class BridgeSessionLink(private val rpc: RpcClient) : SessionLink {
+    override suspend fun attach(sessionId: String, afterSeq: Int, automatic: Boolean): JsonObject {
+        val params = buildJsonObject {
+            put("session", sessionId)
+            if (afterSeq > 0) put("after_seq", afterSeq)
+            if (automatic) put("automatic", true)
+        }
+        return rpc.request("ide.attach", params) as? JsonObject ?: JsonObject(emptyMap())
+    }
+
+    override suspend fun detach() {
+        rpc.request("ide.detach")
+    }
+
+    override suspend fun call(method: String, params: JsonObject): JsonElement = rpc.request(
+        "session.call",
+        buildJsonObject {
+            put("method", method)
+            put("params", params)
+        },
+    )
+
+    override val events: Flow<ViewEvent> = rpc.events.mapNotNull { event ->
+        when (event.method) {
+            "session.event" -> event.params.str("method")?.let { ViewEvent(it, event.params.objOrEmpty("params")) }
+            "ide.link" -> ViewEvent("ui.link", event.params)
+            else -> null
+        }
+    }
+}

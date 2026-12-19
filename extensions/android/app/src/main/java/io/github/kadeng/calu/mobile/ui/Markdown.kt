@@ -1,24 +1,33 @@
 package io.github.kadeng.calu.mobile.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 
@@ -30,20 +39,59 @@ sealed interface Block {
     /** A fenced code block, without its fences. */
     data class Code(val text: String) : Block
 
+    /**
+     * One item of a list.
+     *
+     * @property marker What stands before it: "•" for a bullet, or the number with its dot.
+     * @property depth 0 for an item at the left edge, 1 for one nested in it, and so on.
+     * @property text The item's text; its further lines are joined to the first.
+     */
+    data class ListItem(val marker: String, val depth: Int, val text: String) : Block
+
+    /** A quoted run of lines, without their `>`. */
+    data class Quote(val text: String) : Block
+
+    /** A table, as the lines it was written in. */
+    data class Table(val text: String) : Block
+
+    /** A horizontal rule. */
+    data object Rule : Block
+
     /** Any other run of lines up to an empty line. */
     data class Paragraph(val text: String) : Block
 }
 
-/** A piece of a paragraph and how it is set. */
-data class Span(val text: String, val bold: Boolean = false, val code: Boolean = false)
+/**
+ * A piece of a paragraph and how it is set.
+ *
+ * @property link The address a link points to; null for text that is no link. The app shows
+ *   a link's text underlined and opens nothing.
+ */
+data class Span(
+    val text: String,
+    val bold: Boolean = false,
+    val code: Boolean = false,
+    val italic: Boolean = false,
+    val link: String? = null,
+)
+
+private val FENCE = Regex("^\\s*(`{3,}|~{3,})")
+private val HEADING = Regex("^(#{1,6})\\s+(.*)$")
+private val ITEM = Regex("^(\\s*)([-*+]|\\d{1,9}[.)])\\s+(.*)$")
+private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
+private val QUOTE = Regex("^\\s*>\\s?(.*)$")
 
 /**
- * Split a Markdown text into headings, fenced code blocks and paragraphs. Everything else of
- * Markdown (lists, quotes, tables, links) stays as the text it is, inside a paragraph.
+ * Split a Markdown text into headings, fenced code blocks, list items, quotes, tables, rules
+ * and paragraphs.
  *
- * A fence is a line that starts, after any spaces, with three or more backticks or tildes. The
- * block ends at a line that holds only that character, at least as many times as the fence, after
- * any spaces; or at the end of the text.
+ * - A fence is a line that starts, after any spaces, with three or more backticks or tildes.
+ *   The block ends at a line that holds only that character, at least as many times as the
+ *   fence, after any spaces; or at the end of the text.
+ * - A list item starts with `-`, `*`, `+` or a number with `.` or `)`, and a space. Two spaces
+ *   of indentation are one level of depth. An indented line after an item continues it.
+ * - A table is a run of lines that start with `|`.
+ * - A rule is a line of three or more `-`, `*` or `_`.
  *
  * @param markdown The text.
  * @return Its blocks in order; empty lines between them are dropped.
@@ -61,8 +109,10 @@ fun blocks(markdown: String): List<Block> {
     var at = 0
     while (at < lines.size) {
         val line = lines[at]
-        val fence = Regex("^\\s*(`{3,}|~{3,})").find(line)?.groupValues?.get(1)
-        val heading = Regex("^(#{1,6})\\s+(.*)$").find(line)
+        val fence = FENCE.find(line)?.groupValues?.get(1)
+        val heading = HEADING.find(line)
+        val item = ITEM.find(line)
+        val last = out.lastOrNull()
         when {
             fence != null -> {
                 flush()
@@ -75,7 +125,38 @@ fun blocks(markdown: String): List<Block> {
                 flush()
                 out.add(Block.Heading(heading.groupValues[1].length, heading.groupValues[2].trim()))
             }
+            RULE.matches(line) -> {
+                flush()
+                out.add(Block.Rule)
+            }
+            item != null -> {
+                flush()
+                val (indent, mark, text) = item.destructured
+                val marker = if (mark.first().isDigit()) mark.dropLast(1) + "." else "•"
+                out.add(Block.ListItem(marker, indent.length / 2, text))
+            }
+            line.trimStart().startsWith("|") -> {
+                flush()
+                val rows = mutableListOf<String>()
+                while (at < lines.size && lines[at].trimStart().startsWith("|")) rows.add(lines[at++].trim())
+                out.add(Block.Table(rows.joinToString("\n")))
+                at -= 1
+            }
+            QUOTE.matches(line) -> {
+                flush()
+                val rows = mutableListOf<String>()
+                while (at < lines.size) {
+                    val quoted = QUOTE.find(lines[at]) ?: break
+                    rows.add(quoted.groupValues[1])
+                    at += 1
+                }
+                out.add(Block.Quote(rows.joinToString("\n")))
+                at -= 1
+            }
             line.isBlank() -> flush()
+            // An indented line directly after a list item belongs to that item.
+            last is Block.ListItem && paragraph.isEmpty() && line.startsWith(" ") && lines[at - 1].isNotBlank() ->
+                out[out.lastIndex] = last.copy(text = last.text + " " + line.trim())
             else -> paragraph.add(line)
         }
         at += 1
@@ -91,11 +172,16 @@ private fun closes(line: String, fence: String): Boolean {
 }
 
 /**
- * Split a paragraph into plain pieces, `code` and **bold** ones. A mark without its closing
- * partner stays in the text as written.
+ * Split a paragraph into plain pieces and `code`, **bold**, *italic* and [linked](address)
+ * ones. A mark without its closing partner stays in the text as written.
+ *
+ * Italic text is marked by one `*` or `_` on each side. The opening mark stands before a
+ * character that is no space, and the closing mark after one. A `_` counts only at the edge
+ * of a word, so the underscores of a name like `snake_case_name` mark nothing.
  *
  * @param text One paragraph.
- * @return The pieces in order; their texts joined give [text] without the marks.
+ * @return The pieces in order; their texts joined give [text] without the marks and without
+ *   the addresses of the links.
  */
 fun spans(text: String): List<Span> {
     val out = mutableListOf<Span>()
@@ -108,34 +194,84 @@ fun spans(text: String): List<Span> {
 
     var at = 0
     while (at < text.length) {
+        val link = if (text[at] == '[') linkAt(text, at) else null
+        if (link != null) {
+            flush()
+            out.add(link.first)
+            at = link.second
+            continue
+        }
         val mark = when {
             text.startsWith("**", at) -> "**"
             text[at] == '`' -> "`"
+            text[at] == '*' || text[at] == '_' -> text[at].toString()
             else -> null
         }
-        val end = mark?.let { text.indexOf(it, at + it.length) } ?: -1
-        val unclosed = end < 0
-        val empty = mark != null && end == at + mark.length
-        if (mark == null || unclosed || empty) {
+        val end = mark?.let { closing(text, at, it) } ?: -1
+        if (mark == null || end < 0) {
             plain.append(text[at])
             at += 1
             continue
         }
         flush()
         val inner = text.substring(at + mark.length, end)
-        out.add(if (mark == "`") Span(inner, code = true) else Span(inner, bold = true))
+        out.add(
+            when (mark) {
+                "`" -> Span(inner, code = true)
+                "**" -> Span(inner, bold = true)
+                else -> Span(inner, italic = true)
+            },
+        )
         at = end + mark.length
     }
     flush()
     return out
 }
 
-/** A paragraph's pieces as styled text. */
-private fun styled(text: String): AnnotatedString = buildAnnotatedString {
+/**
+ * Find the closing partner of the mark that opens at [open].
+ *
+ * @return Where the closing mark begins; -1 if this mark opens nothing: it has no partner,
+ *   nothing stands between the two, or, for an italic mark, the rules of [spans] are not met.
+ */
+private fun closing(text: String, open: Int, mark: String): Int {
+    val start = open + mark.length
+    val end = text.indexOf(mark, start)
+    if (end < 0 || end == start) return -1
+    if (mark == "`" || mark == "**") return end
+    if (text[start].isWhitespace() || text[end - 1].isWhitespace()) return -1
+    if (mark == "_") {
+        val before = text.getOrNull(open - 1)
+        val after = text.getOrNull(end + 1)
+        if (before?.isLetterOrDigit() == true || after?.isLetterOrDigit() == true) return -1
+    }
+    return end
+}
+
+/**
+ * Read a link `[text](address)` that begins at [open].
+ *
+ * @return The link's piece and the index after its `)`; null if no complete link begins there
+ *   or its text is empty.
+ */
+private fun linkAt(text: String, open: Int): Pair<Span, Int>? {
+    val close = text.indexOf(']', open + 1)
+    if (close < 0 || close == open + 1 || text.getOrNull(close + 1) != '(') return null
+    val end = text.indexOf(')', close + 2)
+    if (end < 0) return null
+    val label = text.substring(open + 1, close)
+    if ('\n' in label) return null
+    return Span(label, link = text.substring(close + 2, end).trim()) to end + 1
+}
+
+/** A paragraph's pieces as styled text; [codeBackground] is put behind `code`. */
+private fun styled(text: String, codeBackground: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
     for (span in spans(text)) {
         val style = when {
-            span.code -> SpanStyle(fontFamily = FontFamily.Monospace)
+            span.code -> SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)
             span.bold -> SpanStyle(fontWeight = FontWeight.Bold)
+            span.italic -> SpanStyle(fontStyle = FontStyle.Italic)
+            span.link != null -> SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
             else -> SpanStyle()
         }
         withStyle(style) { append(span.text) }
@@ -143,40 +279,115 @@ private fun styled(text: String): AnnotatedString = buildAnnotatedString {
 }
 
 /**
- * Show a Markdown text: headings, code blocks (monospace, scrolling sideways) and paragraphs
- * with `code` and **bold**.
+ * Show a Markdown text: headings, code blocks (monospace, scrolling sideways), tables, lists,
+ * quotes, rules, and paragraphs with `code`, **bold**, *italic* and links. A link is
+ * underlined and opens nothing.
  *
  * @param markdown The text.
  * @param modifier For the column of blocks.
+ * @param body The style of paragraphs, list items and quotes.
  */
 @Composable
-fun Markdown(markdown: String, modifier: Modifier = Modifier) {
+fun Markdown(markdown: String, modifier: Modifier = Modifier, body: TextStyle = MaterialTheme.typography.bodyMedium) {
     val parsed = remember(markdown) { blocks(markdown) }
+    val codeBackground = MaterialTheme.colorScheme.surfaceVariant
+    val linkColor = MaterialTheme.colorScheme.primary
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (block in parsed) {
             when (block) {
                 is Block.Heading -> Text(
-                    block.text,
-                    style = if (block.level <= 2) {
-                        MaterialTheme.typography.titleMedium
-                    } else {
-                        MaterialTheme.typography.titleSmall
+                    styled(block.text, codeBackground, linkColor),
+                    style = when (block.level) {
+                        1 -> MaterialTheme.typography.titleLarge
+                        2 -> MaterialTheme.typography.titleMedium
+                        else -> MaterialTheme.typography.titleSmall
                     },
                 )
-                is Block.Code -> Text(
-                    block.text,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                    softWrap = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(8.dp),
-                )
-                is Block.Paragraph -> Text(styled(block.text), style = MaterialTheme.typography.bodyMedium)
+                is Block.Code -> Preformatted(block.text)
+                is Block.Table -> Table(block.text, body) { styled(it, codeBackground, linkColor) }
+                is Block.ListItem -> Row(Modifier.padding(start = (block.depth * 16).dp)) {
+                    Text(block.marker, style = body, modifier = Modifier.width(22.dp))
+                    Text(styled(block.text, codeBackground, linkColor), style = body)
+                }
+                is Block.Quote -> Row {
+                    Text("▎", style = body, color = MaterialTheme.colorScheme.outline)
+                    Text(
+                        styled(block.text, codeBackground, linkColor),
+                        style = body,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Block.Rule -> HorizontalDivider()
+                is Block.Paragraph -> Text(styled(block.text, codeBackground, linkColor), style = body)
             }
         }
     }
+}
+
+/**
+ * The cells of a table, row by row.
+ *
+ * @param text The table as it was written: one line per row, cells between `|`.
+ * @return The trimmed cells of each row, the header first. The line of dashes that follows
+ *   the header in Markdown is left out. A `|` inside a cell is not recognised as text.
+ */
+fun tableRows(text: String): List<List<String>> = text.lines()
+    .map { line -> line.trim().removePrefix("|").removeSuffix("|").split("|").map(String::trim) }
+    .filterNot { row -> row.all { cell -> cell.matches(Regex(":?-+:?")) } }
+
+/**
+ * A table: one column per cell position, as wide as its widest cell, the first row in bold on
+ * a tinted ground. Cells are not wrapped; a table wider than the screen scrolls sideways.
+ *
+ * @param text The table as it was written.
+ * @param body The style of a cell.
+ * @param styled Turns a cell's text into styled text.
+ */
+@Composable
+private fun Table(text: String, body: TextStyle, styled: (String) -> AnnotatedString) {
+    val rows = remember(text) { tableRows(text) }
+    val columns = rows.maxOfOrNull { it.size } ?: return
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .clip(shape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+    ) {
+        for (column in 0 until columns) {
+            // Every cell is one line of the same style, so the rows of all columns line up.
+            Column(Modifier.width(IntrinsicSize.Max)) {
+                for ((index, row) in rows.withIndex()) {
+                    Text(
+                        styled(row.getOrElse(column) { "" }),
+                        style = body,
+                        fontWeight = if (index == 0) FontWeight.SemiBold else null,
+                        softWrap = false,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (index == 0) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Text as it was written: monospace, not wrapped, on a tinted ground that scrolls sideways. */
+@Composable
+fun Preformatted(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        fontFamily = FontFamily.Monospace,
+        style = MaterialTheme.typography.bodySmall,
+        softWrap = false,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .horizontalScroll(rememberScrollState())
+            .padding(10.dp),
+    )
 }
