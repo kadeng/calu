@@ -23,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,11 +37,12 @@ import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.EscalationView
 import io.github.kadeng.calu.state.QuestionView
 import io.github.kadeng.calu.state.formatAnswer
+import io.github.kadeng.calu.state.literalToolInput
 
 /**
  * What a closed escalation says in one line.
  *
- * @return e.g. "You allowed this step.", "Denied: use the staging database", "Answered: Blue".
+ * @return e.g. "Allowed.", "Denied: use the staging database", "Answered: Blue".
  */
 fun closedText(escalation: EscalationView): String {
     val note = escalation.note?.takeIf { it.isNotBlank() }
@@ -55,10 +55,22 @@ fun closedText(escalation: EscalationView): String {
 }
 
 /**
+ * The input of an escalated tool call, literally: the command and the file it names, then the
+ * whole input as JSON. Characters that change the direction of writing are shown as signs.
+ *
+ * @return "" if calu sent no input with the escalation.
+ */
+fun literalInput(escalation: EscalationView): String {
+    if (escalation.toolInput.isEmpty()) return ""
+    return neutraliseBidi(literalToolInput(escalation.toolInput).joinToString("\n\n") { (label, text) -> "$label:\n$text" })
+}
+
+/**
  * A step that waits for the user, inside the transcript.
  *
- * While it is open the card shows why calu asks and the step as calu rendered it, a note
- * field, and Deny and Allow. For questions Claude asked, it shows each question with its
+ * While it is open the card shows why calu asks and the step as calu rendered it, a line
+ * that opens the tool's input as Claude sent it, a note field, and Deny and Allow. For
+ * questions Claude asked, it shows each question with its
  * options and a field for another answer, and "Answer". Once the escalation is closed the
  * card is one line that says how.
  *
@@ -90,7 +102,11 @@ fun EscalationCard(
         Modifier.fillMaxWidth().testTag(Tags.ESCALATION_CARD),
         border = BorderStroke(1.5.dp, chatColors().warning),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // The tag tells the cards of several waiting steps apart.
+        Column(
+            Modifier.padding(12.dp).testTag(Tags.step(escalation.key)),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 if (escalation.questions.isEmpty()) "Waits for your decision" else "Claude asks",
                 style = MaterialTheme.typography.titleSmall,
@@ -99,6 +115,16 @@ fun EscalationCard(
                 SelectionContainer { Text(neutraliseBidi(escalation.reason), style = MaterialTheme.typography.bodyMedium) }
                 SelectionContainer {
                     Markdown(neutraliseBidi(escalation.rendered.ifBlank { escalation.toolName }), Modifier.testTag(Tags.STEP))
+                }
+                // The step above is calu's rendering of it. This is the tool's input itself, for
+                // the user to check what they approve without relying on that rendering.
+                Opening(escalation.key.hashCode(), literalInput(escalation)) {
+                    Text(
+                        "The input as Claude sent it",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 Decision(escalation.key, canDecide && !sending, onDecide)
             } else {
@@ -155,8 +181,10 @@ private fun Decision(key: String, enabled: Boolean, onDecide: (String, Boolean, 
 @Composable
 private fun Questions(escalation: EscalationView, enabled: Boolean, onAnswer: (String, String) -> Unit) {
     val questions = escalation.questions
-    val chosen = remember(escalation.key) { List(questions.size) { mutableStateListOf<String>() } }
-    val written = remember(escalation.key) { List(questions.size) { mutableStateOf("") } }
+    // Saved: what was chosen and written stays when the card leaves the screen in the list,
+    // and when the screen is turned.
+    var chosen by rememberSaveable(escalation.key) { mutableStateOf(List(questions.size) { listOf<String>() }) }
+    var written by rememberSaveable(escalation.key) { mutableStateOf(List(questions.size) { "" }) }
     for ((index, question) in questions.withIndex()) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(neutraliseBidi(question.question), style = MaterialTheme.typography.bodyMedium)
@@ -164,7 +192,7 @@ private fun Questions(escalation: EscalationView, enabled: Boolean, onAnswer: (S
                 for (option in question.options) {
                     FilterChip(
                         selected = option.label in chosen[index],
-                        onClick = { choose(question, chosen[index], option.label) },
+                        onClick = { chosen = ArrayList(chosen).also { it[index] = afterTap(question, it[index], option.label) } },
                         label = { Text(neutraliseBidi(option.label)) },
                         modifier = Modifier.testTag(Tags.option(option.label)),
                     )
@@ -178,14 +206,14 @@ private fun Questions(escalation: EscalationView, enabled: Boolean, onAnswer: (S
                 )
             }
             OutlinedTextField(
-                written[index].value, { written[index].value = it },
+                written[index], { text -> written = ArrayList(written).also { it[index] = text } },
                 label = { Text("Another answer") },
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth().testTag(Tags.ANSWER_TEXT),
             )
         }
     }
-    val answer = formatAnswer(questions, questions.indices.map { AnswerChoice(chosen[it].toList(), written[it].value) })
+    val answer = formatAnswer(questions, questions.indices.map { AnswerChoice(chosen[it], written[it]) })
     Button(
         onClick = { onAnswer(escalation.key, answer) },
         enabled = enabled && answer.isNotEmpty(),
@@ -193,12 +221,15 @@ private fun Questions(escalation: EscalationView, enabled: Boolean, onAnswer: (S
     ) { Text("Answer") }
 }
 
-/** Take a tap on an option: toggle it, and for a question with one answer drop the others. */
-private fun choose(question: QuestionView, chosen: MutableList<String>, label: String) {
-    if (label in chosen) {
-        chosen.remove(label)
-        return
-    }
-    if (!question.multiSelect) chosen.clear()
-    chosen.add(label)
+/**
+ * The chosen options of a question after a tap on one of them: the tap toggles it, and for a
+ * question with one answer it replaces the others.
+ *
+ * @param chosen The labels chosen before the tap.
+ * @param label The label that was tapped.
+ */
+fun afterTap(question: QuestionView, chosen: List<String>, label: String): List<String> = when {
+    label in chosen -> ArrayList(chosen - label)
+    question.multiSelect -> ArrayList(chosen + label)
+    else -> arrayListOf(label)
 }

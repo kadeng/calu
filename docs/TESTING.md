@@ -224,9 +224,10 @@ extensions/android/scripts/dev.sh gradle connectedDebugAndroidTest  # the screen
 ```
 
 The end-to-end test runs the app in the emulator against the SSH box of `uitest/sshbox`
-(sshd, `calu ide`, PostgreSQL, two scripted sessions), once without and once with a calu user
-password. It decides steps through the list and in the chat with a session, and sends that
-session a message:
+(sshd, `calu ide`, PostgreSQL, three scripted sessions), once without and once with a calu
+user password. It decides steps through the list and in the chat with a session, sends that
+session a message, starts a new session from the session list and reads the recorded turns of
+the session the new one replaced:
 
 ```bash
 CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh

@@ -24,6 +24,9 @@ const val NEEDS_PASSWORD = -32010
 /** JSON-RPC's code for a method the bridge does not have. */
 const val METHOD_NOT_FOUND = -32601
 
+/** The bridge's capability "`ide.start` takes the directory of the new session". */
+const val START_DIRECTORY = "start.directory"
+
 /**
  * [Herd] over the bridge protocol of `calu ide` (`ide.herd.*`, `calu.ide.herdview`).
  *
@@ -31,6 +34,17 @@ const val METHOD_NOT_FOUND = -32601
  * @param onClose Ends the transport below [rpc]; called by [close].
  */
 class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {}) : Herd {
+
+    /** What the bridge said it can do beyond the first version of its protocol; empty before [initialize]. */
+    var capabilities: List<String> = emptyList()
+        private set
+
+    /**
+     * The name under which the bridge's host stands in the session lists; "" before
+     * [initialize] and for a bridge that does not say it.
+     */
+    var hostname: String = ""
+        private set
 
     /**
      * Greet the bridge and check that it answers the herd requests.
@@ -47,8 +61,9 @@ class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {
                 put("client_version", "0.2.0")
             },
         ).jsonObject
-        val capabilities = (hello["capabilities"] as? JsonArray).orEmpty()
+        capabilities = (hello["capabilities"] as? JsonArray).orEmpty()
             .mapNotNull { (it as? JsonPrimitive)?.content }
+        hostname = hello.textOf("hostname")
         val version = hello.textOf("bridge_version")
         if ("herd" !in capabilities) {
             throw TooOld("The calu on the server ($version) is too old for this app. Update calu there.")

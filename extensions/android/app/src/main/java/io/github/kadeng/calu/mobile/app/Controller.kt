@@ -2,6 +2,8 @@ package io.github.kadeng.calu.mobile.app
 
 import io.github.kadeng.calu.mobile.chat.ChatSession
 import io.github.kadeng.calu.mobile.chat.ChatState
+import io.github.kadeng.calu.mobile.chat.NewSession
+import io.github.kadeng.calu.mobile.chat.placeholderFor
 import io.github.kadeng.calu.mobile.data.SettingsStore
 import io.github.kadeng.calu.mobile.data.isMuted
 import io.github.kadeng.calu.mobile.herd.Changed
@@ -27,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +102,10 @@ data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val to
  * @property history The open history view, or null.
  * @property chat The open chat with a session, or null. It stays open while the connection
  *   is being restored, with the transcript it had.
+ * @property canStart True if the server of the last online connection can start a session
+ *   in a directory the app names.
+ * @property host The name under which that server stands in the session lists, e.g. in
+ *   [SessionInfo.where]; "" if it is not known.
  * @property message A one-off message for the user, e.g. a failed request; null for none.
  * @property busy True while a request of the user runs.
  * @property muteUntil A value of [SettingsStore.muteUntil].
@@ -114,6 +121,8 @@ data class AppState(
     val showEnded: Boolean = false,
     val history: HistoryState? = null,
     val chat: ChatState? = null,
+    val canStart: Boolean = false,
+    val host: String = "",
     val message: String? = null,
     val busy: Boolean = false,
     val muteUntil: Long = 0,
@@ -168,6 +177,9 @@ class Controller(
     private var attempts = 0
     private var visible = false
     private var chat: ChatSession? = null
+
+    /** The detach of the chat that was closed last on the open connection; null for none. */
+    private var detaching: Job? = null
 
     /** The ids of the open steps the user was told about, by a notification or on screen. */
     private val told = mutableSetOf<Int>()
@@ -300,9 +312,33 @@ class Controller(
      * if a calu server runs there; otherwise the chat says why it could not attach. Without an
      * online connection nothing is opened and the state gets "Not connected.".
      */
-    fun openChat(session: SessionInfo) {
+    fun openChat(session: SessionInfo) = chatWith(session, start = null)
+
+    /**
+     * Ask the server for a new session and open the chat with it. A chat that was open is
+     * closed first. The chat says why if the server does not start the session: no server
+     * runs, the directory does not exist, or the server does not serve it. With the server's
+     * default setting the new session ends one that runs in the same directory. Without an
+     * online connection nothing is asked and the state gets "Not connected."; on a server
+     * whose calu cannot start a session in a named directory ([AppState.canStart] is false)
+     * the state gets a message that says so.
+     *
+     * @param directory Where Claude works: an absolute path on the server, or one that
+     *   begins with `~`.
+     * @param prompt The first message to Claude; blank starts a session that waits for one.
+     */
+    fun startChat(directory: String, prompt: String) {
+        if (current.value.link is Link.Online && !current.value.canStart) {
+            return say("The calu on the server is too old to start a session from here. Update calu there.")
+        }
+        val start = NewSession(directory.trim(), prompt.trim())
+        chatWith(placeholderFor(start), start)
+    }
+
+    /** Open the chat with [session], which exists, or which the server is asked to [start]. */
+    private fun chatWith(session: SessionInfo, start: NewSession?) {
         val open = opened?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
-        chat?.close()
+        detaching = chat?.close() ?: detaching
         lateinit var opening: ChatSession
         opening = ChatSession(
             session = session,
@@ -311,15 +347,18 @@ class Controller(
             // A chat that was closed meanwhile may still report; only the open one is shown.
             publish = { shown -> if (chat === opening) current.update { it.copy(chat = shown) } },
             report = ::say,
+            start = start,
         )
         chat = opening
         current.update { it.copy(chat = opening.state) }
-        opening.follow(open.chat)
+        // The chat that was closed last detaches first. Its request and this chat's attach
+        // would otherwise race to the bridge, and a detach that arrives second detaches this chat.
+        opening.follow(open.chat, after = detaching)
     }
 
     /** Close the chat and detach its session; the session goes on. Then read the lists again. */
     fun closeChat() {
-        chat?.close()
+        detaching = chat?.close() ?: detaching
         chat = null
         current.update { it.copy(chat = null) }
         if (current.value.link is Link.Online) refresh()
@@ -429,6 +468,8 @@ class Controller(
         if (opened != null) chat?.offline()
         opened?.herd?.close()
         opened = null
+        // A detach that was on its way went with the connection.
+        detaching = null
     }
 
     /**
@@ -507,12 +548,23 @@ class Controller(
             reload(herd)
         }
         attempts = 0
-        current.update { it.copy(link = Link.Online(open.version), loaded = true) }
-        // A chat that was open when the connection ended goes on with the new one.
-        chat?.follow(open.chat, automatic = true)
+        current.update {
+            it.copy(link = Link.Online(open.version), loaded = true, canStart = open.canStart, host = open.host)
+        }
+        // A chat that was open when the connection ended goes on with the new one, if its
+        // session is among the running ones that were just read.
+        chat?.reconnected(open.chat) { id ->
+            current.value.sessions.any { it.id == id && it.endedAt == null && !it.stale }
+        }
         coroutineScope {
+            // A report is handled with requests to the server. The collector must not wait for
+            // them: while it waits, the connection's other notifications, which are the
+            // events of an open chat, pile up behind it. So it only keeps the newest report,
+            // which names every waiting step, and a second coroutine handles it.
+            val reports = Channel<Changed>(Channel.CONFLATED)
             // Undispatched: the collector listens before the watch's first report can arrive.
-            launch(start = CoroutineStart.UNDISPATCHED) { herd.changes.collect { changed(herd, it) } }
+            launch(start = CoroutineStart.UNDISPATCHED) { herd.changes.collect { reports.send(it) } }
+            launch { for (report in reports) changed(herd, report) }
             launch { keepAlive(herd) }
             herd.watch()
             throw IOException(herd.awaitEnd())
@@ -528,15 +580,21 @@ class Controller(
     }
 
     /**
-     * Take a report of the watch: notify about the steps the user was not told about yet
-     * (unless the screens are visible or notifications are muted), remove the notifications
-     * of steps that no longer wait, and read the lists again.
+     * Take a report of the watch: notify about the steps the user was not told about yet,
+     * remove the notifications of steps that no longer wait, and read the lists again.
+     *
+     * A step gets no notification while notifications are muted, and none while the app's
+     * screens show it: the tabs show every step (the list and its badge), an open chat only
+     * the steps of its own session. So a step of another session is notified while a chat
+     * is open.
      */
     private suspend fun changed(herd: Herd, report: Changed) {
         val open = report.waiting.map { it.id }.toSet()
         val fresh = report.waiting.filter { told.add(it.id) }
         told.retainAll(open)
-        if (!visible && !isMuted(settings.muteUntil, now())) fresh.forEach(notifier::escalation)
+        val inChat = chat?.state?.let { it.view.session.sessionId ?: it.session.id }
+        val unseen = fresh.filter { !visible || (inChat != null && it.sessionId != inChat) }
+        if (!isMuted(settings.muteUntil, now())) unseen.forEach(notifier::escalation)
         notifier.keepOnly(open)
         reload(herd)
     }
@@ -550,12 +608,15 @@ class Controller(
 
     /**
      * End the wish for a connection with a failure only the user can fix. It clears
-     * [AppState.loaded], so the connection screen comes back in place of the tabs.
+     * [AppState.loaded], so the connection screen comes back in place of the tabs, and closes
+     * an open chat: the next connection may be to another server.
      */
     private fun stop(message: String) {
         wanted = false
+        chat?.offline()
+        chat = null
         drop()
-        current.update { it.copy(link = Link.Failed(message, retrying = false), loaded = false) }
+        current.update { it.copy(link = Link.Failed(message, retrying = false), loaded = false, chat = null) }
     }
 
     /**

@@ -3,9 +3,12 @@ package io.github.kadeng.calu.mobile.chat
 import io.github.kadeng.calu.json.objOrEmpty
 import io.github.kadeng.calu.json.str
 import io.github.kadeng.calu.mobile.testing.FakeSessionLink
+import io.github.kadeng.calu.mobile.testing.jsonOf
 import io.github.kadeng.calu.mobile.testing.session
+import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.mobile.ui.closedText
 import io.github.kadeng.calu.mobile.ui.diffSummary
+import io.github.kadeng.calu.mobile.ui.literalInput
 import io.github.kadeng.calu.state.AssistantItem
 import io.github.kadeng.calu.state.EscalationItem
 import io.github.kadeng.calu.state.MAIN
@@ -19,6 +22,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -108,6 +114,80 @@ class RecordedSessionTest {
         )
         // The session ended its last turn and nothing waits: the chat takes the next message.
         assertEquals(ChatStatus.Idle, chatStatus(chat.state))
+    }
+
+    @Test
+    fun aStepThatWaitsInASubagentIsFoundFromTheMainTranscript() = runTest {
+        val link = FakeSessionLink().apply { recordedAttach = recording.objOrEmpty("attach") }
+        val chat = ChatSession(session("recorded"), backgroundScope, StandardTestDispatcher(testScheduler), {}, {})
+        chat.follow(link)
+        runCurrent()
+        val reviewer = "fake-tool-d4343a7a-8"
+        val watcher = "fake-tool-d4343a7a-12"
+        fun tool(id: String) = chat.state.view.tools.getValue(id)
+        val bash = chat.state.view.tools.values.first { it.name == "Bash" }
+
+        // Nothing waits: the calls that started a subagent lead to its transcript, no other does.
+        assertEquals(0, waitingInSubagent(chat.state.view, tool(reviewer)))
+        assertEquals(0, waitingInSubagent(chat.state.view, tool(watcher)))
+        assertNull(waitingInSubagent(chat.state.view, bash))
+        assertNull(waitingInSubagent(chat.state.view, null))
+
+        link.emit(sessionEvent("session.state", 9001, "state" to "running"))
+        runCurrent()
+        assertTrue(canStop(chat.state))
+        link.emit(
+            sessionEvent(
+                "escalation.request", 9002,
+                "escalation_id" to "sub-1",
+                "agent_id" to reviewer,
+                "tool_name" to "Bash",
+                "tool_input" to jsonOf("command" to "git push ‮niam nigiro", "timeout" to 5),
+                "reason" to "A push.",
+                "rendered" to "```\ngit push\n```",
+            ),
+        )
+        link.emit(sessionEvent("session.state", 9003, "state" to "escalated"))
+        runCurrent()
+
+        // The main transcript has no card for it; the line of the reviewer's call says that one waits.
+        assertEquals(ChatStatus.WaitsForYou, chatStatus(chat.state))
+        assertEquals(0, stepsWaitingIn(chat.state.view, MAIN))
+        assertEquals(1, stepsWaitingIn(chat.state.view, reviewer))
+        assertEquals(1, waitingInSubagent(chat.state.view, tool(reviewer)))
+        assertEquals(0, waitingInSubagent(chat.state.view, tool(watcher)))
+        // While a step waits, the turn ends by denying it; the chat offers no stop.
+        assertFalse(canStop(chat.state))
+        // The card also shows the input as it was sent, with the direction mark made visible.
+        assertEquals(
+            "Command:\ngit push ⟦RLO⟧niam nigiro\n\nInput (JSON):\n{\n  \"command\": \"git push ⟦RLO⟧niam nigiro\",\n  \"timeout\": 5\n}",
+            literalInput(chat.state.view.escalations.getValue("sub-1")),
+        )
+    }
+
+    @Test
+    fun aLookIntoASubagentKeepsTheRowsOfTheMainTranscript() = runTest {
+        val link = FakeSessionLink().apply { recordedAttach = recording.objOrEmpty("attach") }
+        val chat = ChatSession(session("recorded"), backgroundScope, StandardTestDispatcher(testScheduler), {}, {})
+        chat.follow(link)
+        runCurrent()
+        val rows = TranscriptRows()
+        val main = rows.of(chat.state.view, MAIN)
+
+        val subagent = rows.of(chat.state.view, "fake-tool-d4343a7a-8")
+        val again = rows.of(chat.state.view, MAIN)
+
+        assertEquals(4, subagent.size)
+        assertEquals(main.size, again.size)
+        assertTrue(main.zip(again).all { (before, after) -> before === after })
+        assertEquals(emptyList<TranscriptRow>(), rows.of(chat.state.view, "no such transcript"))
+
+        // An event changes one entry; every other row stays the object it was.
+        link.emit(sessionEvent("assistant.text", 9001, "text" to "One more.", "message_id" to "m9001"))
+        runCurrent()
+        val grown = rows.of(chat.state.view, MAIN)
+        assertEquals(main.size + 1, grown.size)
+        assertTrue(main.zip(grown).all { (before, after) -> before === after })
     }
 
     @Test

@@ -358,9 +358,10 @@ calu resolve 31 deny --note "Do not touch the payment module; skip that item."
 ```
 
 The [Android app](extensions/android) lists the waiting steps, notifies you and
-takes your decision. It reaches the server through SSH with its own key. It opens no port,
-and the database login never leaves the server. The app is a first version and has run
-only in an emulator.
+takes your decision. A session opens there as a chat with the diffs of its edits, and a new
+session can be started from the phone. It reaches the server through SSH with its own key.
+It opens no port, and the database login never leaves the server. The app is a first
+version and has run only in an emulator.
 
 ARC is Calu's agent relay chat. The agents of several sessions and you talk there in named
 channels, as on IRC. A message is a short line such as "I have pushed to main, consider

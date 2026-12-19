@@ -120,8 +120,51 @@ class MarkdownTest {
             listOf(listOf("file", "change"), listOf("`a.py`", "the greeting"), listOf("b.py", "")),
             tableRows("| file | change |\n|:---|---:|\n| `a.py` | the greeting |\n| b.py | |"),
         )
-        // A row of dashes that is no separator, because one cell holds text, stays.
-        assertEquals(listOf(listOf("-", "x")), tableRows("| - | x |"))
+        // Only the second line is the line of dashes; a later row of dashes is a row.
+        assertEquals(
+            listOf(listOf("a", "b"), listOf("-", "-"), listOf("-", "x")),
+            tableRows("| a | b |\n|---|---|\n| - | - |\n| - | x |"),
+        )
+    }
+
+    @Test
+    fun linesThatStartWithABarAreATableOnlyWithTheLineOfDashes() {
+        // Text is shown as written unless it is a table for certain: nothing of it is dropped.
+        assertEquals(
+            listOf(Block.Paragraph("| tee out.log\n| - | - |")),
+            blocks("| tee out.log\n| - | - |"),
+        )
+        assertEquals(
+            listOf(Block.Paragraph("| a | b |\n| 1 | x |")),
+            blocks("| a | b |\n| 1 | x |"),
+        )
+        assertEquals(
+            listOf(Block.Table("| a | b |\n|:--|--:|\n| 1 | 2 |"), Block.Paragraph("after")),
+            blocks("| a | b |\n|:--|--:|\n| 1 | 2 |\nafter"),
+        )
+    }
+
+    @Test
+    fun codeInsideALineIsNoFenceEvenWithThreeBackticks() {
+        // A fence here would swallow every line after it.
+        assertEquals(
+            listOf(Block.Paragraph("```rm -rf /``` is what it runs\nand this line stays")),
+            blocks("```rm -rf /``` is what it runs\nand this line stays"),
+        )
+        // A fence with a language is one.
+        assertEquals(listOf(Block.Code("x = 1")), blocks("```python\nx = 1\n```"))
+    }
+
+    @Test
+    fun aLinkShowsItsAddress() {
+        val none = androidx.compose.ui.graphics.Color.Unspecified
+        // The app opens no link, so the text must not stand in for an address it hides.
+        assertEquals(
+            "See the docs (https://example.org/a_b) now.",
+            styled("See [the docs](https://example.org/a_b) now.", none, none).text,
+        )
+        assertEquals("https://example.org", styled("[https://example.org](https://example.org)", none, none).text)
+        assertEquals("plain", styled("[plain]()", none, none).text)
     }
 
     @Test

@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kadeng.calu.chat.RowModel
+import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.R
 import io.github.kadeng.calu.mobile.chat.FileDiff
 import io.github.kadeng.calu.mobile.chat.TranscriptRow
@@ -50,7 +51,6 @@ import io.github.kadeng.calu.state.ToolItem
 import io.github.kadeng.calu.state.TurnItem
 import io.github.kadeng.calu.state.UserItem
 import io.github.kadeng.calu.state.UserSource
-import io.github.kadeng.calu.state.isAgentLaunch
 
 /**
  * What the transcript's entries can ask for.
@@ -82,9 +82,17 @@ class EntryActions(
  * @param diffs The diffs of the entry's tool call; empty for every other entry.
  * @param canDecide False while the session cannot take a decision (not attached).
  * @param actions What the entry can ask for.
+ * @param waitingInSubagent For the call that started a subagent whose transcript the chat
+ *   holds: how many steps wait for the user there. Null for every other entry.
  */
 @Composable
-fun TranscriptEntry(entry: TranscriptRow, diffs: List<FileDiff>, canDecide: Boolean, actions: EntryActions) {
+fun TranscriptEntry(
+    entry: TranscriptRow,
+    diffs: List<FileDiff>,
+    canDecide: Boolean,
+    actions: EntryActions,
+    waitingInSubagent: Int? = null,
+) {
     val row = entry.row
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     when (val item = entry.item) {
@@ -109,7 +117,8 @@ fun TranscriptEntry(entry: TranscriptRow, diffs: List<FileDiff>, canDecide: Bool
             row,
             diffs,
             // The call that started a subagent leads to that subagent's own transcript.
-            onOpenAgent = entry.tool?.takeIf { isAgentLaunch(it.name) }?.let { { actions.onOpenAgent(it.toolUseId) } },
+            onOpenAgent = entry.tool?.takeIf { waitingInSubagent != null }?.let { { actions.onOpenAgent(it.toolUseId) } },
+            waiting = waitingInSubagent ?: 0,
         )
         is CheckerItem -> Note(row.title, row.text, row.chip, row.chipKind)
         is EscalationItem -> row.escalation?.let { EscalationCard(it, canDecide, actions.onDecide, actions.onAnswer) }
@@ -209,9 +218,11 @@ fun QueuedMessage(text: String) {
  *
  * @param onOpenAgent For the call that started a subagent: shows that subagent's transcript.
  *   Null for every other call.
+ * @param waiting How many steps wait for the user in that subagent's transcript; the line
+ *   that leads there says so.
  */
 @Composable
-private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>, onOpenAgent: (() -> Unit)?) {
+private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>, onOpenAgent: (() -> Unit)?, waiting: Int) {
     Column(Modifier.fillMaxWidth().testTag(Tags.TOOL), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Opening(id, row.detail) {
             Text(row.title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
@@ -231,8 +242,12 @@ private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>, onOpenAgent:
         }
         if (onOpenAgent != null) {
             Text(
-                "Show what the subagent does",
-                color = MaterialTheme.colorScheme.primary,
+                when (waiting) {
+                    0 -> "Show what the subagent does"
+                    1 -> "A step of the subagent waits for you"
+                    else -> "$waiting steps of the subagent wait for you"
+                },
+                color = if (waiting > 0) chatColors().warning else MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -243,14 +258,14 @@ private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>, onOpenAgent:
         }
         for (line in row.honesty) {
             Text(
-                line.text,
+                neutraliseBidi(line.text),
                 color = if (line.level == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
         for (diff in diffs) {
             if (diffs.size > 1) {
-                Text("${diff.path} · ${diffSummary(diff)}", style = MaterialTheme.typography.labelSmall)
+                Text("${neutraliseBidi(diff.path)} · ${diffSummary(diff)}", style = MaterialTheme.typography.labelSmall)
             }
             DiffView(diff, "$id:${diff.path}")
         }
@@ -265,7 +280,7 @@ private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>, onOpenAgent:
  * @param line The line's content, in a row.
  */
 @Composable
-private fun Opening(id: Int, detail: String, line: @Composable RowScope.() -> Unit) {
+internal fun Opening(id: Int, detail: String, line: @Composable RowScope.() -> Unit) {
     var open by rememberSaveable(id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(

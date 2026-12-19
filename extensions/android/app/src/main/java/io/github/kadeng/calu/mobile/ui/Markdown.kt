@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -65,7 +66,7 @@ sealed interface Block {
  * A piece of a paragraph and how it is set.
  *
  * @property link The address a link points to; null for text that is no link. The app shows
- *   a link's text underlined and opens nothing.
+ *   a link's text underlined with the address after it, and opens nothing.
  */
 data class Span(
     val text: String,
@@ -75,7 +76,8 @@ data class Span(
     val link: String? = null,
 )
 
-private val FENCE = Regex("^\\s*(`{3,}|~{3,})")
+private val FENCE = Regex("^\\s*(`{3,}(?!.*`)|~{3,})")
+private val DASHES = Regex(":?-+:?")
 private val HEADING = Regex("^(#{1,6})\\s+(.*)$")
 private val ITEM = Regex("^(\\s*)([-*+]|\\d{1,9}[.)])\\s+(.*)$")
 private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
@@ -86,11 +88,14 @@ private val QUOTE = Regex("^\\s*>\\s?(.*)$")
  * and paragraphs.
  *
  * - A fence is a line that starts, after any spaces, with three or more backticks or tildes.
- *   The block ends at a line that holds only that character, at least as many times as the
- *   fence, after any spaces; or at the end of the text.
+ *   A line of backticks with another backtick after them is no fence: it is code inside a
+ *   line. The block ends at a line that holds only that character, at least as many times as
+ *   the fence, after any spaces; or at the end of the text.
  * - A list item starts with `-`, `*`, `+` or a number with `.` or `)`, and a space. Two spaces
  *   of indentation are one level of depth. An indented line after an item continues it.
- * - A table is a run of lines that start with `|`.
+ * - A table is a run of lines that start with `|`, whose second line is the line of dashes
+ *   (`|---|:--|`) with as many cells as the first. Without that line they are a paragraph,
+ *   shown as written.
  * - A rule is a line of three or more `-`, `*` or `_`.
  *
  * @param markdown The text.
@@ -135,7 +140,7 @@ fun blocks(markdown: String): List<Block> {
                 val marker = if (mark.first().isDigit()) mark.dropLast(1) + "." else "•"
                 out.add(Block.ListItem(marker, indent.length / 2, text))
             }
-            line.trimStart().startsWith("|") -> {
+            line.trimStart().startsWith("|") && lines.getOrNull(at + 1)?.let { isDashesFor(line, it) } == true -> {
                 flush()
                 val rows = mutableListOf<String>()
                 while (at < lines.size && lines[at].trimStart().startsWith("|")) rows.add(lines[at++].trim())
@@ -163,6 +168,19 @@ fun blocks(markdown: String): List<Block> {
     }
     flush()
     return out
+}
+
+/** The cells of one line of a table: the text between its `|`, trimmed. */
+private fun cells(line: String): List<String> =
+    line.trim().removePrefix("|").removeSuffix("|").split("|").map(String::trim)
+
+/**
+ * Whether [line] is the line of dashes of the table that [header] begins: it starts with `|`,
+ * every cell is dashes, with or without colons, and it has as many cells as the header.
+ */
+private fun isDashesFor(header: String, line: String): Boolean {
+    val dashes = cells(line)
+    return line.trimStart().startsWith("|") && dashes.all(DASHES::matches) && dashes.size == cells(header).size
 }
 
 /** Whether [line] closes a code block opened by [fence]. */
@@ -264,8 +282,12 @@ private fun linkAt(text: String, open: Int): Pair<Span, Int>? {
     return Span(label, link = text.substring(close + 2, end).trim()) to end + 1
 }
 
-/** A paragraph's pieces as styled text; [codeBackground] is put behind `code`. */
-private fun styled(text: String, codeBackground: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
+/**
+ * A paragraph's pieces as styled text; [codeBackground] is put behind `code`. A link's text
+ * is underlined, and its address follows in parentheses unless the text is the address: the
+ * app opens no link, so the address is shown and not hidden behind the text.
+ */
+internal fun styled(text: String, codeBackground: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
     for (span in spans(text)) {
         val style = when {
             span.code -> SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)
@@ -275,13 +297,14 @@ private fun styled(text: String, codeBackground: Color, linkColor: Color): Annot
             else -> SpanStyle()
         }
         withStyle(style) { append(span.text) }
+        if (!span.link.isNullOrEmpty() && span.link != span.text) append(" (${span.link})")
     }
 }
 
 /**
  * Show a Markdown text: headings, code blocks (monospace, scrolling sideways), tables, lists,
  * quotes, rules, and paragraphs with `code`, **bold**, *italic* and links. A link is
- * underlined and opens nothing.
+ * underlined, followed by its address, and opens nothing.
  *
  * @param markdown The text.
  * @param modifier For the column of blocks.
@@ -294,9 +317,20 @@ fun Markdown(markdown: String, modifier: Modifier = Modifier, body: TextStyle = 
     val linkColor = MaterialTheme.colorScheme.primary
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (block in parsed) {
+            // A text that streams in is parsed with every piece that arrives; the blocks that
+            // did not change keep their styled text.
+            val text = remember(block, codeBackground, linkColor) {
+                when (block) {
+                    is Block.Heading -> styled(block.text, codeBackground, linkColor)
+                    is Block.ListItem -> styled(block.text, codeBackground, linkColor)
+                    is Block.Quote -> styled(block.text, codeBackground, linkColor)
+                    is Block.Paragraph -> styled(block.text, codeBackground, linkColor)
+                    is Block.Code, is Block.Table, Block.Rule -> AnnotatedString("")
+                }
+            }
             when (block) {
                 is Block.Heading -> Text(
-                    styled(block.text, codeBackground, linkColor),
+                    text,
                     style = when (block.level) {
                         1 -> MaterialTheme.typography.titleLarge
                         2 -> MaterialTheme.typography.titleMedium
@@ -306,19 +340,16 @@ fun Markdown(markdown: String, modifier: Modifier = Modifier, body: TextStyle = 
                 is Block.Code -> Preformatted(block.text)
                 is Block.Table -> Table(block.text, body) { styled(it, codeBackground, linkColor) }
                 is Block.ListItem -> Row(Modifier.padding(start = (block.depth * 16).dp)) {
-                    Text(block.marker, style = body, modifier = Modifier.width(22.dp))
-                    Text(styled(block.text, codeBackground, linkColor), style = body)
+                    // As wide as the marker needs: "100." is wider than a bullet.
+                    Text(block.marker, style = body, modifier = Modifier.widthIn(min = 22.dp).padding(end = 4.dp))
+                    Text(text, style = body)
                 }
                 is Block.Quote -> Row {
                     Text("▎", style = body, color = MaterialTheme.colorScheme.outline)
-                    Text(
-                        styled(block.text, codeBackground, linkColor),
-                        style = body,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text(text, style = body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Block.Rule -> HorizontalDivider()
-                is Block.Paragraph -> Text(styled(block.text, codeBackground, linkColor), style = body)
+                is Block.Paragraph -> Text(text, style = body)
             }
         }
     }
@@ -327,13 +358,12 @@ fun Markdown(markdown: String, modifier: Modifier = Modifier, body: TextStyle = 
 /**
  * The cells of a table, row by row.
  *
- * @param text The table as it was written: one line per row, cells between `|`.
- * @return The trimmed cells of each row, the header first. The line of dashes that follows
- *   the header in Markdown is left out. A `|` inside a cell is not recognised as text.
+ * @param text The table as it was written: one line per row, cells between `|`; its second
+ *   line is the line of dashes.
+ * @return The trimmed cells of each row, the header first. The line of dashes is left out; a
+ *   later row of dashes is a row like any other. A `|` inside a cell is not recognised as text.
  */
-fun tableRows(text: String): List<List<String>> = text.lines()
-    .map { line -> line.trim().removePrefix("|").removeSuffix("|").split("|").map(String::trim) }
-    .filterNot { row -> row.all { cell -> cell.matches(Regex(":?-+:?")) } }
+fun tableRows(text: String): List<List<String>> = text.lines().filterIndexed { index, _ -> index != 1 }.map(::cells)
 
 /**
  * A table: one column per cell position, as wide as its widest cell, the first row in bold on

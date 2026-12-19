@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -469,6 +472,12 @@ class ScreensTest {
         compose.await(Tags.ESCALATION_CARD)
         compose.onNodeWithText("The command deletes files.").assertIsDisplayed()
         compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("Claude waits for you.")
+        // No stop button below Allow: this turn ends by denying the step.
+        compose.onAllNodesWithTag(Tags.CHAT_STOP).assertCountEquals(0)
+        // The card opens the tool's input itself, beside calu's rendering of the step.
+        compose.onNodeWithText("The input as Claude sent it").performClick()
+        compose.onNodeWithText("Command:\nrm -rf build", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("The input as Claude sent it").performClick()
         compose.onNodeWithTag(Tags.NOTE).performTextInput("keep the build folder")
         compose.onNodeWithTag(Tags.DENY).performClick()
         compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "escalation.decide" } }
@@ -487,13 +496,227 @@ class ScreensTest {
     }
 
     @Test
+    fun withSeveralStepsWaitingEachIsDecidedOnItsOwnCard() {
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            chat.sessionState = "escalated"
+            for (n in 1..3) {
+                chat.escalations += jsonOf(
+                    "escalation_id" to "e$n",
+                    "tool_use_id" to "t9$n",
+                    "tool_name" to "Bash",
+                    "tool_input" to jsonOf("command" to "./deploy.sh region-$n"),
+                    "reason" to "Deploys to region $n.",
+                    // As tall as a real card: with the keyboard open it does not fit the list.
+                    "rendered" to "Tool call by the main agent: `Bash`\nWorking directory: `/home/kai/project`\n" +
+                        "Command:\n```\n./deploy.sh region-$n\n```",
+                )
+            }
+        }
+        online(herd)
+        openChat()
+        compose.await(Tags.ESCALATION_CARD)
+
+        // The keyboard opens over a list in which other steps wait too; the screen has to
+        // come to rest, with the buttons of the card that is written in on it. The first card
+        // decided is not the newest: the list holds still while it is on screen.
+        for ((done, key) in listOf("e2", "e3", "e1").withIndex()) {
+            // A note of two lines: the card grows while it is written.
+            val note = "allowed by the test of several waiting steps, as number ${done + 1}"
+            compose.onNodeWithTag(Tags.TRANSCRIPT).performScrollToNode(hasTestTag(Tags.step(key)))
+            compose.onNode(inStep(key, Tags.NOTE)).performScrollTo().performTextInput(note)
+            compose.onNode(inStep(key, Tags.ALLOW)).performScrollTo().performClick()
+            compose.waitUntil(5_000) { herd.chat.calls.count { it.first == "escalation.decide" } == done + 1 }
+            assertEquals(
+                jsonOf("escalation_id" to key, "decision" to "allow", "note" to note),
+                herd.chat.calls.last { it.first == "escalation.decide" }.second,
+            )
+            herd.chat.emit(
+                sessionEvent("escalation.resolved", 20 + done, "escalation_id" to key, "decision" to "allow", "note" to note),
+            )
+            compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(Tags.step(key))).fetchSemanticsNodes().isEmpty() }
+        }
+        compose.onAllNodesWithTag(Tags.ESCALATION_CARD).assertCountEquals(0)
+    }
+
+    /** The node with [tag] on the card of the waiting step [key]: its note field or one of its buttons. */
+    private fun inStep(key: String, tag: String) = hasTestTag(tag) and hasAnyAncestor(hasTestTag(Tags.step(key)))
+
+    @Test
+    fun aStepThatWaitsInASubagentIsReachedFromTheMainTranscript() {
+        val herd = FakeHerd().apply {
+            allSessions.add(session("a"))
+            chat.sessionState = "running"
+            chat.recorded += listOf(
+                sessionEvent("user.input", 1, "text" to "Review the change"),
+                sessionEvent(
+                    "tool.use", 2,
+                    "tool_use_id" to "ag1", "name" to "Agent",
+                    "input" to jsonOf("description" to "Review the change", "prompt" to "Look at it.", "subagent_type" to "general-purpose"),
+                ),
+                sessionEvent("assistant.text", 3, "agent_id" to "ag1", "text" to "I will look.", "message_id" to "m3"),
+            )
+        }
+        online(herd)
+        openChat()
+        compose.onNodeWithText("Show what the subagent does").assertIsDisplayed()
+
+        herd.chat.emit(
+            sessionEvent(
+                "escalation.request", 4,
+                "escalation_id" to "e-sub", "agent_id" to "ag1", "tool_name" to "Bash",
+                "tool_input" to jsonOf("command" to "git push"), "reason" to "A push.", "rendered" to "```\ngit push\n```",
+            ),
+        )
+        herd.chat.emit(sessionEvent("session.state", 5, "state" to "escalated"))
+
+        // The main transcript has no card for it; its line and the call's line say where it is.
+        compose.awaitText("A step of the subagent waits for you")
+        compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("A step of a subagent waits for you.")
+        compose.onAllNodesWithTag(Tags.ESCALATION_CARD).assertCountEquals(0)
+
+        compose.onNodeWithTag(Tags.SUBAGENT).performClick()
+        compose.await(Tags.ESCALATION_CARD)
+        compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("Claude waits for you.")
+        compose.onAllNodesWithTag(Tags.CHAT_INPUT).assertCountEquals(0)
+        compose.onNodeWithTag(Tags.ALLOW).performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "escalation.decide" } }
+        assertEquals(
+            jsonOf("escalation_id" to "e-sub", "decision" to "allow"),
+            herd.chat.calls.single { it.first == "escalation.decide" }.second,
+        )
+
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.await(Tags.CHAT_INPUT)
+        compose.onNodeWithTag(Tags.USER_MESSAGE).assertTextEquals("Review the change")
+    }
+
+    @Test
+    fun backFromASubagentReturnsToWhereTheMainTranscriptWas() {
+        val herd = FakeHerd().apply {
+            allSessions.add(session("a"))
+            // The call that started the subagent is in the middle of a long transcript.
+            chat.recorded += (1..30).map { sessionEvent("assistant.text", it, "text" to "Before, part $it.", "message_id" to "m$it") }
+            chat.recorded += sessionEvent(
+                "tool.use", 31,
+                "tool_use_id" to "ag1", "name" to "Agent",
+                "input" to jsonOf("description" to "Review the change", "prompt" to "Look at it.", "subagent_type" to "general-purpose"),
+            )
+            chat.recorded += sessionEvent("assistant.text", 32, "agent_id" to "ag1", "text" to "I will look.", "message_id" to "m32")
+            chat.recorded += (33..62).map { sessionEvent("assistant.text", it, "text" to "After, part $it.", "message_id" to "m$it") }
+        }
+        online(herd)
+        openChat()
+        compose.awaitText("After, part 62.")
+
+        compose.onNodeWithTag(Tags.TRANSCRIPT).performScrollToNode(hasTestTag(Tags.SUBAGENT))
+        compose.onNodeWithTag(Tags.SUBAGENT).performClick()
+        compose.await(Tags.SUBAGENT_TASK)
+        compose.onNodeWithText("I will look.").assertIsDisplayed()
+
+        // The subagent's transcript has two entries; the main one is not put at its beginning
+        // or its end for that.
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.await(Tags.CHAT_INPUT)
+        compose.onNodeWithTag(Tags.SUBAGENT).assertIsDisplayed()
+        compose.onAllNodesWithText("After, part 62.").assertCountEquals(0)
+        compose.onAllNodesWithText("Before, part 1.").assertCountEquals(0)
+    }
+
+    @Test
+    fun aDiffShowsACharacterThatTurnsTheWritingAroundAsASign() {
+        val herd = FakeHerd().apply {
+            allSessions.add(session("a"))
+            chat.recorded += listOf(
+                sessionEvent("tool.use", 1, "tool_use_id" to "t1", "name" to "Edit", "input" to jsonOf("file_path" to "run.sh")),
+                sessionEvent(
+                    "edit.diff", 2,
+                    "tool_use_id" to "t1", "path" to "run.sh",
+                    "before" to "open report.txt\n",
+                    // Drawn as written, the name would read "report-exe.txt".
+                    "after" to "open report-‮txt.exe\n",
+                ),
+            )
+        }
+        online(herd)
+        openChat()
+
+        compose.await(Tags.DIFF)
+        compose.onNodeWithText("open report-⟦RLO⟧txt.exe", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aSessionOfAnotherHostShowsItsHistoryAndIsNotAttachedHere() {
+        val herd = FakeHerd().apply {
+            allSessions.add(session("a"))
+            // The list names the sessions of every host; this server reaches only its own.
+            allSessions.add(session("x", where = "laptop:/home/kai/notes"))
+            turns["x"] = listOf(Turn(1, "The user asked for the notes.", ""))
+        }
+        online(herd)
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.await(Tags.session("x"))
+
+        compose.onNodeWithTag(Tags.session("x")).performClick()
+        compose.await(Tags.HISTORY)
+        compose.onNodeWithText("The user asked for the notes.").assertIsDisplayed()
+        compose.onAllNodesWithTag(Tags.CONTINUE_CHAT).assertCountEquals(0)
+        assertEquals(emptyList<String>(), herd.chat.log)
+    }
+
+    @Test
+    fun aNewSessionIsStartedFromTheSessionListInADirectoryTheUserNames() {
+        val herd = FakeHerd().apply {
+            allSessions.add(session("a", where = "buildbox:/home/kai/project"))
+            allSessions.add(session("b", where = "laptop:/home/kai/notes"))
+        }
+        online(herd)
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.await(Tags.NEW_SESSION)
+        compose.onNodeWithTag(Tags.NEW_SESSION).performClick()
+
+        // Without a directory nothing can be started.
+        compose.onNodeWithTag(Tags.CONFIRM).assertIsNotEnabled()
+        // The directory of this server's session is offered, the other host's is not.
+        compose.onAllNodesWithTag(Tags.directory("/home/kai/notes")).assertCountEquals(0)
+        compose.onNodeWithTag(Tags.directory("/home/kai/project")).performClick()
+        compose.onNodeWithTag(Tags.NEW_DIRECTORY).assertTextContains("/home/kai/project")
+        // A session runs there, and a new one would end it.
+        compose.onNodeWithTag(Tags.DIRECTORY_TAKEN).assertIsDisplayed()
+
+        compose.onNodeWithTag(Tags.NEW_DIRECTORY).performTextReplacement("~/work/api")
+        compose.onAllNodesWithTag(Tags.DIRECTORY_TAKEN).assertCountEquals(0)
+        compose.onNodeWithTag(Tags.NEW_MESSAGE).performTextInput("Add a health check")
+        compose.onNodeWithTag(Tags.CONFIRM).assertIsEnabled().performClick()
+
+        compose.await(Tags.CHAT_INPUT)
+        compose.await(Tags.USER_MESSAGE)
+        assertEquals(listOf<Pair<String, String?>>("~/work/api" to "Add a health check"), herd.chat.started)
+        compose.onNodeWithTag(Tags.USER_MESSAGE).assertTextEquals("Add a health check")
+        // Until the list is read again, the chat names the session by its directory.
+        compose.onNodeWithText("api").assertIsDisplayed()
+    }
+
+    @Test
+    fun aServerThatCannotStartASessionInANamedDirectoryOffersNoNewSession() {
+        val herd = FakeHerd().apply {
+            canStart = false
+            allSessions.add(session("a"))
+        }
+        online(herd)
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.await(Tags.session("a"))
+        compose.onAllNodesWithTag(Tags.NEW_SESSION).assertCountEquals(0)
+    }
+
+    @Test
     fun backClosesTheChatAndASessionThatCannotBeAttachedSaysWhy() {
         val herd = FakeHerd().apply { holdsAnEdit() }
         online(herd)
         openChat()
         compose.onNodeWithTag(Tags.BACK).performClick()
         compose.await(Tags.session("a"))
-        compose.waitUntil(5_000) { herd.chat.detached == 1 }
+        compose.waitUntil(5_000) { herd.chat.log == listOf("detach", "attach a", "detach") }
 
         herd.chat.failure = RpcError(-32013, "No calu server runs on buildbox.")
         compose.onNodeWithTag(Tags.session("a")).performClick()

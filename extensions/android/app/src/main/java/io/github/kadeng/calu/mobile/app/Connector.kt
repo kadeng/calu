@@ -3,6 +3,7 @@ package io.github.kadeng.calu.mobile.app
 import io.github.kadeng.calu.mobile.chat.BridgeSessionLink
 import io.github.kadeng.calu.mobile.chat.SessionLink
 import io.github.kadeng.calu.mobile.herd.BridgeHerd
+import io.github.kadeng.calu.mobile.herd.START_DIRECTORY
 import io.github.kadeng.calu.mobile.herd.Escalation
 import io.github.kadeng.calu.mobile.herd.Herd
 import io.github.kadeng.calu.mobile.ssh.KeyVault
@@ -17,8 +18,18 @@ import kotlinx.coroutines.withContext
  * @property herd The lists and decisions of every session.
  * @property version The calu version of the server.
  * @property chat The same connection for the chat with one session; it ends with [herd].
+ * @property canStart True if the server's bridge starts a session in a directory the app
+ *   names. An older bridge would start it in the home directory of the SSH user instead.
+ * @property host The name under which the server stands in the session lists; "" if its
+ *   bridge does not say it.
  */
-data class Connected(val herd: Herd, val version: String, val chat: SessionLink)
+data class Connected(
+    val herd: Herd,
+    val version: String,
+    val chat: SessionLink,
+    val canStart: Boolean = false,
+    val host: String = "",
+)
 
 /** Opens the connection to a calu server. The app's is [SshConnector]; tests script one. */
 fun interface Connector {
@@ -57,7 +68,8 @@ class SshConnector(private val vault: KeyVault) : Connector {
             val bridge = SshBridge.open(target, vault.identity(), trustedHostKey)
             val herd = BridgeHerd(bridge.rpc, bridge::close)
             try {
-                Connected(herd, herd.initialize(), BridgeSessionLink(bridge.rpc))
+                val version = herd.initialize()
+                Connected(herd, version, BridgeSessionLink(bridge.rpc), START_DIRECTORY in herd.capabilities, herd.hostname)
             } catch (failed: Exception) {
                 herd.close()
                 throw failed

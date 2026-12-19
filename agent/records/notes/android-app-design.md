@@ -147,9 +147,6 @@ in their place; the warning is suppressed in `SshBridge.kt` with that reason.
 - **Answering Claude's questions in the list of waiting steps** (`decision: answer`). The
   list shows such an escalation with Deny and Allow only. The chat (section 10) shows the
   question's options and sends the answer.
-- **Starting a session from the phone.** `ide.start` starts one in the bridge's working
-  directory, which is the SSH user's home for the app. It needs a directory parameter and a
-  way to choose the directory on the phone.
 - **Push without a connection.** A notification needs the app's process and its SSH
   connection. A push service would need a server that Google's or Samsung's cloud can reach.
 - **A signed release build**, a store listing, an icon made by a designer.
@@ -198,33 +195,67 @@ three times.
 
 - **`ChatSession`** (`chat/ChatSession.kt`) is the chat with one session on one connection at
   a time. Rules it keeps:
-  - It collects the events before it sends `ide.attach` and holds the ones that arrive
-    before the answer is applied. Then it applies those whose `seq` is above the replay's
-    last one. So an event is shown once, whichever of the two arrives first.
-  - The replay of an attach is reduced on a background dispatcher, because a long session
-    holds thousands of events.
-  - After a lost SSH connection the controller hands it the new connection. It attaches
-    with `after_seq` and continues the transcript. It rebuilds the transcript when the
-    answer says `complete: false`, when the session id differs (the server continued the
-    conversation as a new session), or when the bridge reports a reconnect with a gap.
-  - That reattach sends `automatic: true` (`calu.ide.bridge._attach`): the bridge then does
-    not resume an ended session while another one works in its directory. An attach the
-    user asked for (opening the chat, "Continue", "Try again") does not send it.
+  - The order of its requests decides which events belong to the transcript. A session
+    event carries no session id, so the chat cannot tell by looking at one.
+
+        wait for the detach of a chat that was closed on this connection
+        ide.detach, answered     nothing of an earlier attachment follows this answer
+        listen
+        ide.attach, answered     the replay and the snapshot; the bridge sends the session's
+                                 events only after this answer
+        apply the answer, then what arrived meanwhile, then each new event
+
+    The bridge replays an event or sends it live, never both (`calu.ide.link`), so every
+    event that arrives is applied. A comparison with the snapshot's `last_seq` would drop
+    an event the session had counted before it sent it. The controller keeps the detach of
+    the chat it closed last and hands it to the next chat: two requests sent at once could
+    reach the bridge in the other order, and a detach that arrives second detaches the new
+    chat.
+  - The replay of an attach and the diff of an edit are computed on a background
+    dispatcher. The events are still taken one after another.
+  - After a lost SSH connection the controller hands it the new connection
+    (`ChatSession.reconnected`). The chat attaches again only if its session is among the
+    running ones the app just read and had not ended in the chat. Otherwise it shows the
+    session as ended and attaches nothing: `ide.attach` of a session that no longer runs
+    makes the server continue it, and only the user asks for that ("Continue").
+  - A reattach continues the transcript with `after_seq`. It rebuilds the transcript when
+    the answer says `complete: false` (it then detaches and attaches anew from the start),
+    when the session id differs (the server continued the conversation as a new session),
+    or when the bridge lost its own connection to the session and reports the reconnect
+    with a gap. The `ide.link attached` after the chat's own attach also says `complete:
+    false` for every session older than its event buffer; that one is no reason to attach
+    again.
+  - A reattach by the app sends `automatic: true` (`calu.ide.bridge._attach`): the bridge
+    then does not resume an ended session while another one works in its directory. An
+    attach the user asked for (opening the chat, "Continue", "Try again") does not send it.
+  - A closed chat publishes and reports nothing more, so the failure of a request that was
+    on its way does not show up on another screen.
+  - A card whose decision is on its way takes no second one.
   - A message is sent with `delivery` "inject" while Claude works and "queued" otherwise.
     The transcript shows it when the session reports it (`chat.queue`, then `user.input`);
     the app adds nothing of its own to the transcript.
 - **`fileDiff`** (`chat/LineDiff.kt`): `edit.diff` carries the whole file before and after.
-  The app trims the common head and tail and compares the middle by its longest common
-  subsequence of lines, up to a million pairs; a larger middle is shown as removed and
-  added. It keeps hunks with three lines of context, at most 400 lines per file and the
-  diffs of 300 tool calls, and drops the contents.
+  The app trims the common head and tail and searches the middle for the fewest removed and
+  added lines (Myers' algorithm), up to 1000 of them; a larger change is shown as removed
+  and added in one piece. The cost grows with the number of changed lines and not with the
+  size of the file, so two small edits far apart in a large file are two small hunks. The
+  first version compared by a table of all pairs of lines and gave up beyond a million
+  pairs, which a file of 1100 lines with an edit at each end exceeded. The app keeps hunks
+  with three lines of context, at most 400 lines per file and the diffs of 300 tool calls,
+  and drops the contents. A carriage return at a line's end is left out if every line has
+  one, and shown as `␍` otherwise.
 - **`TranscriptRows`** builds a row again only when its item, tool call or escalation is
   another object than last time. The view model is replaced with every event, and a text
-  that streams sends many events.
+  that streams sends many events. The rows are kept per transcript, so a look into a
+  subagent does not cost the main transcript's rows.
 - **`RpcClient`** no longer drops the oldest of 64 unread notifications. 4096 may wait;
   one more closes the connection, the controller connects again, and the chat reads the
   session's state anew. A dropped session event would leave a wrong transcript that nothing
-  corrects.
+  corrects. After the close no further line is handed on: an event behind the refused one
+  would hide the hole.
+- **The watch of the waiting steps** hands its reports to a second coroutine and keeps only
+  the newest. Each report is answered with two requests to the server; while the collector
+  waited for them, the session's events piled up behind it in the same buffer.
 
 ### 10.3 The screen
 
@@ -240,15 +271,58 @@ user's description. Choices that are not obvious from it:
   brought into view above the keyboard. Before that, the buttons were below the keyboard,
   and the emulator test that types a note and taps Deny failed for that reason.
 - Enter in a field makes a new line: it never sends and never decides.
-- A link in Claude's text is underlined and opens nothing: a link text can show another
-  address than it leads to.
-- Texts of calu's rows pass `neutraliseBidi` in `rowOf`; the card applies it to what it
-  shows of an escalation.
+- A link in Claude's text is underlined and opens nothing. Its address follows in
+  parentheses: a link text can show another address than it leads to, and a link that
+  cannot be opened would otherwise hide where it points.
+- Text is shown as written unless its form is certain. Lines that start with `|` are a
+  table only with the line of dashes as their second line, with as many cells as the
+  first. A line of backticks with more backticks behind it is code inside a line and opens
+  no code block. Both rules were looser at first and could drop or swallow text.
+- Texts of calu's rows pass `neutraliseBidi` in `rowOf`; the app applies it to what it
+  shows beside them: the escalation's card, a diff's lines and path, the honesty lines of a
+  tool call, a subagent's title.
+- The card shows calu's rendering of the step and, behind a line that opens, the tool's
+  input as Claude sent it (`literalToolInput`): the user sees what they approve without
+  relying on the rendering.
+- While the card of a waiting step is on screen and newer entries exist, the list does not
+  follow its end. A new entry would move another step's Allow under the finger. The button
+  that returns to the end shows that more arrived.
+- While a step waits, the input offers no stop button: it would sit below the card's Allow,
+  and the turn ends by denying the step.
+- A step that waits in a subagent has its card in that subagent's transcript. The line of
+  the call that started the subagent says that one waits, and so does the status line.
+- Each transcript keeps its place in its list (`rememberSaveableStateHolder`), so back from
+  a subagent returns to where the main transcript was.
 
 ### 10.4 Left out of the chat
 
-Starting a session, images in a message, a message to a background subagent (`chat.send`
-with `to`), retracting a queued message, the model and effort, the permission mode and the
-supervision level, rewind and fork, side questions, the honesty state and marks, usage and
-limits, a notification when a turn ends, opening a file. The view model holds the data for
-most of them; the phone has no screen for them yet.
+Images in a message, a message to a background subagent (`chat.send` with `to`), retracting
+a queued message, the model and effort, the permission mode and the supervision level,
+rewind and fork, side questions, the honesty state and marks, usage and limits, a
+notification when a turn ends, opening a file. The view model holds the data for most of
+them; the phone has no screen for them yet.
+
+### 10.5 A new session from the phone
+
+The owner asked for the chat experience of the Claude app; a chat that cannot begin a
+conversation is half of it, so Claude added the start.
+
+    Sessions ── New session ──► dialog: directory, first message (optional)
+                                  │
+    ChatSession(start = NewSession) ── ide.start {kind: "new", directory, prompt} ──► calu serve
+                                  │                                                   starts it
+                                  └── the answer is that of ide.attach: the chat goes on as with
+                                      any session
+
+| Rule | Why |
+|---|---|
+| `ide.start` takes `directory`: an absolute path, or one that begins with `~` (the home of the bridge's user) | The app's bridge runs in the SSH user's home and has no project workspace. Other clients leave the member out and get the workspace as before |
+| The bridge announces `start.directory`; the app shows "New session" only then | An older bridge ignores the member and would start the session in the home directory |
+| `ide.initialize` returns `hostname`; the dialog offers the directories of the listed sessions of that host | The list names the sessions of every host that uses the database; a directory of another host may not exist here |
+| A tap on a listed session opens the chat only if it runs on that host and its process is not gone; otherwise its recorded turns | `ide.attach` reaches only the bridge's own host. Before this rule every running session opened the chat, and one of another host could no longer show its history |
+| The dialog warns when a listed session runs in the chosen directory | `serve.one_session_per_directory` (the default) ends that session when the new one starts |
+| The start is sent once. After a lost connection the chat does not send it again by itself and says that the session may run already | The first request may have started the session although its answer was lost |
+
+The server decides whether the directory is one it serves and whether it exists
+(`calu.serve`, D243); its refusal is shown in the chat with "Try again". The phone has no
+file browser of the server.

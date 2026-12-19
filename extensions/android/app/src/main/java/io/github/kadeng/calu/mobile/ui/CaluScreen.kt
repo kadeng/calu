@@ -186,6 +186,7 @@ private fun MainScreen(
                     onOpen = controller::openHistory,
                     onClose = controller::closeHistory,
                     onChat = controller::openChat,
+                    onStart = controller::startChat,
                 )
                 Tab.SETTINGS -> SettingsScreen(state, controller, now, notificationsAllowed, onAllowNotifications)
             }
