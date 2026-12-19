@@ -470,8 +470,10 @@ class Decided:
     `source` is who decided: "rules", "policy", "checker", "auto", "held", "changeset" (the
     deterministic refusal of a compound commit line, or of a commit whose diff calu could not read),
     "honesty" (the honesty state stops a step that executes project code or commits), "clock",
-    "question", "internal" or "unchecked" (no checker ran, because `auto_escalate.unchecked`
-    is on, or because `changes.check_edits` "after" checks an edit after its write). `rules`
+    "question", "internal", "unchecked" (no checker ran, because `auto_escalate.unchecked`
+    is on, or because `changes.check_edits` "after" checks an edit after its write) or
+    "batch" (the checkers judged this edit with the edits before it in the same message,
+    as one change; the session builds that outcome, `calu.session.edit_batches`). `rules`
     is what the allow and deny lists found ("deny", "allow", "unlisted") or None for a tool the
     lists do not cover. `runs` holds one model call per checker
     that ran, in the order of the route's checkers (agent/records/PLAN.md D81) -- for a commit
@@ -496,6 +498,11 @@ class Decided:
     recheck_shown: tuple[int, ...] = ()
     """The ids of the units to judge again that the honesty note of the checkers showed with
     their contract (`HonestySnapshot.recheck_shown`); empty when no note was built."""
+    borrowed: tuple[str, ...] = ()
+    """Texts of checker models in the decision's reason that no run of `runs` wrote: the
+    reason of the check that judged this edit together with the edits before it (source
+    "batch", `calu.session.edit_batches`). The session treats them like the words of
+    `runs` where the reason reaches Claude."""
     hold_left: float = field(default_factory=lambda: float(HOLD_BUDGET_S))
     """Seconds of the step's `HOLD_BUDGET_S` that its waits behind open escalations have not
     used: the wait before the check and the wait after it (`StepGate._settle`). The wait after

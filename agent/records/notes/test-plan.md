@@ -2636,3 +2636,53 @@ during a review has its result dropped by the content's hash.
 
 Not from the commits, seen while checking finding 2: a shell command that gives a file a
 content with a trusted hash has the same gap, since before this branch (`backlog.md`).
+
+**AV7. The edits of one message to one file, checked as one change (2026-12-19, PLAN
+D350).**
+
+*How edits arrive in real sessions.* Counted with a script on the Claude Code transcripts
+of this machine (64 files; counts and times only, no text was read out): 3,542 messages
+of the model with an Edit or MultiEdit call, 7,196 such calls.
+
+| | |
+|---|---|
+| Edit calls per message | 1: 52 %, 2: 22 %, 3: 12 %, 4: 7 %, 5 or more: 7 % |
+| After an edit: an edit of the same file follows | 32 % |
+| After an edit: another tool follows | 33 % |
+| After an edit: an edit of another file follows | 17 % |
+| After an edit: the message ends | 17 % |
+| Checks needed when same-file edits in a row are one check | 4,559 for 7,196 edits, 37 % fewer |
+| The same when edits of other files may lie between them | 4,549: 0.2 % more saved |
+| Time until the next same-file edit is written | median 1.9 s, 75th percentile 2.7 s, 90th 4.5 s, 95th 6.5 s |
+
+From this: only edits in a row join; the wait must cost a single edit nothing; the
+longest wait for each further edit is 6 s by default.
+
+*With real models.* `tests/unit/test_edit_wait_live.py`, Haiku as every model, two passes;
+"one by one" is `changes.edit_batch_wait_s` 0. "Held" is the sum of the waits of the tool
+calls.
+
+| | Old | One by one | Edits checked together |
+|---|---|---|---|
+| Scripted Claude (each edit written in 0.3 s): the three edits | 13.9, 9.1 s | 4.0, 4.0 s | 1.8, 1.8 s |
+| ... the command after them | 3.2, 3.1 s | 4.8, 1.7 s | 4.2, 4.4 s |
+| ... answers of calu's models | 9 | 7 | 5 |
+| Real Claude Code: held in all | 11.6, 10.1 s | 6.4, 7.4 s | 7.5, 9.1 s |
+
+- With a real Claude Code, first pass: it sent the three edits in one message. calu
+  waited 0.8 s while they were written, judged them in one check, and held the two later
+  edits 0.0 s.
+- Second pass: it sent the three edits in three messages. Each was checked by itself,
+  and the log says for each "no further edit ... joins this one: the message ended (took
+  0.000 s)". So a single edit pays nothing for the wait.
+- The totals of the real runs are within their noise (two runs of one way differ by up
+  to 3 s; the first edit's check took 3.2 to 4.8 s in three of the four new and old
+  runs). The saving shows in the scripted runs, where the model writes faster than a
+  check takes: 1.8 s for three edits against 4.0 s.
+- The command after the edits waits for the review, 2 to 5 s, whatever the edits did.
+  That is the largest wait left.
+
+The unit tests are `tests/unit/test_edit_batch.py`: the rule, the wait and its end, the
+predicted contents, and sessions with one message of several tool calls (approved,
+refused, escalated, another file between, a command between, a failed first edit, the
+size limit, the settings that switch it off, a wait of 0).

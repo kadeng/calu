@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Any, Literal, Protocol
 
 from calu.checkers.model import Step, SubagentResult
+from calu.edit_batch import MessageWatch
 from calu.protocol.messages import AgentInfo, ChatImage, ContextUsage, Event, RateLimit
 
 EventSink = Callable[[Event], Awaitable[None]]
@@ -342,10 +343,15 @@ class ClaudeRunner(Protocol):
     `permission_mode` is the main agent's permission mode as Claude Code last reported it, or,
     before its first report, the mode the runner started it in; None while neither is known.
     The runner reports every change of it as a `PermissionModeChanged` event (`client` None).
+    `messages` holds what the runner knows of the message each agent's model is writing:
+    its tool calls so far and whether it has ended (`calu.edit_batch.MessageWatch`). The
+    session reads it to check the edits of one message to one file together. A runner
+    that does not learn where a message ends notes nothing there.
     """
 
     session_id: str | None
     agents: dict[str, AgentInfo]
+    messages: MessageWatch
 
     @property
     def permission_mode(self) -> str | None:

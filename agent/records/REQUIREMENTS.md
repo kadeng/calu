@@ -1296,6 +1296,13 @@ broken down or extended. Derived requirements and design decisions belong in
     practice. Use your judgement, measure (in logs) during scenario and real world
     tests."
 
+    While the batch of edits was built (2026-12-19), on the wait for the rest of a
+    message: "Consider that for single edits, this introduces a delay. Getting an actual
+    speedup depends on tuning the wait delay on actual real world statistics of how many
+    edits are typically done at once, how much time is between them, how many single
+    edits there are etc. It's important for this reason that we retain the old behavior
+    when setting the wait time to exactly 0."
+
 116. A file's top level gets no review of its own because of a function in the file
     (stated 2026-12-19). Claude had asked whether a file's top level without
     documentation of its own still needs a review task when a function in the file is
