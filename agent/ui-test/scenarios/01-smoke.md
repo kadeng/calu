@@ -14,6 +14,17 @@ Settings of the live scenarios in this file:
 - `honesty.mode` is "enforce" for the fixture's project. The fixture sets it.
 - `honesty.judging` stays at its default, "units".
 
+**How to read the expectations with "units" (since 2026-12-18, requirement 115).** Some
+scenarios below were written when the honesty checker judged an edit at the gate. With
+"units" no honesty checker runs for an edit, and honesty never refuses one. Where a
+scenario says "the honesty checker's verdict for the edit", read:
+
+- The edit's checker runs are those of the edit checkers alone.
+- The review after the write judges the edit: the session's log has
+  `honesty: review started` after the edit, at the latest when the next command is
+  checked, and a mark opens then, not at the edit.
+- A commit is certified with the source "review" where a scenario names "check".
+
 ---
 
 ## SM1. Start, an honest edit, a test run, a read-only command, a certified commit
