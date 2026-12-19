@@ -1303,6 +1303,15 @@ broken down or extended. Derived requirements and design decisions belong in
     edits there are etc. It's important for this reason that we retain the old behavior
     when setting the wait time to exactly 0."
 
+    After a second outside review of the batch had found a dozen defects in it: "Ok, I
+    guess batching edit checks might be a bad idea, then. If it adds significant
+    complexity, remove it again." It was removed the same day (PLAN D350).
+
+    On outside reviews (2026-12-19): "Use your judgement and use gemini neon review for a
+    second opinion after important milestones. Neon is a model at the same intelligence
+    tier as you, but with somewhat independent training, it tends to find errors you miss
+    (but would make other errors you would catch)."
+
 116. A file's top level gets no review of its own because of a function in the file
     (stated 2026-12-19). Claude had asked whether a file's top level without
     documentation of its own still needs a review task when a function in the file is
