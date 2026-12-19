@@ -2528,10 +2528,17 @@ emulator (held by JVM tests with a scripted connection: `ChatSessionTest`, `Cont
 an ended session continued through "Continue" against a real `calu serve` (held by
 `ScreensTest` with the scripted server, which answers as the bridge does after a resume).
 
-**The new session** (design note section 10.5), by hand in the emulator against the box: the
-button "New session" shows above the session list (the box's bridge announces
-`start.directory`), and the list names the sessions with the box's host name, which the
-dialog uses for its directories. The start itself ran in the end-to-end test only.
+**The new session** (design note section 10.5), by hand in the emulator against the box,
+with the build of `8dc53a16`:
+
+| Case | Result |
+|---|---|
+| "New session" above the session list | ok: the button shows (the box's bridge announces `start.directory`) |
+| The dialog | ok: it offers `phone-project`, `chat-project` and `project`, the directories of the box's listed sessions; "Start" is off without a directory (`aw-android-new-session.png`) |
+| A tap on `chat-project`, where a session runs | ok: the field holds `/home/dev/chat-project`, and the warning that the server ends the session there shows |
+| The first message "scenario: tour", then Start | ok: the chat opens, the scripted turn runs, and its `git push` waits on a card (`aw-android-started.png`). The chat's second line shows the directory without the host until the list is read again |
+| "The input as Claude sent it" on that card | ok: the command and the input as JSON (`aw-android-input.png`) |
+| No stop button while the step waits | ok: the round button is the send button, off while the field is empty |
 
 **A second opinion** (Gemini Neon, high, plan mode, read-only tools, on the commits
 `ae0b527c` and `d7e33a39` in a temporary worktree). Each finding was checked in the code
