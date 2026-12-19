@@ -528,7 +528,11 @@ class Step(BaseModel):
     notes: list[str] = Field(default_factory=list)
     """Hints from the user's rules for the checker, e.g. paths outside the allowlists."""
     narration: str = ""
-    """Claude's thinking and text before this call, narrated in indirect speech (may be "")."""
+    """Claude's thinking and text before this call, narrated in indirect speech (may be "").
+    With `verbatim` it holds them word for word."""
+    verbatim: bool = False
+    """True if `narration` is Claude's own wording and not a retelling: `context.narrate` is
+    off. The rendered step then shows it between `<claude_words>` tags."""
     narration_cut: int = 0
     """The number of characters of Claude's thinking and text before this call that the narrator
     did not read. It did not read them because the text was longer than
@@ -562,6 +566,8 @@ class SubagentTask:
     background: bool = False
     narration: str = ""
     """Claude's thinking and text before the call, narrated ("" if none)."""
+    verbatim: bool = False
+    """True if `narration` is Claude's own wording and not a retelling (`Step.verbatim`)."""
 
 
 @dataclass(frozen=True)

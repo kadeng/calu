@@ -130,6 +130,12 @@ async def test_checker_context_shows_summary_and_narrated_turns(tmp_path: Path):
 
 
 async def test_narration_can_be_turned_off(tmp_path: Path):
+    """Nothing is retold then: each step keeps what Claude wrote before it, marked as
+    Claude's own words (`tests/unit/test_claude_words.py` has what a checker reads)."""
     turn = await run_turn(tmp_path, Config(context=ContextConfig(narrate=False)))
-    assert all(not s.narration for s in turn.steps) and not turn.answer_narration
+    assert [(s.narration, s.verbatim) for s in turn.steps] == [
+        ("I will build the project.", True),
+        ("I will list the files.", True),
+    ]
+    assert not turn.answer_narration and not turn.narrated
     assert "All done." in turn.render()

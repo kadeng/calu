@@ -461,6 +461,9 @@ class PendingNarration:
     outputs: list[ClaudeOutput]
     text: str | None = None
     """None until narrated; "" if there was nothing to narrate or narrating failed."""
+    verbatim: bool = False
+    """True if `text` holds Claude's own words: narration is off (`context.narrate`), and the
+    session set `text` when it made this object, so nothing is narrated."""
 
 
 @dataclass
@@ -1100,7 +1103,9 @@ class StepGate:
         opened, before the check and again after an approval (`_hold`, `_settle`); not with
         `waits` false. May run the honesty review (`_needs_clean`).
         If a checker runs, narrates `pending` first (sets `pending.text`) and passes the
-        narration to the checker. A `pending` that is narrated already is not narrated again.
+        narration to the checker. A `pending` that is narrated already is not narrated again,
+        and one with `verbatim` holds Claude's own words from the start: the checker gets
+        those, marked as such (`Step.verbatim`).
         The step's `narration_cut` is the count of characters of all of `pending`'s blocks
         beyond the narrator's limit. The blocks include messages from other sessions, notices
         and channel texts, not only Claude's thinking and text.
@@ -1336,6 +1341,7 @@ class StepGate:
                 step = step.model_copy(
                     update={
                         "narration": pending.text or "",
+                        "verbatim": pending.verbatim,
                         "narration_cut": unread_chars(pending.outputs),
                     }
                 )
@@ -1411,6 +1417,7 @@ class StepGate:
             step = step.model_copy(
                 update={
                     "narration": pending.text or "",
+                    "verbatim": pending.verbatim,
                     "narration_cut": unread_chars(pending.outputs),
                 }
             )
@@ -1834,7 +1841,9 @@ class StepGate:
                 decision=Decision.ESCALATE,
                 reason=(
                     f"Claude's thinking and text before this step were {step.narration_cut} "
-                    "characters longer than the narrator reads, so the checker did not see all "
+                    "characters longer than "
+                    + ("calu shows" if step.verbatim else "the narrator reads")
+                    + ", so the checker did not see all "
                     "of what Claude intended (context.escalate_on_cut). The checker decided "
                     + decided.decision.decision.value
                     + (f": {decided.decision.reason}" if decided.decision.reason else ".")

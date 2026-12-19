@@ -27,6 +27,7 @@ from calu.checkouts import Checkout, run_paths, worktree_name
 from calu.claude.runner import GateResult, HumanAnswer, Verdict
 from calu.claude.sdk_runner import HOOK_TIMEOUT_S
 from calu.context import StepRecord
+from calu.context.narrator import verbatim
 from calu.dependents import ContractChange
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
@@ -613,6 +614,26 @@ def _note_call_result(session: Session, tool_use_id: str, failed: bool) -> None:
         session._debug.debug(f"tool result: {tool}: {outcome}", time.monotonic() - since)
 
 
+def _words_before(session: Session, step: Step) -> PendingNarration:
+    """Take what the step's agent thought and wrote since its last tool call.
+
+    Side effect: empties the agent's collected blocks (`RunState.claude_outputs`).
+
+    Args:
+        session: The session.
+        step: The tool call.
+
+    Returns:
+        The blocks, not narrated yet. With narration off (`context.narrate`) they come
+        with Claude's own words as the text (`calu.context.narrator.verbatim`) and
+        `verbatim` set, so that nothing narrates them and a checker reads them as written.
+    """
+    outputs = session._run_state.claude_outputs.pop(step.agent_id, [])
+    if session.narrator is None:
+        return PendingNarration(outputs, text=verbatim(outputs), verbatim=True)
+    return PendingNarration(outputs)
+
+
 async def _checked(session: Session, step: Step, started: float) -> GateResult:
     """Implement `pre_tool_use` after the call's ticket was issued.
 
@@ -649,7 +670,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
     Returns:
         As `pre_tool_use`.
     """
-    pending = PendingNarration(session._run_state.claude_outputs.pop(step.agent_id, []))
+    pending = _words_before(session, step)
     step_id: int | None = None
     expected: str | None = None
     contracts: list[ContractChange] = []
@@ -1102,7 +1123,9 @@ async def _record_check(
     Side effects: adds the step to the checkers' context, records the checker runs and the
     decision in the database, emits `check.result`, and counts an approved call as running.
     If no checker ran and narration is on, it starts the narration of the step in the
-    background (`_narrate_record`). The "before" snapshot of an approved command (D31) comes
+    background (`_narrate_record`). With narration off, the step's record in the context
+    holds Claude's own words before the call (`StepRecord.verbatim`), and the `steps` row
+    holds no narration. The "before" snapshot of an approved command (D31) comes
     later, once the command holds its locks (`_checked`, D276).
 
     The second check of a command (`_check_again`) is recorded the same way, next to the
@@ -1142,6 +1165,7 @@ async def _record_check(
         summary=summary,
         comment=comment,
         narration="" if again else pending.text or "",
+        verbatim=pending.verbatim and not again,
     )
     session.context.step(record)
     events._fold_if_due(session)
@@ -1179,7 +1203,9 @@ async def _record_check(
                     decision=result.decision.value.lower(),
                     reason=result.reason,
                     summary=result.step_summary,
-                    narration=pending.text or "",
+                    # The row holds a narration or nothing: Claude's own words stay in the
+                    # turn's record and do not go into this column.
+                    narration="" if pending.verbatim else pending.text or "",
                     rules_outcome=decided.rules,
                     judged=judged,
                 ),

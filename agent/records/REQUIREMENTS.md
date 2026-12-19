@@ -1322,6 +1322,13 @@ broken down or extended. Derived requirements and design decisions belong in
     resolution, right? Ensure this is covered (including with corresponding test
     scenarios ) and we can eliminate that."
 
+117. Narration is optional, and without it the checkers read Claude's words as written
+    (stated 2026-12-19). The owner: "Let's make narration optional (enabled by default ).
+    It's still safer to have checkers decide with verbatim ( xml tag wrapped ) LLM output
+    than to disable them due to speed. We could thereby also measure what's the true speed
+    overhead of narration." On an unreliable narrator model, the same day: "an unreliable
+    narrator is unuseable, lets not use it."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

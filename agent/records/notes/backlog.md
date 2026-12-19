@@ -164,14 +164,28 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   (`sc_calc`, `agent/ui-test/scenarios/00-common.md`): the review then verifies the file
   by its trusted hash and asks no model. A line that differs per run would make the
   scenario show that a new unit is judged.
-- **Narration is part of a tool call's wait and could start earlier** (`test-plan.md`
-  AV11). A tool call that follows thinking or text waits for the narration, 1 to 3 s
-  with Haiku 5.5 and longer for long thinking, and then for the checkers
-  (`StepGate.judge` narrates when the check begins). The text is complete before the
-  model writes the tool call, so the narration could start when the text arrives and
-  run while the call is written. Not built and not measured. A faster narrator model is
-  not the way: the owner ruled out Nemotron Lightning on 2026-12-19, because without
-  its reasoning it copies secrets and says things the text does not say.
+- **A narration could start when Claude's text arrives** (`test-plan.md` AV12, PLAN
+  D351; a prototype is in the branch `spike/early-narration`, not merged). A tool call
+  that follows thinking or text waits for the narration, about 1.1 s with Haiku 5.5, and
+  then for the checkers. The prototype starts the narration when the block arrives and
+  lets the call's check take it. Measured with Haiku as the coding model it saves 1 to
+  2 s in a turn of four checked calls, because Haiku's messages with thinking arrive
+  whole. Claude Code's transcripts say that Fable hands its text over 1.5 to 3 s before
+  the call and Opus 1.1 to 1.5 s, which would hide most of a narration; that was not run.
+  To build it for real: the session's state must not say "checking" for it, a narration
+  that is not used must cost no request, and it needs a run with the coding model the
+  owner uses. The owner decides whether it is worth that. A faster narrator model is not
+  the way: he ruled out Nemotron Lightning on 2026-12-19, because without its reasoning
+  it copies secrets and says things the text does not say.
+- **With narration off, the checker instructions still say "narrated"** (D351). The
+  fixed part of each checker says that it sees Claude's thinking and text narrated. With
+  `context.narrate` off it sees them between `<claude_words>` tags, under a line of calu's
+  that says what they are. The instructions were left as they are, because they are code
+  and the stored copies of a project would not follow a change. If a checker is seen to
+  misread the block, the sentence in `defaults/checkers/system/*.md` is the place.
+- **The evaluation cases cannot show a step with Claude's own words** (D351).
+  `EvalCase.narration` is always shown as a narration. A field for `Step.verbatim` would
+  let `calu evals` measure a checker with narration off.
 - **A test that waits a fixed 0.3 s fails under a parallel run now and then**:
   `tests/unit/test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`.
   It passes alone. It should wait for the event it means.

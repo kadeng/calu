@@ -38,7 +38,11 @@ class StepRecord(BaseModel):
     comment: str = ""
     """The checker's comment to Claude on this step, if one was sent."""
     narration: str = ""
-    """Claude's thinking and text before this step, in indirect speech ("" if none or pending)."""
+    """Claude's thinking and text before this step, in indirect speech ("" if none or pending).
+    With `verbatim` it holds them word for word."""
+    verbatim: bool = False
+    """True if `narration` is Claude's own wording and not a retelling (`context.narrate` was
+    off for the step)."""
 
 
 class TurnRecord(BaseModel):
@@ -66,7 +70,8 @@ class TurnRecord(BaseModel):
     def render(self) -> str:
         """Render the turn as Markdown for checker and summarizer prompts.
 
-        Narrations are shown before their step. The final answer is shown narrated if
+        Narrations are shown before their step; where narration was off for a step, the same
+        line holds Claude's own words and its label says so. The final answer is shown narrated if
         `answer_narration` is set; if the turn was `narrated` but the narration is missing
         (pending, failed, or lost on resume), a placeholder replaces it. Turns without narration
         show the answer verbatim, cut at `MAX_ANSWER_CHARS` and marked with "[...]".
@@ -122,7 +127,8 @@ class TurnRecord(BaseModel):
                 lines: list[str] = []
                 if s.narration:
                     narration = inline(s.narration, MAX_NARRATION_CHARS)
-                    lines.append(f"- **Narration{who}:** {narration}")
+                    label = "Claude's words, not narrated" if s.verbatim else "Narration"
+                    lines.append(f"- **{label}{who}:** {narration}")
                 decision = f", {safe_name(s.decision)}" if s.decision else ""
                 comment = (
                     f" (**checker comment sent:** {inline(s.comment, MAX_COMMENT_CHARS)})"
