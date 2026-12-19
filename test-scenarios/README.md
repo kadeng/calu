@@ -13,6 +13,8 @@ test-scenarios/
   codalu/       projects that Calu's Codalu integration reads (calu.codalu)
   dependents/   projects for the word search for the code that uses a changed unit
                 (calu.dependents)
+  narrator/     texts for the narrator with what their narration has to hold; read by a
+                manual script, not by a test (scripts/manual/compare_narrators.py)
 ```
 
 A scenario is a folder below its category:
