@@ -113,6 +113,9 @@ The owner's rule for it: do what speeds up a real session, and measure in the de
   "enforce") passed in the desktop on 2026-12-19 (`test-plan.md` AV10). Seen there and
   not yet decided (`backlog.md`): a command's checker reads the honesty note before
   the review of the edits has ended, and Claude then asks for a review of its own.
+- Ruled out by the owner on 2026-12-19 (`test-plan.md` AV11): Nemotron Lightning as the
+  narrator, and as a checker's model. Do not propose it again. The comparison is
+  `scripts/manual/compare_narrators.py`; a Fireworks key is in the host's `~/.env`.
 - What still holds the tool calls, by the measurement:
   1. The command that runs the code waits for the review, about 3 s: the review is as
      slow as its slowest task, a unit whose body changed (the model thinks about the
