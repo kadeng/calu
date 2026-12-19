@@ -96,7 +96,11 @@ The owner's rule for it: do what speeds up a real session, and measure in the de
   Run it after each step. The run that comes first in a process pays for a cold cache;
   do not compare it with a later one.
 - The owner asks for a second opinion from Gemini Neon after each milestone (memory
-  `neon-second-opinion`; the first one is `test-plan.md` AV6, eight true findings).
+  `neon-second-opinion`; the first one is `test-plan.md` AV6, eight true findings; the
+  second is AV8, twelve true findings, eight of them about the edit batch that was
+  removed after it). How it is run: `agy --print PROMPT --model gemini-4-neon-high
+  --mode plan` in a temporary worktree, with the commits' diffs as files, since it
+  cannot run git.
 - What still holds the tool calls, by the measurement:
   1. The command that runs the code waits for the review, 2 to 5 s: the review is as slow
      as its slowest task, a unit whose body changed (the model thinks about the
@@ -361,6 +365,8 @@ To remember:
   impossible. Keep reviewers to a narrow scope, and keep the code simple and readable.
 - One unit test fails in a parallel run only, and did before this work:
   `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`.
+  A second one fails there now and then, for a fixed wait of 0.3 s (`backlog.md`):
+  `test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`.
 - `uv run ruff check .` and `uv run ruff format --check .` pass for the whole repository
   again. The Python files below `lib/codalu` have their own target, Python 3.12
   (`lib/codalu/ruff.toml`): they run on the machine's `python3`.

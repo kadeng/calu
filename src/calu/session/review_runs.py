@@ -803,9 +803,11 @@ async def _review_job(session: Session, run: ReviewRun) -> None:
             )
     except Exception as exc:
         log.exception("the honesty review failed")
-        run.result = HonestyReviewResult(
-            ran=False, problem=f"The honesty review failed ({type(exc).__name__}: {exc})."
-        )
+        problem = f"The honesty review failed ({type(exc).__name__}: {exc})."
+        run.result = HonestyReviewResult(ran=False, problem=problem)
+        # Recorded like a failure the reviewer reported: the edits this review was to
+        # judge are unjudged, so a mark of theirs is not final (`_review_pending`).
+        _reviews_of(session, run.checkout.root).failed = (anyio.current_time(), problem)
     finally:
         reviews = _reviews_of(session, run.checkout.root)
         if reviews.run is run:

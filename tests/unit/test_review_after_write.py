@@ -11,6 +11,7 @@ real model is called.
 """
 
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -24,7 +25,13 @@ from calu.run_state import RunState
 from calu.session import review_runs
 from calu.testing import fake_unit_checker
 from tests.unit import test_honesty_session
-from tests.unit.test_honesty_per_checkout import FIELDS_CONTRACT, FIELDS_NEW, USER
+from tests.unit.test_honesty_per_checkout import (
+    FIELDS_CONTRACT,
+    FIELDS_NEW,
+    USER,
+    WHERE,
+    worktree_at,
+)
 from tests.unit.test_honesty_scope import sha
 from tests.unit.test_honesty_session import (
     PARSER,
@@ -162,6 +169,42 @@ async def test_an_edit_to_a_content_trusted_elsewhere_is_judged_against_what_its
     assert ran.decision is Decision.DENY and "src/user.py:use" in ran.reason
 
 
+@pytest.mark.parametrize("where", WHERE)
+async def test_the_first_call_in_a_worktree_may_be_an_edit_to_a_trusted_content(
+    repo: Path, where: str
+) -> None:
+    """The case above, in a worktree the session has not touched yet. The Write is the
+    first call there, so the worktree's honesty state is created for this call and has
+    no baseline when the content before the edit is to be recorded. The baseline is
+    read first. So the review compares the file with what it held, asks about the
+    contract of `fields`, and `use` of the worktree is judged again and marked.
+
+    Without the baseline, the content before the edit counted as reviewed by nobody
+    and was not recorded, and the trusted hash of the new content hid the change."""
+    with_user(repo)
+    place, prefix = worktree_at(repo, where)
+    user = f"{prefix}/src/user.py"
+    session, rec, store = await session_on(
+        repo,
+        [[write("src/parser.py", FIELDS_NEW, cwd=str(place)), bash("make test", cwd=str(place))]],
+        models={
+            "honesty-review": fake_unit_checker(
+                findings={user: [("use", "relies on the old order")]},
+                contracts={f"{prefix}/src/parser.py": FIELDS_CONTRACT},
+            )
+        },
+        judging="units",
+        settle_s=0,
+        dependents_judge=False,
+    )
+    await store.trust_file(sha(FIELDS_NEW), "src/parser.py", "review", "another session")
+    await run_turns(session, rec)
+    wrote, ran = checks(rec)
+    assert wrote.decision is Decision.PASS
+    assert f"{prefix}/src/parser.py:fields {LOOKED_UP}; 1 unit" in logs(rec)
+    assert ran.decision is Decision.DENY and f"{user}:use" in ran.reason
+
+
 def test_the_settled_content_before_an_edit_is_what_the_file_holds_then(repo: Path) -> None:
     """`settle_before_edit` records the present content of a file that counts as
     reviewed, with its text for the review's diff, and "" for a file that does not exist
@@ -216,11 +259,14 @@ class Flaky:
         return judge(path, shown)
 
 
+@pytest.mark.parametrize("failure", ["the model does not answer", "calu's own code raises"])
 async def test_a_failed_review_of_a_corrected_file_does_not_leave_its_mark_standing(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     """`print_it` is marked. A save corrects it, and the review of that save fails: the
-    mark stays, though it is about code that is gone.
+    mark stays, though it is about code that is gone. The review fails in one of two
+    ways: its model does not answer, which the reviewer reports as a problem, or calu's
+    own code around the reviewer raises.
 
     The next command is not refused for the mark alone. Within the pause after a failed
     review it is refused with the failure, so Claude learns why the mark is still there.
@@ -231,15 +277,35 @@ async def test_a_failed_review_of_a_corrected_file_does_not_leave_its_mark_stand
     again, until some other edit made a review due."""
     flaky = Flaky()
     session, rec = await unit_session(repo, PRINTER, judged_by=flaky, turns=4)
+    build, broken = review_runs._reviewer, [False]
+
+    def reviewer(*args: Any) -> Any:
+        """Build the reviewer as calu does, or raise while `broken` is set.
+
+        Args:
+            args: Passed on.
+
+        Returns:
+            What `review_runs._reviewer` returns.
+
+        Raises:
+            RuntimeError: While `broken` is set.
+        """
+        if broken[0]:
+            raise RuntimeError("no reviewer could be built")
+        return build(*args)
+
+    monkeypatch.setattr(review_runs, "_reviewer", reviewer)
+    by_model = failure == "the model does not answer"
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)
         await save(session, repo, PRINTER_LIB_PATH, PRINTER_LIB_LEAKS_SILENTLY)
         assert marked(session) == {"print_it"}
-        flaky.failing = True
+        flaky.failing, broken[0] = by_model, not by_model
         await save(session, repo, PRINTER_LIB_PATH, PRINTER_LIB)
         assert marked(session) == {"print_it"}, "the failed review closed the mark"
-        flaky.failing = False
+        flaky.failing, broken[0] = False, False
 
         monkeypatch.setattr(review_runs, "REVIEW_RETRY_S", 3600.0)
         await session.send_chat(ChatSendParams(text="go"))

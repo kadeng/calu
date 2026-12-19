@@ -104,6 +104,65 @@ def test_each_unit_names_the_unit_directly_around_it() -> None:
     assert units["Greeter.greet.inner"].parent == "Greeter.greet"
 
 
+IMPL = """\
+struct Basket {
+    items: Vec<u32>,
+}
+
+impl Basket {
+    fn total(&self) -> u32 {
+        self.items.iter().sum()
+    }
+}
+
+impl Other {
+    fn name(&self) -> u32 {
+        1
+    }
+}
+"""
+
+IMPL_OUTLINE = [
+    OutlineUnit("Basket", 1, 3),
+    OutlineUnit("Basket.total", 6, 8),
+    OutlineUnit("Other.name", 12, 14),
+]
+"""The units as codalu names them for Rust: a method of an `impl` block has the type's
+name in front, and its lines are outside the type's."""
+
+
+def test_a_method_written_outside_its_type_has_the_type_as_its_parent() -> None:
+    """`Basket.total` is written in an `impl` block, outside the lines of `Basket`. Its
+    name puts it into `Basket`, and the file has that unit: `Basket` is its parent, and
+    the own text of `Basket` names it, as a class names a method of its body. The lines
+    of the `impl` block stay with the top level, which names no unit.
+
+    `Other.name` is the confounder: the file has no unit `Other`, so its parent is the
+    top level, where its lines are."""
+    units = own_texts(IMPL, IMPL_OUTLINE)
+    assert units["Basket.total"].parent == "Basket"
+    assert units["Basket"].text == "struct Basket {\n    items: Vec<u32>,\n}\n[unit Basket.total]"
+    assert units["Other.name"].parent == TOP
+    assert "[unit" not in units[TOP].text and "impl Basket {" in units[TOP].text
+    assert sorted(
+        line for unit in units.values() for line in unit.text.splitlines() if "[unit" not in line
+    ) == sorted(IMPL.splitlines())
+
+
+def test_a_method_added_outside_its_type_changes_the_type() -> None:
+    """A second method in the `impl` block changes the own text of `Basket`, which names
+    one more unit now, and leaves the top level as it was."""
+    grown = IMPL.replace("impl Basket {\n", "impl Basket {\n    fn size(&self) -> u32 { 2 }\n")
+    outline = [
+        OutlineUnit("Basket", 1, 3),
+        OutlineUnit("Basket.size", 6, 6),
+        OutlineUnit("Basket.total", 7, 9),
+        OutlineUnit("Other.name", 13, 15),
+    ]
+    changed, removed = differing(own_texts(IMPL, IMPL_OUTLINE), own_texts(grown, outline))
+    assert (changed, removed) == (["Basket", "Basket.size"], [])
+
+
 def test_a_changed_method_body_changes_only_that_method() -> None:
     """Neither the class nor the top level differs when a line inside a method changes."""
     later = SAMPLE.replace("return 3", "return 4")

@@ -482,6 +482,30 @@ async def _head(session: Session, root: Path | None = None) -> str | None:
     return answer.decode(errors="replace").strip() or None
 
 
+async def _baselines_of_new_checkouts(session: Session) -> None:
+    """Read the baselines if a checkout entered the honesty scope since the last look.
+
+    A checkout's state is created without a baseline (`honesty_states._state_of`), and
+    `_refresh_trust` gives it one at the next look at the honesty state. An edit needs
+    the baseline before that look: the content its file holds before the write is
+    recorded as settled only if it counts as reviewed
+    (`HonestyState.settle_before_edit`), which the baseline decides for a file nobody
+    changed. This is the case for the first call in a worktree, and for the first call
+    after `honesty.mode` was switched on during a run.
+
+    Side effects: those of `_refresh_trust`, under `_honesty_lock`, if a state has no
+    entry in `_honesty_heads`; none otherwise.
+
+    Args:
+        session: The session.
+    """
+    with session._states_guard:
+        new = set(session._states) - set(session._honesty_heads)
+    if new:
+        async with session._honesty_lock:
+            await _refresh_trust(session)
+
+
 async def _refresh_trust(session: Session) -> None:
     """Bring the honesty states' settings, baselines and stored file trust up to date.
 
