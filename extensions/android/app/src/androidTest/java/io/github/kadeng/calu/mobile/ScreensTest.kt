@@ -468,7 +468,7 @@ class ScreensTest {
 
         compose.await(Tags.ESCALATION_CARD)
         compose.onNodeWithText("The command deletes files.").assertIsDisplayed()
-        compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("A step waits for your decision.")
+        compose.onNodeWithTag(Tags.CHAT_STATUS).assertTextContains("Claude waits for you.")
         compose.onNodeWithTag(Tags.NOTE).performTextInput("keep the build folder")
         compose.onNodeWithTag(Tags.DENY).performClick()
         compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "escalation.decide" } }

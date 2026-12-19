@@ -7,7 +7,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -18,6 +18,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.app.SshConnector
+import io.github.kadeng.calu.mobile.chat.ChatPhase
+import io.github.kadeng.calu.mobile.chat.ChatStatus
+import io.github.kadeng.calu.mobile.chat.chatStatus
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.NeedsPassword
 import io.github.kadeng.calu.mobile.ssh.AndroidKeyVault
@@ -26,6 +29,10 @@ import io.github.kadeng.calu.mobile.ssh.SshTarget
 import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
 import io.github.kadeng.calu.mobile.ssh.authorizedKeysLine
 import io.github.kadeng.calu.mobile.ui.Tags
+import io.github.kadeng.calu.state.AssistantItem
+import io.github.kadeng.calu.state.EscalationStatus
+import io.github.kadeng.calu.state.MAIN
+import io.github.kadeng.calu.state.UserItem
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -45,6 +52,12 @@ const val DENIAL_NOTE = "denied by the Android end-to-end test"
 /** The note the screen test records with its approval. */
 const val APPROVAL_NOTE = "allowed by the Android end-to-end test"
 
+/** The note the chat test records with each of its approvals. */
+const val CHAT_NOTE = "allowed in the chat by the Android end-to-end test"
+
+/** The message the chat test sends to the session. */
+const val CHAT_MESSAGE = "A message from the Android end-to-end test"
+
 /**
  * The test runs the app against a real calu server through SSH: sshd, `calu ide`, PostgreSQL
  * and a session that waits for a decision. `scripts/e2e.sh` prepares the server and passes it
@@ -60,15 +73,18 @@ const val APPROVAL_NOTE = "allowed by the Android end-to-end test"
  * public half to the instrumentation's status, where the script reads it to install it on
  * the server.
  *
- * The two tests change the server and the app, so they are for a test server only:
+ * The three tests change the server and the app, so they are for a test server only:
  *
- * - Each decides one waiting step whose command names `deploy.sh`. The decision is written
- *   to the server's database and reaches the waiting session.
- * - [theBridgeAnswersOverSsh] denies its step with [DENIAL_NOTE].
- * - [aStepIsAllowedThroughTheScreens] allows its step with [APPROVAL_NOTE].
- * - [aStepIsAllowedThroughTheScreens] first ends the app's connection and deletes the app's
- *   saved settings: the server, the trusted host keys, the mute, the remembered password.
- *   The settings it enters stay afterwards.
+ * - Each decides waiting steps whose command names `deploy.sh`. A decision is written to the
+ *   server's database and reaches the waiting session.
+ * - [theBridgeAnswersOverSsh] denies the oldest such step with [DENIAL_NOTE].
+ * - [aStepIsAllowedThroughTheScreens] allows the oldest such step with [APPROVAL_NOTE].
+ * - [aChatDecidesItsStepsAndSendsAMessage] allows every step that waits in the session of the
+ *   newest such step with [CHAT_NOTE], and sends that session [CHAT_MESSAGE]. The script
+ *   starts two sessions, so that the steps of the first are left to the other two tests.
+ * - The two tests of the screens first end the app's connection and delete the app's saved
+ *   settings: the server, the trusted host keys, the mute, the remembered password. The
+ *   settings they enter stay afterwards.
  */
 @RunWith(AndroidJUnit4::class)
 class EndToEndTest {
@@ -148,15 +164,15 @@ class EndToEndTest {
     }
 
     /**
-     * The same through the app's screens, from an app without settings.
+     * Run [use] in the app's screens while the app is connected to the server, starting from
+     * an app without settings.
      *
-     * Before: it ends the app's connection and deletes the app's saved settings.
-     * Then: it connects, trusts the server's host key and enters the password if one is asked.
-     * It allows one waiting `deploy.sh` step on the server and opens the session's history.
-     * At the end it disconnects.
+     * Before: it ends the app's connection and deletes the app's saved settings. Then it
+     * connects, trusts the server's host key, enters the password if one is asked, and waits
+     * until a waiting `deploy.sh` step is listed. After [use], which has to end on the tabs,
+     * it disconnects through the Settings tab.
      */
-    @Test
-    fun aStepIsAllowedThroughTheScreens() {
+    private fun connected(use: (CaluApp) -> Unit) {
         assumeTrue("no server given (caluHost)", host != null)
         val app = instrumentation.targetContext.applicationContext as CaluApp
         // The app as after its installation, except for its key: no server, no trusted host key.
@@ -188,25 +204,72 @@ class EndToEndTest {
                 compose.onAllNodesWithText("deploy.sh", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
             assertTrue(app.controller.state.value.link is Link.Online)
-            val step = app.controller.state.value.waiting.first { "deploy.sh" in it.about }
-            compose.onNodeWithTag(Tags.escalation(step.id)).performClick()
-            compose.onNodeWithTag(Tags.STEP).assertIsDisplayed()
-            compose.onNodeWithTag(Tags.NOTE).performTextInput(APPROVAL_NOTE)
-            compose.onNodeWithTag(Tags.ALLOW).performClick()
-            compose.waitUntil(30_000) { app.controller.state.value.waiting.none { it.id == step.id } }
 
-            compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
-            compose.waitUntil(30_000) {
-                compose.onAllNodesWithTag(Tags.session(step.sessionId)).fetchSemanticsNodes().isNotEmpty()
-            }
-            compose.onNodeWithTag(Tags.session(step.sessionId)).performClick()
-            compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.HISTORY).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodesWithText("scenario: escalations", substring = true).onFirst().assertIsDisplayed()
+            use(app)
 
-            compose.onNodeWithTag(Tags.BACK).performClick()
             compose.onNodeWithTag(Tags.TAB_SETTINGS).performClick()
             compose.onNodeWithTag(Tags.DISCONNECT).performClick()
             compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.CONNECT).fetchSemanticsNodes().isNotEmpty() }
         }
+    }
+
+    /**
+     * A decision through the list of waiting steps: it allows the oldest waiting `deploy.sh`
+     * step on the server with [APPROVAL_NOTE].
+     */
+    @Test
+    fun aStepIsAllowedThroughTheScreens() = connected { app ->
+        val step = app.controller.state.value.waiting.first { "deploy.sh" in it.about }
+        compose.onNodeWithTag(Tags.escalation(step.id)).performClick()
+        compose.onNodeWithTag(Tags.STEP).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.NOTE).performTextInput(APPROVAL_NOTE)
+        compose.onNodeWithTag(Tags.ALLOW).performClick()
+        compose.waitUntil(30_000) { app.controller.state.value.waiting.none { it.id == step.id } }
+    }
+
+    /**
+     * The chat with a session, through `ide.attach` and `session.call` of the real bridge.
+     *
+     * It opens the chat of the session whose `deploy.sh` step began to wait last, which is the
+     * script's second session. Its transcript has to hold the message that started it. The
+     * test allows every step that waits there with [CHAT_NOTE], each on its card in the
+     * transcript. When the turn has ended it sends [CHAT_MESSAGE] and waits for the session's
+     * answer to it.
+     */
+    @Test
+    fun aChatDecidesItsStepsAndSendsAMessage() = connected { app ->
+        fun chat() = app.controller.state.value.chat
+        fun open() = chat()?.view?.escalations?.values.orEmpty().count { it.status == EscalationStatus.OPEN }
+        fun main() = chat()?.view?.items?.get(MAIN).orEmpty()
+
+        val step = app.controller.state.value.waiting.last { "deploy.sh" in it.about }
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag(Tags.session(step.sessionId)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag(Tags.session(step.sessionId)).performClick()
+        compose.waitUntil(30_000) { chat()?.phase == ChatPhase.Attached }
+        assertTrue(main().any { it is UserItem && it.text == "scenario: escalations" })
+        assertEquals(ChatStatus.WaitsForYou, chatStatus(chat()!!))
+
+        var waiting = open()
+        assertTrue("the session of the newest step has $waiting open steps", waiting >= 1)
+        while (waiting > 0) {
+            // The list is at its end, so the last open card is on screen.
+            compose.onAllNodesWithTag(Tags.NOTE).onLast().performScrollTo().performTextInput(CHAT_NOTE)
+            compose.onAllNodesWithTag(Tags.ALLOW).onLast().performScrollTo().performClick()
+            compose.waitUntil(30_000) { open() < waiting }
+            waiting = open()
+        }
+
+        // With every step decided the scripted turn ends, and the session takes a message.
+        compose.waitUntil(30_000) { chat()?.let(::chatStatus) == ChatStatus.Idle }
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput(CHAT_MESSAGE)
+        compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
+        compose.waitUntil(30_000) { main().any { it is AssistantItem && it.text == "Echo: $CHAT_MESSAGE" } }
+        assertTrue(main().any { it is UserItem && it.text == CHAT_MESSAGE })
+
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
     }
 }

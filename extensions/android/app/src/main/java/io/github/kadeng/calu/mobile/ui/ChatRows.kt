@@ -50,6 +50,7 @@ import io.github.kadeng.calu.state.ToolItem
 import io.github.kadeng.calu.state.TurnItem
 import io.github.kadeng.calu.state.UserItem
 import io.github.kadeng.calu.state.UserSource
+import io.github.kadeng.calu.state.isAgentLaunch
 
 /**
  * What the transcript's entries can ask for.
@@ -71,7 +72,8 @@ class EntryActions(
  *     Claude's text           Markdown over the full width
  *     thinking                one dim line that opens
  *     a tool call             one line (tool, what it does, the decision) that opens; an edit
- *                             shows its diff below
+ *                             shows its diff below, the start of a subagent a line that
+ *                             leads to the subagent's transcript
  *     a checker's remark      a tinted note
  *     a step that waits       a card with Deny and Allow, or the questions Claude asked
  *     the end of a turn       a thin line
@@ -102,7 +104,13 @@ fun TranscriptEntry(entry: TranscriptRow, diffs: List<FileDiff>, canDecide: Bool
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        is ToolItem -> ToolCall(item.id, row, diffs)
+        is ToolItem -> ToolCall(
+            item.id,
+            row,
+            diffs,
+            // The call that started a subagent leads to that subagent's own transcript.
+            onOpenAgent = entry.tool?.takeIf { isAgentLaunch(it.name) }?.let { { actions.onOpenAgent(it.toolUseId) } },
+        )
         is CheckerItem -> Note(row.title, row.text, row.chip, row.chipKind)
         is EscalationItem -> row.escalation?.let { EscalationCard(it, canDecide, actions.onDecide, actions.onAnswer) }
         is TurnItem -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,18 +122,19 @@ fun TranscriptEntry(entry: TranscriptRow, diffs: List<FileDiff>, canDecide: Bool
             )
             HorizontalDivider(Modifier.weight(1f))
         }
+        // The first entry of a subagent's own transcript: what it was asked to do.
         is LaunchItem -> Column(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                .clickable { actions.onOpenAgent(item.toolUseId) }
                 .padding(10.dp)
-                .testTag(Tags.SUBAGENT),
+                .testTag(Tags.SUBAGENT_TASK),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(row.title, style = MaterialTheme.typography.labelLarge)
             Text(row.text, style = MaterialTheme.typography.bodyMedium)
-            Text("Show what it does", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            SelectionContainer { Text(row.detail, color = dim, style = MaterialTheme.typography.bodySmall) }
         }
         is NoticeItem -> Text(
             if (item.resolved) "${row.text} (resolved)" else row.text,
@@ -197,9 +206,12 @@ fun QueuedMessage(text: String) {
  * A tool call: one line with the tool's name, what the call does and the checkers' decision.
  * A tap opens the command, the checker's words and the output. The diffs of an edit are shown
  * below the line without a tap.
+ *
+ * @param onOpenAgent For the call that started a subagent: shows that subagent's transcript.
+ *   Null for every other call.
  */
 @Composable
-private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>) {
+private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>, onOpenAgent: (() -> Unit)?) {
     Column(Modifier.fillMaxWidth().testTag(Tags.TOOL), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Opening(id, row.detail) {
             Text(row.title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
@@ -216,6 +228,18 @@ private fun ToolCall(id: Int, row: RowModel, diffs: List<FileDiff>) {
             if (diffs.size == 1) Text(diffSummary(diffs[0]), style = MaterialTheme.typography.labelSmall)
             if (row.failed) Chip("FAILED", "error")
             if (row.chip.isNotEmpty()) Chip(row.chip, row.chipKind)
+        }
+        if (onOpenAgent != null) {
+            Text(
+                "Show what the subagent does",
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenAgent)
+                    .padding(vertical = 6.dp)
+                    .testTag(Tags.SUBAGENT),
+            )
         }
         for (line in row.honesty) {
             Text(

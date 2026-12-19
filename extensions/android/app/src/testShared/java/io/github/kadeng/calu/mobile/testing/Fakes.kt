@@ -231,6 +231,12 @@ class FakeSessionLink : SessionLink {
     /** False makes an attach with an `afterSeq` say that events are missing. */
     var complete = true
 
+    /**
+     * If set, every attach answers with this, whatever the session holds otherwise: the
+     * answer a real bridge gave, from a recording.
+     */
+    var recordedAttach: JsonObject? = null
+
     /** If set, the next [attach] or [call] throws it once. */
     var failure: Exception? = null
 
@@ -275,6 +281,7 @@ class FakeSessionLink : SessionLink {
             whileAttaching = null
             it()
         }
+        recordedAttach?.let { return it }
         // The events of a continued session start at 0, whatever the app asked for.
         val after = if (continuedAs == null) afterSeq else 0
         val replayed = recorded.filter { (it.params["seq"] as JsonPrimitive).int > after }
