@@ -513,7 +513,7 @@ class Session:
             checkers=lambda: self.checkers,
             check_context=lambda: self.context.check_context(),
             checking_scope=lambda: configuration._checking_scope(self),
-            narrate=lambda outputs: events._narrate_safely(self, outputs),
+            narrate=lambda outputs: events._narrated(self, outputs),
             emit_edit_diff=lambda step: tool_gate._emit_edit_diff(self, step),
             own_agent=lambda step: events._own_agent(self, step),
             clock_alarm=partial(tool_gate._clock_alarm, self),

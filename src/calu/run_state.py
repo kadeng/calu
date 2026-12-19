@@ -156,6 +156,27 @@ class PerCall:
 
 
 @dataclass
+class EarlyNarration:
+    """A narration that began before the check of the tool call it belongs to.
+
+    The check of the call uses `text` only if the blocks it has to narrate equal `outputs`.
+    """
+
+    outputs: list[ClaudeOutput]
+    """The blocks that are narrated: what the agent wrote since its last tool call."""
+    started: float
+    """When the narration began (`anyio.current_time`)."""
+    done: anyio.Event = field(default_factory=anyio.Event)
+    """Set when the narrator has answered or failed, or the narration was cancelled."""
+    scope: anyio.CancelScope = field(default_factory=anyio.CancelScope)
+    """Around the narrator's call; cancelled when the agent wrote a further block."""
+    text: str = ""
+    """The narration once `done` is set; "" if the narrator failed or was cancelled."""
+    took: float = 0.0
+    """The seconds the narrator took, once `done` is set."""
+
+
+@dataclass
 class RunState:
     """The state of one run of a `Session`. See the module docstring.
 
@@ -187,6 +208,12 @@ class RunState:
     claude_outputs: dict[str | None, list[ClaudeOutput]] = field(
         default_factory=dict[str | None, list[ClaudeOutput]]
     )
+    early_narrations: dict[str | None, EarlyNarration] = field(
+        default_factory=dict[str | None, EarlyNarration]
+    )
+    """Agent id -> the narration that began when that agent's last block of text arrived
+    (`calu.session.events._narrate_early`); the check of its next tool call and the end of
+    the turn take it from here."""
     agent_prompts: dict[str, str] = field(default_factory=dict[str, str])
     """Subagent id (the id of its Agent call) -> the task Claude gave it, from the call's input;
     the review of a report it hands back reads it (D252)."""

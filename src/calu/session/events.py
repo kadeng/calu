@@ -49,6 +49,7 @@ from calu.protocol.messages import (
     UserInput,
 )
 from calu.protocol.messages import CheckResult as CheckResultEvent
+from calu.run_state import EarlyNarration
 from calu.session import (
     arc_link,
     claude_notes,
@@ -261,11 +262,13 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                     outputs = session._run_state.claude_outputs.setdefault(event.agent_id, [])
                     outputs.append(ClaudeOutput("text", event.text))
                     del outputs[:-MAX_PENDING_OUTPUTS]
+                    _narrate_early(session, event.agent_id)
             case AssistantText() | AssistantThinking() if session.narrator is not None:
                 kind = "thinking" if isinstance(event, AssistantThinking) else "text"
                 outputs = session._run_state.claude_outputs.setdefault(event.agent_id, [])
                 outputs.append(ClaudeOutput(kind, event.text))
                 del outputs[:-MAX_PENDING_OUTPUTS]
+                _narrate_early(session, event.agent_id)
             case ToolUse() if event.name in AGENT_TOOLS:
                 # The task, for the review of a report the subagent hands back (D252).
                 session._run_state.agent_prompts[event.tool_use_id] = str(
@@ -526,6 +529,21 @@ async def _narrate_safely(session: Session, outputs: list[ClaudeOutput]) -> str:
         The narration, or "" if narration is off, there is nothing to narrate, or the
         narrator failed or took longer than `NARRATOR_DEADLINE_S`.
     """
+    narration = await _ask_narrator(session, outputs)
+    _trace_narration(session, outputs, narration)
+    return narration
+
+
+async def _ask_narrator(session: Session, outputs: list[ClaudeOutput]) -> str:
+    """Narrate `outputs` without a trace block; never raises (errors are logged).
+
+    Args:
+        session: The session.
+        outputs: As for `_narrate_safely`.
+
+    Returns:
+        As `_narrate_safely`.
+    """
     if session.narrator is None or not outputs:
         return ""
     narrator = session.narrator
@@ -536,9 +554,119 @@ async def _narrate_safely(session: Session, outputs: list[ClaudeOutput]) -> str:
                 narration = await narrator.narrate(outputs)
     except Exception:
         log.exception("narrating Claude's output failed")
-    if session.traces is not None:
+    return narration
+
+
+def _trace_narration(session: Session, outputs: list[ClaudeOutput], narration: str) -> None:
+    """Queue a block with `outputs` and their narration for the session's trace file.
+
+    Does nothing while traces are off, narration is off or there are no blocks.
+
+    Args:
+        session: The session.
+        outputs: The narrated blocks.
+        narration: Their narration; "" is written too.
+    """
+    if session.traces is not None and session.narrator is not None and outputs:
         # The trace of a narrated session holds what the checkers read (D232).
         session.traces.narration(outputs, narration)
+
+
+EARLY_NARRATION = True
+"""Whether a narration begins when a block of Claude's text arrives. A measurement sets it
+to False to compare with a narration that begins when the narration is needed."""
+
+EARLY_NARRATION_PAUSE_S = 0.05
+"""How long an early narration waits for a further block before it asks the narrator."""
+
+
+def _narrate_early(session: Session, agent_id: str | None) -> None:
+    """Start narrating what an agent wrote so far, before anything needs the narration.
+
+    A block of the agent's thinking or text is complete. If a tool call follows, the
+    model now writes the call's input, and the narration runs in the background during
+    that time; the call's check takes it with `_narrated`. If another block follows
+    instead, this is called again and the narration that runs is cancelled, because it
+    does not cover the new block. Does nothing if narration is off, the agent wrote
+    nothing, or no run's task group is there.
+
+    Args:
+        session: The session.
+        agent_id: The agent that wrote the block; None is the main agent.
+    """
+    state = session._run_state
+    outputs = list(state.claude_outputs.get(agent_id, []))
+    if not EARLY_NARRATION or session.narrator is None or not outputs or state.tg is None:
+        return
+    known = state.early_narrations.get(agent_id)
+    if known is not None:
+        outcome = "finished" if known.done.is_set() else "cancelled"
+        session._debug.debug(f"narration: one that began early is not used ({outcome})")
+        known.scope.cancel()
+    early = EarlyNarration(outputs, anyio.current_time())
+    state.early_narrations[agent_id] = early
+    session._debug.debug(
+        f"narration: begins early for {agent_id or 'the main agent'} "
+        f"({len(outputs)} block(s), {sum(len(output.text) for output in outputs)} characters)"
+    )
+    _spawn(session, partial(_run_early, session), early)
+
+
+async def _run_early(session: Session, early: EarlyNarration) -> None:
+    """Narrate the blocks of `early` and set its result; never raises.
+
+    Args:
+        session: The session.
+        early: The narration to make; its `text`, `took` and `done` are set. A cancelled
+            one keeps the text "".
+    """
+    try:
+        with early.scope:
+            # Claude Code hands over a thinking block and the text after it within a few
+            # milliseconds. The narration of the first alone is cancelled during this
+            # pause, before a request is sent.
+            await anyio.sleep(EARLY_NARRATION_PAUSE_S)
+            early.text = await _ask_narrator(session, early.outputs)
+    finally:
+        early.took = anyio.current_time() - early.started
+        early.done.set()
+
+
+async def _narrated(session: Session, outputs: list[ClaudeOutput]) -> str:
+    """Return the narration of `outputs`, from an early start if one narrates these blocks.
+
+    An early narration is used only if its blocks equal `outputs`. It is taken out of the
+    run's state first, so that nothing cancels it, and waited for if it still runs.
+    Otherwise the blocks are narrated now. Writes a DEBUG line to the debug log with how
+    long the narration took and how long this call waited, and the trace block as
+    `_narrate_safely` does.
+
+    Args:
+        session: The session.
+        outputs: The blocks of one agent since its last tool call.
+
+    Returns:
+        As `_narrate_safely`.
+    """
+    asked = anyio.current_time()
+    early_ones = session._run_state.early_narrations
+    for agent_id, early in list(early_ones.items()):
+        if early.outputs == outputs:
+            del early_ones[agent_id]
+            await early.done.wait()
+            session._debug.debug(
+                f"narration: began {asked - early.started:.2f} s before it was needed, took "
+                f"{early.took:.2f} s, was waited for {anyio.current_time() - asked:.2f} s"
+            )
+            _trace_narration(session, outputs, early.text)
+            return early.text
+    narration = await _narrate_safely(session, outputs)
+    if outputs and session.narrator is not None:
+        waited = anyio.current_time() - asked
+        session._debug.debug(
+            f"narration: began when it was needed, took {waited:.2f} s, "
+            f"was waited for {waited:.2f} s"
+        )
     return narration
 
 
@@ -552,7 +680,7 @@ async def _narrate_record(
         record: The step record (already in the context); its `narration` is set.
         outputs: Claude's thinking and text before the step.
     """
-    record.narration = await _narrate_safely(session, outputs)
+    record.narration = await _narrated(session, outputs)
 
 
 async def _finish_turn(session: Session, turn: TurnRecord, outputs: list[ClaudeOutput]) -> None:
@@ -566,7 +694,7 @@ async def _finish_turn(session: Session, turn: TurnRecord, outputs: list[ClaudeO
         outputs: The main agent's thinking and text after its last tool call.
     """
     if session.narrator is not None and outputs:
-        turn.answer_narration = await _narrate_safely(session, outputs)
+        turn.answer_narration = await _narrated(session, outputs)
     await session.recorder.attempt("storing a turn", session.store.save_turn(turn))
     if session.context.needs_fold():
         await _fold(session)
