@@ -125,14 +125,16 @@ def test_a_held_unit_is_judged_although_its_text_is_known() -> None:
 
 def test_a_new_and_a_removed_unit_are_changes_without_a_question() -> None:
     """A unit the settled content lacks, and one the present content lacks, are followed
-    as changes of their own; no model is asked about them."""
+    as changes of their own; no model is asked about them. The file's top level is
+    neither judged nor asked about: none of its own lines changed (requirement 116)."""
     ledger = UnitLedger()
     plan = ledger.plan(PATH, "s0", units(GREETS), units(OTHER_1))
     assert plan.appeared == ("other",)
     assert [name for name, _before in plan.vanished] == ["print_it"]
-    assert [question.name for question in plan.ask] == [TOP]
-    ledger.record_verdicts(plan, {"other": True, TOP: True})
-    changes = {change.name: change for change in ledger.to_follow(plan, {TOP: None})}
+    assert plan.judge == ("other",)
+    assert plan.ask == ()
+    ledger.record_verdicts(plan, {"other": True})
+    changes = {change.name: change for change in ledger.to_follow(plan, {})}
     assert changes["other"].before == ""
     assert '"""Returns 1."""' in changes["other"].now
     assert changes["print_it"].now == ""
@@ -146,8 +148,8 @@ def test_a_unit_removed_and_added_again_is_a_change_again() -> None:
     """The reviewer's case: users judged against "removed" must see the unit come back."""
     ledger = UnitLedger()
     gone = ledger.plan(PATH, "s0", units(GREETS + OTHER_1), units(OTHER_1))
-    ledger.record_verdicts(gone, {TOP: True})
-    for change in ledger.to_follow(gone, {TOP: None}):
+    assert gone.judge == () and gone.ask == ()
+    for change in ledger.to_follow(gone, {}):
         ledger.mark_followed(gone, change.name)
     back = ledger.plan(PATH, "s0", units(GREETS + OTHER_1), units(ADMITS + OTHER_1))
     assert back.appeared == ("print_it",)

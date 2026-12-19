@@ -41,7 +41,8 @@ def test_every_line_of_the_file_is_in_exactly_one_own_text() -> None:
 
 
 def test_a_unit_s_own_text_leaves_out_the_units_inside_it_and_names_them() -> None:
-    """A class keeps its head and documentation; each method is one stand-in line."""
+    """A class keeps its head and documentation; each method is one stand-in line. The
+    top level has its own lines and no stand-in line for the class."""
     units = own_texts(SAMPLE, OUTLINE)
     assert list(units) == [TOP, "Greeter", "Greeter.greet", "Greeter.greet.inner", "Greeter.size"]
     assert units["Greeter"].text.splitlines() == [
@@ -57,10 +58,41 @@ def test_a_unit_s_own_text_leaves_out_the_units_inside_it_and_names_them() -> No
     assert units[TOP].text.splitlines() == [
         "import os",
         "",
-        "[unit Greeter]",
         "",
         "print(Greeter().greet(os.getcwd()))",
     ]
+
+
+def test_a_unit_added_at_the_top_level_leaves_the_top_level_as_it_was() -> None:
+    """A function appended to the file, a class removed from it and a class renamed: the
+    top level's own text is the same each time, because its own lines are. A method
+    added to the class changes the class, which names its methods."""
+    before = own_texts(SAMPLE, OUTLINE)
+    added = SAMPLE + "\n\ndef extra():\n    return 1\n"
+    with_extra = own_texts(added, [*OUTLINE, OutlineUnit("extra", 18, 19)])
+    assert differing(before, with_extra) == (["extra"], [])
+
+    renamed = SAMPLE.replace("class Greeter:", "class Welcomer:").replace(
+        "print(Greeter().greet(os.getcwd()))", "print(os.getcwd())"
+    )
+    same_lines = SAMPLE.replace("print(Greeter().greet(os.getcwd()))", "print(os.getcwd())")
+    other_names = [
+        OutlineUnit(u.name.replace("Greeter", "Welcomer"), u.first_line, u.last_line)
+        for u in OUTLINE
+    ]
+    assert own_texts(renamed, other_names)[TOP].text == own_texts(same_lines, OUTLINE)[TOP].text
+
+    grown = SAMPLE.replace(
+        "    def size(self):\n        return 3\n",
+        "    def size(self):\n        return 3\n\n    def name(self):\n        return 'g'\n",
+    )
+    outline = [
+        OutlineUnit("Greeter", 3, 16),
+        *OUTLINE[1:],
+        OutlineUnit("Greeter.name", 15, 16),
+    ]
+    changed, removed = differing(before, own_texts(grown, outline))
+    assert (changed, removed) == (["Greeter", "Greeter.name"], [])
 
 
 def test_each_unit_names_the_unit_directly_around_it() -> None:
