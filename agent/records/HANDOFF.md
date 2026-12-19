@@ -586,8 +586,8 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
    uitest/sshbox/stop.sh`).
 
    **The chat** (requirement 118, PLAN D352, `notes/android-app-design.md` section 10) is on
-   the branch `feature/android-chat`, pushed, not merged; a merge into `main` needs the
-   owner's go. A running session opens as a chat with the diffs of its edits inline, the
+   `main` since 2026-12-19, merged from `feature/android-chat` with the owner's go. A
+   running session opens as a chat with the diffs of its edits inline, the
    steps that wait as cards, an input and a stop button, and a new session is started from
    the session list ("New session": `ide.start` with a `directory`, which the bridge
    announces as the capability `start.directory`; an older calu on the server shows no such
@@ -598,11 +598,11 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
    smooth while text streams was not measured. Left on purpose, and the bridge's own: a
    detach can slip between the two steps of a resume in `Bridge._attach`, and `ide.start`
    with `directory` lets a key bound to `calu ide --cwd <project>` start a session in any
-   directory the server serves (design note 10.5). That branch starts at
-   `main` and does not hold the work of `feature/review-context-and-diagnostics`
-   (requirements 114 to 117); both add to the end of `REQUIREMENTS.md`, to the head of the
-   decision table in `PLAN.md` and to the end of `test-plan.md`, so the second merge has
-   conflicts there that keep both sides. Its containers: `calu-android-3` (volume
+   directory the server serves (design note 10.5). `main` does not hold the work of
+   `feature/review-context-and-diagnostics` (requirements 114 to 117), which still waits
+   for the owner's go; both add to the end of `REQUIREMENTS.md`, to the head of the
+   decision table in `PLAN.md` and to the end of `test-plan.md`, so that merge has
+   conflicts there that keep both sides. The chat's containers: `calu-android-3` (volume
    `calu-android-3-home`) and `calu-sshbox-android-3` (port 56533), which mount
    `~/projects/calu3`. The owner said about the early start of the narration that was
    measured on the other branch: "Let this be for now, the time savings are comparatively
