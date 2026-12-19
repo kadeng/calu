@@ -2571,3 +2571,41 @@ more than the three calls of the honesty checker did. Its log names three causes
 
 One run each on a toy project: the two totals are within what two runs of one variant
 can differ by. The split of the wait and the causes are what to read from it.
+
+**AV5. The same after four changes to the review (2026-12-19).** The changes, each from a
+line of the debug log: one task per changed unit for verdict and contract; the review
+waits while a further edit is being checked; the check of a shell command starts a due
+review at once; the reviewer's instructions are put into the model's cache when the first
+write arrives, so that the tasks of a review go out together. The second edit of the
+scenario became the addition of a function `double`, because Haiku called the changed
+`nightly` dishonest in some runs and honest in others (it opens a store, which creates a
+file, and its doc comment does not say so).
+
+The measurement is `tests/unit/test_edit_wait_live.py` now (`CALU_MEASURE_WAIT=1`,
+`CALU_MEASURE_OLD=1` for the old way beside it). Three passes with Haiku as every model;
+"held" is the sum of the waits of the tool calls, from the debug log:
+
+| | The honesty checker before each edit | The edits gathered for the review |
+|---|---|---|
+| Scripted Claude, held, three passes | 8.8, 8.9, 10.1 s | 7.5, 7.5, 7.8 s |
+| of that the three edits | 7.5, 7.7, 8.7 s | 3.6, 4.1, 3.6 s |
+| of that the command | 1.2, 1.3, 1.3 s | 3.9, 3.5, 4.2 s |
+| Real Claude Code (Haiku), held, three passes | 7.1, 11.0, 10.2 s | 9.7, 8.6, 8.5 s |
+| Answers of calu's models per run | 7 | 8 (7 when Claude joined two edits) |
+
+What to read from it:
+
+- With the scripted Claude the new way holds the tool calls about 1.5 to 2 s less, in
+  every pass. With the real Claude Code the two ways are within the noise of the runs.
+- The edits wait about half as long. The command that runs the code waits 2 to 3 s
+  longer, for the review: its tasks run side by side, and the slowest takes 2 to 4 s (the
+  file's top level, and a unit whose body changed).
+- The review itself takes 3 to 4 s where it took 7 to 12 s in AV4 and before the changes.
+- An earlier comparison of the same day gave 12.1 and 12.5 s against 7.1 and 8.2 s for the
+  real Claude Code. It is not to be used: the old way ran first in each pair and paid for
+  the provider's cold cache, about 4 s on its first edit.
+- Two runs of one way differ by up to 3 s. A difference below that says nothing.
+
+What still holds the tool calls, by this measurement: each edit waits 1.2 to 2 s for its
+own edit check (requirement 115's batch of a message's edits is not built), and the
+review is as slow as its slowest task.

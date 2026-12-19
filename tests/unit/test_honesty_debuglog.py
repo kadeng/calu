@@ -411,8 +411,8 @@ async def test_one_log_explains_a_review_from_its_plan_to_its_end(
             r"honesty: review ended after 2 round\(s\): ran",
             rf"honesty: review: units of {lib}: honesty tasks: print_it \(its text "
             r"changed\); contract questions: print_it",
-            rf"honesty reviewer: contract question {lib} print_it: answered 1 changed "
-            rf"contract\(s\) \(1 model request\(s\), 0 tool call\(s\), {tokens}",
+            rf"honesty reviewer: task {lib} print_it: answered honest, contract changed "
+            rf"\(1 model request\(s\), 0 tool call\(s\), {tokens}",
             rf"honesty reviewer: task {example} main: answered dishonest \(1 model "
             rf"request\(s\), 0 tool call\(s\), {tokens}",
         ],

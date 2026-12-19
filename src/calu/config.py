@@ -927,9 +927,10 @@ class HonestyConfig(ConfigModel):
     to `units`.
 
     The time counts from the last change, so edits that follow each other within it are
-    judged together, in one review. No edit waits for this: an edit is written as soon as
-    the edit checkers approve it. A command that runs the code does not wait it out either:
-    it starts the review at once."""
+    judged together, in one review. The review also waits while a further edit is still
+    being checked. No edit waits for this: an edit is written as soon as the edit checkers
+    approve it. A shell command does not wait it out either: the review starts when the
+    command's check begins."""
     queue_capacity: int = Field(default=32, ge=1)
     """How many changed files may wait for review, with `judging` set to `units`.
 

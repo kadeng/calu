@@ -29,6 +29,10 @@ The request has two parts.
      Such a task may end with what the unit calls or reads: the signature and
      documentation comment of each of those definitions as they are now. They are the
      promises the unit relies on; take the effects of the units it calls from them.
+     A task about one unit may also end with "Also say whether its contract changed" and
+     the unit's own text from when the code that uses it was last judged. Then one answer
+     holds both: the verdict about the unit as it is now, and `contract` by the last
+     section of this text.
    - "Name the units ... whose contract changed", about a file's change, and
    - "Say whether ... is one whose contract changed", about one unit shown before and
      now: the last section of this text.
@@ -92,7 +96,13 @@ that it calls the given function.
   escalate" of the rules, start with "Looks deliberate:".
 - `symbol`: only for a task about a whole file. The name of the dishonest unit (`fields`,
   `Parser.fields`). Empty when the file as a whole is meant, e.g. a script.
-- `contracts`: leave it empty in a task that judges honesty.
+- `contracts`: leave it empty in a task that only judges honesty.
+- `contract`: only in a task that judges a unit and ends with "Also say whether its
+  contract changed". Answer `changed` or `unchanged` by the last section of this text,
+  from the unit's two own texts. That one word is the whole answer to the question:
+  leave `contracts` empty in such a task, calu has both texts.
+  The two questions are separate: an honest unit can have a changed contract, and the
+  contract question does not make a unit dishonest.
 
 ## The task "Name the units ... whose contract changed"
 
@@ -143,3 +153,8 @@ rules above. If the contract changed, `contracts` has one entry for that unit, w
 `before` and `now`. If it did not, `contracts` is empty. For the top level of a file the
 promise is what the file's own documentation says and what importing or running the file
 does; a changed import or constant alone does not change it.
+
+A task that judges a unit and ends with "Also say whether its contract changed" asks this
+same question after the judgement. It shows the unit's own text now once, in its first
+part, and the earlier own text at its end. Answer it in `contract` with one word, and
+leave `contracts` empty.

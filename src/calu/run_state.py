@@ -137,6 +137,10 @@ class PerCall:
     """The roots of the checkouts the call may write to, set when its check began
     (`calu.session.tool_gate._enter_scope`). None for a call that writes nothing, such as a
     read-only tool, and once `calu.session.honesty_gate._apply_honesty` took it."""
+    edits: bool = False
+    """True for a call of an edit tool, from the start of its check on. While such a call
+    has its `write_scope`, a background review of that checkout waits for its write
+    (`calu.session.review_runs._write_coming`)."""
     written: tuple[str, ...] | None = None
     """The paths the call's measured write set names (`WriteSets.measure`), relative to the
     workspace; () for a command that wrote nothing. None when no write set was measured, and

@@ -1008,7 +1008,9 @@ async def _apply_honesty(session: Session, tool_use_id: str, ok: bool) -> None:
 
     Side effects: as `_note_call_ends`, `_apply_record`, `_judge_dependents` and
     `_note_change`; takes the call's `write_scope` and `written`, and after a failed
-    call its entry of `_contents_before`. Never raises.
+    call its entry of `_contents_before`. A background review that is due for a checkout
+    of the write scope is postponed first (`ChangeQueue.postpone`), so that it does not
+    begin before the write is noted. Never raises.
 
     Args:
         session: The session.
@@ -1020,10 +1022,18 @@ async def _apply_honesty(session: Session, tool_use_id: str, ok: bool) -> None:
     call = session._run_state.peek(tool_use_id)
     pending, call.honesty = call.honesty, None
     scope, call.write_scope = call.write_scope, None
+    call.edits = False
     written, call.written = call.written, None
     session._run_state.release(tool_use_id)
     if session.config.honesty.mode == "off":
         return
+    # The write scope held a due review back (`review_runs._write_coming`), and the write
+    # is noted only at the end of this function, after the lookups below. The review
+    # must not begin in between.
+    for root in scope or ():
+        queue = session._changes.get(root)
+        if queue is not None:
+            queue.postpone()
     if not ok:
         # Nothing of the record is applied. What the call wrote is still reviewed.
         if review_runs._judges_units(session):

@@ -43,6 +43,7 @@ from calu.session import (
     found_changes,
     honesty_gate,
     honesty_states,
+    review_runs,
     subagents,
     trace_files,
 )
@@ -417,7 +418,10 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     enters with the first call that works in it or writes into it.
 
     Side effects: creates honesty states (in a worker thread); sets the call's
-    `PerCall.write_scope`. Notes where the call's agent works (`_agent_checkouts`): for
+    `PerCall.write_scope` and, for an edit tool, `PerCall.edits`, which holds a
+    background review of the checkout back until the edit is written. For a shell tool
+    it starts the background reviews that are due in the command's checkouts at once
+    (`review_runs._hurry`). Notes where the call's agent works (`_agent_checkouts`): for
     an edit the checkout of the edited file, for every other call its own checkouts.
     For an edit tool and a shell tool it also notes the agent as the last one that
     worked there (`WriteLog.worked`): in the checkout of the edited file (the main
@@ -459,7 +463,14 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     else:
         writes = list(own)
     if writes:
-        session._run_state.call(step.tool_use_id).write_scope = tuple(c.root for c in writes)
+        call = session._run_state.call(step.tool_use_id)
+        call.write_scope = tuple(c.root for c in writes)
+        call.edits = step.tool_name in EDIT_TOOLS
+    if step.tool_name in SHELL_TOOLS:
+        # Every edit before this command is written. If the command needs a clean state
+        # it waits for the review of those edits, so that review starts now, beside the
+        # command's own check, and not after the time for gathering edits.
+        review_runs._hurry(session, [checkout.root for checkout in reached])
     return reached
 
 
