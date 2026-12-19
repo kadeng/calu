@@ -147,6 +147,23 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   scenario `test-scenarios/codalu/impl_block_methods`, state `heading_changed`): a
   unit's parent is a unit of the same file. A Rust `impl` block for a struct of another
   module is the case. The callers of the method are found by the lookup.
+- **A command's checker reads the honesty note before the review of the edits has
+  ended** (`test-plan.md` AV10, seen in SM2 on 2026-12-19). The review of the edits
+  starts when the command's check begins, and the gate takes the honesty state for the
+  checkers' note at the same moment. So the command checker can read a mark that the
+  running review is about to close. The gate's decision is right, because it waits for
+  the review afterwards. But the checker remarked on the note, and Claude asked for a
+  review of its own. Two ways out: the note says that a review of the changed files is
+  running and its marks may close (a change of what the checker models read, so with
+  tests), or the checkers start after the review, which costs the command the review's
+  time.
+- **The check of a file a command changed leaves no trace for diagnosis** (`test-plan.md`
+  AV10): `human_edits._check_written` runs the edit checker directly, with one `log`
+  line, no line in the debug log and no `checker_runs` row.
+- **The fixture of the smoke scenario SM1 repeats content an earlier run certified**
+  (`sc_calc`, `agent/ui-test/scenarios/00-common.md`): the review then verifies the file
+  by its trusted hash and asks no model. A line that differs per run would make the
+  scenario show that a new unit is judged.
 - **A test that waits a fixed 0.3 s fails under a parallel run now and then**:
   `tests/unit/test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`.
   It passes alone. It should wait for the event it means.
