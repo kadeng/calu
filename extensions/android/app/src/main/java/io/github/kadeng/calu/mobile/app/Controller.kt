@@ -210,8 +210,7 @@ class Controller(
     fun disconnect() {
         wanted = false
         connection?.cancel()
-        chat?.offline()
-        chat = null
+        forgetChat()
         drop()
         told.clear()
         notifier.keepOnly(emptySet())
@@ -324,7 +323,7 @@ class Controller(
      * the state gets a message that says so.
      *
      * @param directory Where Claude works: an absolute path on the server, or one that
-     *   begins with `~`.
+     *   begins with `~/`.
      * @param prompt The first message to Claude; blank starts a session that waits for one.
      */
     fun startChat(directory: String, prompt: String) {
@@ -332,7 +331,7 @@ class Controller(
             return say("The calu on the server is too old to start a session from here. Update calu there.")
         }
         val start = NewSession(directory.trim(), prompt.trim())
-        chatWith(placeholderFor(start), start)
+        chatWith(placeholderFor(start, current.value.host), start)
     }
 
     /** Open the chat with [session], which exists, or which the server is asked to [start]. */
@@ -613,10 +612,19 @@ class Controller(
      */
     private fun stop(message: String) {
         wanted = false
-        chat?.offline()
-        chat = null
+        forgetChat()
         drop()
         current.update { it.copy(link = Link.Failed(message, retrying = false), loaded = false, chat = null) }
+    }
+
+    /**
+     * Give up the open chat together with its connection. It sends nothing more, and what
+     * was on its way reports nothing: its failure would show up on the connection screen.
+     */
+    private fun forgetChat() {
+        chat?.offline()
+        chat?.close()
+        chat = null
     }
 
     /**

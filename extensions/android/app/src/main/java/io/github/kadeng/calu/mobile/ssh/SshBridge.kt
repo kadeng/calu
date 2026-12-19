@@ -72,19 +72,23 @@ class SshBridge private constructor(
     private val session: Session,
 ) {
     private val stdin: OutputStream = session.stdin
-    private val writing = Any()
+
+    /**
+     * Writes the lines one at a time, in the order they were handed over. On a pool of
+     * threads a request sent later could be written first, and the bridge would answer a
+     * detach and an attach in the other order than the app sent them.
+     */
+    private val writer = Dispatchers.IO.limitedParallelism(1)
     private val stderrTail = StringBuilder()
     private val closing = AtomicBoolean(false)
 
     /** The JSON-RPC client of the bridge. It is closed when the connection ends. */
     val rpc = RpcClient(::writeLine)
 
-    /** Write one line to the bridge's standard input, off the caller's thread. */
-    private suspend fun writeLine(line: String) = withContext(Dispatchers.IO) {
-        synchronized(writing) {
-            stdin.write((line + "\n").toByteArray(Charsets.UTF_8))
-            stdin.flush()
-        }
+    /** Write one line to the bridge's standard input, off the caller's thread, after the lines handed over before it. */
+    private suspend fun writeLine(line: String) = withContext(writer) {
+        stdin.write((line + "\n").toByteArray(Charsets.UTF_8))
+        stdin.flush()
     }
 
     /** Start the two threads that read what the bridge writes, until its streams end. */

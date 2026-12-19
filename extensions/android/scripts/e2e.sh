@@ -123,14 +123,17 @@ echo "steps that wait in the box: $(box_sql "SELECT count(*) FROM escalations WH
 
 #    A third session, in ~/phone-project, which says one sentence and is idle. The test starts
 #    a session of its own in that directory, and the server then ends this one.
-if [ -n "$PASSWORD" ]; then
-    docker exec "$BOX" su - dev -c "mkdir -p phone-project && cd phone-project && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: hello'" >/dev/null
-else
-    docker exec "$BOX" su - dev -c "mkdir -p phone-project && cd phone-project && $COMMAND start --no-attach -p 'scenario: hello'" >/dev/null
-fi
+#    A session of an earlier run whose server was restarted since still has no end in the
+#    database, although its process is gone. Such rows are told apart by their ids.
 PHONE="FROM sessions WHERE directory = '/home/dev/phone-project'"
-REPLACED="$(box_sql "SELECT id $PHONE AND ended_at IS NULL")"
-[ "$(wc -w <<<"$REPLACED")" -eq 1 ] || { echo "not exactly one session runs in ~/phone-project: $REPLACED" >&2; exit 1; }
+LEFT_OVER="$(box_sql "SELECT id $PHONE AND ended_at IS NULL" | paste -sd' ' -)"
+if [ -n "$PASSWORD" ]; then
+    started="$(docker exec "$BOX" su - dev -c "mkdir -p phone-project && cd phone-project && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: hello'")"
+else
+    started="$(docker exec "$BOX" su - dev -c "mkdir -p phone-project && cd phone-project && $COMMAND start --no-attach -p 'scenario: hello'")"
+fi
+REPLACED="$(sed -n 's/.*calu attach --session \([0-9a-f-]*\).*/\1/p' <<<"$started" | head -1)"
+[ -n "$REPLACED" ] || { echo "no session was started in ~/phone-project: $started" >&2; exit 1; }
 
 # 5. The test. The server's host keys go in as fingerprints, as ssh-keygen prints them.
 HOSTKEYS="$(docker exec "$BOX" bash -c 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done' \
@@ -153,7 +156,7 @@ echo "in the box's database: the bridge test's step is '$DENIED', the screen tes
 
 # 7. The session the test started from the phone: it runs in ~/phone-project, and the one
 #    that ran there before has ended.
-STARTED="$(box_sql "SELECT id $PHONE AND ended_at IS NULL")"
+STARTED="$(box_sql "SELECT id $PHONE AND ended_at IS NULL" | grep -vxF -e "$REPLACED" $(printf -- '-e %s ' $LEFT_OVER) || true)"
 ENDED="$(box_sql "SELECT count(*) $PHONE AND id = '$REPLACED' AND ended_at IS NOT NULL")"
 echo "in ~/phone-project: the session $STARTED runs, the one before it has ended: $ENDED"
 [ "$(wc -w <<<"$STARTED")" -eq 1 ] && [ "$STARTED" != "$REPLACED" ] && [ "$ENDED" -eq 1 ] ||

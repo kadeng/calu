@@ -105,6 +105,36 @@ class TextsTest {
     }
 
     @Test
+    fun aNewSessionWouldEndTheSessionThatRunsInItsDirectory() {
+        val sessions = (1..9).map { session("s$it", where = "buildbox:/srv/p$it") } + listOf(
+            session("gone", where = "buildbox:/srv/gone").copy(stale = true),
+            session("ended", where = "buildbox:/srv/ended", endedAt = "2026-12-03T09:30:00+00:00"),
+            session("far", where = "laptop:/srv/far"),
+        )
+        // Also for more directories than the dialog offers, and with a "/" at the end.
+        assertTrue(sessionRunsIn(sessions, "buildbox", "/srv/p9"))
+        assertTrue(sessionRunsIn(sessions, "buildbox", " /srv/p1/ "))
+        // A longer or shorter path is another directory.
+        assertFalse(sessionRunsIn(sessions, "buildbox", "/srv/p"))
+        assertFalse(sessionRunsIn(sessions, "buildbox", "/srv/p1/sub"))
+        // Nothing runs there: the process is gone, the session ended, or it is another host's.
+        assertFalse(sessionRunsIn(sessions, "buildbox", "/srv/gone"))
+        assertFalse(sessionRunsIn(sessions, "buildbox", "/srv/ended"))
+        assertFalse(sessionRunsIn(sessions, "buildbox", "/srv/far"))
+        assertFalse(sessionRunsIn(sessions, "buildbox", ""))
+    }
+
+    @Test
+    fun anOfferedDirectoryIsNamedByItsLastPart() {
+        assertEquals("api", directoryLabel("/home/kai/api"))
+        assertEquals("api", directoryLabel("/home/kai/api/"))
+        // The root has no last part.
+        assertEquals("/", directoryLabel("/"))
+        // A name that would be drawn in another order shows the sign that does it.
+        assertEquals("⟦RLO⟧ipa", directoryLabel("/home/kai/‮ipa"))
+    }
+
+    @Test
     fun theDirectoriesOfferedForANewSessionAreThoseOfTheAppsServer() {
         val sessions = listOf(
             session("a", where = "buildbox:/home/kai/api"),

@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile.herd
 
+import io.github.kadeng.calu.mobile.chat.BridgeSessionLink
 import io.github.kadeng.calu.mobile.rpc.RpcClient
 import io.github.kadeng.calu.mobile.rpc.RpcClosed
 import io.github.kadeng.calu.mobile.rpc.RpcError
@@ -65,6 +66,45 @@ class BridgeHerdTest {
 
         val (old, _) = herd()
         assertTrue(runCatching { old.waiting() }.exceptionOrNull() is TooOld)
+    }
+
+    @Test
+    fun theGreetingTellsTheHostAndWhetherASessionCanBeStartedInANamedDirectory() = runTest {
+        val (herd, _) = herd(
+            "ide.initialize" to
+                """{"bridge_version":"0.9.5","hostname":"buildbox","capabilities":["herd","start.directory"]}""",
+        )
+        herd.initialize()
+        assertEquals("buildbox", herd.hostname)
+        assertTrue(START_DIRECTORY in herd.capabilities)
+
+        // A bridge of before: no host name, and it would start a session in its own directory.
+        val (older, _) = herd("ide.initialize" to """{"bridge_version":"0.9.1","capabilities":["cwd","ping","herd"]}""")
+        older.initialize()
+        assertEquals("", older.hostname)
+        assertFalse(START_DIRECTORY in older.capabilities)
+    }
+
+    @Test
+    fun aNewSessionIsAskedForWithItsDirectoryAndTakenBackByItsOwnRequest() = runTest {
+        val bridge = ScriptedBridge(
+            mapOf("ide.start" to """{"attached":true,"session_id":"n1"}""", "ide.start.cancel" to """{"cancelled":1}"""),
+        )
+        val link = BridgeSessionLink(bridge.rpc)
+
+        assertEquals("n1", link.start("~/work/api", "Add a health check").getValue("session_id").jsonPrimitive.content)
+        link.start("/srv/api", null)
+        link.cancelStart()
+
+        assertEquals(
+            listOf(
+                "ide.start" to """{"kind":"new","directory":"~/work/api","prompt":"Add a health check"}""",
+                // Without a first message the member is left out: the session then waits for one.
+                "ide.start" to """{"kind":"new","directory":"/srv/api"}""",
+                "ide.start.cancel" to "{}",
+            ),
+            bridge.requests.map { (method, params) -> method to params.toString() },
+        )
     }
 
     @Test

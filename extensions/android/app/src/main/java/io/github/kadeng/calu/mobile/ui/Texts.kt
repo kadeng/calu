@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile.ui
 
+import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.herd.SessionInfo
 import java.time.Duration
@@ -144,6 +145,27 @@ fun knownDirectories(sessions: List<SessionInfo>, host: String): List<String> = 
     .filter { it.isNotBlank() }
     .distinct()
     .take(6)
+
+/**
+ * Whether a listed session runs in [directory] on the app's server, so that a new session
+ * there would end it. A session whose process is gone does not count. The two paths are
+ * compared as written, without a `/` at their end; a directory written with `~` is not
+ * recognised, because the list names the whole path.
+ *
+ * @param sessions The listed sessions.
+ * @param host The name of the app's server in that list; "" if it is not known.
+ * @param directory The directory as the user wrote it.
+ */
+fun sessionRunsIn(sessions: List<SessionInfo>, host: String, directory: String): Boolean {
+    val wanted = directory.trim().trimEnd('/')
+    return wanted.isNotEmpty() && sessions.any {
+        it.endedAt == null && !it.stale && isOnServer(it, host) && it.where.substringAfter(':').trimEnd('/') == wanted
+    }
+}
+
+/** What the chip of an offered directory says: its last part, or all of it if it has none. */
+fun directoryLabel(directory: String): String =
+    neutraliseBidi(directory.trimEnd('/').substringAfterLast('/').ifEmpty { directory })
 
 /**
  * Whether [session] is one of the server the app is connected to. Only such a session can be

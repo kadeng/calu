@@ -2498,8 +2498,8 @@ The automated layers (`extensions/android/README.md`, "Building and testing"):
 
 | Layer | Command | Result |
 |---|---|---|
-| JVM | `dev.sh gradle testDebugUnitTest` | 129 passed. 65 before the chat; 99 with its first version (the chat with a scripted session 16, with a recorded real session 2, the line diff 8, the controller's chat 3, Markdown 5); 30 more with the new session and the second opinion's findings (below) |
-| Emulator, scripted server | `dev.sh gradle connectedDebugAndroidTest` | 36 passed, 4 skipped (the end-to-end tests, which get no server here); 13 of them are chat and new-session cases |
+| JVM | `dev.sh gradle testDebugUnitTest` | 140 passed. 65 before the chat; 99 with its first version (the chat with a scripted session 16, with a recorded real session 2, the line diff 8, the controller's chat 3, Markdown 5); 41 more with the new session and the findings of the two review passes (below) |
+| Emulator, scripted server | `dev.sh gradle connectedDebugAndroidTest` | 37 passed, 4 skipped (the end-to-end tests, which get no server here); 14 of them are chat and new-session cases |
 | End to end, no password | `scripts/e2e.sh` | 5 passed: one step denied through the bridge, one allowed through the list, three allowed on their cards in the chat, a message sent and answered ("Echo: …"); a session started from the session list in `~/phone-project` with the first message "scenario: hello", written to and answered, and the recorded turns of the session it replaced read. The five decisions and the two sessions of `~/phone-project` read back from the box's database |
 | End to end, calu user password | `scripts/e2e.sh --password` | 5 passed, the same |
 | calu's unit suite | `uv run pytest -q -n 8` | 4106 passed, 1 skipped, 6 xfailed, 1 failed: `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`, which fails in parallel runs and passes alone, as before this branch |
@@ -2578,6 +2578,35 @@ before anything was changed. Numbers are the review's.
 
 Two of the review's proposed tests are not written: a rotated screen, and a lost connection
 between the bridge and its session in the end-to-end run.
+
+**A second pass of the same review** on the commits `205c5f4e` and `8dc53a16`. It found the
+two assumptions of the new attach sequence to hold in the bridge (an event is replayed or
+sent live, never both; nothing of an attachment follows the answer to its detach, also when
+the drain time runs out), the suspending diff to keep the events in order, and the new line
+diff correct at its borders. Its findings, again checked one by one:
+
+| Finding | Checked | What came of it |
+|---|---|---|
+| 1. Between the two attaches of a rebuild, the answer to the detach could be applied before an event the first attachment had sent, which was then shown twice | true: `RpcClient.request` returns without waiting if the answer is there when its write returns | fixed: the chat lets the listener have its turn before it drops what the first attachment sent. `missingEventsRebuildTheTranscript` fails without it |
+| 2. Requests were written on a pool of threads and could overtake each other; the detach of a chat closed two chats ago was not waited for | true for the pool; the second follows from it | fixed: one writer, in the order of the calls (`SshBridge`). Not tested: it needs real threads |
+| 3. A chat closed while the server starts or continues its session left the request standing: the next chat waited behind it for minutes, and the server started a session nobody opens. Also: a detach can slip between the two steps of a resume in the bridge's `_attach` | true | the first fixed: the closed chat sends `ide.start.cancel` before its detach. `aChatClosedWhileTheServerStartsItsSessionTakesTheRequestBack`. The second is the bridge's, as old as the resume through `ide.attach` and the same for the editor plugins; left |
+| 4. A reconnect turned "the server lost its connection" into "this session has ended" | true | fixed. `aLinkTheServerLostStaysLostWithItsCauseAfterAReconnect` |
+| 5. A reconnect replaced the server's reason for refusing a new session by "the connection ended while the session was being started" | true | fixed. `afterAReconnectAnUnstartedSessionIsNotAskedForAgainAndARefusalStays` |
+| 6. The dialog's warning missed a seventh directory and a path with `/` at its end, and showed for a session whose process is gone; the dialog could not scroll | true | fixed. `aNewSessionWouldEndTheSessionThatRunsInItsDirectory`, `anOfferedDirectoryIsNamedByItsLastPart`. The scrolling was not looked at on a small screen |
+| 7. `directory` took `~name` (another user's home), `..` parts and a NUL character. It also lets an SSH key that is bound to `calu ide --cwd <project>` start a session in any directory the server serves | true | the first three are refused now (`test_a_start_names_the_directory_the_session_works_in`). The last is so and stays: such a key could already attach every session of the host and decide every waiting step of the database, and the server still decides which directories it serves. Named in the design note |
+| 8. After one waiting step was decided, the list jumped to the end, past another one that waits further down | true | fixed: a list that follows goes to the next waiting step, counted from what is on screen, and to the end if none waits there. `whileAWaitingStepIsOnScreenTheListHoldsStillAndThenGoesToTheNextOne` |
+| 9. The list's own scrolls could switch the following off | true | fixed: the list stops following only where a scroll left it elsewhere than its own scroll put it |
+| 10. A session the server continued inherited the place and the "not following" of the ended one | true | fixed: the saved place belongs to one session's transcript. No test |
+| 11. The newest entry, if it was a waiting step, did not hold the list: a queued message or the keyboard moved it | true | fixed with 8: every waiting step holds the list while its card is on screen |
+| 12. A denied Agent call of a running session still offered "Show what the subagent does": the view model records the task at the call | true; the fix of the first round covered only the recorded history | fixed: not after a checker's or the user's denial. `aStepThatWaitsInASubagentIsFoundFromTheMainTranscript` |
+| 13. A card without a tool input showed the line that opens it, dead | true | fixed |
+| 14. A message on its way at a disconnect could report its failure on the connection screen | true | fixed. `aMessageThatWasOnItsWayAtADisconnectReportsNothing` |
+| 15 to 18. Four tests of the first round passed without their fix: the order of detach and attach, lines after the overflow, listening only after the detach, the hold of the list | true for all four | each now fails without its fix: a detach that the scripted bridge holds back, a collector that makes room before the late line, an event sent during the detach, and entries that arrive while a card is on screen |
+
+Tests the review asked for and that are still missing: a rebuild over the real `RpcClient`
+with a writer on another thread; two reports of the watch while the lists are read; the
+transcript beyond 1000 entries; a question card that leaves the screen and comes back; a
+rotated screen.
 
 A defect of the tests, found on the way: with several waiting steps, "the last note field"
 is not a fixed card. The first action scrolls the list, and the second action then finds

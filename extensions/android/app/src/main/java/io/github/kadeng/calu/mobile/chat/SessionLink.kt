@@ -41,7 +41,7 @@ interface SessionLink {
      * session that runs in the same directory is ended by the new one.
      *
      * @param directory Where the session works: an absolute path on the server, or one that
-     *   begins with `~`.
+     *   begins with `~/`, the home of the SSH user there.
      * @param prompt The first message to Claude; null starts a session that waits for one.
      * @return As [attach]: `session_id` is the new session.
      * @throws io.github.kadeng.calu.mobile.rpc.RpcError if no server runs, or the server
@@ -49,6 +49,13 @@ interface SessionLink {
      * @throws io.github.kadeng.calu.mobile.rpc.RpcClosed if the connection ended.
      */
     suspend fun start(directory: String, prompt: String?): JsonObject
+
+    /**
+     * Take back a request of this connection that still waits for the calu server to start a
+     * session: a [start], or an [attach] of an ended session. The request then fails, and no
+     * server starts a session nobody waits for. Without such a request it does nothing.
+     */
+    suspend fun cancelStart()
 
     /** Detach from the attached session. Its events stop. */
     suspend fun detach()
@@ -95,6 +102,10 @@ class BridgeSessionLink(private val rpc: RpcClient) : SessionLink {
             prompt?.let { put("prompt", it) }
         }
         return rpc.request("ide.start", params) as? JsonObject ?: JsonObject(emptyMap())
+    }
+
+    override suspend fun cancelStart() {
+        rpc.request("ide.start.cancel")
     }
 
     override suspend fun detach() {

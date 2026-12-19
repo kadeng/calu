@@ -11,6 +11,7 @@ import io.github.kadeng.calu.state.Item
 import io.github.kadeng.calu.state.MAIN
 import io.github.kadeng.calu.state.UserItem
 import io.github.kadeng.calu.state.ViewEvent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -121,10 +122,12 @@ class ChatSessionTest {
     @Test
     fun anAttachDetachesFirstSoThatNothingOfAnEarlierAttachmentIsTakenForTheNewOne() = runTest {
         val link = FakeSessionLink().apply { recorded += asked("Hello", 1) }
-        // An event that is on the connection before the chat's attach: it belongs to whatever
-        // was attached before, and nobody listens yet.
-        link.emit(said("From the session shown before.", 900))
-        link.recorded.removeLast()
+        // The session attached before still sends an event while the detach is answered. It
+        // belongs to that session. A chat that listened before it detached would take it.
+        link.whileDetaching = {
+            link.emit(said("From the session shown before.", 900))
+            link.recorded.removeLast()
+        }
         val chat = chat().apply { follow(link) }
         runCurrent()
 
@@ -397,13 +400,19 @@ class ChatSessionTest {
         }
         // While the first of the two attaches is answered, the session says one thing more.
         // The second attach replays it, so what the first attachment sent live is dropped.
-        after.whileAttaching = { after.emit(said("And this.", 41)) }
+        after.whileAttaching = {
+            after.emit(said("And this.", 41))
+            // And one thing more while the detach between the two attaches is answered. The
+            // answer is there before the chat's listener had its turn with that event; the
+            // chat waits for the listener before it drops what the first attachment sent.
+            after.whileDetaching = { after.emit(said("And this too.", 42)) }
+        }
         chat.follow(after)
         runCurrent()
 
         assertEquals(listOf("s1" to 1, "s1" to 0), after.attached)
         assertEquals(listOf("detach", "attach s1", "detach", "attach s1"), after.log)
-        assertEquals(listOf("claude: Much later.", "claude: And this."), chat.texts())
+        assertEquals(listOf("claude: Much later.", "claude: And this.", "claude: And this too."), chat.texts())
         assertEquals(listOf("session.history"), after.calls.map { it.first })
     }
 
@@ -541,6 +550,71 @@ class ChatSessionTest {
         runCurrent()
         assertEquals(2, link.started.size)
         assertEquals(ChatPhase.Attached, chat.state.phase)
+    }
+
+    @Test
+    fun aChatClosedWhileTheServerStartsItsSessionTakesTheRequestBack() = runTest {
+        val link = FakeSessionLink().apply { holdStart = CompletableDeferred() }
+        val chat = newChat("Add a health check")
+        chat.follow(link)
+        runCurrent()
+        assertEquals(listOf("detach", "start ~/work/api"), link.log)
+        assertEquals(ChatPhase.Attaching, chat.state.phase)
+
+        // The bridge answers no detach while it waits for the server, and the server would
+        // start a session that nobody opens.
+        chat.close()
+        runCurrent()
+        assertEquals(listOf("detach", "start ~/work/api", "cancel start", "detach"), link.log)
+    }
+
+    @Test
+    fun afterAReconnectAnUnstartedSessionIsNotAskedForAgainAndARefusalStays() = runTest {
+        // The request was on its way when the connection ended: it may have started the session.
+        val first = FakeSessionLink().apply { holdStart = CompletableDeferred() }
+        val waiting = newChat("Add a health check").apply { follow(first) }
+        runCurrent()
+        waiting.offline()
+        val second = FakeSessionLink()
+        waiting.reconnected(second) { false }
+        runCurrent()
+        assertEquals(ChatPhase.Failed(START_INTERRUPTED), waiting.state.phase)
+        assertEquals(emptyList<String>(), second.log)
+
+        // The server had refused the start before the connection ended: its reason stays.
+        val refusing = FakeSessionLink().apply { failure = RpcError(-32014, "/srv/api is not a directory on buildbox") }
+        val refused = newChat("Add a health check").apply { follow(refusing) }
+        runCurrent()
+        refused.offline()
+        val third = FakeSessionLink()
+        refused.reconnected(third) { false }
+        runCurrent()
+        assertEquals(ChatPhase.Failed("/srv/api is not a directory on buildbox"), refused.state.phase)
+        assertEquals(emptyList<String>(), third.log)
+
+        // "Try again" is the user's request.
+        refused.follow(third)
+        runCurrent()
+        assertEquals(listOf("detach", "start ~/work/api"), third.log)
+        assertEquals(ChatPhase.Attached, refused.state.phase)
+    }
+
+    @Test
+    fun aLinkTheServerLostStaysLostWithItsCauseAfterAReconnect() = runTest {
+        val first = FakeSessionLink()
+        val chat = chat().apply { follow(first) }
+        runCurrent()
+        first.emit(ViewEvent("ui.link", jsonOf("state" to "lost", "session_id" to "s1", "cause" to "revoked", "message" to "…")))
+        runCurrent()
+        assertEquals(ChatStatus.Lost, chatStatus(chat.state))
+        chat.offline()
+
+        // The session runs; the chat still says what happened and leaves the attach to the user.
+        val second = FakeSessionLink()
+        chat.reconnected(second) { true }
+        runCurrent()
+        assertEquals(ChatStatus.Lost, chatStatus(chat.state))
+        assertEquals(emptyList<String>(), second.log)
     }
 
     @Test

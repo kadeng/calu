@@ -591,11 +591,14 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
    steps that wait as cards, an input and a stop button, and a new session is started from
    the session list ("New session": `ide.start` with a `directory`, which the bridge
    announces as the capability `start.directory`; an older calu on the server shows no such
-   button). `test-plan.md` AW has the runs and, finding by finding, what a second opinion
-   of Gemini Neon found in the first version and what came of it: emulator and SSH box
-   only, scripted sessions, no real phone. Open there: a rotated screen and a lost
-   connection between `calu ide` and its session have no test, and whether a long
-   transcript stays smooth while text streams was not measured. That branch starts at
+   button). `test-plan.md` AW has the runs and, finding by finding, what two passes of a
+   second opinion of Gemini Neon found and what came of it: emulator and SSH box only,
+   scripted sessions, no real phone. Open there: a rotated screen and a lost connection
+   between `calu ide` and its session have no test, and whether a long transcript stays
+   smooth while text streams was not measured. Left on purpose, and the bridge's own: a
+   detach can slip between the two steps of a resume in `Bridge._attach`, and `ide.start`
+   with `directory` lets a key bound to `calu ide --cwd <project>` start a session in any
+   directory the server serves (design note 10.5). That branch starts at
    `main` and does not hold the work of `feature/review-context-and-diagnostics`
    (requirements 114 to 117); both add to the end of `REQUIREMENTS.md`, to the head of the
    decision table in `PLAN.md` and to the end of `test-plan.md`, so the second merge has

@@ -302,8 +302,11 @@ class EndToEndTest {
     fun aSessionIsStartedFromThePhoneAndTheOneItReplacedShowsItsHistory() = connected { app ->
         fun state() = app.controller.state.value
         fun main() = state().chat?.view?.items?.get(MAIN).orEmpty()
-        fun there(running: Boolean) =
-            state().sessions.filter { it.where.endsWith(":$START_DIRECTORY") && (it.endedAt == null) == running }
+        // A session whose process is gone (an earlier run's, after the server was restarted)
+        // has no end in the list and does not run.
+        fun there(running: Boolean) = state().sessions.filter {
+            it.where.endsWith(":$START_DIRECTORY") && !it.stale && (it.endedAt == null) == running
+        }
 
         compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
         compose.waitUntil(30_000) { there(running = true).size == 1 }

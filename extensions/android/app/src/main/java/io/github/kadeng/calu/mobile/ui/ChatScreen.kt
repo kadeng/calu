@@ -101,7 +101,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, controller: Controller) {
     // A session the server continued is a new one, with other subagents: back to the main transcript.
-    var agent by rememberSaveable(chat.view.session.sessionId ?: chat.session.id) { mutableStateOf(MAIN) }
+    val shown = chat.view.session.sessionId ?: chat.session.id
+    var agent by rememberSaveable(shown) { mutableStateOf(MAIN) }
     val back = { if (agent != MAIN) agent = MAIN else controller.closeChat() }
     BackHandler(onBack = back)
     val rows = remember(chat.session.id) { TranscriptRows() }
@@ -158,7 +159,9 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
             if (link !is Link.Online) OfflineLine(link, controller)
-            places.SaveableStateProvider(agent) {
+            // The place belongs to a transcript of one session: a session the server continued
+            // starts at its end and follows it.
+            places.SaveableStateProvider("$shown/$agent") {
                 Transcript(
                     entries,
                     queue = if (agent == MAIN) chat.view.queue else emptyList(),
@@ -178,9 +181,11 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
  * The list stays at its end while entries arrive, as long as the user has not scrolled away
  * from it. After the user scrolled up, a button at the lower edge returns to the end.
  *
- * While the card of a step that waits is on screen and newer entries exist, the list does not
- * move by itself: a new entry would push that step's Deny and Allow away, and those of the
- * next step under the finger. The button at the lower edge shows that more arrived.
+ * While the card of a step that waits is on screen, the list does not move by itself: a new
+ * entry would push that step's Deny and Allow away, and those of the next step under the
+ * finger. The button at the lower edge shows that more arrived. When that step is decided
+ * and another one waits further down, the list goes to that one and not past it to the end.
+ * A chat that opens with steps waiting shows the oldest of them.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -202,31 +207,56 @@ private fun Transcript(
     // newest entry's id tells that one arrived.
     val grown = (newest?.row?.text?.length ?: 0) + (newest?.row?.detail?.length ?: 0) +
         ((newest?.item as? ToolItem)?.let { chat.diffs[it.toolUseId]?.size } ?: 0)
-    // The steps that wait above the newest entry, by entry id; while one of them is on
-    // screen the list holds still.
+    // The steps that wait in this transcript: entry id -> its place in the list. While the
+    // card of one of them is on screen the list holds still.
     val waiting by rememberUpdatedState(
         remember(entries) {
-            entries.dropLast(1).filter { it.row.escalation?.status == EscalationStatus.OPEN }.mapTo(HashSet()) { it.item.id }
+            entries.withIndex()
+                .filter { it.value.row.escalation?.status == EscalationStatus.OPEN }
+                .associate { it.value.item.id to it.index }
         },
     )
     val held by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key in waiting } } }
+    val more by remember { derivedStateOf { held && list.canScrollForward } }
+    val last by rememberUpdatedState(end)
+
+    /**
+     * Where a list that follows goes: to the next step that waits, counted from what is on
+     * screen, and to the end if none waits there. A step the user scrolled past is not gone
+     * back to.
+     */
+    fun goal(): Int = waiting.values.filter { it >= list.firstVisibleItemIndex }.minOrNull() ?: last
+
+    // Where the list's own last scroll left it: first visible entry and its offset.
+    val placed = remember { arrayOfNulls<Pair<Int, Int>>(1) }
+
+    /** Scroll to [index] as the list's own doing, which does not count as the user leaving the end. */
+    suspend fun go(index: Int, animated: Boolean = false) {
+        if (animated) list.animateScrollToItem(index) else list.scrollToItem(index)
+        placed[0] = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+    }
     LaunchedEffect(list) {
-        // Only the end of a scroll says where the user left the list; a list that was just
-        // put back where it was has not been laid out yet.
+        // The end of a scroll says where the list was left. At its end it follows again.
+        // Elsewhere it stops following, unless it is where its own scroll put it: a scroll
+        // to a waiting step, or one to an end that has moved on meanwhile. A list that was
+        // just put back where it was has not been laid out yet, so only a scroll that ended
+        // counts.
         var scrolling = false
         snapshotFlow { list.isScrollInProgress }.collect { now ->
-            if (scrolling && !now) follow = !list.canScrollForward
+            if (scrolling && !now) {
+                val here = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+                if (!list.canScrollForward) follow = true else if (here != placed[0]) follow = false
+            }
             scrolling = now
         }
     }
     LaunchedEffect(end, newest?.item?.id, grown, waiting) {
-        if (follow && !held && end > 0) list.scrollToItem(end)
+        if (follow && !held && end > 0) go(goal())
     }
     // The keyboard makes the list shorter: its end stays in view then, as in any chat.
-    val last by rememberUpdatedState(end)
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.viewportSize.height }.collect {
-            if (follow && !held && last > 0) list.scrollToItem(last)
+            if (follow && !held && last > 0) go(goal())
         }
     }
     Box(modifier.fillMaxWidth()) {
@@ -252,11 +282,11 @@ private fun Transcript(
             item(key = "end") { Spacer(Modifier.height(1.dp)) }
         }
         // Not while the keyboard is open: the list is short then, and the button would cover it.
-        if ((!follow || (held && list.canScrollForward)) && !WindowInsets.isImeVisible) {
+        if ((!follow || more) && !WindowInsets.isImeVisible) {
             SmallFloatingActionButton(
                 onClick = {
                     follow = true
-                    scope.launch { list.animateScrollToItem(end) }
+                    scope.launch { go(end, animated = true) }
                 },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).testTag(Tags.TO_END),
             ) {

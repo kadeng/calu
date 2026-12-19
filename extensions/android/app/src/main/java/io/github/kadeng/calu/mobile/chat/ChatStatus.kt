@@ -100,13 +100,16 @@ fun stepsWaitingIn(view: ViewState, tab: String): Int =
  * How many steps wait for the user in the transcript of the subagent a tool call started.
  *
  * @param tool The tool call of a transcript entry; null for an entry that is none.
- * @return Null if [tool] started no subagent, or if the view holds no transcript of that
- *   subagent: a call that was refused, or one of the recorded history. Then nothing can be
- *   shown for it.
+ * @return Null if [tool] started no subagent whose transcript the view holds: it is no such
+ *   call; a checker denied it, or the user did when it was put to them; or it is a call of
+ *   the recorded history, of which the view has no transcript. For a denied call the view
+ *   holds the task the subagent was to get and nothing else, so no line leads there.
  */
 fun waitingInSubagent(view: ViewState, tool: ToolView?): Int? {
     if (tool == null || !isAgentLaunch(tool.name) || view.items[tool.toolUseId].isNullOrEmpty()) return null
-    return stepsWaitingIn(view, tool.toolUseId)
+    val denied = tool.check?.decision == "DENY" ||
+        view.escalations.values.any { it.toolUseId == tool.toolUseId && it.status == EscalationStatus.DENY }
+    return if (denied) null else stepsWaitingIn(view, tool.toolUseId)
 }
 
 /** Whether the session takes a message or a decision now: it is attached and has not ended. */

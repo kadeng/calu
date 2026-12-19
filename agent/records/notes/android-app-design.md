@@ -208,9 +208,17 @@ three times.
     The bridge replays an event or sends it live, never both (`calu.ide.link`), so every
     event that arrives is applied. A comparison with the snapshot's `last_seq` would drop
     an event the session had counted before it sent it. The controller keeps the detach of
-    the chat it closed last and hands it to the next chat: two requests sent at once could
-    reach the bridge in the other order, and a detach that arrives second detaches the new
-    chat.
+    the chat it closed last and hands it to the next chat, so that the new chat's requests
+    follow it. `SshBridge` writes the lines with one writer in the order of the calls; on a
+    pool of threads a later request could be written first.
+  - An answer can be at hand before the chat's listener had its turn with an event that
+    was sent before it (`RpcClient.request` does not wait if the answer is there when its
+    write returns). Where the chat drops what an attachment sent, between the two attaches
+    of a rebuild, it lets the listener run first (`yield`).
+  - A chat that is closed while it attaches sends `ide.start.cancel` before its detach. The
+    bridge may be waiting for the calu server to start or continue the session, for
+    minutes; it answers no detach before that, and the server would start a session nobody
+    opens.
   - The replay of an attach and the diff of an edit are computed on a background
     dispatcher. The events are still taken one after another.
   - After a lost SSH connection the controller hands it the new connection
@@ -284,9 +292,16 @@ user's description. Choices that are not obvious from it:
 - The card shows calu's rendering of the step and, behind a line that opens, the tool's
   input as Claude sent it (`literalToolInput`): the user sees what they approve without
   relying on the rendering.
-- While the card of a waiting step is on screen and newer entries exist, the list does not
-  follow its end. A new entry would move another step's Allow under the finger. The button
-  that returns to the end shows that more arrived.
+- While the card of a waiting step is on screen, the list does not move by itself. A new
+  entry would move another step's Allow under the finger. The button that returns to the
+  end shows that more arrived.
+- A list that follows goes to the next waiting step, counted from what is on screen, and to
+  the end if none waits there. So a chat that opens with steps waiting shows the oldest of
+  them, and after a decision the list goes to the next step and not past it. A step the
+  user scrolled past is not gone back to.
+- The list stops following when a scroll leaves it elsewhere than its end and elsewhere
+  than its own last scroll put it. Its own scrolls to a waiting step end before the end of
+  the list and must not count as the user leaving.
 - While a step waits, the input offers no stop button: it would sit below the card's Allow,
   and the turn ends by denying the step.
 - A step that waits in a subagent has its card in that subagent's transcript. The line of
@@ -316,7 +331,7 @@ conversation is half of it, so Claude added the start.
 
 | Rule | Why |
 |---|---|
-| `ide.start` takes `directory`: an absolute path, or one that begins with `~` (the home of the bridge's user) | The app's bridge runs in the SSH user's home and has no project workspace. Other clients leave the member out and get the workspace as before |
+| `ide.start` takes `directory`: an absolute path, or one that begins with `~/` (the home of the bridge's user), without a `..` part | The app's bridge runs in the SSH user's home and has no project workspace. Other clients leave the member out and get the workspace as before. `~name` would be another user's home, and a `..` part could name a directory of another server's than the one whose directory the path begins with |
 | The bridge announces `start.directory`; the app shows "New session" only then | An older bridge ignores the member and would start the session in the home directory |
 | `ide.initialize` returns `hostname`; the dialog offers the directories of the listed sessions of that host | The list names the sessions of every host that uses the database; a directory of another host may not exist here |
 | A tap on a listed session opens the chat only if it runs on that host and its process is not gone; otherwise its recorded turns | `ide.attach` reaches only the bridge's own host. Before this rule every running session opened the chat, and one of another host could no longer show its history |
@@ -326,3 +341,10 @@ conversation is half of it, so Claude added the start.
 The server decides whether the directory is one it serves and whether it exists
 (`calu.serve`, D243); its refusal is shown in the chat with "Try again". The phone has no
 file browser of the server.
+
+What `directory` widens: an SSH key that is bound to `calu ide --cwd <project>` in
+`authorized_keys` could start sessions in that project only; it can now start one in any
+directory the user's calu server serves, and with the default setting that ends the session
+running there. Such a key could already attach every session of the host and decide every
+waiting step of the database, so the bridge was no boundary between a user's projects
+before either. A boundary of that kind would be a setting of the bridge, and none exists.
