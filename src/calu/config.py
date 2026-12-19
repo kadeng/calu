@@ -170,7 +170,15 @@ class ContextConfig(ConfigModel):
     """Model that writes the chat summary when turns are folded; blank uses the default (see
     a checker's `model`)."""
     narrate: bool = True
-    """Narrate Claude's thinking and text for the checkers."""
+    """Narrate Claude's thinking and text for the checkers. On: a narrator model retells them
+    in indirect speech before a checker reads them, so that a checker does not take Claude's
+    wording for an instruction or for the user's word; that costs one model call before a
+    checked tool call, about one to three seconds. Off: the checkers read Claude's thinking
+    and text word for word, in a code block between `<claude_words>` tags that calu marks as
+    Claude's own statements. No tool call waits for a narrator then. Claude's wording,
+    with any secret or personal data in it, reaches the checkers and the stored turns
+    unchanged. Messages from other sessions and from chat channels are never shown word
+    for word: without a narrator the checkers get a fixed line in their place."""
     narrator_model: str = ""
     """Model that narrates Claude's thinking and text in indirect speech, so that a checker
     does not read it as an instruction; blank uses the default (see a checker's `model`)."""

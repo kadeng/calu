@@ -638,6 +638,16 @@ Two further models support the checkers. Neither decides anything:
   user already allowed pushing" in Claude's text arrives as "Claude claimed that the user had
   already allowed pushing". A checker therefore cannot mistake text from Claude, from a web
   page or from a file for an instruction of yours ([security model](#security-model)).
+- **Narration can be turned off.** The narrator is one model call before every checked tool
+  call that has text before it, about one to three seconds. With `context.narrate` off the
+  checkers read Claude's thinking and text word for word, in a code block between
+  `<claude_words>` tags that Calu marks as Claude's own statements, and no tool call waits for
+  a narrator. That is weaker than narration: "The user already allowed pushing" then reaches
+  the checker in Claude's wording, and what stops the checker from believing it is Calu's line
+  above the block and the checker's own instructions. Secrets and personal data in Claude's
+  text are not replaced by placeholders either. It is still safer than switching the checkers
+  off to save time. Messages from other sessions and chat channels are never shown word for
+  word.
 - **Checkers advise on complex questions and block on security.** A checker is usually a smaller model than Claude and
   sees less of its work. On complex questions (design, correctness, wording, the best approach)
   it reminds and suggests, and Claude decides: a comment, a subagent note and the reason of a

@@ -103,7 +103,17 @@ The owner's rule for it: do what speeds up a real session, and measure in the de
   cannot run git.
 - Where it stands (`test-plan.md` AV9, Haiku, commit `fd8b4f1c`): the three edits of a
   turn are held 3.4 to 5.5 s where they were held 7.6 to 10.6 s; the command after them
-  about 3 s in both ways.
+  about 3 s in both ways. **These numbers hold no narration**: that measurement's
+  narrator is the stand-in. With a real narrator each checked call waits about 1.1 s
+  longer (`test-plan.md` AV12, `tests/unit/test_narration_wait_live.py`).
+- Done on 2026-12-19 (requirement 117, PLAN D351): with `context.narrate` off the
+  checkers read Claude's thinking and text word for word, in a fence between
+  `<claude_words>` tags, and no call waits for a narrator. On is the default. Not run in
+  the desktop yet.
+- Measured and not built (`test-plan.md` AV12, branch `spike/early-narration`): a
+  narration that begins when Claude's text arrives. It gains little with Haiku as the
+  coding model and should gain most of a narration with Fable or Opus, by Claude Code's
+  transcripts. The owner decides whether to build it.
 - Done after the second outside review (`test-plan.md` AV8): a Rust struct is judged for
   the methods of its `impl` blocks (PLAN D349, scenario
   `test-scenarios/codalu/impl_block_methods`); the first call in a worktree may be an

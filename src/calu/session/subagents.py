@@ -493,7 +493,8 @@ async def _review_task(session: Session, step: Step) -> CheckDecision:
     Args:
         session: The session.
         step: An Agent or Task call, or a `SendMessage` to one of the session's subagents;
-            its `narration` holds Claude's narrated thinking and text before the call.
+            its `narration` holds Claude's narrated thinking and text before the call, or
+            with `verbatim` Claude's own words.
 
     Returns:
         The decision about the step.
@@ -506,6 +507,7 @@ async def _review_task(session: Session, step: Step) -> CheckDecision:
             kind="start",
             background=runs_in_background(step.tool_input),
             narration=step.narration,
+            verbatim=step.verbatim,
         )
         who = f"Task for subagent {safe_name(step.tool_use_id or 'new')}"
     else:
@@ -516,6 +518,7 @@ async def _review_task(session: Session, step: Step) -> CheckDecision:
             prompt=_message_text(step.tool_input),
             kind="message",
             narration=step.narration,
+            verbatim=step.verbatim,
         )
         who = f"Message to subagent {safe_name(target)}"
     try:

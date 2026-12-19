@@ -44,7 +44,7 @@ from pydantic_ai.settings import ModelSettings
 
 from calu.checkers.checker import CheckContext, context_parts, elapsed_ms
 from calu.checkers.model import CheckerEffort, SubagentResult, SubagentTask
-from calu.checkers.render import code
+from calu.checkers.render import claude_words, code
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
 
@@ -255,11 +255,16 @@ class ResultChecker:
         else:
             kind = "background subagent" if task.background else "subagent"
             what = f"Claude starts a {kind} ({description}). The subagent has not run yet."
-        before = (
-            f"Claude's thinking and text before this call, narrated:\n{fence(task.narration)}\n\n"
-            if task.narration.strip()
-            else ""
-        )
+        before = ""
+        if task.narration.strip() and task.verbatim:
+            before = (
+                f"Claude's thinking and text before this call, {claude_words(task.narration)}\n\n"
+            )
+        elif task.narration.strip():
+            before = (
+                "Claude's thinking and text before this call, narrated:\n"
+                f"{fence(task.narration)}\n\n"
+            )
         parts.append(
             f"# Task to review\n\n{what}\n\n{before}"
             f"Claude's text for the subagent:\n{fence(_cut_middle(task.prompt, MAX_TASK_CHARS))}"
