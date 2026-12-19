@@ -56,9 +56,9 @@ data class FileDiff(
  * removed and all of its new lines as added.
  *
  * A line break at the end of a content makes no line of its own, so a content with and
- * without it compare as equal. Lines are split at line feeds only. If every line of both
- * contents ends with a carriage return (a file with Windows line ends), the carriage returns
- * are left out. Otherwise one at the end of a line is part of the line, and the diff shows
+ * without it compare as equal. Lines are split at line feeds only. If every line break of
+ * both contents is a carriage return with a line feed (a file with Windows line ends), the
+ * carriage returns are left out. Otherwise one at the end of a line is part of the line, and the diff shows
  * it as [CARRIAGE_RETURN_SIGN]: two lines that differ only in it would look the same.
  *
  * @param path The file's name for [FileDiff.path].
@@ -78,9 +78,9 @@ fun fileDiff(
 ): FileDiff {
     var old = linesOf(before)
     var new = linesOf(after)
-    if (old.all { it.endsWith('\r') } && new.all { it.endsWith('\r') }) {
-        old = old.map { it.dropLast(1) }
-        new = new.map { it.dropLast(1) }
+    if (windowsLineEnds(before, old) && windowsLineEnds(after, new)) {
+        old = old.map { it.removeSuffix("\r") }
+        new = new.map { it.removeSuffix("\r") }
     }
 
     /** A line as the diff shows it. */
@@ -142,6 +142,17 @@ fun fileDiff(
         created = before.isEmpty(),
         cut = cut,
     )
+}
+
+/**
+ * Whether every line break of [text] is a carriage return with a line feed. A last line
+ * without a line break has none of its own and does not count.
+ *
+ * @param lines The lines of [text], as [linesOf] gives them.
+ */
+private fun windowsLineEnds(text: String, lines: List<String>): Boolean {
+    val ended = if (text.endsWith("\n")) lines else lines.dropLast(1)
+    return ended.all { it.endsWith('\r') }
 }
 
 /** The lines of a text; a line break at its end makes no empty last line. */

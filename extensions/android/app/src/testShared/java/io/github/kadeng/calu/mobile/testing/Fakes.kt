@@ -257,7 +257,16 @@ class FakeSessionLink : SessionLink {
      */
     var whileAttaching: (() -> Unit)? = null
 
-    /** What the app did on the connection, in order: "detach", "attach <id>", "start <directory>". */
+    /** If set, a detach runs it once before it answers: what the session still sends before the detach takes effect. */
+    var whileDetaching: (() -> Unit)? = null
+
+    /** If set, every detach waits for it before it answers: a bridge that is slow, or busy with a start. */
+    var holdDetach: CompletableDeferred<Unit>? = null
+
+    /** If set, a start waits for it before it answers: the calu server has not started the session yet. */
+    var holdStart: CompletableDeferred<Unit>? = null
+
+    /** What the app did on the connection, in order: "detach", "attach <id>", "start <directory>", "cancel start". */
     val log = mutableListOf<String>()
 
     /** The result of `session.history`. */
@@ -356,16 +365,29 @@ class FakeSessionLink : SessionLink {
     override suspend fun start(directory: String, prompt: String?): JsonObject {
         started.add(directory to prompt)
         log.add("start $directory")
+        holdStart?.await()
         fail()
         if (prompt != null) recorded.add(sessionEvent("user.input", recorded.size + 1, "text" to prompt))
         return announced(answer("started-${started.size}", 0))
     }
 
+    override suspend fun cancelStart() {
+        log.add("cancel start")
+    }
+
+    /**
+     * The detach is answered at once unless [holdDetach] is set. What [whileDetaching] emits
+     * is handed to the listeners before the answer, but they have not run when this returns:
+     * a real answer, too, can be there before the listeners had their turn.
+     */
     override suspend fun detach() {
         detached += 1
         log.add("detach")
-        // What the session sent before the detach has reached its listeners by now.
-        yield()
+        whileDetaching?.let {
+            whileDetaching = null
+            it()
+        }
+        holdDetach?.await()
     }
 
     override suspend fun call(method: String, params: JsonObject): JsonElement {

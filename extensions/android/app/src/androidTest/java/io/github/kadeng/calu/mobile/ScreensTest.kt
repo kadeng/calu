@@ -496,6 +496,55 @@ class ScreensTest {
     }
 
     @Test
+    fun whileAWaitingStepIsOnScreenTheListHoldsStillAndThenGoesToTheNextOne() {
+        fun step(key: String): Array<Pair<String, Any?>> = arrayOf(
+            "escalation_id" to key,
+            "tool_name" to "Bash",
+            "tool_input" to jsonOf("command" to "./deploy.sh $key"),
+            "reason" to "Deploys $key.",
+            "rendered" to "```\n./deploy.sh $key\n```",
+        )
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            chat.sessionState = "escalated"
+            chat.escalations += jsonOf(*step("e1"))
+        }
+
+        /** Six entries, each several lines high: together more than a screen. */
+        fun later(from: Int, word: String) = (from until from + 6).forEach {
+            val text = "$word, part ${it - from + 1}.\n\nA second paragraph.\n\nA third paragraph."
+            herd.chat.emit(sessionEvent("assistant.text", it, "text" to text, "message_id" to "m$it"))
+        }
+        online(herd)
+        openChat()
+        compose.onNode(inStep("e1", Tags.ALLOW)).assertIsDisplayed()
+
+        // Newer entries arrive below the card. Its buttons stay where they are, and the
+        // button at the lower edge shows that there is more.
+        later(20, "Meanwhile")
+        compose.await(Tags.TO_END)
+        compose.onNode(inStep("e1", Tags.ALLOW)).assertIsDisplayed()
+        compose.onAllNodesWithText("Meanwhile, part 6.", substring = true).assertCountEquals(0)
+
+        // A second step waits further down, and more is said after it.
+        herd.chat.emit(sessionEvent("escalation.request", 30, *step("e2")))
+        later(40, "Afterwards")
+        compose.waitForIdle()
+        compose.onNode(inStep("e1", Tags.ALLOW)).assertIsDisplayed()
+
+        // The first step is decided: the list goes to the second one, not past it to the end.
+        herd.chat.emit(sessionEvent("escalation.resolved", 50, "escalation_id" to "e1", "decision" to "allow"))
+        compose.waitUntil(5_000) { compose.onAllNodes(inStep("e2", Tags.ALLOW)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasTestTag(Tags.step("e2"))).assertIsDisplayed()
+        compose.onAllNodesWithText("Afterwards, part 6.", substring = true).assertCountEquals(0)
+
+        // Nothing waits any more: the list follows its end again.
+        herd.chat.emit(sessionEvent("escalation.resolved", 51, "escalation_id" to "e2", "decision" to "allow"))
+        compose.awaitText("Afterwards, part 6.")
+        compose.awaitGone(Tags.TO_END)
+    }
+
+    @Test
     fun withSeveralStepsWaitingEachIsDecidedOnItsOwnCard() {
         val herd = FakeHerd().apply {
             holdsAnEdit()

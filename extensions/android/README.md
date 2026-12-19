@@ -205,8 +205,10 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   database; such a session shows its recorded turns and nothing more, because this server
   cannot attach it.
 - **New session**, above the list: asks for the directory on the server where Claude works
-  and for a first message, which may stay empty. The directories of the server's listed
-  sessions are offered. The directory has to exist, and the calu server has to serve it. By
+  and for a first message, which may stay empty. The directory is a whole path
+  (`/home/you/project`) or one in your home there (`~/project`). The directories of the
+  server's listed sessions are offered. The directory has to exist, and the calu server has
+  to serve it. By
   default a calu server ends the session that runs in a directory when a new one starts
   there; the dialog says so when you choose such a directory. The session opens as a chat.
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
@@ -256,9 +258,10 @@ keyboard's enter key makes a new line and sends nothing, and it decides no step.
 The transcript begins with what the running session still holds, and above it the earlier
 turns of the conversation as calu recorded them (without thinking and diffs). It follows the
 session while you are at its end; after you scrolled up, a button returns to the end. While
-the card of a waiting step is on screen and newer entries arrive below it, the list holds
-still, so that no other step's **Allow** moves under your finger; the same button shows that
-more arrived. Text arrives as Claude writes it.
+the card of a waiting step is on screen, the list holds still, so that no other step's
+**Allow** moves under your finger; the same button shows that more arrived. When you have
+decided the step and another one waits further down, the list goes to that one. A chat that
+opens with steps waiting shows the oldest of them. Text arrives as Claude writes it.
 
 **Continue** on an ended session, and on a chat whose session ended, asks the calu server to
 continue the conversation as a new session. That needs a running `calu serve` on the server.

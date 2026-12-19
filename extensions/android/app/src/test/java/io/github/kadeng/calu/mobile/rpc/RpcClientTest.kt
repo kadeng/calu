@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -110,8 +111,10 @@ class RpcClientTest {
         // The collector has taken none yet: EVENT_BUFFER events wait, and one more finds no room.
         for (seq in 1..EVENT_BUFFER + 1) rpc.feed(event(seq))
         assertEquals("The app fell behind the server's events.", rpc.awaitClosed())
-        // What arrives after the refused event is not handed on: the collector must not see
-        // an event behind one it never got.
+        // The collector takes two events, so there is room again. What arrives after the
+        // refused event is still not handed on: the collector must not see an event behind
+        // one it never got.
+        advanceTimeBy(1_500)
         rpc.feed(event(EVENT_BUFFER + 2))
         advanceUntilIdle()
         slow.cancel()

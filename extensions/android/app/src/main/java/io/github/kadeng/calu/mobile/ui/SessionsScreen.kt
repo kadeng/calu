@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
@@ -187,12 +189,12 @@ private fun NewSessionDialog(
     var directory by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf("") }
     val known = knownDirectories(sessions, host)
-    val running = knownDirectories(sessions.filter { it.endedAt == null }, host)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("New session") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // It scrolls: with the keyboard open the fields do not all fit a small screen.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "Claude works in a directory on the server. It has to exist there, and the calu " +
                         "server has to serve it.",
@@ -209,12 +211,12 @@ private fun NewSessionDialog(
                     for (offered in known) {
                         AssistChip(
                             onClick = { directory = offered },
-                            label = { Text(offered.trimEnd('/').substringAfterLast('/')) },
+                            label = { Text(directoryLabel(offered)) },
                             modifier = Modifier.testTag(Tags.directory(offered)),
                         )
                     }
                 }
-                if (directory.trim() in running) {
+                if (sessionRunsIn(sessions, host, directory)) {
                     Text(
                         "A session runs in this directory. By default the server ends it when a new " +
                             "one starts there.",

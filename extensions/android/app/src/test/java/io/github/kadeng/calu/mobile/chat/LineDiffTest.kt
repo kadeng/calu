@@ -191,5 +191,26 @@ class LineDiffTest {
         assertEquals(listOf(" a 1/1", "-b 2/.", "+b␍ ./2", " c 3/3"), shown(mixed.hunks.single()))
         // A carriage return inside a line is no line end.
         assertEquals(listOf("-x\ry 1/.", "+z ./1"), shown(fileDiff("w.txt", "x\ry\n", "z\n").hunks.single()))
+        // A last line without a line break has no carriage return and is still of such a file.
+        val open = fileDiff("w.txt", "a\r\nb", "a\r\nc", context = 1)
+        assertEquals(listOf(" a 1/1", "-b 2/.", "+c ./2"), shown(open.hunks.single()))
+        // A new file with Windows line ends shows none of them.
+        assertEquals(listOf("+a ./1", "+b ./2"), shown(fileDiff("w.txt", "", "a\r\nb\r\n").hunks.single()))
+    }
+
+    @Test
+    fun theSearchFindsAChangeOfExactlyAsManyLinesAsItLooksFor() {
+        // 500 lines replaced are 1000 changed lines: the line between the two halves is kept.
+        fun content(word: String, half: Int) =
+            ((1..half).map { "$word $it" } + "kept" + (1..half).map { "$word more $it" }).joinToString("\n", postfix = "\n")
+        val half = MAX_DIFFERENCES / 4
+
+        val within = fileDiff("big.txt", content("old", half), content("new", half), maxLines = 5000)
+        assertEquals(2 * half to 2 * half, within.added to within.removed)
+        assertEquals(LineKind.SAME, within.hunks.single()[2 * half].kind)
+
+        // Four changed lines more: the search gives up, and "kept" is not looked for.
+        val beyond = fileDiff("big.txt", content("old", half + 1), content("new", half + 1), maxLines = 5000)
+        assertEquals(2 * half + 3 to 2 * half + 3, beyond.added to beyond.removed)
     }
 }

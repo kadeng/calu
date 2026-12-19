@@ -20,6 +20,7 @@ import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.state.MAIN
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -473,21 +474,77 @@ class ControllerTest {
         controller.openChat(session("s1"))
         runCurrent()
 
-        // Back and a tap on another session, before anything was sent.
+        // Back and a tap on another session. The bridge takes its time with the detach.
+        val slow = CompletableDeferred<Unit>()
+        herd.chat.holdDetach = slow
         controller.closeChat()
         controller.openChat(session("s2"))
-        // And at once a third, without closing the second.
+        runCurrent()
+        // The new chat has sent nothing yet. An attach now could reach the bridge before the
+        // detach, which would then detach the new chat.
+        assertEquals(listOf("detach", "attach s1", "detach"), herd.chat.log)
+        assertEquals(ChatPhase.Attaching, controller.state.value.chat?.phase)
+
+        herd.chat.holdDetach = null
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("detach", "attach s1", "detach", "detach", "attach s2"), herd.chat.log)
+        assertEquals("s2", controller.state.value.chat?.view?.session?.sessionId)
+
+        // A tap on a third session without closing the second: the second is detached first.
         controller.openChat(session("s3"))
         runCurrent()
-
-        // A detach that reached the bridge after an attach would detach the new chat. The
-        // second chat was replaced before it attached.
-        assertEquals(
-            listOf("detach", "attach s1", "detach", "detach", "detach", "attach s3"),
-            herd.chat.log,
-        )
+        assertEquals(listOf("detach", "detach", "attach s3"), herd.chat.log.takeLast(3))
         assertEquals("s3", controller.state.value.chat?.view?.session?.sessionId)
         assertEquals(ChatPhase.Attached, controller.state.value.chat?.phase)
+    }
+
+    @Test
+    fun aSessionWhoseProcessIsGoneIsNotAttachedAgainByAReconnect() = runTest {
+        val first = FakeHerd()
+        // The list still names the session as not ended, but its process seems gone: an
+        // attach would make the server continue it.
+        val second = FakeHerd().apply { allSessions.add(session("s1").copy(stale = true)) }
+        val (controller, _) = online(first, second)
+        controller.openChat(session("s1"))
+        runCurrent()
+
+        first.fail("the network is gone")
+        runCurrent()
+        advanceTimeBy(5_001)
+        runCurrent()
+
+        assertEquals(emptyList<String>(), second.chat.log)
+        assertEquals(ChatStatus.Ended, chatStatus(controller.state.value.chat!!))
+    }
+
+    @Test
+    fun aNewSessionsChatNamesItsPlaceAsTheListDoes() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        herd.chat.holdStart = CompletableDeferred()
+        controller.startChat("/srv/a:b/api", "")
+        runCurrent()
+        // "host:directory", so a colon in the path is not taken for the end of a host's name.
+        assertEquals("buildbox:/srv/a:b/api", controller.state.value.chat?.session?.where)
+    }
+
+    @Test
+    fun aMessageThatWasOnItsWayAtADisconnectReportsNothing() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.openChat(session("s1"))
+        runCurrent()
+
+        // The request can no longer be written; its failure belongs to no screen any more.
+        herd.chat.failure = IOException("broken pipe")
+        controller.sendChat("too late")
+        controller.disconnect()
+        runCurrent()
+
+        assertNull(controller.state.value.chat)
+        assertNull(controller.state.value.message)
+        assertEquals(listOf("session.history", "chat.send"), herd.chat.calls.map { it.first })
     }
 
     @Test
@@ -616,7 +673,7 @@ class ControllerTest {
         assertEquals("buildbox", controller.state.value.host)
 
         controller.startChat("  ~/work/api ", " Add a health check ")
-        assertEquals("~/work/api", controller.state.value.chat?.session?.where)
+        assertEquals("buildbox:~/work/api", controller.state.value.chat?.session?.where)
         assertEquals(ChatPhase.Attaching, controller.state.value.chat?.phase)
         runCurrent()
 

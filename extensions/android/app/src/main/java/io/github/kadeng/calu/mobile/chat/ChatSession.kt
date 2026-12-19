@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -38,16 +39,25 @@ const val MAX_DIFF_CALLS = 300
 /**
  * A session the user asked the server to start.
  *
- * @property directory Where it works: an absolute path on the server, or one that begins with `~`.
+ * @property directory Where it works: an absolute path on the server, or one that begins with `~/`.
  * @property prompt The first message to Claude; blank starts a session that waits for one.
  */
 data class NewSession(val directory: String, val prompt: String)
 
-/** The entry a chat shows for a session that is being started and has no id yet. */
-fun placeholderFor(start: NewSession) = SessionInfo(
+/** What a chat says when the connection ended before the server answered the start of its session. */
+const val START_INTERRUPTED =
+    "The connection ended while the session was being started. It may run already: " +
+        "look at the session list, or try again here."
+
+/**
+ * The entry a chat shows for a session that is being started and has no id yet.
+ *
+ * @param host The name of the server in the session lists; "" if it is not known.
+ */
+fun placeholderFor(start: NewSession, host: String = "") = SessionInfo(
     id = "",
     name = "",
-    where = start.directory,
+    where = if (host.isEmpty()) start.directory else "$host:${start.directory}",
     state = "starting",
     openEscalations = 0,
     startedAt = "",
@@ -157,6 +167,9 @@ class ChatSession(
     private var following: Job? = null
     private var closed = false
 
+    /** Why the last request for the chat's new session failed; null if none failed or one is on its way. */
+    private var startRefused: String? = null
+
     /**
      * Attach the session on a connection and follow its events from then on. What was followed
      * before is given up. The outcome shows in [state]: [ChatPhase.Attached], or
@@ -218,7 +231,10 @@ class ChatSession(
             } catch (_: IOException) {
                 // The same: a request could not be written any more.
             } catch (failed: Exception) {
-                update { it.copy(phase = ChatPhase.Failed(failed.message ?: failed.toString())) }
+                val why = failed.message ?: failed.toString()
+                // Not the chat's own word for a start it did not repeat: that is no refusal.
+                if (start != null && state.view.session.sessionId == null && why != START_INTERRUPTED) startRefused = why
+                update { it.copy(phase = ChatPhase.Failed(why)) }
             }
         }
     }
@@ -228,23 +244,31 @@ class ChatSession(
      * session again only if that session still runs and had not ended in the chat. Otherwise
      * it shows the session as ended and attaches nothing: an attach of a session that no
      * longer runs makes the server continue it, and only the user may ask for that
-     * ("Continue"). A chat whose new session was never started says so and starts nothing.
+     * ("Continue"). A link that was lost before stays lost, with its cause.
+     *
+     * A chat whose new session was never started starts nothing by itself: the request may
+     * have started the session although its answer was lost. It shows why the server refused
+     * the start, if it did, and otherwise that the connection ended meanwhile.
      *
      * @param link The new connection.
      * @param runs Says whether the session with that id is among the server's running ones.
      */
     fun reconnected(link: SessionLink, runs: (String) -> Boolean) {
+        if (closed) return
         val known = state.view.session.sessionId
-        when {
-            known == null && start != null -> follow(link, automatic = true)
-            !hasEnded(state.view) && runs(known ?: state.session.id) -> follow(link, automatic = true)
-            else -> {
-                following?.cancel()
-                this.link = link
-                reduce(ViewEvent("ui.link", buildJsonObject { put("state", LinkStatus.LOST) }))
-                update { it.copy(phase = ChatPhase.Attached) }
-            }
+        if (known != null || start == null) {
+            if (!hasEnded(state.view) && runs(known ?: state.session.id)) return follow(link, automatic = true)
         }
+        following?.cancel()
+        this.link = link
+        if (known == null && start != null) {
+            update { it.copy(phase = ChatPhase.Failed(startRefused ?: START_INTERRUPTED)) }
+            return
+        }
+        if (state.view.link.status != LinkStatus.LOST) {
+            reduce(ViewEvent("ui.link", buildJsonObject { put("state", LinkStatus.LOST) }))
+        }
+        update { it.copy(phase = ChatPhase.Attached) }
     }
 
     /** The connection ended: stop following it. The transcript stays for reading. */
@@ -258,6 +282,10 @@ class ChatSession(
      * End the chat for good: stop following and detach the session, if a connection is
      * there. From now on the chat reports and publishes nothing.
      *
+     * A chat that is closed while it attaches may wait for the calu server to start or
+     * continue its session, for minutes. That request is taken back first: the bridge
+     * answers no detach before it, and the server would start a session nobody opens.
+     *
      * @return The detach that is on its way, for the next chat on the same connection to
      *   wait for ([follow]'s `after`); null without a connection.
      */
@@ -266,8 +294,10 @@ class ChatSession(
         following?.cancel()
         val open = link ?: return null
         link = null
+        val attaching = state.phase == ChatPhase.Attaching
         return scope.launch {
             try {
+                if (attaching) open.cancelStart()
                 open.detach()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -402,11 +432,9 @@ class ChatSession(
         var continued = false
         val result = if (known == null && start != null) {
             // A start that the app repeated by itself could start the session a second time.
-            check(!automatic) {
-                "The connection ended while the session was being started. It may run already: " +
-                    "look at the session list, or try again here."
-            }
+            check(!automatic) { START_INTERRUPTED }
             // The session does not exist yet: the server starts it, and the answer attaches it.
+            startRefused = null
             link.start(start.directory, start.prompt.ifBlank { null })
         } else {
             val target = known ?: state.session.id
@@ -415,8 +443,12 @@ class ChatSession(
             continued = after > 0 && first.str("session_id") == known
             if (continued && !first.bool("complete")) {
                 continued = false
-                // After the answer to the detach nothing of the first attachment follows.
+                // After the answer to the detach nothing of the first attachment follows. What
+                // it sent before may still wait for its turn on this thread, behind this
+                // coroutine if the answer was there before the request's write returned; the
+                // yield lets the listener take it, so that the next line drops it too.
                 link.detach()
+                yield()
                 early.clear()
                 link.attach(target, 0, automatic)
             } else {
@@ -533,6 +565,8 @@ class ChatSession(
                 throw cancelled
             } catch (_: RpcClosed) {
                 // The connection ended; the controller reports that.
+            } catch (_: IOException) {
+                // The same: the request could not be written any more.
             } catch (failed: Exception) {
                 say("$failure: ${failed.message ?: failed}")
             }

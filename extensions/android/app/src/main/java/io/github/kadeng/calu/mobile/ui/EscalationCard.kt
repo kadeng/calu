@@ -118,13 +118,16 @@ fun EscalationCard(
                 }
                 // The step above is calu's rendering of it. This is the tool's input itself, for
                 // the user to check what they approve without relying on that rendering.
-                Opening(escalation.key.hashCode(), literalInput(escalation)) {
-                    Text(
-                        "The input as Claude sent it",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.weight(1f),
-                    )
+                val input = remember(escalation.toolInput) { literalInput(escalation) }
+                if (input.isNotEmpty()) {
+                    Opening(escalation.key.hashCode(), input) {
+                        Text(
+                            "The input as Claude sent it",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 Decision(escalation.key, canDecide && !sending, onDecide)
             } else {
