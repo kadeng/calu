@@ -85,6 +85,76 @@ class MarkdownTest {
     }
 
     @Test
+    fun listsQuotesTablesAndRulesAreBlocksOfTheirOwn() {
+        val text = """
+            Steps:
+            - first
+              goes on here
+              - nested
+            2) second
+            > quoted
+            > twice
+            | a | b |
+            |---|---|
+            ---
+            after
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                Block.Paragraph("Steps:"),
+                Block.ListItem("•", 0, "first goes on here"),
+                Block.ListItem("•", 1, "nested"),
+                Block.ListItem("2.", 0, "second"),
+                Block.Quote("quoted\ntwice"),
+                Block.Table("| a | b |\n|---|---|"),
+                Block.Rule,
+                Block.Paragraph("after"),
+            ),
+            blocks(text),
+        )
+    }
+
+    @Test
+    fun aTablesRowsAreItsCellsWithoutTheLineOfDashes() {
+        assertEquals(
+            listOf(listOf("file", "change"), listOf("`a.py`", "the greeting"), listOf("b.py", "")),
+            tableRows("| file | change |\n|:---|---:|\n| `a.py` | the greeting |\n| b.py | |"),
+        )
+        // A row of dashes that is no separator, because one cell holds text, stays.
+        assertEquals(listOf(listOf("-", "x")), tableRows("| - | x |"))
+    }
+
+    @Test
+    fun anIndentedLineAfterAnEmptyLineDoesNotContinueAListItem() {
+        assertEquals(
+            listOf(Block.ListItem("•", 0, "item"), Block.Paragraph("  apart")),
+            blocks("- item\n\n  apart"),
+        )
+    }
+
+    @Test
+    fun italicAndLinksArePiecesOfTheirOwn() {
+        assertEquals(
+            listOf(
+                Span("See "),
+                Span("the docs", link = "https://example.org/a_b"),
+                Span(", "),
+                Span("really", italic = true),
+                Span(" and "),
+                Span("truly", italic = true),
+                Span("."),
+            ),
+            spans("See [the docs](https://example.org/a_b), *really* and _truly_."),
+        )
+    }
+
+    @Test
+    fun underscoresInsideANameAndBracketsWithoutAnAddressMarkNothing() {
+        assertEquals(listOf(Span("call snake_case_name and other_name now")), spans("call snake_case_name and other_name now"))
+        assertEquals(listOf(Span("items[0] and [x] (y)")), spans("items[0] and [x] (y)"))
+    }
+
+    @Test
     fun codeKeepsItsMarks() {
         assertEquals(listOf(Span("a **b** c", code = true)), spans("`a **b** c`"))
     }

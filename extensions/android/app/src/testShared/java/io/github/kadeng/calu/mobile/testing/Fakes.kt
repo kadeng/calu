@@ -3,6 +3,7 @@ package io.github.kadeng.calu.mobile.testing
 import io.github.kadeng.calu.mobile.app.Connected
 import io.github.kadeng.calu.mobile.app.Connector
 import io.github.kadeng.calu.mobile.app.Notifier
+import io.github.kadeng.calu.mobile.chat.SessionLink
 import io.github.kadeng.calu.mobile.herd.Changed
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Escalation
@@ -16,11 +17,20 @@ import io.github.kadeng.calu.mobile.ssh.KeyVault
 import io.github.kadeng.calu.mobile.ssh.SshIdentity
 import io.github.kadeng.calu.mobile.ssh.SshTarget
 import io.github.kadeng.calu.mobile.ssh.UnknownHostKey
+import io.github.kadeng.calu.state.ViewEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.put
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -87,6 +97,9 @@ class FakeHerd(private val password: String? = null) : Herd {
 
     /** True once [close] was called. */
     var closed = false
+
+    /** The chat side of this connection. */
+    val chat = FakeSessionLink()
 
     private var unlocked = password == null
     private var watching = false
@@ -172,6 +185,127 @@ class FakeHerd(private val password: String? = null) : Herd {
 }
 
 /**
+ * One event of a session as the bridge relays it.
+ *
+ * @param method The event's method, e.g. "assistant.text".
+ * @param seq Its sequence number in the session.
+ * @param fields The other params; a value is a string, a number, a boolean or JSON.
+ */
+fun sessionEvent(method: String, seq: Int, vararg fields: Pair<String, Any?>): ViewEvent =
+    ViewEvent(method, jsonOf("seq" to seq, *fields))
+
+/** A JSON object from pairs; a value is a string, a number, a boolean, null or JSON. */
+fun jsonOf(vararg fields: Pair<String, Any?>): JsonObject = buildJsonObject {
+    for ((key, value) in fields) {
+        when (value) {
+            null -> put(key, JsonNull)
+            is String -> put(key, value)
+            is Number -> put(key, value)
+            is Boolean -> put(key, value)
+            is JsonElement -> put(key, value)
+            else -> error("no JSON for $value")
+        }
+    }
+}
+
+/**
+ * The scripted session side of a connection is a [SessionLink] that answers `ide.attach` from
+ * a script and keeps what the app sent.
+ *
+ * A test sets what the session holds with [recorded], [sessionState] and [escalations], sends
+ * a live event with [emit], and reads the app's requests from [attached], [calls] and [detached].
+ */
+class FakeSessionLink : SessionLink {
+    /** The events the session holds, oldest first; an attach replays those after its `afterSeq`. */
+    val recorded = mutableListOf<ViewEvent>()
+
+    /** The session's state in the snapshot of an attach. */
+    var sessionState = "idle"
+
+    /** The open escalations in the snapshot of an attach, as `escalation.request` params. */
+    val escalations = mutableListOf<JsonObject>()
+
+    /** If set, an attach answers with this session id instead of the one asked for: a continued session. */
+    var continuedAs: String? = null
+
+    /** False makes an attach with an `afterSeq` say that events are missing. */
+    var complete = true
+
+    /** If set, the next [attach] or [call] throws it once. */
+    var failure: Exception? = null
+
+    /** If set, an attach runs it once before it answers: what the session does meanwhile. */
+    var whileAttaching: (() -> Unit)? = null
+
+    /** The result of `session.history`. */
+    var history: JsonObject = jsonOf("turns" to JsonArray(emptyList()))
+
+    /** Every attach the app asked for: session id and `afterSeq`. */
+    val attached = mutableListOf<Pair<String, Int>>()
+
+    /** For each attach in [attached], whether the app said it attaches by itself. */
+    val automatic = mutableListOf<Boolean>()
+
+    /** Every request the app sent to the session: method and params. */
+    val calls = mutableListOf<Pair<String, JsonObject>>()
+
+    /** How many times the app detached. */
+    var detached = 0
+
+    private val live = MutableSharedFlow<ViewEvent>(extraBufferCapacity = 256)
+
+    /** Let the session report an event now, and hold it for later attaches. */
+    fun emit(event: ViewEvent) {
+        if (!event.method.startsWith("ui.")) recorded.add(event)
+        live.tryEmit(event)
+    }
+
+    private fun fail() {
+        failure?.let {
+            failure = null
+            throw it
+        }
+    }
+
+    override suspend fun attach(sessionId: String, afterSeq: Int, automatic: Boolean): JsonObject {
+        attached.add(sessionId to afterSeq)
+        this.automatic.add(automatic)
+        fail()
+        whileAttaching?.let {
+            whileAttaching = null
+            it()
+        }
+        // The events of a continued session start at 0, whatever the app asked for.
+        val after = if (continuedAs == null) afterSeq else 0
+        val replayed = recorded.filter { (it.params["seq"] as JsonPrimitive).int > after }
+        return jsonOf(
+            "attached" to true,
+            "session_id" to (continuedAs ?: sessionId),
+            "complete" to (after == 0 || complete),
+            "events" to JsonArray(replayed.map { jsonOf("method" to it.method, "params" to it.params) }),
+            "snapshot" to jsonOf(
+                "state" to sessionState,
+                "workspace" to "/home/kai/project",
+                "escalations" to JsonArray(escalations.toList()),
+                "last_seq" to (recorded.lastOrNull()?.params?.get("seq") ?: JsonPrimitive(0)),
+            ),
+        )
+    }
+
+    override suspend fun detach() {
+        detached += 1
+    }
+
+    override suspend fun call(method: String, params: JsonObject): JsonElement {
+        calls.add(method to params)
+        fail()
+        return if (method == "session.history") history else JsonObject(emptyMap())
+    }
+
+    override val events: Flow<ViewEvent> = live
+}
+
+/**
  * The scripted way to the server gives the next herd of [herds] on each [open]. It makes the
  * host key check that a real connection makes first.
  *
@@ -195,7 +329,8 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
             throw it
         }
         if (trustedHostKey != hostKey) throw UnknownHostKey(hostKey)
-        return Connected(herds.removeFirst(), "1.2.3")
+        val herd = herds.removeFirst()
+        return Connected(herd, "1.2.3", herd.chat)
     }
 }
 

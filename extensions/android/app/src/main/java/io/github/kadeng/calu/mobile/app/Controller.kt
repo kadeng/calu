@@ -1,5 +1,7 @@
 package io.github.kadeng.calu.mobile.app
 
+import io.github.kadeng.calu.mobile.chat.ChatSession
+import io.github.kadeng.calu.mobile.chat.ChatState
 import io.github.kadeng.calu.mobile.data.SettingsStore
 import io.github.kadeng.calu.mobile.data.isMuted
 import io.github.kadeng.calu.mobile.herd.Changed
@@ -95,6 +97,8 @@ data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val to
  * @property waiting The steps that wait for a decision, oldest first.
  * @property showEnded Whether [sessions] includes the sessions that ended last.
  * @property history The open history view, or null.
+ * @property chat The open chat with a session, or null. It stays open while the connection
+ *   is being restored, with the transcript it had.
  * @property message A one-off message for the user, e.g. a failed request; null for none.
  * @property busy True while a request of the user runs.
  * @property muteUntil A value of [SettingsStore.muteUntil].
@@ -109,6 +113,7 @@ data class AppState(
     val sessions: List<SessionInfo> = emptyList(),
     val showEnded: Boolean = false,
     val history: HistoryState? = null,
+    val chat: ChatState? = null,
     val message: String? = null,
     val busy: Boolean = false,
     val muteUntil: Long = 0,
@@ -130,6 +135,7 @@ data class AppState(
  * @param notifier Shows notifications about steps that wait.
  * @param scope Runs the controller's coroutines; single-threaded.
  * @param io Runs the reads of the key store.
+ * @param compute Runs the replay of a session's events when a chat attaches.
  * @param now The clock, in milliseconds since the epoch.
  * @param retryDelaysMs The waits before the first, second, ... attempt to restore a lost
  *   connection; the last one repeats.
@@ -143,6 +149,7 @@ class Controller(
     private val notifier: Notifier,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> Long = System::currentTimeMillis,
     private val retryDelaysMs: List<Long> = listOf(5_000, 15_000, 60_000),
     private val pingEveryMs: Long = 30_000,
@@ -160,6 +167,7 @@ class Controller(
     private var wanted = false
     private var attempts = 0
     private var visible = false
+    private var chat: ChatSession? = null
 
     /** The ids of the open steps the user was told about, by a notification or on screen. */
     private val told = mutableSetOf<Int>()
@@ -186,15 +194,24 @@ class Controller(
         start()
     }
 
-    /** End the connection, forget the lists and remove the notifications about steps. */
+    /** End the connection, forget the lists and the open chat, and remove the notifications about steps. */
     fun disconnect() {
         wanted = false
         connection?.cancel()
+        chat?.offline()
+        chat = null
         drop()
         told.clear()
         notifier.keepOnly(emptySet())
         current.update {
-            it.copy(link = Link.Offline, loaded = false, waiting = emptyList(), sessions = emptyList(), history = null)
+            it.copy(
+                link = Link.Offline,
+                loaded = false,
+                waiting = emptyList(),
+                sessions = emptyList(),
+                history = null,
+                chat = null,
+            )
         }
     }
 
@@ -278,6 +295,76 @@ class Controller(
     }
 
     /**
+     * Open the chat with a session: attach it and follow what happens in it. A chat that was
+     * open is closed first. The server continues a session that has ended as a new session,
+     * if a calu server runs there; otherwise the chat says why it could not attach. Without an
+     * online connection nothing is opened and the state gets "Not connected.".
+     */
+    fun openChat(session: SessionInfo) {
+        val open = opened?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
+        chat?.close()
+        lateinit var opening: ChatSession
+        opening = ChatSession(
+            session = session,
+            scope = scope,
+            compute = compute,
+            // A chat that was closed meanwhile may still report; only the open one is shown.
+            publish = { shown -> if (chat === opening) current.update { it.copy(chat = shown) } },
+            report = ::say,
+        )
+        chat = opening
+        current.update { it.copy(chat = opening.state) }
+        opening.follow(open.chat)
+    }
+
+    /** Close the chat and detach its session; the session goes on. Then read the lists again. */
+    fun closeChat() {
+        chat?.close()
+        chat = null
+        current.update { it.copy(chat = null) }
+        if (current.value.link is Link.Online) refresh()
+    }
+
+    /**
+     * Attach the chat's session again, e.g. after an attach that failed or after the session
+     * ended. Without an open chat or an online connection it does nothing.
+     */
+    fun retryChat() {
+        val open = opened?.takeIf { current.value.link is Link.Online } ?: return
+        chat?.follow(open.chat)
+    }
+
+    /** Send a message to Claude in the open chat; see [ChatSession.send]. */
+    fun sendChat(text: String) {
+        chat?.send(text)
+    }
+
+    /** The chat's input field took the unsent message back; see [ChatSession.takeUnsent]. */
+    fun takeUnsentChat() {
+        chat?.takeUnsent()
+    }
+
+    /** Interrupt Claude's running turn in the open chat. */
+    fun interruptChat() {
+        chat?.interrupt()
+    }
+
+    /**
+     * Allow or deny a step that waits in the open chat's session; see [ChatSession.decide].
+     *
+     * @param key The escalation's key in the chat's view model.
+     * @param note Text for Claude and for the record; may be "".
+     */
+    fun decideChat(key: String, allow: Boolean, note: String) {
+        chat?.decide(key, allow, note)
+    }
+
+    /** Answer the questions Claude asked in the open chat; see [ChatSession.answer]. */
+    fun answerChat(key: String, answer: String) {
+        chat?.answer(key, answer)
+    }
+
+    /**
      * Mute or unmute the notifications about steps that wait.
      *
      * @param until A value of [SettingsStore.muteUntil]; 0 unmutes.
@@ -337,8 +424,9 @@ class Controller(
         connection = scope.launch { open() }
     }
 
-    /** Close the open connection, if there is one. */
+    /** Close the open connection, if there is one. An open chat stays, without a connection. */
     private fun drop() {
+        if (opened != null) chat?.offline()
         opened?.herd?.close()
         opened = null
     }
@@ -394,7 +482,8 @@ class Controller(
 
     /**
      * Use a connection until it ends: log in to the database if the server asks for the
-     * password, load the lists, follow the watch and ask for a sign of life. A report of the
+     * password, load the lists, attach the open chat's session again, follow the watch and
+     * ask for a sign of life. A report of the
      * watch notifies the user about the new waiting steps, unless the screens are visible or
      * notifications are muted.
      *
@@ -419,6 +508,8 @@ class Controller(
         }
         attempts = 0
         current.update { it.copy(link = Link.Online(open.version), loaded = true) }
+        // A chat that was open when the connection ended goes on with the new one.
+        chat?.follow(open.chat, automatic = true)
         coroutineScope {
             // Undispatched: the collector listens before the watch's first report can arrive.
             launch(start = CoroutineStart.UNDISPATCHED) { herd.changes.collect { changed(herd, it) } }

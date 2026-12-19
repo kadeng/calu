@@ -1,5 +1,6 @@
 package io.github.kadeng.calu.mobile.app
 
+import io.github.kadeng.calu.mobile.chat.ChatPhase
 import io.github.kadeng.calu.mobile.data.ConnectionSettings
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.data.MemorySettings
@@ -15,6 +16,8 @@ import io.github.kadeng.calu.mobile.testing.FakeVault
 import io.github.kadeng.calu.mobile.testing.RecordingNotifier
 import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.testing.session
+import io.github.kadeng.calu.mobile.testing.sessionEvent
+import io.github.kadeng.calu.state.MAIN
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -46,6 +49,7 @@ class ControllerTest {
         notifier = notifier,
         scope = backgroundScope,
         io = StandardTestDispatcher(testScheduler),
+        compute = StandardTestDispatcher(testScheduler),
         now = { clock },
     ).also { runCurrent() }
 
@@ -431,6 +435,81 @@ class ControllerTest {
         assertEquals(2, vault.created)
         assertEquals(Link.Offline, controller.state.value.link)
         assertTrue(herd.closed)
+    }
+
+    @Test
+    fun aChatIsOpenedOnTheConnectionAndClosedWithADetach() = runTest {
+        val herd = FakeHerd().apply { allSessions.add(session("s1")) }
+        herd.chat.recorded += sessionEvent("user.input", 1, "text" to "Fix the bug")
+        val (controller, _) = online(herd)
+
+        controller.openChat(session("s1"))
+        assertEquals(ChatPhase.Attaching, controller.state.value.chat?.phase)
+        runCurrent()
+
+        val chat = controller.state.value.chat!!
+        assertEquals(ChatPhase.Attached, chat.phase)
+        assertEquals(listOf("s1" to 0), herd.chat.attached)
+        // The user opened the chat, so the server may continue a session that has ended.
+        assertEquals(listOf(false), herd.chat.automatic)
+        assertEquals(1, chat.view.items.getValue(MAIN).size)
+
+        controller.sendChat("And the tests")
+        runCurrent()
+        assertEquals(listOf("session.history", "chat.send"), herd.chat.calls.map { it.first })
+
+        controller.closeChat()
+        runCurrent()
+        assertNull(controller.state.value.chat)
+        assertEquals(1, herd.chat.detached)
+    }
+
+    @Test
+    fun anOpenChatGoesOnAfterTheConnectionWasRestored() = runTest {
+        val first = FakeHerd()
+        first.chat.recorded += sessionEvent("user.input", 1, "text" to "Fix the bug")
+        val second = FakeHerd()
+        second.chat.recorded += first.chat.recorded
+        second.chat.recorded += sessionEvent("assistant.text", 2, "text" to "Done.", "message_id" to "m2")
+        val (controller, _) = online(first, second)
+        controller.openChat(session("s1"))
+        runCurrent()
+
+        first.fail("the network is gone")
+        runCurrent()
+        assertEquals(ChatPhase.Offline, controller.state.value.chat?.phase)
+        assertEquals(1, controller.state.value.chat?.view?.items?.getValue(MAIN)?.size)
+
+        advanceTimeBy(5_001)
+        runCurrent()
+        val chat = controller.state.value.chat!!
+        assertEquals(ChatPhase.Attached, chat.phase)
+        assertEquals(listOf("s1" to 1), second.chat.attached)
+        // The app attached by itself: it must not make the server continue an ended session
+        // in a directory where another one works.
+        assertEquals(listOf(true), second.chat.automatic)
+        assertEquals(2, chat.view.items.getValue(MAIN).size)
+    }
+
+    @Test
+    fun withoutAConnectionNoChatIsOpenedAndDisconnectClosesAnOpenOne() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.openChat(session("s1"))
+        runCurrent()
+
+        controller.disconnect()
+        runCurrent()
+        assertNull(controller.state.value.chat)
+
+        controller.openChat(session("s1"))
+        runCurrent()
+        assertNull(controller.state.value.chat)
+        assertEquals("Not connected.", controller.state.value.message)
+        // An event of the old connection reaches no chat.
+        herd.chat.emit(sessionEvent("user.input", 1, "text" to "late"))
+        runCurrent()
+        assertNull(controller.state.value.chat)
     }
 
     @Test

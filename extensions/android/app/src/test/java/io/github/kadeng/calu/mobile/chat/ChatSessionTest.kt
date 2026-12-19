@@ -1,0 +1,406 @@
+package io.github.kadeng.calu.mobile.chat
+
+import io.github.kadeng.calu.mobile.rpc.RpcError
+import io.github.kadeng.calu.mobile.testing.FakeSessionLink
+import io.github.kadeng.calu.mobile.testing.jsonOf
+import io.github.kadeng.calu.mobile.testing.session
+import io.github.kadeng.calu.mobile.testing.sessionEvent
+import io.github.kadeng.calu.state.AssistantItem
+import io.github.kadeng.calu.state.EscalationStatus
+import io.github.kadeng.calu.state.Item
+import io.github.kadeng.calu.state.MAIN
+import io.github.kadeng.calu.state.UserItem
+import io.github.kadeng.calu.state.ViewEvent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatSessionTest {
+    private val reported = mutableListOf<String>()
+
+    /** A chat with the session "s1" on the test's virtual time. */
+    private fun TestScope.chat() = ChatSession(
+        session = session("s1"),
+        scope = backgroundScope,
+        compute = StandardTestDispatcher(testScheduler),
+        publish = {},
+        report = reported::add,
+    )
+
+    private fun asked(text: String, seq: Int): ViewEvent = sessionEvent("user.input", seq, "text" to text)
+
+    private fun said(text: String, seq: Int): ViewEvent =
+        sessionEvent("assistant.text", seq, "text" to text, "message_id" to "m$seq")
+
+    /** What the main transcript says, one text per user message and per text of Claude. */
+    private fun ChatSession.texts(): List<String> = state.view.items[MAIN].orEmpty().mapNotNull(::textOf)
+
+    private fun textOf(item: Item): String? = when (item) {
+        is UserItem -> "user: ${item.text}"
+        is AssistantItem -> "claude: ${item.text}"
+        else -> null
+    }
+
+    private fun waitingStep() = jsonOf(
+        "escalation_id" to "e1",
+        "tool_use_id" to "t1",
+        "tool_name" to "Bash",
+        "tool_input" to jsonOf("command" to "rm -rf build"),
+        "reason" to "The command deletes files.",
+    )
+
+    @Test
+    fun anAttachShowsWhatTheSessionHoldsAndFollowsWhatComesAfter() = runTest {
+        val link = FakeSessionLink().apply {
+            recorded += asked("Fix the bug", 1)
+            recorded += said("Done.", 2)
+        }
+        val chat = chat()
+        assertEquals(ChatPhase.Attaching, chat.state.phase)
+
+        chat.follow(link)
+        runCurrent()
+
+        assertEquals(ChatPhase.Attached, chat.state.phase)
+        assertEquals(listOf("s1" to 0), link.attached)
+        assertEquals(listOf("user: Fix the bug", "claude: Done."), chat.texts())
+        assertEquals("s1", chat.state.view.session.sessionId)
+        // The earlier turns of the conversation are asked for once the session is attached.
+        assertEquals(listOf("session.history"), link.calls.map { it.first })
+
+        link.emit(said("One more thing.", 3))
+        runCurrent()
+        assertEquals(listOf("user: Fix the bug", "claude: Done.", "claude: One more thing."), chat.texts())
+    }
+
+    @Test
+    fun anEventThatArrivesDuringTheAttachIsShownOnce() = runTest {
+        val link = FakeSessionLink().apply { recorded += asked("Hello", 1) }
+        // The session reports the answer while the attach is on its way: the replay holds it
+        // and the live events bring it again.
+        link.whileAttaching = { link.emit(said("Hi.", 2)) }
+        val chat = chat()
+
+        chat.follow(link)
+        runCurrent()
+
+        assertEquals(listOf("user: Hello", "claude: Hi."), chat.texts())
+        assertEquals(2, chat.state.view.lastSeq)
+    }
+
+    @Test
+    fun aMessageIsWrittenIntoARunningTurnAndStartsATurnOtherwise() = runTest {
+        val idle = FakeSessionLink()
+        val working = FakeSessionLink().apply { sessionState = "running" }
+        val first = chat().apply { follow(idle) }
+        val second = chat().apply { follow(working) }
+        runCurrent()
+
+        first.send("next task")
+        second.send("also this")
+        first.send("   ")
+        runCurrent()
+
+        val sent = jsonOf("text" to "next task", "delivery" to "queued", "to" to "main")
+        assertEquals(listOf("chat.send" to sent), idle.calls.filter { it.first == "chat.send" })
+        assertEquals(
+            listOf("chat.send" to jsonOf("text" to "also this", "delivery" to "inject", "to" to "main")),
+            working.calls.filter { it.first == "chat.send" },
+        )
+        assertFalse(first.state.sending)
+        assertNull(first.state.unsent)
+    }
+
+    @Test
+    fun aMessageTheSessionRefusesComesBackForTheInput() = runTest {
+        val link = FakeSessionLink()
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+        link.failure = RpcError(-32000, "the session is stopping")
+
+        chat.send("please wait")
+        runCurrent()
+
+        assertEquals("please wait", chat.state.unsent)
+        assertFalse(chat.state.sending)
+        assertEquals(listOf("The message was not sent: the session is stopping"), reported)
+
+        chat.takeUnsent()
+        assertNull(chat.state.unsent)
+    }
+
+    @Test
+    fun withoutAnAttachedSessionNothingIsSentAndTheUserIsTold() = runTest {
+        val link = FakeSessionLink()
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+        chat.offline()
+
+        chat.send("lost words")
+        chat.interrupt()
+        runCurrent()
+
+        assertEquals(ChatPhase.Offline, chat.state.phase)
+        assertEquals("lost words", chat.state.unsent)
+        assertEquals(emptyList<String>(), link.calls.map { it.first }.filter { it != "session.history" })
+        assertEquals(
+            listOf(
+                "The message was not sent: the session is not attached.",
+                "The turn was not interrupted: the session is not attached.",
+            ),
+            reported,
+        )
+    }
+
+    @Test
+    fun aDecisionMarksTheCardAndReachesTheSessionWithItsNote() = runTest {
+        val link = FakeSessionLink().apply { escalations += waitingStep() }
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+        assertEquals(EscalationStatus.OPEN, chat.state.view.escalations.getValue("e1").status)
+
+        chat.decide("e1", allow = false, note = "keep the build folder")
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                "escalation.decide" to
+                    jsonOf("escalation_id" to "e1", "decision" to "deny", "note" to "keep the build folder"),
+            ),
+            link.calls.filter { it.first == "escalation.decide" },
+        )
+        assertEquals(true, chat.state.view.escalations.getValue("e1").pending)
+
+        link.emit(sessionEvent("escalation.resolved", 1, "escalation_id" to "e1", "decision" to "deny", "note" to "keep the build folder"))
+        runCurrent()
+        val closed = chat.state.view.escalations.getValue("e1")
+        assertEquals(EscalationStatus.DENY, closed.status)
+        assertEquals(false, closed.pending)
+
+        // A closed step takes no second decision.
+        chat.decide("e1", allow = true, note = "")
+        runCurrent()
+        assertEquals(1, link.calls.count { it.first == "escalation.decide" })
+    }
+
+    @Test
+    fun aDecisionThatCannotBeSentLeavesTheCardOpen() = runTest {
+        val link = FakeSessionLink().apply { escalations += waitingStep() }
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+        link.failure = RpcError(-32000, "no such escalation")
+
+        chat.decide("e1", allow = true, note = "")
+        runCurrent()
+
+        val card = chat.state.view.escalations.getValue("e1")
+        assertEquals(EscalationStatus.OPEN, card.status)
+        assertEquals(false, card.pending)
+        assertEquals(listOf("The decision was not sent: no such escalation"), reported)
+    }
+
+    @Test
+    fun anAnswerToClaudesQuestionIsSentAsTheAnswer() = runTest {
+        val question = jsonOf(
+            "escalation_id" to "q1",
+            "tool_name" to "AskUserQuestion",
+            "questions" to kotlinx.serialization.json.JsonArray(
+                listOf(
+                    jsonOf(
+                        "question" to "Which colour?",
+                        "header" to "Colour",
+                        "options" to kotlinx.serialization.json.JsonArray(listOf(jsonOf("label" to "Blue", "description" to ""))),
+                        "multiSelect" to false,
+                    ),
+                ),
+            ),
+        )
+        val link = FakeSessionLink().apply { escalations += question }
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+
+        chat.answer("q1", "Blue")
+        runCurrent()
+
+        assertEquals(
+            listOf("escalation.decide" to jsonOf("escalation_id" to "q1", "answer" to "Blue")),
+            link.calls.filter { it.first == "escalation.decide" },
+        )
+        assertEquals("Blue", chat.state.view.escalations.getValue("q1").answer)
+    }
+
+    @Test
+    fun afterALostConnectionTheChatContinuesBehindItsLastEvent() = runTest {
+        val before = FakeSessionLink().apply {
+            recorded += asked("Fix the bug", 1)
+            recorded += said("Working on it.", 2)
+        }
+        val chat = chat().apply { follow(before) }
+        runCurrent()
+        chat.offline()
+        assertEquals(ChatPhase.Offline, chat.state.phase)
+        assertEquals(listOf("user: Fix the bug", "claude: Working on it."), chat.texts())
+
+        val after = FakeSessionLink().apply {
+            recorded += before.recorded
+            recorded += said("Done.", 3)
+        }
+        chat.follow(after)
+        runCurrent()
+
+        assertEquals(listOf("s1" to 2), after.attached)
+        assertEquals(listOf("user: Fix the bug", "claude: Working on it.", "claude: Done."), chat.texts())
+        // The transcript was continued, so the earlier turns are not asked for again.
+        assertEquals(emptyList<String>(), after.calls.map { it.first })
+        // Events of the connection that ended no longer reach the chat.
+        before.emit(said("A late word.", 4))
+        runCurrent()
+        assertEquals(3, chat.texts().size)
+    }
+
+    @Test
+    fun missingEventsRebuildTheTranscript() = runTest {
+        val before = FakeSessionLink().apply { recorded += asked("Fix the bug", 1) }
+        val chat = chat().apply { follow(before) }
+        runCurrent()
+        chat.offline()
+
+        // The session no longer holds what came directly after event 1.
+        val after = FakeSessionLink().apply {
+            complete = false
+            recorded += said("Much later.", 40)
+        }
+        chat.follow(after)
+        runCurrent()
+
+        assertEquals(listOf("s1" to 1, "s1" to 0), after.attached)
+        assertEquals(listOf("claude: Much later."), chat.texts())
+        assertEquals(listOf("session.history"), after.calls.map { it.first })
+    }
+
+    @Test
+    fun aSessionTheServerContinuedReplacesTheTranscript() = runTest {
+        val before = FakeSessionLink().apply { recorded += asked("Fix the bug", 1) }
+        val chat = chat().apply { follow(before) }
+        runCurrent()
+        chat.offline()
+
+        val after = FakeSessionLink().apply {
+            continuedAs = "s2"
+            recorded += asked("And now the tests", 1)
+        }
+        chat.follow(after)
+        runCurrent()
+
+        assertEquals("s2", chat.state.view.session.sessionId)
+        assertEquals(listOf("user: And now the tests"), chat.texts())
+    }
+
+    @Test
+    fun theDiffOfAnEditIsKeptForItsToolCall() = runTest {
+        val link = FakeSessionLink().apply {
+            recorded += sessionEvent("edit.diff", 1, "tool_use_id" to "t1", "path" to "a.py", "before" to "x = 1\n", "after" to "x = 2\n")
+        }
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+        assertEquals(listOf(1 to 1), chat.state.diffs.getValue("t1").map { it.added to it.removed })
+
+        // A command that changed two files reports each; a second report of a file replaces the first.
+        link.emit(sessionEvent("edit.diff", 2, "tool_use_id" to "t2", "path" to "a.py", "before" to "", "after" to "one\n"))
+        link.emit(sessionEvent("edit.diff", 3, "tool_use_id" to "t2", "path" to "b.py", "before" to "", "after" to "one\ntwo\n"))
+        link.emit(sessionEvent("edit.diff", 4, "tool_use_id" to "t2", "path" to "a.py", "before" to "", "after" to "one\ntwo\nthree\n"))
+        runCurrent()
+
+        assertEquals(listOf("b.py" to 2, "a.py" to 3), chat.state.diffs.getValue("t2").map { it.path to it.added })
+        assertEquals("a.py", chat.state.view.tools.getValue("t2").diffPath)
+    }
+
+    @Test
+    fun anAttachTheBridgeRefusesSaysWhyAndCanBeTriedAgain() = runTest {
+        val link = FakeSessionLink().apply { failure = RpcError(-32013, "No calu server runs on this machine.") }
+        val chat = chat()
+
+        chat.follow(link)
+        runCurrent()
+        assertEquals(ChatPhase.Failed("No calu server runs on this machine."), chat.state.phase)
+        assertEquals(ChatStatus.Failed("No calu server runs on this machine."), chatStatus(chat.state))
+
+        chat.follow(link)
+        runCurrent()
+        assertEquals(ChatPhase.Attached, chat.state.phase)
+    }
+
+    @Test
+    fun closingDetachesTheSession() = runTest {
+        val link = FakeSessionLink()
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+
+        chat.close()
+        runCurrent()
+        assertEquals(1, link.detached)
+
+        link.emit(said("Nobody listens.", 1))
+        runCurrent()
+        assertEquals(emptyList<String>(), chat.texts())
+    }
+
+    @Test
+    fun theStatusLineFollowsTheSession() = runTest {
+        val link = FakeSessionLink()
+        val chat = chat()
+        assertEquals(ChatStatus.Opening, chatStatus(chat.state))
+        chat.follow(link)
+        runCurrent()
+        assertEquals(ChatStatus.Idle, chatStatus(chat.state))
+        assertTrue(takesInput(chat.state))
+
+        link.emit(sessionEvent("session.state", 1, "state" to "running"))
+        runCurrent()
+        assertEquals(ChatStatus.Working, chatStatus(chat.state))
+        assertTrue(isWorking(chat.state.view))
+
+        link.emit(sessionEvent("escalation.request", 2, "escalation_id" to "e1", "tool_name" to "Bash", "reason" to "asks"))
+        runCurrent()
+        assertEquals(ChatStatus.WaitsForYou, chatStatus(chat.state))
+
+        link.emit(sessionEvent("session.state", 3, "state" to "stopped"))
+        runCurrent()
+        assertEquals(ChatStatus.Ended, chatStatus(chat.state))
+        assertFalse(takesInput(chat.state))
+
+        chat.offline()
+        assertEquals(ChatStatus.Offline, chatStatus(chat.state))
+    }
+
+    @Test
+    fun rowsAreBuiltOnceAndAgainOnlyForWhatChanged() = runTest {
+        val link = FakeSessionLink().apply {
+            recorded += asked("Run the tests", 1)
+            recorded += sessionEvent("tool.use", 2, "tool_use_id" to "t1", "name" to "Bash", "input" to jsonOf("command" to "pytest"))
+        }
+        val chat = chat().apply { follow(link) }
+        runCurrent()
+        val rows = TranscriptRows()
+        val first = rows.of(chat.state.view, MAIN)
+        assertEquals(listOf("You", "Bash"), first.map { it.row.title })
+        assertEquals("", first[1].row.chip)
+
+        link.emit(sessionEvent("check.result", 3, "tool_use_id" to "t1", "tool_name" to "Bash", "route" to "command", "decision" to "ALLOW"))
+        runCurrent()
+        val second = rows.of(chat.state.view, MAIN)
+
+        assertSame(first[0], second[0])
+        assertEquals("ALLOW", second[1].row.chip)
+        assertEquals(TranscriptRows().of(chat.state.view, MAIN), second)
+    }
+}
