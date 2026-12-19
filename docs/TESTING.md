@@ -224,8 +224,9 @@ extensions/android/scripts/dev.sh gradle connectedDebugAndroidTest  # the screen
 ```
 
 The end-to-end test runs the app in the emulator against the SSH box of `uitest/sshbox`
-(sshd, `calu ide`, PostgreSQL, a scripted session), once without and once with a calu user
-password:
+(sshd, `calu ide`, PostgreSQL, two scripted sessions), once without and once with a calu user
+password. It decides steps through the list and in the chat with a session, and sends that
+session a message:
 
 ```bash
 CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
@@ -233,10 +234,11 @@ extensions/android/scripts/e2e.sh
 extensions/android/scripts/e2e.sh --password
 ```
 
-The bridge requests the app uses are tested in the database layer
-(`tests/db/test_ide_herd_db.py`). What each layer covers is in
+The bridge requests the app uses for its lists are tested in the database layer
+(`tests/db/test_ide_herd_db.py`); the chat uses the requests of the editor plugins
+(`tests/unit/test_ide_*.py`, `tests/db/test_ide_bridge_db.py`). What each layer covers is in
 `extensions/android/README.md`; the record of the runs and what was not tested is
-`agent/records/notes/test-plan.md` section AH.
+`agent/records/notes/test-plan.md`, sections AH and AW.
 
 ## Running a part of the suite, and running it faster (measured 2026-11-18)
 

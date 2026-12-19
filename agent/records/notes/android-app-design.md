@@ -144,12 +144,12 @@ in their place; the warning is suppressed in `SshBridge.kt` with that reason.
 - **An app lock** (fingerprint or PIN before a decision). The key would need user
   authentication per use, which stops reconnects in the background; a lock of the decision
   buttons alone would not. Not asked for.
-- **Answering Claude's questions** (`decision: answer`). The bridge request takes it; the
-  app shows such an escalation with Deny and Allow only. It needs the question's options on
-  the card.
-- **Sending messages to a session**, starting one, the live transcript. The app reads the
-  recorded turns. The bridge can attach to a session (`ide.attach`); a chat on the phone is
-  a larger piece of work.
+- **Answering Claude's questions in the list of waiting steps** (`decision: answer`). The
+  list shows such an escalation with Deny and Allow only. The chat (section 10) shows the
+  question's options and sends the answer.
+- **Starting a session from the phone.** `ide.start` starts one in the bridge's working
+  directory, which is the SSH user's home for the app. It needs a directory parameter and a
+  way to choose the directory on the phone.
 - **Push without a connection.** A notification needs the app's process and its SSH
   connection. A push service would need a server that Google's or Samsung's cloud can reach.
 - **A signed release build**, a store listing, an icon made by a designer.
@@ -160,4 +160,95 @@ in their place; the warning is suppressed in `SshBridge.kt` with that reason.
 ## 9. Tests
 
 `extensions/android/README.md`, "Building and testing", names the three layers;
-`test-plan.md` AH is the record of the runs. The server side is `tests/db/test_ide_herd_db.py`.
+`test-plan.md` AH and AW are the records of the runs. The server side is
+`tests/db/test_ide_herd_db.py`.
+
+## 10. The chat (requirement 118, PLAN D352, 2026-12-19)
+
+The owner asked for a chat like the Claude app's, with the diffs inline, and said not to use
+the web's chat UI, so that the web is not made worse for the phone's sake. The chat pane of
+`calu web` is the VSCode extension's webview (D261); a phone layout in it would have meant
+changes to both. So the app draws its own chat in Compose and shares nothing with the pane
+but the protocol.
+
+### 10.1 What is reused
+
+    calu session ──events──► calu ide ──session.event──► RpcClient ──► BridgeSessionLink
+                                                                            │ ViewEvent
+                                              ChatSession: view := applyEvent(view, event)
+                                                                            │ ChatState
+                                                    ChatScreen ◄── TranscriptRows.of(view)
+
+| Part | Where it comes from |
+|---|---|
+| The requests | `ide.attach`, `ide.detach`, `session.call`: the editor plugins' (`vscode-extension-spec.md` section 2). No new request. |
+| The view model: `ViewState`, `applyEvent`, `applyAttach`, `applyHistory` | `extensions/jetbrains/shared`, compiled by the Gradle module `sessionview`. It is a port of the VSCode extension's `viewState.ts` and has that plugin's tests. |
+| One row per transcript item (`rowOf`): title, text, decision chip, detail | the same module, `chat/Rows.kt` |
+
+The module `sessionview` has no source. Its `build.gradle.kts` names the files it compiles:
+the packages `json` and `state`, and `chat/Rows.kt`, `logic/ChatModel.kt`,
+`logic/ServerLoss.kt`, `logic/Bidi.kt`, `logic/Activity.kt`. The reducer imports `lostCause`
+from `logic/ServerLoss.kt`, `chat/Rows.kt` uses `ChatModel.kt` and `Bidi.kt`, and the app
+takes `sessionPhase` from `Activity.kt`. A file of the list that starts to import something
+outside it breaks the app's build, and the fix is to add that file or to move the import. The alternative was a third reducer (TypeScript, Kotlin for
+the IDE, Kotlin for the phone); every change of the session protocol would then be made
+three times.
+
+### 10.2 What the app adds
+
+- **`ChatSession`** (`chat/ChatSession.kt`) is the chat with one session on one connection at
+  a time. Rules it keeps:
+  - It collects the events before it sends `ide.attach` and holds the ones that arrive
+    before the answer is applied. Then it applies those whose `seq` is above the replay's
+    last one. So an event is shown once, whichever of the two arrives first.
+  - The replay of an attach is reduced on a background dispatcher, because a long session
+    holds thousands of events.
+  - After a lost SSH connection the controller hands it the new connection. It attaches
+    with `after_seq` and continues the transcript. It rebuilds the transcript when the
+    answer says `complete: false`, when the session id differs (the server continued the
+    conversation as a new session), or when the bridge reports a reconnect with a gap.
+  - That reattach sends `automatic: true` (`calu.ide.bridge._attach`): the bridge then does
+    not resume an ended session while another one works in its directory. An attach the
+    user asked for (opening the chat, "Continue", "Try again") does not send it.
+  - A message is sent with `delivery` "inject" while Claude works and "queued" otherwise.
+    The transcript shows it when the session reports it (`chat.queue`, then `user.input`);
+    the app adds nothing of its own to the transcript.
+- **`fileDiff`** (`chat/LineDiff.kt`): `edit.diff` carries the whole file before and after.
+  The app trims the common head and tail and compares the middle by its longest common
+  subsequence of lines, up to a million pairs; a larger middle is shown as removed and
+  added. It keeps hunks with three lines of context, at most 400 lines per file and the
+  diffs of 300 tool calls, and drops the contents.
+- **`TranscriptRows`** builds a row again only when its item, tool call or escalation is
+  another object than last time. The view model is replaced with every event, and a text
+  that streams sends many events.
+- **`RpcClient`** no longer drops the oldest of 64 unread notifications. 4096 may wait;
+  one more closes the connection, the controller connects again, and the chat reads the
+  session's state anew. A dropped session event would leave a wrong transcript that nothing
+  corrects.
+
+### 10.3 The screen
+
+`ui/ChatScreen.kt` (top bar, transcript, status line, input), `ui/ChatRows.kt` (one entry),
+`ui/DiffView.kt`, `ui/EscalationCard.kt`. `extensions/android/README.md`, "The chat", is the
+user's description. Choices that are not obvious from it:
+
+- The chat takes the whole screen, without the tab bar. Back returns to the session list
+  and detaches; the session goes on.
+- The list follows its end only while the user is at the end. The keyboard makes the list
+  shorter, and the end stays in view then.
+- While a note is written on a waiting step, the card's note field and both buttons are
+  brought into view above the keyboard. Before that, the buttons were below the keyboard,
+  and the emulator test that types a note and taps Deny failed for that reason.
+- Enter in a field makes a new line: it never sends and never decides.
+- A link in Claude's text is underlined and opens nothing: a link text can show another
+  address than it leads to.
+- Texts of calu's rows pass `neutraliseBidi` in `rowOf`; the card applies it to what it
+  shows of an escalation.
+
+### 10.4 Left out of the chat
+
+Starting a session, images in a message, a message to a background subagent (`chat.send`
+with `to`), retracting a queued message, the model and effort, the permission mode and the
+supervision level, rewind and fork, side questions, the honesty state and marks, usage and
+limits, a notification when a turn ends, opening a file. The view model holds the data for
+most of them; the phone has no screen for them yet.

@@ -1244,6 +1244,16 @@ broken down or extended. Derived requirements and design decisions belong in
     this is basically the scenario locking is solving, so unless you have a perfect
     and simple lock-free solution, that's the tradeoff I accept."
 
+118. A chat in the Android app (stated 2026-12-19; the numbers 114 to 117 are taken by
+    requirements recorded on the branch `feature/review-context-and-diagnostics`): "Let
+    this be for now, the time savings are comparatively small. Instead, inprove the Android
+    App. It should have a chat experience and even allow seeing the diffs inline. Try to
+    replicating the user experience of the Claude App in chat without making the web UI
+    worse, so don't use the same chat UI. It's ok if we don't stream partial results. I
+    didn't try thr Android app yet, so maybe some of these features already exist". The
+    first sentence is about the early start of the narration, which was measured on that
+    branch and is not built.
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

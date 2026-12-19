@@ -2482,3 +2482,52 @@ their directories removed. The real server is stopped (`setup-real.sh --stop-ser
 the scripted server runs again in the tmux session `calu-fake` (`setup-demo.sh
 --no-vscode`). The key files in the desktop were left in place. `calu web`, the browser
 and the codalu processes the pass started are stopped.
+
+### AW. The Android app's chat (2026-12-19, emulator, branch `feature/android-chat`; the letter AV is taken on the branch `feature/review-context-and-diagnostics`)
+
+Where: a toolchain container of this checkout, `calu-android-3`
+(`CALU_ANDROID_NAME=calu-android-3 extensions/android/scripts/dev.sh up`), with the emulator
+"calu-a36" (Android 16, 1080x2340 at 420 dpi), and an SSH box of its own,
+`calu-sshbox-android-3` (`CALU_SSHBOX_NAME=calu-sshbox-android-3 CALU_SSHBOX_PORT=56533
+uitest/sshbox/run.sh`), with calu from this branch. The containers `calu-android` and
+`calu-sshbox-android` of section AH mount another checkout and were not touched. No real
+phone and no real Claude Code: the box's sessions are scripted (`uitest/fake_server.py`),
+and the bridge, sshd and the database are real. Screenshots: `screenshots/aw-android-*.png`.
+
+The automated layers (`extensions/android/README.md`, "Building and testing"):
+
+| Layer | Command | Result |
+|---|---|---|
+| JVM | `dev.sh gradle testDebugUnitTest` | 99 passed (65 before; new: the chat with a scripted session 16, with a recorded real session 2, the line diff 8, the controller's chat 3, Markdown 5) |
+| Emulator, scripted server | `dev.sh gradle connectedDebugAndroidTest` | 29 passed, 3 skipped (the end-to-end tests, which get no server here); 5 of them are new chat cases |
+| End to end, no password | `scripts/e2e.sh` | 4 passed: one step denied through the bridge, one allowed through the list, three allowed on their cards in the chat, a message sent and answered ("Echo: …"); the five decisions read back from the box's database |
+| End to end, calu user password | `scripts/e2e.sh --password` | 4 passed, the same |
+
+By hand in the emulator, against the box, with screenshots looked at after every step
+(light theme, then dark):
+
+| Case | Result |
+|---|---|
+| A running session of the scenario "tour" opens as a chat from the session list | ok: the user's message as a bubble, "Thought", Markdown with a numbered list, a code block and a table, the Read and Edit lines with PASS, the diff of `greeter.py` (two lines of context, the removed line red, the added one green, `+1 −1` on the line), the Bash lines with PASS, ALLOW, DENY and ESCALATE, the command checker's note, the card of the waiting `git push` |
+| Allow on the card | ok: the card becomes "Allowed.", the session goes on with two subagents and a question |
+| "Show what the subagent does" | ok: the subagent's own transcript with its task, its text and its Grep; back returns to the main transcript |
+| Claude's question: the option "Good day", then Answer | ok: "Answered: Good day", then the final text and "turn done"; the button turns from stop to send |
+| A message typed and sent | ok: the session starts the next turn, the message is in the transcript, a new step waits, the transcript stays at its end with the keyboard open |
+| The stop button during that turn | ok: "turn interrupted", the waiting step reads "This step no longer waits." |
+| A note typed on a waiting step with the keyboard open | fixed (`d7e33a39`): Deny and Allow were below the keyboard; the card's field and buttons are now brought into view. Held by `ScreensTest.aStepThatWaitsIsDeniedInTheChatWithANote`, which failed before the fix |
+| The keyboard opens while the transcript is at its end | fixed (`d7e33a39`): the list showed its middle; it keeps the end in view now. Seen by hand only |
+| A table in Claude's text | fixed (`d7e33a39`): it was shown as its source lines; it is drawn as a table now |
+| A long answer that streams (scenario "stop") while the chat is open | ok: the text grows, "Claude is working…" and the stop button show |
+| A transcript of more than 500 tool calls (scenario "many") | ok to open and to scroll. The frame times of the fling (median 46 ms) say little: the emulator draws in software and the build is a debug build |
+| Dark theme | ok: the chips, the diff colours and the card are readable |
+
+Not run: a real phone, a real Claude Code session, a lost SSH connection during a chat in the
+emulator (held by JVM tests with a scripted connection: `ChatSessionTest`, `ControllerTest`),
+an ended session continued through "Continue" against a real `calu serve` (held by
+`ScreensTest` with the scripted server, which answers as the bridge does after a resume).
+
+State left behind: the containers `calu-android-3` (volume `calu-android-3-home`) and
+`calu-sshbox-android-3` run. The box holds the scripted sessions of these runs in
+`~/project`, `~/chat-project`, `~/many` and `~/essay`. Both can be removed
+(`CALU_ANDROID_NAME=calu-android-3 extensions/android/scripts/dev.sh down`,
+`CALU_SSHBOX_NAME=calu-sshbox-android-3 uitest/sshbox/stop.sh`).

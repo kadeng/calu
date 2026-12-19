@@ -44,7 +44,7 @@ class BridgeHerd(private val rpc: RpcClient, private val onClose: () -> Unit = {
             "ide.initialize",
             buildJsonObject {
                 put("client", "android")
-                put("client_version", "0.1.0")
+                put("client_version", "0.2.0")
             },
         ).jsonObject
         val capabilities = (hello["capabilities"] as? JsonArray).orEmpty()
