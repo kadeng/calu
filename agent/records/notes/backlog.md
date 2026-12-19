@@ -164,6 +164,14 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   (`sc_calc`, `agent/ui-test/scenarios/00-common.md`): the review then verifies the file
   by its trusted hash and asks no model. A line that differs per run would make the
   scenario show that a new unit is judged.
+- **Narration is part of a tool call's wait and could start earlier** (`test-plan.md`
+  AV11). A tool call that follows thinking or text waits for the narration, 1 to 3 s
+  with Haiku 5.5 and longer for long thinking, and then for the checkers
+  (`StepGate.judge` narrates when the check begins). The text is complete before the
+  model writes the tool call, so the narration could start when the text arrives and
+  run while the call is written. Not built and not measured. A faster narrator model is
+  not the way: the owner ruled out Nemotron Lightning on 2026-12-19, because without
+  its reasoning it copies secrets and says things the text does not say.
 - **A test that waits a fixed 0.3 s fails under a parallel run now and then**:
   `tests/unit/test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`.
   It passes alone. It should wait for the event it means.

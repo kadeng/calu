@@ -2864,5 +2864,8 @@ is shown; the first agrees). Every narration goes through `Narrator.narrate`.
   to 2.0 s), and the thinking setting of Haiku 5.5 makes little difference (low 1.4 s,
   off 1.6 s). The Anthropic API has no fast mode for a Haiku.
 
-Not decided: whether the narrator may be a model that does not redact, with calu's own
-redaction behind it, and how calu sends a narrator's reasoning setting.
+**Decided by the owner on these numbers (2026-12-19):** "an unreliable narrator is
+unuseable, lets not use it." Nemotron Lightning is not the narrator, and before the
+measurement he had said that it is "not good enough for checkers". The narrator stays on
+the checkers' default model. So calu needs no way to send a narrator's reasoning setting
+for now.
