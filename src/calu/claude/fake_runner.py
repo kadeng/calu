@@ -80,18 +80,6 @@ Each user message starts the next scripted turn; when the script is exhausted, t
     {"parallel": [[...], [...]]}                      the action lists run at the same time (as
                                                       several tool calls or subagents of one
                                                       assistant message do)
-    {"calls": [{"tool": ...}, {"tool": ...}]}         one message of the model with several
-                                                      tool calls, as Claude Code handles it:
-                                                      the calls run one after another, each
-                                                      when the one before it has its result;
-                                                      the first is announced before its check
-                                                      begins, the later ones while it waits
-                                                      for that check, and then the message
-                                                      ends. Only for these actions the runner
-                                                      notes the message in `messages`
-                                                      (`calu.edit_batch.MessageWatch`)
-    {"calls": [...], "stream": 0.05}                  ... where the model writes each call
-                                                      after the first for that many seconds
 
 Example script (JSON): {"turns": [[{"text": "Hi"}, {"tool": "Bash", "input": {"command": "ls"},
 "result": "a.py"}]]}
@@ -111,7 +99,6 @@ Messages sent with priority "next" during a turn are taken in after the current 
 """
 
 import itertools
-import json
 import logging
 import uuid
 from collections.abc import Sequence
@@ -137,7 +124,6 @@ from calu.claude.runner import (
     hook_decision,
 )
 from calu.context.foreign import user_message_source
-from calu.edit_batch import Announced, MessageWatch
 from calu.protocol.messages import (
     AgentInfo,
     AgentsUpdate,
@@ -237,9 +223,6 @@ class FakeRunner:
         self._interrupted = False
         self._interrupt_seen = anyio.Event()
         self.agents: dict[str, AgentInfo] = {}
-        self.messages = MessageWatch()
-        """The message each agent's model is writing (`ClaudeRunner.messages`); noted
-        only for the scripted action "calls"."""
         self.sink_failures = 0
         """How often the sink raised on an event; each time is logged (`run`)."""
         self.fork: Fork | None = None
@@ -689,8 +672,6 @@ class FakeRunner:
             pass  # reported with the turn's result (`_turn`)
         elif "tool" in action:
             await self._tool(action, agent, gate, sink)
-        elif "calls" in action:
-            await self._calls(action, agent, gate, sink)
         elif "parallel" in action:
             async with anyio.create_task_group() as branches:
                 for branch in action["parallel"]:
@@ -820,76 +801,8 @@ class FakeRunner:
                 await anyio.lowlevel.checkpoint()
         await sink(AssistantThinking(agent_id=agent, text=text, message_id=message_id))
 
-    async def _calls(
-        self, action: dict[str, Any], agent: str | None, gate: ToolGate, sink: EventSink
-    ) -> None:
-        """Run the tool calls of one scripted message (the action "calls").
-
-        The message is noted in `messages` as the real runner notes it from Claude Code's
-        stream: it begins; each call is begun, the piece of its input with its
-        `file_path` arrives, and the call is announced (`ToolUse`); it ends. The first
-        call is announced before anything runs. The later ones are written in a task
-        beside the calls, each for "stream" seconds and one directly after the other, so
-        they arrive while the first call's check waits. Each call runs when the one
-        before it has its result and it is announced itself.
-
-        Args:
-            action: The action dict with "calls" (tool actions as for `_tool`) and
-                optionally "stream" (seconds, default 0).
-            agent: Protocol id of the calling subagent, or None for the main agent.
-            gate: Decides about each call.
-            sink: Receives the events.
-        """
-        calls = [dict(call) for call in action["calls"]]
-        ids = [f"fake-tool-{self._id_prefix}-{next(self._ids)}" for _ in calls]
-        pause = float(action.get("stream", 0))
-        told = [anyio.Event() for _ in calls]
-
-        async def announce(at: int, writing_s: float) -> None:
-            """Let the model write one call of the message, and announce it.
-
-            The call begins, the first piece of its input arrives with its `file_path`
-            as the model writes that key first, and after the time the rest takes the
-            call is announced in full.
-
-            Args:
-                at: Its place in the message.
-                writing_s: How long the model writes the call's input.
-            """
-            name, tool_input = str(calls[at]["tool"]), dict(calls[at].get("input", {}))
-            self.messages.tool_begins(agent, ids[at], name)
-            if "file_path" in tool_input:
-                head = json.dumps({"file_path": tool_input["file_path"]})[:-1]
-                self.messages.input_grows(agent, ids[at], head)
-            await anyio.sleep(writing_s)
-            await sink(ToolUse(agent_id=agent, tool_use_id=ids[at], name=name, input=tool_input))
-            self.messages.announced(agent, Announced(ids[at], name, tool_input))
-            told[at].set()
-
-        async def announce_rest() -> None:
-            """Announce the calls after the first, then end the message."""
-            for at in range(1, len(calls)):
-                await announce(at, pause)
-            self.messages.ends(agent)
-
-        self.messages.begins(agent)
-        if calls:
-            await announce(0, 0)
-        async with anyio.create_task_group() as beside:
-            beside.start_soon(announce_rest)
-            for at, call in enumerate(calls):
-                await told[at].wait()
-                if self._interrupted:
-                    break
-                await self._tool(call, agent, gate, sink, ids[at])
-
     async def _tool(
-        self,
-        action: dict[str, Any],
-        agent: str | None,
-        gate: ToolGate,
-        sink: EventSink,
-        announced: str | None = None,
+        self, action: dict[str, Any], agent: str | None, gate: ToolGate, sink: EventSink
     ) -> None:
         """Run one scripted tool call through the gate and report `ToolUse` and `ToolResult`.
 
@@ -917,15 +830,10 @@ class FakeRunner:
             agent: Protocol id of the calling subagent, or None for the main agent.
             gate: Decides about the call; `ask` is awaited for an ASK verdict.
             sink: Receives the events.
-            announced: The id of a call whose `ToolUse` was reported already (`_calls`);
-                None reports it here, with a new id.
         """
+        tool_use_id = f"fake-tool-{self._id_prefix}-{next(self._ids)}"
         name, tool_input = str(action["tool"]), dict(action.get("input", {}))
-        tool_use_id = announced or f"fake-tool-{self._id_prefix}-{next(self._ids)}"
-        if announced is None:
-            await sink(
-                ToolUse(agent_id=agent, tool_use_id=tool_use_id, name=name, input=tool_input)
-            )
+        await sink(ToolUse(agent_id=agent, tool_use_id=tool_use_id, name=name, input=tool_input))
         self.tool_modes.append((name, self.permission_mode))
         cwd = self.workspace / str(action.get("cwd", ""))
         step = Step(

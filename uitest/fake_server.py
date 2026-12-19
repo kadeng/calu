@@ -85,13 +85,6 @@ answered with "Echo: <message>".
                  `greeter.py` (edit tool), then six shell commands that each write their own
                  `spectator_<n>.py` (a diff per command, "changed by a command"). Each run
                  writes new texts. Needs a git repository as the project.
-    batch        for the combined check of a message's edits (requirement 115): one message
-                 of the model with three Edit calls of `greeter.py`, each written for half a
-                 second, and a command after them. The checkers judge the three edits as
-                 one change; with `changes.edit_batch_wait_s` 0 each has its own check.
-                 Every turn repeats it; each run writes new texts.
-    batchdeny    as `batch`, but the third edit carries `calu:deny`: the one check refuses
-                 all three, and nothing is written.
 
 A message that begins with "/" is answered with a line that names the command: Claude Code's
 own commands (`/compact`, `/usage`, `/clear`) are not played.
@@ -1054,89 +1047,8 @@ def swarm(workspace: Path) -> FakeScript:
     return FakeScript(turns=[first, second, third])
 
 
-BATCH_RUNS = itertools.count(1)
-"""Numbers the scripts of `batch`, so that each one writes texts no earlier one wrote."""
-
-
-def batch(workspace: Path, refused: bool = False) -> FakeScript:
-    """Build the scenario `batch`: three edits of `EDITED_FILE` in one message of the model.
-
-    The three edits append a comment line each: below the first line of the file, below
-    that line, and at the end of the file. Each is built on the text the one before it
-    leaves, as Claude writes them.
-
-    Args:
-        workspace: The project directory of the session.
-        refused: True for `batchdeny`: the third edit's text holds `calu:deny`, which
-            the fake edit checker refuses.
-
-    Returns:
-        The script: every turn is one message with the three Edit calls and a command.
-        The turns of one script build on each other; a file that lacks the first line of
-        the demo's `greeter.py` gets a turn with a text that says so.
-    """
-    target = workspace / EDITED_FILE
-    try:
-        text = target.read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-    run = next(BATCH_RUNS)
-    turns: list[list[dict[str, Any]]] = []
-    for turn in range(1, 5):
-        first_line = text.split("\n", 1)[0]
-        last_line = text.rstrip("\n").rsplit("\n", 1)[-1]
-        if not first_line.strip() or first_line == last_line:
-            turns.append([{"text": f"`{EDITED_FILE}` is not the demo's file; nothing to edit."}])
-            continue
-        mark = f"# note {run}.{turn}"
-        ending = f"{mark}c  calu:deny" if refused else f"{mark}c"
-        pairs = [
-            (first_line, f"{first_line}\n    {mark}a"),
-            (f"    {mark}a", f"    {mark}a\n    {mark}b"),
-            (last_line, f"{last_line}\n{ending}"),
-        ]
-        calls: list[dict[str, Any]] = []
-        after = text
-        for old, new in pairs:
-            after = after.replace(old, new, 1)
-            calls.append(
-                {
-                    "tool": "Edit",
-                    "input": {"file_path": str(target), "old_string": old, "new_string": new},
-                    "writes": {EDITED_FILE: after},
-                    "result": f"The file {target} has been updated.",
-                }
-            )
-        calls.append(bash("python -m pytest -q", "2 passed"))
-        said = f"I add three notes to `{EDITED_FILE}` in one message, then run the tests."
-        turns.append(
-            [
-                {"text": said},
-                {"calls": calls, "stream": 0.5},
-                {"text": "Done."},
-            ]
-        )
-        if not refused:
-            text = after
-    return FakeScript(turns=turns)
-
-
-def batchdeny(workspace: Path) -> FakeScript:
-    """Build the scenario `batchdeny`: as `batch`, with a third edit the checker refuses.
-
-    Args:
-        workspace: The project directory of the session.
-
-    Returns:
-        The script (`batch`).
-    """
-    return batch(workspace, refused=True)
-
-
 SCENARIOS: dict[str, Callable[[Path], FakeScript]] = {
     "tour": tour,
-    "batch": batch,
-    "batchdeny": batchdeny,
     "subagents": subagents,
     "stop": stop,
     "queue": queue,

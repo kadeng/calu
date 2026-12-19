@@ -2638,7 +2638,10 @@ Not from the commits, seen while checking finding 2: a shell command that gives 
 content with a trusted hash has the same gap, since before this branch (`backlog.md`).
 
 **AV7. The edits of one message to one file, checked as one change (2026-12-19, PLAN
-D350).**
+D350). Removed again the same day (AV8); the counts and times below stay as the record
+of what it would save.** The settings, modules and tests this part names
+(`changes.edit_batch_wait_s`, `tests/unit/test_edit_batch.py`, the variant "one by one" of
+`tests/unit/test_edit_wait_live.py`) are in the commit `72df90cb` only.
 
 *How edits arrive in real sessions.* Counted with a script on the Claude Code transcripts
 of this machine (64 files; counts and times only, no text was read out): 3,542 messages
@@ -2686,3 +2689,30 @@ The unit tests are `tests/unit/test_edit_batch.py`: the rule, the wait and its e
 predicted contents, and sessions with one message of several tool calls (approved,
 refused, escalated, another file between, a command between, a failed first edit, the
 size limit, the settings that switch it off, a wait of 0).
+
+**AV8. The second outside review, and the removal of the edit batch (2026-12-19).** Gemini
+Neon (High) read the commits `6e065c9a`, `624c3877` and `72df90cb` in a temporary
+worktree, read-only, as in AV6. It reported twelve findings. Eight are about the edit
+batch; the four others are in the table further down.
+
+The findings about the batch, each checked in the code and true:
+
+| | Finding |
+|---|---|
+| 1 | The batch was judged as a MultiEdit, so a project's `tool_routes` entry for Edit did not apply to it, and one for MultiEdit did |
+| 2 | A later edit of a batch took the kept answer without the gate: no clock alarm, no rules, no `auto_escalate.edits`, no rule for generated files |
+| 3 | Two edits that reach one file by two names (a link) were joined, and the checks by name saw the first name only |
+| 5 | The first edit's `edit.diff` showed all edits of the batch, the later edits had none |
+| 7 | The wait did not end when the model's next edit grew past the size limit |
+| 8 | An escalated batch asked about the first edit with a reason about another one, and then again for each later edit; with `auto_escalate.edits` nothing was saved |
+| 9 | A change of `honesty.judging` during the wait let the honesty checker verify a file at a content it had not seen alone |
+| 10 | The wait lost its message when a new one began, and lasted the whole setting after a stream that broke off |
+
+Its advice was to move the batch from around the gate into the gate, around the
+checkers' run alone. That was half built (a hook `edit_checks` of `StepGate`, the gate's
+own work for every edit, a batch given up when the checkers escalate) when the owner
+decided: "I guess batching edit checks might be a bad idea, then. If it adds significant
+complexity, remove it again." It is removed (PLAN D350 has the reasons and what a later
+attempt should know): the two modules, the settings, the stream tracking in the runner,
+the scripted server's scenarios `batch` and `batchdeny`, and the UI scenarios EB1 to EB4,
+which were never run.

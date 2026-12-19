@@ -81,7 +81,6 @@ from calu.context.foreign import (
     skill_directory,
     user_message_source,
 )
-from calu.edit_batch import Announced, MessageWatch
 from calu.files import skill_file
 from calu.launch import LAUNCH_ENV, RunAs, claude_path, launcher_path
 from calu.markdown import fence
@@ -434,13 +433,6 @@ class SdkRunner:
         self.workspace = workspace
         self._stop_requested = False
         self._streaming_ids: dict[str | None, str] = {}  # agent -> streaming message id
-        self.messages = MessageWatch()
-        """The message each agent's model is writing (`ClaudeRunner.messages`). It is
-        filled from the stream events, which Claude Code sends with
-        `claude.stream_partial` on and for the main agent only."""
-        self._streaming_tools: dict[tuple[str | None, object], str] = {}
-        """(agent, index of the content block in its message) -> the id of the tool call
-        that block is; the pieces of a call's input name the block by its index."""
         self.config = config
         self._client: ClaudeSDKClient | None = None
         self._ready = anyio.Event()
@@ -1861,9 +1853,6 @@ class SdkRunner:
                             )
                         )
                     elif isinstance(block, ToolUseBlock):
-                        self.messages.announced(
-                            agent, Announced(block.id, block.name, dict(block.input))
-                        )
                         self._skills.tool_use(block.name, agent, block.id)
                         events.append(
                             ToolUse(
@@ -2089,11 +2078,6 @@ class SdkRunner:
         id and agent. (So far the CLI sends stream events only for the main agent; the per-agent
         bookkeeping keeps parallel streams apart if that changes.)
 
-        Side effects: notes in `messages` that a message begins ("message_start"), that
-        the model begins a tool call ("content_block_start" of a `tool_use` block), each
-        piece of that call's input ("content_block_delta" with an `input_json_delta`)
-        and that the message has ended ("message_stop").
-
         Args:
             event: The raw event dict of a `StreamEvent`.
             agent: The event's `parent_tool_use_id` (None for the main agent).
@@ -2104,28 +2088,10 @@ class SdkRunner:
         kind = event.get("type")
         if kind == "message_start":
             self._streaming_ids[agent] = str(event.get("message", {}).get("id") or "")
-            self._streaming_tools = {
-                key: value for key, value in self._streaming_tools.items() if key[0] != agent
-            }
-            self.messages.begins(agent)
-            return []
-        if kind == "message_stop":
-            self.messages.ends(agent)
-            return []
-        if kind == "content_block_start":
-            block = event.get("content_block") or {}
-            if block.get("type") == "tool_use" and block.get("id"):
-                self._streaming_tools[agent, event.get("index")] = str(block["id"])
-                self.messages.tool_begins(agent, str(block["id"]), str(block.get("name") or ""))
             return []
         message_id = self._streaming_ids.get(agent) or "unknown"
         if kind == "content_block_delta":
             delta = event.get("delta") or {}
-            if delta.get("type") == "input_json_delta":
-                tool_use_id = self._streaming_tools.get((agent, event.get("index")))
-                if tool_use_id and delta.get("partial_json"):
-                    self.messages.input_grows(agent, tool_use_id, str(delta["partial_json"]))
-                return []
             if delta.get("type") == "text_delta" and delta.get("text"):
                 return [
                     AssistantDelta(agent_id=agent, message_id=message_id, text=str(delta["text"]))

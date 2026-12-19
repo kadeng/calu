@@ -30,7 +30,6 @@ from calu.checkers.model import CodeMark
 from calu.checkers.tools import StepTime
 from calu.context.narrator import ClaudeOutput
 from calu.dependents import ContractChange
-from calu.edit_batch import Kept
 from calu.protocol.messages import ChatImage, QueuedMessage
 from calu.write_log import WriteLog
 
@@ -204,10 +203,6 @@ class RunState:
     last, and the contents checked after their write (`calu.write_log`). The session reads
     it to decide whose change a change found after a command is. `Session.stop` empties
     it."""
-    edit_batches: dict[str, Kept] = field(default_factory=dict[str, Kept])
-    """Tool call id -> the decision kept for an edit that was checked together with the
-    edits before it in the same message (`calu.session.edit_batches`). An entry is taken
-    when the edit's own check begins; the end of a turn drops what is left."""
     turns_ended: int = 0
     """How many turns of this run have ended (`TurnResult` events)."""
     written: dict[str, int] = field(default_factory=dict[str, int])
@@ -331,12 +326,10 @@ class RunState:
         For the end of a turn. An edit whose check was interrupted, or that waited for a
         person when the turn was stopped, gets no tool result that would clear its
         `PerCall.edits`. Left set, it would hold every later background review of its
-        checkout back for the longest time the queue allows. The decisions kept for the
-        later edits of a message's batch are dropped too: their calls did not come.
+        checkout back for the longest time the queue allows.
         """
         for record in self.calls.values():
             record.edits = False
-        self.edit_batches.clear()
 
     def any_running(self) -> bool:
         """Say whether an approved tool call has not finished yet.

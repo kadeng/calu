@@ -2547,60 +2547,6 @@ to prefer the edit tools over shell commands in both cases.
 calu config set changes.check_edits after    # faster; a refused edit is already on disk
 ```
 
-### Several edits of one file in one message
-
-Claude often changes one file with several Edit calls in a single message. Claude Code
-runs them one after another, so each would wait for its own check, and the checker of the
-first could not see what the third corrects. Calu checks them together:
-
-```text
-Claude's message    Edit jobs.py #1 ─ Edit jobs.py #2 ─ Edit jobs.py #3 ─ Edit store.py
-check of #1         waits while Claude writes #2 and #3, then judges #1 + #2 + #3 as
-                    one change of jobs.py
-#2 and #3           take that answer; no model is asked
-Edit store.py       has a check of its own
-```
-
-| The combined check says | What happens |
-|---|---|
-| pass or allow | All these edits run. A later one is still checked by itself if the file does not hold what the check expected at that point, for example because the edit before it failed |
-| deny | All these edits are refused, each with the checkers' reason. Nothing is written |
-| escalate | You are asked about the first edit, and the reason says that the check was about all of them. After your answer the edits that follow are checked again, without the first |
-
-Only the Edit calls of the same file that follow directly join. Anything else ends the
-group: an edit of another file, a command, a read, a Write. The edits after it are checked
-when their turn comes, again together if there are several in a row.
-
-**What the wait costs.** An edit that stands alone waits next to nothing. Calu learns
-what Claude writes next when that call begins: the end of the message, another tool, or an
-edit with its file name. Only an edit of the same file makes the first one wait, until
-that edit is written. That wait costs no time when the edit then joins, because it could
-not have run before it was written either. Time is lost in two cases: Claude stalls while
-writing, or the awaited edit cannot be joined after all (its text is not in the file as
-the edits before it leave it).
-
-What you save depends on your models. In 3,542 messages with edits from real sessions, a
-same-file edit followed an edit in 32 % of the cases, and checking those together saved
-37 % of all edit checks. The next same-file edit took the model 1.9 seconds to write
-(median). A checker that answers faster than that was already done before the next edit
-arrived, so there the saving is in checker requests and in a checker that sees the whole
-change, not in seconds. With a slower checker or a faster agent the seconds add up.
-
-| Setting | Meaning |
-|---|---|
-| `changes.edit_batch_wait_s` | The longest time an edit waits for each further edit of its file to be written; 6 seconds by default. **0 checks every edit by itself and at once**, as Calu did before |
-| `changes.edit_batch_chars` | The most characters of replaced and new text that one combined check may hold; 30,000 by default. 0 also checks every edit by itself |
-
-The session's debug log (`debug_log.level` INFO) has a line `edit batch:` for every edit:
-how long it waited, why the wait ended, and how many edits were checked together. Those
-lines say what the wait costs and saves in your sessions.
-
-Edits are checked one by one in these cases: `changes.check_edits` is `after`;
-`honesty.judging` is `edits` with honesty on, because the honesty checker verifies a file
-at the content each single edit gives it; `locking.enabled` is on; `claude.stream_partial`
-is off, because Calu then does not learn what Claude is writing; and the edits of a
-subagent, for which Claude Code does not report it either.
-
 ### Your own edits
 
 Calu can check what you change yourself, not only what Claude changes. It is off by default:
@@ -4798,9 +4744,6 @@ appear:
 | `honesty: review plan:` | The files this review judges. |
 | `honesty: review: units of FILE:` | The units of the file that get a task, each with its reason: its text changed, a mark is open on it, or it uses a unit whose contract changed. |
 | `honesty: review: codalu named what N unit(s) use` | How many of the called functions the reviewer gets with signature and documentation, and how many calls Codalu could not resolve. |
-| `edit batch: N of M edit(s) of FILE in a row are checked as one change (WHY)` | An edit with edits of the same file directly after it: how many its check judges, why the wait ended, and the time it waited while the model wrote them. |
-| `edit batch: no further edit of FILE joins this one: WHY` | An edit that is checked by itself, with the time it waited to learn that and the reason: the message ended, the model began another call, or the longest wait passed. |
-| `edit batch: edit K of N to FILE: PASS with the batch, no model asked` | A later edit took the answer of that check. `the call or the file is not what the batch's check judged` says that it was checked by itself after all. |
 | `honesty: a write changed ...: review due in` | A write was noted. The review of that checkout starts after `honesty.settle_s`, and not while a further edit is still being checked. |
 | `honesty: a command is being checked ...: the review that was due starts now` | The check of a shell command started the review early, so that the review runs beside that check. |
 | `honesty reviewer: the instructions are in the model's cache now` | A small request in the background prepared the model's cache after the first write. The tasks of the next review then go out together; otherwise the first one runs alone. |
