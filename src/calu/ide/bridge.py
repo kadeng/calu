@@ -189,15 +189,22 @@ def _named_directory(named: str) -> Path:
         named: The directory as the client wrote it.
 
     Returns:
-        The path, with a leading `~` replaced by the home directory of the bridge's user.
-        Whether it exists is not looked at: the server that starts the session decides.
+        The path. A leading `~` alone or before `/` is replaced by the home directory of the
+        bridge's user. Whether the directory exists is not looked at: the server that starts
+        the session decides.
 
     Raises:
-        RpcError: `INVALID_PARAMS` for a relative path.
+        RpcError: `INVALID_PARAMS` for a relative path, which includes `~name` for another
+            user's home; for a path with a `..` part, which could name a directory of another
+            server's than the one its beginning matches; and for a NUL character.
     """
-    directory = Path(named).expanduser()
-    if not directory.is_absolute():
-        raise RpcError(INVALID_PARAMS, "directory is an absolute path, or one that begins with ~")
+    home = named == "~" or named.startswith("~/")
+    directory = Path.home() / named[2:] if home else Path(named)
+    if "\x00" in named or ".." in directory.parts or not directory.is_absolute():
+        raise RpcError(
+            INVALID_PARAMS,
+            "directory is an absolute path, or one that begins with ~/, without a '..' part",
+        )
     return directory
 
 
@@ -960,7 +967,7 @@ class Bridge:
             params: `kind` ("new", "resume" or "fork"; default "new"), `claude_session_id`
                 (for resume and fork), `fork_before_turn`, `prompt`, `model`, `effort`,
                 `project`, `name`, `password`, and `directory`: where the session works, an
-                absolute path or one that begins with `~` (the home of the bridge's user);
+                absolute path or one that begins with `~/` (the home of the bridge's user);
                 without it the bridge's workspace. A client whose bridge runs in no project,
                 such as the phone app, names it. The server decides whether it starts a
                 session there (`calu.serve`: the directory has to exist and to be in the

@@ -559,8 +559,10 @@ async def test_a_start_names_the_directory_the_session_works_in(
     That is the phone app's case: its bridge runs in the home directory of the SSH user.
 
     - The named directory, not the bridge's workspace, is where the session works.
+    - A directory written with `~/` is one in the home of the bridge's user.
     - The server refuses a directory that does not exist, with its own words.
-    - A relative path is refused by the bridge before anything is filed.
+    - A relative path, another user's home (`~name`), a path with a `..` part and a value
+      that is no string are refused by the bridge before anything is filed.
     """
     session_url = await prepare(db_url, tmp_path)
     store.save("user", session_url, None)
@@ -587,15 +589,28 @@ async def test_a_start_names_the_directory_the_session_works_in(
             assert missing.value.code == -32014
             assert "is not a directory" in missing.value.message
 
-            with pytest.raises(Failed) as relative:
-                await editor.request("ide.start", {"kind": "new", "directory": "project"})
-            assert relative.value.code == -32602
+            # The server serves the test's directory, so the home of this test's user is none
+            # of its directories: the refusal shows which path the bridge asked for.
+            with pytest.raises(Failed) as in_home:
+                await editor.request("ide.start", {"kind": "new", "directory": "~/calu-no-such"})
+            assert in_home.value.code == -32014
+            assert str(Path.home() / "calu-no-such") in in_home.value.message
+
+            refused = ["project", "~root/project", str(project / ".." / "project"), 7]
+            for directory in refused:
+                with pytest.raises(Failed) as failure:
+                    await editor.request("ide.start", {"kind": "new", "directory": directory})
+                assert failure.value.code == -32602, directory
     async with owner_db(db_url) as db:
-        # The relative path reached no server: two requests were filed, not three.
+        # What the bridge refused reached no server: three requests were filed.
         assert sorted(
             (directory, state)
             for directory, state in await db.all("SELECT directory, state FROM session_requests")
-        ) == [(str(tmp_path / "nowhere"), "failed"), (str(project), "started")]
+        ) == [
+            (str(Path.home() / "calu-no-such"), "failed"),
+            (str(tmp_path / "nowhere"), "failed"),
+            (str(project), "started"),
+        ]
 
 
 async def test_without_a_server_the_start_says_which_command_to_run(
