@@ -1554,8 +1554,9 @@ class StepGate:
         Specification section 5, for a command that executes project code and for a commit.
         Before any review:
 
-        - Open marks, no review required, none running and none due for changed files
-          (`HonestySnapshot.review_due`): DENY with the marks and their reasons.
+        - Open marks, no review required, none running, none due for changed files and
+          none that failed (`HonestySnapshot.review_due`): DENY with the marks and their
+          reasons.
         - No baseline: ESCALATE. The reason names the checkout and the command that
           certifies it (`no_baseline_reason`).
         - Only files whose working content is verified while the git index holds an earlier

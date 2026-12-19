@@ -2183,19 +2183,26 @@ async def test_trust_of_a_file_in_a_worktree_lets_its_waiting_step_run(
 # ------------------------------------------------------------------ the users of a changed unit
 
 
-def reviewer_marking(judging: str, findings: dict[str, list[tuple[str, str]]]) -> Any:
+def reviewer_marking(
+    judging: str,
+    findings: dict[str, list[tuple[str, str]]],
+    contracts: dict[str, list[tuple[str, str, str]]] | None = None,
+) -> Any:
     """Build the honesty review's model for one setting of `honesty.judging`.
 
     Args:
         judging: "edits" or "units".
         findings: File name in the honesty state -> (unit, reason) of each finding.
+        contracts: For "units": file name -> (unit, contract before, contract now) of
+            each unit whose contract the model calls changed. With "edits" calu finds
+            the changed contracts of a Python file itself, at the gate.
 
     Returns:
         `fake_reviewer` for "edits", `fake_unit_checker` for "units", with the findings.
     """
     if judging == "edits":
         return fake_reviewer(findings)
-    return fake_unit_checker(findings=findings)
+    return fake_unit_checker(findings=findings, contracts=contracts)
 
 
 @pytest.mark.parametrize("judging", ["edits", "units"])
@@ -2206,12 +2213,16 @@ async def test_an_edit_that_changes_a_contract_in_a_worktree_gets_its_users_judg
     """B1 of `review-honesty-per-checkout.md`. `use` in `src/user.py` calls `fields`. In a
     worktree, a Write changes the doc comment of `fields`. `use` is recorded as to judge
     again in the worktree's state. `make test` there gets the review, whose model marks
-    `use`, so the run is denied with that finding."""
+    `use`, so the run is denied with that finding.
+
+    With `honesty.judging` "edits" calu finds the changed contract itself, at the gate.
+    With "units" the review's model names it, and the users are looked up then."""
     (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "user")
     place, prefix = worktree_at(repo, where)
     user = f"{prefix}/src/user.py"
+    changed = {f"{prefix}/src/parser.py": [("fields", "sorted fields", "the fields")]}
     session, rec, _store = await session_on(
         repo,
         [
@@ -2220,7 +2231,9 @@ async def test_an_edit_that_changes_a_contract_in_a_worktree_gets_its_users_judg
                 bash("make test", cwd=str(place)),
             ]
         ],
-        models={"honesty-review": reviewer_marking(judging, {user: [("use", "now unsorted")]})},
+        models={
+            "honesty-review": reviewer_marking(judging, {user: [("use", "now unsorted")]}, changed)
+        },
         judging=judging,
         settle_s=0,
         dependents_judge=False,

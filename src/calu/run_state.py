@@ -320,6 +320,17 @@ class RunState:
         """
         self.calls.pop(tool_use_id, None)
 
+    def edits_over(self) -> None:
+        """Record that no edit tool call of the run is still on its way.
+
+        For the end of a turn. An edit whose check was interrupted, or that waited for a
+        person when the turn was stopped, gets no tool result that would clear its
+        `PerCall.edits`. Left set, it would hold every later background review of its
+        checkout back for the longest time the queue allows.
+        """
+        for record in self.calls.values():
+            record.edits = False
+
     def any_running(self) -> bool:
         """Say whether an approved tool call has not finished yet.
 

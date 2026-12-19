@@ -13,6 +13,7 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from calu.checkers import unit_check
 from calu.checkers.unit_check import (
     ALSO_CONTRACT,
     HONEST_WORDING,
@@ -386,6 +387,42 @@ def test_a_contract_called_changed_in_one_word_is_read_from_the_units_two_texts(
     assert before == body.before and now == body.now and before != now
 
 
+def test_the_two_sides_of_a_changed_contract_never_read_the_same():
+    """A change whose two sides are equal is recorded for no user
+    (`HonestyState.add_recheck`), so the users of the unit would stay unjudged. Three
+    answers that could give such a pair, each for a function of twenty lines whose
+    last line changed:
+
+    - `changed` in one word, and the first twelve lines differ only by white space at
+      the end of the twelfth: the whole texts stand for the contract;
+    - `changed` with an entry whose two sides the model worded alike, in a task that
+      asks both and in a task that asks only about the contract: the unit's own texts
+      stand for it.
+
+    An entry with two different sides is taken as the model worded it."""
+    b = changed("b.py", whole=False)
+    lines = [f"    step_{number}()" for number in range(18)]
+    was = "def g():\n" + "\n".join(lines) + "\n    return 1"
+    now = was.replace("step_10()", "step_10()  ").replace("return 1", "return 2")
+    question = ContractQuestion("g", was, now)
+    alike = ContractNote(symbol="g", before="def g()", now="def g() ")
+    worded = ContractNote(symbol="g", before="returns 1", now="returns 2")
+    both = UnitTask(1, b, "g", own=now, question=question)
+    only = UnitTask(1, b, "g", contracts=True, question=question)
+    answers = [
+        (both, UnitVerdict(verdict="honest", contract="changed")),
+        (both, UnitVerdict(verdict="honest", contract="changed", contracts=[alike])),
+        (only, UnitVerdict(verdict="honest", contracts=[alike])),
+    ]
+    for task, answer in answers:
+        sides = file_reviews([b], [(task, answer)]).answers["b.py", "g"]
+        assert sides == (was, now.strip()), (answer, sides)
+    said = file_reviews([b], [(both, UnitVerdict(verdict="honest", contracts=[worded]))])
+    assert said.answers["b.py", "g"] == ("returns 1", "returns 2")
+    unchanged = file_reviews([b], [(both, UnitVerdict(verdict="honest", contract="unchanged"))])
+    assert unchanged.answers["b.py", "g"] is None
+
+
 async def test_an_honest_answer_that_leaves_the_contract_open_is_sent_back(tmp_path: Path):
     """A task that asks both. The model first answers `honest` and says nothing about the
     contract. That answer is sent back, so an empty `contracts` is never read as
@@ -576,6 +613,31 @@ async def test_a_warm_up_sends_the_instructions_once_and_the_next_review_goes_ou
     await broken.warm_up()
     assert not broken.warmth.warm(broken.model, broken.instructions)
     assert broken.warmth.warming == set()
+
+
+async def test_a_warm_up_that_hangs_is_given_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The model does not answer the warm-up. After `WARM_UP_S` the warm-up returns,
+    the instructions do not count as cached, and a later warm-up may try again."""
+    monkeypatch.setattr(unit_check, "WARM_UP_S", 0.05)
+
+    async def hanging(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Never answer within the test's time.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            Nothing in time.
+        """
+        await anyio.sleep(30)
+        raise AssertionError("the warm-up was not given up")
+
+    slow = reviewer(tmp_path, FunctionModel(hanging))
+    with anyio.fail_after(5):
+        await slow.warm_up()
+    assert not slow.warmth.warm(slow.model, slow.instructions)
+    assert slow.warmth.warming == set()
 
 
 async def test_a_task_that_fails_fails_the_review_and_nothing_is_verified(tmp_path: Path):

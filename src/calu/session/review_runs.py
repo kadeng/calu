@@ -272,13 +272,18 @@ def _review_pending(session: Session, roots: Iterable[Path]) -> bool:
     Returns:
         True if an honesty review runs for one of them, or a review that an agent asked
         for has not ended. With `honesty.judging` "units", a background review of changed
-        files that is due or running counts too. A review of any other checkout does not
-        count.
+        files that is due or running counts too, and so does a review that failed
+        (`CheckoutReviews.failed`): with "units" only a review judges an edit, so the
+        edit that corrects a marked file is unjudged after a failed review, and the mark
+        says nothing about the file's present content. A review of any other checkout
+        does not count.
     """
     units = _judges_units(session)
     for root in roots:
         reviews = session._reviews.get(root)
         if reviews is not None and (reviews.running or reviews.asked):
+            return True
+        if units and reviews is not None and reviews.failed is not None:
             return True
         queue = session._changes.get(root)
         if units and queue is not None and queue.busy:
@@ -339,7 +344,7 @@ async def _note_change(session: Session, roots: Collection[Path]) -> None:
         if queue.note([root]):
             events._spawn(session, queue.work)
             # A review will follow: its model can cache the instructions meanwhile.
-            events._spawn(session, _warm_reviewer, session)
+            events._spawn(session, _warm_reviewer, session, root)
         session._debug.info(
             f"honesty: a write changed {events._debug_place(session, root)}: review due in "
             f"{cfg.settle_s:g} s"
@@ -347,7 +352,7 @@ async def _note_change(session: Session, roots: Collection[Path]) -> None:
         )
 
 
-async def _warm_reviewer(session: Session) -> None:
+async def _warm_reviewer(session: Session, root: Path) -> None:
     """Let the per-unit reviewer's model cache the instructions before a review needs them.
 
     Called when a write makes a review due. The review starts some time later
@@ -357,14 +362,23 @@ async def _warm_reviewer(session: Session) -> None:
 
     Only for a model whose provider caches up to the points calu marks
     (`calu.models.caches_by_points`), and only if the instructions do not count as cached
-    already (`UnitReviewer.warm_up`).
+    already (`UnitReviewer.warm_up`). No request is sent where calu starts no review of
+    the checkout by itself: with `honesty.sufficient_trust` "user", and after a person
+    stopped the checkout's last review (`CheckoutReviews.stopped_by`). A write that
+    leaves nothing to judge, such as an edit of a file the honesty checks leave out,
+    still costs the request: whether a file needs a review is known only when the review
+    plans its work.
 
     Side effects: at most one model request, whose answer is dropped; lines in the debug
     log as `UnitReviewer.warm_up` writes them. Never raises.
 
     Args:
         session: The session.
+        root: The root of the checkout whose review is due.
     """
+    reviews = session._reviews.get(root)
+    if session.config.honesty.sufficient_trust == "user" or (reviews and reviews.stopped_by):
+        return
     try:
         reviewer = _reviewer(session)
         if isinstance(reviewer, UnitReviewer) and caches_by_points(reviewer.model):

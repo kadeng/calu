@@ -114,15 +114,16 @@ class ChangeQueue[S: Hashable]:
     def hurry(self) -> bool:
         """Make a review that is due start now, without the rest of its wait.
 
-        Side effects: the due time of a due review becomes now, and a `work` that waits
-        for it looks again. A hold by `more_coming` still applies.
+        Side effects: a due time that lies ahead becomes now, and a `work` that waits for
+        it looks again. A due time that has passed stays, so a review that `more_coming`
+        holds back keeps counting its `max_hold_s` from there.
 
         Returns:
             True if a review was due and had not begun; False if nothing was due.
         """
         if not self._pending:
             return False
-        self._due = anyio.current_time()
+        self._due = min(self._due, anyio.current_time())
         self._dropped.set()
         return True
 

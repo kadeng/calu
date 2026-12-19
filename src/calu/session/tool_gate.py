@@ -545,6 +545,9 @@ async def pre_tool_use(session: Session, step: Step) -> GateResult:
         session.locks.release(step)
         session.locks.withdraw(step)
         if not isinstance(exc, Exception):
+            # The check was cancelled, so the call does not run and no result follows
+            # that would end its hold on the background review (`PerCall.edits`).
+            session._run_state.peek(step.tool_use_id or "").edits = False
             raise
         log.exception("the check of a tool call failed outside its guarded stages")
         decided = session.gate.failed(step, exc)
@@ -676,8 +679,14 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             )
         step.generated = await anyio.to_thread.run_sync(session.gate.generated_named, step)
         step_id = await session.recorder.add_step(step)
-        expected = await dependents._expect_edit(session, step)
-        contracts = await dependents._contract_changes(session, step)
+        by_review = review_runs._judges_units(session)
+        expected = await dependents._expect_edit(session, step, settle=by_review)
+        # With per-unit judging the review judges this edit after its write. Its model
+        # says which contracts changed, once the changed unit is honest, and the users
+        # are looked up then (`review_runs._follow_units`). Looking them up here as well
+        # would make the edit's result wait for the lookup, and record users of a unit
+        # that may be dishonest or whose contract did not change.
+        contracts = [] if by_review else await dependents._contract_changes(session, step)
         configuration._follow_temporary_rules(session)
         decided = await session.gate.decide(step, pending)
     except Exception as exc:
