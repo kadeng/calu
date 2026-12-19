@@ -42,8 +42,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -183,6 +185,13 @@ private fun Transcript(
     LaunchedEffect(end, grown) {
         if (follow && end > 0) list.scrollToItem(end)
     }
+    // The keyboard makes the list shorter: its end stays in view then, as in any chat.
+    val last by rememberUpdatedState(end)
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo.viewportSize.height }.collect {
+            if (follow && last > 0) list.scrollToItem(last)
+        }
+    }
     Box(modifier.fillMaxWidth()) {
         if (end == 0) {
             Text(
@@ -227,7 +236,7 @@ private fun StatusLine(status: ChatStatus, onRetry: () -> Unit) {
         ChatStatus.Idle, ChatStatus.Offline -> return
         ChatStatus.Opening -> Triple("Opening the session…", true, null)
         ChatStatus.Working -> Triple("Claude is working…", true, null)
-        ChatStatus.WaitsForYou -> Triple("A step waits for your decision.", false, null)
+        ChatStatus.WaitsForYou -> Triple("Claude waits for you.", false, null)
         ChatStatus.Ended -> Triple("This session has ended. The server can continue the conversation.", false, "Continue")
         is ChatStatus.Failed -> Triple(status.message, false, "Try again")
     }

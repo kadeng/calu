@@ -19,15 +19,18 @@
 #      permission to post notifications.
 #   3. Reads the app's public key (EndToEndTest#reportThePublicKey) and appends it to
 #      /home/dev/.ssh/authorized_keys in the box, if it is not there.
-#   4. Starts a scripted session in the box whose three commands each ask for a decision,
-#      and waits up to 30 s until at least two of them wait (the test decides two).
-#   5. Runs EndToEndTest in the emulator against the box. The test denies one step through
-#      the bridge and allows one through the app's screens.
-#   6. Reads both decisions back from the box's database.
+#   4. Starts two scripted sessions in the box, one after the other, in ~/project and in
+#      ~/chat-project (created if missing). In each, three commands ask for a decision at
+#      the same time. It waits up to 30 s for each session's steps.
+#   5. Runs EndToEndTest in the emulator against the box. The test denies one step of the
+#      first session through the bridge and allows one through the app's list of waiting
+#      steps. In the chat with the second session it allows all three steps and sends a
+#      message, which the session answers.
+#   6. Reads the decisions back from the box's database.
 #
 # What it changes:
-#   - the box: authorized_keys of dev, one new session, two decided steps (the third stays
-#     open);
+#   - the box: authorized_keys of dev, two new sessions, five decided steps (the third step
+#     of the first session stays open), one more turn in the second session;
 #   - the toolchain container: it joins the network `calu-uitest-net`, and a socat process
 #     keeps forwarding port 2222 until the container ends;
 #   - the emulator: the app and its test APK are installed anew, the app may post
@@ -90,15 +93,27 @@ docker exec -i -u dev "$BOX" bash -c '
     grep -qxF "$key" ~/.ssh/authorized_keys || printf "%s\n" "$key" >>~/.ssh/authorized_keys' <<<"$KEY"
 echo "the app's key is installed for dev: $(cut -c1-60 <<<"$KEY")..."
 
-# 4. A session with three steps that wait.
-if [ -n "$PASSWORD" ]; then
-    docker exec "$BOX" su - dev -c "cd project && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: escalations'" >/dev/null
-else
-    docker exec "$BOX" su - dev -c "cd project && $COMMAND start --no-attach -p 'scenario: escalations'" >/dev/null
-fi
-for _ in $(seq 1 30); do
-    [ "$(box_sql "SELECT count(*) FROM escalations WHERE state = 'open'")" -ge 2 ] && break
-    sleep 1
+# 4. Two sessions with three steps each that wait. The second starts after the steps of the
+#    first wait, so that its steps are the newest: the chat test looks for the newest step.
+#    Each has a directory of its own, because the server ends a session when another one
+#    starts in its directory.
+CHAT_NOTE="allowed in the chat by the Android end-to-end test"
+CHAT_BEFORE="$(box_sql "SELECT count(*) FROM escalations WHERE note = '$CHAT_NOTE' AND state = 'allowed'")"
+for directory in project chat-project; do
+    if [ -n "$PASSWORD" ]; then
+        started="$(docker exec "$BOX" su - dev -c "mkdir -p $directory && cd $directory && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: escalations'")"
+    else
+        started="$(docker exec "$BOX" su - dev -c "mkdir -p $directory && cd $directory && $COMMAND start --no-attach -p 'scenario: escalations'")"
+    fi
+    # `calu start` names the new session in its line "... calu attach --session <id>".
+    session="$(sed -n 's/.*calu attach --session \([0-9a-f-]*\).*/\1/p' <<<"$started" | head -1)"
+    [ -n "$session" ] || { echo "no session was started in ~/$directory: $started" >&2; exit 1; }
+    open="SELECT count(*) FROM escalations WHERE state = 'open' AND session_id = '$session'"
+    for _ in $(seq 1 30); do
+        [ "$(box_sql "$open")" -eq 3 ] && break
+        sleep 1
+    done
+    [ "$(box_sql "$open")" -eq 3 ] || { echo "the three steps of the session in ~/$directory do not wait" >&2; exit 1; }
 done
 echo "steps that wait in the box: $(box_sql "SELECT count(*) FROM escalations WHERE state = 'open'")"
 
@@ -110,11 +125,14 @@ ARGS=(-e class "$TEST" -e caluHost 10.0.2.2 -e caluPort "$PORT" -e caluUser dev
 [ -n "$PASSWORD" ] && ARGS+=(-e caluPassword "$PASSWORD")
 OUT="$("$DEV" adb shell am instrument -w "${ARGS[@]}" "$RUNNER" | tr -d '\r')"
 echo "$OUT" | tail -n 12
-grep -q '^OK (3 tests)' <<<"$OUT" || { echo "the end-to-end test failed" >&2; exit 1; }
+grep -q '^OK (4 tests)' <<<"$OUT" || { echo "the end-to-end test failed" >&2; exit 1; }
 
-# 6. Both decisions, as the server recorded them.
+# 6. The decisions, as the server recorded them.
 DENIED="$(box_sql "SELECT state FROM escalations WHERE note = 'denied by the Android end-to-end test' ORDER BY id DESC LIMIT 1")"
 ALLOWED="$(box_sql "SELECT state FROM escalations WHERE note = 'allowed by the Android end-to-end test' ORDER BY id DESC LIMIT 1")"
-echo "in the box's database: the bridge test's step is '$DENIED', the screen test's step is '$ALLOWED'"
-[ "$DENIED" = denied ] && [ "$ALLOWED" = allowed ] || { echo "the decisions did not reach the database" >&2; exit 1; }
+CHAT_AFTER="$(box_sql "SELECT count(*) FROM escalations WHERE note = '$CHAT_NOTE' AND state = 'allowed'")"
+echo "in the box's database: the bridge test's step is '$DENIED', the screen test's step is '$ALLOWED'," \
+    "the chat test allowed $((CHAT_AFTER - CHAT_BEFORE)) steps"
+[ "$DENIED" = denied ] && [ "$ALLOWED" = allowed ] && [ $((CHAT_AFTER - CHAT_BEFORE)) -eq 3 ] ||
+    { echo "the decisions did not reach the database" >&2; exit 1; }
 echo "end-to-end test passed (${1:-no password})"

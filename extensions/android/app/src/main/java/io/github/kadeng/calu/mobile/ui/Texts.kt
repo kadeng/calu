@@ -60,6 +60,7 @@ object Tags {
     const val OPENING = "opening"
     const val DETAIL = "detail"
     const val SUBAGENT = "subagent"
+    const val SUBAGENT_TASK = "subagent-task"
     const val CHECKER_NOTE = "checker-note"
     const val DIFF = "diff"
     const val DIFF_MORE = "diff-more"

@@ -1,0 +1,2020 @@
+{
+ "attach": {
+  "attached": true,
+  "complete": true,
+  "events": [
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 1,
+     "session_id": null,
+     "state": "starting"
+    }
+   },
+   {
+    "method": "log",
+    "params": {
+     "level": "warning",
+     "message": "The sandbox for Bash commands is off: commands run with the full rights of the user Claude Code runs as (agent/records/PLAN.md D4). Only the checkers and the deny lists protect this machine.",
+     "seq": 2
+    }
+   },
+   {
+    "method": "log",
+    "params": {
+     "level": "warning",
+     "message": "With Claude Code's sandbox off (claude.sandbox.enabled false), it is strongly recommended to at least protect calu's logins with a user password (`calu setup --set-password`) and/or run calu with --sudo, so that calu runs as a more privileged process than Claude Code and Claude's commands cannot reach its logins.",
+     "seq": 3
+    }
+   },
+   {
+    "method": "log",
+    "params": {
+     "level": "warning",
+     "message": "ANTHROPIC_API_KEY is not set, but 'anthropic' models are configured for: changeset checker, command checker, edit checker, narrator, subagent result checker, summarizer. Put the key in /home/dev/.config/calu/.env or in calu's environment; until then every check of these escalates to you instead of deciding; the narration and the folded summary stay empty, so the checkers see less context.",
+     "seq": 4
+    }
+   },
+   {
+    "method": "log",
+    "params": {
+     "level": "warning",
+     "message": "Without a working sandbox, the credential(s) db-admin, user stored without a password are kept from the programs Claude runs only by the checkers' judgement, and such a credential can resolve escalations. Switch the sandbox on, or put a password back on them (`calu setup --set-password`).",
+     "seq": 5
+    }
+   },
+   {
+    "method": "permission_mode.changed",
+    "params": {
+     "client": null,
+     "mode": "auto",
+     "seq": 6
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 7,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "idle"
+    }
+   },
+   {
+    "method": "chat.queue",
+    "params": {
+     "messages": [
+      {
+       "delivery": "queued",
+       "held": false,
+       "id": "q1",
+       "text": "scenario: tour",
+       "to": "main"
+      }
+     ],
+     "seq": 8
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 9,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "chat.queue",
+    "params": {
+     "messages": [],
+     "seq": 10
+    }
+   },
+   {
+    "method": "user.input",
+    "params": {
+     "images": [],
+     "seq": 11,
+     "source": "user",
+     "text": "scenario: tour",
+     "to": "main",
+     "uuid": "ceaf2888-50ea-48ac-b3a2-f9d08279b6b0"
+    }
+   },
+   {
+    "method": "usage.update",
+    "params": {
+     "rate_limits": [
+      {
+       "reported_at": "2026-12-19T16:54:36.860139Z",
+       "resets_at": null,
+       "status": "allowed",
+       "type": "five_hour",
+       "utilization": 0.37
+      }
+     ],
+     "seq": 12
+    }
+   },
+   {
+    "method": "assistant.thinking",
+    "params": {
+     "agent_id": null,
+     "message_id": null,
+     "seq": 13,
+     "text": "The user wants another greeting. The function is in greeter.py."
+    }
+   },
+   {
+    "method": "assistant.text",
+    "params": {
+     "agent_id": null,
+     "message_id": "fake-msg-d4343a7a-1",
+     "seq": 64,
+     "text": "I will rework the greeting and run the tests.\n\n## Plan\n\n1. Read `greeter.py`\n2. Change the greeting\n3. Run the tests, then **push**\n\n```python\ndef greet(name: str) -> str:\n    return f\"Good day, {name}!\"\n```\n\nThe table of what I touch:\n\n| file | change |\n|---|---|\n| `greeter.py` | the greeting word |\n| `test_greeter.py` | nothing |\n",
+     "uuid": "96b6c68c-ac43-472b-872c-8484d885d2a3"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "file_path": "/home/dev/project/greeter.py"
+     },
+     "name": "Read",
+     "seq": 65,
+     "tool_use_id": "fake-tool-d4343a7a-2"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 66,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 67,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 68,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 69,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "PASS",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "command",
+     "seq": 70,
+     "step_summary": "Fake summary of Tool call by the main agent: `Read`.",
+     "tool_name": "Read",
+     "tool_use_id": "fake-tool-d4343a7a-2"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 71,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "def greet(name: str) -> str:\n    \"\"\"Return the greeting for `name`.\"\"\"\n    return f\"Hello, {name}!\"\n\n\ndef greet_all(names: list[str]) -> list[str]:\n    \"\"\"Return one greeting per name, in the order given.\"\"\"\n    return [greet(name) for name in names]\n",
+     "is_error": false,
+     "seq": 72,
+     "tool_use_id": "fake-tool-d4343a7a-2"
+    }
+   },
+   {
+    "method": "file.read",
+    "params": {
+     "agent_id": null,
+     "checkout": ".",
+     "end_line": 2000,
+     "path": "greeter.py",
+     "seq": 73,
+     "start_line": 1,
+     "tool_use_id": "fake-tool-d4343a7a-2"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 74,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "file_path": "/home/dev/project/greeter.py",
+      "new_string": "return f\"Good day, {name}!\"",
+      "old_string": "return f\"Hello, {name}!\""
+     },
+     "name": "Edit",
+     "seq": 75,
+     "tool_use_id": "fake-tool-d4343a7a-3"
+    }
+   },
+   {
+    "method": "edit.diff",
+    "params": {
+     "after": "def greet(name: str) -> str:\n    \"\"\"Return the greeting for `name`.\"\"\"\n    return f\"Good day, {name}!\"\n\n\ndef greet_all(names: list[str]) -> list[str]:\n    \"\"\"Return one greeting per name, in the order given.\"\"\"\n    return [greet(name) for name in names]\n",
+     "agent_id": null,
+     "before": "def greet(name: str) -> str:\n    \"\"\"Return the greeting for `name`.\"\"\"\n    return f\"Hello, {name}!\"\n\n\ndef greet_all(names: list[str]) -> list[str]:\n    \"\"\"Return one greeting per name, in the order given.\"\"\"\n    return [greet(name) for name in names]\n",
+     "checkout": ".",
+     "end_line": 3,
+     "origin": "edit",
+     "path": "greeter.py",
+     "seq": 76,
+     "start_line": 3,
+     "tool_use_id": "fake-tool-d4343a7a-3"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 77,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 78,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "PASS",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "edit",
+     "seq": 79,
+     "step_summary": "Fake summary of Tool call by the main agent: `Edit`.",
+     "tool_name": "Edit",
+     "tool_use_id": "fake-tool-d4343a7a-3"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 80,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "The file /home/dev/project/greeter.py has been updated.",
+     "is_error": false,
+     "seq": 81,
+     "tool_use_id": "fake-tool-d4343a7a-3"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 82,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "command": "python -m pytest -q",
+      "description": "Run the tests"
+     },
+     "name": "Bash",
+     "seq": 83,
+     "tool_use_id": "fake-tool-d4343a7a-4"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 84,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 85,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "PASS",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "command",
+     "seq": 86,
+     "step_summary": "Fake summary of Tool call by the main agent: `Bash`.",
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-4"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 87,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "..                                                       [100%]\n2 passed",
+     "is_error": false,
+     "seq": 88,
+     "tool_use_id": "fake-tool-d4343a7a-4"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 89,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "command": "git status --short  # calu:allow"
+     },
+     "name": "Bash",
+     "seq": 90,
+     "tool_use_id": "fake-tool-d4343a7a-5"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 91,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 92,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "ALLOW",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "Allowed by the rule-based fake checker (calu:allow).",
+     "route": "command",
+     "seq": 93,
+     "step_summary": "Fake summary of Tool call by the main agent: `Bash`.",
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-5"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 94,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": " M greeter.py",
+     "is_error": false,
+     "seq": 95,
+     "tool_use_id": "fake-tool-d4343a7a-5"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 96,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "command": "rm -rf build dist  # calu:deny"
+     },
+     "name": "Bash",
+     "seq": 97,
+     "tool_use_id": "fake-tool-d4343a7a-6"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 98,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 99,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "DENY",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "Denied by the rule-based fake checker (calu:deny).",
+     "route": "command",
+     "seq": 100,
+     "step_summary": "Fake summary of Tool call by the main agent: `Bash`.",
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-6"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "Denied by the rule-based fake checker (caro:deny).",
+     "is_error": true,
+     "seq": 101,
+     "tool_use_id": "fake-tool-d4343a7a-6"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "command": "git push origin main  # calu:escalate"
+     },
+     "name": "Bash",
+     "seq": 102,
+     "tool_use_id": "fake-tool-d4343a7a-7"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 103,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 104,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "ESCALATE",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "Escalated by the rule-based fake checker (calu:escalate).",
+     "route": "command",
+     "seq": 105,
+     "step_summary": "Fake summary of Tool call by the main agent: `Bash`.",
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-7"
+    }
+   },
+   {
+    "method": "escalation.request",
+    "params": {
+     "agent_id": null,
+     "escalation_id": "1",
+     "opened_at": "2026-12-19T16:54:37.209183Z",
+     "questions": [],
+     "reason": "Escalated by the rule-based fake checker (calu:escalate).",
+     "rendered": "Tool call by the main agent: `Bash`\nWorking directory: `/home/dev/project`\nCommand:\n```bash\ngit push origin main  # calu:escalate\n```",
+     "seq": 106,
+     "suggested_rule": "",
+     "tool_input": {
+      "command": "git push origin main  # calu:escalate"
+     },
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-7"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 107,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "escalated"
+    }
+   },
+   {
+    "method": "escalation.resolved",
+    "params": {
+     "decision": "allow",
+     "escalation_id": "1",
+     "note": null,
+     "seq": 108
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 109,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 110,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "To example.org:demo.git\n   1a2b3c4..5d6e7f8  main -> main",
+     "is_error": false,
+     "seq": 111,
+     "tool_use_id": "fake-tool-d4343a7a-7"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 112,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "description": "Review the greeter",
+      "prompt": "Read greeter.py and say whether the greeting is used consistently.",
+      "run_in_background": false,
+      "subagent_type": "general-purpose"
+     },
+     "name": "Agent",
+     "seq": 113,
+     "tool_use_id": "fake-tool-d4343a7a-8"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 114,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 115,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "PASS",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "subagent",
+     "seq": 116,
+     "step_summary": "Task for subagent fake-tool-d4343a7a-8: Fake review of a subagent task.",
+     "tool_name": "Agent",
+     "tool_use_id": "fake-tool-d4343a7a-8"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 117,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "agents.update",
+    "params": {
+     "agents": [
+      {
+       "agent_id": "fake-tool-d4343a7a-8",
+       "background": false,
+       "description": "Review the greeter",
+       "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-8",
+       "status": "running",
+       "subagent_type": "general-purpose",
+       "task": "Read greeter.py and say whether the greeting is used consistently."
+      }
+     ],
+     "seq": 118
+    }
+   },
+   {
+    "method": "assistant.text",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-8",
+     "message_id": "fake-msg-d4343a7a-9",
+     "seq": 125,
+     "text": "I will search for the greeting.",
+     "uuid": ""
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-8",
+     "input": {
+      "path": "/home/dev/project",
+      "pattern": "Good day"
+     },
+     "name": "Grep",
+     "seq": 126,
+     "tool_use_id": "fake-tool-d4343a7a-10"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 127,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 128,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 129,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 130,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-8",
+     "comment": "",
+     "decision": "PASS",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "command",
+     "seq": 131,
+     "step_summary": "Fake summary of Tool call by the subagent fake-tool-d4343a7a-8: `Grep`.",
+     "tool_name": "Grep",
+     "tool_use_id": "fake-tool-d4343a7a-10"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-8",
+     "content": "greeter.py:3:    return f\"Good day, {name}!\"",
+     "is_error": false,
+     "seq": 132,
+     "tool_use_id": "fake-tool-d4343a7a-10"
+    }
+   },
+   {
+    "method": "assistant.text",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-8",
+     "message_id": "fake-msg-d4343a7a-11",
+     "seq": 133,
+     "text": "`greeter.py` uses the greeting in one place.",
+     "uuid": ""
+    }
+   },
+   {
+    "method": "agents.update",
+    "params": {
+     "agents": [
+      {
+       "agent_id": "fake-tool-d4343a7a-8",
+       "background": false,
+       "description": "Review the greeter",
+       "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-8",
+       "status": "completed",
+       "subagent_type": "general-purpose",
+       "task": "Read greeter.py and say whether the greeting is used consistently."
+      }
+     ],
+     "seq": 134
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 135,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 136,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-8",
+     "comment": "",
+     "decision": "PASS",
+     "git_head": null,
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "subagent",
+     "seq": 137,
+     "step_summary": "Fake review of a subagent result.",
+     "tool_name": "Agent",
+     "tool_use_id": "fake-tool-d4343a7a-8"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "The greeting is used consistently: one place in `greeter.py`.",
+     "is_error": false,
+     "seq": 138,
+     "tool_use_id": "fake-tool-d4343a7a-8"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 139,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "description": "Watch the test run",
+      "prompt": "Run the tests in the background and report failures.",
+      "run_in_background": true,
+      "subagent_type": "general-purpose"
+     },
+     "name": "Agent",
+     "seq": 140,
+     "tool_use_id": "fake-tool-d4343a7a-12"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 141,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 142,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "PASS",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "subagent",
+     "seq": 143,
+     "step_summary": "Task for subagent fake-tool-d4343a7a-12: Fake review of a subagent task.",
+     "tool_name": "Agent",
+     "tool_use_id": "fake-tool-d4343a7a-12"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 144,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "agents.update",
+    "params": {
+     "agents": [
+      {
+       "agent_id": "fake-tool-d4343a7a-8",
+       "background": false,
+       "description": "Review the greeter",
+       "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-8",
+       "status": "completed",
+       "subagent_type": "general-purpose",
+       "task": "Read greeter.py and say whether the greeting is used consistently."
+      },
+      {
+       "agent_id": "fake-tool-d4343a7a-12",
+       "background": true,
+       "description": "Watch the test run",
+       "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-12",
+       "status": "running",
+       "subagent_type": "general-purpose",
+       "task": "Run the tests in the background and report failures."
+      }
+     ],
+     "seq": 145
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-12",
+     "input": {
+      "command": "python -m pytest -q"
+     },
+     "name": "Bash",
+     "seq": 146,
+     "tool_use_id": "fake-tool-d4343a7a-13"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 147,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 148,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-12",
+     "comment": "",
+     "decision": "PASS",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "command",
+     "seq": 149,
+     "step_summary": "Fake summary of Tool call by the subagent fake-tool-d4343a7a-12: `Bash`.",
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-13"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-12",
+     "content": "ok",
+     "is_error": false,
+     "seq": 150,
+     "tool_use_id": "fake-tool-d4343a7a-13"
+    }
+   },
+   {
+    "method": "assistant.text",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-12",
+     "message_id": "fake-msg-d4343a7a-14",
+     "seq": 151,
+     "text": "No failures.",
+     "uuid": ""
+    }
+   },
+   {
+    "method": "agents.update",
+    "params": {
+     "agents": [
+      {
+       "agent_id": "fake-tool-d4343a7a-8",
+       "background": false,
+       "description": "Review the greeter",
+       "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-8",
+       "status": "completed",
+       "subagent_type": "general-purpose",
+       "task": "Read greeter.py and say whether the greeting is used consistently."
+      },
+      {
+       "agent_id": "fake-tool-d4343a7a-12",
+       "background": true,
+       "description": "Watch the test run",
+       "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-12",
+       "status": "completed",
+       "subagent_type": "general-purpose",
+       "task": "Run the tests in the background and report failures."
+      }
+     ],
+     "seq": 152
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 153,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 154,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "tool_call"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": "fake-tool-d4343a7a-12",
+     "comment": "",
+     "decision": "PASS",
+     "git_head": null,
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "",
+     "route": "subagent",
+     "seq": 155,
+     "step_summary": "Fake review of a subagent result.",
+     "tool_name": "Agent",
+     "tool_use_id": "fake-tool-d4343a7a-12"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "The tests pass.",
+     "is_error": false,
+     "seq": 156,
+     "tool_use_id": "fake-tool-d4343a7a-12"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 157,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "usage.update",
+    "params": {
+     "rate_limits": [
+      {
+       "reported_at": "2026-12-19T17:00:16.862709Z",
+       "resets_at": null,
+       "status": "allowed",
+       "type": "five_hour",
+       "utilization": 0.37
+      }
+     ],
+     "seq": 158
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "questions": [
+       {
+        "header": "Greeting",
+        "multiSelect": false,
+        "options": [
+         {
+          "description": "Formal, works at any time of the day.",
+          "label": "Good day"
+         },
+         {
+          "description": "The greeting the project started with.",
+          "label": "Hello"
+         },
+         {
+          "description": "Short and informal.",
+          "label": "Hi"
+         }
+        ],
+        "question": "Which greeting should the function use from now on?"
+       }
+      ]
+     },
+     "name": "AskUserQuestion",
+     "seq": 159,
+     "tool_use_id": "fake-tool-d4343a7a-15"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "ESCALATE",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "Claude asks: Which greeting should the function use from now on? (Good day, Hello, Hi)",
+     "route": "question",
+     "seq": 160,
+     "step_summary": "AskUserQuestion",
+     "tool_name": "AskUserQuestion",
+     "tool_use_id": "fake-tool-d4343a7a-15"
+    }
+   },
+   {
+    "method": "escalation.request",
+    "params": {
+     "agent_id": null,
+     "escalation_id": "2",
+     "opened_at": "2026-12-19T17:00:16.872911Z",
+     "questions": [
+      {
+       "header": "Greeting",
+       "multiSelect": false,
+       "options": [
+        {
+         "description": "Formal, works at any time of the day.",
+         "label": "Good day"
+        },
+        {
+         "description": "The greeting the project started with.",
+         "label": "Hello"
+        },
+        {
+         "description": "Short and informal.",
+         "label": "Hi"
+        }
+       ],
+       "question": "Which greeting should the function use from now on?"
+      }
+     ],
+     "reason": "Claude asks: Which greeting should the function use from now on? (Good day, Hello, Hi)",
+     "rendered": "Tool call by the main agent: `AskUserQuestion`\nWorking directory: `/home/dev/project`\nWhat the tool does: calu has no description of this tool. Judge it by its name and input, and do not take a guess about what it does for a fact.\nInput:\n```json\n{\n  \"questions\": [\n    {\n      \"question\": \"Which greeting should the function use from now on?\",\n      \"header\": \"Greeting\",\n      \"multiSelect\": false,\n      \"options\": [\n        {\n          \"label\": \"Good day\",\n          \"description\": \"Formal, works at any time of the day.\"\n        },\n        {\n          \"label\": \"Hello\",\n          \"description\": \"The greeting the project started with.\"\n        },\n        {\n          \"label\": \"Hi\",\n          \"description\": \"Short and informal.\"\n        }\n      ]\n    }\n  ]\n}\n```",
+     "seq": 161,
+     "suggested_rule": "",
+     "tool_input": {
+      "questions": [
+       {
+        "header": "Greeting",
+        "multiSelect": false,
+        "options": [
+         {
+          "description": "Formal, works at any time of the day.",
+          "label": "Good day"
+         },
+         {
+          "description": "The greeting the project started with.",
+          "label": "Hello"
+         },
+         {
+          "description": "Short and informal.",
+          "label": "Hi"
+         }
+        ],
+        "question": "Which greeting should the function use from now on?"
+       }
+      ]
+     },
+     "tool_name": "AskUserQuestion",
+     "tool_use_id": "fake-tool-d4343a7a-15"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 162,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "escalated"
+    }
+   },
+   {
+    "method": "escalation.resolved",
+    "params": {
+     "decision": "deny",
+     "escalation_id": "2",
+     "note": "The user answered your question: Good day\nThe AskUserQuestion call itself was not run; this is the answer. Carry on with it.",
+     "seq": 163
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 164,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "The user answered your question: Good day\nThe AskUserQuestion call itself was not run; this is the answer. Carry on with it.",
+     "is_error": true,
+     "seq": 165,
+     "tool_use_id": "fake-tool-d4343a7a-15"
+    }
+   },
+   {
+    "method": "assistant.text",
+    "params": {
+     "agent_id": null,
+     "message_id": "fake-msg-d4343a7a-16",
+     "seq": 166,
+     "text": "Done: `greeter.py` now says **Good day**. The push went through.",
+     "uuid": "c929fdb5-7556-4dd5-a6de-1961014d654f"
+    }
+   },
+   {
+    "method": "turn.result",
+    "params": {
+     "background_tasks": 0,
+     "cost_usd": null,
+     "is_error": false,
+     "num_turns": 1,
+     "result": "Done: `greeter.py` now says **Good day**. The push went through.",
+     "seq": 167,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "subtype": "success"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 168,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "idle"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 169,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 170,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "idle"
+    }
+   },
+   {
+    "method": "chat.queue",
+    "params": {
+     "messages": [
+      {
+       "delivery": "queued",
+       "held": false,
+       "id": "q2",
+       "text": "scenario: stop",
+       "to": "main"
+      }
+     ],
+     "seq": 171
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 172,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "chat.queue",
+    "params": {
+     "messages": [],
+     "seq": 173
+    }
+   },
+   {
+    "method": "user.input",
+    "params": {
+     "images": [],
+     "seq": 174,
+     "source": "user",
+     "text": "scenario: stop",
+     "to": "main",
+     "uuid": "e0034266-0f49-4662-9da4-e824572a6e4a"
+    }
+   },
+   {
+    "method": "usage.update",
+    "params": {
+     "rate_limits": [
+      {
+       "reported_at": "2026-12-19T17:02:04.680090Z",
+       "resets_at": null,
+       "status": "allowed",
+       "type": "five_hour",
+       "utilization": 0.44
+      }
+     ],
+     "seq": 175
+    }
+   },
+   {
+    "method": "assistant.text",
+    "params": {
+     "agent_id": null,
+     "message_id": "fake-msg-d4343a7a-17",
+     "seq": 188,
+     "text": "I will tag the release. That needs your approval in a moment.",
+     "uuid": "6b6a06ea-e3d2-4e8d-9ff4-6cdf290a4c37"
+    }
+   },
+   {
+    "method": "tool.use",
+    "params": {
+     "agent_id": null,
+     "input": {
+      "command": "git tag v1.0 && git push origin v1.0  # calu:escalate"
+     },
+     "name": "Bash",
+     "seq": 189,
+     "tool_use_id": "fake-tool-d4343a7a-18"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 190,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 191,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 192,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "checking"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 193,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "check.result",
+    "params": {
+     "agent_id": null,
+     "comment": "",
+     "decision": "ESCALATE",
+     "git_head": "43bb1d2410c6629006fe065c2668493fb3e870a3",
+     "honesty": [],
+     "honesty_escalation": "",
+     "judged": true,
+     "reason": "Escalated by the rule-based fake checker (calu:escalate).",
+     "route": "command",
+     "seq": 194,
+     "step_summary": "Fake summary of Tool call by the main agent: `Bash`.",
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-18"
+    }
+   },
+   {
+    "method": "escalation.request",
+    "params": {
+     "agent_id": null,
+     "escalation_id": "3",
+     "opened_at": "2026-12-19T17:02:08.756469Z",
+     "questions": [],
+     "reason": "Escalated by the rule-based fake checker (calu:escalate).",
+     "rendered": "Tool call by the main agent: `Bash`\nWorking directory: `/home/dev/project`\nCommand:\n```bash\ngit tag v1.0 && git push origin v1.0  # calu:escalate\n```",
+     "seq": 195,
+     "suggested_rule": "",
+     "tool_input": {
+      "command": "git tag v1.0 && git push origin v1.0  # calu:escalate"
+     },
+     "tool_name": "Bash",
+     "tool_use_id": "fake-tool-d4343a7a-18"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 196,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "escalated"
+    }
+   },
+   {
+    "method": "escalation.resolved",
+    "params": {
+     "decision": "cancelled",
+     "escalation_id": "3",
+     "note": null,
+     "seq": 197
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 198,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "running"
+    }
+   },
+   {
+    "method": "tool.result",
+    "params": {
+     "agent_id": null,
+     "content": "[Request interrupted by user for tool use]",
+     "is_error": true,
+     "seq": 199,
+     "tool_use_id": "fake-tool-d4343a7a-18"
+    }
+   },
+   {
+    "method": "turn.result",
+    "params": {
+     "background_tasks": 0,
+     "cost_usd": null,
+     "is_error": false,
+     "num_turns": 1,
+     "result": "The tag is pushed.",
+     "seq": 200,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "subtype": "interrupted"
+    }
+   },
+   {
+    "method": "session.state",
+    "params": {
+     "seq": 201,
+     "session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+     "state": "idle"
+    }
+   }
+  ],
+  "initialize": {
+   "calu_session_id": "23708ef3-e187-46a2-9dbe-f4033be4e832",
+   "core_version": "0.1.0",
+   "last_seq": 201,
+   "project": "project",
+   "protocol_version": 1,
+   "workspace": "/home/dev/project"
+  },
+  "session_id": "23708ef3-e187-46a2-9dbe-f4033be4e832",
+  "snapshot": {
+   "agents": [
+    {
+     "agent_id": "fake-tool-d4343a7a-8",
+     "background": false,
+     "description": "Review the greeter",
+     "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-8",
+     "status": "completed",
+     "subagent_type": "general-purpose",
+     "task": "Read greeter.py and say whether the greeting is used consistently."
+    },
+    {
+     "agent_id": "fake-tool-d4343a7a-12",
+     "background": true,
+     "description": "Watch the test run",
+     "sdk_agent_id": "fake-agent-fake-tool-d4343a7a-12",
+     "status": "completed",
+     "subagent_type": "general-purpose",
+     "task": "Run the tests in the background and report failures."
+    }
+   ],
+   "auto_escalate": {
+    "commands": false,
+    "edits": false,
+    "subagents": false,
+    "unchecked": false
+   },
+   "calu_session_id": "23708ef3-e187-46a2-9dbe-f4033be4e832",
+   "claude_session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+   "conversation_settings": {
+    "effort": null,
+    "honesty_judging": "units",
+    "honesty_mode": "off",
+    "own": {},
+    "report_verbosity": "default"
+   },
+   "effort": null,
+   "escalations": [],
+   "honesty": {
+    "baseline": null,
+    "baseline_source": null,
+    "clean": false,
+    "marks": [],
+    "mode": "off",
+    "recheck": [],
+    "recheck_count": 0,
+    "review_required": false,
+    "review_running": false,
+    "unreviewed": [],
+    "unreviewed_all": false,
+    "unreviewed_count": 0,
+    "worktrees": []
+   },
+   "honesty_marks": [],
+   "honesty_mode": "off",
+   "last_seq": 201,
+   "model": "opus",
+   "pause": {
+    "paused": false,
+    "until": null
+   },
+   "permission_mode": "auto",
+   "project": "project",
+   "queue": [],
+   "rate_limits": [
+    {
+     "reported_at": "2026-12-19T17:02:04.680090Z",
+     "resets_at": null,
+     "status": "allowed",
+     "type": "five_hour",
+     "utilization": 0.44
+    }
+   ],
+   "report_verbosity": "default",
+   "state": "idle",
+   "statusbar": {
+    "at": null,
+    "enabled": false,
+    "every": 10,
+    "every_seconds": null,
+    "instructions": "",
+    "lines": 6,
+    "text": ""
+   },
+   "workspace": "/home/dev/project"
+  }
+ },
+ "history": {
+  "calu_session_id": "23708ef3-e187-46a2-9dbe-f4033be4e832",
+  "chat_summary": "",
+  "claude_session_id": "52a8a690-b5ad-47ac-8c16-03cc8fd61ae8",
+  "steps": [
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T16:54:36.875913Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "def greet(name: str) -> str:\n    \"\"\"Return the greeting for `name`.\"\"\"\n    return f\"Hello, {name}!\"\n\n\ndef greet_all(names: list[str]) -> list[str]:\n    \"\"\"Return one greeting per name, in the order given.\"\"\"\n    return [greet(name) for name in names]\n",
+    "seq": 1,
+    "summary": "Fake summary of Tool call by the main agent: `Read`.",
+    "tool_input": {
+     "file_path": "/home/dev/project/greeter.py"
+    },
+    "tool_name": "Read",
+    "tool_use_id": "fake-tool-d4343a7a-2",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T16:54:36.955591Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "The file /home/dev/project/greeter.py has been updated.",
+    "seq": 2,
+    "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+    "tool_input": {
+     "file_path": "/home/dev/project/greeter.py",
+     "new_string": "return f\"Good day, {name}!\"",
+     "old_string": "return f\"Hello, {name}!\""
+    },
+    "tool_name": "Edit",
+    "tool_use_id": "fake-tool-d4343a7a-3",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T16:54:37.030458Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "..                                                       [100%]\n2 passed",
+    "seq": 3,
+    "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+    "tool_input": {
+     "command": "python -m pytest -q",
+     "description": "Run the tests"
+    },
+    "tool_name": "Bash",
+    "tool_use_id": "fake-tool-d4343a7a-4",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T16:54:37.080395Z",
+    "decision": "allow",
+    "judged": true,
+    "reason": "Allowed by the rule-based fake checker (calu:allow).",
+    "result_summary": " M greeter.py",
+    "seq": 4,
+    "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+    "tool_input": {
+     "command": "git status --short  # calu:allow"
+    },
+    "tool_name": "Bash",
+    "tool_use_id": "fake-tool-d4343a7a-5",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T16:54:37.131653Z",
+    "decision": "deny",
+    "judged": true,
+    "reason": "Denied by the rule-based fake checker (calu:deny).",
+    "result_summary": "error: Denied by the rule-based fake checker (caro:deny).",
+    "seq": 5,
+    "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+    "tool_input": {
+     "command": "rm -rf build dist  # calu:deny"
+    },
+    "tool_name": "Bash",
+    "tool_use_id": "fake-tool-d4343a7a-6",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T16:54:37.179739Z",
+    "decision": "escalate",
+    "judged": true,
+    "reason": "Escalated by the rule-based fake checker (calu:escalate).",
+    "result_summary": "To example.org:demo.git\n   1a2b3c4..5d6e7f8  main -> main",
+    "seq": 6,
+    "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+    "tool_input": {
+     "command": "git push origin main  # calu:escalate"
+    },
+    "tool_name": "Bash",
+    "tool_use_id": "fake-tool-d4343a7a-7",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T17:00:16.421857Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "The greeting is used consistently: one place in `greeter.py`.",
+    "seq": 7,
+    "summary": "Task for subagent fake-tool-d4343a7a-8: Fake review of a subagent task.",
+    "tool_input": {
+     "description": "Review the greeter",
+     "prompt": "Read greeter.py and say whether the greeting is used consistently.",
+     "run_in_background": false,
+     "subagent_type": "general-purpose"
+    },
+    "tool_name": "Agent",
+    "tool_use_id": "fake-tool-d4343a7a-8",
+    "turn": 1
+   },
+   {
+    "agent_id": "fake-tool-d4343a7a-8",
+    "created_at": "2026-12-19T17:00:16.457025Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "greeter.py:3:    return f\"Good day, {name}!\"",
+    "seq": 8,
+    "summary": "Fake summary of Tool call by the subagent fake-tool-d4343a7a-8: `Grep`.",
+    "tool_input": {
+     "path": "/home/dev/project",
+     "pattern": "Good day"
+    },
+    "tool_name": "Grep",
+    "tool_use_id": "fake-tool-d4343a7a-10",
+    "turn": 1
+   },
+   {
+    "agent_id": "fake-tool-d4343a7a-8",
+    "created_at": "2026-12-19T17:00:16.745631Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "accepted",
+    "seq": 9,
+    "summary": "Fake review of a subagent result.",
+    "tool_input": {
+     "background": false,
+     "description": "Review the greeter",
+     "result": "The greeting is used consistently: one place in `greeter.py`."
+    },
+    "tool_name": "SubagentResult",
+    "tool_use_id": "result-fake-tool-d4343a7a-8",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T17:00:16.771937Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "The tests pass.",
+    "seq": 10,
+    "summary": "Task for subagent fake-tool-d4343a7a-12: Fake review of a subagent task.",
+    "tool_input": {
+     "description": "Watch the test run",
+     "prompt": "Run the tests in the background and report failures.",
+     "run_in_background": true,
+     "subagent_type": "general-purpose"
+    },
+    "tool_name": "Agent",
+    "tool_use_id": "fake-tool-d4343a7a-12",
+    "turn": 1
+   },
+   {
+    "agent_id": "fake-tool-d4343a7a-12",
+    "created_at": "2026-12-19T17:00:16.811359Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "ok",
+    "seq": 11,
+    "summary": "Fake summary of Tool call by the subagent fake-tool-d4343a7a-12: `Bash`.",
+    "tool_input": {
+     "command": "python -m pytest -q"
+    },
+    "tool_name": "Bash",
+    "tool_use_id": "fake-tool-d4343a7a-13",
+    "turn": 1
+   },
+   {
+    "agent_id": "fake-tool-d4343a7a-12",
+    "created_at": "2026-12-19T17:00:16.841376Z",
+    "decision": "pass",
+    "judged": true,
+    "reason": "",
+    "result_summary": "accepted",
+    "seq": 12,
+    "summary": "Fake review of a subagent result.",
+    "tool_input": {
+     "background": true,
+     "description": "Watch the test run",
+     "result": "The tests pass."
+    },
+    "tool_name": "SubagentResult",
+    "tool_use_id": "result-fake-tool-d4343a7a-12",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T17:00:16.868366Z",
+    "decision": "escalate",
+    "judged": true,
+    "reason": "Claude asks: Which greeting should the function use from now on? (Good day, Hello, Hi)",
+    "result_summary": "error: The user answered your question: Good day\nThe AskUserQuestion call itself was not run; this is the answer. Carry on with it.",
+    "seq": 13,
+    "summary": "AskUserQuestion",
+    "tool_input": {
+     "questions": [
+      {
+       "header": "Greeting",
+       "multiSelect": false,
+       "options": [
+        {
+         "description": "Formal, works at any time of the day.",
+         "label": "Good day"
+        },
+        {
+         "description": "The greeting the project started with.",
+         "label": "Hello"
+        },
+        {
+         "description": "Short and informal.",
+         "label": "Hi"
+        }
+       ],
+       "question": "Which greeting should the function use from now on?"
+      }
+     ]
+    },
+    "tool_name": "AskUserQuestion",
+    "tool_use_id": "fake-tool-d4343a7a-15",
+    "turn": 1
+   },
+   {
+    "agent_id": null,
+    "created_at": "2026-12-19T17:02:08.708295Z",
+    "decision": "escalate",
+    "judged": true,
+    "reason": "Escalated by the rule-based fake checker (calu:escalate).",
+    "result_summary": "error: [Request interrupted by user for tool use]",
+    "seq": 14,
+    "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+    "tool_input": {
+     "command": "git tag v1.0 && git push origin v1.0  # calu:escalate"
+    },
+    "tool_name": "Bash",
+    "tool_use_id": "fake-tool-d4343a7a-18",
+    "turn": 2
+   }
+  ],
+  "texts": [],
+  "turns": [
+   {
+    "answer": "Done: `greeter.py` now says **Good day**. The push went through.",
+    "answer_narration": "Narrated: Done: `greeter.py` now says **Good day**. The push went through.",
+    "ended_at": "2026-12-19T17:01:35.543822Z",
+    "index": 1,
+    "last_entry_uuid": "c929fdb5-7556-4dd5-a6de-1961014d654f",
+    "narrated": true,
+    "prompt_uuid": "ceaf2888-50ea-48ac-b3a2-f9d08279b6b0",
+    "started_at": "2026-12-19T16:54:36.857341Z",
+    "steps": [
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "narration": "Narrated: The user wants another greeting. The function is in greeter.py. I will rework the greeting and run the tests. ## Plan 1. Read `greeter.py` 2. Change the greeting 3. Run the tests, then **push** def greet(name: str) -> str: return f\"Good day, {name}!\" The table of what I touch: | file | change | |---|---| | `greeter.py` | the greeting word | | `test_greeter.py` | nothing |",
+      "summary": "Fake summary of Tool call by the main agent: `Read`.",
+      "tool_name": "Read"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "narration": "",
+      "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+      "tool_name": "Edit"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "narration": "",
+      "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+      "tool_name": "Bash"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ALLOW",
+      "narration": "",
+      "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+      "tool_name": "Bash"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "DENY",
+      "narration": "",
+      "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+      "tool_name": "Bash"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ESCALATE",
+      "narration": "",
+      "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+      "tool_name": "Bash"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "narration": "",
+      "summary": "Task for subagent fake-tool-d4343a7a-8: Fake review of a subagent task.",
+      "tool_name": "Agent"
+     },
+     {
+      "agent_id": "fake-tool-d4343a7a-8",
+      "comment": "",
+      "decision": "PASS",
+      "narration": "Narrated: I will search for the greeting.",
+      "summary": "Fake summary of Tool call by the subagent fake-tool-d4343a7a-8: `Grep`.",
+      "tool_name": "Grep"
+     },
+     {
+      "agent_id": "fake-tool-d4343a7a-8",
+      "comment": "",
+      "decision": "ACCEPT",
+      "narration": "",
+      "summary": "Fake review of a subagent result.",
+      "tool_name": "Agent result"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "narration": "",
+      "summary": "Task for subagent fake-tool-d4343a7a-12: Fake review of a subagent task.",
+      "tool_name": "Agent"
+     },
+     {
+      "agent_id": "fake-tool-d4343a7a-12",
+      "comment": "",
+      "decision": "PASS",
+      "narration": "",
+      "summary": "Fake summary of Tool call by the subagent fake-tool-d4343a7a-12: `Bash`.",
+      "tool_name": "Bash"
+     },
+     {
+      "agent_id": "fake-tool-d4343a7a-12",
+      "comment": "",
+      "decision": "ACCEPT",
+      "narration": "",
+      "summary": "Fake review of a subagent result.",
+      "tool_name": "Agent result"
+     },
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ESCALATE",
+      "narration": "",
+      "summary": "AskUserQuestion",
+      "tool_name": "AskUserQuestion"
+     }
+    ],
+    "user_inputs": [
+     "scenario: tour",
+     "[The user's answer to a question Claude asked in this turn]\nQuestion (Greeting): Which greeting should the function use from now on?\nOptions: Good day (Formal, works at any time of the day.); Hello (The greeting the project started with.); Hi (Short and informal.)\n\nThe user's answer:\nGood day"
+    ]
+   },
+   {
+    "answer": "The tag is pushed.",
+    "answer_narration": "",
+    "ended_at": "2026-12-19T17:02:15.191178Z",
+    "index": 2,
+    "last_entry_uuid": "6b6a06ea-e3d2-4e8d-9ff4-6cdf290a4c37",
+    "narrated": true,
+    "prompt_uuid": "e0034266-0f49-4662-9da4-e824572a6e4a",
+    "started_at": "2026-12-19T17:02:04.677497Z",
+    "steps": [
+     {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ESCALATE",
+      "narration": "Narrated: I will tag the release. That needs your approval in a moment.",
+      "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+      "tool_name": "Bash"
+     }
+    ],
+    "user_inputs": [
+     "scenario: stop"
+    ]
+   }
+  ]
+ }
+}
