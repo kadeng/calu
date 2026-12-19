@@ -101,9 +101,21 @@ The owner's rule for it: do what speeds up a real session, and measure in the de
   removed after it). How it is run: `agy --print PROMPT --model gemini-4-neon-high
   --mode plan` in a temporary worktree, with the commits' diffs as files, since it
   cannot run git.
+- Where it stands (`test-plan.md` AV9, Haiku, commit `fd8b4f1c`): the three edits of a
+  turn are held 3.4 to 5.5 s where they were held 7.6 to 10.6 s; the command after them
+  about 3 s in both ways.
+- Done after the second outside review (`test-plan.md` AV8): a Rust struct is judged for
+  the methods of its `impl` blocks (PLAN D349, scenario
+  `test-scenarios/codalu/impl_block_methods`); the first call in a worktree may be an
+  edit to a trusted content; a review that ends with an exception counts as failed.
+- The branch is not merged. The owner's condition is a UI test of the branch and his go.
+  The smoke scenarios SM9 (scripted) and SM1, SM2, SM6 (live, with `honesty.codalu.mode`
+  "enforce") passed in the desktop on 2026-12-19 (`test-plan.md` AV10). Seen there and
+  not yet decided (`backlog.md`): a command's checker reads the honesty note before
+  the review of the edits has ended, and Claude then asks for a review of its own.
 - What still holds the tool calls, by the measurement:
-  1. The command that runs the code waits for the review, 2 to 5 s: the review is as slow
-     as its slowest task, a unit whose body changed (the model thinks about the
+  1. The command that runs the code waits for the review, about 3 s: the review is as
+     slow as its slowest task, a unit whose body changed (the model thinks about the
      contract).
   2. A marked unit is judged again in the second round of the same review, though
      nothing changed since the first (seen once, 3.7 s).
