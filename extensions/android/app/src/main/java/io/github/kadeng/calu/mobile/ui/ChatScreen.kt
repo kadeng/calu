@@ -38,12 +38,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -52,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.R
 import io.github.kadeng.calu.mobile.app.Controller
 import io.github.kadeng.calu.mobile.app.Link
@@ -60,9 +63,12 @@ import io.github.kadeng.calu.mobile.chat.ChatState
 import io.github.kadeng.calu.mobile.chat.ChatStatus
 import io.github.kadeng.calu.mobile.chat.TranscriptRow
 import io.github.kadeng.calu.mobile.chat.TranscriptRows
+import io.github.kadeng.calu.mobile.chat.canStop
 import io.github.kadeng.calu.mobile.chat.chatStatus
-import io.github.kadeng.calu.mobile.chat.isWorking
+import io.github.kadeng.calu.mobile.chat.stepsWaitingIn
 import io.github.kadeng.calu.mobile.chat.takesInput
+import io.github.kadeng.calu.mobile.chat.waitingInSubagent
+import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.MAIN
 import io.github.kadeng.calu.state.QueuedView
 import io.github.kadeng.calu.state.ToolItem
@@ -94,7 +100,8 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, controller: Controller) {
-    var agent by rememberSaveable(chat.session.id) { mutableStateOf(MAIN) }
+    // A session the server continued is a new one, with other subagents: back to the main transcript.
+    var agent by rememberSaveable(chat.view.session.sessionId ?: chat.session.id) { mutableStateOf(MAIN) }
     val back = { if (agent != MAIN) agent = MAIN else controller.closeChat() }
     BackHandler(onBack = back)
     val rows = remember(chat.session.id) { TranscriptRows() }
@@ -104,6 +111,9 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
     val actions = remember(controller) {
         EntryActions(controller::decideChat, controller::answerChat) { agent = it }
     }
+    // Each transcript keeps its own place in its list: back from a subagent returns to where
+    // the main transcript was.
+    val places = rememberSaveableStateHolder()
     Scaffold(
         modifier = Modifier.testTag(Tags.CHAT),
         topBar = {
@@ -116,7 +126,11 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
                 title = {
                     Column {
                         Text(
-                            if (agent == MAIN) sessionTitle(chat.session) else chat.view.subagents[agent]?.description ?: "Subagent",
+                            if (agent == MAIN) {
+                                sessionTitle(chat.session)
+                            } else {
+                                neutraliseBidi(chat.view.subagents[agent]?.description ?: "Subagent")
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -135,7 +149,7 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
         snackbarHost = { SnackbarHost(messages) },
         bottomBar = {
             Column(Modifier.navigationBarsPadding().imePadding()) {
-                StatusLine(status, controller::retryChat)
+                StatusLine(status, waitsHere = stepsWaitingIn(chat.view, agent) > 0, inMain = agent == MAIN, controller::retryChat)
                 if (agent == MAIN) {
                     Composer(chat, open, controller::sendChat, controller::interruptChat, controller::takeUnsentChat)
                 }
@@ -144,14 +158,16 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
             if (link !is Link.Online) OfflineLine(link, controller)
-            Transcript(
-                entries,
-                queue = if (agent == MAIN) chat.view.queue else emptyList(),
-                chat = chat,
-                canDecide = open,
-                actions = actions,
-                modifier = Modifier.weight(1f),
-            )
+            places.SaveableStateProvider(agent) {
+                Transcript(
+                    entries,
+                    queue = if (agent == MAIN) chat.view.queue else emptyList(),
+                    chat = chat,
+                    canDecide = open,
+                    actions = actions,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -161,6 +177,10 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
  *
  * The list stays at its end while entries arrive, as long as the user has not scrolled away
  * from it. After the user scrolled up, a button at the lower edge returns to the end.
+ *
+ * While the card of a step that waits is on screen and newer entries exist, the list does not
+ * move by itself: a new entry would push that step's Deny and Allow away, and those of the
+ * next step under the finger. The button at the lower edge shows that more arrived.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -174,22 +194,39 @@ private fun Transcript(
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var follow by remember { mutableStateOf(true) }
+    var follow by rememberSaveable { mutableStateOf(true) }
     val end = entries.size + queue.size
-    // Changes when the newest entry grows or gets its diff, so that the list follows it too.
     val newest = entries.lastOrNull()
-    val grown = (newest?.row?.text?.length ?: 0) + ((newest?.item as? ToolItem)?.let { chat.diffs[it.toolUseId]?.size } ?: 0)
-    LaunchedEffect(list.isScrollInProgress) {
-        if (!list.isScrollInProgress) follow = !list.canScrollForward
+    // Changes when the newest entry grows or gets its diff, so that the list follows it too.
+    // A long transcript drops its oldest entry for each new one and keeps its size, so the
+    // newest entry's id tells that one arrived.
+    val grown = (newest?.row?.text?.length ?: 0) + (newest?.row?.detail?.length ?: 0) +
+        ((newest?.item as? ToolItem)?.let { chat.diffs[it.toolUseId]?.size } ?: 0)
+    // The steps that wait above the newest entry, by entry id; while one of them is on
+    // screen the list holds still.
+    val waiting by rememberUpdatedState(
+        remember(entries) {
+            entries.dropLast(1).filter { it.row.escalation?.status == EscalationStatus.OPEN }.mapTo(HashSet()) { it.item.id }
+        },
+    )
+    val held by remember { derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key in waiting } } }
+    LaunchedEffect(list) {
+        // Only the end of a scroll says where the user left the list; a list that was just
+        // put back where it was has not been laid out yet.
+        var scrolling = false
+        snapshotFlow { list.isScrollInProgress }.collect { now ->
+            if (scrolling && !now) follow = !list.canScrollForward
+            scrolling = now
+        }
     }
-    LaunchedEffect(end, grown) {
-        if (follow && end > 0) list.scrollToItem(end)
+    LaunchedEffect(end, newest?.item?.id, grown, waiting) {
+        if (follow && !held && end > 0) list.scrollToItem(end)
     }
     // The keyboard makes the list shorter: its end stays in view then, as in any chat.
     val last by rememberUpdatedState(end)
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.viewportSize.height }.collect {
-            if (follow && last > 0) list.scrollToItem(last)
+            if (follow && !held && last > 0) list.scrollToItem(last)
         }
     }
     Box(modifier.fillMaxWidth()) {
@@ -209,13 +246,13 @@ private fun Transcript(
         ) {
             items(entries, key = { it.item.id }) { entry ->
                 val diffs = (entry.item as? ToolItem)?.let { chat.diffs[it.toolUseId] }.orEmpty()
-                TranscriptEntry(entry, diffs, canDecide, actions)
+                TranscriptEntry(entry, diffs, canDecide, actions, waitingInSubagent(chat.view, entry.tool))
             }
             items(queue, key = { "queued-${it.id}" }) { QueuedMessage(it.text) }
             item(key = "end") { Spacer(Modifier.height(1.dp)) }
         }
         // Not while the keyboard is open: the list is short then, and the button would cover it.
-        if (!follow && !WindowInsets.isImeVisible) {
+        if ((!follow || (held && list.canScrollForward)) && !WindowInsets.isImeVisible) {
             SmallFloatingActionButton(
                 onClick = {
                     follow = true
@@ -229,14 +266,31 @@ private fun Transcript(
     }
 }
 
-/** The line above the input: what the session does now, and the button that helps if something went wrong. */
+/**
+ * The line above the input: what the session does now, and the button that helps if something
+ * went wrong.
+ *
+ * @param waitsHere True if a step waits for the user in the transcript on screen. If one
+ *   waits elsewhere, the line says where to look.
+ * @param inMain True if the transcript on screen is the main one.
+ */
 @Composable
-private fun StatusLine(status: ChatStatus, onRetry: () -> Unit) {
+private fun StatusLine(status: ChatStatus, waitsHere: Boolean, inMain: Boolean, onRetry: () -> Unit) {
     val (text, busy, action) = when (status) {
         ChatStatus.Idle, ChatStatus.Offline -> return
         ChatStatus.Opening -> Triple("Opening the session…", true, null)
         ChatStatus.Working -> Triple("Claude is working…", true, null)
-        ChatStatus.WaitsForYou -> Triple("Claude waits for you.", false, null)
+        ChatStatus.WaitsForYou -> Triple(
+            when {
+                waitsHere -> "Claude waits for you."
+                inMain -> "A step of a subagent waits for you."
+                else -> "A step waits for you in another transcript."
+            },
+            false,
+            null,
+        )
+        ChatStatus.Reconnecting -> Triple("The server is connecting to the session again…", true, null)
+        ChatStatus.Lost -> Triple("The server lost its connection to the session.", false, "Attach again")
         ChatStatus.Ended -> Triple("This session has ended. The server can continue the conversation.", false, "Continue")
         is ChatStatus.Failed -> Triple(status.message, false, "Try again")
     }
@@ -260,7 +314,8 @@ private fun StatusLine(status: ChatStatus, onRetry: () -> Unit) {
 
 /**
  * The input: a field that grows to six lines, and one round button. The button sends the
- * text; while Claude works and the field is empty it stops the turn instead. A sent text
+ * text; while Claude works and the field is empty it stops the turn instead. It does not
+ * while a step waits for the user: that turn ends by denying the step. A sent text
  * leaves the field at once and comes back if the session did not take it. The keyboard's
  * enter key makes a new line and sends nothing.
  *
@@ -281,7 +336,7 @@ private fun Composer(
         if (text.isBlank()) text = unsent
         onTakeUnsent()
     }
-    val working = isWorking(chat.view)
+    val working = canStop(chat)
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.Bottom,

@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.chat.DiffLine
 import io.github.kadeng.calu.mobile.chat.FileDiff
 import io.github.kadeng.calu.mobile.chat.LineKind
@@ -89,16 +91,21 @@ fun diffRows(diff: FileDiff, limit: Int? = null): List<DiffLine?> {
 /**
  * The diff of one file inside the transcript: its changed lines with their numbers, added
  * lines on green, removed ones on red. A long diff shows its first [DIFF_PREVIEW_LINES] lines
- * and a line to tap for the rest. Lines are not wrapped; the diff scrolls sideways.
+ * and a line to tap for the rest. Lines are not wrapped; the diff scrolls sideways. A diff
+ * without a changed line shows nothing.
+ *
+ * A character that changes the direction of writing is shown as a sign, so that no line is
+ * drawn in another order than the file holds it.
  *
  * @param diff The diff.
  * @param id Tells the diffs of a transcript apart, for the remembered "show all".
  */
 @Composable
 fun DiffView(diff: FileDiff, id: String, modifier: Modifier = Modifier) {
+    if (diff.hunks.isEmpty()) return
     val total = diff.hunks.sumOf { it.size }
     var all by rememberSaveable(id) { mutableStateOf(false) }
-    val rows = diffRows(diff, if (all) null else DIFF_PREVIEW_LINES)
+    val rows = remember(diff, all) { diffRows(diff, if (all) null else DIFF_PREVIEW_LINES) }
     val colors = chatColors()
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     // The numbers are right-aligned in a column as wide as the largest of them.
@@ -130,7 +137,7 @@ fun DiffView(diff: FileDiff, id: String, modifier: Modifier = Modifier) {
                 Text(
                     buildAnnotatedString {
                         withStyle(SpanStyle(color = dim)) { append("$number $sign ") }
-                        append(line.text)
+                        append(neutraliseBidi(line.text))
                     },
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,

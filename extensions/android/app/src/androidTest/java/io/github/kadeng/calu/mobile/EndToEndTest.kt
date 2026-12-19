@@ -4,13 +4,16 @@ import android.content.Context
 import android.os.Bundle
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
@@ -58,10 +61,19 @@ const val CHAT_NOTE = "allowed in the chat by the Android end-to-end test"
 /** The message the chat test sends to the session. */
 const val CHAT_MESSAGE = "A message from the Android end-to-end test"
 
+/** The directory on the server in which the test starts a session; `scripts/e2e.sh` runs one there before. */
+const val START_DIRECTORY = "/home/dev/phone-project"
+
+/** The first message of the session the test starts: the scripted server's shortest scenario. */
+const val START_MESSAGE = "scenario: hello"
+
+/** What the scripted server answers to [START_MESSAGE]. */
+const val START_ANSWER = "Hello from the scripted session."
+
 /**
  * The test runs the app against a real calu server through SSH: sshd, `calu ide`, PostgreSQL
  * and a session that waits for a decision. `scripts/e2e.sh` prepares the server and passes it
- * as arguments of the instrumentation. Without them the two tests that need a server are
+ * as arguments of the instrumentation. Without them the tests that need a server are
  * skipped.
  *
  * Arguments: `caluHost`, `caluPort`, `caluUser`; optional `caluCommand` (default "calu"),
@@ -69,20 +81,22 @@ const val CHAT_MESSAGE = "A message from the Android end-to-end test"
  * (the fingerprints `ssh-keygen -l` prints for the server's host keys, separated by commas;
  * the key the server shows has to be one of them).
  *
- * Both tests use the app's own key in the phone's key store. [reportThePublicKey] writes its
+ * The tests use the app's own key in the phone's key store. [reportThePublicKey] writes its
  * public half to the instrumentation's status, where the script reads it to install it on
  * the server.
  *
- * The three tests change the server and the app, so they are for a test server only:
+ * The tests change the server and the app, so they are for a test server only:
  *
- * - Each decides waiting steps whose command names `deploy.sh`. A decision is written to the
+ * - Three of them decide waiting steps whose command names `deploy.sh`. A decision is written to the
  *   server's database and reaches the waiting session.
  * - [theBridgeAnswersOverSsh] denies the oldest such step with [DENIAL_NOTE].
  * - [aStepIsAllowedThroughTheScreens] allows the oldest such step with [APPROVAL_NOTE].
  * - [aChatDecidesItsStepsAndSendsAMessage] allows every step that waits in the session of the
  *   newest such step with [CHAT_NOTE], and sends that session [CHAT_MESSAGE]. The script
  *   starts two sessions, so that the steps of the first are left to the other two tests.
- * - The two tests of the screens first end the app's connection and delete the app's saved
+ * - [aSessionIsStartedFromThePhoneAndTheOneItReplacedShowsItsHistory] starts a session in
+ *   [START_DIRECTORY]. The server ends the session that ran there.
+ * - The tests of the screens first end the app's connection and delete the app's saved
  *   settings: the server, the trusted host keys, the mute, the remembered password. The
  *   settings they enter stay afterwards.
  */
@@ -252,14 +266,15 @@ class EndToEndTest {
         assertTrue(main().any { it is UserItem && it.text == "scenario: escalations" })
         assertEquals(ChatStatus.WaitsForYou, chatStatus(chat()!!))
 
-        var waiting = open()
-        assertTrue("the session of the newest step has $waiting open steps", waiting >= 1)
-        while (waiting > 0) {
-            // The list is at its end, so the last open card is on screen.
-            compose.onAllNodesWithTag(Tags.NOTE).onLast().performScrollTo().performTextInput(CHAT_NOTE)
-            compose.onAllNodesWithTag(Tags.ALLOW).onLast().performScrollTo().performClick()
-            compose.waitUntil(30_000) { open() < waiting }
-            waiting = open()
+        val steps = chat()!!.view.escalations.values.filter { it.status == EscalationStatus.OPEN }.map { it.key }
+        assertTrue("the session of the newest step has no open step", steps.isNotEmpty())
+        for ((done, key) in steps.withIndex()) {
+            // Each step on its own card: the note field and the button below the card's tag.
+            fun onCard(tag: String) = compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag(Tags.step(key))))
+            compose.onNodeWithTag(Tags.TRANSCRIPT).performScrollToNode(hasTestTag(Tags.step(key)))
+            onCard(Tags.NOTE).performScrollTo().performTextInput(CHAT_NOTE)
+            onCard(Tags.ALLOW).performScrollTo().performClick()
+            compose.waitUntil(30_000) { open() == steps.size - done - 1 }
         }
 
         // With every step decided the scripted turn ends, and the session takes a message.
@@ -270,6 +285,60 @@ class EndToEndTest {
         assertTrue(main().any { it is UserItem && it.text == CHAT_MESSAGE })
 
         compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * A new session from the phone, through `ide.start` of the real bridge, and the recorded
+     * history of an ended one, through `ide.herd.history`.
+     *
+     * A session runs in [START_DIRECTORY] already. The dialog offers that directory, because
+     * the session is one of the server the app is connected to, and warns that the session
+     * there ends. The test starts a session with [START_MESSAGE], reads the scripted answer in
+     * the chat and sends [CHAT_MESSAGE]. Then it opens the session the new one replaced from
+     * the list of ended sessions and reads its first turn.
+     */
+    @Test
+    fun aSessionIsStartedFromThePhoneAndTheOneItReplacedShowsItsHistory() = connected { app ->
+        fun state() = app.controller.state.value
+        fun main() = state().chat?.view?.items?.get(MAIN).orEmpty()
+        fun there(running: Boolean) =
+            state().sessions.filter { it.where.endsWith(":$START_DIRECTORY") && (it.endedAt == null) == running }
+
+        compose.onNodeWithTag(Tags.TAB_SESSIONS).performClick()
+        compose.waitUntil(30_000) { there(running = true).size == 1 }
+        val replaced = there(running = true).single().id
+        compose.onNodeWithTag(Tags.NEW_SESSION).performClick()
+        compose.onNodeWithTag(Tags.directory(START_DIRECTORY)).performClick()
+        compose.onNodeWithTag(Tags.DIRECTORY_TAKEN).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.NEW_MESSAGE).performTextInput(START_MESSAGE)
+        compose.onNodeWithTag(Tags.CONFIRM).performClick()
+
+        // The server starts the session; the bridge attaches it and the chat shows its first turn.
+        compose.waitUntil(60_000) { main().any { it is AssistantItem && it.text == START_ANSWER } }
+        assertTrue(main().any { it is UserItem && it.text == START_MESSAGE })
+        val started = state().chat!!.view.session.sessionId!!
+        assertFalse("the chat shows the session that ran before", started == replaced)
+        compose.waitUntil(30_000) { state().chat?.let(::chatStatus) == ChatStatus.Idle }
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput(CHAT_MESSAGE)
+        compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
+        compose.waitUntil(30_000) { main().any { it is AssistantItem && it.text == "Echo: $CHAT_MESSAGE" } }
+
+        // The list names the new session as the one that runs in the directory.
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.waitUntil(30_000) { there(running = true).map { it.id } == listOf(started) }
+
+        // The session it replaced has ended. Its history is read without attaching anything.
+        compose.onNodeWithTag(Tags.SHOW_ENDED).performClick()
+        compose.waitUntil(30_000) { there(running = false).any { it.id == replaced } }
+        compose.onNodeWithTag(Tags.SESSION_LIST).performScrollToKey(replaced)
+        compose.onNodeWithTag(Tags.session(replaced)).performClick()
+        compose.waitUntil(30_000) { state().history?.turns?.isNotEmpty() == true }
+        compose.onNodeWithTag(Tags.HISTORY).assertIsDisplayed()
+        assertEquals(replaced, state().history?.session?.id)
+        assertEquals(null, state().chat)
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.onNodeWithTag(Tags.SHOW_ENDED).performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }
     }
 }

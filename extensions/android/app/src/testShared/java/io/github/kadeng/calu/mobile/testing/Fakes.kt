@@ -23,6 +23,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -100,6 +101,9 @@ class FakeHerd(private val password: String? = null) : Herd {
 
     /** The chat side of this connection. */
     val chat = FakeSessionLink()
+
+    /** False plays a server whose calu cannot start a session in a directory the app names. */
+    var canStart = true
 
     private var unlocked = password == null
     private var watching = false
@@ -232,6 +236,12 @@ class FakeSessionLink : SessionLink {
     var complete = true
 
     /**
+     * True plays a session that is older than its event buffer: every attach, also one that
+     * asks for everything, says that events are missing.
+     */
+    var wrapped = false
+
+    /**
      * If set, every attach answers with this, whatever the session holds otherwise: the
      * answer a real bridge gave, from a recording.
      */
@@ -240,8 +250,15 @@ class FakeSessionLink : SessionLink {
     /** If set, the next [attach] or [call] throws it once. */
     var failure: Exception? = null
 
-    /** If set, an attach runs it once before it answers: what the session does meanwhile. */
+    /**
+     * If set, an attach runs it once after its answer is made and before the app has it:
+     * what the session does while the answer travels. An event it emits is not in that
+     * answer, as with the real bridge, which replays an event or sends it live, never both.
+     */
     var whileAttaching: (() -> Unit)? = null
+
+    /** What the app did on the connection, in order: "detach", "attach <id>", "start <directory>". */
+    val log = mutableListOf<String>()
 
     /** The result of `session.history`. */
     var history: JsonObject = jsonOf("turns" to JsonArray(emptyList()))
@@ -257,6 +274,9 @@ class FakeSessionLink : SessionLink {
 
     /** How many times the app detached. */
     var detached = 0
+
+    /** Every session the app asked the server to start: directory and first message. */
+    val started = mutableListOf<Pair<String, String?>>()
 
     private val live = MutableSharedFlow<ViewEvent>(extraBufferCapacity = 256)
 
@@ -276,19 +296,49 @@ class FakeSessionLink : SessionLink {
     override suspend fun attach(sessionId: String, afterSeq: Int, automatic: Boolean): JsonObject {
         attached.add(sessionId to afterSeq)
         this.automatic.add(automatic)
+        log.add("attach $sessionId")
         fail()
+        // The events of a continued session start at 0, whatever the app asked for.
+        val result = recordedAttach ?: answer(continuedAs ?: sessionId, if (continuedAs == null) afterSeq else 0)
+        return announced(result)
+    }
+
+    /**
+     * Do what the bridge does after it wrote the answer of an attach: it reports its link to
+     * the session as attached, with the answer's `complete`, and passes on what the session
+     * did meanwhile ([whileAttaching]).
+     *
+     * A connection hands its lines to the app in the order they arrive. So whoever listens
+     * has these events before the app's next request is answered; the `yield` gives the
+     * listeners that turn.
+     */
+    private suspend fun announced(result: JsonObject): JsonObject {
+        live.tryEmit(
+            ViewEvent(
+                "ui.link",
+                jsonOf(
+                    "state" to "attached",
+                    "session_id" to result["session_id"],
+                    "complete" to result["complete"],
+                    "message" to "attached to the session",
+                ),
+            ),
+        )
         whileAttaching?.let {
             whileAttaching = null
             it()
         }
-        recordedAttach?.let { return it }
-        // The events of a continued session start at 0, whatever the app asked for.
-        val after = if (continuedAs == null) afterSeq else 0
+        yield()
+        return result
+    }
+
+    /** What the bridge answers when it attached [sessionId] and replays the events after [after]. */
+    private fun answer(sessionId: String, after: Int): JsonObject {
         val replayed = recorded.filter { (it.params["seq"] as JsonPrimitive).int > after }
         return jsonOf(
             "attached" to true,
-            "session_id" to (continuedAs ?: sessionId),
-            "complete" to (after == 0 || complete),
+            "session_id" to sessionId,
+            "complete" to (!wrapped && (after == 0 || complete)),
             "events" to JsonArray(replayed.map { jsonOf("method" to it.method, "params" to it.params) }),
             "snapshot" to jsonOf(
                 "state" to sessionState,
@@ -299,8 +349,23 @@ class FakeSessionLink : SessionLink {
         )
     }
 
+    /**
+     * Start a session: the scripted server names it "started-1", "started-2", ... and answers
+     * as an attach to it does. A first message is held as the session's next event.
+     */
+    override suspend fun start(directory: String, prompt: String?): JsonObject {
+        started.add(directory to prompt)
+        log.add("start $directory")
+        fail()
+        if (prompt != null) recorded.add(sessionEvent("user.input", recorded.size + 1, "text" to prompt))
+        return announced(answer("started-${started.size}", 0))
+    }
+
     override suspend fun detach() {
         detached += 1
+        log.add("detach")
+        // What the session sent before the detach has reached its listeners by now.
+        yield()
     }
 
     override suspend fun call(method: String, params: JsonObject): JsonElement {
@@ -337,7 +402,7 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
         }
         if (trustedHostKey != hostKey) throw UnknownHostKey(hostKey)
         val herd = herds.removeFirst()
-        return Connected(herd, "1.2.3", herd.chat)
+        return Connected(herd, "1.2.3", herd.chat, herd.canStart, host = "buildbox")
     }
 }
 

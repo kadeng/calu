@@ -258,9 +258,11 @@ cd ~/projects/shop && calu project add . --name shop
 - **PyCharm** (2026.3): see [extensions/jetbrains](extensions/jetbrains) and
   [PyCharm: the three ways to work](#pycharm-the-three-ways-to-work).
 - **Android** (12 or newer): an app that lists the steps that wait, lets you allow or deny
-  them, shows the sessions and their history, and notifies you about a new step. It logs in
-  to the server through SSH with a key of its own and opens no port. A first version, tested
-  in an emulator only; how to build and set it up is in
+  them, shows the sessions and their history, and notifies you about a new step. A session
+  opens as a chat: you read what Claude does, with the diffs of its edits, write to it, decide
+  its steps and stop its turn; you can also start a new session in a directory on the
+  server. It logs in to the server through SSH with a key of its own and opens no port. A
+  first version, tested in an emulator only; how to build and set it up is in
   [extensions/android](extensions/android/README.md).
 
 ### Check the result

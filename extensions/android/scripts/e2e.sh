@@ -21,16 +21,20 @@
 #      /home/dev/.ssh/authorized_keys in the box, if it is not there.
 #   4. Starts two scripted sessions in the box, one after the other, in ~/project and in
 #      ~/chat-project (created if missing). In each, three commands ask for a decision at
-#      the same time. It waits up to 30 s for each session's steps.
+#      the same time. It waits up to 30 s for each session's steps. Then it starts a third
+#      session in ~/phone-project, which is idle after one sentence.
 #   5. Runs EndToEndTest in the emulator against the box. The test denies one step of the
 #      first session through the bridge and allows one through the app's list of waiting
 #      steps. In the chat with the second session it allows all three steps and sends a
-#      message, which the session answers.
+#      message, which the session answers. From the session list it starts a session in
+#      ~/phone-project, writes to it, and reads the history of the session that ran there.
 #   6. Reads the decisions back from the box's database.
+#   7. Checks there that the session in ~/phone-project is the one the test started.
 #
 # What it changes:
-#   - the box: authorized_keys of dev, two new sessions, five decided steps (the third step
-#     of the first session stays open), one more turn in the second session;
+#   - the box: authorized_keys of dev, four new sessions (the test's own ends the third),
+#     five decided steps (the third step of the first session stays open), one more turn in
+#     the second session and two turns in the test's own;
 #   - the toolchain container: it joins the network `calu-uitest-net`, and a socat process
 #     keeps forwarding port 2222 until the container ends;
 #   - the emulator: the app and its test APK are installed anew, the app may post
@@ -117,6 +121,17 @@ for directory in project chat-project; do
 done
 echo "steps that wait in the box: $(box_sql "SELECT count(*) FROM escalations WHERE state = 'open'")"
 
+#    A third session, in ~/phone-project, which says one sentence and is idle. The test starts
+#    a session of its own in that directory, and the server then ends this one.
+if [ -n "$PASSWORD" ]; then
+    docker exec "$BOX" su - dev -c "mkdir -p phone-project && cd phone-project && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: hello'" >/dev/null
+else
+    docker exec "$BOX" su - dev -c "mkdir -p phone-project && cd phone-project && $COMMAND start --no-attach -p 'scenario: hello'" >/dev/null
+fi
+PHONE="FROM sessions WHERE directory = '/home/dev/phone-project'"
+REPLACED="$(box_sql "SELECT id $PHONE AND ended_at IS NULL")"
+[ "$(wc -w <<<"$REPLACED")" -eq 1 ] || { echo "not exactly one session runs in ~/phone-project: $REPLACED" >&2; exit 1; }
+
 # 5. The test. The server's host keys go in as fingerprints, as ssh-keygen prints them.
 HOSTKEYS="$(docker exec "$BOX" bash -c 'for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done' \
     | awk '{print $2}' | paste -sd, -)"
@@ -125,7 +140,7 @@ ARGS=(-e class "$TEST" -e caluHost 10.0.2.2 -e caluPort "$PORT" -e caluUser dev
 [ -n "$PASSWORD" ] && ARGS+=(-e caluPassword "$PASSWORD")
 OUT="$("$DEV" adb shell am instrument -w "${ARGS[@]}" "$RUNNER" | tr -d '\r')"
 echo "$OUT" | tail -n 12
-grep -q '^OK (4 tests)' <<<"$OUT" || { echo "the end-to-end test failed" >&2; exit 1; }
+grep -q '^OK (5 tests)' <<<"$OUT" || { echo "the end-to-end test failed" >&2; exit 1; }
 
 # 6. The decisions, as the server recorded them.
 DENIED="$(box_sql "SELECT state FROM escalations WHERE note = 'denied by the Android end-to-end test' ORDER BY id DESC LIMIT 1")"
@@ -135,4 +150,12 @@ echo "in the box's database: the bridge test's step is '$DENIED', the screen tes
     "the chat test allowed $((CHAT_AFTER - CHAT_BEFORE)) steps"
 [ "$DENIED" = denied ] && [ "$ALLOWED" = allowed ] && [ $((CHAT_AFTER - CHAT_BEFORE)) -eq 3 ] ||
     { echo "the decisions did not reach the database" >&2; exit 1; }
+
+# 7. The session the test started from the phone: it runs in ~/phone-project, and the one
+#    that ran there before has ended.
+STARTED="$(box_sql "SELECT id $PHONE AND ended_at IS NULL")"
+ENDED="$(box_sql "SELECT count(*) $PHONE AND id = '$REPLACED' AND ended_at IS NOT NULL")"
+echo "in ~/phone-project: the session $STARTED runs, the one before it has ended: $ENDED"
+[ "$(wc -w <<<"$STARTED")" -eq 1 ] && [ "$STARTED" != "$REPLACED" ] && [ "$ENDED" -eq 1 ] ||
+    { echo "the session started from the phone is not the one that runs in ~/phone-project" >&2; exit 1; }
 echo "end-to-end test passed (${1:-no password})"

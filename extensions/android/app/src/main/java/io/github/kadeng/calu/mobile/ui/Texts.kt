@@ -45,6 +45,10 @@ object Tags {
     const val UNMUTE = "unmute"
     const val DISCONNECT = "disconnect"
     const val CONTINUE_CHAT = "continue-chat"
+    const val NEW_SESSION = "new-session"
+    const val NEW_DIRECTORY = "new-directory"
+    const val NEW_MESSAGE = "new-message"
+    const val DIRECTORY_TAKEN = "directory-taken"
     const val CHAT = "chat"
     const val TRANSCRIPT = "transcript"
     const val CHAT_STATUS = "chat-status"
@@ -77,6 +81,12 @@ object Tags {
 
     /** The tag of the chip of the option [label] of a question Claude asked. */
     fun option(label: String) = "option-$label"
+
+    /** The tag of the content of the card of the waiting step with that key in the chat's view model. */
+    fun step(key: String) = "step-$key"
+
+    /** The tag of the chip that offers [directory] for a new session. */
+    fun directory(directory: String) = "directory-$directory"
 }
 
 /**
@@ -118,6 +128,40 @@ fun muteText(muteUntil: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()):
         "Notifications are muted until ${end.format(DateTimeFormatter.ofPattern(pattern))}."
     }
 }
+
+/**
+ * The directories the "New session" dialog offers: those of the listed sessions on the
+ * server the app is connected to.
+ *
+ * @param sessions The listed sessions; `where` is "host:directory".
+ * @param host The name of the app's server in that list; "" if it is not known, and then
+ *   the directories of every host are offered.
+ * @return Each directory once, in the order of the list, at most six.
+ */
+fun knownDirectories(sessions: List<SessionInfo>, host: String): List<String> = sessions
+    .filter { isOnServer(it, host) }
+    .map { it.where.substringAfter(':') }
+    .filter { it.isNotBlank() }
+    .distinct()
+    .take(6)
+
+/**
+ * Whether [session] is one of the server the app is connected to. Only such a session can be
+ * attached or continued: the list also names the sessions of other hosts that use the same
+ * database.
+ *
+ * @param host The name of the app's server in the list; "" if it is not known, and then every
+ *   session counts as the server's.
+ */
+fun isOnServer(session: SessionInfo, host: String): Boolean =
+    host.isEmpty() || session.where.substringBefore(':') == host
+
+/**
+ * Whether a tap on [session] opens the chat: it runs on the app's server and its process is
+ * not gone. Every other session opens its recorded history.
+ */
+fun opensChat(session: SessionInfo, host: String): Boolean =
+    session.endedAt == null && !session.stale && isOnServer(session, host)
 
 /** The title of a session in the lists: its name, or else the last part of its directory. */
 fun sessionTitle(session: SessionInfo): String {

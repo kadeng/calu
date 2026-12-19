@@ -1,6 +1,8 @@
 package io.github.kadeng.calu.mobile.app
 
 import io.github.kadeng.calu.mobile.chat.ChatPhase
+import io.github.kadeng.calu.mobile.chat.ChatStatus
+import io.github.kadeng.calu.mobile.chat.chatStatus
 import io.github.kadeng.calu.mobile.data.ConnectionSettings
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.data.MemorySettings
@@ -461,14 +463,112 @@ class ControllerTest {
         controller.closeChat()
         runCurrent()
         assertNull(controller.state.value.chat)
-        assertEquals(1, herd.chat.detached)
+        assertEquals(listOf("detach", "attach s1", "detach"), herd.chat.log)
+    }
+
+    @Test
+    fun theChatOpenedNextAttachesOnlyAfterTheClosedOneHasDetached() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.openChat(session("s1"))
+        runCurrent()
+
+        // Back and a tap on another session, before anything was sent.
+        controller.closeChat()
+        controller.openChat(session("s2"))
+        // And at once a third, without closing the second.
+        controller.openChat(session("s3"))
+        runCurrent()
+
+        // A detach that reached the bridge after an attach would detach the new chat. The
+        // second chat was replaced before it attached.
+        assertEquals(
+            listOf("detach", "attach s1", "detach", "detach", "detach", "attach s3"),
+            herd.chat.log,
+        )
+        assertEquals("s3", controller.state.value.chat?.view?.session?.sessionId)
+        assertEquals(ChatPhase.Attached, controller.state.value.chat?.phase)
+    }
+
+    @Test
+    fun aStepOfAnotherSessionIsNotifiedWhileAChatIsOpen() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        controller.setVisible(true)
+        controller.openChat(session("session-1"))
+        runCurrent()
+
+        // The chat shows the steps of its own session; the tabs with the list are hidden.
+        herd.add(escalation(1))
+        herd.add(escalation(2))
+        runCurrent()
+        assertEquals(listOf(2), notifier.posted)
+
+        // With the tabs on screen the list and its badge show every step.
+        controller.closeChat()
+        runCurrent()
+        herd.add(escalation(3))
+        runCurrent()
+        assertEquals(listOf(2), notifier.posted)
+    }
+
+    @Test
+    fun aChatWhoseSessionEndedMeanwhileIsNotContinuedByAReconnect() = runTest {
+        val first = FakeHerd()
+        first.chat.recorded += sessionEvent("user.input", 1, "text" to "Fix the bug")
+        // The session is no longer among the running ones when the app is back.
+        val second = FakeHerd().apply { allSessions.add(session("s1", endedAt = "2026-12-03T09:30:00+00:00")) }
+        val (controller, _) = online(first, second)
+        controller.openChat(session("s1"))
+        runCurrent()
+
+        first.fail("the network is gone")
+        runCurrent()
+        advanceTimeBy(5_001)
+        runCurrent()
+
+        // An attach would make the server continue the conversation as a new session.
+        assertEquals(emptyList<String>(), second.chat.log)
+        val chat = controller.state.value.chat!!
+        assertEquals(ChatStatus.Ended, chatStatus(chat))
+        assertEquals(1, chat.view.items.getValue(MAIN).size)
+
+        // "Continue" asks for it.
+        controller.retryChat()
+        runCurrent()
+        assertEquals(listOf("detach", "attach s1"), second.chat.log)
+        assertEquals(listOf(false), second.chat.automatic)
+    }
+
+    @Test
+    fun aFailureOnlyTheUserCanFixClosesTheChat() = runTest {
+        val first = FakeHerd()
+        val second = FakeHerd().apply { allSessions.add(session("s1")) }
+        val (controller, connector) = online(first, second)
+        controller.openChat(session("s1"))
+        runCurrent()
+
+        connector.failure = KeyRefused("kai")
+        first.fail("the network is gone")
+        runCurrent()
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertFalse(controller.state.value.loaded)
+        // The next connection may be to another server; the chat must not open there by itself.
+        assertNull(controller.state.value.chat)
+
+        controller.connect()
+        runCurrent()
+        assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+        assertNull(controller.state.value.chat)
+        assertEquals(emptyList<String>(), second.chat.log)
     }
 
     @Test
     fun anOpenChatGoesOnAfterTheConnectionWasRestored() = runTest {
         val first = FakeHerd()
         first.chat.recorded += sessionEvent("user.input", 1, "text" to "Fix the bug")
-        val second = FakeHerd()
+        val second = FakeHerd().apply { allSessions.add(session("s1")) }
         second.chat.recorded += first.chat.recorded
         second.chat.recorded += sessionEvent("assistant.text", 2, "text" to "Done.", "message_id" to "m2")
         val (controller, _) = online(first, second)
@@ -489,6 +589,41 @@ class ControllerTest {
         // in a directory where another one works.
         assertEquals(listOf(true), second.chat.automatic)
         assertEquals(2, chat.view.items.getValue(MAIN).size)
+    }
+
+    @Test
+    fun aNewSessionIsAskedForOnlyOnAServerThatStartsItWhereTheAppSays() = runTest {
+        val old = FakeHerd().apply { canStart = false }
+        val (controller, _) = online(old)
+        assertFalse(controller.state.value.canStart)
+
+        controller.startChat("~/work/api", "Add a health check")
+        runCurrent()
+        // An old bridge would start the session in the home directory of the SSH user.
+        assertNull(controller.state.value.chat)
+        assertEquals(emptyList<Pair<String, String?>>(), old.chat.started)
+        assertEquals(
+            "The calu on the server is too old to start a session from here. Update calu there.",
+            controller.state.value.message,
+        )
+    }
+
+    @Test
+    fun aNewSessionOpensAsAChatThatNamesItsDirectory() = runTest {
+        val herd = FakeHerd()
+        val (controller, _) = online(herd)
+        assertTrue(controller.state.value.canStart)
+        assertEquals("buildbox", controller.state.value.host)
+
+        controller.startChat("  ~/work/api ", " Add a health check ")
+        assertEquals("~/work/api", controller.state.value.chat?.session?.where)
+        assertEquals(ChatPhase.Attaching, controller.state.value.chat?.phase)
+        runCurrent()
+
+        assertEquals(listOf<Pair<String, String?>>("~/work/api" to "Add a health check"), herd.chat.started)
+        val chat = controller.state.value.chat!!
+        assertEquals(ChatPhase.Attached, chat.phase)
+        assertEquals("started-1", chat.view.session.sessionId)
     }
 
     @Test

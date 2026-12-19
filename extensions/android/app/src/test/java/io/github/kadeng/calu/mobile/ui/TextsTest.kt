@@ -105,6 +105,38 @@ class TextsTest {
     }
 
     @Test
+    fun theDirectoriesOfferedForANewSessionAreThoseOfTheAppsServer() {
+        val sessions = listOf(
+            session("a", where = "buildbox:/home/kai/api"),
+            session("b", where = "laptop:/home/kai/notes"),
+            session("c", where = "buildbox:/home/kai/web", endedAt = "2026-12-03T09:30:00+00:00"),
+            session("d", where = "buildbox:/home/kai/api"),
+        )
+        // Each directory once, in the list's order; another host's directory may not exist here.
+        assertEquals(listOf("/home/kai/api", "/home/kai/web"), knownDirectories(sessions, "buildbox"))
+        // A server that does not say its name: nothing tells the hosts apart, so all are offered.
+        assertEquals(listOf("/home/kai/api", "/home/kai/notes", "/home/kai/web"), knownDirectories(sessions, ""))
+        assertEquals(emptyList<String>(), knownDirectories(sessions, "elsewhere"))
+        val many = (1..9).map { session("s$it", where = "buildbox:/srv/p$it") }
+        assertEquals((1..6).map { "/srv/p$it" }, knownDirectories(many, "buildbox"))
+    }
+
+    @Test
+    fun onlyASessionThatRunsOnTheAppsServerOpensTheChat() {
+        val runs = session("a", where = "buildbox:/home/kai/api")
+        assertTrue(opensChat(runs, "buildbox"))
+        // The list names sessions of other hosts too; this server cannot attach them.
+        assertFalse(opensChat(runs, "laptop"))
+        assertFalse(isOnServer(runs, "laptop"))
+        // A server that does not say its name: the attach itself tells.
+        assertTrue(opensChat(runs, ""))
+        // An attach of a session whose process is gone would continue it; that needs "Continue".
+        assertFalse(opensChat(runs.copy(stale = true), "buildbox"))
+        assertTrue(isOnServer(runs.copy(stale = true), "buildbox"))
+        assertFalse(opensChat(session("b", endedAt = "2026-12-03T09:30:00+00:00"), "buildbox"))
+    }
+
+    @Test
     fun connectionTextCoversEachState() {
         val online = AppState(link = Link.Online("1.2.3"))
         assertEquals("Connected. Nothing waits.", connectionText(online))

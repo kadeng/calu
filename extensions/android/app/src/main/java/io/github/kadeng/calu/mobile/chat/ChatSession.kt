@@ -3,13 +3,13 @@ package io.github.kadeng.calu.mobile.chat
 import io.github.kadeng.calu.json.arr
 import io.github.kadeng.calu.json.asObj
 import io.github.kadeng.calu.json.bool
-import io.github.kadeng.calu.json.int
 import io.github.kadeng.calu.json.objOrEmpty
 import io.github.kadeng.calu.json.str
 import io.github.kadeng.calu.logic.sessionPhase
 import io.github.kadeng.calu.mobile.herd.SessionInfo
 import io.github.kadeng.calu.mobile.rpc.RpcClosed
 import io.github.kadeng.calu.state.EscalationStatus
+import io.github.kadeng.calu.state.LinkStatus
 import io.github.kadeng.calu.state.ViewEvent
 import io.github.kadeng.calu.state.ViewState
 import io.github.kadeng.calu.state.applyEvent
@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.IOException
 
 /** How many recorded steps of an earlier part of the conversation the chat asks for. */
 const val HISTORY_STEPS = 300
@@ -34,12 +35,36 @@ const val HISTORY_STEPS = 300
 /** The diffs of at most this many tool calls are kept; the oldest are dropped. */
 const val MAX_DIFF_CALLS = 300
 
+/**
+ * A session the user asked the server to start.
+ *
+ * @property directory Where it works: an absolute path on the server, or one that begins with `~`.
+ * @property prompt The first message to Claude; blank starts a session that waits for one.
+ */
+data class NewSession(val directory: String, val prompt: String)
+
+/** The entry a chat shows for a session that is being started and has no id yet. */
+fun placeholderFor(start: NewSession) = SessionInfo(
+    id = "",
+    name = "",
+    where = start.directory,
+    state = "starting",
+    openEscalations = 0,
+    startedAt = "",
+    endedAt = null,
+    stale = false,
+)
+
 /** How far the chat is with its session. */
 sealed interface ChatPhase {
     /** The session is being attached; the transcript is not complete yet. */
     data object Attaching : ChatPhase
 
-    /** The session is attached: its events arrive and it takes requests. */
+    /**
+     * The chat is settled on its connection. The session is attached, its events arrive and
+     * it takes requests; or the chat shows the session as ended ([hasEnded]) and has nothing
+     * attached, until the user asks to continue it.
+     */
     data object Attached : ChatPhase
 
     /** The connection to the server is gone. The transcript stays as it was. */
@@ -107,11 +132,14 @@ fun withDiff(diffs: Map<String, List<FileDiff>>, params: JsonObject): Map<String
  *
  * Its methods are called on the thread of [scope] and return at once.
  *
- * @param session The session to chat with.
+ * @param session The session to chat with. For a new session: a placeholder without an id,
+ *   which names the directory.
  * @param scope Runs the chat's coroutines; single-threaded.
- * @param compute Runs the replay of an attach, which can be long.
+ * @param compute Runs what can take long: the replay of an attach and the diff of an edit.
  * @param publish Takes every new [ChatState].
  * @param report Takes a one-off message for the user, e.g. a refused request.
+ * @param start Set for a chat with a session that does not exist yet: the first [follow]
+ *   asks the server to start it. Null for a session that exists.
  */
 class ChatSession(
     session: SessionInfo,
@@ -119,6 +147,7 @@ class ChatSession(
     private val compute: CoroutineDispatcher,
     private val publish: (ChatState) -> Unit,
     private val report: (String) -> Unit,
+    private val start: NewSession? = null,
 ) {
     /** The chat as the screen shows it. */
     var state = ChatState(session)
@@ -126,45 +155,94 @@ class ChatSession(
 
     private var link: SessionLink? = null
     private var following: Job? = null
+    private var closed = false
 
     /**
      * Attach the session on a connection and follow its events from then on. What was followed
      * before is given up. The outcome shows in [state]: [ChatPhase.Attached], or
      * [ChatPhase.Failed] with the bridge's reason. A connection that ends meanwhile changes
-     * nothing here; the caller learns of it elsewhere and calls [offline].
+     * nothing here; the caller learns of it elsewhere and calls [offline]. A closed chat
+     * follows nothing.
+     *
+     * The order on the connection is what keeps the transcript right:
+     *
+     *     wait for [after]         a chat closed on this connection has detached
+     *     ide.detach, answered     no event of an earlier attachment follows this answer
+     *     listen                   from here on every event is one of the new attachment
+     *     ide.attach, answered     the replay and the snapshot; the bridge sends the
+     *                              session's events only after this answer
+     *     apply the answer, then the events that arrived meanwhile, then each new one
+     *
+     * The bridge replays an event or sends it live, never both, so every event that arrives
+     * is applied. The steps above count on answers and events reaching the chat in the order
+     * of the connection's lines; they do, because [scope] runs them on one thread in the
+     * order they were handed over.
      *
      * @param link The connection.
      * @param fresh True rebuilds the transcript even if the chat could continue it.
      * @param automatic True if the app attaches by itself, after a connection was restored,
      *   and not because the user asked; see [SessionLink.attach].
+     * @param after What has to end before the chat uses the connection: the detach of a chat
+     *   that was closed on it, as [close] returns it. Null for nothing.
      */
-    fun follow(link: SessionLink, fresh: Boolean = false, automatic: Boolean = false) {
+    fun follow(link: SessionLink, fresh: Boolean = false, automatic: Boolean = false, after: Job? = null) {
+        if (closed) return
         following?.cancel()
         this.link = link
         update { it.copy(phase = ChatPhase.Attaching) }
         following = scope.launch {
-            coroutineScope {
-                val early = mutableListOf<ViewEvent>()
-                var live = false
-                // Undispatched: the collector listens before the attach can cause events.
-                val events = launch(start = CoroutineStart.UNDISPATCHED) {
-                    link.events.collect { event -> if (live) take(link, event) else early.add(event) }
-                }
-                try {
-                    val rebuilt = attach(link, fresh, automatic)
-                    live = true
-                    early.forEach { take(link, it) }
+            try {
+                after?.join()
+                link.detach()
+                coroutineScope {
+                    val early = mutableListOf<ViewEvent>()
+                    var live = false
+                    // Undispatched: the collector listens before the attach is sent.
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        link.events.collect { event -> if (live) take(link, event) else early.add(event) }
+                    }
+                    val rebuilt = attach(link, fresh, automatic, early)
+                    // `take` can wait for a diff; what arrives meanwhile joins the end of `early`.
+                    // It returns false when it began to attach anew, which cancelled this job.
+                    var next = 0
+                    while (next < early.size) if (!take(link, early[next++])) return@coroutineScope
                     early.clear()
+                    live = true
                     update { it.copy(phase = ChatPhase.Attached) }
                     if (rebuilt) earlier(link)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: RpcClosed) {
-                    events.cancel()
-                } catch (failed: Exception) {
-                    events.cancel()
-                    update { it.copy(phase = ChatPhase.Failed(failed.message ?: failed.toString())) }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: RpcClosed) {
+                // The connection ended; the caller calls `offline`.
+            } catch (_: IOException) {
+                // The same: a request could not be written any more.
+            } catch (failed: Exception) {
+                update { it.copy(phase = ChatPhase.Failed(failed.message ?: failed.toString())) }
+            }
+        }
+    }
+
+    /**
+     * Take a restored connection after the app lost the old one. The chat attaches its
+     * session again only if that session still runs and had not ended in the chat. Otherwise
+     * it shows the session as ended and attaches nothing: an attach of a session that no
+     * longer runs makes the server continue it, and only the user may ask for that
+     * ("Continue"). A chat whose new session was never started says so and starts nothing.
+     *
+     * @param link The new connection.
+     * @param runs Says whether the session with that id is among the server's running ones.
+     */
+    fun reconnected(link: SessionLink, runs: (String) -> Boolean) {
+        val known = state.view.session.sessionId
+        when {
+            known == null && start != null -> follow(link, automatic = true)
+            !hasEnded(state.view) && runs(known ?: state.session.id) -> follow(link, automatic = true)
+            else -> {
+                following?.cancel()
+                this.link = link
+                reduce(ViewEvent("ui.link", buildJsonObject { put("state", LinkStatus.LOST) }))
+                update { it.copy(phase = ChatPhase.Attached) }
             }
         }
     }
@@ -176,12 +254,19 @@ class ChatSession(
         update { it.copy(phase = ChatPhase.Offline, sending = false) }
     }
 
-    /** End the chat: stop following and detach the session, if a connection is there. */
-    fun close() {
+    /**
+     * End the chat for good: stop following and detach the session, if a connection is
+     * there. From now on the chat reports and publishes nothing.
+     *
+     * @return The detach that is on its way, for the next chat on the same connection to
+     *   wait for ([follow]'s `after`); null without a connection.
+     */
+    fun close(): Job? {
+        closed = true
         following?.cancel()
-        val open = link ?: return
+        val open = link ?: return null
         link = null
-        scope.launch {
+        return scope.launch {
             try {
                 open.detach()
             } catch (cancelled: CancellationException) {
@@ -261,13 +346,17 @@ class ChatSession(
      * @param body Adds the decision or the answer to the request.
      */
     private fun resolve(key: String, failure: String, answer: String? = null, body: JsonObjectBuilder.() -> Unit) {
-        val escalation = state.view.escalations[key]?.takeIf { it.status == EscalationStatus.OPEN } ?: return
+        // A card whose answer is on its way takes no second one: two quick taps decide once.
+        val escalation = state.view.escalations[key]
+            ?.takeIf { it.status == EscalationStatus.OPEN && it.pending != true }
+            ?: return
         val named = buildJsonObject {
             put("escalation_key", key)
             answer?.let { put("answer", it) }
         }
-        act(failure) { open ->
-            reduce(ViewEvent("ui.decisionPending", named))
+        // Marked before the request is on its way, so that a second tap finds the mark.
+        reduce(ViewEvent("ui.decisionPending", named))
+        val sent = act(failure) { open ->
             try {
                 open.call(
                     "escalation.decide",
@@ -281,6 +370,7 @@ class ChatSession(
                 throw failed
             }
         }
+        if (!sent) reduce(ViewEvent("ui.decisionFailed", named))
     }
 
     /**
@@ -290,17 +380,48 @@ class ChatSession(
      * asked for, and the transcript continues. It is rebuilt when [fresh] says so, when events
      * in between are missing, or when the server continued the session as a new one.
      *
+     * A chat that was opened for a new session asks the server to start it instead, until
+     * one such request succeeded. From then on the chat shows that session and attaches it
+     * like any other. The start is not repeated by an [automatic] attach: the first request
+     * may have started the session although its answer was lost.
+     *
+     * @param early The events that arrived since the chat began to listen. When the session
+     *   is attached a second time, because events after the chat's last one are missing, the
+     *   first attachment is detached and what it sent is taken out of this list.
+     * @throws IllegalStateException for an [automatic] attach of a session that was not
+     *   started yet; its message tells the user what to do.
      * @return True if the transcript was rebuilt, false if it was continued.
      */
-    private suspend fun attach(link: SessionLink, fresh: Boolean, automatic: Boolean): Boolean {
+    private suspend fun attach(
+        link: SessionLink,
+        fresh: Boolean,
+        automatic: Boolean,
+        early: MutableList<ViewEvent>,
+    ): Boolean {
         val known = state.view.session.sessionId
-        val target = known ?: state.session.id
-        val after = if (known != null && !fresh) state.view.lastSeq else 0
-        var result = link.attach(target, after, automatic)
-        var continued = after > 0 && result.str("session_id") == known
-        if (continued && !result.bool("complete")) {
-            result = link.attach(target, 0, automatic)
-            continued = false
+        var continued = false
+        val result = if (known == null && start != null) {
+            // A start that the app repeated by itself could start the session a second time.
+            check(!automatic) {
+                "The connection ended while the session was being started. It may run already: " +
+                    "look at the session list, or try again here."
+            }
+            // The session does not exist yet: the server starts it, and the answer attaches it.
+            link.start(start.directory, start.prompt.ifBlank { null })
+        } else {
+            val target = known ?: state.session.id
+            val after = if (known != null && !fresh) state.view.lastSeq else 0
+            val first = link.attach(target, after, automatic)
+            continued = after > 0 && first.str("session_id") == known
+            if (continued && !first.bool("complete")) {
+                continued = false
+                // After the answer to the detach nothing of the first attachment follows.
+                link.detach()
+                early.clear()
+                link.attach(target, 0, automatic)
+            } else {
+                first
+            }
         }
         val before = state
         val (view, diffs) = withContext(compute) {
@@ -341,28 +462,55 @@ class ChatSession(
     }
 
     /**
-     * Take one event of the connection into the view model. A session event the replay of the
-     * attach covered already is skipped. When the bridge reports that it lost events of the
-     * session, the session is attached again and the transcript rebuilt.
+     * Take one event of the connection into the view model.
+     *
+     * The bridge reconnects to its session by itself (`ide.link` "reconnecting", then
+     * "attached"). If it says after such a reconnect that the session no longer holds every
+     * missed event (`complete` false), the chat attaches anew and rebuilds the transcript.
+     * The first "attached" after an attach of the chat's own says `complete` false for every
+     * session that is older than its event buffer; that one means nothing here, because the
+     * attach's answer was applied already.
+     *
+     * @return False if the chat began to attach anew: this job is cancelled then, and the
+     *   caller applies nothing more.
      */
-    private fun take(link: SessionLink, event: ViewEvent) {
-        val own = event.method.startsWith("ui.")
-        val seq = event.params.int("seq")
-        if (!own && seq != null && seq <= state.view.lastSeq) return
-        if (event.method == "ui.link" && event.params.str("state") == "attached" && event.params["complete"] == JsonPrimitive(false)) {
-            return follow(link, fresh = true, automatic = true)
+    private suspend fun take(link: SessionLink, event: ViewEvent): Boolean {
+        if (event.method == "ui.link") {
+            // The link of another session than the one shown says nothing about this one.
+            val about = event.params.str("session_id")
+            if (about != null && about != state.view.session.sessionId) return true
+            val gap = event.params.str("state") == LinkStatus.ATTACHED &&
+                event.params["complete"] == JsonPrimitive(false) &&
+                state.view.link.status == LinkStatus.RECONNECTING
+            if (gap) {
+                follow(link, fresh = true, automatic = true)
+                return false
+            }
         }
-        if (event.method == "edit.diff") update { it.copy(diffs = withDiff(it.diffs, event.params)) }
+        if (event.method == "edit.diff") {
+            // Comparing two large contents takes too long for the thread that draws. The events
+            // are taken one after another, so nothing else changes the diffs meanwhile.
+            val before = state.diffs
+            val with = withContext(compute) { withDiff(before, event.params) }
+            update { it.copy(diffs = with) }
+        }
         reduce(event)
+        return true
     }
 
     private fun reduce(event: ViewEvent) = update { it.copy(view = applyEvent(it.view, event)) }
 
+    /** Change the state and hand it on, unless nothing changed or the chat is closed. */
     private fun update(change: (ChatState) -> ChatState) {
         val next = change(state)
         if (next == state) return
         state = next
-        publish(next)
+        if (!closed) publish(next)
+    }
+
+    /** Hand a one-off message on, unless the chat is closed: its screen is gone then. */
+    private fun say(message: String) {
+        if (!closed) report(message)
     }
 
     /**
@@ -373,9 +521,9 @@ class ChatSession(
      * @return False if no session is attached; then nothing ran and the user is told so.
      */
     private fun act(failure: String, block: suspend (SessionLink) -> Unit): Boolean {
-        val open = link?.takeIf { state.phase == ChatPhase.Attached }
+        val open = link?.takeIf { takesInput(state) }
         if (open == null) {
-            report("$failure: the session is not attached.")
+            say("$failure: the session is not attached.")
             return false
         }
         scope.launch {
@@ -386,7 +534,7 @@ class ChatSession(
             } catch (_: RpcClosed) {
                 // The connection ended; the controller reports that.
             } catch (failed: Exception) {
-                report("$failure: ${failed.message ?: failed}")
+                say("$failure: ${failed.message ?: failed}")
             }
         }
         return true

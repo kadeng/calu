@@ -3,7 +3,10 @@ package io.github.kadeng.calu.mobile.rpc
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -90,6 +93,41 @@ class RpcClientTest {
         assertEquals("the server went away", end.await())
         val later = runCatching { rpc.request("ide.ping") }.exceptionOrNull()
         assertEquals("the server went away", (later as RpcClosed).message)
+    }
+
+    @Test
+    fun aCollectorThatFallsBehindEndsTheConnectionAndGetsNothingAfterTheHole() = runTest {
+        fun event(seq: Int) = """{"jsonrpc":"2.0","method":"session.event","params":{"seq":$seq}}"""
+        val seen = mutableListOf<Int>()
+        val slow = launch {
+            rpc.events.collect { event ->
+                seen.add((event.params.getValue("seq") as JsonPrimitive).int)
+                delay(1_000)
+            }
+        }
+        runCurrent()
+
+        // The collector has taken none yet: EVENT_BUFFER events wait, and one more finds no room.
+        for (seq in 1..EVENT_BUFFER + 1) rpc.feed(event(seq))
+        assertEquals("The app fell behind the server's events.", rpc.awaitClosed())
+        // What arrives after the refused event is not handed on: the collector must not see
+        // an event behind one it never got.
+        rpc.feed(event(EVENT_BUFFER + 2))
+        advanceUntilIdle()
+        slow.cancel()
+
+        assertEquals((1..EVENT_BUFFER).toList(), seen)
+        val later = runCatching { rpc.request("ide.ping") }.exceptionOrNull()
+        assertEquals("The app fell behind the server's events.", (later as RpcClosed).message)
+    }
+
+    @Test
+    fun withoutACollectorNotificationsAreDroppedAndTheConnectionStays() = runTest {
+        for (seq in 1..EVENT_BUFFER + 10) rpc.feed("""{"jsonrpc":"2.0","method":"ide.log","params":{}}""")
+        val answer = async { rpc.request("ide.ping") }
+        runCurrent()
+        rpc.feed("""{"jsonrpc":"2.0","id":${lastId()},"result":{}}""")
+        answer.await()
     }
 
     @Test

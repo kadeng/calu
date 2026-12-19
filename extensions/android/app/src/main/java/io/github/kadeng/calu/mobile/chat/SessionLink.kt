@@ -35,6 +35,21 @@ interface SessionLink {
      */
     suspend fun attach(sessionId: String, afterSeq: Int, automatic: Boolean): JsonObject
 
+    /**
+     * Ask the calu server for a new session and attach the connection to it. The request
+     * waits until a server started the session. With the server's default setting, a
+     * session that runs in the same directory is ended by the new one.
+     *
+     * @param directory Where the session works: an absolute path on the server, or one that
+     *   begins with `~`.
+     * @param prompt The first message to Claude; null starts a session that waits for one.
+     * @return As [attach]: `session_id` is the new session.
+     * @throws io.github.kadeng.calu.mobile.rpc.RpcError if no server runs, or the server
+     *   refuses, e.g. because the directory does not exist or it does not serve it.
+     * @throws io.github.kadeng.calu.mobile.rpc.RpcClosed if the connection ended.
+     */
+    suspend fun start(directory: String, prompt: String?): JsonObject
+
     /** Detach from the attached session. Its events stop. */
     suspend fun detach()
 
@@ -58,8 +73,8 @@ interface SessionLink {
 }
 
 /**
- * [SessionLink] over the bridge protocol of `calu ide`: `ide.attach`, `ide.detach`,
- * `session.call`, and the notifications `session.event` and `ide.link`.
+ * [SessionLink] over the bridge protocol of `calu ide`: `ide.attach`, `ide.start`,
+ * `ide.detach`, `session.call`, and the notifications `session.event` and `ide.link`.
  *
  * @param rpc The JSON-RPC client of a running `calu ide`.
  */
@@ -71,6 +86,15 @@ class BridgeSessionLink(private val rpc: RpcClient) : SessionLink {
             if (automatic) put("automatic", true)
         }
         return rpc.request("ide.attach", params) as? JsonObject ?: JsonObject(emptyMap())
+    }
+
+    override suspend fun start(directory: String, prompt: String?): JsonObject {
+        val params = buildJsonObject {
+            put("kind", "new")
+            put("directory", directory)
+            prompt?.let { put("prompt", it) }
+        }
+        return rpc.request("ide.start", params) as? JsonObject ?: JsonObject(emptyMap())
     }
 
     override suspend fun detach() {

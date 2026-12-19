@@ -92,12 +92,15 @@ class RpcClient(private val writeLine: suspend (String) -> Unit) {
      * [events]. A line that is no JSON-RPC message is ignored. A notification that finds
      * [EVENT_BUFFER] others unread closes the connection ([close]), because a chat that
      * skipped an event of its session would show a wrong transcript; the caller connects
-     * again and reads the session's state anew.
+     * again and reads the session's state anew. After a close, by this or by [close], every
+     * line is ignored.
      *
      * @param line The line, without its newline.
      */
     fun feed(line: String) {
-        if (line.isBlank()) return
+        // After the close nothing is taken any more. A notification that got through behind
+        // one that was refused would hide the hole from a collector that counts on the order.
+        if (closedBecause != null || line.isBlank()) return
         val message = try {
             Json.parseToJsonElement(line) as? JsonObject
         } catch (_: Exception) {

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 class LineDiffTest {
     /** A hunk as text: one line per diff line, marked " ", "+" or "-" and with both numbers. */
@@ -91,17 +92,104 @@ class LineDiffTest {
     }
 
     @Test
-    fun aMiddleTooLargeToCompareIsRemovedAndAddedInOnePiece() {
-        val before = (1..1100).joinToString("\n") { "old $it" } + "\nshared\n"
-        val after = (1..1100).joinToString("\n") { "new $it" } + "\nshared\n"
+    fun aChangeWithMoreDifferencesThanTheSearchLooksForIsRemovedAndAddedInOnePiece() {
+        // 600 old lines, a line both contents have, 600 more: 2400 changed lines.
+        fun content(word: String) =
+            ((1..600).map { "$word $it" } + "kept" + (601..1200).map { "$word $it" } + "shared").joinToString("\n", postfix = "\n")
 
-        val diff = fileDiff("big.txt", before, after, maxLines = 5000)
+        val diff = fileDiff("big.txt", content("old"), content("new"), maxLines = 5000)
 
-        assertEquals(1100, diff.added)
-        assertEquals(1100, diff.removed)
+        // The line in the middle is not looked for any more; the common end still is.
+        assertEquals(1201, diff.added)
+        assertEquals(1201, diff.removed)
         val hunk = diff.hunks.single()
-        assertEquals(LineKind.REMOVED, hunk[1099].kind)
-        assertEquals(LineKind.ADDED, hunk[1100].kind)
-        assertEquals(" shared 1101/1101", shown(hunk).last())
+        assertEquals(LineKind.REMOVED, hunk[1200].kind)
+        assertEquals(LineKind.ADDED, hunk[1201].kind)
+        assertEquals(" shared 1202/1202", shown(hunk).last())
+
+        // With fewer differences than the limit the same shape keeps its middle line.
+        fun small(word: String) =
+            ((1..200).map { "$word $it" } + "kept" + (201..400).map { "$word $it" }).joinToString("\n", postfix = "\n")
+        val searched = fileDiff("big.txt", small("old"), small("new"), maxLines = 5000)
+        assertEquals(400 to 400, searched.added to searched.removed)
+        assertEquals(" kept 201/201", shown(searched.hunks.single())[400])
+    }
+
+    @Test
+    fun twoSmallEditsFarApartInALargeFileAreShownAsTwoSmallEdits() {
+        // The size of the files does not matter, only the number of changed lines.
+        val before = numbered(20_000)
+        val after = numbered(20_000) { if (it == 3 || it == 19_990) "changed $it" else null }
+
+        val diff = fileDiff("large.txt", before, after, context = 1)
+
+        assertEquals(2 to 2, diff.added to diff.removed)
+        assertEquals(
+            listOf(
+                listOf(" line 2 2/2", "-line 3 3/.", "+changed 3 ./3", " line 4 4/4"),
+                listOf(" line 19989 19989/19989", "-line 19990 19990/.", "+changed 19990 ./19990", " line 19991 19991/19991"),
+            ),
+            diff.hunks.map(::shown),
+        )
+    }
+
+    @Test
+    fun theRemovedLinesOfAPlaceComeBeforeItsAddedLines() {
+        val diff = fileDiff("a.txt", "top\na\nb\nc\nend\n", "top\nx\ny\nz\nw\nend\n")
+
+        assertEquals(
+            listOf(" top 1/1", "-a 2/.", "-b 3/.", "-c 4/.", "+x ./2", "+y ./3", "+z ./4", "+w ./5", " end 5/6"),
+            shown(diff.hunks.single()),
+        )
+    }
+
+    /** The length of the longest run of lines two lists have in common, in order: the reference. */
+    private fun commonLines(old: List<String>, new: List<String>): Int {
+        val common = Array(old.size + 1) { IntArray(new.size + 1) }
+        for (i in old.indices.reversed()) {
+            for (j in new.indices.reversed()) {
+                common[i][j] = if (old[i] == new[j]) common[i + 1][j + 1] + 1 else maxOf(common[i + 1][j], common[i][j + 1])
+            }
+        }
+        return common[0][0]
+    }
+
+    @Test
+    fun aDiffRebuildsBothContentsAndHasNoMoreChangesThanNeeded() {
+        // Few distinct lines, so that lines repeat and many ways lead from one content to the other.
+        val random = Random(20261219)
+        repeat(300) {
+            val old = List(random.nextInt(0, 25)) { "line ${random.nextInt(4)}" }
+            val new = List(random.nextInt(0, 25)) { "line ${random.nextInt(4)}" }
+
+            val diff = fileDiff("r.txt", old.joinToString("") { "$it\n" }, new.joinToString("") { "$it\n" }, context = 100)
+
+            val lines = diff.hunks.flatten()
+            if (old != new) {
+                assertEquals(old, lines.filter { it.kind != LineKind.ADDED }.map { it.text })
+                assertEquals(new, lines.filter { it.kind != LineKind.REMOVED }.map { it.text })
+                assertEquals((1..old.size).toList(), lines.mapNotNull { it.oldNumber })
+                assertEquals((1..new.size).toList(), lines.mapNotNull { it.newNumber })
+            }
+            val kept = commonLines(old, new)
+            assertEquals("$old -> $new", old.size - kept to new.size - kept, diff.removed to diff.added)
+        }
+    }
+
+    @Test
+    fun windowsLineEndsAreLeftOutUnlessTheyDiffer() {
+        // Every line of both contents ends with a carriage return: it is nothing to show.
+        val windows = fileDiff("w.txt", "a\r\nb\r\n", "a\r\nc\r\n", context = 1)
+        assertEquals(listOf(" a 1/1", "-b 2/.", "+c ./2"), shown(windows.hunks.single()))
+
+        // An edit that changes the line ends changes every line, and the diff shows how.
+        val converted = fileDiff("w.txt", "a\r\nb\r\n", "a\nb\n")
+        assertEquals(listOf("-a␍ 1/.", "-b␍ 2/.", "+a ./1", "+b ./2"), shown(converted.hunks.single()))
+
+        // One line of a file without them got one.
+        val mixed = fileDiff("w.txt", "a\nb\nc\n", "a\nb\r\nc\n", context = 1)
+        assertEquals(listOf(" a 1/1", "-b 2/.", "+b␍ ./2", " c 3/3"), shown(mixed.hunks.single()))
+        // A carriage return inside a line is no line end.
+        assertEquals(listOf("-x\ry 1/.", "+z ./1"), shown(fileDiff("w.txt", "x\ry\n", "z\n").hunks.single()))
     }
 }

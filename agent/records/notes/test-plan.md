@@ -2498,10 +2498,12 @@ The automated layers (`extensions/android/README.md`, "Building and testing"):
 
 | Layer | Command | Result |
 |---|---|---|
-| JVM | `dev.sh gradle testDebugUnitTest` | 99 passed (65 before; new: the chat with a scripted session 16, with a recorded real session 2, the line diff 8, the controller's chat 3, Markdown 5) |
-| Emulator, scripted server | `dev.sh gradle connectedDebugAndroidTest` | 29 passed, 3 skipped (the end-to-end tests, which get no server here); 5 of them are new chat cases |
-| End to end, no password | `scripts/e2e.sh` | 4 passed: one step denied through the bridge, one allowed through the list, three allowed on their cards in the chat, a message sent and answered ("Echo: …"); the five decisions read back from the box's database |
-| End to end, calu user password | `scripts/e2e.sh --password` | 4 passed, the same |
+| JVM | `dev.sh gradle testDebugUnitTest` | 129 passed. 65 before the chat; 99 with its first version (the chat with a scripted session 16, with a recorded real session 2, the line diff 8, the controller's chat 3, Markdown 5); 30 more with the new session and the second opinion's findings (below) |
+| Emulator, scripted server | `dev.sh gradle connectedDebugAndroidTest` | 36 passed, 4 skipped (the end-to-end tests, which get no server here); 13 of them are chat and new-session cases |
+| End to end, no password | `scripts/e2e.sh` | 5 passed: one step denied through the bridge, one allowed through the list, three allowed on their cards in the chat, a message sent and answered ("Echo: …"); a session started from the session list in `~/phone-project` with the first message "scenario: hello", written to and answered, and the recorded turns of the session it replaced read. The five decisions and the two sessions of `~/phone-project` read back from the box's database |
+| End to end, calu user password | `scripts/e2e.sh --password` | 5 passed, the same |
+| calu's unit suite | `uv run pytest -q -n 8` | 4106 passed, 1 skipped, 6 xfailed, 1 failed: `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`, which fails in parallel runs and passes alone, as before this branch |
+| The bridge against the database | `scripts/db-tests.sh -q tests/db/test_ide_bridge_db.py` | 21 passed, with `test_a_start_names_the_directory_the_session_works_in` |
 
 By hand in the emulator, against the box, with screenshots looked at after every step
 (light theme, then dark):
@@ -2526,8 +2528,60 @@ emulator (held by JVM tests with a scripted connection: `ChatSessionTest`, `Cont
 an ended session continued through "Continue" against a real `calu serve` (held by
 `ScreensTest` with the scripted server, which answers as the bridge does after a resume).
 
+**The new session** (design note section 10.5), by hand in the emulator against the box: the
+button "New session" shows above the session list (the box's bridge announces
+`start.directory`), and the list names the sessions with the box's host name, which the
+dialog uses for its directories. The start itself ran in the end-to-end test only.
+
+**A second opinion** (Gemini Neon, high, plan mode, read-only tools, on the commits
+`ae0b527c` and `d7e33a39` in a temporary worktree). Each finding was checked in the code
+before anything was changed. Numbers are the review's.
+
+| Finding | Checked | What came of it |
+|---|---|---|
+| 1. A session older than its event buffer is attached again and again: every attach says `complete: false`, and the chat took the bridge's "attached" with that flag for a gap | true (`bus.replay`, `link._connections`, `ChatSession.take`) | fixed: only an "attached" after the bridge's own "reconnecting" is a gap. `aSessionOlderThanItsEventBufferIsAttachedOnce`, `aBridgeThatReconnectedToItsSessionWithAGapMakesTheChatAttachAnew` |
+| 2. Events buffered during an attach were still applied after one of them started a new attach, and the phase was set back to attached | true | fixed: the loop stops there |
+| 3. Events of the session shown before, and of the first of two attaches, were taken for the new attachment (an event names no session) | true | fixed: the chat detaches, waits for the answer, then listens and attaches; a second attach detaches first and drops what the first sent. `anAttachDetachesFirstSoThatNothingOfAnEarlierAttachmentIsTakenForTheNewOne`, `missingEventsRebuildTheTranscript`, `theLinkOfAnotherSessionSaysNothingAboutThisOne` |
+| 4. Closing one chat and opening another sent `ide.detach` and `ide.attach` at once; in the other order the new chat was detached silently | true (two requests on `Dispatchers.IO`, one task per line in the bridge) | fixed: the next chat waits for the closed one's detach. `theChatOpenedNextAttachesOnlyAfterTheClosedOneHasDetached` |
+| 5. An event the snapshot had counted but the replay did not hold was dropped by the comparison with `last_seq` | true | fixed: no comparison any more; the bridge replays an event or sends it live, never both. `anEventTheSnapshotCountedButTheReplayDidNotHoldIsShown` |
+| 6. After the buffer overflowed, later lines were still handed on, which hid the hole | true | fixed. `aCollectorThatFallsBehindEndsTheConnectionAndGetsNothingAfterTheHole` |
+| 7. A reconnect attached a session that had ended, which made the server continue it without the user | true | fixed: only a session that still runs is attached again. `afterAReconnectOnlyASessionThatStillRunsIsAttachedByItself`, `aChatWhoseSessionEndedMeanwhileIsNotContinuedByAReconnect` |
+| 8. A failure only the user can fix left the chat alive, and the next connection, possibly to another server, reopened it | true | fixed. `aFailureOnlyTheUserCanFixClosesTheChat` |
+| 9. "Continue" on a session that reports "stopped" while its process still serves attaches the same session again; every lost link read "This session has ended" | first part: true and left. A served session resumes its conversation by itself after a stop (`auto_resume`), and the attached chat then shows it running again. Second part: true | the second part fixed: a link lost for another cause than "unreachable" reads "The server lost its connection to the session." with "Attach again" |
+| 10. The watch's collector waited for two requests per report and held back the session's events in the shared buffer | true | fixed: the collector keeps the newest report for a second coroutine |
+| 11. A closed chat reported the failure of a request that was on its way | true | fixed. `closingDetachesTheSessionAndTheClosedChatSaysNothingMore` |
+| 12. A chat used alone stays "attaching" when the connection ends | true, and as designed: the controller calls `offline` | a request that cannot be written is now treated like a closed connection |
+| 13. The diff of a live edit was computed on the main thread | true | fixed: on the background dispatcher, events still in order |
+| 14. Two small edits far apart in a file of more than about 1000 lines were shown as everything removed and added | true | fixed: Myers' search. `twoSmallEditsFarApartInALargeFileAreShownAsTwoSmallEdits`, and `aDiffRebuildsBothContentsAndHasNoMoreChangesThanNeeded` on 300 random pairs against a reference |
+| 15. Lines that differ only in a carriage return looked equal | true | fixed: `␍`, unless every line has one. `windowsLineEndsAreLeftOutUnlessTheyDiffer` |
+| 16. A diff without a changed line drew an empty box | true | fixed |
+| 17. A diff's lines and path, the honesty lines and a subagent's title were drawn without `neutraliseBidi` | true | fixed. `aDiffShowsACharacterThatTurnsTheWritingAroundAsASign` |
+| 18. The card showed calu's rendering only; Markdown hid a link's address, took any `\|` lines for a table and dropped rows of dashes, and took code in a line for a fence | true | fixed: the card opens the literal input; a link shows its address; a table needs its line of dashes; a fence has no backtick after its backticks. `aLinkShowsItsAddress`, `linesThatStartWithABarAreATableOnlyWithTheLineOfDashes`, `codeInsideALineIsNoFenceEvenWithThreeBackticks` |
+| 19. A new entry scrolled another step's Allow under the finger; two quick taps decided twice | true | fixed: the list holds still while a waiting card is on screen; a card whose decision is on its way takes no second one. `twoQuickTapsDecideOnce` |
+| 20. A step that waits in a subagent could not be found from the main transcript | true | fixed. `aStepThatWaitsInASubagentIsReachedFromTheMainTranscript`, `aStepThatWaitsInASubagentIsFoundFromTheMainTranscript` |
+| 21. The main transcript lost its place after a look into a subagent | true | fixed: each transcript keeps its own list state. `backFromASubagentReturnsToWhereTheMainTranscriptWas` |
+| 22. A question's chosen options and text were lost when the card left the screen; the subagent on screen stayed after the server continued the session | true | fixed (`rememberSaveable`, the view's session id as the key). No test of its own |
+| 23. Following stopped at 1000 entries and missed streamed thinking; with the keyboard open the scroll to the end overrode the scroll of a card that is not the newest entry | true by the code; none of the three was seen on screen | fixed: the newest entry's id and its detail are keys of the follow, and the hold of 19 leaves a waiting card to its own scroll. No test of the first two. A further point, a detail opened at the end of the list, is left |
+| 24. Costs of streaming: styled text built again for every block, rows of the main transcript dropped by a look into a subagent | true | fixed for these two. `aLookIntoASubagentKeepsTheRowsOfTheMainTranscript`. Whether the list skips unchanged entries while text streams was not measured |
+| 25. A running session of another host, and one whose process is gone, opened the chat and could no longer show its history | true | fixed with the bridge's `hostname`. `aSessionOfAnotherHostShowsItsHistoryAndIsNotAttachedHere`, `onlyASessionThatRunsOnTheAppsServerOpensTheChat` |
+| 26. The list of waiting steps and the history inherited the Markdown defects of 18 | true | fixed with 18 |
+| 27. The end-to-end test no longer read a history | true | restored in `aSessionIsStartedFromThePhoneAndTheOneItReplacedShowsItsHistory` |
+| Minor: no sign of steps in other sessions while a chat is open | true | fixed: such a step is notified. `aStepOfAnotherSessionIsNotifiedWhileAChatIsOpen` |
+| Minor: a denied Agent call offered "Show what the subagent does"; no "reconnecting" state; a numbered list's marker clipped at 10; the stop button below Allow | true | fixed |
+
+Two of the review's proposed tests are not written: a rotated screen, and a lost connection
+between the bridge and its session in the end-to-end run.
+
+A defect of the tests, found on the way: with several waiting steps, "the last note field"
+is not a fixed card. The first action scrolls the list, and the second action then finds
+another field, so the note was typed into one card while another had the focus, and the
+list moved between the two without end. The tests now name the card (`Tags.step(key)`).
+With real taps (adb) on a note field among three waiting steps the focus is on the tapped
+card and the list comes to rest. `ScreensTest.withSeveralStepsWaitingEachIsDecidedOnItsOwnCard`
+holds the case.
+
 State left behind: the containers `calu-android-3` (volume `calu-android-3-home`) and
 `calu-sshbox-android-3` run. The box holds the scripted sessions of these runs in
-`~/project`, `~/chat-project`, `~/many` and `~/essay`. Both can be removed
+`~/project`, `~/chat-project`, `~/phone-project`, `~/many` and `~/essay`. Both can be removed
 (`CALU_ANDROID_NAME=calu-android-3 extensions/android/scripts/dev.sh down`,
 `CALU_SSHBOX_NAME=calu-sshbox-android-3 uitest/sshbox/stop.sh`).
