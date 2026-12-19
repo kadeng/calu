@@ -452,5 +452,6 @@ def test_the_capabilities_name_what_the_specification_defines():
         "question",
         "herd",
         "arc",
+        "start.directory",
     )
     assert [files.PATH_REFUSED, files.NO_MANIFEST] == [-32030, -32039]

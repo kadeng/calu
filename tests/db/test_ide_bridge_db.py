@@ -551,6 +551,53 @@ async def test_a_start_the_server_refuses_says_why_and_an_unnamed_start_has_no_n
         ]
 
 
+async def test_a_start_names_the_directory_the_session_works_in(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """A bridge that runs in no project starts a session in a directory the request names.
+
+    That is the phone app's case: its bridge runs in the home directory of the SSH user.
+
+    - The named directory, not the bridge's workspace, is where the session works.
+    - The server refuses a directory that does not exist, with its own words.
+    - A relative path is refused by the bridge before anything is filed.
+    """
+    session_url = await prepare(db_url, tmp_path)
+    store.save("user", session_url, None)
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    async with serving(session_url, hostname=socket.gethostname(), user=USER):
+        async with bridged(home, store, user=USER) as editor:
+            started = await editor.request("ide.start", {"kind": "new", "directory": str(project)})
+            assert started["attached"] is True
+            assert started["snapshot"]["workspace"] == str(project)
+            (row,) = (await editor.request("ide.sessions"))["running"]
+            assert (row["id"], row["directory"], row["here"]) == (
+                started["session_id"],
+                str(project),
+                False,
+            )
+
+            with pytest.raises(Failed) as missing:
+                await editor.request(
+                    "ide.start", {"kind": "new", "directory": str(tmp_path / "nowhere")}
+                )
+            assert missing.value.code == -32014
+            assert "is not a directory" in missing.value.message
+
+            with pytest.raises(Failed) as relative:
+                await editor.request("ide.start", {"kind": "new", "directory": "project"})
+            assert relative.value.code == -32602
+    async with owner_db(db_url) as db:
+        # The relative path reached no server: two requests were filed, not three.
+        assert sorted(
+            (directory, state)
+            for directory, state in await db.all("SELECT directory, state FROM session_requests")
+        ) == [(str(tmp_path / "nowhere"), "failed"), (str(project), "started")]
+
+
 async def test_without_a_server_the_start_says_which_command_to_run(
     db_url: str, tmp_path: Path, store: CredentialStore
 ):

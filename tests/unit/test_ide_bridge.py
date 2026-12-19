@@ -11,6 +11,7 @@ Two kinds of test reach outside the process:
 
 import json
 import os
+import socket
 import sys
 import tempfile
 from collections.abc import AsyncGenerator, Iterator
@@ -81,7 +82,18 @@ async def test_initialize_says_who_the_bridge_is(tmp_path: Path, store: Credenti
             "bridge_version": __version__,
             "protocol_version": 1,
             "workspace": str(tmp_path.resolve()),
-            "capabilities": ["cwd", "ping", "paths", "fs", "fs.watch", "question", "herd", "arc"],
+            "hostname": socket.gethostname(),
+            "capabilities": [
+                "cwd",
+                "ping",
+                "paths",
+                "fs",
+                "fs.watch",
+                "question",
+                "herd",
+                "arc",
+                "start.directory",
+            ],
         }
         with pytest.raises(Failed) as unknown:
             await editor.request("ide.nothing")
