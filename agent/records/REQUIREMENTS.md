@@ -1296,6 +1296,16 @@ broken down or extended. Derived requirements and design decisions belong in
     practice. Use your judgement, measure (in logs) during scenario and real world
     tests."
 
+116. A file's top level gets no review of its own because of a function in the file
+    (stated 2026-12-19). Claude had asked whether a file's top level without
+    documentation of its own still needs a review task when a function in the file is
+    added, removed or changes its contract; that task was the slowest of most reviews.
+    The owner: "No review of its own, checking whether the function name still matches
+    does not depend on whether a function exists within a file's top level, but if it's
+    called by the top level, it's a different. But this should be determined by caller
+    resolution, right? Ensure this is covered (including with corresponding test
+    scenarios ) and we can eliminate that."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

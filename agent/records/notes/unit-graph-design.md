@@ -54,11 +54,23 @@ documentation stands there and a server may leave it out of the range.
 | Edge | Found by | When |
 |---|---|---|
 | `v` references `u` | `calu.refindex`: search, language server, judge | the contract of `u` changed, or `u` is new or removed |
-| `v` encloses `u` | the outline | the same |
+| `v` is the class or function around `u` | the outline | the same |
 | `v` is inside `u` and its text has a word of the lines of `u` that changed | a word comparison | the own text of `u` changed (an import, a constant, a class attribute) |
 
 The third edge needs no model: a function relies on the names its file binds at the top,
 and a changed line there can bind a name to something else.
+
+**The top level is not "the unit around" (requirement 116, 2026-12-19).** The second edge
+holds for a class and its methods, and for a function and the functions inside it: a
+class promises its methods. It does not hold for the top level of a file. A file's top
+level does not depend on a function because the file defines it. It depends on the
+function when one of its own lines uses it, and that is the first edge: the lookup of
+the function's users names the top level, in the function's own file as in any other.
+So the top level's own text has no `[unit NAME]` lines, and a function that is added,
+removed or renamed in a file changes no text of the top level. Until that day both
+held for the top level too, and its task was the slowest of most reviews. The scenario
+`test-scenarios/codalu/top_level_user` and `tests/unit/test_top_level_users.py` hold the
+rule.
 
 **Two questions per unit, two pointers.** For a unit `u` with the own text `t`:
 
@@ -97,7 +109,7 @@ is needed. A name of the settled content that the file no longer has is a remove
  contract task  for each unit whose text differs from followed(u)   ─┘ shared batch text
    │
    ▼  for each unit judged honest whose contract task says "changed", and each removed unit:
- find the units that use it (calu.refindex) + its enclosing unit      ← before anything
+ find the units that use it (calu.refindex) + the class around it     ← before anything
    │                                                                     is applied
    ▼  under one lock
  record them "to judge again"; move followed(u); move honest(u); open and close marks

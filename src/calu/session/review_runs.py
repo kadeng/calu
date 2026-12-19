@@ -58,7 +58,7 @@ from calu.session import (
 )
 from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, _add_changes, log
 from calu.unit_ledger import UnitChange, UnitPlan
-from calu.unit_texts import own_texts, variants
+from calu.unit_texts import TOP, own_texts, variants
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -1524,10 +1524,15 @@ async def _follow_unit(
     """Record the units that have to be judged again because of one changed unit.
 
     A changed unit has three kinds of users (the design's section 2): the code that
-    references the unit (searched by `_judge_dependents`), the unit around it, and the
-    units inside it that use what its changed lines bind (`UnitChange.inside`). When the
-    promise did not change (`UnitChange.promise_changed` is False), only the last kind is
-    recorded, without a search.
+    references the unit (searched by `_judge_dependents`), the class or function around
+    it, and the units inside it that use what its changed lines bind
+    (`UnitChange.inside`). When the promise did not change (`UnitChange.promise_changed`
+    is False), only the last kind is recorded, without a search.
+
+    The top level of the file is not "the unit around" a function or class of the file
+    (requirement 116): a file's top level does not depend on a unit because the file
+    defines it. It is recorded when one of its lines uses the unit, and the search
+    finds that as it finds every other user.
 
     Side effects: as `_judge_dependents`.
 
@@ -1545,7 +1550,7 @@ async def _follow_unit(
     """
     extra = [(plan.path, inner) for inner in change.inside]
     unit = plan.now.get(change.name)
-    if change.promise_changed and unit is not None and unit.parent is not None:
+    if change.promise_changed and unit is not None and unit.parent not in (None, TOP):
         extra.append((plan.path, unit.parent))
     # A second unit of one name in a file is `name#2`; code refers to it by the name.
     name = change.name.partition("#")[0]

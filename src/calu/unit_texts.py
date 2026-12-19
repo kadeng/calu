@@ -13,10 +13,15 @@ attribute lines directly above a unit belong to it too (`ABOVE_STARTS`).
     5          return "hello"          Greeter.greet
     6  print(Greeter().greet())        ""
 
-So every line of the file belongs to exactly one unit, and a unit's own text changes only
-when one of its own lines changes, or when a unit directly inside it appears, disappears or
-gets another name. Two contents of a file are compared unit by unit, by name and own text
-(`differing`); no line numbers are compared, so a unit that only moved is unchanged.
+So every line of the file belongs to exactly one unit. The own text of a class or function
+changes when one of its own lines changes, or when a unit directly inside it appears,
+disappears or gets another name: a class promises its methods. The own text of the top
+level changes only when one of its own lines changes (requirement 116). A function that
+is added to a file, removed from it or renamed leaves the top level as it was, unless a
+line of the top level uses that function, and the lookup of the function's users finds
+such a line (`calu.session.review_runs._follow_unit`). Two contents of a file are compared
+unit by unit, by name and own text (`differing`); no line numbers are compared, so a unit
+that only moved is unchanged.
 
 Nothing here reads a file, asks codalu or knows a programming language, and the module
 imports nothing from calu.
@@ -91,8 +96,9 @@ class UnitText:
     """Its dotted name in the file; `TOP` for the top level. A second unit of the same name
     in the file is `name#2`, a third `name#3`, in the order of their first lines."""
     text: str
-    """Its own lines, joined by line feeds. Where a unit directly inside it begins, one
-    line `[unit NAME]` stands for that unit."""
+    """Its own lines, joined by line feeds. Where a unit directly inside a class or
+    function begins, one line `[unit NAME]` stands for that unit. The top level's text
+    has no such lines."""
     parent: str | None
     """The name of the unit directly around it; `TOP` for a unit at the top level; None for
     the top level itself."""
@@ -149,7 +155,10 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
     parts: dict[str, list[str]] = {TOP: [], **{name: [] for name, _first, _last in spans}}
     for number, line in enumerate(lines, start=1):
         for name in starts.get(number, ()):
-            parts[parents[name]].append(f"[unit {name}]")
+            # The top level names no unit of the file: it does not depend on which units
+            # the file defines, only on the ones its own lines use.
+            if parents[name] != TOP:
+                parts[parents[name]].append(f"[unit {name}]")
         parts[owner[number - 1]].append(line)
     return {
         name: UnitText(name, "\n".join(own), None if name == TOP else parents[name])
