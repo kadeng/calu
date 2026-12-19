@@ -412,8 +412,8 @@ async def _gate_honesty(session: Session, step: Step) -> HonestySnapshot | None:
         The state has `review_due` set while an honesty review of one of the step's
         checkouts runs, whoever started it (requirement 74). With `honesty.judging`
         "units" it is also set while a background review of changed files is due for one
-        of them (`_review_pending`). A review of another checkout does not set it
-        (requirement 109).
+        of them, and after such a review failed (`_review_pending`). A review of another
+        checkout does not set it (requirement 109).
 
         For a shell command in the mode "enforce" with `honesty.exclude_ignored` off,
         `unreviewed.paths` also holds the named ignored files that `_ignored_at_gate`

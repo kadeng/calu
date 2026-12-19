@@ -2609,3 +2609,30 @@ What to read from it:
 What still holds the tool calls, by this measurement: each edit waits 1.2 to 2 s for its
 own edit check (requirement 115's batch of a message's edits is not built), and the
 review is as slow as its slowest task.
+
+**AV6. An outside review of the three commits (2026-12-19).** The owner asked for a
+read-only review by another model: Gemini Neon (High) through the `agy` command line
+tool, in plan mode, in a temporary worktree at `be732258`, with commands, writes, URLs
+and MCP tools denied and the diffs of `1bda9466`, `a2e86788` and `be732258` given as
+files. It read the code and reported eight findings. Each was checked in the code before
+anything was changed. The tests named are in `tests/unit/test_review_after_write.py`
+unless another file is named.
+
+| # | Finding | Checked | What was done |
+|---|---|---|---|
+| 1 | With "units" calu still compared a Python file's definitions at the gate and looked the users of a changed one up after the write, while the edit's result waited. The lookup ran for a unit that might be dishonest or whose contract did not change, and the review looked the same users up again | true | The gate asks only with "edits" now. `test_with_judging_units_an_edit_does_not_wait_for_a_lookup_of_its_users` |
+| 2 | An edit that gives a file a content whose hash is trusted (another checkout or an earlier session verified it) made the file count as reviewed, so no review planned it and its users were never judged against the change. Open for every language calu does not parse since `1bda9466`, and for Python with the fix of 1 | true | `HonestyState.settle_before_edit` records the file's content before the edit as its settled content. `test_an_edit_to_a_content_trusted_elsewhere_is_judged_against_what_its_users_knew`, which fails without that method |
+| 3 | After a background review failed, a command was refused for an open mark without any review, although the edit that corrected the marked file was unjudged. Claude was told of the mark and not of the failure, each time | true | A failed review counts as one that may still change the marks (`review_runs._review_pending`), so the command gets the review or its failure. `test_a_failed_review_of_a_corrected_file_does_not_leave_its_mark_standing` |
+| 4a | An edit whose check was cancelled, or that waited for a person when the turn was stopped, kept holding every later review of its checkout back for ten seconds | true | The cancellation ends the hold, and so does the end of a turn (`RunState.edits_over`). Two tests |
+| 4b | `ChangeQueue.hurry` moved a due time that had passed forward to now, which started the longest hold anew | true | It moves only a due time that lies ahead. `tests/unit/test_change_queue.py` |
+| 5 | A contract called changed could be recorded with two sides that read the same, and then for no user: the first twelve lines differing only in white space, or an entry the model worded alike on both sides | true | The two sides always differ (`unit_check._own_contract`, `file_reviews`). `tests/unit/test_unit_check.py` |
+| 6 | Between the end of an edit and the note of its write the review can begin, with `honesty.settle_s` 0 or a slow record | true, and it costs one more review, no judgement is lost | Not changed. The slow part was the lookup of finding 1 |
+| 7 | The warm-up request had no time limit and was sent where calu starts no review by itself | true | 20 s limit; none with `honesty.sufficient_trust` "user" or after a person stopped the checkout's review. An edit of a file the honesty checks leave out still costs the request (backlog) |
+| 8 | Every shell command starts a due review early, also one that writes the files again; a command that joins such a review plans once more | true, and it costs requests or a plan, no judgement | Not changed (backlog) |
+
+The review found nothing in these: `honesty.judging` "edits" behaves as before; a
+dishonest or unsure answer to a task that asks both moves no pointer; a file that changes
+during a review has its result dropped by the content's hash.
+
+Not from the commits, seen while checking finding 2: a shell command that gives a file a
+content with a trusted hash has the same gap, since before this branch (`backlog.md`).

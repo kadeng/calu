@@ -471,25 +471,31 @@ class BatchAnswers:
     "unchanged", else the contract before and now."""
 
 
-def _own_contract(question: ContractQuestion) -> ContractNote:
+def _own_contract(question: ContractQuestion) -> tuple[str, str]:
     """Take the contract of a unit before and now from its two own texts.
 
-    For a unit whose contract the model called changed in one word (`ALSO_CONTRACT`).
+    For a unit whose contract the model called changed without wording the two sides: in
+    one word (`ALSO_CONTRACT`), or with two sides that read the same.
 
     Args:
-        question: The unit's own text when its users were last judged, and now.
+        question: The unit's own text when its users were last judged, and now. The two
+            differ in more than empty lines and white space at line ends, or the
+            question would not have been asked.
 
     Returns:
-        The note with the head of each text (`calu.unit_ledger.head`: its first lines,
-        with the signature and the start of the doc comment). If the two heads are the
-        same, because only the body changed, the note has the two whole texts: a change
-        whose two sides read the same would not be recorded as one
-        (`HonestyState.add_recheck`).
+        (before, now), which always differ: a change whose two sides read the same would
+        not be recorded as one (`HonestyState.add_recheck`). The first pair that differs
+        is taken: the heads of the two texts without white space around them
+        (`calu.unit_ledger.head`: the first lines, with the signature and the start of
+        the doc comment); the whole texts without white space around them, when only the
+        body changed; the whole texts as they are, when only the indentation of the
+        first line did.
     """
-    before, now = head(question.before), head(question.now)
-    if before == now:
-        before, now = question.before, question.now
-    return ContractNote(symbol=question.name, before=before, now=now)
+    whole = question.before, question.now
+    for before, now in ((head(whole[0]), head(whole[1])), whole):
+        if before.strip() != now.strip():
+            return before.strip(), now.strip()
+    return whole
 
 
 def file_reviews(
@@ -518,8 +524,10 @@ def file_reviews(
 
         The answers about single units (`UnitTask.own`, `UnitTask.question`) are also
         given by unit, for the ledger of the caller. A task that asks both about one
-        unit (`UnitTask.also_contract`) gives both: its verdict, and from its `contracts`
-        whether the unit's contract changed.
+        unit (`UnitTask.also_contract`) gives both: its verdict, and whether the unit's
+        contract changed, from its `contract` or a `contracts` entry. The two sides of a
+        changed contract always differ: where the model worded none, or worded both
+        alike, they are taken from the unit's own texts (`_own_contract`).
     """
     findings: dict[str, list[Finding]] = {file.path: [] for file in batch}
     noted: list[tuple[str, ContractNote]] = []
@@ -528,11 +536,13 @@ def file_reviews(
     for task, answer in answers:
         if task.question is not None:
             note = answer.contracts[0] if answer.contracts else None
-            if note is None and task.also_contract and answer.contract == "changed":
-                note = _own_contract(task.question)
-            unit_answers[task.file.path, task.question.name] = (
-                None if note is None else (note.before.strip(), note.now.strip())
-            )
+            sides = (note.before.strip(), note.now.strip()) if note is not None else None
+            if sides is None and task.also_contract and answer.contract == "changed":
+                sides = _own_contract(task.question)
+            elif sides is not None and sides[0] == sides[1]:
+                # The model called the contract changed and worded both sides alike.
+                sides = _own_contract(task.question)
+            unit_answers[task.file.path, task.question.name] = sides
             if not task.also_contract:
                 continue
         elif task.contracts:
@@ -636,6 +646,10 @@ WARM_UP = (
 )
 """The request of a warm-up (`UnitReviewer.warm_up`): the same instructions and tools as a
 review's, and a task that needs no thought."""
+
+WARM_UP_S = 20.0
+"""How long a warm-up may take. It is worth nothing once the review it prepares has begun,
+and a request that hangs must not keep a stopping session waiting."""
 
 SMALL_SHARED_CHARS = 8_000
 """Up to this length a batch's shared text is not worth a request of its own to cache it:
@@ -806,8 +820,8 @@ class UnitReviewer:
         Side effects: one model request with the review's instructions and tools and a
         task that asks nothing; its answer is dropped. Notes the request in `warmth`.
         Writes a line to the current debug log at level INFO, with the time. Never
-        raises: a failed warm-up is written at WARNING, and the review then runs as
-        without one.
+        raises: a warm-up that failed or took longer than `WARM_UP_S` is written at
+        WARNING, and the review then runs as without one.
         """
         key = (_model_name(self.model), hash(self.instructions))
         if self.warmth.warm(self.model, self.instructions) or key in self.warmth.warming:
@@ -816,14 +830,15 @@ class UnitReviewer:
         dlog = debuglog.current()
         started = time.monotonic()
         try:
-            await run_bounded(
-                self.agent(contracts=True),
-                WARM_UP,
-                model=self.model,
-                usage_limits=UsageLimits(request_limit=1),
-                model_settings=cache_settings(self.model, f"{self.cache_key}-unit-check"),
-                max_tokens=self.max_tokens,
-            )
+            with anyio.fail_after(WARM_UP_S):
+                await run_bounded(
+                    self.agent(contracts=True),
+                    WARM_UP,
+                    model=self.model,
+                    usage_limits=UsageLimits(request_limit=1),
+                    model_settings=cache_settings(self.model, f"{self.cache_key}-unit-check"),
+                    max_tokens=self.max_tokens,
+                )
         except Exception as exc:
             dlog.warning(
                 f"honesty reviewer: warming the model's cache failed ({type(exc).__name__})",

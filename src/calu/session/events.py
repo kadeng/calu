@@ -334,6 +334,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
         finally:
             if isinstance(event, TurnResult):
                 session._run_state.busy = False
+                session._run_state.edits_over()
                 await _refresh_state(session)
                 # Before the release, so that what it writes counts from this turn's end.
                 await requests._drop_unseen(session)

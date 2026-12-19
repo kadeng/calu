@@ -283,3 +283,26 @@ async def test_a_hurried_review_still_waits_for_a_write_that_is_on_its_way():
         assert runs == [], "the review began while a write was on its way"
         coming[0] = False
     assert len(runs) == 1
+
+
+async def test_hurrying_a_held_review_does_not_start_its_longest_hold_anew():
+    """A review is held past its due time because a write stays on its way. Commands
+    hurry it again and again. The hold still ends `max_hold_s` after the due time: a
+    hurry moves a due time that lies ahead, and leaves one that has passed."""
+    runs: list[float] = []
+
+    async def review(scope: frozenset[str]) -> None:
+        """Record when the review ran."""
+        runs.append(anyio.current_time())
+
+    queue = ChangeQueue[str](review, settle_s=0, more_coming=lambda scope: True, max_hold_s=0.3)
+    began = anyio.current_time()
+    async with anyio.create_task_group() as tg:
+        queue.note({"a"})
+        tg.start_soon(queue.work)
+        for _ in range(12):
+            await anyio.sleep(0.08)
+            if runs:
+                break
+            queue.hurry()
+    assert len(runs) == 1 and 0.3 <= runs[0] - began < 0.6

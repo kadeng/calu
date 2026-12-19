@@ -57,7 +57,7 @@ COMMAND_CHANGES_CUT = (
 """The log line when `COMMAND_CONTRACT_CHANGES` cut the list."""
 
 
-async def _expect_edit(session: Session, step: Step) -> str | None:
+async def _expect_edit(session: Session, step: Step, settle: bool = False) -> str | None:
     """Compute, before an edit is judged, the hash of the content it will produce.
 
     Side effects: takes the state of the edited file's checkout with `_state_for_path`.
@@ -65,10 +65,14 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
     of a step (`_checked`), has entered that checkout into the scope before
     (`_enter_scope`).
     `HonestyState.expect_edit` notes the file's units to judge again at this moment.
+    With `settle`, the content the file has now is first recorded as its settled content
+    if it has none (`HonestyState.settle_before_edit`).
 
     Args:
         session: The session.
         step: The tool call.
+        settle: True with per-unit judging (`review_runs._judges_units`), where the
+            review after the write compares the file with its settled content.
 
     Returns:
         What `HonestyState.expect_edit` returns for an Edit, Write or MultiEdit call while
@@ -83,6 +87,8 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
         state = await anyio.to_thread.run_sync(
             partial(honesty_states._state_for_path, session), path
         )
+        if settle:
+            await anyio.to_thread.run_sync(state.settle_before_edit, path)
         return await anyio.to_thread.run_sync(
             state.expect_edit, path, step.tool_name, step.tool_input
         )
@@ -103,10 +109,11 @@ async def _contract_changes(session: Session, step: Step) -> list[ContractChange
         a Python file inside the session directory or in a worktree outside it (the path
         as `_contract_key` names it), while `honesty.mode` is not "off" and
         `honesty.dependents` is on. [] for every other call, and if the file cannot be
-        read, the edit cannot be predicted, or the computation fails. The same in both
-        settings of `honesty.judging`: an edit of the edit tools is judged before it is
-        written either way (requirement 80); with "units" the review's model names the
-        changed contracts of the files changed otherwise (`_follow_unit_contracts`).
+        read, the edit cannot be predicted, or the computation fails. The caller asks
+        only with `honesty.judging` "edits", where the honesty checker judges the edit
+        before its write. With "units" the review judges the edit after its write, and
+        its model names the changed contracts (`review_runs._follow_units`,
+        `_follow_unit_contracts`).
     """
     cfg = session.config.honesty
     raw = step.tool_input.get("file_path")

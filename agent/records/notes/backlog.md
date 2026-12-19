@@ -122,6 +122,22 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   - Every search on the web settings page also lists the heading "Checkers › Overview",
     which has no settings.
 
+- **A shell command that gives a file a content with a trusted hash is not reviewed**
+  (found 2026-12-19 while checking an outside review, `test-plan.md` AV6, finding 2). With
+  `honesty.judging` "units", a file is planned by a review when it is unreviewed or
+  differs from its settled content. A content whose hash another checkout or an earlier
+  session verified counts as reviewed, and a file gets its settled content only from the
+  first review that plans it. So `git stash pop`, `cp` or `git checkout BRANCH -- FILE`
+  can bring a trusted content with another contract into a checkout, and the code that
+  uses the file is not judged against it. For an edit of the edit tools this is closed
+  (`HonestyState.settle_before_edit`), and for a move of HEAD too (`settle_moved`). For a
+  command the session has the hashes of the checkout's files from before the command
+  (`Session._contents_before`); the settled content could be recorded from them for each
+  file the command changed.
+- **Requests the per-unit review could save** (the same review, findings 7 and 8): the
+  warm-up request after an edit of a file the honesty checks leave out; a review started
+  early by a shell command that then writes the same files again.
+
 ## Built, never run for real
 
 - RDS with IAM authentication (`docs/TESTING.md` item 26); rootless Docker; the Bedrock
