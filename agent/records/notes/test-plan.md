@@ -2716,3 +2716,20 @@ complexity, remove it again." It is removed (PLAN D350 has the reasons and what 
 attempt should know): the two modules, the settings, the stream tracking in the runner,
 the scripted server's scenarios `batch` and `batchdeny`, and the UI scenarios EB1 to EB4,
 which were never run.
+
+The four findings about the two earlier commits, each checked in the code:
+
+| | Finding | True? | What was done |
+|---|---|---|---|
+| 4 | The first call in a worktree is an edit to a content with a trusted hash. The worktree's state has no baseline yet, so the content before the edit is not recorded, and the change is hidden as in AV6, finding 2 | yes; the new test failed before the fix | The baselines are read before the edit's content is predicted when a checkout is new in the scope (`honesty_gate._baselines_of_new_checkouts`). Test: `test_the_first_call_in_a_worktree_may_be_an_edit_to_a_trusted_content`, nested and outside |
+| 6 | A Rust method is in an `impl` block, outside its struct's lines. Since requirement 116 neither the struct nor the top level was judged when such a method appeared or changed its contract | yes; asked of the real codalu, which names the method `Basket.total` with no unit around it | The parent of such a unit is the unit its dotted name puts it into (PLAN D349). Scenario `test-scenarios/codalu/impl_block_methods`, three session tests with codalu in shadow and enforce mode, two tests of `own_texts`. The session tests fail without the fix |
+| 12a | A review that ends with an exception of calu's own code records no failure, so the mark of a corrected file stays final (AV6, finding 3, for this way of failing) | yes; the new test case failed before the fix | The exception is recorded like a failure the reviewer reports. `test_a_failed_review_of_a_corrected_file_does_not_leave_its_mark_standing` runs for both ways |
+| 12b | A subagent's edit whose question to a person is cancelled without the end of the main turn holds the background review of its checkout back, for 10 s at most | yes | Not changed: bounded by `max_hold_s`, and no judgement is lost. In `backlog.md` |
+
+Finding 11 (a checker's remark on a batch is placed at the first edit's lines) went with
+the batch.
+
+After these: unit suite 4170 passed, 4 skipped, 6 xfailed, 2 failed in the parallel run
+(`test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`, as
+before, and `test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`,
+which passes alone and waits a fixed 0.3 s; `backlog.md`). ruff and pyright clean.

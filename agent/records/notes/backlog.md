@@ -137,6 +137,19 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
 - **Requests the per-unit review could save** (the same review, findings 7 and 8): the
   warm-up request after an edit of a file the honesty checks leave out; a review started
   early by a shell command that then writes the same files again.
+- **A subagent's cancelled edit holds a review back for up to 10 s** (the second outside
+  review, `test-plan.md` AV8, finding 12b). When the question to a person about a
+  subagent's edit is cancelled and the main turn goes on, the call's `PerCall.edits`
+  stays set until the turn ends, and the background review of that checkout waits for
+  `max_hold_s`. The check's own cancellation clears the flag
+  (`tool_gate.pre_tool_use`); the path through `ask` does not.
+- **A type of another file is not judged for a method this file gives it** (PLAN D349,
+  scenario `test-scenarios/codalu/impl_block_methods`, state `heading_changed`): a
+  unit's parent is a unit of the same file. A Rust `impl` block for a struct of another
+  module is the case. The callers of the method are found by the lookup.
+- **A test that waits a fixed 0.3 s fails under a parallel run now and then**:
+  `tests/unit/test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`.
+  It passes alone. It should wait for the event it means.
 
 ## Built, never run for real
 

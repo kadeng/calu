@@ -26,6 +26,7 @@ from tests.unit import test_honesty_session, test_unit_review_sound
 from tests.unit.helpers import Recorder
 from tests.unit.scenarios import scenario_files
 from tests.unit.test_unit_review_sound import (
+    ContractJudge,
     Outlined,
     changed_promise,
     first_command,
@@ -51,18 +52,50 @@ UNIT_TASK = re.compile(r"Judge the unit `([^`]+)` of file \d+ \(")
 TOP_TASK = re.compile(r"Judge the top level of file \d+ \(")
 
 
+def changed_rust_doc(path: str, shown: str) -> list[tuple[str, str, str]]:
+    """Answer a contract question about one Rust unit by its `///` lines, before and now.
+
+    Args:
+        path: The file.
+        shown: The file's section of the request and the task.
+
+    Returns:
+        One entry with the doc comment lines of the unit's two own texts if they differ,
+        else none. The contracts of what the unit uses, which follow its own text in the
+        task, are not read. None for a task that does not show two own texts.
+    """
+    if "Its own text now:" not in shown:
+        return []
+    before, now = shown.rsplit("was last judged:", 1)[-1].split("Its own text now:")
+    now = now.split("What the unit calls or reads", 1)[0]
+    docs = [
+        "\n".join(line.strip() for line in part.splitlines() if line.lstrip().startswith("///"))
+        for part in (before, now)
+    ]
+    return [("", docs[0], docs[1])] if docs[0] != docs[1] else []
+
+
 async def judged_after(
-    repo: Path, outlined: Outlined, state: str
+    repo: Path,
+    outlined: Outlined,
+    state: str,
+    scenario: str = SCENARIO,
+    contracts: ContractJudge = changed_promise,
+    needs_codalu: bool = False,
 ) -> tuple[set[tuple[str, str]], Session, Recorder]:
     """Save one changed state over the judged project and name the units judged for it.
 
     Side effects: writes the scenario's files below `repo`, runs a session there until the
-    review after the save has ended, runs the session's last command and stops it.
+    review after the save has ended, runs the session's last command and stops it. Skips
+    the test in the run without codalu if `needs_codalu`.
 
     Args:
         repo: The test repository.
         outlined: The fixture that gives the session its outlines.
         state: The scenario's folder with the changed file.
+        scenario: The scenario, whose folder `before` is the judged project.
+        contracts: How the scripted model answers whether a unit's contract changed.
+        needs_codalu: True for a scenario in a language the stand-in does not outline.
 
     Returns:
         ((file, unit) of every task the review of the save asked, `TOP` for a file's top
@@ -71,15 +104,17 @@ async def judged_after(
     """
     seen: list[tuple[str, str]] = []
     session, rec = await unit_session(
-        repo, scenario_files(f"{SCENARIO}/before"), changed_promise, seen, judge_unit
+        repo, scenario_files(f"{scenario}/before"), contracts, seen, judge_unit
     )
     outlined(session)
+    if needs_codalu and session.config.honesty.codalu.mode not in ("shadow", "enforce"):
+        pytest.skip("the stand-in outlines Python only")
     asked: list[tuple[str, str]] = []
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)
         del seen[:]
-        for path, text in scenario_files(f"{SCENARIO}/{state}").items():
+        for path, text in scenario_files(f"{scenario}/{state}").items():
             await save(session, repo, path, text)
         asked = list(seen)
         assert session.honesty.open_marks == []
@@ -158,3 +193,50 @@ async def test_a_class_is_still_judged_when_the_contract_of_its_method_changes(
     before: a class promises its methods. The top level of the file is not."""
     tasks, _session, _rec = await judged_after(repo, outlined, "method_changed")
     assert tasks == {(BASKET, "Basket.total"), (BASKET, "Basket")}
+
+
+IMPL = "codalu/impl_block_methods"
+BASKET_RS = "src/basket.rs"
+
+
+async def test_a_rust_type_is_judged_when_a_method_of_its_impl_block_changes_its_contract(
+    repo: Path, outlined: Outlined
+) -> None:
+    """`Basket.total` of `basket.rs` returns whole units now and says so. The method is
+    written in an `impl` block, outside the lines of `struct Basket`. The struct is
+    judged again all the same, as a Python class is: a type promises its methods.
+    `Basket.price`, in a second `impl` block, calls the method and is judged too. The
+    file's top level, which holds the `impl` lines, is not."""
+    tasks, _session, _rec = await judged_after(
+        repo, outlined, "method_changed", IMPL, changed_rust_doc, needs_codalu=True
+    )
+    assert tasks == {
+        (BASKET_RS, "Basket.total"),
+        (BASKET_RS, "Basket"),
+        (BASKET_RS, "Basket.price"),
+    }
+
+
+async def test_a_rust_type_is_judged_when_its_impl_block_gets_a_method(
+    repo: Path, outlined: Outlined
+) -> None:
+    """The `impl` block of `Basket` gets the method `is_empty`. The method is judged, and
+    the struct, whose methods are another set now. The top level is not, although the
+    new lines stand between its `impl` lines."""
+    tasks, _session, _rec = await judged_after(
+        repo, outlined, "method_added", IMPL, changed_rust_doc, needs_codalu=True
+    )
+    assert tasks == {(BASKET_RS, "Basket.is_empty"), (BASKET_RS, "Basket")}
+
+
+async def test_a_method_of_a_type_from_another_file_has_no_type_to_judge_here(
+    repo: Path, outlined: Outlined
+) -> None:
+    """`basket.rs` also has `impl Receipt`, for the struct of `receipt.rs`. Its method
+    `heading` changes its contract. A unit's parent is a unit of the same file, and this
+    file has no `Receipt`: the method alone is judged. This is the limit the scenario's
+    README names, asserted so that a change of it is seen."""
+    tasks, _session, _rec = await judged_after(
+        repo, outlined, "heading_changed", IMPL, changed_rust_doc, needs_codalu=True
+    )
+    assert tasks == {(BASKET_RS, "Receipt.heading")}

@@ -680,6 +680,10 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
         step.generated = await anyio.to_thread.run_sync(session.gate.generated_named, step)
         step_id = await session.recorder.add_step(step)
         by_review = review_runs._judges_units(session)
+        if by_review and step.tool_name in EDIT_TOOLS:
+            # The first call in a worktree may be this edit: its state needs a baseline
+            # before the content the file holds now can count as reviewed.
+            await honesty_gate._baselines_of_new_checkouts(session)
         expected = await dependents._expect_edit(session, step, settle=by_review)
         # With per-unit judging the review judges this edit after its write. Its model
         # says which contracts changed, once the changed unit is honest, and the users
