@@ -497,6 +497,24 @@ def cache_settings(model: str | Model, key: str) -> ModelSettings:
     return ModelSettings()
 
 
+def caches_by_points(model: str | Model) -> bool:
+    """Say whether a model's provider caches a prompt up to the points calu marks in it.
+
+    Anthropic and Bedrock do, and keep such a prefix for some minutes after its last use.
+    A request that only carries the prefix therefore makes the requests after it cheaper
+    and faster. The other providers cache by themselves (`cache_settings`), and calu does
+    not know what they hold.
+
+    Args:
+        model: The model (string or resolved `Model`).
+
+    Returns:
+        True for a model of the systems "anthropic" and "bedrock".
+    """
+    system = model.system if isinstance(model, Model) else model.partition(":")[0]
+    return system in {"anthropic", "bedrock"}
+
+
 def resolve_model(model: str | Model) -> str | Model:
     """Return the model to pass to Pydantic AI for a configured model.
 

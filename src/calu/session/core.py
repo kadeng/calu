@@ -27,6 +27,7 @@ from calu.changes import default_root
 from calu.checkers import Checker, Route, Step, SubagentResult, ToolPolicy
 from calu.checkers.appeal import AppealLedger
 from calu.checkers.tools import StepTime
+from calu.checkers.unit_check import Warmth
 from calu.checkouts import Checkout, Checkouts
 from calu.claude.runner import ClaudeRunner, EventSink, Fork, GateResult, HumanAnswer
 from calu.claude.transcripts import TurnText
@@ -418,6 +419,9 @@ class Session:
         self._unit_ledger = UnitLedger()
         """What the per-unit review knows about the units of the files that differ from
         their settled content (`honesty.judging` "units", `_unit_plans`, `_follow_units`)."""
+        self._review_warmth = Warmth()
+        """When the per-unit reviewer's instructions were last sent to its model, for every
+        review of the session (`calu.checkers.unit_check.Warmth`)."""
         self._marks_told: set[tuple[str, str, str]] = set()
         """(path, symbol, reason) of the marks that `_review_changes` has told Claude."""
         self._remarks: dict[str | None, list[str]] = {}

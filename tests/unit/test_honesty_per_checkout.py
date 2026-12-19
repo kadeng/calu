@@ -1455,10 +1455,17 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
     assert decisions(rec) == ["PASS", "PASS", "PASS", "DENY", "PASS"]
 
 
-async def test_an_uncertified_commit_in_a_dirty_state_settles_nothing(repo: Path) -> None:
+async def test_an_uncertified_commit_in_a_dirty_state_settles_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """With `honesty.mode` "track" a step commits while a file a command wrote is
     unreviewed. The plain `git commit -a` is not certified, because the state is not clean.
-    Its move of HEAD gives no file a settled content and logs no move."""
+    Its move of HEAD gives no file a settled content and logs no move.
+
+    The file has to be unreviewed when the commit runs. So the review that is due does not
+    start here: its gathering time is an hour, and the start that the check of a command
+    gives it (`review_runs._hurry`) is switched off."""
+    monkeypatch.setattr(review_runs, "_hurry", lambda session, roots: None)
     seen = Seen()
     wrote = bash("printf x > src/parser.py", writes={"src/parser.py": CHANGED})
     commit = ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-a", "-m", "x"]

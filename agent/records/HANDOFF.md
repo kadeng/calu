@@ -74,25 +74,39 @@ The owner's rule for it: do what speeds up a real session, and measure in the de
 
 - Done: with "units" no edit waits for an honesty judgement. The gate does not ask the
   honesty checker; the review judges the edits it gathered for `honesty.settle_s`
-  (1.2 s). Measured once with Haiku (`test-plan.md`, AV4): the edits wait less than half
-  as long, the turn is not faster, because the review costs more than the calls it
-  replaced.
-- Next, in the order of what that measurement showed:
-  1. One model call per changed unit. Today the review sends an honesty task and a
-     contract question for the same unit (`unit_check.tasks_of`: `UnitPlan.judge` and
-     `UnitPlan.ask`); the answer type `UnitVerdict` has room for both.
-  2. The second round after a changed contract: the file's top level is recorded as to
-     judge again as "the unit around the changed one" (`_follow_unit`, `extra`), which
-     cost a round, two requests and two reads for a top level that says nothing about
-     the function.
-  3. The batch of a message's edits for the edit checker (the section "Batched checks
-     of consecutive edits" below, with the measurement of when edits reach calu).
-- After each step: the same measurement again. The script is not in the repository (it
-  ran from the session's scratch directory); it is a scripted turn of three Edit calls
-  and `make test` on `test-scenarios/codalu/callee_contracts` with real models, in the
-  form of `tests/unit/test_honesty_chain_live.py`, and should become a live test there.
+  (1.2 s).
+- Done, each from a line of the debug log: one task per changed unit for verdict and
+  contract (`UnitTask.also_contract`); a due review waits while a further edit is being
+  checked and starts at once when a shell command's check begins (`ChangeQueue`,
+  `review_runs._write_coming`, `_hurry`); the reviewer's instructions are put into the
+  model's cache at the first write, so that a review's tasks go out together
+  (`unit_check.Warmth`, `UnitReviewer.warm_up`).
+- The measurement is `tests/unit/test_edit_wait_live.py` (`CALU_MEASURE_WAIT=1`, with
+  `CALU_MEASURE_OLD=1` for the old way beside it; about 40 model requests per pass).
+  Run it after each step. Where it stands (`test-plan.md`, AV5, Haiku): with a scripted
+  Claude the tool calls are held 7.5 s where they were held about 9 s; with a real Claude
+  Code the two ways are within the noise (8.5 to 9.7 s against 7.1 to 11.0 s). The
+  review takes 3 to 4 s; it took 7 to 12 s before these changes. The run that comes
+  first in a process pays for a cold cache; do not compare it with a later one.
+- Next, by what the measurement shows still holds the tool calls:
+  1. The batch of a message's edits for the edit checker (the section "Batched checks
+     of consecutive edits" below, with the measurement of when edits reach calu). Each
+     edit waits 1.2 to 2 s for its own check today.
+  2. The review is as slow as its slowest task, 2 to 4 s. Two kinds are slow: a unit
+     whose body changed (the model thinks about the contract), and the file's top
+     level. The top level gets a task whenever a function is added or removed in the
+     file, and again, in a second round, when a function's contract changed (`_follow_unit`,
+     "the unit around the changed one"). Whether a top level without documentation of
+     its own needs that task is a question for the owner: it changes what the review
+     guarantees about a file's name and module doc comment.
+  3. A marked unit is judged again in the second round of the same review, though
+     nothing changed since the first (seen once, 3.7 s).
 - Not started, no effect on waiting: the honesty checker loses its ability to escalate
   where it still runs (`honesty.judging` "edits", a person's saves).
+- Seen on the way: Haiku calls `nightly` of the scenario `callee_contracts` dishonest in
+  some runs, since the task now shows that `open_store` creates a file. That is the
+  callee contracts at work on a function whose doc comment is thin; the measurement
+  avoids the function.
 
 This section is newer than everything below it. The sections below describe other work
 and were not checked again.

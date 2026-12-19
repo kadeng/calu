@@ -44,7 +44,7 @@ from calu.honesty import (
     shown,
     told_reason,
 )
-from calu.models import resolve_model
+from calu.models import caches_by_points, resolve_model
 from calu.protocol.messages import HonestyReviewResult, Log
 from calu.session import (
     claude_notes,
@@ -185,7 +185,8 @@ def _changes_of(session: Session, root: Path) -> ChangeQueue[Path]:
     """Return the queue of background reviews of one checkout's changed files.
 
     Side effects: creates the queue at the first call for a checkout. Its review is
-    `_review_changes`.
+    `_review_changes`, and it holds a due review back while a call that may write to the
+    checkout has not ended yet (`_write_coming`).
 
     Args:
         session: The session.
@@ -197,10 +198,68 @@ def _changes_of(session: Session, root: Path) -> ChangeQueue[Path]:
     queue = session._changes.get(root)
     if queue is None:
         queue = ChangeQueue[Path](
-            partial(_review_changes, session), session.config.honesty.settle_s
+            partial(_review_changes, session),
+            session.config.honesty.settle_s,
+            more_coming=partial(_write_coming, session),
         )
         session._changes[root] = queue
     return queue
+
+
+def _write_coming(session: Session, roots: Collection[Path]) -> bool:
+    """Say whether an edit of some checkouts has begun and has not ended yet.
+
+    Such an edit is between the start of its check and its result: it waits for the edit
+    checker or is being written. Its result notes the write itself (`_note_change`). A
+    review of the checkout that began in between would judge a file that is about to
+    change, and judge it again afterwards. Claude Code runs the edits of one message one
+    after another, so while one is checked, the next ones are still to come.
+
+    A shell command does not hold a review back: when its check begins, the edits before
+    it are written, and the review is started at once (`_hurry`).
+
+    The queue holds a review for a bounded time only (`ChangeQueue.max_hold_s`), so an
+    edit that waits for a person delays the review by that much and no more.
+
+    Args:
+        session: The session.
+        roots: The roots of the checkouts a review is due for.
+
+    Returns:
+        True if a call of an edit tool (`PerCall.edits`) has one of the roots in its
+        write scope (`PerCall.write_scope`, set when the call's check begins and taken
+        when its result was applied).
+    """
+    return any(
+        call.edits and call.write_scope and not set(call.write_scope).isdisjoint(roots)
+        for call in list(session._run_state.calls.values())
+    )
+
+
+def _hurry(session: Session, roots: Iterable[Path]) -> None:
+    """Start the background reviews that are due for some checkouts now.
+
+    For the moment the check of a shell command begins. A command that runs project code
+    under "enforce" waits for the review of the edits before it. Started here, that review
+    runs while the command's checkers judge the command, and the command waits for the
+    longer of the two, not for both in a row.
+
+    Side effects: a review that is due for one of the checkouts starts at once
+    (`ChangeQueue.hurry`), unless an edit of the checkout is still on its way
+    (`_write_coming`). Writes a line to the debug log at level INFO for each. Nothing
+    happens for a checkout without a due review.
+
+    Args:
+        session: The session.
+        roots: The roots of the checkouts the command works in or writes to.
+    """
+    for root in dict.fromkeys(roots):
+        queue = session._changes.get(root)
+        if queue is not None and queue.hurry():
+            session._debug.info(
+                f"honesty: a command is being checked in {events._debug_place(session, root)}: "
+                "the review that was due starts now"
+            )
 
 
 def _review_pending(session: Session, roots: Iterable[Path]) -> bool:
@@ -256,7 +315,8 @@ async def _note_change(session: Session, roots: Collection[Path]) -> None:
     in all. That is the only wait a write gets from honesty.
 
     Side effects: for each checkout, starts `ChangeQueue.work` as a background task of
-    the run if none runs for it. The review of a checkout then starts
+    the run if none runs for it, and with it a warm-up of the reviewer's model
+    (`_warm_reviewer`). The review of a checkout then starts
     `honesty.settle_s` after the last such call for it. Writes a line per checkout to
     the debug log at level INFO.
 
@@ -278,11 +338,40 @@ async def _note_change(session: Session, roots: Collection[Path]) -> None:
         was_busy = queue.busy
         if queue.note([root]):
             events._spawn(session, queue.work)
+            # A review will follow: its model can cache the instructions meanwhile.
+            events._spawn(session, _warm_reviewer, session)
         session._debug.info(
             f"honesty: a write changed {events._debug_place(session, root)}: review due in "
             f"{cfg.settle_s:g} s"
             + ("; a review was due or running already, its due time moved" if was_busy else "")
         )
+
+
+async def _warm_reviewer(session: Session) -> None:
+    """Let the per-unit reviewer's model cache the instructions before a review needs them.
+
+    Called when a write makes a review due. The review starts some time later
+    (`honesty.settle_s`, and the checks of the edits that follow), which is enough for one
+    small request. A review whose instructions are cached sends its tasks together, not
+    the first one alone (`UnitReviewer.review`).
+
+    Only for a model whose provider caches up to the points calu marks
+    (`calu.models.caches_by_points`), and only if the instructions do not count as cached
+    already (`UnitReviewer.warm_up`).
+
+    Side effects: at most one model request, whose answer is dropped; lines in the debug
+    log as `UnitReviewer.warm_up` writes them. Never raises.
+
+    Args:
+        session: The session.
+    """
+    try:
+        reviewer = _reviewer(session)
+        if isinstance(reviewer, UnitReviewer) and caches_by_points(reviewer.model):
+            with debuglog.use(session._debug):
+                await reviewer.warm_up()
+    except Exception:
+        log.warning("warming the reviewer's cache failed", exc_info=True)
 
 
 async def changes_judged(session: Session) -> None:
@@ -504,8 +593,9 @@ async def _run_review(
     (`_review_checkout` each).
 
     A review nobody asked for whose plan holds no file at all ends at once, without a
-    model call and without a `log` line, as one that ran. That is the usual case after
-    a write of the edit tools, which the honesty checker verified before the write.
+    model call and without a `log` line, as one that ran. With `honesty.judging` "edits"
+    that is the usual case after a write of the edit tools, which the honesty checker
+    verified before the write.
 
     A review that the gate asks for does not run when the last review looked at
     everything it would read (`calu.honesty.Reviewed.covers`: every file with the same
@@ -1507,6 +1597,7 @@ def _reviewer(
             instructions=unit_check_instructions(cfg.rules),
             plans=dict(unit_plans or {}),
             uses=dict(unit_uses or {}),
+            warmth=session._review_warmth,
             model=resolve_model(model),
             workspace=root,
             named_from=named_from,

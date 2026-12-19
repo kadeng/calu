@@ -12,8 +12,15 @@ written to since the last review began (for calu, the roots of the checkouts).
     work()       waits until the due time has passed, then runs the review with the scopes
                  noted before it began; runs it again if a write happened meanwhile;
                  returns when nothing is due
+    postpone()   a write is about to be noted: a due review waits `settle_s` from now
+    hurry()      someone waits for the review: a due review starts now
     drop()       nothing is due any more; a `work` that waits for the due time returns
     empty()      waits until `work` has returned
+
+A review that is due can be held back while the caller says that another write is on its
+way (`more_coming`): an edit that is still being checked will be written in a moment, and a
+review that started before it would judge the same file twice. The hold is bounded
+(`max_hold_s`), so a write that never comes delays a review and does not stop it.
 
 `work` is started by the caller as a background task whenever `note` says that none runs.
 The module imports nothing from calu and calls no model.
@@ -23,6 +30,9 @@ from collections.abc import Awaitable, Callable, Hashable, Iterable
 
 import anyio
 
+HOLD_POLL_S = 0.1
+"""How often a held review asks whether another write is still on its way."""
+
 
 class ChangeQueue[S: Hashable]:
     """Schedules reviews of changed files after writes, each limited to where writes happened.
@@ -30,7 +40,13 @@ class ChangeQueue[S: Hashable]:
     All methods are for one event loop; none is thread-safe.
     """
 
-    def __init__(self, review: Callable[[frozenset[S]], Awaitable[None]], settle_s: float) -> None:
+    def __init__(
+        self,
+        review: Callable[[frozenset[S]], Awaitable[None]],
+        settle_s: float,
+        more_coming: Callable[[frozenset[S]], bool] | None = None,
+        max_hold_s: float = 10.0,
+    ) -> None:
         """Create a queue with nothing due.
 
         Args:
@@ -38,8 +54,14 @@ class ChangeQueue[S: Hashable]:
                 exceptions end `work`.
             settle_s: How long after the last write a review starts, so that a burst of
                 writes is reviewed once. 0 starts it at once.
+            more_coming: Says whether another write to one of some scopes is on its way.
+                While it does, a review that is due waits. None never holds a review.
+            max_hold_s: The longest time a due review waits for such a write, counted
+                from its due time.
         """
         self._review = review
+        self._more_coming = more_coming
+        self.max_hold_s = max_hold_s
         self.settle_s = settle_s
         self._due = 0.0
         self._pending = False
@@ -79,6 +101,31 @@ class ChangeQueue[S: Hashable]:
         self._pending = True
         return not self._working
 
+    def postpone(self) -> None:
+        """Move the due time of a review that is due to `settle_s` from now.
+
+        For a caller that knows of a write before it can say where it happened: the
+        `note` follows, and the review must not start in between. Does nothing while no
+        review is due.
+        """
+        if self._pending:
+            self._due = anyio.current_time() + self.settle_s
+
+    def hurry(self) -> bool:
+        """Make a review that is due start now, without the rest of its wait.
+
+        Side effects: the due time of a due review becomes now, and a `work` that waits
+        for it looks again. A hold by `more_coming` still applies.
+
+        Returns:
+            True if a review was due and had not begun; False if nothing was due.
+        """
+        if not self._pending:
+            return False
+        self._due = anyio.current_time()
+        self._dropped.set()
+        return True
+
     def drop(self) -> None:
         """Forget that a review is due, and its scope.
 
@@ -98,6 +145,10 @@ class ChangeQueue[S: Hashable]:
         meantime. A later review gets only the scope noted after the earlier one began. It
         returns without a review when `drop` is called while it waits.
 
+        Past the due time it still waits while `more_coming` says that a write to the
+        noted scope is on its way, for at most `max_hold_s`. The write's own `note` then
+        moves the due time, as every write does.
+
         Side effects: calls `review`; `empty` waiters are released when it returns.
 
         Raises:
@@ -115,6 +166,14 @@ class ChangeQueue[S: Hashable]:
                     # Until the due time, or until `drop`. A `note` meanwhile moves the due
                     # time, so the loop looks at it again.
                     with anyio.move_on_after(wait):
+                        await self._dropped.wait()
+                    continue
+                if (
+                    self._more_coming is not None
+                    and -wait < self.max_hold_s
+                    and self._more_coming(frozenset(self._scope))
+                ):
+                    with anyio.move_on_after(HOLD_POLL_S):
                         await self._dropped.wait()
                     continue
                 self._pending = False

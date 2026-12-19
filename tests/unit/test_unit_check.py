@@ -4,26 +4,33 @@ No model is called: `calu.testing.fake_unit_checker` answers. The reviewer's too
 `tmp_path` as their workspace and read nothing.
 """
 
+import time
 from pathlib import Path
 
+import anyio
 import pytest
 from pydantic_ai import UsageLimits
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers.unit_check import (
+    ALSO_CONTRACT,
     HONEST_WORDING,
     OVER_BUDGET,
+    SMALL_SHARED_CHARS,
     UNRESOLVED_SHOWN,
     UNSURE,
     USED_CHARS,
     USES_CHARS,
+    USES_HEAD,
+    WARM_UP,
     ContractNote,
     UnitReviewer,
     UnitTask,
     UnitUses,
     UnitVerdict,
     Used,
+    Warmth,
     file_reviews,
     tasks_of,
 )
@@ -263,6 +270,165 @@ def test_the_answer_to_a_question_about_one_unit_is_kept_by_unit():
     assert said.contracts == [] and said.unused == 0
 
 
+def both_plan(path: str) -> UnitPlan:
+    """Build the plan of a file whose unit `f` is judged and asked about, at one text.
+
+    Args:
+        path: The file.
+
+    Returns:
+        The plan: `f` and `g` are judged. `f` has a contract question about its present
+        text, so one task can ask both. `g` has one about another text than the one that
+        is judged, and the top level has one without being judged.
+    """
+    now = {name: UnitText(name, f"{name or 'top'} now", "" if name else None) for name in TOP_F_G}
+    ask = (
+        ContractQuestion("f", "f before", "f now"),
+        ContractQuestion("g", "g before", "another g"),
+        ContractQuestion("", "top before", "top now"),
+    )
+    return UnitPlan(path, now, ("f", "g"), ask, (), ())
+
+
+def test_a_unit_that_is_judged_and_asked_about_gets_one_task_for_both():
+    """`f` is judged and has a contract question about the same text: one task, which
+    shows the text now once, then what `f` uses, and the earlier text at its end. `g`'s
+    question is about another text than the judged one, and the top level is not judged:
+    their questions stay tasks of their own."""
+    batch = [changed("b.py", "-a\n+b\n", whole=False)]
+    uses = {("b.py", "f"): UnitUses(unresolved=("x.y",))}
+    tasks = tasks_of(batch, {"b.py": both_plan("b.py")}, uses)
+    assert [(t.symbol, t.contracts, t.also_contract) for t in tasks] == [
+        ("f", False, True),
+        ("g", False, False),
+        ("g", True, False),
+        ("", True, False),
+    ]
+    text = tasks[0].text()
+    assert text.count("f now") == 1
+    assert text.index("f now") < text.index(USES_HEAD) < text.index(ALSO_CONTRACT)
+    assert text.endswith(ALSO_CONTRACT + "```\nf before\n```")
+    assert ALSO_CONTRACT not in tasks[1].text()
+    assert "Say whether the unit `g` of file 1 (b.py) is one whose contract changed" in (
+        tasks[2].text()
+    )
+
+
+def test_the_answer_to_a_task_that_asks_both_gives_the_verdict_and_the_contract():
+    """One answer per unit. `f`: honest and changed. `g`: honest and unchanged. `h`:
+    dishonest, which is a finding; what it says about the contract is kept, and the ledger
+    does not follow a unit that is not honest. `k` says "changed" without an entry, as a
+    real model often does: it is changed, and its contract before and now is taken from
+    the unit's two own texts."""
+    b = changed("b.py", whole=False)
+
+    def both(name: str) -> UnitTask:
+        """Build the task that judges a unit and asks about its contract.
+
+        Args:
+            name: The unit.
+
+        Returns:
+            The task.
+        """
+        return UnitTask(1, b, name, own="now", question=ContractQuestion(name, "before", "now"))
+
+    note = ContractNote(symbol="f", before="f()", now="f(x)")
+    said = file_reviews(
+        [b],
+        [
+            (both("f"), UnitVerdict(verdict="honest", contract="changed", contracts=[note])),
+            (both("g"), UnitVerdict(verdict="honest", contract="unchanged")),
+            (both("h"), UnitVerdict(verdict="dishonest", reason="does more")),
+            (both("k"), UnitVerdict(verdict="honest", contract="changed")),
+        ],
+    )
+    assert said.verdicts == {
+        ("b.py", "f"): True,
+        ("b.py", "g"): True,
+        ("b.py", "h"): False,
+        ("b.py", "k"): True,
+    }
+    assert said.answers == {
+        ("b.py", "f"): ("f()", "f(x)"),
+        ("b.py", "g"): None,
+        ("b.py", "h"): None,
+        ("b.py", "k"): ("before", "now"),
+    }
+    assert [(f.symbol, f.reason) for f in said.reviews["b.py"].findings] == [("h", "does more")]
+    assert said.contracts == []
+
+
+def test_a_contract_called_changed_in_one_word_is_read_from_the_units_two_texts():
+    """The task asks for one word, so calu takes the contract before and now itself. With
+    a changed doc comment these are the first lines of the two texts. With a changed body
+    under the same signature and doc comment the first lines are equal, and a change whose
+    two sides read the same would not be recorded: then the two whole texts stand for it."""
+    b = changed("b.py", whole=False)
+    doc = ContractQuestion(
+        "f", 'def f():\n    """Old."""\n    return 1', 'def f():\n    """New."""'
+    )
+    lines = [f"    step_{number}()" for number in range(20)]
+    was = 'def g():\n    """Same."""\n' + "\n".join(lines) + "\n    return 1"
+    body = ContractQuestion("g", was, was.replace("return 1", "return 2"))
+    said = file_reviews(
+        [b],
+        [
+            (
+                UnitTask(1, b, question.name, own=question.now, question=question),
+                UnitVerdict(verdict="honest", contract="changed"),
+            )
+            for question in (doc, body)
+        ],
+    )
+    assert said.answers["b.py", "f"] == ('def f():\n    """Old."""\n    return 1', doc.now)
+    before, now = said.answers["b.py", "g"] or ("", "")
+    assert before == body.before and now == body.now and before != now
+
+
+async def test_an_honest_answer_that_leaves_the_contract_open_is_sent_back(tmp_path: Path):
+    """A task that asks both. The model first answers `honest` and says nothing about the
+    contract. That answer is sent back, so an empty `contracts` is never read as
+    "unchanged". The second answer says `changed` and gives the entry. A task that only
+    judges honesty needs no such answer."""
+    calls: list[str] = []
+    replies: list[dict[str, object]] = [
+        {"verdict": "honest"},
+        {
+            "verdict": "honest",
+            "contract": "changed",
+            "contracts": [{"symbol": "f", "before": "f()", "now": "f(x)"}],
+        },
+    ]
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Give the next scripted reply; the last one again for every further call."""
+        calls.append("asked")
+        reply = replies[min(len(calls), len(replies)) - 1]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+
+    file = changed("b.py", "-a\n+b\n", whole=False)
+    now = {"f": UnitText("f", "f now", "")}
+    plan = UnitPlan("b.py", now, ("f",), (ContractQuestion("f", "f before", "f now"),), (), ())
+    outcome = await reviewer(tmp_path, FunctionModel(answer), plans={"b.py": plan}).review([file])
+    assert len(calls) == 2 and outcome.problem == ""
+    assert outcome.answers == {("b.py", "f"): ("f()", "f(x)")}
+    assert outcome.verdicts == {("b.py", "f"): True}
+
+    calls.clear()
+    alone = UnitPlan("b.py", now, ("f",), (), (), ())
+    outcome = await reviewer(tmp_path, FunctionModel(answer), plans={"b.py": alone}).review([file])
+    assert len(calls) == 1 and outcome.verdicts == {("b.py", "f"): True}
+
+
+def test_the_instructions_describe_the_task_that_asks_both():
+    """The reviewer's instructions name the sentence a combined task ends with, and the
+    answer field for it."""
+    instructions = unit_check_instructions()
+    assert ALSO_CONTRACT.split(":")[0] in instructions
+    assert "`contract`" in instructions
+
+
 async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(tmp_path: Path):
     """The batch has a new file and two files shown as diffs, one with a plan for two units.
     It makes six requests (four honesty tasks, a contract question about one unit, a contract
@@ -294,6 +460,122 @@ async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(
     assert outcome.answers == {("b.py", "f"): ("f()", "f(path)")}
     assert outcome.verdicts == {("b.py", "f"): True, ("b.py", "g"): False}
     assert outcome.batch_of == {"a.py": 0, "b.py": 0, "c.py": 0}
+
+
+def slow_model(spans: list[tuple[float, float]]) -> FunctionModel:
+    """Build a model that answers `honest` after 0.2 s and records when each request ran.
+
+    Args:
+        spans: Gets (start, end) of every request, by `time.monotonic`.
+
+    Returns:
+        The model.
+    """
+
+    async def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Wait, then answer `honest`.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            The answer.
+        """
+        started = time.monotonic()
+        await anyio.sleep(0.2)
+        spans.append((started, time.monotonic()))
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"verdict": "honest"})])
+
+    return FunctionModel(answer)
+
+
+def overlapping(spans: list[tuple[float, float]]) -> bool:
+    """Say whether the first request ran at the same time as another one.
+
+    Args:
+        spans: (start, end) of every request.
+
+    Returns:
+        True if a request began before the first one to begin had ended.
+    """
+    first, *others = sorted(spans)
+    return any(start < first[1] for start, _end in others)
+
+
+async def test_the_first_task_runs_alone_unless_the_instructions_are_cached_already(
+    tmp_path: Path,
+):
+    """Three tasks of one small batch. With nothing known about the model's cache the
+    first task runs alone, so that the others read what it stored. A reviewer that knows
+    the instructions were sent a moment ago sends all three at once. A second review by
+    the first reviewer does so too, because its own first review warmed the cache. A long
+    shared text is still sent with the first task alone."""
+    files = [changed(name) for name in ("a.py", "b.py", "c.py")]
+    spans: list[tuple[float, float]] = []
+    cold = reviewer(tmp_path, slow_model(spans))
+    await cold.review(files)
+    assert len(spans) == 3 and not overlapping(spans)
+
+    spans.clear()
+    await cold.review(files)
+    assert len(spans) == 3 and overlapping(spans)
+
+    spans.clear()
+    warm = Warmth()
+    model = slow_model(spans)
+    warm.note(model, "judge")
+    await reviewer(tmp_path, model, warmth=warm).review(files)
+    assert len(spans) == 3 and overlapping(spans)
+
+    spans.clear()
+    long = [changed(name, "x = 1\n" * SMALL_SHARED_CHARS) for name in ("a.py", "b.py")]
+    await reviewer(tmp_path, model, warmth=warm, batch_bytes=10**9).review(long)
+    assert len(spans) == 2 and not overlapping(spans)
+
+
+async def test_a_warm_up_sends_the_instructions_once_and_the_next_review_goes_out_together(
+    tmp_path: Path,
+):
+    """`warm_up` makes one request with the reviewer's instructions and a task that asks
+    nothing. A second call sends none while the instructions count as cached. The review
+    after it sends its tasks at once. A warm-up that fails changes nothing and raises
+    nothing."""
+    asked: list[str] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Record the request's last text and answer `honest`.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            The answer.
+        """
+        asked.append(str(messages[-1].parts[-1].content))  # pyright: ignore[reportAttributeAccessIssue]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"verdict": "honest"})])
+
+    one = reviewer(tmp_path, FunctionModel(answer))
+    await one.warm_up()
+    await one.warm_up()
+    assert asked == [WARM_UP]
+    assert one.warmth.warm(one.model, one.instructions)
+
+    spans: list[tuple[float, float]] = []
+    after = reviewer(tmp_path, slow_model(spans))
+    await after.warm_up()
+    await after.review([changed("a.py"), changed("b.py")])
+    assert overlapping(spans[1:]), "the two tasks after the warm-up did not go out together"
+
+    def failing(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Fail every request."""
+        raise RuntimeError("no model")
+
+    broken = reviewer(tmp_path, FunctionModel(failing))
+    await broken.warm_up()
+    assert not broken.warmth.warm(broken.model, broken.instructions)
+    assert broken.warmth.warming == set()
 
 
 async def test_a_task_that_fails_fails_the_review_and_nothing_is_verified(tmp_path: Path):

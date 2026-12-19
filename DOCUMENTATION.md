@@ -4744,8 +4744,11 @@ appear:
 | `honesty: review plan:` | The files this review judges. |
 | `honesty: review: units of FILE:` | The units of the file that get a task, each with its reason: its text changed, a mark is open on it, or it uses a unit whose contract changed. |
 | `honesty: review: codalu named what N unit(s) use` | How many of the called functions the reviewer gets with signature and documentation, and how many calls Codalu could not resolve. |
+| `honesty: a write changed ...: review due in` | A write was noted. The review of that checkout starts after `honesty.settle_s`, and not while a further edit is still being checked. |
+| `honesty: a command is being checked ...: the review that was due starts now` | The check of a shell command started the review early, so that the review runs beside that check. |
+| `honesty reviewer: the instructions are in the model's cache now` | A small request in the background prepared the model's cache after the first write. The tasks of the next review then go out together; otherwise the first one runs alone. |
 | `honesty reviewer: batch of` | One batch: its files, the size of the text all its tasks share, and the number of tasks. |
-| `honesty reviewer: task FILE UNIT: answered` | One model's answer: the verdict, how many model requests and tool calls it took, the tokens and the time. A task with several requests read files with its tools; the lines that begin with `checker tool of task FILE UNIT:` name each read with its time. |
+| `honesty reviewer: task FILE UNIT: answered` | One model's answer: the verdict, and for a changed unit whether its contract changed ("honest, contract changed"), how many model requests and tool calls it took, the tokens and the time. A task with several requests read files with its tools; the lines that begin with `checker tool of task FILE UNIT:` name each read with its time. |
 | `honesty: users of FILE:UNIT: codalu decides` | Codalu found the code that uses a changed unit: its places by answer and the number of units to judge again. |
 | `honesty: users of FILE:UNIT: the word search decides:` | Codalu did not decide, and the reason follows. Such a lookup can take seconds and model calls. |
 | `codalu sweep:` | The one model call about the places Codalu could not decide. |
