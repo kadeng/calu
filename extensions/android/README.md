@@ -1,12 +1,14 @@
 # calu for Android
 
-A phone app for the steps that wait for you: it lists the tool calls of every calu session that
-need a person's decision, lets you allow or deny them, shows the sessions and what was said in
-them, and notifies you when a new step waits. It reaches calu through SSH with a key of its own.
+A phone app for calu's sessions. It lists the tool calls of every session that need a person's
+decision and lets you allow or deny them, and it notifies you when a new step waits. It also
+opens a session as a chat: you read what Claude does, see the diff of every edit, decide the
+steps that wait there, write to Claude and stop a turn. It reaches calu through SSH with a key
+of its own.
 
-State: first version (0.1.0), built and tested in an emulator with the screen of a Samsung
-Galaxy A36 (1080x2340, Android 16). It has not run on a real phone yet; "What is not tested"
-at the end says what that leaves open. It runs on Android 12 and later.
+State: version 0.2.0, built and tested in an emulator with the screen of a Samsung Galaxy A36
+(1080x2340, Android 16). It has not run on a real phone yet; "What is not tested" at the end
+says what that leaves open. It runs on Android 12 and later.
 
 ## How calu is reached
 
@@ -15,9 +17,14 @@ at the end says what that leaves open. It runs on Android 12 and later.
                                              └─ PostgreSQL   (calu's login, on the server)
 
 The app starts `calu ide` on the server and speaks its protocol (JSON-RPC, one JSON object per
-line) on the streams of that SSH channel. The requests are `ide.herd.*`
-(`src/calu/ide/herdview.py`): the waiting steps, a decision, the sessions, the history of one,
-and a watch that reports changes every 5 seconds.
+line) on the streams of that SSH channel. Two groups of requests are used:
+
+- `ide.herd.*` (`src/calu/ide/herdview.py`) for the lists: the waiting steps, a decision, the
+  sessions, the recorded turns of one, and a watch that reports changes every 5 seconds.
+- `ide.attach` and `session.call` for the chat. They are the requests the editor plugins use.
+  The bridge attaches to one session and passes on its events (`session.event`), and the app
+  sends the session's own requests through it: `chat.send`, `interrupt`,
+  `escalation.decide`, `session.history`.
 
 - **No port is opened**, on the phone or on the server. No SSH port forwarding is used, so no
   other app on the phone can reach the database or calu.
@@ -44,7 +51,9 @@ app deletes the key.
 old line from `authorized_keys` there and add the new one.
 
 The key needs no screen unlock per use, so that the app can reconnect in the background. The
-app has no lock of its own: anyone who can use the unlocked phone can decide steps.
+app has no lock of its own: anyone who can use the unlocked phone can decide steps and write
+to Claude in every session of the server. What Claude does with such a message is checked as
+always.
 
 ## Building and installing
 
@@ -185,11 +194,65 @@ flow](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-ad
   A tap opens one: why calu asks, the step as calu recorded it, a note for Claude, **Deny**
   and **Allow**. A step whose session is gone can only be dismissed. The list follows the
   server by itself.
-- **Sessions**: the running sessions, on request also the ones that ended last. A tap shows
-  the recorded turns of the conversation, the newest 50, on request up to 200. The app reads
-  only; it sends no message to a session.
+- **Sessions**: the running sessions, on request also the ones that ended last. A tap on a
+  running session opens the chat with it. A tap on an ended one shows the recorded turns of
+  its conversation, the newest 50, on request up to 200, and **Continue**.
 - **Settings**: mute the notifications (1 hour, 8 hours, or until you unmute), disconnect,
   forget the remembered password, the key.
+
+## The chat
+
+    ┌──────────────────────────────┐
+    │ ←  project                   │  the session and where it runs
+    │    buildbox:/home/you/project│
+    ├──────────────────────────────┤
+    │              Rename the flag │  your message
+    │ I will rename it.            │  Claude's text
+    │ Edit  app.py   +1 −1   ALLOW │  a tool call and the checkers' decision
+    │  2 − debug = True            │  the diff of the edit
+    │  2 + verbose = True          │
+    │ ┌ Waits for your decision ─┐ │  a step that waits, with a note field,
+    │ │ git push origin main     │ │  Deny and Allow
+    │ └──────────────────────────┘ │
+    ├──────────────────────────────┤
+    │ Claude waits for you.        │  what the session does now
+    │ ( Reply to Claude…     ) (↑) │
+    └──────────────────────────────┘
+
+What the transcript shows, oldest first:
+
+| Entry | How it looks | A tap |
+|---|---|---|
+| Your message | a bubble on the right; a message Claude has not taken yet is dim, with "Waits for Claude" | |
+| Claude's text | Markdown over the full width: headings, lists, tables, code blocks | |
+| Thinking | one dim line, "Thought" | opens the text |
+| A tool call | one line: the tool, the command or file, the checkers' decision (PASS, ALLOW, DENY, ESCALATE, UNJUDGED) | opens the command, the checker's reason and the output |
+| An edit | the line of its tool call with the size of the change (`+3 −1`), and the diff below it: the changed lines with three lines around them, the first 12 lines at once | "Show all … lines" shows the rest |
+| A shell command that changed files | as an edit, one diff per file | |
+| A subagent's start | the line of its tool call and "Show what the subagent does" | opens the subagent's own transcript; back returns |
+| A checker's remark | a tinted note with the checker's name and decision | |
+| A step that waits | a card: why calu asks, the step, a note field, **Deny** and **Allow** | decides; the card becomes one line ("Allowed.", "Denied: …") |
+| A question of Claude | a card with the options as chips and a field for another answer, **Answer** | |
+| The end of a turn | a thin line ("turn done", "turn interrupted") | |
+
+The input at the lower edge sends your text with the round button. While Claude works, a
+message is read as soon as the running tool calls finish; otherwise it starts the next turn.
+While Claude works and the field is empty, the button is red and stops the turn. The
+keyboard's enter key makes a new line and sends nothing, and it decides no step.
+
+The transcript begins with what the running session still holds, and above it the earlier
+turns of the conversation as calu recorded them (without thinking and diffs). It follows the
+session while you are at its end; after you scrolled up, a button returns to the end. Text
+arrives as Claude writes it.
+
+**Continue** on an ended session, and on a chat whose session ended, asks the calu server to
+continue the conversation as a new session. That needs a running `calu serve` on the server.
+A session that another session replaced in its directory is not continued by itself after a
+reconnect.
+
+Links in Claude's text are underlined and open nothing. A diff longer than 400 lines is cut.
+The app keeps the diffs of the newest 300 tool calls and no file contents. A diff reaches the
+phone as the file's content before and after the edit, so a large file costs that much data.
 
 ## Notifications
 
@@ -230,9 +293,9 @@ Three layers of tests:
 
 | Layer | Where | What |
 |---|---|---|
-| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts |
-| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`) |
-| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and a scripted session. One step is denied through the bridge, one allowed through the screens, and both are read back from the database. `--password` runs it against the store that asks for the calu user password |
+| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks |
+| Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`) |
+| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and two scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed and a message is sent, which the session answers. The decisions are read back from the database. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh
@@ -240,19 +303,38 @@ Three layers of tests:
 
 The end-to-end tests are skipped by `connectedDebugAndroidTest`, which gives them no server.
 
+`RecordedSessionTest` reads `app/src/test/resources/sessions/tour.json`: the answers of
+`ide.attach` and `session.history` for a session of the box's scripted server that played
+the scenario "tour" and then "stop", with every step decided. To record it again, play such a
+session in the box (the chat of the app does), then ask the box's bridge for the two answers
+and store them as `{"attach": ..., "history": ...}`. The session ids and the ids of the
+subagents' tool calls in the file change with a new recording, and the test names two of
+them.
+
 ## The code
 
 | Path (below `app/src/main/java/io/github/kadeng/calu/mobile/`) | Content |
 |---|---|
 | `rpc/RpcClient.kt` | JSON-RPC over lines, without a socket of its own |
-| `herd/Herd.kt`, `herd/BridgeHerd.kt` | what the app asks of a server, and those requests on `calu ide` |
+| `herd/Herd.kt`, `herd/BridgeHerd.kt` | what the app asks of a server for its lists, and those requests on `calu ide` |
+| `chat/SessionLink.kt` | what the chat asks of a connection (attach, the session's requests, its events), and those requests on `calu ide` |
+| `chat/ChatSession.kt`, `chat/ChatStatus.kt` | the chat with one session: it attaches, keeps the view model equal to the session's events, sends what the user does, and goes on after a lost connection; what the line above the input says |
+| `chat/LineDiff.kt` | the diff of a file from its content before and after an edit |
+| `chat/TranscriptRows.kt` | the rows of a transcript, built again only for what changed |
 | `ssh/SshKeys.kt` | the SSH forms of a P-256 key and signature, the fingerprint |
 | `ssh/KeyVault.kt` | the app's key in the Android Keystore |
 | `ssh/SshBridge.kt` | the SSH connection, the host key check, `calu ide` on an exec channel |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
 | `notify/` | the notifications and the foreground service |
-| `ui/` | the screens (Jetpack Compose) |
+| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text |
+
+The view model of a session (the transcript, the tool calls with their decisions, the
+escalations, built from the session's events) is not the app's own code. The Gradle module
+`sessionview` compiles it from the PyCharm plugin's shared module
+(`extensions/jetbrains/shared`: the packages `json` and `state`, and five files of `chat` and
+`logic`), so the phone and the IDE show a session from the same reducer. Its tests are the
+PyCharm plugin's. `sessionview/build.gradle.kts` lists the files.
 
 Libraries, all pinned: ConnectBot's SSH library (`org.connectbot:sshlib`, Apache-2.0),
 kotlinx-serialization, kotlinx-coroutines, Jetpack Compose with Material 3.
@@ -268,3 +350,10 @@ kotlinx-serialization, kotlinx-coroutines, Jetpack Compose with Material 3.
 - A change of network (Wi-Fi to mobile data) on a device. The reconnect is tested with a
   scripted connection that ends, not with a real network.
 - Android 12 to 15. The app is built for them (`minSdk 31`), and only Android 16 ran.
+- The chat with a real Claude Code session. It ran against the sessions of calu's scripted
+  test server, through the real bridge. Their events have the real shapes: a streamed answer,
+  an edit with its diff, subagents, a question, more than 500 tool calls in one transcript.
+  A session of many hours, a diff of a very large file and the pace of a real model were not
+  seen.
+- How smoothly a long transcript scrolls on a phone. The emulator draws without a graphics
+  processor, and the app was a debug build.

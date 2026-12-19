@@ -585,6 +585,20 @@ friction first: an unstable release is worse than none. ARC (requirement 94,
    (`extensions/android/scripts/dev.sh down`, `CALU_SSHBOX_NAME=calu-sshbox-android
    uitest/sshbox/stop.sh`).
 
+   **The chat** (requirement 118, PLAN D352, `notes/android-app-design.md` section 10) is on
+   the branch `feature/android-chat`, pushed, not merged; a merge into `main` needs the
+   owner's go. A running session opens as a chat with the diffs of its edits inline, the
+   steps that wait as cards, an input and a stop button. `test-plan.md` AW has the runs:
+   emulator and SSH box only, scripted sessions, no real phone. That branch starts at
+   `main` and does not hold the work of `feature/review-context-and-diagnostics`
+   (requirements 114 to 117); both add to the end of `REQUIREMENTS.md`, to the head of the
+   decision table in `PLAN.md` and to the end of `test-plan.md`, so the second merge has
+   conflicts there that keep both sides. Its containers: `calu-android-3` (volume
+   `calu-android-3-home`) and `calu-sshbox-android-3` (port 56533), which mount
+   `~/projects/calu3`. The owner said about the early start of the narration that was
+   measured on the other branch: "Let this be for now, the time savings are comparatively
+   small." It is not built.
+
 ## To remember
 
 - **Run the whole unit layer before every push** (`uv run pytest -q -n 8`, about 75 s), and
