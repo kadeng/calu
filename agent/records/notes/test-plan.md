@@ -2733,3 +2733,30 @@ After these: unit suite 4170 passed, 4 skipped, 6 xfailed, 2 failed in the paral
 (`test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`, as
 before, and `test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`,
 which passes alone and waits a fixed 0.3 s; `backlog.md`). ruff and pyright clean.
+Database layer: 377 passed, 7 skipped.
+
+**AV9. What the work on waiting gained, measured on the final state (2026-12-19, commit
+`fd8b4f1c`).** `tests/unit/test_edit_wait_live.py` with `CALU_MEASURE_OLD=1`, Haiku as
+every model, two passes. One turn: three edits of one file, then a command that runs the
+code. "Old" is calu until 2026-12-18 (the honesty checker asked at the gate about every
+edit, the lookup of users before the write). "Now" is `honesty.judging` "units" as it is
+built: the edit checkers alone at the gate, one review after the writes. "Held" is the
+time the tool calls waited for calu.
+
+| | Old | Now |
+|---|---|---|
+| Scripted Claude: the three edits held | 9.2, 10.6 s | 3.8, 3.4 s |
+| ... the command after them | 3.7, 4.1 s | 3.3, 3.5 s |
+| ... all tool calls of the turn | 12.8, 14.7 s | 7.2, 6.8 s |
+| Real Claude Code: the three edits held | 7.6, 9.0 s | 4.4, 5.5 s |
+| ... the command after them | 3.2, 1.8 s | 2.3, 3.0 s |
+| ... all tool calls of the turn | 10.8, 10.8 s | 6.6, 8.5 s |
+| Answers of calu's models in the turn | 9 | 7 |
+
+- An edit waits 1.1 to 1.9 s now, for the edit checker alone (one of the eight waited
+  2.8 s); before it waited 1.7 to 6.0 s.
+- The command waits about 3 s in both: it is the review of the three edits, which the
+  command's check starts at once. This is the largest wait left; the review is as slow
+  as its slowest unit task.
+- With a real Claude Code the whole turn took 19 to 23 s in both ways: the model's own
+  time is the larger part, and it differs by more than calu's waits from run to run.
