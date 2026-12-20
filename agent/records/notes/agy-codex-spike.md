@@ -165,6 +165,8 @@ in the prompts is called "Warden", so that the models' answers can be searched f
 | agy, `session/fork` | The fork knew both words |
 | agy, a hook that outlives its 3 s limit | The read ran. A hook with a limit of 3600 s held a command for 45 s and then denied it |
 | agy, a subagent | The hook ran for the child's `run_command` and for its `send_message` with the report. The print-mode stream showed only that a subagent was started |
+| agy, a configuration directory of its own (2026-12-20) | `agy acp --gemini-dir <dir>` with a link to the login token file in `<dir>/antigravity-cli/` ran without a new sign-in. It loaded the hooks from `<dir>/config/hooks.json` and the settings from `<dir>/antigravity-cli/settings.json`, so nothing has to be written into the project or into the user's own configuration |
+| agy, `"toolPermission": "strict"` in that directory's settings (2026-12-20) | The client got a permission request before the read, before each command and before the edit. The request came after the hook, and also when the hook for that call had run out of time. The tool call id in the hook's input (`toolCall.id`) is the `toolCallId` of the permission request |
 
 To run them again: copy the folder to a scratch directory, create a git project `proj1`
 (Codex) and `proj2` (agy) with a file `calc.py` beside the scripts, and for the Codex hooks a
@@ -178,9 +180,8 @@ Not run, and worth a run before anything is built:
 
 - Codex: a hook for an MCP tool and for `update_plan`; the hosted web search, which the
   documentation says runs past the hooks; `PreCompact`; a turn with images.
-- agy: `toolPermission: "strict"`; how ACP labels a subagent's tool calls; a fork after a
-  given message; thought chunks; where the hook file can live without writing into the
-  project or the user's own configuration (`--app-data-dir`, a plugin, a custom agent).
+- agy: how ACP labels a subagent's tool calls, and whether "strict" asks for them too; a
+  fork after a given message; thought chunks.
 - Both: the agent started as another operating system user, as calu's root arrangement
   does with Claude Code, and where its login then lives.
 
@@ -208,15 +209,18 @@ Not run, and worth a run before anything is built:
 
 1. A user's hook fails open. A crash or a timeout of calu's hook command lets the call run.
    calu's rule is the opposite: every error path ends in an escalation. Three things reduce
-   it and none removes it: a very long hook timeout, a hook command that does nothing but
-   pass bytes to calu's socket, and a check in the session that every tool call it sees in
-   the stream was decided by it.
+   it: a very long hook timeout, a hook command that does nothing but pass bytes to calu's
+   socket, and a check in the session that every tool call it sees in the stream was decided
+   by it. The probe of 2026-12-20 found what removes it for the calls it covered: with
+   `"toolPermission": "strict"` agy asks the client before every tool call, after the hook
+   and also when the hook failed, and a question nobody answers lets nothing run.
 2. A person's rejection over ACP ends the turn without a word to the model. The hook that
    waits avoids this, as for Codex.
 3. No `SubagentStop` and no `PreCompact`. The subagent's report can be reviewed at its
    `send_message` call.
 4. The hook file belongs to the workspace (`.agents/hooks.json`) or to the user's
-   configuration. Claude Code and Codex let calu keep everything outside the project.
+   configuration, unless agy gets a configuration directory of its own (`--gemini-dir`),
+   which worked in the probe of 2026-12-20 with the login token linked into it.
 5. Two things the design would rest on are not in the public documentation: the system
    prompt append and the `autoReview` metadata. The changelog shows changes to hook
    behaviour in almost every release, among them the switch to fail-open.
