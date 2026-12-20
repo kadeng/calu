@@ -2621,3 +2621,14 @@ State left behind: the containers `calu-android-3` (volume `calu-android-3-home`
 `~/project`, `~/chat-project`, `~/phone-project`, `~/many` and `~/essay`. Both can be removed
 (`CALU_ANDROID_NAME=calu-android-3 extensions/android/scripts/dev.sh down`,
 `CALU_SSHBOX_NAME=calu-sshbox-android-3 uitest/sshbox/stop.sh`).
+
+### AX. The spike on Codex and Antigravity CLI, the Mistral 5 models, and the review of the harness design (2026-12-19 and 20, branch `spike/agycodex`)
+
+Nothing in `src/` changed on this branch, so no test layer was run beyond the document
+checks. What was run instead, each with its own record:
+
+| What | Record |
+|---|---|
+| Probes of `codex app-server` and of `agy` (print mode, ACP, hooks, a configuration directory of its own, the "strict" permission setting) against the installed programs, with the cheapest model of each | `agy-codex-spike.md`, section 5; scripts in `scripts/manual/spike_agycodex/` |
+| Mistral 5 Nano and Flash as narrator, checker and honesty model on the shipped cases | `mistral-5-eval-2026-12-19.md` |
+| A second opinion on the harness design (Gemini Neon, high, plan mode, read-only tools, in a worktree at `c6e6dfcf`): 11 findings, each checked against the code | `harness-abstraction-design.md`, appendix B |

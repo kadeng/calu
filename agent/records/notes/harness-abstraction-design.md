@@ -2,7 +2,8 @@
 
 Design for requirement 119 (2026-12-20). Status: proposal for review, nothing built. It
 builds on the spike in `agy-codex-spike.md` and on two inventories of the code as it stands
-at `26c7285d`.
+at `26c7285d`. A read-only review by Gemini Neon is worked in; the appendix says what it
+found.
 
 The goal in one paragraph: calu should supervise a **coding harness**, and Claude Code
 should be one implementation of it. Two more follow, in this order: Antigravity CLI (`agy`),
@@ -10,9 +11,9 @@ wrapped the way we wrap Claude Code today, and a harness of our own on Pydantic 
 brings ChatGPT-plan models, Gemini with an API key, Fireworks and others. Sessions on
 different harnesses should be able to talk to each other over ARC. Codex is out.
 
-The first deliverable is a refactoring with no change in behaviour: after it, Claude Code is
-still the only harness, and everything outside one adapter package calls an abstract
-interface.
+The first deliverable is a refactoring: after it, Claude Code is still the only harness, and
+everything outside one adapter package calls an abstract interface. It changes behaviour in
+one small, named place (4.2) and nowhere else.
 
 ## 1. What's in the way today
 
@@ -28,10 +29,11 @@ It isn't, because knowledge of Claude Code leaked past the seam in four ways:
    the runner and `policy.py` quote a tool name; `tool_input["command"]` is read in 19
    places and `["file_path"]` in 16. `agy` calls the same things `run_command` with
    `CommandLine` and `edit_file` with `Path`, `Target`, `Replacement`.
-2. **What an edit will write.** Honesty, the checker's diff and the client's diff each work
-   out the file's content after an `Edit`, `Write` or `MultiEdit` from the call's input.
-   That logic exists three times (`honesty.expected_edit`, `render._edited_contents`,
-   `steps.edit_place`), all for Claude Code's edit semantics.
+2. **What an edit will write.** Honesty and the checker's diff each work out the file's
+   content after an `Edit`, `Write` or `MultiEdit` from the call's input
+   (`honesty.expected_edit`, `render._edited_contents`), a third function finds the edited
+   lines (`steps.edit_place`), and the terminal client has a fourth reading of the same
+   fields. All of it is written for Claude Code's edit semantics.
 3. **Claude Code as an installed program.** Its settings files, its login, its `~/.claude`
    directory, its sandbox settings, its permission modes, its transcripts and its error
    texts are read in `preflight`, `doctor`, `launch`, `asuser`, `cli`, `wizard`,
@@ -64,9 +66,9 @@ Packages, as you named them, under `src/calu/`:
 
 | Package | Holds | May import |
 |---|---|---|
-| `calu.harness.api` | The protocols (`Harness`, `Runner`, `ToolGate`), the plain data they exchange (`ToolCall`, `SessionSpec`, `Capabilities`, `Fork`, `GateResult`, `HumanAnswer`), the exceptions | `calu.protocol.messages`, `calu.checkers.model`; no adapter, no SDK |
+| `calu.harness.api` | The protocols (`Harness`, `Runner`, `ToolGate`, `ToolVocabulary`), the plain data they exchange (`ToolCall`, `SessionSpec`, `Capabilities`, `Fork`, `GateResult`, `HumanAnswer`), the exceptions | `calu.protocol.messages`, `calu.checkers.model`; no adapter, no SDK |
 | `calu.harness.registry` | Which harnesses exist, by name; loads an adapter on first use | adapters, lazily |
-| `calu.harness.adapters.claude` | Everything that knows Claude Code: today's `calu/claude/`, the launcher, the settings-file checks, the sandbox settings, the plugin loading, the login, the code-question engine, the wizard, its tool vocabulary and tool descriptions | `claude_agent_sdk`, `calu.harness.api`, core helpers |
+| `calu.harness.adapters.claude` | Everything that knows Claude Code: today's `calu/claude/`, the program's path and environment, the settings-file checks, the sandbox settings, the plugin loading, the login, the code-question engine, the wizard, its tool vocabulary and tool descriptions, its settings model | `claude_agent_sdk`, `calu.harness.api`, core helpers |
 | `calu.harness.adapters.antigravity` | The ACP client, the hook bridge, agy's vocabulary (section 10) | `calu.harness.api`, core helpers |
 | `calu.harness.adapters.pydantic_ai` | The thin adapter over our own loop | `calu.harness.pydantic_ai` |
 | `calu.harness.pydantic_ai` | The agent loop itself: tools, context, storage (section 11) | Pydantic AI |
@@ -77,10 +79,13 @@ a top-level `harness` package. Say so if you meant the latter.
 
 Three rules keep the boundary honest, and a test enforces each (section 8, T5):
 
-- `claude_agent_sdk` is imported only below `calu.harness.adapters.claude`.
+- `claude_agent_sdk` is imported, or looked up by name (`launch.py` does a `find_spec` on
+  it today), only below `calu.harness.adapters.claude`.
 - Nothing imports `calu.harness.adapters.*` except `calu.harness.registry` and two
   composition roots: `calu.config` (the adapters' settings models) and `calu.cli` (commands
-  that belong to one harness, such as `calu wizard`).
+  that belong to one harness, such as `calu wizard`). The `__init__.py` files of
+  `calu.harness` and its sub-packages import nothing, so that `import calu.config` doesn't
+  pull in an SDK; `test_startup_imports.py` checks that already and gets the new packages.
 - Outside the adapters, no code quotes a harness's tool name or reads a tool input by a
   harness's field name.
 
@@ -88,15 +93,22 @@ Three rules keep the boundary honest, and a test enforces each (section 8, T5):
 
 ### 3.1 `Runner`: one run of the agent
 
-This is today's `ClaudeRunner`, renamed and otherwise unchanged: `run(gate, sink, resume_id,
-fork, session_id)`, `wait_ready`, `send(text, priority, images)`, `send_note`, `interrupt`,
-`stop`, `side_question`, `context_usage`, `usage_report`, `set_model`, `set_mode`, plus the
-attributes `session_id`, `agents`, `mode`. `ToolGate`, `EventSink`, `Verdict`, `GateResult`,
-`HumanAnswer`, `Fork`, `Priority` and `UsageReport` move with it into `calu.harness.api`
-unchanged. Keeping the shape is deliberate: 41 test files drive a session through
-`make_session`, and they shouldn't notice.
+This is today's `ClaudeRunner` with two names changed, because "permission mode" is Claude
+Code's term: `run(gate, sink, resume_id, fork, session_id)`, `wait_ready`, `send(text,
+priority, images)`, `send_note`, `interrupt`, `stop`, `side_question`, `context_usage`,
+`usage_report`, `set_model`, `set_mode` (was `set_permission_mode`), and the attributes
+`session_id`, `agents`, `mode` (was `permission_mode`), `capabilities`. `ToolGate` with its
+five methods, `EventSink`, `Verdict`, `GateResult`, `HumanAnswer`, `Fork`, `Priority`,
+`UsageReport`, the three runner exceptions and `NOT_FROM_USER` move with it into
+`calu.harness.api` unchanged. Keeping the shape is deliberate: 41 test files drive a session
+through `make_session`, and they shouldn't notice.
 
-A few contracts are implicit today and become written ones, because ARC and the checkers
+Three helpers that sit beside the protocol today are Claude Code's own and go into its
+adapter instead: `hook_decision` (how a verdict becomes a hook answer), `runs_in_background`
+(Claude Code's default for a subagent) and `joined_run` (how Claude Code joins queued
+messages when it replays them).
+
+Some contracts are implicit today and become written ones, because ARC and the checkers
 rely on them and a new adapter has to meet them:
 
 | Contract | Why it matters |
@@ -104,11 +116,13 @@ rely on them and a new adapter has to meet them:
 | The gate is asked before every tool call of every agent, and a call the gate didn't approve doesn't run | the product |
 | `Verdict.PASS` means "calu has no objection". A harness with an approval instance of its own behind the gate (Claude Code's auto mode) lets that decide; one without treats PASS as ALLOW | today `hook_decision` encodes this for Claude Code only |
 | A DENY's `reason` and an allowed call's `context` reach the agent that made the call; `main_note` reaches the main agent | checker remarks, ARC notes |
-| Every text calu puts into the conversation comes back once as `UserInput` with source `NOT_FROM_USER`; only text sent with `send` comes back as the user's | checkers accept only the user's words as authorization; ARC confirms delivery from the echo |
+| When a text calu put into the conversation has reached the agent, the runner reports it once as `UserInput` with source `NOT_FROM_USER`, with the text as calu sent it. Only text sent with `send` is reported as the user's | checkers accept only the user's words as authorization; ARC settles a delivery when it sees its own text come back. Claude Code replays such text itself; an adapter whose program doesn't must report it when it knows the text was delivered |
 | `send_note` starts a turn when none runs | ARC wakes an idle session with it |
+| The main agent's finished text arrives as `AssistantText` with `agent_id` None | ARC reads the `/arc` lines out of it |
+| `session_id` is set before `wait_ready` returns. The `session_id` argument of `run` is a wish: a harness that names its conversations itself ignores it | the session records the id and syncs ARC right after `wait_ready`; `agy` assigns its own ids |
 | Every turn the agent ends is reported with exactly one `turn.result` | the session's busy state |
 | A sink that raises never ends the stream | already written down |
-| `Runner.gate_budget_s`: how long `pre_tool_use` may take before the harness gives up on the call; `None` for no limit | the lock waits in `tool_gate.py` budget against Claude Code's 900 s hook timeout today |
+| `gate_budget_s`: how long `pre_tool_use` may take before the harness gives up on the call; None for no limit | the lock waits in `tool_gate.py` and the cap on `pause_timeout_s` (780 s) are both derived from Claude Code's 900 s hook timeout today |
 
 ### 3.2 `Harness`: the adapter as a whole
 
@@ -120,53 +134,88 @@ class Harness(Protocol):
     name: str            # "claude", "antigravity", "pydantic_ai"; stored with each session
     agent_name: str      # "Claude": how calu's texts name the agent
     product_name: str    # "Claude Code"
-    capabilities: Capabilities
     tools: ToolVocabulary                       # section 4
+    def capabilities(self, config: Config) -> Capabilities: ...   # before a run; a runner reports its own
     def runner(self, spec: SessionSpec) -> Runner: ...
     def start_findings(self, spec: SessionSpec) -> list[Finding]: ...   # warnings and blockers
+    def failure_hint(self, error: str, config: Config) -> str: ...      # what to do when a run fails
+    settings: SettingsBridge                    # the adapter's section of the configuration
     installation: Installation                  # program, version, login, doctor findings
     conversations: ConversationArchive | None   # conversations the harness keeps itself
-    questions: QuestionEngines | None           # read-only code questions (requirement 89)
+    open_question_engine: OpenEngine | None     # read-only code questions (requirement 89)
 ```
 
-`SessionSpec` is what today's `RunnerFactory` call and the `SdkRunner` constructor take,
+**`SessionSpec`** is what today's `RunnerFactory` call and the `SdkRunner` constructor take,
 made explicit:
 
 | Field | Today |
 |---|---|
 | `workspace` | positional |
-| `settings` | the adapter's own section of the configuration (`config.claude`) |
-| `model`, `effort`, `report_verbosity` | written into `config.claude` by `lifecycle.start` before the factory runs |
-| `system_append` | `BRIEFING` plus the reporting part, built by the core |
-| `hidden_env`, `pass_env` | names the agent's process must not see, and extra ones it gets |
+| `config` | the whole configuration; the adapter reads its own section from it |
+| `model`, `effort` | written into `config.claude` by `lifecycle.start` before the factory runs |
+| `system_append` | what calu appends to the system prompt: the briefing and the reporting instruction, built by the core. The adapter may put a fixed sentence of its own in front (Claude Code's `CLAUDE_APPEND`) |
+| `hidden_env` | names the agent's process must not see |
 | `run_as` | the user the agent runs as (D206, D207) |
-| `skills` | directories in the Agent Skills format; today the `code-honesty` plugin |
 | `tool_routes` | the configured routes, so a tool named there isn't reported as unknown |
 
-`Installation` gathers what `doctor`, `preflight`, `cli` and `asuser` ask Claude Code today:
-where the program is and which version, whether somebody is signed in, the command line of
-a login, where the harness keeps its login and conversations for a given user (so that
-`asuser` can give a bare uid a home and the sandbox can hide the credentials), and its
-findings for `calu doctor`. `ConversationArchive` is `calu.claude.transcripts` behind five
-functions (list for a directory, user inputs, turn texts, the unwitnessed turn of a resume,
-"does this conversation exist here").
+Two things I first had in the spec don't belong there. `pass_env` is already in the
+adapter's settings. And the `code-honesty` skill stays what it is, a Claude Code plugin
+directory that the Claude adapter loads; another adapter loads the `SKILL.md` directory
+inside it its own way. A neutral "list of skills" in the spec would be an abstraction over
+one user.
+
+**`SettingsBridge`** exists because the core reads and writes more of `config.claude` than
+it looks like. These are all the places, and what each becomes:
+
+| The core does today | Becomes |
+|---|---|
+| reads `claude.model`, `effort`, `report_verbosity` for the snapshot, the trace header, the session row | `settings.agent(config) -> AgentSettings(model, effort, report_verbosity)` |
+| writes them at a start, on `/model`, on a settings reload | `settings.with_agent(config, model=…, effort=…, report_verbosity=…) -> Config` |
+| applies the project's network policy with `claude.sandbox.with_policy(policy)` (`store/config.py`) | `settings.with_network_policy(config, policy) -> Config` |
+| reads `require_auto_mode` and stores `permission_mode` for later starts (`session/requests.py`) | the runner's `set_mode` refuses, and `settings.with_mode(config, mode) -> Config` stores |
+| holds the conversation's own `claude.effort` and `claude.report_verbosity` (`conversation_settings.py`) | the keys stay as they are in the first phase (section 13, Q3); the module reads and writes them through the bridge |
+| reads `claude.sandbox.*` for warnings and for `calu setup`'s sandbox choice | the adapter's `start_findings` and `installation` |
+
+**`Installation`** gathers what `doctor`, `preflight`, `cli`, `asuser` and `containers` ask
+Claude Code today. It has three kinds of findings, as `doctor` has them now (for the
+machine, for a workspace, for a database login), the program's path and version, whether
+somebody is signed in, and the login as an action: either a command line to run (Claude
+Code: `claude auth …`) or a coroutine (an OAuth flow in our own harness later). It also
+says where the harness keeps its login and conversations for a given user. `asuser` uses
+that to give a bare uid a home (`/var/lib/calu/claude/<uid>` today) and to point
+`CLAUDE_CONFIG_DIR` at it, and the sandbox uses it to hide the credentials file.
+
+**`ConversationArchive`** is `calu.claude.transcripts` behind an async interface, and it
+owns three decisions the core makes today with Claude Code's rules:
+
+- which stored conversations can be resumed (`herd.stored_conversations` drops every one
+  that isn't in Claude Code's transcript list);
+- where a fork before turn N cuts (`_fork_point` in `run.py` and `herd.py` builds Claude
+  Code's pair of transcript uuids);
+- what a valid conversation id looks like (`serve.py`, `cli.py` and `run.py` require a
+  UUID).
+
+Its other functions are the ones the transcripts module has: list for a directory, user
+inputs, turn texts, the unwitnessed turn of a resume.
 
 Two things the session does today by reading Claude Code's own words move into the adapter
 as typed signals: the login hint (`"please run /login"` in a text) becomes a `Log` event the
 adapter emits itself, and the refused fork (`"Resume rejected by --resume-drops-turn:"`)
-becomes an exception `ForkRefused`.
+becomes an exception `ForkRefused`. The hint the session appends to every failed start
+(`CLAUDE_SETUP_HINT`, `BEDROCK_HINT`) comes from `failure_hint`.
 
 ### 3.3 `Capabilities`: what a harness can't do
 
 Neither `agy` nor our own loop has a side question, and only Claude Code has permission
-modes with these names. Rather than letting each client find out by failing, a harness
-states what it has, and the session snapshot carries it to the clients:
+modes with these names. A harness states what it has. A runner states it again for its run,
+because in our own harness some of it depends on the model (no token counting on a
+ChatGPT plan, for one).
 
 | Capability | Claude Code | Used by |
 |---|---|---|
 | `side_questions` | yes | `/btw`, the status bar |
-| `usage_report`, `context_usage` | yes | `/usage`, the context meter |
-| `model_switch` | yes | `/model` |
+| `usage_report`, `context_usage`, `rate_limits` | yes | `/usage`, the context meter |
+| `model_switch`; the models and efforts on offer | yes; the aliases and "low" to "max" that `serve.py`, the TUI and the web hard-code today | `/model`, `/effort`, the start dialogs |
 | `modes` | `default`, `acceptEdits`, `auto`, with the refused ones and why | `/mode`, the ACP adapter's mode option |
 | `own_approval` | yes (auto mode) | what PASS means; `require_auto_mode` |
 | `subagents`, `background_subagents` | yes | agent lists, the relay to a background subagent |
@@ -178,8 +227,11 @@ states what it has, and the session snapshot carries it to the clients:
 | `own_sandbox` | yes | the "Sandbox:" line, the sandbox findings |
 | `slash_commands` | `/compact`, `/clear`, `/context`, `/cost` | the clients' command lists |
 
-A request for something the harness lacks is refused with one sentence that names the
-harness. Clients hide what isn't there.
+In the first phase this is internal: the session asks the runner and refuses, with one
+sentence that names the harness, what it doesn't offer. The clients don't change. The
+terminal client already has a table of optional functions it derives from `state.get`
+(`tui/capabilities.py`); when the second harness arrives the server sends its capabilities
+in the snapshot and that table reads them, under the keys it already uses.
 
 ## 4. Tool calls in calu's own terms
 
@@ -188,9 +240,9 @@ behaviour.
 
 ### 4.1 The model
 
-Every adapter turns its tool call into a `ToolCall` when it builds the `Step`. The raw name
-and input stay with it: they're what's stored, what people see, and what a checker reads
-when calu has no special rendering.
+Every tool call gets a `ToolCall`, built by the harness's vocabulary from the raw name and
+input. The raw pair stays with it: it's what's stored, what people see, and what a checker
+reads when calu has no special rendering.
 
 ```python
 class ToolKind(StrEnum):
@@ -201,101 +253,133 @@ class ToolCall:
     kind: ToolKind
     name: str                      # the harness's own name: "Bash", "run_command"
     raw: Mapping[str, Any]         # the input as the agent sent it
-    command: Command | None        # COMMAND: line, description, background, asks_outside_sandbox
-    change: FileChange | None      # EDIT: path, and whole content or a list of replacements
-    read: FileRead | None          # READ, SEARCH: paths, line range, pattern
-    agent: AgentCall | None        # AGENT_*: description, prompt, type, background, isolation, to, report
-    questions: tuple[Question, ...]  # QUESTION: header, question, options, multi_select
-    paths: tuple[PathUse, ...]     # every path the call names, each marked read or write
+    subject: str                   # one line that names what the call is about
+    command: Command | None        # COMMAND
+    change: FileChange | None      # EDIT
+    read: FileRead | None          # READ, SEARCH
+    agent: AgentCall | None        # AGENT_*
+    questions: tuple[Question, ...]  # QUESTION
+    paths: tuple[PathUse, ...]     # every path the call names
     unsupervised: Literal["remote", "persistent"] | None
-    unchecked_by_default: bool     # the adapter vouches that this tool changes nothing (today's READ_ONLY_TOOLS)
-    never_executes: bool           # today's NEVER_EXECUTES
+    flags: frozenset[Flag]
 ```
+
+| Part | Fields | Which reader needs it |
+|---|---|---|
+| `Command` | `line`, `description`, `background`, `asks_outside_sandbox`, `watch` (a command that is watched, not just run: Claude Code's `Monitor`), `timeout_ms` | shell parser, rules, checkouts, locks, write sets, commit classification; `watch` keeps today's `Bash`-only checks apart from `Monitor` |
+| `FileChange` | `path`, and one of: `whole` (the new content), `replacements` (a list of old, new, every-occurrence), or neither for a change calu can't describe (a notebook cell, with `cell`) | edit checker, honesty, diffs, file locks; `whole` is asked for in three places |
+| `FileRead` | `paths`, `first_line`, `line_count` (with the tool's own default filled in: 2000 lines for `Read`), and for a search `pattern`, `pattern_is_glob`, `only_files` (a filter such as `Grep`'s `glob`), `reads_contents` | read rules, the directory-search check, `file.read` for the spectator |
+| `AgentCall` | `description`, `prompt`, `type`, `background` (with the harness's default filled in), `isolation` (`"worktree"`, `"remote"`, None), `to` (for a message), `report` (for a hand-back) | task review, result review, agent list, checkouts |
+| `Question` | `header`, `question`, `options` (each `label`, `description`), `multi_select` | escalations with questions, the clients |
+| `PathUse` | `path`, `write`, `recursive`, `include_ignored` | the rule engine; the two flags are what `DesignSync` needs |
+| `Flag` | `UNCHECKED_BY_DEFAULT` (today's `READ_ONLY_TOOLS`), `NEVER_EXECUTES`, `WRITES_NO_PROJECT_FILE` (three different sets today), `CREATES_WORKTREE` (`EnterWorktree`), `DISCARDS_WORKTREE` (`ExitWorktree` with `discard_changes`) | routing, the "executes project code" default, the write scope, checkouts, the `worktree_force_remove` rule |
 
 | Kind | Claude Code | agy (section 10) | What the core does with it |
 |---|---|---|---|
-| `COMMAND` | `Bash`, `Monitor` | `run_command` | shell parser, rules for commands, checkouts, locks, write sets, commit classification |
+| `COMMAND` | `Bash`, `Monitor` with a command | `run_command`, input to a running command | shell parser, rules for commands, checkouts, locks, write sets, commit classification |
 | `EDIT` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | `edit_file`, `write_file` | edit checker, honesty, diff for clients, file locks |
 | `READ` | `Read`, `NotebookRead` | `read_file` | read rules, `file.read` for the spectator |
-| `SEARCH` | `Grep`, `Glob`, `LS` | `grep_search`, `find_by_name`, `list_dir` | read rules, the directory-search check |
+| `SEARCH` | `Grep`, `Glob`, `LS` | `grep_search`, `find_by_name`, `list_dir` where a session has them | read rules, the directory-search check |
 | `AGENT_START` | `Agent`, `Task` | `invoke_subagent` | task review, agent list, worktree isolation |
 | `AGENT_MESSAGE` | `SendMessage` | `send_message` to a child | task review of the message |
 | `AGENT_REPORT` | `SubagentHandback` | `send_message` to the parent | result review before the report is handed on |
 | `QUESTION` | `AskUserQuestion` | `ask_question` | escalation with questions |
 | `WEB` | `WebFetch`, `WebSearch` | `search_web`, `read_url_content` | never executes project code |
-| `OTHER` | everything else, MCP tools | everything else | the command checker reads the raw input with the adapter's description of the tool |
+| `OTHER` | everything else, MCP tools, `Monitor` without a command | everything else | the command checker reads the raw input with the adapter's description of the tool |
 
-`Step` keeps `tool_name` and `tool_input` (they equal `call.name` and `call.raw`) and gains
-`call`. Readers move from `step.tool_name in EDIT_TOOLS` to `step.call.kind is
+**How a `Step` gets its call.** `Step` keeps `tool_name` and `tool_input`, gains
+`harness: str = "claude"`, and has a property `call` that asks that harness's vocabulary
+(`vocabulary.call(name, input, cwd)`). So the 211 places in the tests that build a
+`Step(tool_name="Bash", …)`, the evaluation cases, the stored steps and the steps calu
+builds itself all get a call without being touched, and a stored step is decoded by the
+harness it came from. Readers move from `step.tool_name in EDIT_TOOLS` to `step.call.kind is
 ToolKind.EDIT`, and from `step.tool_input.get("file_path")` to `step.call.change.path`.
 
-Steps that calu builds itself (a person's save in an editor, a changed decoy, an evaluation
-case) ask the session's vocabulary for the call: `vocabulary.whole_file(path, content)`
-returns what that harness's own write tool would look like. For Claude Code that's the
-`Write` these steps are today, so the checkers read the same text as before.
+The session also looks at tool calls that never were a `Step`: the `ToolUse` events of the
+stream (`events.py` records a subagent when the name is in `AGENT_TOOLS`, and emits
+`tool.files` for `Bash`). It asks the same vocabulary.
+
+Steps that calu builds itself (a person's save in an editor, a changed decoy) ask the
+vocabulary for the harness's own write: `vocabulary.whole_file(path, content)`. For Claude
+Code that's the `Write` these steps are today, so the checkers read the same text as
+before. Two names calu invented itself stay in the core: the pseudo tools `SubagentResult`
+and `Review`.
+
+The vocabulary has four more jobs that are per program by nature: `describe(name)` (today's
+`tool_docs.py`), the unknown-tool list, turning the paths in a raw input relative to the
+workspace and back (`steps.workspace_relative_input`, used by the evaluation cases), and
+the sentence that tells the main agent how to pass a message on to a background subagent
+(`RELAY_TEMPLATE`, which names Claude Code's `SendMessage`).
 
 ### 4.2 One function for what an edit leaves
 
-`FileChange` is either the whole new content or a list of replacements `(old, new,
-every_occurrence)`, and it has one method:
+`FileChange` has one method:
 
 ```python
 def result(self, before: str | None) -> str | None:
     """The file's text after the change, or None if calu can't say."""
 ```
 
-The three implementations collapse into this. "Can't say" already has a meaning in calu: an
-edit whose result isn't known in advance is checked after its write (`changes.check_edits`
-"after") and counts as unreviewed for honesty until then. So an adapter maps its edit tool
-onto replacements **only if the tool's matching rules are the same**, and otherwise returns
-a change that can't be predicted. That keeps a harness with a fuzzier edit tool correct at
-the price of later checks, instead of wrong.
+It's pure: the caller supplies `before`, read the way that caller reads today (honesty with
+its bounded, symlink-refusing read; the renderer with its own, or from `Step.prior_text`).
+"Can't say" already has a meaning in calu: an edit whose result isn't known in advance is
+checked after its write (`changes.check_edits` "after") and counts as unreviewed for
+honesty until then. So an adapter maps its edit tool onto `replacements` **only if the
+tool's matching rules are the same**, and otherwise leaves the change undescribed. That
+keeps a harness with a different edit tool correct at the price of later checks, instead of
+wrong.
 
-The three don't fully agree today, so the merge isn't free. `honesty.expected_edit` is
-strict, because calu verifies a file only at exactly that content. `render._edited_contents`
-is lenient, because it only draws a diff for a checker:
+`honesty.expected_edit` and `render._edited_contents` both collapse into this.
+`steps.edit_place` doesn't: it names the lines an edit touches for a checker's note, by
+searching the file for the old or the new text, and stays a separate function over the same
+`FileChange`.
+
+The two that merge don't agree today. `expected_edit` is strict, because calu verifies a
+file only at exactly that content. `_edited_contents` is lenient, because it only draws a
+diff for a checker:
 
 | Input | `honesty.expected_edit` | `render._edited_contents` |
 |---|---|---|
-| `old_string` is `""` and the file isn't empty | no result | inserts `new_string` at the start |
+| `old_string` is `""` and the file isn't empty | no result | inserts `new_string` at the start; with `replace_all`, between every two characters |
+| `old_string` is `""` and there's no file | `new_string` | no result |
 | `content`, `old_string` or `new_string` isn't a string | no result | converted with `str()` |
 | `replace_all` is a truthy non-boolean | first occurrence only | every occurrence |
 | a `MultiEdit` with an empty `edits` list | no result | the file unchanged |
-| the file isn't UTF-8 | no result (`Edit`, `MultiEdit`) | no result |
+| an `edits` entry that isn't an object | no result | raises |
+| `old_string` occurs more than once, no `replace_all` | first occurrence | first occurrence |
 
-`FileChange.result` takes the strict rules, and the adapter builds a `FileChange` only from
-a well-formed input. In the four rows where the two differ, the checker is then shown the
+`FileChange.result` takes the strict rules, and the vocabulary builds `replacements` only
+from a well-formed input. In the rows where the two differ, the checker is then shown the
 raw input (as it is today for an edit that doesn't apply) instead of a diff of something
-the tool wouldn't do. That's a change in what a checker reads, in malformed cases only, and
-it's the one intended change of the first phase. A test pins each row before and after
-(section 8, T6), with the three old functions kept in the test tree as oracles.
+the tool wouldn't do. That's the one intended change of the first phase, in malformed cases
+only. A test pins each row before and after (section 8, T6), with the two old functions
+kept in the test tree as oracles.
 
 ### 4.3 What stays per harness, on purpose
 
 | Thing | Where it goes | Why |
 |---|---|---|
-| Which tools run without a checker (`READ_ONLY_TOOLS`) | `unchecked_by_default` from the adapter | It's a judgement about each tool of one program |
-| Tool descriptions for the command checker (`tool_docs.py`, 274 lines) | `ToolVocabulary.describe(name)` | Text about one program's tools |
-| Unknown-tool warning (`KNOWN_TOOLS`, `unknown_tools`) | the adapter | Its tool list |
-| Rules for single tools (`DesignSync`, `ExitWorktree`, the `Grep` glob) | the adapter states the paths and flags; the rule engine reads `paths` | One program's tools |
-| Where the harness puts worktrees (`.claude/worktrees`) | `Harness.worktrees_dir` | A path convention |
-| The "Sandbox:" sentence for a command | `Runner.isolation_note(call)` | Depends on that harness's sandbox |
+| Which tools run without a checker (`READ_ONLY_TOOLS`) | the flag `UNCHECKED_BY_DEFAULT` from the vocabulary | It's a judgement about each tool of one program |
+| Tool descriptions for the command checker (`tool_docs.py`, 274 lines) | `vocabulary.describe(name)` | Text about one program's tools |
+| Unknown-tool warning (`KNOWN_TOOLS`, `unknown_tools`) | the vocabulary | Its tool list |
+| Rules for single tools (`DesignSync`, `ExitWorktree`, the `Grep` glob) | the vocabulary states `paths` and flags; the rule engine reads those | One program's tools |
+| Where the harness puts worktrees (`.claude/worktrees`) and scheduled tasks (`.claude/scheduled_tasks.json`) | the vocabulary; a write to the second marks the call `unsupervised` | Path conventions |
+| The "Sandbox:" sentence for a command | `vocabulary.isolation_note(call, config)`, so it also works where no runner exists (evaluations, unit tests) | Depends on that harness's sandbox settings |
 | The literal texts of a harness's results (`HANDBACK_POINTER`, the interrupted-tool text) | the adapter | Its wording |
 | `tool_routes` in the configuration | keyed by the harness's tool names, as today | The user names tools as they see them |
 | Stored steps, escalation contexts, evaluation cases | raw name and input, as today, plus the harness's name | History stays readable; a case is decoded by its harness's vocabulary |
 
-### 4.4 What the clients get
+### 4.4 The clients
 
 Clients switch on tool names too: the VSCode extension and the shared Kotlin view model
-each have their own `EDIT_TOOLS`, the terminal client has `TOOL_SHORT`. They keep working
-for Claude Code untouched. The protocol gains three optional fields on the events that
-carry a tool (`tool.use`, `check.result`, `escalation.request`, stored steps): `kind`, and
-the one-line `subject` and `path` that every client derives for itself today. Clients move
-to them when the second harness arrives; nothing forces that in the first phase.
+each have their own `EDIT_TOOLS`, the terminal client has `TOOL_SHORT`, `herd.py` reads
+`tool_input->>'command'` in SQL. For Claude Code all of that keeps working untouched, and
+the first phase leaves it alone. When the second harness arrives, the events that carry a
+tool get `kind`, `subject` and `path` from the `ToolCall`, and the clients read those.
 
 The `questions` shape (`header`, `question`, `options`, `multiSelect`) is already a client
-contract, implemented in every client and in `protocol/answers.py`. It becomes calu's
-neutral question shape as it is, and adapters map onto it.
+contract, implemented in every client and in `protocol/answers.py`. It's calu's neutral
+question shape as it is; `header` and an option's `description` may be empty.
 
 ## 5. Configuration, login, files
 
@@ -307,11 +391,12 @@ a thing.
 
 **Settings.** `ClaudeConfig` and `SandboxConfig` move into the Claude adapter and stay the
 `claude` section, with every key as it is, so stored settings, `docs/CONFIGURATION.md`, the
-web form and `calu config` don't change. `calu.config` imports the adapters' settings models
-and nothing else from them. The core stops reading `config.claude.*`; it gets the three
-values it needs (model, effort, report verbosity) through the harness, and the adapter
-writes its own section. Each later harness adds a section of its own (`antigravity`,
-`pydantic_ai`).
+web form and `calu config` don't change. There's a catch: `ClaudeConfig` uses `ConfigModel`
+and the lists of secret variable names, which live in `calu.config`, and `calu.config`
+would import `ClaudeConfig` back. So those shared pieces (`ConfigModel`, `Effort`,
+`ReportVerbosity`, `PROVIDER_KEYS`, `CALU_SECRET_ENV`) first move into a small module
+without dependencies, `calu.configbase`, which both import. Each later harness adds a
+section of its own (`antigravity`, `pydantic_ai`).
 
 One coupling needs a decision of its own rather than a move: `claude.use_bedrock` also picks
 the *checkers'* default model in nine places. That's a statement about which provider the
@@ -320,16 +405,17 @@ stays, read through one function; section 13 asks what it should become.
 
 **Login and environment.** calu doesn't authenticate Claude Code; it builds the process
 environment (`_claude_env`), hides its own keys, and for another user starts Claude Code
-through the `calu-claude` launcher. All of that moves into the adapter. The launcher itself
-is generic apart from its list of kept variables (`ANTHROPIC_*`, `CLAUDE_*`), so it becomes
-`calu.harness.launch` with the keep list supplied by the adapter; the console script keeps
-its name, because existing sudo arrangements name it. `calu login` asks the harness for the
-command line.
+through the `calu-claude` launcher. The launcher's mechanics are generic (build an
+environment from an empty one, switch user, `execve`), and three things in it are Claude
+Code's: the kept variables (`ANTHROPIC_*`, `CLAUDE_*`), `CLAUDE_CONFIG_DIR`, and the search
+for the `claude` binary. The mechanics become `calu.harness.launch`, and the three come
+from the adapter. The console script keeps its name, because existing sudo arrangements
+name it. `calu login` asks the harness for the login action.
 
 **Things that stay Claude-only and say so.** `calu wizard` is Claude Code's own UI with a
 plugin, not a session; it moves into the adapter and stays a Claude Code command. The code
-questions run a throwaway Claude Code session; they sit behind `Harness.questions`, and a
-harness without them doesn't offer the feature.
+questions run a throwaway Claude Code session; the engine moves into the adapter, the
+editor bridge gets it from the harness, and a harness without one doesn't offer the feature.
 
 ## 6. Names
 
@@ -340,29 +426,36 @@ rule objects to. Renaming it (`conversation_id` fits; ARC and the temporary rule
 call it `conversation`) is mechanical but wide, and the extensions are installed separately
 from calu, so the protocol would send both names for a while.
 
-I'd do it as the last step of the first phase, separately committed, and only if you want it
-(section 13, Q2). Until then the docstrings say what the field holds. The same goes for
-`claude_usage` in the usage panel and `set_claude_session` in the store.
+It buys nothing while Claude Code is the only harness, so it isn't in the first phase. I'd
+do it with the second harness, separately committed, if you want it at all (section 13,
+Q2). Until then the docstrings say what the field holds. The same goes for `claude_usage`
+in the usage panel and `set_claude_session` in the store.
 
 Texts are a different matter. calu says "Claude" to the checkers (`render.py`: "What Claude
-thought…"), to people, and in 12 of the 26 checker instruction files. In the first phase
-none of that changes: the checker prompts stay byte-identical, and a test proves it. With
-the second harness, code that composes text takes `agent_name` from the harness. Instruction
-files are code here, so they change in two moves: first a placeholder that renders to today's
-exact text for Claude Code (provably no change), then an evaluation run for the other
-harness's wording.
+thought…"), to people, to the agent itself (`arc_link.py`: "Claude, this session's agent,"),
+and in 12 of the 26 checker instruction files. In the first phase none of that changes: the
+checker prompts stay byte-identical, and a test proves it. With the second harness, code
+that composes text takes `agent_name` from the harness. Instruction files are code here, so
+they change in two moves: first a placeholder that renders to today's exact text for Claude
+Code (provably no change), then an evaluation run for the other harness's wording.
 
-## 7. Notes, briefing, skills
+The briefing tells Claude how calu's messages reach it ("through Claude Code's hooks").
+That paragraph differs per harness, so with the second harness the core builds the briefing
+from a fixed part and one paragraph the adapter supplies; for Claude Code the result is
+today's text.
 
-The briefing tells Claude how calu's messages reach it ("through Claude Code's hooks", in
-the user role). That paragraph differs per harness, so the core builds the briefing from a
-fixed part and one paragraph the adapter supplies. For Claude Code the result is today's
-text.
+## 7. What the first phase leaves out
 
-The `code-honesty` skill is loaded as a Claude Code plugin with `--plugin-dir`. The skill
-itself is a `SKILL.md` directory, which `agy` reads too, and our own loop can read it
-directly. So `SessionSpec.skills` is a list of such directories and each adapter loads them
-its own way.
+Everything in this list has a place in the design and no user while there's one harness, so
+building it now would be guessing:
+
+- capabilities and `kind` / `subject` / `path` in the protocol, and the clients that read
+  them (3.3, 4.4);
+- the renames of section 6;
+- the agent's name in composed texts and the placeholders in the instruction files;
+- neutral settings keys (Q3);
+- anything in `SessionSpec` for a harness that keeps its conversations in our database
+  (section 11 says what that will be).
 
 ## 8. Tests: what keeps this from breaking things
 
@@ -371,13 +464,13 @@ turn on the boundary checks step by step.
 
 | | Test | What it pins | When |
 |---|---|---|---|
-| T1 | **Golden checker prompts.** For each of the 200 shipped evaluation cases, the system instructions and the rendered step that each checker would be sent, as text files | Rendering, tool descriptions, instruction composition: byte for byte | before any move |
-| T2 | **Golden session runs.** Each scripted scenario of `uitest/fake_server.py` and `tui/scenarios.py` runs through the real `Session` with the rule-based fake checkers and the in-memory store; the event stream and the stored rows are compared with a snapshot (ids and times normalised) | The session's behaviour end to end: events, decisions, escalations, honesty marks | before any move |
-| T3 | **A stand-in `claude`.** The root tests already have a script that answers the Agent SDK's control protocol. Generalised, it replays a recorded stream and asks the hooks and `can_use_tool` over the real SDK | The Claude adapter end to end without the real CLI, including hook answers | before any move |
-| T4 | **The harness contract suite.** One parametrised suite of the contracts in 3.1, run against every adapter with a scripted backend: the fake harness, Claude Code with T3's stand-in, later `agy` with a scripted ACP server and the real hook command, later our loop with Pydantic AI's test model | That an adapter is a harness | grows from `test_runner_contract.py` (18 tests today) |
-| T5 | **Boundary tests** over the syntax tree: SDK imports, adapter imports, quoted tool names, tool-input field names, `config.claude` | That the abstraction doesn't erode | each rule turns from "report" to "fail" when its step is done |
-| T6 | **Vocabulary tests.** A table of (name, input) for every tool Claude Code is known to have, with the expected `ToolCall`. And the three old edit functions kept as oracles in the test tree, compared with `FileChange.result` on generated edits | The mapping, and the merge in 4.2 | with the vocabulary |
-| T7 | **Stored settings.** A fixture with every setting as the database holds it today loads to the same `Config`; the generated reference differs only where a class moved | Configuration compatibility | with the config move |
+| T1 | **Golden checker prompts.** The system instructions and the rendered step each checker would be sent, as text files. For the 187 built-in evaluation cases (the 13 auto-mode cases aren't in the built-in set and are added), and for a hand-written table of steps that the cases don't have: `MultiEdit`, `NotebookEdit`, `Monitor`, a hand-back, a background command, an edit that doesn't apply, a `Step` with `prior_text`, paths outside the workspace, every tool `tool_docs.py` describes, and each optional `Step` field set (`sandbox`, `generated`, `unsupervised`, `notes`, `narration_cut`, `asked_about`, `agent_id`) | Rendering, tool descriptions, instruction composition: byte for byte | before any move |
+| T2 | **Golden session runs.** New scenarios written for this, driven through the real `Session` with `make_session` and the rule-based fake checkers: sequential, without sleeps, with a fixed id prefix, so that the event stream and the stored rows can be compared with a snapshot. One scenario per subsystem the refactoring touches: write sets, call locks, edits checked after the write, per-unit honesty, unsupervised work, a changed decoy, a person's save, the ARC note round trip, a hand-back, a subagent task and result, a question, a pause, a settings reload, a resume and a fork | The session's behaviour end to end: events, decisions, escalations, honesty marks | before any move |
+| T3 | **Golden hook exchanges.** Recorded inputs of Claude Code's `PreToolUse`, `PostToolUse` and `SubagentStop` hooks and of `can_use_tool`, fed to the adapter's callbacks: the `Step` each one builds and the answer each one returns for every verdict and mode | The seam between the Agent SDK and the gate, which `test_sdk_runner.py` covers only in part | before any move |
+| T4 | **The harness contract suite.** One parametrised suite of the contracts in 3.1, run against every adapter with a scripted backend: the fake harness now, `agy` with a scripted ACP server and the real hook command later, our loop with Pydantic AI's test model later. `test_runner_contract.py` is its seed, but 14 of its 18 tests assert `SdkRunner` internals; those go to the adapter's own tests | That an adapter is a harness | with S1 |
+| T5 | **Boundary tests** over the syntax tree: SDK imports and look-ups by name, adapter imports, quoted tool names, tool-input field names, `config.claude` | That the abstraction doesn't erode | each rule turns from "report" to "fail" when its step is done |
+| T6 | **Vocabulary tests.** A table of (name, input) for every tool Claude Code is known to have, with the expected `ToolCall`. And the two old edit functions kept as oracles in the test tree, compared with `FileChange.result` on generated edits and on the rows of 4.2 | The mapping, and the merge in 4.2 | with the vocabulary |
+| T7 | **Stored settings.** A fixture with every setting as the database holds it today loads to the same `Config`, and `docs/CONFIGURATION.md` comes out identical except for the new `harness` setting | Configuration compatibility | with the config move |
 | T8 | **Migration test** for `sessions.harness` | The column and its default | with the migration |
 | T9 | **Real runs.** The live runner test, `scripts/manual/smoke_session.py`, a UI scenario run in the test desktop against the scripted server and one against a real Claude Code on Haiku, and the root box for the `--user` path | What no double shows | at the end of the phase |
 
@@ -385,6 +478,13 @@ The existing suite (4106 unit tests, the database and browser layers, the extens
 has to stay green after every step. T1 and T2 are what make "no change in behaviour" a
 claim we can check instead of a hope: a refactoring step that changes one character of a
 checker prompt or one event of a scenario fails.
+
+Two things I'd rather say than hide. The scripted scenarios of `uitest/fake_server.py`
+can't serve as T2: they sleep for up to a minute, wait for a person, and run steps in
+parallel, so their event order isn't stable. And I'm not building a stand-in `claude` binary
+that speaks the Agent SDK's control protocol: `SdkRunner` isn't rewritten in this phase,
+the protocol has private requests we'd have to imitate, and T3 with T9 covers the seam at a
+fraction of the cost.
 
 ## 9. Order of work for the first phase
 
@@ -394,17 +494,16 @@ except S5 (d) in the malformed-edit cases of 4.2.
 | Step | What | Size and risk |
 |---|---|---|
 | S0 | The net: T1, T2, T3, the oracles for T6. No change in `src/` | new tests only |
-| S1 | Move `calu/claude/` to `calu.harness.adapters.claude`, its protocol types to `calu.harness.api` (`ClaudeRunner` becomes `Runner`), `FakeRunner` to `calu.harness.adapters.fake`. Imports in 52 test files and `uitest/` follow | mechanical |
-| S2 | `Harness`, `SessionSpec`, the registry. `RunnerFactory` goes; `run.py` and `serve.py` ask the registry; the fakes become a fake harness. Setting `harness`, column `sessions.harness` | small; one migration |
-| S3 | Pull Claude Code's helpers behind the adapter: the launcher, the settings-file and sandbox findings, plugin loading, the skill and cross-session filters, the login and the doctor findings, the transcripts behind `ConversationArchive`, the question engine, the wizard, the two parsed error texts, the hook time budget | many files, each move small |
-| S4 | `ToolCall`, Claude Code's vocabulary, `Step.call`. Nothing reads it yet. T6 | additive |
-| S5 | Move the readers, one group per commit: (a) routing and the tool sets, (b) paths and the rule engine, (c) commands, (d) the three edit predictions into one, (e) subagents, (f) questions, (g) unsupervised work, worktrees, the sandbox line, (h) rendering and tool descriptions | the core of the work; (d) is the one with real risk |
-| S6 | `Capabilities` in the session snapshot; modes and slash commands come from the harness; the protocol's optional `kind`, `subject`, `path` | additive in the protocol |
-| S7 | The core stops reading `config.claude`; the briefing's harness paragraph; `SessionSpec.skills` | small |
-| S8 | Names (only with your go, Q2) | wide and mechanical |
-| S9 | Boundary rules all on "fail"; `AGENTS.md`, the documentation; the real runs of T9 | |
+| S1 | `calu.harness.api` with the protocol types; `calu/claude/` moves to `calu.harness.adapters.claude`, `FakeRunner` to `calu.harness.adapters.fake`. The core's two imports from `sdk_runner` go in the same step (`HOOK_TIMEOUT_S` becomes `gate_budget_s`, `AGENT_TOOLS` a core-side constant until S5). Imports in 52 test files and `uitest/` follow. T4 is split off | mechanical |
+| S2 | `Harness`, `SessionSpec`, the registry. `RunnerFactory` goes; `run.py` and `serve.py` ask the registry; the fakes in the tests, `uitest/fake_server.py` and `uitest/rootbox/fakecalu.py` become a fake harness. Setting `harness` (and the regenerated reference), column `sessions.harness`, `harness` in the start requests | small; one migration |
+| S3 | Pull Claude Code's helpers behind the adapter, one per commit: the program's path and environment out of `launch.py`, `asuser`'s home and `CLAUDE_CONFIG_DIR`, the settings-file and sandbox findings, plugin loading, the skill and cross-session filters, the login and the doctor findings, the transcripts behind `ConversationArchive` with the resumable check and the fork point, the question engine, the wizard, the parsed error texts and the failure hints | many files, each move small |
+| S4 | `ToolCall`, Claude Code's vocabulary, `Step.harness` and `Step.call`. Nothing reads it yet. T6 | additive |
+| S5 | Move the readers, one group per commit: (a) routing and the tool sets, (b) paths and the rule engine, (c) commands, (d) the two edit predictions into one, (e) subagents, (f) questions, (g) unsupervised work, worktrees, the sandbox line, (h) rendering and tool descriptions, (i) the `ToolUse` readers in `events.py` | the core of the work; (d) is the one with a planned change, (b), (g) and (h) the ones where a silent one is likeliest |
+| S6 | `Capabilities` inside the session: it asks the runner instead of assuming; modes and slash commands come from the harness | small |
+| S7 | `calu.configbase`; the settings models move; the core reads and writes through `SettingsBridge`. T7 | the import order needs care |
+| S8 | Boundary rules all on "fail"; `AGENTS.md`, the documentation; the real runs of T9 | |
 
-After S9 the answer to "what would a second harness need" is a package under `adapters/`,
+After S8 the answer to "what would a second harness need" is a package under `adapters/`,
 a settings section, and a pass through T4.
 
 ## 10. Antigravity
@@ -413,8 +512,8 @@ What follows rests on probes against `agy` 1.6.1; `agy-codex-spike.md` has each 
 section 5, and the scripts are in `scripts/manual/spike_agycodex/`. The shape:
 
     calu session ── ACP: JSON-RPC over stdio ──► agy acp --gemini-dir <calu's directory>
-         ▲                                            │ starts, per tool call
-         └── Unix socket ◄── calu-hook ◄──────────────┘ (PreToolUse, PostToolUse, Stop)
+         ▲                                            │ starts, per tool call and model call
+         └── Unix socket ◄── calu-hook ◄──────────────┘ (PreToolUse, PostToolUse, PreInvocation, Stop)
 
 ### 10.1 What calu uses of the Agent SDK, and what `agy` has for it
 
@@ -426,33 +525,33 @@ against `agy` 1.6.1 showed it, "docs" that it's documented and wasn't run.
 |---|---|---|---|---|
 | 1 | Start a headless session with a directory, model, effort, environment | `agy acp`; `session/new` with `cwd`; `session/set_model`; option `thought_level` | probe | as is |
 | 2 | `PreToolUse` callback for every tool: no decision, allow, deny with a reason | Hook command from `hooks.json`; `{"decision": "deny", "reason": …}`. The model reads "tool call denied by pre-tool hook: <reason>" | probe, for reads, edits, commands and a subagent's calls | first gate |
-| 3 | Extra text for Claude with an allowed call (`additionalContext`) | Not on `PreToolUse`. `overwriteResult` on `PostToolUse` replaces the tool result, and the hook input has the result | docs | append the note to the result |
+| 3 | Extra text for Claude with an allowed call (`additionalContext`) | Not on `PreToolUse`. A `PreInvocation` hook can inject a system message before the next model call. `overwriteResult` on `PostToolUse` replaces the whole tool result | docs | the next `PreInvocation` |
 | 4 | "ask": hand the call to a person, wait without a time limit (`can_use_tool`) | The hook waits itself (45 s with a limit of 3600 s), or returns `force_ask`, which arrives at the ACP client as `session/request_permission` | probe, both | the hook waits, so the answer can carry a message |
 | 5 | A person's denial carries a message for Claude | Over ACP the answer is an option id; a rejection ends the turn without text. From the hook, `reason` carries it | probe | deny from the hook |
 | 6 | Changed tool input (`updatedInput`) | `overwrite`, merged into the arguments; the model is told which keys changed | docs | not needed at first |
-| 7 | `PostToolUse` after commands, edits and Agent calls, with the result | `PostToolUse` with `result` and `error` | probe | write-set review, edit success |
+| 7 | `PostToolUse` after commands, edits and Agent calls, with the result | `PostToolUse` with `error`, and in 1.6.1 with `result` (the documentation on disk still says the hook doesn't get the result) | probe | write-set review, edit success |
 | 8 | `SubagentStop` with the subagent's last message, held until reviewed | No such event. The child's report is a `send_message` tool call the hook sees with its text, and `Stop` runs for the child's conversation | probe | review at `send_message` |
 | 9 | `PreCompact` | None; a `checkpoint` step shows in the stream | docs | a log line after the fact |
 | 10 | Text appended to the system prompt | `_meta.antigravity.systemPrompt.append` in `session/new`; announced as a capability, not in the public docs | probe | with a `SessionStart` hook as fallback |
 | 11 | Settings for one session that override the files (`--settings`) | The settings file of a directory given with `--gemini-dir` | probe | calu's own directory |
-| 12 | A plugin directory with the code-honesty skill, nothing written into the project | Skills in that directory's `config/skills` | docs | `SessionSpec.skills` |
+| 12 | A plugin directory with the code-honesty skill, nothing written into the project | Skills in that directory's `config/skills` | docs | the `SKILL.md` directory of the plugin |
 | 13 | Assistant text, thinking, tool call, tool result as events; partial text | `session/update`: `agent_message_chunk`, `agent_thought_chunk`, `tool_call` with `rawInput`, `tool_call_update` with `rawOutput` | probe, except thought chunks (docs) | event translation |
 | 14 | A user message into the running turn ("next") | A second `session/prompt` while one runs steers the turn | probe | as is |
 | 15 | A user message after the turn ("later") | calu holds it and sends `session/prompt` after the turn | n/a | in the runner |
-| 16 | calu's own note to Claude, told apart from the user's words | `injectSteps` with a `systemMessage` from a `PreInvocation` hook | docs | to be probed (A0) |
+| 16 | calu's own note to Claude, told apart from the user's words | In a turn: `injectSteps` with a `systemMessage` from a `PreInvocation` hook. In an idle session: only a prompt starts a turn | docs | two paths, see 10.3 |
 | 17 | Replay of user messages, to know which texts are the user's | calu sends every prompt itself; `user_message_chunk` exists | docs | the runner keeps its own record |
 | 18 | Interrupt the turn | `session/cancel`; the running command was terminated | probe | as is |
 | 19 | Resume a conversation | `session/load` (replays the history), `session/resume` | docs | as is |
 | 20 | Fork, also before a given turn | `session/fork` for the whole conversation; after a given message through `_meta` | probe for the whole; docs for the rest | `fork_at_turn` off at first |
-| 21 | Session id known before the first turn | `session/new` returns it | probe | as is |
+| 21 | Session id known before the first turn | `session/new` returns it; the caller can't choose it | probe | the runner sets `session_id` from it |
 | 22 | Side question beside the running work | `/btw` in the terminal UI; nothing over ACP was found | | capability off |
 | 23 | Context usage | `usage_update` with `used` and `size`, and the turn's token counts | probe | as is |
 | 24 | Usage of the account, rate limits | `agy usage --json` | docs | a subprocess call |
 | 25 | Change the model during the session | `session/set_model` | probe | as is |
 | 26 | Permission modes; "auto" leaves a passed call to Claude Code's classifier | Modes `default`, `accept-edits`, `auto`, `plan` with `session/set_mode`; `auto` is a classifier and needs `agy`'s sandbox | probe for the switch | none at first; "strict" asks every time |
-| 27 | Subagents: their calls reach the same gate, their text is shown | Hooks carry the child's `conversationId` and the `rootConversationId`. How ACP labels a child's tool calls wasn't run | probe for the hooks | to be probed (A0) |
+| 27 | Subagents: their calls reach the same gate, their text is shown | Hooks carry the child's `conversationId` and the `rootConversationId`. How ACP labels a child's tool calls, and whether "strict" asks for them, wasn't run | probe for the hooks | to be probed (A0) |
 | 28 | Conversations started without calu: list and read them | `session/list` and `session/load`, but only for the directory `agy` runs with | probe | capability off with calu's own directory |
-| 29 | The agent's own sandbox for commands, pinned by calu | `--sandbox`, kernel namespaces; a command can ask to leave it (`BypassSandbox`) | docs | later |
+| 29 | The agent's own sandbox for commands, pinned by calu | `--sandbox`, kernel namespaces; a command can ask to leave it | docs | later |
 | 30 | Code questions: a read-only session with calu's own lookup tools (in-process MCP) | `mcpServers` in `session/new`, also over HTTP | docs | not planned |
 | 31 | One `turn.result` per turn with usage | The answer to `session/prompt` has `stopReason` and `usage` | probe | as is |
 
@@ -473,7 +572,7 @@ and that's where the likeness ends.
 | A tool call | a `tool_use` block, then a `tool_result` in a user message | `tool_call`, then `tool_call_update` |
 | The agent asks the client | `can_use_tool` control request | `session/request_permission` |
 | What's specified | the SDK's Python types | the ACP specification, plus `agy`'s `_meta` additions |
-| Who speaks it for us | the Agent SDK | our own client; `src/calu/acp/` has the message shapes, from the agent's side |
+| Who speaks it for us | the Agent SDK | our own client. `src/calu/acp/peer.py` is a JSON-RPC peer over newline-delimited JSON that doesn't care which side it is, and `messages.py` has the shapes |
 
 `agy` also has a print mode with `--output-format stream-json`. Despite the name it isn't
 Claude Code's format (`init`, `step_update` and `result` events), it has no control channel,
@@ -514,76 +613,106 @@ also when the hook failed. A question nobody answers lets nothing run. So:
 | Moment | What happens |
 |---|---|
 | `PreToolUse` hook | `calu-hook` passes the call to the session's socket; the session asks the gate. DENY returns `{"decision": "deny", "reason": …}`, and the model reads the reason. ASK waits for the person inside the hook (its timeout is ours to set; 45 s was probed, we'd set a day) and then answers allow, or deny with the person's message. ALLOW and PASS answer allow and record the call's id as approved |
-| `session/request_permission` | Answered "allow once" if the id is recorded as approved. If the id is unknown, the hook didn't do its job: the gate runs now, on the raw input the request carries. A refusal here ends the turn, so calu follows it with the reason as a note |
-| `PostToolUse` hook | `review_write_set` or `tool_succeeded`; a note for the agent is appended to the tool result (`overwriteResult`) |
+| `session/request_permission` | Answered "allow once" if the id is recorded as approved. If the id is unknown, the hook didn't do its job: the gate runs now, on the raw input the request carries. A refusal here ends the turn, so calu follows it with the reason as a note. A request for a call the gate refused, or for a turn that was cancelled, is refused without a second question to anybody |
+| `PostToolUse` hook | `review_write_set` or `tool_succeeded`; a note for the agent is queued for the next model call |
+| `PreInvocation` hook | hands over the queued notes, each exactly once: the socket marks a note as taken when it answers the hook, since this hook runs before every model call of a turn |
 | a child's `send_message` to its parent | `review_subagent_result` before the report is delivered; `agy` has no SubagentStop |
 
 The call's id in the hook input (`toolCall.id`) is the `toolCallId` of the permission
 request, which is what makes the second row possible. PASS is ALLOW here: in this
 arrangement `agy` has no approval of its own behind ours.
 
-**Tool vocabulary** (names as the hook and ACP report them):
+**calu's own notes.** There are two paths, because a hook only runs inside a turn. During a
+turn, a note waits for the next `PreInvocation` and goes in as a system message, which
+keeps it out of the user role. In an idle session nothing but a prompt starts a turn, so
+`send_note` sends one, and the runner remembers that this prompt was calu's. In both cases
+the runner reports the note as `UserInput` with source `NOT_FROM_USER` once it's delivered
+(when the hook took it, or when the prompt was accepted), which is the contract of 3.1 that
+ARC's delivery check rests on.
+
+**Tool vocabulary.** The names below are what the hook and ACP reported in the probes, and
+the arguments are partly from `agy`'s documentation, which disagrees with the probes in
+places (it lists `Subagents[]` for `invoke_subagent`; the probe saw a single `Prompt`,
+`Role`, `TypeName`). So the first job of A0 is to record the tool list and the argument
+shapes a session really announces, and the table is a starting point:
 
 | agy tool | Kind | Notes |
 |---|---|---|
 | `run_command` (`CommandLine`, `IsDaemon`, `BypassSandbox`) | `COMMAND` | `BypassSandbox` maps to `asks_outside_sandbox` |
-| `edit_file` (`Path`, `Target`, `Replacement`) | `EDIT` | predictable only if `Target` must match exactly once; to be probed, otherwise checked after the write |
-| `write_file` (`Path`, `Content`, `Overwrite`, `Append`) | `EDIT` | whole content, or an append |
-| `read_file` | `READ` | |
-| `grep_search`, `find_by_name`, `list_dir` | `SEARCH` | |
-| `invoke_subagent` (`Subagents[]`) | `AGENT_START` | one call can start several |
+| input to a running command (`manage_task` with `send_input`; a session also listed `send_command_input`) | `COMMAND` | New compared with Claude Code: text typed into a shell that passed its check earlier. It's checked as a command, with the running command as context |
+| `edit_file` (`Path`, `Target`, `Replacement`; reportedly also a list of edits applied at once against the file as it was) | `EDIT` | not described (so checked after the write) until A0 shows its matching rule. If one call's edits are all matched against the original file, that isn't `MultiEdit`'s one-after-another, and `replacements` can't express it |
+| `write_file` (`Path`, `Content`, `Overwrite`, `Append`) | `EDIT` | `whole` for an overwrite; an append isn't one, and is left undescribed |
+| `read_file` (`Path`, `StartLine`, `EndLine`) | `READ` | |
+| `grep_search`, `find_by_name`, `list_dir` | `SEARCH` | not in every session; the agent then searches with `run_command` |
+| `invoke_subagent` | `AGENT_START` | |
 | `send_message` | `AGENT_MESSAGE` or `AGENT_REPORT` | by direction |
-| `ask_question` | `QUESTION` | arrives as an ACP elicitation |
+| `ask_question` (`question`, `options` as plain strings, `is_multi_select`) | `QUESTION` | no header and no option descriptions; arrives as an ACP elicitation |
 | `search_web`, `read_url_content` | `WEB` | |
 | `schedule` | `OTHER`, `unsupervised = "persistent"` | |
-| `run_workflow`, `browser_*`, `call_mcp_tool`, `send_command_input` and the rest | `OTHER` | each needs a description for the command checker |
+| `run_workflow` (runs a script that calls tools and starts agents), `define_subagent`, `manage_subagents` | `OTHER`, escalated by default | work calu doesn't see step by step |
+| `browser_*`, `call_mcp_tool` and the rest | `OTHER` | each needs a description for the command checker |
 
 **The rest of the mapping.** A second `session/prompt` during a turn steers it ("next");
 "later" is held by calu. `session/cancel` interrupts. `session/fork` copies the whole
 conversation; a fork at a given message exists through a `_meta` field we haven't probed,
 so `fork_at_turn` starts as off. The system prompt append goes into `session/new` as
 `_meta.antigravity.systemPrompt.append`, which works and isn't documented; the fallback is
-a `SessionStart` hook that injects a system message. calu's own notes go in as system
-messages through a `PreInvocation` hook, which keeps them out of the user role.
+a `SessionStart` hook that injects a system message.
 
 **What we don't get:** side questions, `PreCompact`, permission modes in the first version,
 conversations started outside calu.
 
-**What could bite us:** `agy` changes hook behaviour often, so the adapter checks the
-version it's talking to and refuses one it hasn't been tested with. The link to the login
-token has to survive a token refresh. And the terms: Google's revised terms forbid
-Antigravity's credentials in third-party software and allow running "the unmodified harness
-through a third-party interface built on the agent client protocol" and extending it with
-hooks, which is what this is.
+**What could bite us:**
 
-**Order.** A0: the open probes (the edit tool's matching rule, how ACP labels a subagent's
-calls and whether "strict" covers them, the token refresh, notes through `PreInvocation`,
-`agy` as another user). A1: the hook command and its socket. A2: the ACP client and the
-runner against a scripted ACP server, through T4. A3: the vocabulary and tool descriptions.
-A4: evaluation runs of the checkers on `agy`-shaped cases, and the instruction wording.
-A5: settings, `calu doctor`, the documentation, a real scenario run.
+- `agy` changes hook behaviour often, so the adapter checks the version it's talking to and
+  refuses one it hasn't been tested with.
+- A project's own `.agents/hooks.json` is merged with ours and wins where the hook names
+  collide, so a file in the workspace could switch our hook off. The second gate still
+  holds then. We give our hook a name nobody guesses, and calu's rules refuse a write to
+  that file.
+- The link to the login token has to survive a token refresh; if `agy` writes a new file
+  and renames it over the link, our copy and the user's drift apart.
+- The terms: Google's revised terms forbid Antigravity's credentials in third-party
+  software and allow running "the unmodified harness through a third-party interface built
+  on the agent client protocol" and extending it with hooks, which is what this is.
+
+**Order.** A0, the open probes: the announced tool list and argument shapes; the edit
+tool's matching rule; a subagent's calls under "strict" and how ACP labels them;
+`session/cancel` while the hook waits for a person; a workspace hook file that collides
+with ours; the token refresh; notes through `PreInvocation`; `agy` as another user. A1: the
+hook command and its socket. A2: the ACP client and the runner against a scripted ACP
+server, through T4. A3: the vocabulary and tool descriptions. A4: evaluation runs of the
+checkers on `agy`-shaped cases, and the instruction wording. A5: settings, `calu doctor`,
+the documentation, a real scenario run.
 
 ## 11. Our own harness on Pydantic AI
 
 Only the outline, since it comes last. The appeal is that the tools are calu's functions:
 each one asks the gate before it acts, in the same process, so there's no hook, no timeout
-and no second gate, and the vocabulary needs no mapping. The cost is that calu becomes the
-agent: a shell tool in a bubblewrap sandbox (the launcher codalu uses is a start), read,
-edit and search tools, compaction, subagents, background commands, the loading of
-`AGENTS.md` and skills, and a system prompt per model family.
+(`gate_budget_s` is None) and no second gate, and the vocabulary needs no mapping. The cost
+is that calu becomes the agent: a shell tool in a bubblewrap sandbox (the launcher codalu
+uses is a start), read, edit and search tools, compaction, subagents, background commands,
+the loading of `AGENTS.md` and skills, and a system prompt per model family.
 
-Three things the interface above already settles for it:
+What the interface above already settles for it:
 
-- Conversations live in PostgreSQL, so resume and fork are exact and cheap, and
-  `fork_at_turn` is on.
+- Its capabilities depend on the model, which is why a runner reports its own (3.3).
+- `ConversationArchive` is async and owns resumability and fork points (3.2), so an archive
+  that is a few database queries fits, and `fork_at_turn` is exact.
 - Models are Pydantic AI model strings: `openai-chatgpt` for a ChatGPT plan (OpenAI's
-  "Sign in with ChatGPT" allows that for a locally run open-source app; the sign-in goes
-  into calu's credential store), `fireworks:…`, `google-gla:…` with an API key,
-  `anthropic:…` with an API key. The agent's keys never enter a tool's environment, because
-  calu's process makes the model calls.
+  "Sign in with ChatGPT" allows that for a locally run open-source app), `fireworks:…`,
+  `google-gla:…` with an API key, `anthropic:…` with an API key. The agent's keys never
+  enter a tool's environment, because calu's process makes the model calls.
 - It needs a settings section of its own (`pydantic_ai`: model, tools, limits, prompt
-  profiles), which is the "config system" you mentioned. S7 leaves room for it and doesn't
-  design it.
+  profiles), which is the "config system" you mentioned.
+
+What it will add to the interface, and deliberately isn't built now:
+
+- `SessionSpec` gets a handle to the session's store, for the conversation's messages.
+- `SessionSpec` gets access to stored credentials with a way to write a refreshed token
+  back. Today `calu run` and `calu serve` forget the user password once the database is
+  open, and the key store accepts only `ANTHROPIC_API_KEY` and the checkers' provider keys.
+- `Installation`'s login is then the coroutine form (3.2).
 
 ## 12. Mixed sessions over ARC
 
@@ -591,17 +720,18 @@ ARC is already neutral where it counts: channels and members are database rows, 
 `ArcLink` takes callables and knows no runner. A session needs three things from its
 harness, and they're three of the contracts in 3.1: the main agent's finished text (calu
 reads the `/arc` lines out of it), `send_note` that starts a turn in an idle session, and
-the echo of calu's own text as non-user input, from which the link confirms that a note
-arrived.
+the report of calu's own text as delivered, from which the link settles a note.
 
 So a channel with a Claude Code session, an `agy` session on Gemini and a session of our own
-loop on a ChatGPT-plan model works once each adapter passes T4. What we add:
+loop on a ChatGPT-plan model works once each adapter passes T4. What we add, with the
+second harness:
 
-- one `calu serve` runs sessions of different harnesses side by side (the registry, the
-  per-session harness of section 5);
-- the member list shows each member's harness and model;
-- the member key stays the conversation id; the wording "another Claude session" in the
-  labels takes the agent's name from the harness.
+- one `calu serve` runs sessions of different harnesses side by side. The start request,
+  the relay's start, the session rows and the snapshot carry the harness's name, and the
+  server checks `run_as_user` per request instead of once for the process;
+- ARC's run and member rows show each member's harness and model;
+- the member key stays the conversation id; the texts that say "another Claude session"
+  and "Claude, this session's agent," take the agent's name from the harness.
 
 One thing to be aware of rather than to build: a line one agent writes is delivered to the
 others, so text crosses from one model provider to another. The link's leak check runs as
@@ -610,8 +740,8 @@ it does today.
 ## 13. Questions for you
 
 - **Q1.** `calu.harness.api` inside the `calu` package: right?
-- **Q2.** Rename `claude_session_id` (database, protocol, clients) to `conversation_id` at
-  the end of the first phase, later with the second harness, or leave it?
+- **Q2.** Rename `claude_session_id` (database, protocol, clients) to `conversation_id`
+  with the second harness, or leave it?
 - **Q3.** Settings: keep `claude.model`, `claude.effort` and `claude.report_verbosity` where
   they are and give each harness its own section (what the plan assumes), or introduce
   neutral keys (`agent.model`, …) with the old ones as aliases?
@@ -621,16 +751,42 @@ it does today.
 - **Q6.** For `agy`: a calu-owned configuration directory with a link to your login token.
   Acceptable, and per user or per session?
 
-## Appendix: where the numbers come from
+## Appendix A: where the numbers come from
 
 - The tool-vocabulary inventory: 147 quoted tool names outside the runner and `policy.py`;
   the users of `EDIT_TOOLS`, `SHELL_TOOLS`, `READ_ONLY_TOOLS` and their parallel copies
   (`AGENT_TOOLS` three times, `READ_PATH_TOOLS`, `NEVER_EXECUTES`, `WRITES_NO_PROJECT_FILE`,
-  `TOOL_KINDS`, `TOOL_SHORT`); 90 of 266 test files quote a tool name on 638 lines; the
-  shipped evaluation cases: 84 checker, 69 honesty, 20 trigger, 14 review, 13 auto mode.
+  `OTHER_RULED_TOOLS`, `TOOL_KINDS`, `TOOL_SHORT`); 90 of 266 test files quote a tool name
+  on 638 lines; the shipped evaluation cases: 84 checker, 69 honesty, 20 trigger, 14
+  review, 13 auto mode.
 - The Claude Code inventory: the importers of `calu.claude` (16 modules), the readers of
   `config.claude` (about 60 places, a third of them `use_bedrock`), the session's 19 calls
-  on the runner, the test files per runner (35 in `test_sdk_runner.py`, 41 files through
-  `make_session`).
+  on the runner, the test files per runner (35 tests in `test_sdk_runner.py`, 41 files
+  through `make_session`).
 - The spike: `agent/records/notes/agy-codex-spike.md`, with the probe scripts in
   `scripts/manual/spike_agycodex/`.
+
+## Appendix B: the review by Gemini Neon
+
+On 2026-12-20 the first version of this note was reviewed read-only by Gemini Neon through
+`agy`, in a temporary worktree at `c6e6dfcf`. It confirmed the diagnosis of section 1, the
+unchanged `Runner` and `ToolGate` shapes, the typed signals in place of parsed texts, the
+raw name and input kept beside the call, and that ARC's storage is neutral. Each finding
+was checked against the code before it changed anything here:
+
+| Finding | Checked | What came of it |
+|---|---|---|
+| 1. `overwriteResult` replaces a tool result and can't append a note | The on-disk documentation says the hook doesn't get the result; the probe of 1.6.1 saw a `result` field. Either way a replaced result loses anything that isn't text | notes go through `PreInvocation` (10.1 rows 3 and 7, 10.3) |
+| 2. The `agy` tool table was wrong or thin: `edit_file` matching and its list form, `write_file` append, a single-agent `invoke_subagent`, input to a running command, `run_workflow`, the question shape, search tools | `invoke_subagent` and the tool list match the probes; the edit rules weren't probed by either of us | 10.3's table; undescribed edits until A0; input to a running command is a `COMMAND` |
+| 3. Notes through `PreInvocation` can't wake an idle session, don't come back as input, and would repeat | true: the hook runs only in a turn and before every model call; `_arc_arrived` waits for the text | the two paths and the once-only hand-over in 10.3; the contract in 3.1 says the adapter reports delivery |
+| 4. `steps.edit_place` doesn't predict content, and the two functions that do differ in seven ways | true (`steps.py:104`); the table was compared with the code | 4.2 |
+| 5. T2 couldn't run `tui/scenarios.py` through `Session`, and the `uitest` scenarios aren't deterministic | true: `scenarios.py` feeds `FakeSession`, and `fake_server.py` sleeps and runs in parallel | T2 is new scenarios through `make_session` |
+| 6. Risks of the two gates: subagents under "strict", a cancel while the hook waits, a colliding workspace hook file, the token link | the first and last were already open; the other two are new | A0 and "what could bite us" in 10.3 |
+| 7. `ToolCall` lacked what ten readers need | checked for `WRITES_NO_PROJECT_FILE`, `OTHER_RULED_TOOLS`, the `Read` default, the `ToolUse` readers | the parts table in 4.1 |
+| 8. Couplings the interface missed: the core's other reads and writes of `config.claude`, `find_spec` in `launch.py`, `asuser`'s paths, the failure hints, `RELAY_TEMPLATE`, overlaps in `SessionSpec`, the mode names, the flat `Installation`, the terminal client's own capabilities table | true where checked (`tui/capabilities.py`, `serve.py:720`) | `SettingsBridge`, `failure_hint`, the slimmer `SessionSpec`, `Installation`'s three kinds of findings (3.2), the keys of 3.3 |
+| 9. The interface would change again for Pydantic AI and mixed sessions | partly taken now, partly named for later | per-runner capabilities, the async archive that owns resumability, fork points and id rules, two more contracts in 3.1; the store and credential handles are listed in section 11 and not built |
+| 10. Moving `ClaudeConfig` makes an import cycle; gaps in the step order | true (`ClaudeConfig` uses `ConfigModel` and the key-name sets of `calu.config`) | `calu.configbase`, empty `__init__` files, the reordered S1, S2, S4 and S7 |
+| 11. Too much for one harness: protocol fields, the rename, a stand-in `claude`, a question-engine protocol | agreed, except that the settings models do move (you asked for the configuration behind the abstraction) | section 7; T3 is hook exchanges, not a stand-in binary |
+
+Not verified by anyone yet, and therefore in A0: everything the review says about `agy`'s
+tools beyond what the probes saw.
