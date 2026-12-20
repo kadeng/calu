@@ -251,9 +251,24 @@ onto replacements **only if the tool's matching rules are the same**, and otherw
 a change that can't be predicted. That keeps a harness with a fuzzier edit tool correct at
 the price of later checks, instead of wrong.
 
-Before the three become one, a test pins what each returns today on generated edits
-(section 8, T6). If they disagree anywhere, we'll see it before the merge and decide per
-case.
+The three don't fully agree today, so the merge isn't free. `honesty.expected_edit` is
+strict, because calu verifies a file only at exactly that content. `render._edited_contents`
+is lenient, because it only draws a diff for a checker:
+
+| Input | `honesty.expected_edit` | `render._edited_contents` |
+|---|---|---|
+| `old_string` is `""` and the file isn't empty | no result | inserts `new_string` at the start |
+| `content`, `old_string` or `new_string` isn't a string | no result | converted with `str()` |
+| `replace_all` is a truthy non-boolean | first occurrence only | every occurrence |
+| a `MultiEdit` with an empty `edits` list | no result | the file unchanged |
+| the file isn't UTF-8 | no result (`Edit`, `MultiEdit`) | no result |
+
+`FileChange.result` takes the strict rules, and the adapter builds a `FileChange` only from
+a well-formed input. In the four rows where the two differ, the checker is then shown the
+raw input (as it is today for an edit that doesn't apply) instead of a diff of something
+the tool wouldn't do. That's a change in what a checker reads, in malformed cases only, and
+it's the one intended change of the first phase. A test pins each row before and after
+(section 8, T6), with the three old functions kept in the test tree as oracles.
 
 ### 4.3 What stays per harness, on purpose
 
@@ -373,8 +388,8 @@ checker prompt or one event of a scenario fails.
 
 ## 9. Order of work for the first phase
 
-Each step leaves every test green and is committed on its own. No step changes behaviour
-unless the table says so.
+Each step leaves every test green and is committed on its own. No step changes behaviour,
+except S5 (d) in the malformed-edit cases of 4.2.
 
 | Step | What | Size and risk |
 |---|---|---|
@@ -394,11 +409,95 @@ a settings section, and a pass through T4.
 
 ## 10. Antigravity
 
-What follows rests on probes against `agy` 1.6.1 (the spike note has each one). The shape:
+What follows rests on probes against `agy` 1.6.1; `agy-codex-spike.md` has each one in its
+section 5, and the scripts are in `scripts/manual/spike_agycodex/`. The shape:
 
     calu session ── ACP: JSON-RPC over stdio ──► agy acp --gemini-dir <calu's directory>
          ▲                                            │ starts, per tool call
          └── Unix socket ◄── calu-hook ◄──────────────┘ (PreToolUse, PostToolUse, Stop)
+
+### 10.1 What calu uses of the Agent SDK, and what `agy` has for it
+
+This is the spike's feature table with the Codex column dropped and the later probes worked
+in; the spike note (section 3) has the original with both programs. "probe" means a run
+against `agy` 1.6.1 showed it, "docs" that it's documented and wasn't run.
+
+| # | calu uses (in `sdk_runner.py`) | `agy` | Status | In the adapter |
+|---|---|---|---|---|
+| 1 | Start a headless session with a directory, model, effort, environment | `agy acp`; `session/new` with `cwd`; `session/set_model`; option `thought_level` | probe | as is |
+| 2 | `PreToolUse` callback for every tool: no decision, allow, deny with a reason | Hook command from `hooks.json`; `{"decision": "deny", "reason": …}`. The model reads "tool call denied by pre-tool hook: <reason>" | probe, for reads, edits, commands and a subagent's calls | first gate |
+| 3 | Extra text for Claude with an allowed call (`additionalContext`) | Not on `PreToolUse`. `overwriteResult` on `PostToolUse` replaces the tool result, and the hook input has the result | docs | append the note to the result |
+| 4 | "ask": hand the call to a person, wait without a time limit (`can_use_tool`) | The hook waits itself (45 s with a limit of 3600 s), or returns `force_ask`, which arrives at the ACP client as `session/request_permission` | probe, both | the hook waits, so the answer can carry a message |
+| 5 | A person's denial carries a message for Claude | Over ACP the answer is an option id; a rejection ends the turn without text. From the hook, `reason` carries it | probe | deny from the hook |
+| 6 | Changed tool input (`updatedInput`) | `overwrite`, merged into the arguments; the model is told which keys changed | docs | not needed at first |
+| 7 | `PostToolUse` after commands, edits and Agent calls, with the result | `PostToolUse` with `result` and `error` | probe | write-set review, edit success |
+| 8 | `SubagentStop` with the subagent's last message, held until reviewed | No such event. The child's report is a `send_message` tool call the hook sees with its text, and `Stop` runs for the child's conversation | probe | review at `send_message` |
+| 9 | `PreCompact` | None; a `checkpoint` step shows in the stream | docs | a log line after the fact |
+| 10 | Text appended to the system prompt | `_meta.antigravity.systemPrompt.append` in `session/new`; announced as a capability, not in the public docs | probe | with a `SessionStart` hook as fallback |
+| 11 | Settings for one session that override the files (`--settings`) | The settings file of a directory given with `--gemini-dir` | probe | calu's own directory |
+| 12 | A plugin directory with the code-honesty skill, nothing written into the project | Skills in that directory's `config/skills` | docs | `SessionSpec.skills` |
+| 13 | Assistant text, thinking, tool call, tool result as events; partial text | `session/update`: `agent_message_chunk`, `agent_thought_chunk`, `tool_call` with `rawInput`, `tool_call_update` with `rawOutput` | probe, except thought chunks (docs) | event translation |
+| 14 | A user message into the running turn ("next") | A second `session/prompt` while one runs steers the turn | probe | as is |
+| 15 | A user message after the turn ("later") | calu holds it and sends `session/prompt` after the turn | n/a | in the runner |
+| 16 | calu's own note to Claude, told apart from the user's words | `injectSteps` with a `systemMessage` from a `PreInvocation` hook | docs | to be probed (A0) |
+| 17 | Replay of user messages, to know which texts are the user's | calu sends every prompt itself; `user_message_chunk` exists | docs | the runner keeps its own record |
+| 18 | Interrupt the turn | `session/cancel`; the running command was terminated | probe | as is |
+| 19 | Resume a conversation | `session/load` (replays the history), `session/resume` | docs | as is |
+| 20 | Fork, also before a given turn | `session/fork` for the whole conversation; after a given message through `_meta` | probe for the whole; docs for the rest | `fork_at_turn` off at first |
+| 21 | Session id known before the first turn | `session/new` returns it | probe | as is |
+| 22 | Side question beside the running work | `/btw` in the terminal UI; nothing over ACP was found | | capability off |
+| 23 | Context usage | `usage_update` with `used` and `size`, and the turn's token counts | probe | as is |
+| 24 | Usage of the account, rate limits | `agy usage --json` | docs | a subprocess call |
+| 25 | Change the model during the session | `session/set_model` | probe | as is |
+| 26 | Permission modes; "auto" leaves a passed call to Claude Code's classifier | Modes `default`, `accept-edits`, `auto`, `plan` with `session/set_mode`; `auto` is a classifier and needs `agy`'s sandbox | probe for the switch | none at first; "strict" asks every time |
+| 27 | Subagents: their calls reach the same gate, their text is shown | Hooks carry the child's `conversationId` and the `rootConversationId`. How ACP labels a child's tool calls wasn't run | probe for the hooks | to be probed (A0) |
+| 28 | Conversations started without calu: list and read them | `session/list` and `session/load`, but only for the directory `agy` runs with | probe | capability off with calu's own directory |
+| 29 | The agent's own sandbox for commands, pinned by calu | `--sandbox`, kernel namespaces; a command can ask to leave it (`BypassSandbox`) | docs | later |
+| 30 | Code questions: a read-only session with calu's own lookup tools (in-process MCP) | `mcpServers` in `session/new`, also over HTTP | docs | not planned |
+| 31 | One `turn.result` per turn with usage | The answer to `session/prompt` has `stopReason` and `usage` | probe | as is |
+
+Only the side question (22) has no counterpart at all. `PreCompact` (9) and
+`SubagentStop` (8) are missing as events, and for the second there's another place to stand.
+
+### 10.2 How the wire protocols compare
+
+There are two layers, and they differ in how alike they are.
+
+**The conversation.** Both are one JSON document per line over the child's stdin and stdout,
+and that's where the likeness ends.
+
+| | Claude Code | `agy acp` |
+|---|---|---|
+| Framing | stream-json: typed messages (`system`, `assistant`, `user`, `result`, `stream_event`) and `control_request` / `control_response` | JSON-RPC 2.0 requests and notifications; the Agent Client Protocol, a public standard |
+| Unit | session, message, content block | session, prompt turn, update |
+| A tool call | a `tool_use` block, then a `tool_result` in a user message | `tool_call`, then `tool_call_update` |
+| The agent asks the client | `can_use_tool` control request | `session/request_permission` |
+| What's specified | the SDK's Python types | the ACP specification, plus `agy`'s `_meta` additions |
+| Who speaks it for us | the Agent SDK | our own client; `src/calu/acp/` has the message shapes, from the agent's side |
+
+`agy` also has a print mode with `--output-format stream-json`. Despite the name it isn't
+Claude Code's format (`init`, `step_update` and `result` events), it has no control channel,
+a call that needs approval is denied, and a subagent's steps don't appear. We don't use it.
+
+None of this reaches calu's clients. A runner turns its program's messages into calu's own
+events (`calu.protocol.messages`), which is what `FakeRunner` already does from a script.
+So the two formats meet in exactly one place each, and the protocol difference costs one
+translation module per adapter.
+
+**The hooks.** Here the difference is in the field names and in one behaviour.
+
+| | Claude Code | `agy` |
+|---|---|---|
+| Input | `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `permission_mode`, `tool_name`, `tool_input`, `tool_use_id`, `agent_id` | camelCase: `conversationId`, `rootConversationId`, `hookEventName`, `cwd`, `toolCall {id, name, args}`, `stepIdx` |
+| Answer | `hookSpecificOutput` with `permissionDecision` allow, deny or ask, `permissionDecisionReason`, `additionalContext`, `updatedInput` | `decision` allow, deny, ask or force_ask, `reason`, `overwrite` |
+| Events | PreToolUse, PostToolUse, SubagentStop, PreCompact and more | SessionStart, PreToolUse, PostToolUse, PreInvocation, PostInvocation, Stop |
+| Where it runs | in calu's process, as an SDK callback | a command `agy` starts for each event, with a time limit |
+| If the hook fails | calu's own code decides | the call runs |
+
+The last row is why the adapter has two gates (10.3). The row above it is why it needs a
+small program, `calu-hook`, and a socket to the session: the hook isn't in our process.
+
+### 10.3 How the adapter works
 
 **A directory of calu's own.** `agy acp --gemini-dir DIR` takes its settings from
 `DIR/antigravity-cli/settings.json` and its hooks from `DIR/config/hooks.json`, and with the
