@@ -28,8 +28,9 @@ channel `#calu`.
 
 ## NOW (2026-12-20): the coding-harness abstraction is planned, nothing is built
 
-Requirement 119, PLAN D353. The branch is `spike/agycodex` (from `main` at `22701d1d`); it
-holds notes and probe scripts only, no change in `src/`.
+Requirement 119, PLAN D353. The planning was done on `spike/agycodex` (from `main` at
+`22701d1d`), which holds notes and probe scripts only, no change in `src/`. The work
+continues on `feature/harness-abstraction`.
 
 - The design: `agent/records/notes/harness-abstraction-design.md`. Gemini Neon reviewed it
   (appendix B), and the owner answered its six questions on 2026-12-20 (section 13, PLAN
@@ -40,7 +41,9 @@ holds notes and probe scripts only, no change in `src/`.
   (`agent/records/notes/mistral-5-eval-2026-12-19.md`).
 
 Next, once the owner agrees: step S0 of the design's section 9, the golden tests, before
-anything in `src/` moves. The implementation gets a branch of its own from `main`.
+anything in `src/` moves. The implementation's branch is `feature/harness-abstraction`,
+created on 2026-12-20 from the tip of `spike/agycodex` (`f7bf7386`), so that it carries the
+design and the spike notes; it has no commit of its own in `src/` yet.
 
 To remember:
 
