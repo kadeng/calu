@@ -6,6 +6,13 @@ Scenarios:
     ask      a prompt with a read, a command and an edit: which calls ask, what a refusal does
     cancel   a long command, then session/cancel, then a question about it
     queue    a second prompt while the first runs
+    gate     the same steps as "ask" with a system prompt append and every request allowed,
+             for a run with a hook file
+    forked   two turns, session/fork, a question to the fork, session/list
+
+`AGY_ARGS` adds arguments to `agy acp`, e.g. `--gemini-dir DIR` for a configuration directory
+of the probe's own (settings in `DIR/antigravity-cli/settings.json`, hooks in
+`DIR/config/hooks.json`, and a link to the login token file in `DIR/antigravity-cli/`).
 
 The client answers `session/request_permission` from a list of choices ("allow" or "reject",
 matched against the kinds of the offered options). It prints a digest; the full exchange is
@@ -14,6 +21,8 @@ in LOG.
 
 import asyncio
 import json
+import os
+import shlex
 import sys
 from typing import Any
 
@@ -75,7 +84,9 @@ class Probe:
             print(f"  update {kind} {json.dumps(update)[:260]}")
 
     async def open(self, mode: str | None) -> str:
-        await self.peer.start("agy", "acp", cwd=self.workdir)
+        await self.peer.start(
+            "agy", "acp", *shlex.split(os.environ.get("AGY_ARGS", "")), cwd=self.workdir
+        )
         hello = await self.peer.request(
             "initialize",
             {
