@@ -74,8 +74,9 @@ Packages, as you named them, under `src/calu/`:
 | `calu.harness.pydantic_ai` | The agent loop itself: tools, context, storage (section 11) | Pydantic AI |
 | `calu.harness.adapters.fake` | Today's `FakeRunner` as a harness, for tests, `uitest/` and front-end work | `calu.harness.api` |
 
-I've assumed `harness` sits inside the `calu` package (`calu.harness.api`), not beside it as
-a top-level `harness` package. Say so if you meant the latter.
+`harness` sits inside the `calu` package (`calu.harness.api`), not beside it as a top-level
+package: the wheel keeps one top-level package, and core and adapters import each other
+either way.
 
 Three rules keep the boundary honest, and a test enforces each (section 8, T5):
 
@@ -173,7 +174,7 @@ it looks like. These are all the places, and what each becomes:
 | writes them at a start, on `/model`, on a settings reload | `settings.with_agent(config, model=…, effort=…, report_verbosity=…) -> Config` |
 | applies the project's network policy with `claude.sandbox.with_policy(policy)` (`store/config.py`) | `settings.with_network_policy(config, policy) -> Config` |
 | reads `require_auto_mode` and stores `permission_mode` for later starts (`session/requests.py`) | the runner's `set_mode` refuses, and `settings.with_mode(config, mode) -> Config` stores |
-| holds the conversation's own `claude.effort` and `claude.report_verbosity` (`conversation_settings.py`) | the keys stay as they are in the first phase (section 13, Q3); the module reads and writes them through the bridge |
+| holds the conversation's own `claude.effort` and `claude.report_verbosity` (`conversation_settings.py`) | the keys stay as they are, and another harness's conversations use that harness's keys (section 13, Q3); the module reads and writes them through the bridge |
 | reads `claude.sandbox.*` for warnings and for `calu setup`'s sandbox choice | the adapter's `start_findings` and `installation` |
 
 **`Installation`** gathers what `doctor`, `preflight`, `cli`, `asuser` and `containers` ask
@@ -401,7 +402,8 @@ section of its own (`antigravity`, `pydantic_ai`).
 One coupling needs a decision of its own rather than a move: `claude.use_bedrock` also picks
 the *checkers'* default model in nine places. That's a statement about which provider the
 machine has credentials for, and it happens to live under `claude`. In the first phase it
-stays, read through one function; section 13 asks what it should become.
+stays, read through one function; what it becomes is decided with the second harness
+(section 13, Q4).
 
 **Login and environment.** calu doesn't authenticate Claude Code; it builds the process
 environment (`_claude_env`), hides its own keys, and for another user starts Claude Code
@@ -426,10 +428,10 @@ rule objects to. Renaming it (`conversation_id` fits; ARC and the temporary rule
 call it `conversation`) is mechanical but wide, and the extensions are installed separately
 from calu, so the protocol would send both names for a while.
 
-It buys nothing while Claude Code is the only harness, so it isn't in the first phase. I'd
-do it with the second harness, separately committed, if you want it at all (section 13,
-Q2). Until then the docstrings say what the field holds. The same goes for `claude_usage`
-in the usage panel and `set_claude_session` in the store.
+It buys nothing while Claude Code is the only harness, so it isn't in the first phase. It's
+done with the second harness, as a commit series of its own (section 13, Q2). Until then
+the docstrings say what the field holds. The same goes for `claude_usage` in the usage
+panel and `set_claude_session` in the store.
 
 Texts are a different matter. calu says "Claude" to the checkers (`render.py`: "What Claude
 thought…"), to people, to the agent itself (`arc_link.py`: "Claude, this session's agent,"),
@@ -453,7 +455,7 @@ building it now would be guessing:
   them (3.3, 4.4);
 - the renames of section 6;
 - the agent's name in composed texts and the placeholders in the instruction files;
-- neutral settings keys (Q3);
+- the settings sections of other harnesses (Q3);
 - anything in `SessionSpec` for a harness that keeps its conversations in our database
   (section 11 says what that will be).
 
@@ -602,8 +604,10 @@ small program, `calu-hook`, and a socket to the session: the hook isn't in our p
 `DIR/antigravity-cli/settings.json` and its hooks from `DIR/config/hooks.json`, and with the
 user's login token linked into `DIR/antigravity-cli/` it runs without a new sign-in. So
 nothing is written into the project or into the user's own `agy` configuration, and the
-agent's conversations live in that directory. The price: conversations the user started in
-their own `agy` aren't visible there, so `foreign_conversations` is off for this harness.
+agent's conversations live in that directory. calu keeps one such directory per OS user,
+below its state directory, shared by all of that user's sessions on Antigravity (section
+13, Q6). The price: conversations the user started in their own `agy` aren't visible there,
+so `foreign_conversations` is off for this harness.
 
 **Two gates, and why both.** A hook alone would be enough to decide, but `agy` lets a tool
 call run when a user's hook crashes or times out. With `"toolPermission": "strict"` in our
@@ -737,19 +741,18 @@ One thing to be aware of rather than to build: a line one agent writes is delive
 others, so text crosses from one model provider to another. The link's leak check runs as
 it does today.
 
-## 13. Questions for you
+## 13. What you decided
 
-- **Q1.** `calu.harness.api` inside the `calu` package: right?
-- **Q2.** Rename `claude_session_id` (database, protocol, clients) to `conversation_id`
-  with the second harness, or leave it?
-- **Q3.** Settings: keep `claude.model`, `claude.effort` and `claude.report_verbosity` where
-  they are and give each harness its own section (what the plan assumes), or introduce
-  neutral keys (`agent.model`, …) with the old ones as aliases?
-- **Q4.** `claude.use_bedrock` also selects the checkers' default provider. Leave that
-  coupling in the first phase, or split it now into a setting of its own for the checkers?
-- **Q5.** `calu wizard` and the code questions stay Claude Code-only for now: fine?
-- **Q6.** For `agy`: a calu-owned configuration directory with a link to your login token.
-  Acceptable, and per user or per session?
+Six questions were open when this was first written. You answered them on 2026-12-20:
+
+| | Question | Decision |
+|---|---|---|
+| Q1 | Where the harness packages live | Inside calu: `calu.harness.api`, `calu.harness.adapters.claude`, … under `src/calu/harness/` |
+| Q2 | Whether and when `claude_session_id` (database, protocol, clients), `claude_usage` and `set_claude_session` are renamed | With the second harness, as its own commit series. Not in the refactoring phase; until then the docstrings say what the field holds |
+| Q3 | Where model, effort and report verbosity live once there are several harnesses | In per-harness sections. `claude.model`, `claude.effort` and `claude.report_verbosity` stay where they are, and each new harness gets its own (`antigravity.model`, `pydantic_ai.model`, …). A conversation's own override is stored under its harness's name |
+| Q4 | `claude.use_bedrock` as the switch for the checkers' default provider | Left as it is in the first phase, read through one function. The split is decided when the second harness lands |
+| Q5 | `calu wizard` and the code questions | Claude Code-only for now. The code questions are offered when a harness provides an engine, and only the Claude adapter does |
+| Q6 | The configuration directory for `agy` | One calu-owned directory per OS user, with a link to that user's login token, shared by all of the user's calu sessions on Antigravity |
 
 ## Appendix A: where the numbers come from
 

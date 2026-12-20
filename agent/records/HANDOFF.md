@@ -31,8 +31,9 @@ channel `#calu`.
 Requirement 119, PLAN D353. The branch is `spike/agycodex` (from `main` at `22701d1d`); it
 holds notes and probe scripts only, no change in `src/`.
 
-- The design: `agent/records/notes/harness-abstraction-design.md`. It waits for the owner's
-  review and his answers to its section 13 (PLAN Q30 to Q35).
+- The design: `agent/records/notes/harness-abstraction-design.md`. Gemini Neon reviewed it
+  (appendix B), and the owner answered its six questions on 2026-12-20 (section 13, PLAN
+  Q30 to Q35). He hasn't said "go" for the implementation yet.
 - The spike it rests on: `agent/records/notes/agy-codex-spike.md`, probes in
   `scripts/manual/spike_agycodex/`.
 - Mistral 5 Nano and Flash were measured the same day and are no reason to switch

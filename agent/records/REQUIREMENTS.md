@@ -1273,7 +1273,16 @@ broken down or extended. Derived requirements and design decisions belong in
     pydantic AI goes into harness.adapters pydantic_ai - while the actual pydantic harness
     can go into harness.pydantic_ai. Plan this first, write a design doc, include the
     relevant results from the spike." And during the planning: "When the design is written,
-    use agy to get a review of the resulting design doc."
+    use agy to get a review of the resulting design doc." And: "The harness abstraction
+    design should contain or at least refer to the analysis results about which claude
+    features map to which agy features and the analysis of it's wire protocol, which you
+    presented earlier in this session." The owner then had the design's six open questions
+    put to him one by one ("Good, ask me the questions, one by one with full context.") and
+    chose, of the options offered for each: the harness packages "Inside calu"; the rename of
+    `claude_session_id` "With the 2nd harness"; for the agent's settings "Per-harness
+    sections"; for `claude.use_bedrock` "Leave it in phase 1"; the wizard and the code
+    questions "Claude-only for now"; for the Antigravity configuration directory "One per
+    user". The options with their full wording are in the design's section 13.
 
 ## Soft goals and priorities
 
