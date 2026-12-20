@@ -265,7 +265,32 @@ test against, and its gaps are smaller.
 4. Before C, run the probes listed as "not run" in section 5, and one probe of Codex started
    as another operating system user.
 
-## 9. Sources
+## 9. The subscriptions without the vendors' programs, and Pydantic AI as the harness
+
+The owner asked on 2026-12-20 whether the ChatGPT and Gemini subscriptions can be used
+without `codex` and `agy`, with something like Pydantic AI as calu's own agent loop. This
+was read, not run.
+
+| | ChatGPT plan | Google plan (Antigravity) |
+|---|---|---|
+| Use of the plan from another program | Allowed for open-source and locally run apps: "Sign in with ChatGPT" with plan usage, Responses API requests to `https://api.openai.com/v1` with the signed-in user's token. An OAuth client is registered per user at the first sign-in; no approval by OpenAI. A paid or remotely hosted app needs approval | Not allowed. The terms forbid Antigravity's credentials and entitlements in third-party software and the harness as "a raw model proxy for an outside agent loop"; accounts were suspended for it. Allowed are the unmodified harness run headless, through the Agent Client Protocol, or as a subagent, which is what section 1 proposes |
+| Conditions | Terms of 2026-11-04: requests "must originate from the user's local runtime or a remote runtime only that user controls", are "for the authenticated user", need "express consent before background use"; no pooling, no serving of another user, no general API access for other tools. Requests are streamed with `store: false` | A Gemini API key or Vertex, paid per token, is the route for another harness |
+| In Pydantic AI 2.66, which calu has | Provider `openai-chatgpt` for this route. A second provider, `openai-codex`, signs in as the Codex CLI and talks to the Codex backend; its page says to "check the applicable usage policies for your subscription" | No provider for the plan; `google` with an API key |
+
+A runner on Pydantic AI would make the gate calu's own code again: the tools are calu's
+functions, so there is no hook, no fail-open path and one tool vocabulary for every model.
+Steps A and B of section 7 would not be needed for it. The price is that calu becomes the
+coding agent: a shell tool with a sandbox, edit and search tools, compaction of the context,
+subagents, background commands, stored conversations with resume and fork, skills, MCP, and
+a system prompt tuned for each model. The vendors tune model and harness together, so a
+plain loop is likely to do worse with the same model; how much worse has to be measured. On
+the plan route the provider's page lists limits: no prompt caching settings, no token
+counting, streaming only.
+
+It fits beside the other runners behind the same interface and does not replace them:
+Claude stays on Claude Code, and Gemini on a plan stays on `agy`.
+
+## 10. Sources
 
 - Codex: the documentation at `developers.openai.com/codex` (pages app-server, hooks, sdk,
   agent-approvals-security, subagents, config-reference), the source at tag `rust-v0.179.0`
@@ -274,3 +299,8 @@ test against, and its gaps are smaller.
   cli/headless, ide/extensions/acp, sdk/*), the documentation the installation puts on disk
   under its built-in skills (`agy-customizations/docs/hooks.md`), `agy changelog`.
 - The Agent Client Protocol: `agentclientprotocol.com`.
+- Section 9: `developers.openai.com/siwc/token-sharing-open-source` with its page on preview
+  limitations, `openai.com/policies/sign-in-with-chatgpt-terms`, the Pydantic AI pages on
+  `openai-chatgpt` and `openai-codex` and the two provider modules in the installed package,
+  and an InfoWorld article of 2026-12-02 on the revised Antigravity terms (the terms
+  themselves were not read).
