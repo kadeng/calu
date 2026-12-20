@@ -1254,6 +1254,27 @@ broken down or extended. Derived requirements and design decisions belong in
     first sentence is about the early start of the narration, which was measured on that
     branch and is not built.
 
+119. An abstract coding harness, with Claude Code as its first implementation, then
+    Antigravity and a harness on Pydantic AI (stated 2026-12-20, after the spike of
+    `agent/records/notes/agy-codex-spike.md`): "Good, in this case, let's plan for both
+    antigravity and pydantic AI in addition to claude support. We don't need Codex at all.
+    Including multi-agent setups where Claude, ChatGPT and Geemini models as well as models
+    from, say, Fireworks (through PydanticAI ) communicate through ARC. Let's assume
+    Pydantic is least problematic and discuss Antigravity / agy wrapping in a similar way we
+    currently wrap claude. I want you to first refactor the existing codebase an extract an
+    abstraction layer that covers all claude-specific APIs, configuration, authentication
+    etc. such that the rest of the codebase just calls an abstract coding harness, of which
+    claude is the only implementation. Once this works (and I would like to see extensive
+    tests to prevent regressions ), we can go for adding antigravity support and a pydantic
+    AI based coding harness (last, this is likely unproblematic but might be some work, we
+    need to add a config system etc.) - the harness abstraction should go into the
+    harness.api package, while claude specific adapter implementation goes into
+    harness.adapters..claude, antigravity goes into harness.adapters.antigravity and
+    pydantic AI goes into harness.adapters pydantic_ai - while the actual pydantic harness
+    can go into harness.pydantic_ai. Plan this first, write a design doc, include the
+    relevant results from the spike." And during the planning: "When the design is written,
+    use agy to get a review of the resulting design doc."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

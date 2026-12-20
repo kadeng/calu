@@ -26,6 +26,30 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
+## NOW (2026-12-20): the coding-harness abstraction is planned, nothing is built
+
+Requirement 119, PLAN D353. The branch is `spike/agycodex` (from `main` at `22701d1d`); it
+holds notes and probe scripts only, no change in `src/`.
+
+- The design: `agent/records/notes/harness-abstraction-design.md`. It waits for the owner's
+  review and his answers to its section 13 (PLAN Q30 to Q35).
+- The spike it rests on: `agent/records/notes/agy-codex-spike.md`, probes in
+  `scripts/manual/spike_agycodex/`.
+- Mistral 5 Nano and Flash were measured the same day and are no reason to switch
+  (`agent/records/notes/mistral-5-eval-2026-12-19.md`).
+
+Next, once the owner agrees: step S0 of the design's section 9, the golden tests, before
+anything in `src/` moves. The implementation gets a branch of its own from `main`.
+
+To remember:
+
+- The probes ran `agy` and `codex` on the owner's accounts with the cheapest model of each.
+  The scratch directories with a link to a login file were cleaned up; the links are gone.
+- `agy acp --gemini-dir DIR` with `"toolPermission": "strict"` is what makes the Antigravity
+  adapter fail closed. It was probed for a read, a command and an edit of the main agent,
+  not for a subagent's calls.
+- The owner's Mistral key is in `~/.env` beside the Anthropic and Fireworks keys.
+
 ## NOW (2026-12-18): codalu is wired into calu; the branch `feature/codalu-integration` is on `main`
 
 The owner gave the go on 2026-12-18 ("Push to main, then."), and `main` was moved forward
