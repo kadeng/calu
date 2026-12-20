@@ -780,7 +780,7 @@ files), CLI. Knowledge carried over: sitl's spike results on Claude Code's behav
 | Q27 | Answered on 2026-12-18 (requirement 113, D345). Full text: `agent/records/notes/plan-archive.md`. |
 | Q28 | Answered on 2026-12-18 (requirement 113, D345). Full text: `agent/records/notes/plan-archive.md`. |
 | Q29 | Answered on 2026-12-18 (requirement 113, D345), except two points: which value of `honesty.codalu.mode` is the default until "enforce" is, and how `install.sh` avoids replacing an existing Rust toolchain. Detail: `agent/records/notes/open-questions.md`. Full text of the question: `agent/records/notes/plan-archive.md`. |
-| Q30 to Q35 | The six questions of `agent/records/notes/harness-abstraction-design.md`, section 13 (2026-12-20, D353): the package root `calu.harness`; whether and when `claude_session_id` is renamed; whether the settings keep `claude.*` or get neutral keys; `claude.use_bedrock` as the checkers' provider switch; the wizard and the code questions as Claude Code-only features; a configuration directory of calu's own for `agy` with a link to the user's login token. |
+| Q30 to Q35 | Answered on 2026-12-20 (requirement 119, D353); the table is in `agent/records/notes/harness-abstraction-design.md`, section 13. The harness packages are inside calu (`calu.harness.*`). `claude_session_id` is renamed with the second harness, not in the refactoring. Model, effort and report verbosity stay in per-harness sections (`claude.*` as it is). `claude.use_bedrock` keeps selecting the checkers' default provider in the first phase. `calu wizard` and the code questions stay Claude Code-only for now. `agy` gets one calu-owned configuration directory per OS user with a link to that user's login token. |
 
 ## 12. Phases
 
