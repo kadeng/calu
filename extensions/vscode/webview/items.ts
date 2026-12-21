@@ -38,7 +38,7 @@ import {
   MAIN,
   checkerLabel,
   honestyRowChip,
-  isAgentLaunch,
+  startsAgent,
   literalToolInput,
   own,
   type EscalationView,
@@ -147,7 +147,7 @@ export function itemDeps(item: Item, ctx: Ctx): unknown[] {
   switch (item.kind) {
     case 'tool': {
       const tool = own(ctx.view.tools, item.toolUseId);
-      const agent = tool && isAgentLaunch(tool.name) ? ctx.view.agents.find((a) => a.agent_id === tool.toolUseId) : undefined;
+      const agent = tool && startsAgent(tool) ? ctx.view.agents.find((a) => a.agent_id === tool.toolUseId) : undefined;
       const held = ctx.held();
       return [item, tool, agent, ctx.openTools.has(item.toolUseId), expanded, held.tools.has(item.toolUseId), agent ? (held.byAgent[agent.agent_id] ?? 0) : 0];
     }
@@ -418,7 +418,7 @@ const TOOL_ICONS: Record<string, IconName> = { edit: 'edit', read: 'file', comma
 function renderTool(tool: ToolView | undefined, ctx: Ctx): HTMLElement {
   if (!tool) return el('div', 'item notice info', '(This tool call is no longer in the chat.)');
   const kind = toolKind(tool);
-  const launch = isAgentLaunch(tool.name);
+  const launch = startsAgent(tool);
   const open = ctx.openTools.has(tool.toolUseId);
   const click = rowClick(tool);
   const box = el('div', `item tool ${launch ? 'launch' : kind}${open ? ' open' : ''}${tool.stored ? ' stored' : ''}`, undefined, {
@@ -619,7 +619,8 @@ function toolBody(tool: ToolView, ctx: Ctx): HTMLElement {
   if (tool.diffPath !== undefined) links.append(actionLink('Open diff', 'openDiff', { 'data-id': tool.toolUseId, title: `Open the diff of ${tool.diffPath}` }));
   (tool.files ?? []).forEach((f, i) => links.append(toolFileLink(tool, i, middleTruncate(f.path, 60))));
   if (links.childElementCount > 0) body.append(links);
-  const command = typeof tool.input.command === 'string' ? tool.input.command : undefined;
+  const given = typeof tool.input.command === 'string' ? tool.input.command : undefined;
+  const command = tool.toolKind === 'command' && tool.subject ? tool.subject : given;
   if (tool.stored && !tool.stored.hasInput) {
     body.append(el('div', 'tool-note', 'From calu\'s record of an earlier session: it holds the tool, the decision and the summary of this step, not its input or result.'));
   } else {

@@ -91,7 +91,6 @@ from calu.protocol.client import RequestFailed, connect
 from calu.protocol.messages import (
     CLOSE_SERVER_TOKEN_REVOKED,
     RELAY_SESSION_PATH,
-    SWITCHABLE_PERMISSION_MODES,
 )
 from calu.setup import USER_ROLE
 from calu.web import git
@@ -220,12 +219,6 @@ LIVE_METHODS = frozenset(
 )
 """What a browser may ask a session to do. `shutdown` is deliberately absent: it would end the
 calu process, which is not something a page should do by accident."""
-
-MODELS = ("", "fable", "opus", "sonnet", "haiku")
-"""Claude Code's model aliases for the start dropdown; "" keeps what the configuration says."""
-
-EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
-"""Reasoning efforts for the start dropdown; "" keeps what the configuration says."""
 
 GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("needs_you", "Needs you", frozenset({"escalated"})),
@@ -1627,8 +1620,8 @@ async def start_page(request: Request, state: _State) -> Response:
     (start a session) and `pane` (open the chat pane in this window).
 
     A conversation is continued only in the folder it belongs to: `resume` with a new folder
-    or a repository is refused, and so is an id that is no UUID or that Claude Code keeps no
-    transcript of for the folder. With `resume` a session is always started.
+    or a repository is refused, and so is an id that is no UUID or that names no conversation
+    of the folder (`calu.web.start.check_resume`). With `resume` a session is always started.
 
     Side effects of a POST: may create a folder or clone a repository (as that user), and
     may file a session request that the server answers by starting a session.
@@ -1703,6 +1696,7 @@ async def start_page(request: Request, state: _State) -> Response:
         else:
             try:
                 if chosen["resume"]:
+                    here = await anyio.to_thread.run_sync(start.folder, projects, at)
                     chosen["resume"] = await anyio.to_thread.run_sync(
                         start.check_resume,
                         projects,
@@ -1710,6 +1704,9 @@ async def start_page(request: Request, state: _State) -> Response:
                         chosen["name"],
                         chosen["url"],
                         chosen["resume"],
+                        await herd.known_conversations(
+                            state.db, str(here), server.hostname, server.os_user
+                        ),
                     )
                 target = await anyio.to_thread.run_sync(
                     start.prepare, projects, at, chosen["name"], chosen["url"]
@@ -1903,9 +1900,6 @@ async def live_page(request: Request, state: _State) -> Response:
             "ended": ended,
             "origin": await herd.fork_origin(state.db, session_id),
             "socket": request.url_for("live_ws", session_id=session_id),
-            "efforts": EFFORTS,
-            "models": MODELS,
-            "permission_modes": SWITCHABLE_PERMISSION_MODES,
         },
     )
 

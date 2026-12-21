@@ -139,18 +139,26 @@ def test_a_conversation_is_continued_only_in_its_own_folder(
         return [Transcript(known, datetime.now(UTC), "fix the cart")]
 
     monkeypatch.setattr(start, "transcripts", kept)
-    assert start.check_resume(root, "shop", "", "", known.upper()) == known
+    assert start.check_resume(root, "shop", "", "", known.upper(), {}) == known
     with pytest.raises(start.StartRefused, match="keeps no conversation"):
-        start.check_resume(root, "api", "", "", known)
-    with pytest.raises(start.StartRefused, match="no Claude session id"):
-        start.check_resume(root, "shop", "", "", "not-an-id")
+        start.check_resume(root, "api", "", "", known, {})
+    with pytest.raises(start.StartRefused, match="no conversation id"):
+        start.check_resume(root, "shop", "", "", "not-an-id", {})
     with pytest.raises(start.StartRefused, match="leave the new folder"):
-        start.check_resume(root, "shop", "new", "", known)
+        start.check_resume(root, "shop", "new", "", known, {})
     with pytest.raises(start.StartRefused, match="leave the new folder"):
-        start.check_resume(root, "shop", "", "https://example.org/x.git", known)
+        start.check_resume(root, "shop", "", "https://example.org/x.git", known, {})
     with pytest.raises(start.StartRefused):
-        start.check_resume(root, ".cache", "", "", known)  # a hidden folder is never served
+        start.check_resume(root, ".cache", "", "", known, {})  # a hidden folder is never served
     assert seen == [root / "shop", root / "api"]
+
+    # calu knows the conversations of the other harnesses; Claude Code has nothing of them. One
+    # of its own whose transcript is gone cannot be continued, although calu has a record.
+    other = "7d0c5a34-6a0e-4c53-8d1b-0c9d8e7f6a5b"
+    runs = {other: "antigravity", known: "claude"}
+    assert start.check_resume(root, "api", "", "", other, runs) == other
+    with pytest.raises(start.StartRefused, match="keeps no conversation"):
+        start.check_resume(root, "api", "", "", known, runs)
 
 
 def test_a_conversation_is_described_in_one_line() -> None:

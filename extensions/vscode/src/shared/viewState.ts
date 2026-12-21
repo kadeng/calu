@@ -41,7 +41,7 @@ import { parseCommentMessage, sameComment } from './commentMessage';
 import { shownDecision } from './decisions';
 import { STATUSBAR_OFF, statusbarOf, type StatusbarView } from './statusbar';
 import { historyEntries, type HistoryEntry } from './history';
-import type { AutoEscalateFlags } from './levels';
+import { PERMISSION_MODES, type AutoEscalateFlags } from './levels';
 import { MAX_IMAGE_BASE64 } from './messages';
 import type { ServerHelp } from './serverCommand';
 import { lostCause, type LostCause } from './serverLoss';
@@ -510,6 +510,8 @@ export interface ViewState {
     reportVerbosity: string;
     /** Background tasks still running at the end of the last turn. */
     backgroundTasks: number;
+    /** The coding agent the session runs. */
+    agent: AgentView;
   };
   /** The running sessions of this machine (for the dropdown), sessions of the workspace first. */
   sessions: {
@@ -552,8 +554,8 @@ export interface ViewState {
   honestyStored: string | null;
   /**
    * The settings the attached conversation holds itself (`conversation_settings.set`): `own`
-   * maps `honesty.mode`, `honesty.judging`, `claude.report_verbosity` and `claude.effort` to
-   * the conversation's value; a missing key follows calu's stored settings. `honestyJudging`
+   * maps `honesty.mode`, `honesty.judging`, `<harness>.report_verbosity` and
+   * `<harness>.effort` to the conversation's value; a missing key follows calu's stored settings. `honestyJudging`
    * is `honesty.judging` in force. From the snapshot and `conversation_settings.changed`.
    */
   conversation: { own: Record<string, string>; honestyJudging: string };
@@ -735,6 +737,56 @@ function withEntryInPlace<T>(map: IdMap<T>, key: string, value: T): void {
 
 // ------------------------------------------------------------------ constructors and helpers
 
+/** The harnesses a session can run on. */
+const HARNESSES = ['claude', 'antigravity', 'pydantic_ai'] as const;
+
+/** The coding agent of a session, and what the user can choose for it. */
+export interface AgentView {
+  /** The harness; the first part of its settings' keys (`<harness>.effort`). */
+  harness: (typeof HARNESSES)[number];
+  /** What the agent is called, e.g. "Claude". */
+  name: string;
+  /** Models to offer; the session may take others too. */
+  models: readonly string[];
+  /** Effort levels it knows; empty if it has none. */
+  efforts: readonly string[];
+  /** Permission modes it can be switched to; empty if it has none. */
+  modes: readonly string[];
+  /** Whether it answers side questions. */
+  sideQuestions: boolean;
+}
+
+/** Claude Code, which a session runs that says nothing about its agent (an older calu). */
+export const CLAUDE_AGENT: AgentView = {
+  harness: 'claude',
+  name: 'Claude',
+  models: ['fable', 'opus', 'sonnet', 'haiku'],
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  modes: PERMISSION_MODES,
+  sideQuestions: true,
+};
+
+/**
+ * Read the coding agent from a session's snapshot.
+ *
+ * @param snapshot The result of `state.get`.
+ * @returns The agent; `CLAUDE_AGENT` if the snapshot has no `capabilities`.
+ */
+function agentOf(snapshot: Record<string, unknown>): AgentView {
+  const offered = snapshot.capabilities;
+  if (typeof offered !== 'object' || offered === null) return CLAUDE_AGENT;
+  const { models, efforts, modes, side_questions } = offered as Record<string, unknown>;
+  const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []);
+  return {
+    harness: HARNESSES.find((h) => h === snapshot.harness) ?? CLAUDE_AGENT.harness,
+    name: typeof snapshot.agent_name === 'string' && snapshot.agent_name ? snapshot.agent_name : CLAUDE_AGENT.name,
+    models: texts(models),
+    efforts: texts(efforts),
+    modes: texts(modes),
+    sideQuestions: side_questions === true,
+  };
+}
+
 /**
  * Return the session part of the state while no session is attached.
  *
@@ -751,6 +803,7 @@ function noSession(): ViewState['session'] {
     effort: null,
     reportVerbosity: 'default',
     backgroundTasks: 0,
+    agent: CLAUDE_AGENT,
   };
 }
 
@@ -951,7 +1004,7 @@ export function deniedNote(note: string): string {
  * Extract the user's answer from the note of an `escalation.resolved` event of a question.
  *
  * calu sends the text Claude receives: "The user answered your question: <answer>\nThe
- * AskUserQuestion call itself was not run; ..." (`ANSWER_TEMPLATE` in `calu.escalations`).
+ * <tool> call itself was not run; ..." (`ANSWER_TEMPLATE` in `calu.escalations`).
  *
  * @param note The event's note.
  * @returns The answer without calu's frame; the whole note if it has another form.
@@ -962,7 +1015,7 @@ export function answerFromNote(note: string): string {
 }
 
 /** calu's frame around the user's answer in the note of a question (`answerFromNote`). */
-const ANSWER_NOTE = /^The user answered your question: ([\s\S]*?)\nThe AskUserQuestion call itself was not run;/;
+const ANSWER_NOTE = /^The user answered your question: ([\s\S]*?)\nThe \S+ call itself was not run;/;
 
 /**
  * Tell whether the note of an `escalation.resolved` event of a question carries an answer.
@@ -1417,6 +1470,26 @@ function ensureTool(state: ViewState, id: string, agentKey: AgentKey, name: stri
  */
 export function isAgentLaunch(name: unknown): boolean {
   return name === 'Agent' || name === 'Task';
+}
+
+/**
+ * Tell whether a tool call starts a subagent, on any harness.
+ *
+ * @param tool The tool call.
+ * @returns True if the session says so (`agent_start`), or for Claude Code's tools.
+ */
+export function startsAgent(tool: Pick<ToolView, 'name' | 'toolKind'>): boolean {
+  return tool.toolKind === 'agent_start' || isAgentLaunch(tool.name);
+}
+
+/**
+ * Tell whether a tool call asks the user something, on any harness.
+ *
+ * @param tool The tool call.
+ * @returns True if the session says so (`question`), or for Claude Code's tool.
+ */
+export function isQuestion(tool: Pick<ToolView, 'name' | 'toolKind'>): boolean {
+  return tool.toolKind === 'question' || tool.name === 'AskUserQuestion';
 }
 
 /**
@@ -2362,6 +2435,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
       effort: str(snapshot.effort),
       reportVerbosity: str(snapshot.report_verbosity) ?? 'default',
       backgroundTasks: 0,
+      agent: agentOf(snapshot),
     },
     sessions: { ...next.sessions, attachedId: p.session_id },
     serverHelp: null,
@@ -2517,16 +2591,17 @@ export function messageTarget(
   tab: string,
 ): { to: string; label: string } | { to: null; label: string; reason: string } {
   const agent = state.agents.find((a) => a.agent_id === tab);
-  if (!agent) return { to: MAIN, label: 'Claude (main agent)' };
+  const main = state.session.agent;
+  if (!agent) return { to: MAIN, label: `${main.name} (main agent)` };
   const label = `subagent "${agent.description || agent.agent_id}"`;
   if ((agent.status ?? 'running') !== 'running') {
-    return { to: null, label, reason: `The ${label} has finished; switch to Main to write to Claude.` };
+    return { to: null, label, reason: `The ${label} has finished; switch to Main to write to ${main.name}.` };
   }
   if (!agent.background) {
     return {
       to: null,
       label,
-      reason: `The ${label} runs in the foreground and cannot receive messages; switch to Main to write to Claude.`,
+      reason: `The ${label} runs in the foreground and cannot receive messages; switch to Main to write to ${main.name}.`,
     };
   }
   return { to: agent.agent_id, label };

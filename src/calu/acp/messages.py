@@ -46,26 +46,14 @@ PermissionKind = Literal["allow_once", "allow_always", "reject_once", "reject_al
 """The four option kinds of `session/request_permission`."""
 
 TOOL_KINDS: dict[str, ToolKind] = {
-    "Bash": "execute",
-    "BashOutput": "execute",
-    "KillShell": "execute",
-    "Edit": "edit",
-    "Write": "edit",
-    "MultiEdit": "edit",
-    "NotebookEdit": "edit",
-    "Read": "read",
-    "NotebookRead": "read",
-    "Glob": "search",
-    "Grep": "search",
-    "LS": "search",
-    "WebFetch": "fetch",
-    "WebSearch": "fetch",
-    "Agent": "think",
-    "Task": "think",
-    "Skill": "think",
-    "TodoWrite": "other",
+    "command": "execute",
+    "edit": "edit",
+    "read": "read",
+    "search": "search",
+    "web": "fetch",
+    "agent_start": "think",
 }
-"""Claude Code tool name -> ACP tool kind. Unknown names (MCP tools) become "other"."""
+"""calu's kind of a call (`calu.harness.api.ToolKind`) -> ACP tool kind; the rest is "other"."""
 
 # JSON-RPC error codes: the three ACP defines next to the standard ones.
 AUTH_REQUIRED = -32000
@@ -359,6 +347,7 @@ def tool_call(
     tool_call_id: str,
     title: str,
     tool_name: str,
+    kind: str,
     status: ToolCallStatus = "pending",
     raw_input: dict[str, Any] | None = None,
     locations: list[str] | None = None,
@@ -368,7 +357,8 @@ def tool_call(
     Args:
         tool_call_id: Claude's id of the call; the client uses it to match later updates.
         title: One line the client shows for the call.
-        tool_name: Claude Code's tool name, mapped to an ACP kind through `TOOL_KINDS`.
+        tool_name: The tool's name in the agent's own words.
+        kind: calu's kind of the call, mapped to an ACP kind through `TOOL_KINDS`.
         status: Life-cycle state, "pending" while the checkers still decide.
         raw_input: The tool input, for a client that wants to show the details.
         locations: Absolute paths the call refers to, so the editor can follow along.
@@ -381,7 +371,7 @@ def tool_call(
         "toolCallId": tool_call_id,
         "title": title,
         "name": tool_name,
-        "kind": TOOL_KINDS.get(tool_name, "other"),
+        "kind": TOOL_KINDS.get(kind, "other"),
         "status": status,
     }
     if raw_input is not None:

@@ -22,6 +22,7 @@ is shown only for what happened while this client was attached.
 """
 
 import difflib
+import re
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -32,6 +33,7 @@ from pydantic import ValidationError
 
 from calu.acp.modes import CUSTOM, LADDER, mode_of
 from calu.config import AutoEscalate
+from calu.harness.api import ToolKind
 from calu.protocol import messages as m
 from calu.protocol.answers import compose_answer, question_title
 
@@ -40,9 +42,6 @@ MAIN = "main"
 
 ALL = "all"
 """Tab key of the view that shows the blocks of every agent in the order they arrived."""
-
-AGENT_TOOLS = frozenset({"Agent", "Task"})
-"""Tool names that start a subagent; the id of such a call is the subagent's `agent_id`."""
 
 LOG_LIMIT = 500
 """How many `log` events the model keeps for the log view (the oldest are dropped)."""
@@ -219,6 +218,11 @@ class StepBlock(Block):
     tool_use_id: str | None
     tool: str
     input: dict[str, Any] = field(default_factory=dict)
+    kind: str = ""
+    """What kind of call it is, whichever harness made it (`calu.harness.api.ToolKind`); "" for
+    a check that belongs to no call."""
+    subject: str = ""
+    """What the call is about: the command, the path, the pattern."""
     checks: list[Check] = field(default_factory=list)
     result: str | None = None
     """The tool's result text (possibly shortened by the session); None while it runs."""
@@ -379,6 +383,12 @@ class Decision:
     tool_input: dict[str, Any]
     reason: str
     rendered: str
+    kind: str = ""
+    """What kind of call waits, whichever harness made it (`calu.harness.api.ToolKind`)."""
+    subject: str = ""
+    """What the call is about: the command, the path, the pattern."""
+    path: str = ""
+    """The file or directory it is about; "" if there is none."""
     questions: list[Question] = field(default_factory=list)
     raw_questions: list[dict[str, Any]] = field(default_factory=list)
     opened_at: float | None = None
@@ -480,6 +490,8 @@ class Agent:
     """What the agent does now: "running", "checking", "tool call", "waits for you", or "" if
     no event of it was seen since this client attached."""
     last_tool: str = ""
+    started_agent: bool = False
+    """Whether the call of `last_tool` starts a subagent."""
     steps: int = 0
     unread: bool = False
     """True if the agent produced something while another tab was selected."""
@@ -792,6 +804,9 @@ ANSWER_PREFIX = "The user answered your question:"
 """How the session begins the text Claude receives for an answered question
 (`calu.escalations.ANSWER_TEMPLATE`); the answer follows, then a line for Claude."""
 
+ANSWER_END = re.compile(r"\nThe \S+ call itself was not run")
+"""How that line begins; it names the harness's tool for a question."""
+
 
 def own_words(note: str) -> str:
     """Take the user's own words out of the text Claude received with a decision.
@@ -812,7 +827,7 @@ def own_words(note: str) -> str:
     """
     text = note.strip()
     if text.startswith(ANSWER_PREFIX):
-        answer, _, _ = text[len(ANSWER_PREFIX) :].partition("\nThe AskUserQuestion call")
+        answer = ANSWER_END.split(text[len(ANSWER_PREFIX) :], maxsplit=1)[0]
         return answer.strip()
     if text.startswith(DENIED_PREFIX):
         rest = text[len(DENIED_PREFIX) :].strip()
@@ -1120,9 +1135,9 @@ class SessionModel:
             return True
         if step.checks:
             return False
-        if step.tool == "AskUserQuestion":
+        if step.kind == ToolKind.QUESTION:
             return False
-        if step.tool in AGENT_TOOLS and (step.tool_use_id or "") in self.agents:
+        if step.kind == ToolKind.AGENT_START and (step.tool_use_id or "") in self.agents:
             return False
         return bool(self.holding())
 
@@ -1208,7 +1223,7 @@ class SessionModel:
             return agent.status
         if not agent.activity:
             return "running" if agent.key == MAIN else "running, no activity seen since attach"
-        if agent.activity in {"checking", "tool call"} and agent.last_tool in AGENT_TOOLS:
+        if agent.activity in {"checking", "tool call"} and agent.started_agent:
             started = [
                 other
                 for other in self.agents.values()
@@ -1414,6 +1429,8 @@ class SessionModel:
                     stored.tool_input,
                     None,
                     change,
+                    stored.kind,
+                    stored.subject,
                 )
                 if stored.decision:
                     step.checks.append(
@@ -1782,7 +1799,12 @@ class SessionModel:
         return agent
 
     def _touch(
-        self, agent_id: str | None, activity: str, change: Change, tool: str | None = None
+        self,
+        agent_id: str | None,
+        activity: str,
+        change: Change,
+        tool: str | None = None,
+        kind: str = "",
     ) -> None:
         """Record that an agent did something.
 
@@ -1795,11 +1817,13 @@ class SessionModel:
             activity: The agent's new activity word.
             change: The change to mark.
             tool: The tool the activity is about, if any.
+            kind: The kind of that tool's call.
         """
         agent = self._agent(agent_id)
         agent.activity = activity
         if tool is not None:
             agent.last_tool = tool
+            agent.started_agent = kind == ToolKind.AGENT_START
         if self.selected_tab not in {ALL, agent.key}:
             agent.unread = True
         change.agents = True
@@ -1951,6 +1975,8 @@ class SessionModel:
         tool_input: dict[str, Any],
         time: float | None,
         change: Change,
+        kind: str = "",
+        subject: str = "",
     ) -> StepBlock:
         """Create the block of a tool call, attach diffs that arrived before it, and index it.
 
@@ -1963,6 +1989,8 @@ class SessionModel:
             tool_input: The tool input.
             time: Client clock, if the event arrived live.
             change: The change to add the block to.
+            kind: The kind of the call (`StepBlock.kind`).
+            subject: What it is about (`StepBlock.subject`).
 
         Returns:
             The new step block.
@@ -1975,6 +2003,8 @@ class SessionModel:
             tool_use_id=tool_use_id,
             tool=tool,
             input=tool_input,
+            kind=kind,
+            subject=subject,
         )
         if tool_use_id:
             self._steps[tool_use_id] = step
@@ -1995,12 +2025,23 @@ class SessionModel:
         """
         step = self.step(event.tool_use_id)
         if step is None:
-            self._new_step(event.tool_use_id, event.agent_id, event.name, event.input, time, change)
+            self._new_step(
+                event.tool_use_id,
+                event.agent_id,
+                event.name,
+                event.input,
+                time,
+                change,
+                event.kind,
+                event.subject,
+            )
         else:  # a check or an escalation of the call arrived first
             step.tool = event.name
             step.input = event.input
+            step.kind = event.kind
+            step.subject = event.subject
             change.blocks_updated.add(step.id)
-        self._touch(event.agent_id, "checking", change, tool=event.name)
+        self._touch(event.agent_id, "checking", change, tool=event.name, kind=event.kind)
 
     def _tool_result(self, event: m.ToolResult, time: float | None, change: Change) -> None:
         """Apply `tool.result`.
@@ -2087,7 +2128,8 @@ class SessionModel:
         # The review of a subagent's result names the Agent call as its tool and the subagent
         # as its agent: the subagent did not use that tool, so its last tool stays.
         own_result = event.agent_id is not None and event.tool_use_id == event.agent_id
-        self._touch(event.agent_id, activity, change, tool=None if own_result else event.tool_name)
+        tool = None if own_result else event.tool_name
+        self._touch(event.agent_id, activity, change, tool=tool, kind=step.kind)
 
     def _open(self, request: m.EscalationRequest, time: float | None, change: Change) -> Decision:
         """Add an open escalation or question and mark its step as waiting.
@@ -2116,6 +2158,8 @@ class SessionModel:
                 request.tool_input,
                 time,
                 change,
+                request.kind,
+                request.subject,
             )
         step.waiting = "open"
         step.escalation_id = request.escalation_id
@@ -2132,6 +2176,9 @@ class SessionModel:
             tool_input=request.tool_input,
             reason=request.reason,
             rendered=request.rendered,
+            kind=request.kind,
+            subject=request.subject,
+            path=request.path,
             questions=questions,
             raw_questions=request.questions,
             opened_at=time,

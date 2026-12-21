@@ -391,6 +391,7 @@ internal fun addEscalation(state: ViewState, e: JsonObject, focus: Boolean): Vie
         openedAt = e.str("opened_at"),
         status = EscalationStatus.OPEN,
         suggestedRule = e.str("suggested_rule")?.take(1000) ?: "",
+        isEdit = e.str("kind") == "edit" || e.str("tool_name") in EDIT_TOOLS,
     )
     val next = state.copy(escalations = withEntry(state.escalations, escKey, view))
     val withCard = appendItem(next, key) { id -> EscalationItem(id, escKey) }

@@ -24,7 +24,7 @@ import { busyText, changesSession, sessionChangeBusy } from './busy';
 import { formatAge } from './sessionPick';
 import { sessionEnded } from './serverLoss';
 import { IMAGE_MEDIA_TYPES, MAX_IMAGE_BASE64, MAX_IMAGES, type ImageMediaType, type WebviewMessage } from './messages';
-import { MAIN, isAgentLaunch, isAttached, openEscalationCount, own, sessionTitle, type IdMap, type SetupHint, type ToolView, type ViewState } from './viewState';
+import { MAIN, isAttached, isQuestion, openEscalationCount, own, sessionTitle, startsAgent, type IdMap, type SetupHint, type ToolView, type ViewState } from './viewState';
 import { isSourceRef } from './sourceRefs';
 
 // ------------------------------------------------------------------ texts
@@ -197,16 +197,16 @@ export function decisionKind(decision: string | undefined): 'pass' | 'unjudged' 
  * Tell whether a tool row shows the "error" chip next to the checker's decision.
  *
  *     result is no error                         -> no
- *     AskUserQuestion                            -> no (its "error" result carries the user's answer)
+ *     a question (`isQuestion`)                  -> no (its "error" result carries the user's answer)
  *     the checker denied the call (DENY)         -> no (the DENY chip says why the call did not run)
  *     every other failed call                    -> yes
  *
  * @param tool The tool view.
  * @returns True if the chip is shown.
  */
-export function showsErrorChip(tool: Pick<ToolView, 'name' | 'check' | 'result'>): boolean {
+export function showsErrorChip(tool: Pick<ToolView, 'name' | 'toolKind' | 'check' | 'result'>): boolean {
   if (!tool.result?.isError) return false;
-  if (tool.name === 'AskUserQuestion') return false;
+  if (isQuestion(tool)) return false;
   return decisionKind(tool.check?.decision) !== 'deny';
 }
 
@@ -695,8 +695,8 @@ export function heldTools(state: ViewState): Set<string> {
       continue;
     }
     if (!holding || tool.check) continue;
-    if (tool.name === 'AskUserQuestion') continue;
-    if (isAgentLaunch(tool.name) && running.has(tool.toolUseId)) continue;
+    if (isQuestion(tool)) continue;
+    if (startsAgent(tool) && running.has(tool.toolUseId)) continue;
     out.add(tool.toolUseId);
   }
   return out;

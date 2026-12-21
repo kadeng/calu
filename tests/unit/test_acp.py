@@ -342,7 +342,14 @@ async def test_a_tool_call_keeps_its_content_across_updates() -> None:
         await handshake(h.editor, h.calu)
         await h.adapter.on_event(
             "tool.use",
-            {"tool_use_id": "t1", "name": "Edit", "input": {"file_path": "/tmp/a.py"}},
+            {
+                "tool_use_id": "t1",
+                "name": "edit_file",
+                "input": {"Path": "/tmp/a.py"},
+                "kind": "edit",
+                "subject": "/tmp/a.py",
+                "path": "/tmp/a.py",
+            },
         )
         await h.adapter.on_event(
             "edit.diff",
@@ -366,7 +373,8 @@ async def test_a_tool_call_keeps_its_content_across_updates() -> None:
         announce = updates[0]
         assert announce["sessionUpdate"] == "tool_call"
         assert announce["kind"] == "edit"
-        assert announce["title"] == "Edit: /tmp/a.py"
+        assert announce["title"] == "edit_file: /tmp/a.py"
+        assert announce["locations"] == [{"path": "/tmp/a.py"}]
         assert announce["locations"] == [{"path": "/tmp/a.py"}]
         diff = updates[1]["content"][0]
         assert diff == {"type": "diff", "path": "/tmp/a.py", "oldText": "old", "newText": "new"}
@@ -389,7 +397,14 @@ async def test_a_denied_step_is_shown_as_a_failed_tool_call() -> None:
     async def body(h: Harness) -> None:
         await handshake(h.editor, h.calu)
         await h.adapter.on_event(
-            "tool.use", {"tool_use_id": "t1", "name": "Bash", "input": {"command": "rm -rf /"}}
+            "tool.use",
+            {
+                "tool_use_id": "t1",
+                "name": "Bash",
+                "input": {"command": "rm -rf /"},
+                "kind": "command",
+                "subject": "rm -rf /",
+            },
         )
         await h.adapter.on_event(
             "check.result",
@@ -440,6 +455,8 @@ async def test_an_escalation_asks_the_editor_and_passes_the_answer_on() -> None:
                 "tool_use_id": "t1",
                 "tool_name": "Bash",
                 "tool_input": {"command": "sudo ls"},
+                "kind": "command",
+                "subject": "sudo ls",
                 "reason": "the deny list matched",
                 "rendered": "## Step\n\n    sudo ls",
             },

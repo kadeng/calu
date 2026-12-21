@@ -14,7 +14,8 @@ package io.github.kadeng.calu.logic
 
 import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.ViewState
-import io.github.kadeng.calu.state.isAgentLaunch
+import io.github.kadeng.calu.state.isQuestion
+import io.github.kadeng.calu.state.startsAgent
 
 /**
  * Tell whether an open escalation holds other steps back.
@@ -38,7 +39,7 @@ fun heldTools(state: ViewState): Set<String> {
     val running = state.agents.map { it.agentId }.toSet()
     return state.tools.values.filter { t ->
         t.check == null && t.result == null && t.stored == null && t.toolUseId !in waiting &&
-            t.name != "AskUserQuestion" && !(isAgentLaunch(t.name) && t.toolUseId in running)
+            !t.isQuestion() && !(t.startsAgent() && t.toolUseId in running)
     }.map { it.toolUseId }.toSet()
 }
 

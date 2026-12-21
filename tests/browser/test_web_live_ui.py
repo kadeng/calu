@@ -344,6 +344,12 @@ async def test_the_live_view_switches_claude_codes_permission_mode(
         await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
         await page.wait_for_function("document.getElementById('permission-mode').value === 'auto'")
         assert not await page.is_disabled("#permission-mode")
+        # What can be chosen comes from the session's harness, not from the page.
+        for select, first in (("#model", "(configured model)"), ("#effort", "(configured effort)")):
+            offered = await page.locator(f"{select} option").all_inner_texts()
+            assert offered[0] == first
+        assert session.runner is not None
+        assert offered[1:] == list(session.runner.capabilities.efforts)
         await page.select_option("#permission-mode", "default")
         await page.wait_for_function(
             "document.getElementById('permission-mode').value === 'default'"

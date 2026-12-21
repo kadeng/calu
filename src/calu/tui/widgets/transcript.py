@@ -29,6 +29,7 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.timer import Timer
 
+from calu.harness.api import ToolKind
 from calu.tui import render
 from calu.tui.model import (
     ALL,
@@ -705,7 +706,7 @@ class Transcript(ScrollView, can_focus=True):
             case "enter" | "space":
                 if self.cursor is not None:
                     block = self.model.block(self.cursor)
-                    if isinstance(block, StepBlock) and block.tool in render.AGENT_TOOLS:
+                    if isinstance(block, StepBlock) and block.kind == ToolKind.AGENT_START:
                         self.post_message(self.Opened(self.cursor))
                     self.toggle()
             case "e":

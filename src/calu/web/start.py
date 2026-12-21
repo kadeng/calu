@@ -26,7 +26,7 @@ import pwd
 import re
 import subprocess
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from calu import asuser
@@ -162,27 +162,31 @@ def transcripts(directory: Path) -> list[Transcript]:
     return archive.list_conversations(directory) if archive is not None else []
 
 
-def check_resume(projects: Path, at: str, name: str, url: str, session_id: str) -> str:
+def check_resume(
+    projects: Path, at: str, name: str, url: str, session_id: str, known: Mapping[str, str]
+) -> str:
     """Check a conversation the dialog is asked to continue, before anything is filed.
 
-    Claude Code continues a conversation only in the folder it was started in: it keeps the
-    transcript per folder. Reads the transcripts of the folder
-    (`calu.harness.adapters.claude.transcripts`) of the user the web interface works for; writes
-    nothing.
+    A conversation is continued in the folder it was started in. Claude Code keeps its
+    transcripts per folder, so for one of its conversations the transcripts of the folder are
+    read, as the user the web interface works for. For the other harnesses calu's own record
+    decides. Writes nothing.
 
     Args:
         projects: The server's projects directory (resolved).
         at: The chosen folder below it.
         name: The dialog's new folder name; must be "".
         url: The dialog's git address; must be "".
-        session_id: The Claude session id, typed or chosen from the list.
+        session_id: The conversation's id, typed or chosen from the list.
+        known: The conversations calu has recorded for the folder and the harness of each
+            (`calu.herd.known_conversations`).
 
     Returns:
         The id in its usual form (lower case, with dashes).
 
     Raises:
         StartRefused: With a new folder or a repository; for an id that is no UUID; or when
-            Claude Code keeps no conversation with that id for the folder.
+            the folder has no conversation with that id that can be continued.
     """
     if name.strip() or url.strip():
         raise StartRefused(
@@ -192,13 +196,15 @@ def check_resume(projects: Path, at: str, name: str, url: str, session_id: str) 
     try:
         wanted = str(uuid.UUID(session_id.strip()))
     except ValueError:
-        raise StartRefused(f"{session_id!r} is no Claude session id (a UUID)") from None
+        raise StartRefused(f"{session_id!r} is no conversation id (a UUID)") from None
     target = folder(projects, at)
+    if known.get(wanted, "claude") != "claude":
+        return wanted
     if wanted not in {found.session_id for found in transcripts(target)}:
         raise StartRefused(
-            f"Claude Code keeps no conversation {wanted} for {target}. A conversation is "
-            "continued in the folder it was started in; the list offers the conversations "
-            "of this folder."
+            f"Claude Code keeps no conversation {wanted} for {target}, and calu knows of none "
+            "on another harness there. A conversation is continued in the folder it was "
+            "started in; the list offers the conversations of this folder."
         )
     return wanted
 

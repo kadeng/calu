@@ -61,6 +61,7 @@ import logging
 import secrets
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -201,7 +202,7 @@ class Adapter:
         self._asking: set[tuple[str, str]] = set()
         """(escalation id, ACP session id) of every permission dialog open in the editor."""
         self._deltas: set[str] = set()
-        self._calls: dict[str, dict[str, Any]] = {}
+        self._calls: dict[str, _Call] = {}
         self._content: dict[str, list[dict[str, Any]]] = {}
         self._resolved: set[str] = set()
         self._echo: deque[tuple[str, str]] = deque(maxlen=ECHO_MEMORY)
@@ -965,16 +966,15 @@ class Adapter:
         call_id = str(params.get("tool_use_id") or "")
         if not call_id:
             return
-        tool_input = params.get("input") or {}
-        tool_name = str(params.get("name", ""))
-        self._calls[call_id] = {"name": tool_name, "input": tool_input}
+        call = self._calls[call_id] = _Call.of(params)
         await self._update(
             acp.tool_call(
                 call_id,
-                _title(tool_name, tool_input),
-                tool_name,
-                raw_input=tool_input if isinstance(tool_input, dict) else None,
-                locations=_locations(tool_input),
+                call.title,
+                call.name,
+                call.kind,
+                raw_input=call.input,
+                locations=call.locations,
             )
         )
         if self._content.get(call_id):
@@ -1164,15 +1164,11 @@ class Adapter:
         """
         escalation_id = str(params.get("escalation_id", ""))
         call_id = str(params.get("tool_use_id") or f"escalation-{escalation_id}")
-        tool_name = str(params.get("tool_name", ""))
         if call_id not in self._calls:
-            self._calls[call_id] = {"name": tool_name, "input": params.get("tool_input") or {}}
+            call = self._calls[call_id] = _Call.of(params)
             await self._update(
                 acp.tool_call(
-                    call_id,
-                    _title(tool_name, params.get("tool_input") or {}),
-                    tool_name,
-                    raw_input=params.get("tool_input") or None,
+                    call_id, call.title, call.name, call.kind, raw_input=call.input or None
                 )
             )
         reason = str(params.get("reason") or "")
@@ -1250,17 +1246,16 @@ class Adapter:
             raise ConnectionError("the adapter is not attached to a peer")
         # The dialog must show what it is about. An editor that draws only this request, and
         # not the tool call it announced before, shows a question without a subject.
-        known = self._calls.get(call_id) or {}
-        name = str(known.get("name") or "")
+        known = self._calls.get(call_id, _Call())
         tool_call: dict[str, Any] = {
             "toolCallId": call_id,
-            "title": _title(name, known.get("input") or {}) if name else "A step of Claude",
-            "kind": acp.TOOL_KINDS.get(name, "other"),
+            "title": known.title,
+            "kind": acp.TOOL_KINDS.get(known.kind, "other"),
             "status": "pending",
             "content": content,
         }
-        if known.get("input"):
-            tool_call["rawInput"] = known["input"]
+        if known.input:
+            tool_call["rawInput"] = known.input
         return await self._peer.request(
             "session/request_permission",
             {
@@ -1311,8 +1306,7 @@ class Adapter:
             step: A `StoredStep` as `session.history` returned it.
             session_id: The ACP session id that was loaded.
         """
-        tool_name = str(step.get("tool_name", ""))
-        tool_input = step.get("tool_input") or {}
+        call = _Call.of(step)
         # The step has no id of its own: its `seq` alone repeats across the sessions of a
         # conversation, so the time it was recorded is part of the id.
         call_id = str(step.get("tool_use_id") or f"step-{step.get('seq')}-{step.get('created_at')}")
@@ -1320,11 +1314,12 @@ class Adapter:
         await self._update(
             acp.tool_call(
                 call_id,
-                _cut(summary) if summary else _title(tool_name, tool_input),
-                tool_name,
+                _cut(summary) if summary else call.title,
+                call.name,
+                call.kind,
                 status="completed",
-                raw_input=tool_input if isinstance(tool_input, dict) else None,
-                locations=_locations(tool_input),
+                raw_input=call.input,
+                locations=call.locations,
             ),
             only=session_id,
         )
@@ -1404,8 +1399,54 @@ _LEVELS = {
 """Level name of a `log` event -> logging level."""
 
 
-EDIT_PATHS = ("file_path", "notebook_path", "path")
-"""Keys of a tool input that name the file a call works on."""
+@dataclass(frozen=True)
+class _Call:
+    """A tool call as an event or a stored step of the session describes it."""
+
+    name: str = ""
+    input: dict[str, Any] = field(default_factory=dict)
+    kind: str = ""
+    """calu's kind of the call (`calu.harness.api.ToolKind`)."""
+    subject: str = ""
+    path: str = ""
+
+    @classmethod
+    def of(cls, params: dict[str, Any]) -> _Call:
+        """Read a call.
+
+        Args:
+            params: The params of `tool.use` or `escalation.request`, or a `StoredStep`.
+
+        Returns:
+            The call; a field that is missing is empty.
+        """
+        given = params.get("input") or params.get("tool_input")
+        return cls(
+            str(params.get("name") or params.get("tool_name") or ""),
+            given if isinstance(given, dict) else {},
+            *(str(params.get(key) or "") for key in ("kind", "subject", "path")),
+        )
+
+    @property
+    def title(self) -> str:
+        """Say in one line what the call does, before a checker has summarized it.
+
+        Returns:
+            The command of a command, else the tool's name and what the call is about.
+        """
+        if self.kind == "command" and self.subject:
+            return _cut(self.subject)
+        name = "subagent" if self.kind == "agent_start" else self.name or "A step of the agent"
+        return _cut(f"{name}: {self.subject}") if self.subject else name
+
+    @property
+    def locations(self) -> list[str]:
+        """Name the file the call is about, for the editor to follow along.
+
+        Returns:
+            Its path if that is absolute, as ACP requires; else [].
+        """
+        return [self.path] if self.path.startswith("/") else []
 
 
 def _text(params: dict[str, Any]) -> str:
@@ -1435,43 +1476,6 @@ def _cut(text: str, limit: int = TITLE_CHARS) -> str:
     """
     joined = " ".join(text.split())
     return joined if len(joined) <= limit else joined[: limit - 4] + " ..."
-
-
-def _title(tool_name: str, tool_input: Any) -> str:
-    """Build the title of a tool call, before a checker has summarized it.
-
-    Args:
-        tool_name: Claude Code's tool name.
-        tool_input: The tool input as Claude sent it.
-
-    Returns:
-        One line: the command for Bash, the path for a file tool, else the tool's name.
-    """
-    if not isinstance(tool_input, dict):
-        return tool_name or "tool call"
-    if tool_name == "Bash" and tool_input.get("command"):
-        return _cut(str(tool_input["command"]))
-    for key in EDIT_PATHS:
-        if tool_input.get(key):
-            return _cut(f"{tool_name}: {tool_input[key]}")
-    if tool_name in ("Agent", "Task") and tool_input.get("description"):
-        return _cut(f"subagent: {tool_input['description']}")
-    return tool_name or "tool call"
-
-
-def _locations(tool_input: Any) -> list[str]:
-    """Return the absolute paths a tool call refers to, for the editor to follow along.
-
-    Args:
-        tool_input: The tool input as Claude sent it.
-
-    Returns:
-        The paths of the input's file keys that are absolute (ACP requires absolute paths).
-    """
-    if not isinstance(tool_input, dict):
-        return []
-    found = [str(tool_input[key]) for key in EDIT_PATHS if tool_input.get(key)]
-    return [path for path in found if path.startswith("/")]
 
 
 Serve = Callable[[], Awaitable[None]]

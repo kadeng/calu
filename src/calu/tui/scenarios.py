@@ -22,7 +22,23 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from calu.harness import registry
 from calu.tui.fake import FakeSession
+
+
+def described(tool: str, tool_input: dict[str, Any]) -> dict[str, str]:
+    """Give what the session says about a call besides its tool and its input.
+
+    Args:
+        tool: A tool of Claude Code.
+        tool_input: Its input.
+
+    Returns:
+        The fields `kind`, `subject` and `path` of `tool.use`, `escalation.request` and a
+        stored step.
+    """
+    call = registry.get("claude").tools.call(tool, tool_input)
+    return {"kind": call.kind.value, "subject": call.subject, "path": call.path}
 
 
 @dataclass(frozen=True)
@@ -197,7 +213,13 @@ def step(
     items = [
         Item(
             "tool.use",
-            {"tool_use_id": tool_use_id, "name": tool, "input": tool_input, "agent_id": agent},
+            {
+                "tool_use_id": tool_use_id,
+                "name": tool,
+                "input": tool_input,
+                "agent_id": agent,
+                **described(tool, tool_input),
+            },
             0.5,
         )
     ]
@@ -334,10 +356,17 @@ def escalation(
         "escalated".
     """
     command = tool_input.get("command") or tool_input.get("file_path") or ""
+    about = described(tool, tool_input)
     return [
         Item(
             "tool.use",
-            {"tool_use_id": tool_use_id, "name": tool, "input": tool_input, "agent_id": agent},
+            {
+                "tool_use_id": tool_use_id,
+                "name": tool,
+                "input": tool_input,
+                "agent_id": agent,
+                **about,
+            },
             0.5,
         ),
         Item(
@@ -361,6 +390,7 @@ def escalation(
                 "agent_id": agent,
                 "tool_name": tool,
                 "tool_input": tool_input,
+                **about,
                 "reason": reason,
                 "rendered": f"**{tool}**\n\n```\n{command}\n```" if command else f"**{tool}**",
                 "questions": questions or [],

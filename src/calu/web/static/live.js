@@ -702,6 +702,22 @@
     };
   }
 
+  // The models, efforts and permission modes the session's harness offers. The first entry of
+  // the model and the effort ("what the configuration says") stays; a control with nothing to
+  // choose is hidden.
+  function renderChoices(offered) {
+    const choices = { model: offered?.models, effort: offered?.efforts, "permission-mode": offered?.modes };
+    for (const [id, values] of Object.entries(choices)) {
+      const select = el(id);
+      const chosen = select.value;
+      const kept = [...select.options].filter((option) => option.value === "");
+      select.replaceChildren(...kept, ...(values || []).map((value) => new Option(value, value)));
+      select.value = [...select.options].some((option) => option.value === chosen) ? chosen : "";
+      select.hidden = !values?.length;
+    }
+    el("permission").hidden = !offered?.modes?.length;
+  }
+
   // Claude Code's permission mode as the session reports it (`permission_mode.changed`). The
   // select shows the reported mode only: a choice is sent, and the select follows the event
   // that comes back, so a refused choice falls back to the mode Claude Code runs in.
@@ -1010,6 +1026,7 @@
       onState(data.snapshot.state);
       renderHonesty(data.snapshot.honesty);
       renderSupervision(data.snapshot.auto_escalate);
+      renderChoices(data.snapshot.capabilities);
       renderPermission(data.snapshot.permission_mode, null);
       limits = data.snapshot.rate_limits || [];
       renderUsage();

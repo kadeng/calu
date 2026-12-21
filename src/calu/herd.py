@@ -23,7 +23,7 @@ import json
 import logging
 import os
 import socket
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -746,8 +746,10 @@ async def forks_of(db: Db, claude_session_id: str) -> list[tuple[str, int | None
     return [(row[0], row[1]) for row in rows]
 
 
-async def known_conversations(db: Db, directory: str, hostname: str, os_user: str) -> set[str]:
-    """Return the Claude session ids calu has recorded for one directory, host and user.
+async def known_conversations(
+    db: Db, directory: str, hostname: str, os_user: str
+) -> dict[str, str]:
+    """Return the conversations calu has recorded for one directory, host and user.
 
     Unlike `conversations` this includes a conversation whose first turn has not ended.
 
@@ -758,18 +760,20 @@ async def known_conversations(db: Db, directory: str, hostname: str, os_user: st
         os_user: The OS user `calu run` recorded.
 
     Returns:
-        The ids.
+        The id of each conversation and the harness its newest run was on.
 
     Raises:
         psycopg.Error: On database errors.
     """
     rows = await db.all(
-        "SELECT DISTINCT s.claude_session_id FROM sessions s JOIN hosts h ON h.id = s.host_id"
+        "SELECT DISTINCT ON (s.claude_session_id) s.claude_session_id, s.harness"
+        " FROM sessions s JOIN hosts h ON h.id = s.host_id"
         " WHERE s.directory = %s AND h.hostname = %s AND s.os_user = %s"
-        "   AND s.claude_session_id IS NOT NULL",
+        "   AND s.claude_session_id IS NOT NULL"
+        " ORDER BY s.claude_session_id, s.started_at DESC",
         (directory, hostname, os_user),
     )
-    return {row[0] for row in rows}
+    return {row[0]: row[1] for row in rows}
 
 
 def transcripts(directory: Path, limit: int | None = None) -> list[Transcript]:
@@ -802,7 +806,7 @@ def user_inputs(session_id: str, directory: Path) -> list[str]:
 
 def with_transcripts(
     rows: list[ConversationRow],
-    known: set[str],
+    known: Collection[str],
     found: list[Transcript],
     last_input: Callable[[str], str],
     limit: int,
@@ -868,9 +872,9 @@ async def stored_conversations(
         hostname: The host whose runs count (`socket.gethostname()` of the runs).
         os_user: The OS user whose runs count.
         limit: How many conversations to return at most; at least 1.
-        resumable: Leave out calu's conversations whose transcript Claude Code no longer
-            keeps (deleted, or cleaned up after `cleanupPeriodDays`): Claude Code cannot
-            continue them.
+        resumable: Leave out the conversations of Claude Code whose transcript it no longer
+            keeps (deleted, or cleaned up after `cleanupPeriodDays`): it cannot continue them.
+            Those of the other harnesses stay in the list.
 
     Returns:
         At most `limit` conversations of both kinds, the freshest first.
@@ -886,7 +890,11 @@ async def stored_conversations(
     found = await anyio.to_thread.run_sync(transcripts, directory)
     if resumable:
         kept = {transcript.session_id for transcript in found}
-        rows = [row for row in rows if row.claude_session_id in kept]
+        rows = [
+            row
+            for row in rows
+            if row.claude_session_id in kept or known.get(row.claude_session_id) != "claude"
+        ]
 
     def last_input(session_id: str) -> str:
         """Return the last message the user typed in a transcript.

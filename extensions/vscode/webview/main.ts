@@ -541,7 +541,8 @@ function buildQuickRow(): HTMLElement[] {
   const options: [string, string][] = LEVELS.map((l) => [l.id, l.name]);
   if (level === 'custom') options.unshift(['', levelLabel(view.autoEscalate)]);
   const select = buildSelect('level', 'header-level', 'Supervision level: which steps wait for you', options, level === 'custom' ? '' : level, !attached);
-  return [checkers, context, honesty, graphButton, select, permissionSelect(attached)];
+  const modes = view.session.agent.modes.length > 0 ? [permissionSelect(attached)] : [];
+  return [checkers, context, honesty, graphButton, select, ...modes];
 }
 
 /**
@@ -1571,8 +1572,8 @@ function updateActivity(): void {
   activityEl.hidden = !connected;
   if (line.kind !== activityKind) {
     activityKind = line.kind;
-    if (line.kind === 'busy') announce('Claude is working.');
-    else if (line.kind === 'done') announce('Claude finished the turn.');
+    if (line.kind === 'busy') announce(`${view.session.agent.name} is working.`);
+    else if (line.kind === 'done') announce(`${view.session.agent.name} finished the turn.`);
   }
   const interval = reducedMotion.matches ? 1000 : FRAME_MS;
   if (line.active && !activityTimer) activityTimer = setInterval(updateActivity, interval);
@@ -1591,14 +1592,13 @@ function updateActivity(): void {
  */
 function buildFooterControls(): HTMLElement[] {
   const attached = isAttached(view);
+  const agent = view.session.agent;
   const model = view.session.model ?? 'default';
-  const models: [string, string][] = CLAUDE_MODELS.map((m) => [m, m === 'default' ? 'model: default' : m]);
-  if (!(CLAUDE_MODELS as readonly string[]).includes(model)) models.push([model, model]);
+  const choices = (what: string, offered: readonly string[], now: string): [string, string][] =>
+    [...new Set(['default', ...offered, now])].map((v) => [v, v === 'default' ? `${what}: default` : v]);
   // The effort the conversation chose for its next start, else the one it runs with.
   const running = view.session.effort ?? 'default';
-  const effort = view.conversation.own['claude.effort'] ?? running;
-  const efforts: [string, string][] = CLAUDE_EFFORTS.map((e) => [e, e === 'default' ? 'effort: default' : e]);
-  if (!(CLAUDE_EFFORTS as readonly string[]).includes(effort)) efforts.push([effort, effort]);
+  const effort = view.conversation.own[`${agent.harness}.effort`] ?? running;
   const effortTitle =
     effort === running
       ? 'Thinking effort of this conversation. A change applies when the conversation is resumed or forked; other sessions keep the default in Settings.'
@@ -1622,8 +1622,10 @@ function buildFooterControls(): HTMLElement[] {
   usage.append(bar, el('span', 'meter-label', meter.label));
   usage.disabled = !attached;
   return [
-    buildSelect('model', 'header-model', 'Model of the running session', models, model, !attached),
-    buildSelect('effort', 'header-effort', effortTitle, efforts, effort, !attached),
+    buildSelect('model', 'header-model', 'Model of the running session', choices('model', agent.models, model), model, !attached),
+    ...(agent.efforts.length > 0
+      ? [buildSelect('effort', 'header-effort', effortTitle, choices('effort', agent.efforts, effort), effort, !attached)]
+      : []),
     buildSelect('reporting', 'header-reporting', reportTitle, reportings, view.session.reportVerbosity, !attached),
     usage,
   ];
@@ -1792,6 +1794,7 @@ function renderComposer(): void {
   const imagesAllowed = attached && !ui.side && target.to === MAIN;
   attachButton.disabled = !imagesAllowed;
   sideButton.disabled = !attached;
+  sideButton.hidden = !view.session.agent.sideQuestions;
   sideButton.setAttribute('aria-pressed', String(ui.side));
   sideButton.classList.toggle('on', ui.side);
   const waiting = view.side.filter((s) => s.answer === undefined && s.error === undefined).length;
@@ -1993,7 +1996,6 @@ let completionRows: Completion[] = [];
 let completionIndex = 0;
 /** The composer text for which the list was dismissed with Escape. */
 let completionDismissedFor: string | undefined;
-const commandTable = allCommands();
 
 /**
  * Recompute and redraw the completion list for the composer text.
@@ -2003,7 +2005,7 @@ const commandTable = allCommands();
 function updateCompletions(): void {
   const text = input.value;
   if (completionDismissedFor !== undefined && completionDismissedFor !== text) completionDismissedFor = undefined;
-  completionRows = ui.side || completionDismissedFor === text ? [] : completions(text, commandTable);
+  completionRows = ui.side || completionDismissedFor === text ? [] : completions(text, allCommands(view.session.agent));
   // Nothing to complete once the text is exactly the only row's text.
   if (completionRows.length === 1 && completionRows[0].insert === text && completionRows[0].kind === 'value') completionRows = [];
   completionIndex = Math.min(completionIndex, Math.max(0, completionRows.length - 1));

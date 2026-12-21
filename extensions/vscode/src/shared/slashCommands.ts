@@ -15,6 +15,7 @@
 
 import { LEVELS, LEVEL_IDS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, type LevelId, type PermissionModeId } from './levels';
 import { CLAUDE_EFFORTS, CLAUDE_MODELS, HONESTY_MODES, isConversationId, type ClaudeEffort, type HonestyMode, type WebviewMessage } from './messages';
+import { CLAUDE_AGENT, type AgentView } from './viewState';
 
 /** One slash command. */
 export interface SlashCommand {
@@ -105,16 +106,36 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
 ];
 
 /**
+ * Return one of the extension's commands as it is for a coding agent.
+ *
+ * @param entry The command, with the choices for Claude Code.
+ * @param agent The session's coding agent.
+ * @returns The command with the agent's own models, efforts or modes to choose from;
+ *   `undefined` if the agent has nothing of the kind.
+ */
+function forAgent(entry: SlashCommand, agent: AgentView): SlashCommand | undefined {
+  const choice = (value: string): SlashCommand['values'][number] =>
+    entry.values.find((v) => v.value === value) ?? { value, description: '' };
+  const offered = { model: ['default', ...agent.models], effort: ['default', ...agent.efforts], mode: agent.modes }[entry.name];
+  if (entry.name === 'btw' && !agent.sideQuestions) return undefined;
+  if (offered === undefined) return entry;
+  return entry.name === 'model' || offered.some((v) => v !== 'default') ? { ...entry, values: offered.map(choice) } : undefined;
+}
+
+/**
  * Return the full command table.
  *
+ * @param agent The coding agent of the session. Claude Code's own commands are offered for
+ *   Claude Code only.
  * @param reported Names of further Claude Code commands that a session reported (without the
  *   slash); names already in the table are ignored, and so are names with characters other
  *   than letters, digits, `_`, `:`, `.` and `-`.
- * @returns The extension's commands, Claude Code's built-in ones and the reported ones, sorted
- *   by name.
+ * @returns The extension's commands (`forAgent`), Claude Code's built-in ones and the reported
+ *   ones, sorted by name.
  */
-export function allCommands(reported: readonly string[] = []): SlashCommand[] {
-  const table = [...CALU_COMMANDS, ...CLAUDE_COMMANDS];
+export function allCommands(agent: AgentView = CLAUDE_AGENT, reported: readonly string[] = []): SlashCommand[] {
+  const own = CALU_COMMANDS.map((c) => forAgent(c, agent)).filter((c) => c !== undefined);
+  const table = [...own, ...(agent.harness === CLAUDE_AGENT.harness ? CLAUDE_COMMANDS : [])];
   const known = new Set(table.map((c) => c.name));
   for (const raw of reported) {
     const name = raw.replace(/^\//, '').trim();

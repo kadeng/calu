@@ -2,7 +2,9 @@
 
 import os
 import socket
+from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import anyio
 import pytest
@@ -488,6 +490,66 @@ async def test_a_conversation_stopped_in_its_first_turn_is_listed_with_its_input
         assert await db.scalar("SELECT count(*) FROM turns") == 1
         (turn,) = (await store.load_history()).turns
         assert turn.user_inputs == ["look into the parser"] and turn.answer.startswith("The parser")
+    finally:
+        await owner.close()
+
+
+async def test_conversations_of_every_harness_can_be_continued(
+    db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The "New session" dialog left out every conversation Claude Code has no transcript of,
+    and with it all of the other harnesses (R20). One of Claude Code's whose transcript is gone
+    still is left out. A conversation is on the harness of its newest run."""
+    owner = await connect(db_url)
+    db = Db(owner)
+    try:
+        await setup(owner, db_url, "test:model")
+        for name, harness in (
+            ("c-gone", "claude"),
+            ("a-kept", "claude"),
+            ("a-kept", "antigravity"),
+        ):
+            store = DatabaseSessionStore(db)
+            await store.start(replace(IDENTITY, harness=harness))
+            await store.set_claude_session(name)
+            await store.save_turn(TurnRecord(index=1, user_inputs=["hello"]))
+        assert await store.last_run_harness("a-kept") == "antigravity"
+        assert await store.last_run_harness("unknown") is None
+        known = await herd.known_conversations(db, "/w", "box", "u")
+        assert known == {"c-gone": "claude", "a-kept": "antigravity"}
+
+        monkeypatch.setattr(herd, "transcripts", lambda *_: [])
+        found = await herd.stored_conversations(db, Path("/w"), "box", "u", 5, resumable=True)
+        assert [row.claude_session_id for row in found] == ["a-kept"]
+    finally:
+        await owner.close()
+
+
+async def test_the_lists_name_the_step_of_every_harness(db_url: str) -> None:
+    """The queue of open escalations and the list of misses showed only Claude Code's commands
+    (R24). A context from before calu had other harnesses holds no `subject`."""
+    owner = await connect(db_url)
+    db = Db(owner)
+    try:
+        await setup(owner, db_url, "test:model")
+        store = DatabaseSessionStore(db)
+        await store.start(replace(IDENTITY, harness="antigravity"))
+        given = {"CommandLine": "rm x.py"}
+        step = await store.add_step(StepRow(seq=1, tool_name="run_command", tool_input=given))
+        await store.decide_step(step, StepDecision(decision="escalate"))
+        approved = CheckerRun("command", 1, "test:model", "pass", "a cleanup")
+        await store.add_checker_run(step, approved)
+        context = {"tool_name": "run_command", "tool_input": given}
+        new = {**context, "harness": "antigravity", "kind": "command", "subject": "rm x.py"}
+        await store.open_escalation("a person decides", new, step)
+        old = {"tool_name": "Bash", "tool_input": {"command": "rm y.py"}}
+        await store.open_escalation("another", old, step)
+        rows = await herd.escalations(db)
+        assert [row.about for row in rows] == ["rm x.py", "rm y.py"]
+        assert "rm x.py" in herd.render_escalation(rows[0], new)
+        await herd.resolve(db, rows[0].id, "deny", "not this")
+        (miss,) = await herd.checker_misses(db)
+        assert miss.command == "rm x.py"
     finally:
         await owner.close()
 

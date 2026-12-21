@@ -1,6 +1,7 @@
 // Escalations (also questions of the agent), subagent tasks and results, and attaching.
 import { describe, expect, it } from 'vitest';
 import {
+  CLAUDE_AGENT,
   MAIN,
   answerFromNote,
   applyAttach,
@@ -10,6 +11,7 @@ import {
   honestyChip,
   initialViewState,
   isAttached,
+  messageTarget,
   openEscalationCount,
   parseQuestions,
   sessionTitle,
@@ -305,6 +307,7 @@ describe('attaching', () => {
       effort: 'high',
       reportVerbosity: 'detailed',
       backgroundTasks: 0,
+      agent: CLAUDE_AGENT,
     });
     expect(s.sessions.attachedId).toBe('S1');
     expect(s.serverHelp).toBeNull();
@@ -321,6 +324,23 @@ describe('attaching', () => {
     expect(s.honesty).toMatchObject({ mode: 'warn', clean: true });
     expect(s.usage.rateLimits).toHaveLength(1);
     expect(s.lastSeq).toBe(9);
+  });
+
+  it('knows the coding agent of the session and what can be chosen for it', () => {
+    const capabilities = { models: ['gemini-4-neon'], efforts: ['low', 'high'], modes: [], side_questions: false };
+    const snapshot = { state: 'idle', harness: 'antigravity', agent_name: 'Antigravity', capabilities };
+    const s = applyAttach(initialViewState(), { session_id: 'S', snapshot, events: [] });
+    expect(s.session.agent).toEqual({
+      harness: 'antigravity',
+      name: 'Antigravity',
+      models: ['gemini-4-neon'],
+      efforts: ['low', 'high'],
+      modes: [],
+      sideQuestions: false,
+    });
+    expect(messageTarget(s, MAIN).label).toBe('Antigravity (main agent)');
+    // A session of an older calu says nothing about its agent: it is Claude Code.
+    expect(applyAttach(initialViewState(), { session_id: 'S', snapshot: { state: 'idle' }, events: [] }).session.agent).toEqual(CLAUDE_AGENT);
   });
 
   it('continues a text that the replay of an attach cut off, instead of showing it twice', () => {

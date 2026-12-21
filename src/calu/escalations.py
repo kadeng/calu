@@ -40,12 +40,12 @@ from calu.store import SessionStore
 log = logging.getLogger(__name__)
 
 ANSWER_TEMPLATE = (
-    "The user answered your question: {answer}\nThe AskUserQuestion call itself was not run; "
+    "The user answered your question: {answer}\nThe {tool} call itself was not run; "
     "this is the answer. Carry on with it."
 )
-"""What Claude receives when a human answers its question (agent/records/PLAN.md D35). It travels as
-the message of the refusal that keeps the call from running, which the spike showed Claude acts on.
-"""
+"""What the agent receives when a human answers its question (agent/records/PLAN.md D35). It
+travels as the message of the refusal that keeps the call from running, which the spike showed
+Claude acts on. The clients take the answer out of it again."""
 
 ASK_PENDING_S = 30.0
 """How long a step whose gate verdict was ASK counts as an escalation that is being opened
@@ -620,7 +620,7 @@ class EscalationDesk:
                     esc.resolved_by = row.resolved_by or ""
                     esc.answer = HumanAnswer(
                         allow=False,
-                        message=ANSWER_TEMPLATE.format(answer=row.note),
+                        message=ANSWER_TEMPLATE.format(answer=row.note, tool=esc.step.tool_name),
                         answer=row.note or "",
                     )
                     esc.outcome = "answered"
@@ -753,9 +753,8 @@ class EscalationDesk:
             raise EscalationError(f"escalation {escalation_id!r} is being decided right now")
         allow = answer is None and decision == "allow"
         if answer is not None:
-            human = HumanAnswer(
-                allow=False, message=ANSWER_TEMPLATE.format(answer=answer), answer=answer
-            )
+            told = ANSWER_TEMPLATE.format(answer=answer, tool=esc.step.tool_name)
+            human = HumanAnswer(allow=False, message=told, answer=answer)
             outcome: Outcome = "answered"
         else:
             message = "The user denied this step."

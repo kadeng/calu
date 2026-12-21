@@ -9,6 +9,7 @@ import io.github.kadeng.calu.state.applyEvents
 import io.github.kadeng.calu.state.ev
 import io.github.kadeng.calu.state.initialViewState
 import io.github.kadeng.calu.state.jo
+import io.github.kadeng.calu.state.rowKind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -63,10 +64,30 @@ class ItemMenuTest {
 
     @Test
     fun `classifies tools`() {
-        assertEquals("edit", toolKind(edit))
-        assertEquals("edit", toolKind("Write"))
-        assertEquals("command", toolKind(command))
-        assertEquals("other", toolKind(grep))
+        assertEquals("edit", edit.rowKind())
+        assertEquals("edit", tool("Write").rowKind())
+        assertEquals("command", command.rowKind())
+        assertEquals("other", grep.rowKind())
+    }
+
+    @Test
+    fun `a call of another harness has the same menu as one of Claude Code`() {
+        val s = applyEvents(
+            initialViewState(),
+            listOf(
+                ev("tool.use", "tool_use_id" to "e", "name" to "edit_file", "input" to mapOf("Path" to "/w/a.py"), "kind" to "edit", "subject" to "/w/a.py", "path" to "/w/a.py"),
+                ev("tool.use", "tool_use_id" to "c", "name" to "run_command", "input" to mapOf("CommandLine" to "ls -la"), "kind" to "command", "subject" to "ls -la"),
+                ev("tool.use", "tool_use_id" to "q", "name" to "ask_question", "input" to emptyMap<String, Any>(), "kind" to "question", "subject" to "Which?"),
+                ev("tool.result", "tool_use_id" to "q", "content" to "The user answered", "is_error" to true),
+                ev("escalation.request", "escalation_id" to "1", "tool_use_id" to "e", "tool_name" to "edit_file", "tool_input" to emptyMap<String, Any>(), "kind" to "edit"),
+            ),
+        )
+        assertEquals("File" to "/w/a.py", menuFor(s.tools["e"]!!)!!.info.first())
+        assertEquals("Command" to "ls -la", menuFor(s.tools["c"]!!)!!.info.first())
+        assertEquals(ToolHead("ls -la", false), toolHead(s.tools["c"]!!))
+        assertEquals(ToolHead("Which?", false), toolHead(s.tools["q"]!!))
+        assertFalse(showsErrorChip(s.tools["q"]!!))
+        assertTrue(s.escalations["1"]!!.isEdit)
     }
 
     @Test
@@ -157,7 +178,7 @@ class ItemMenuTest {
     @Test
     fun `read tool calls are their own kind, with a file link and an Open file action`() {
         val read = reads.tools["r1"]!!
-        assertEquals("read", toolKind(read))
+        assertEquals("read", read.rowKind())
         assertEquals("openFile", fileLinkAction(read))
         assertEquals("openFileAtEdit", fileLinkAction(edit))
         assertNull(fileLinkAction(command))

@@ -183,13 +183,13 @@ fun parseQuestions(raw: JsonElement?): List<QuestionView> =
     }
 
 /** The form of the note calu sends for an answered question (see `answerFromNote`). */
-private val ANSWER_NOTE = Regex("^The user answered your question: ([\\s\\S]*?)\\nThe AskUserQuestion call itself was not run;")
+private val ANSWER_NOTE = Regex("^The user answered your question: ([\\s\\S]*?)\\nThe \\S+ call itself was not run;")
 
 /**
  * Extract the user's answer from the note of an `escalation.resolved` event of a question.
  *
  * calu sends the text Claude receives: "The user answered your question: <answer>\nThe
- * AskUserQuestion call itself was not run; ..." (`ANSWER_TEMPLATE` in `calu.escalations`).
+ * <tool> call itself was not run; ..." (`ANSWER_TEMPLATE` in `calu.escalations`).
  *
  * @param note The event's note.
  * @return The answer without calu's frame; the whole note if it has another form.

@@ -6,7 +6,7 @@ import io.github.kadeng.calu.state.EscalationStatus
 import io.github.kadeng.calu.state.LinkStatus
 import io.github.kadeng.calu.state.ToolView
 import io.github.kadeng.calu.state.ViewState
-import io.github.kadeng.calu.state.isAgentLaunch
+import io.github.kadeng.calu.state.startsAgent
 import io.github.kadeng.calu.state.openEscalationCount
 
 /** What the line above the chat's input says. */
@@ -106,7 +106,7 @@ fun stepsWaitingIn(view: ViewState, tab: String): Int =
  *   holds the task the subagent was to get and nothing else, so no line leads there.
  */
 fun waitingInSubagent(view: ViewState, tool: ToolView?): Int? {
-    if (tool == null || !isAgentLaunch(tool.name) || view.items[tool.toolUseId].isNullOrEmpty()) return null
+    if (tool == null || !tool.startsAgent() || view.items[tool.toolUseId].isNullOrEmpty()) return null
     val denied = tool.check?.decision == "DENY" ||
         view.escalations.values.any { it.toolUseId == tool.toolUseId && it.status == EscalationStatus.DENY }
     return if (denied) null else stepsWaitingIn(view, tool.toolUseId)

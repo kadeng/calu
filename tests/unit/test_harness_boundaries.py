@@ -62,6 +62,7 @@ ALLOWED: dict[str, dict[str, str]] = {
         "calu/web/start.py": "conversations started outside calu exist only for Claude Code",
         "calu/ide/question.py": "code questions are answered by Claude Code",
         "calu/session/core.py": "the default of `Session`",
+        "calu/tui/scenarios.py": "the scripted sessions of the demo play Claude Code",
     },
 }
 """Rule -> file -> why it may."""

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseWebviewMessage } from '../../src/shared/messages';
 import { CALU_COMMANDS, CLAUDE_COMMANDS, allCommands, completions, resolveSlash, rulesNotice } from '../../src/shared/slashCommands';
+import { CLAUDE_AGENT } from '../../src/shared/viewState';
 import { renderMarkdownHtml } from '../../webview/markdown';
 
 const table = allCommands();
@@ -19,10 +20,19 @@ describe('command table', () => {
   });
 
   it('adds reported commands once and drops malformed names', () => {
-    const more = allCommands(['/review', 'review', 'compact', 'bad name', '']);
+    const more = allCommands(CLAUDE_AGENT, ['/review', 'review', 'compact', 'bad name', '']);
     expect(more.filter((c) => c.name === 'review')).toHaveLength(1);
     expect(more.find((c) => c.name === 'review')?.source).toBe('claude');
     expect(more).toHaveLength(table.length + 1);
+  });
+
+  it('offers what the coding agent of the session has', () => {
+    const agy = allCommands({ harness: 'antigravity', name: 'Antigravity', models: ['gemini-4-neon'], efforts: ['low'], modes: [], sideQuestions: false });
+    const values = (name: string) => agy.find((c) => c.name === name)?.values.map((v) => v.value);
+    expect(values('model')).toEqual(['default', 'gemini-4-neon']);
+    expect(values('effort')).toEqual(['default', 'low']);
+    expect(values('level')).toEqual(table.find((c) => c.name === 'level')?.values.map((v) => v.value));
+    for (const missing of ['mode', 'btw', 'compact']) expect(agy.some((c) => c.name === missing)).toBe(false);
   });
 });
 

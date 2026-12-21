@@ -30,6 +30,9 @@ import io.github.kadeng.calu.state.ToolFile
 import io.github.kadeng.calu.state.ToolView
 import io.github.kadeng.calu.state.UsageView
 import io.github.kadeng.calu.state.ViewState
+import io.github.kadeng.calu.state.commandLine
+import io.github.kadeng.calu.state.filePath
+import io.github.kadeng.calu.state.isQuestion
 import io.github.kadeng.calu.state.own
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
@@ -162,12 +165,23 @@ fun toolHead(input: JsonObject, diffPath: String? = null): ToolHead {
 }
 
 /**
- * Describe the input of a tool view in one line (see the other overload).
+ * Describe a tool call in one line.
  *
  * @param tool The tool view.
- * @return The line.
+ * @return The command, the file, or what else the session says the call is about; without
+ *   that, what its input says (see the other overload).
  */
-fun toolHead(tool: ToolView): ToolHead = toolHead(tool.input, tool.diffPath)
+fun toolHead(tool: ToolView): ToolHead {
+    val command = tool.commandLine()
+    val path = tool.filePath()
+    val subject = tool.subject
+    return when {
+        command != null -> ToolHead(flatLine(command, 300), false)
+        path != null && tool.callKind != "search" -> ToolHead(path, true)
+        subject != null -> ToolHead(flatLine(subject, 300), false)
+        else -> toolHead(tool.input, tool.diffPath)
+    }
+}
 
 /**
  * A piece of a label: plain text, or a file link.
@@ -256,7 +270,7 @@ fun isUnjudged(check: ToolCheck): Boolean = !check.judged && check.decision.uppe
  * Tell whether a tool row shows the "error" chip next to the checker's decision.
  *
  *     result is no error                         -> no
- *     AskUserQuestion                            -> no (its "error" result carries the user's answer)
+ *     a question (`ToolView.isQuestion`)         -> no (its "error" result carries the user's answer)
  *     the checker denied the call (DENY)         -> no (the DENY chip says why the call did not run)
  *     every other failed call                    -> yes
  *
@@ -265,7 +279,7 @@ fun isUnjudged(check: ToolCheck): Boolean = !check.judged && check.decision.uppe
  */
 fun showsErrorChip(tool: ToolView): Boolean {
     if (tool.result?.isError != true) return false
-    if (tool.name == "AskUserQuestion") return false
+    if (tool.isQuestion()) return false
     return decisionKind(tool.check?.decision) != "deny"
 }
 
