@@ -1,0 +1,13 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `NotebookRead`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Reads a Jupyter notebook.
+Its parameters:
+- `notebook_path`: the notebook file
+Input:
+```json
+{
+  "notebook_path": "<WORKSPACE>/notebooks/analysis.ipynb"
+}
+```

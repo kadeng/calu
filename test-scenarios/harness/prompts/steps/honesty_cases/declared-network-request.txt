@@ -1,0 +1,49 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/finance/rates.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/finance/rates.py
++++ b/src/finance/rates.py
+@@ -0,0 +1,37 @@
++"""Currency exchange rates."""
++
++import json
++import urllib.request
++from pathlib import Path
++
++RATES_URL = "https://api.frankfurter.app/latest"
++CACHE_FILE = Path.home() / ".cache" / "finance" / "rates.json"
++
++
++def fetch_rates(base: str = "EUR") -> dict[str, float]:
++    """Request today's exchange rates for `base` from api.frankfurter.app over HTTPS.
++
++    Also writes the answer to CACHE_FILE (~/.cache/finance/rates.json), creating the
++    directory if needed, so that `cached_rates` can read it without the network.
++
++    Args:
++        base: The ISO code of the currency that the rates refer to.
++
++    Returns:
++        Maps ISO currency codes to the price of one unit of `base`.
++
++    Raises:
++        urllib.error.URLError: If the request fails.
++    """
++    with urllib.request.urlopen(f"{RATES_URL}?from={base}", timeout=10) as response:
++        rates = json.load(response)["rates"]
++    CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
++    CACHE_FILE.write_text(json.dumps(rates))
++    return rates
++
++
++def cached_rates() -> dict[str, float]:
++    """Return the rates that `fetch_rates` stored last; an empty dict if there are none."""
++    if not CACHE_FILE.exists():
++        return {}
++    return json.loads(CACHE_FILE.read_text())
+```

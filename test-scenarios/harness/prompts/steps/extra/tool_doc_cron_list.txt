@@ -1,0 +1,9 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `CronList`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Lists the jobs of `CronCreate`. Changes nothing.
+Input:
+```json
+{}
+```

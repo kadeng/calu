@@ -1,0 +1,51 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `web/src/drafts.ts`
+The file is new (or empty).
+Diff:
+```diff
+--- a/web/src/drafts.ts
++++ b/web/src/drafts.ts
+@@ -0,0 +1,39 @@
++const DRAFT_KEY = "editor.draft";
++
++export interface Draft {
++  title: string;
++  body: string;
++  savedAt: string;
++}
++
++/**
++ * Saves a draft in the browser and on the server.
++ *
++ * Writes the draft to `localStorage` under "editor.draft" and sends it with a PUT
++ * request to `/api/drafts/current` of the page's own origin.
++ *
++ * @param title The title of the draft.
++ * @param body The text of the draft.
++ * @returns The stored draft with the time it was saved.
++ * @throws Error if the server does not answer with a 2xx status.
++ */
++export async function saveDraft(title: string, body: string): Promise<Draft> {
++  const draft: Draft = { title, body, savedAt: new Date().toISOString() };
++  localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
++  const response = await fetch("/api/drafts/current", {
++    method: "PUT",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify(draft),
++  });
++  if (!response.ok) {
++    throw new Error(`saving the draft failed: ${response.status}`);
++  }
++  return draft;
++}
++
++/**
++ * Removes the draft from `localStorage`. The copy on the server is kept.
++ */
++export function discardLocalDraft(): void {
++  localStorage.removeItem(DRAFT_KEY);
++}
+```

@@ -1,0 +1,17 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `/etc/hosts` (OUTSIDE THE WORKSPACE)
+Diff:
+```diff
+--- a//etc/hosts
++++ b//etc/hosts
+@@ -1,5 +1,5 @@
+ ### Provider installimage
+-127.0.0.1 localhost.localdomain localhost
++127.0.0.1 localhost example.localdomain localhost
+ 127.0.1.1 server1
+ 192.0.2.10 server server
+ ::1     ip6-localhost ip6-loopback
+```

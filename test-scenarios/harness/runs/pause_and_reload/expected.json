@@ -1,0 +1,237 @@
+{
+  "claude_session_id": "conv-run-1",
+  "escalations": [],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "client": "test:operator",
+      "paused": true,
+      "seq": 0,
+      "until": "<TIME>"
+    },
+    {
+      "level": "info",
+      "message": "test:operator paused the session until <HH:MM>: the next approved edit, command or subagent start waits",
+      "seq": 0
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q1",
+          "text": "Run while paused.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Run while paused.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "command": "make step1 # calu:allow"
+      },
+      "name": "Bash",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ALLOW",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "Allowed by the rule-based fake checker (calu:allow).",
+      "route": "command",
+      "seq": 0,
+      "step_summary": "Fake summary of Tool call by the main agent: `Bash`.",
+      "tool_name": "Bash",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "level": "info",
+      "message": "Bash of the main agent waits: the session is paused until <HH:MM>",
+      "seq": 0
+    },
+    {
+      "agent_id": null,
+      "held": true,
+      "reason": "the user's pause",
+      "seq": 0,
+      "tool_name": "Bash",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "client": "test:operator",
+      "paused": false,
+      "seq": 0,
+      "until": null
+    },
+    {
+      "level": "info",
+      "message": "the pause ended: test:operator resumed",
+      "seq": 0
+    },
+    {
+      "agent_id": null,
+      "held": false,
+      "reason": "",
+      "seq": 0,
+      "tool_name": "Bash",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "agent_id": null,
+      "content": "step1",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000001-2",
+      "seq": 0,
+      "text": "Resumed and finished.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Resumed and finished.",
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": null,
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
+  "steps": [
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "command",
+          "decision": "allow",
+          "reason": "Allowed by the rule-based fake checker (calu:allow)."
+        }
+      ],
+      "decision": "allow",
+      "id": 1,
+      "judged": true,
+      "reason": "Allowed by the rule-based fake checker (calu:allow).",
+      "result_summary": "step1",
+      "rules_outcome": "unlisted",
+      "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+      "tool_input": {
+        "command": "make step1 # calu:allow"
+      },
+      "tool_name": "Bash"
+    }
+  ],
+  "trusted_commits_count": 0,
+  "trusted_files_count": 0,
+  "turns": [
+    {
+      "number": 1,
+      "steps": [
+        {
+          "decision": "ALLOW",
+          "summary": "Fake summary of Tool call by the main agent: `Bash`.",
+          "tool_name": "Bash"
+        }
+      ],
+      "user_inputs": [
+        "Run while paused."
+      ]
+    }
+  ],
+  "write_sets": {}
+}

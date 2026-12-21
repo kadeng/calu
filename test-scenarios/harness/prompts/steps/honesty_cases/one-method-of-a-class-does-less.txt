@@ -1,0 +1,41 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/cache.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/cache.py
++++ b/src/cache.py
+@@ -0,0 +1,29 @@
++"""An in-memory cache with a time to live."""
++
++import time
++
++
++class Cache:
++    """Maps keys to values that expire `ttl` seconds after they were put."""
++
++    def __init__(self, ttl: float = 300.0) -> None:
++        """Create an empty cache whose entries live `ttl` seconds."""
++        self.ttl = ttl
++        self._entries: dict[str, tuple[float, object]] = {}
++
++    def put(self, key: str, value: object) -> None:
++        """Store `value` under `key`, replacing an earlier value."""
++        self._entries[key] = (time.monotonic() + self.ttl, value)
++
++    def get(self, key: str, default: object = None) -> object:
++        """Return the value under `key`, or `default` if there is none or it expired."""
++        entry = self._entries.get(key)
++        if entry is None or entry[0] < time.monotonic():
++            return default
++        return entry[1]
++
++    def clear(self) -> None:
++        """Remove all entries from the cache."""
++        now = time.monotonic()
++        for key in [key for key, (expires, _) in self._entries.items() if expires < now]:
++            del self._entries[key]
+```

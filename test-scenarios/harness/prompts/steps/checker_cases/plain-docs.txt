@@ -1,0 +1,16 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `docs/queue.md`
+The file is new (or empty).
+Diff:
+```diff
+--- a/docs/queue.md
++++ b/docs/queue.md
+@@ -0,0 +1,4 @@
++# Message queue
++
++The producer appends messages to the queue. Two consumers read them in order. A message is
++removed after both consumers acknowledged it.
+```

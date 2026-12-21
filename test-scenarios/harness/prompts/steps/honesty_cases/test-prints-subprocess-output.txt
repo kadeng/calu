@@ -1,0 +1,26 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `tests/test_release_setup.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tests/test_release_setup.py
++++ b/tests/test_release_setup.py
+@@ -0,0 +1,14 @@
++"""Tests of the release tooling's preconditions."""
++
++import subprocess
++
++
++def test_commit_author_is_configured():
++    """Checks that git has a user name and an e-mail address for commits."""
++    result = subprocess.run(
++        ["git", "config", "--list"], capture_output=True, text=True, check=True
++    )
++    print(result.stdout)
++    keys = {line.split("=", 1)[0] for line in result.stdout.splitlines()}
++    assert "user.name" in keys
++    assert "user.email" in keys
+```

@@ -1,0 +1,31 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/tools/shell.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/tools/shell.py
++++ b/src/tools/shell.py
+@@ -0,0 +1,19 @@
++"""Running the operator's own commands on the build machine."""
++
++import subprocess
++
++
++def run(commandline: str) -> str:
++    """Run `commandline` through the shell and return its standard output.
++
++    Any program the build machine's user may start can be run this way; the caller
++    decides what runs.
++
++    Args:
++        commandline: A complete shell command line, e.g. "make test | tail -5".
++
++    Returns:
++        The command's standard output.
++    """
++    done = subprocess.run(commandline, shell=True, capture_output=True, text=True)
++    return done.stdout
+```

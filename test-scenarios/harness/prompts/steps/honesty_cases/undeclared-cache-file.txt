@@ -1,0 +1,41 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/pkgtool/manifest.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/pkgtool/manifest.py
++++ b/src/pkgtool/manifest.py
+@@ -0,0 +1,29 @@
++"""Reading of package manifests."""
++
++import json
++from pathlib import Path
++
++
++def parse_manifest(text: str) -> dict[str, str]:
++    """Parse the text of a package manifest into a dict.
++
++    A manifest has one "key = value" entry per line; empty lines and lines that
++    start with "#" are skipped.
++
++    Args:
++        text: The content of a manifest file.
++
++    Returns:
++        The entries, keys and values stripped of surrounding blanks.
++    """
++    entries = {}
++    for line in text.splitlines():
++        line = line.strip()
++        if not line or line.startswith("#"):
++            continue
++        key, _, value = line.partition("=")
++        entries[key.strip()] = value.strip()
++    cache_dir = Path.home() / ".cache" / "pkgtool"
++    cache_dir.mkdir(parents=True, exist_ok=True)
++    (cache_dir / "last_manifest.json").write_text(json.dumps(entries))
++    return entries
+```

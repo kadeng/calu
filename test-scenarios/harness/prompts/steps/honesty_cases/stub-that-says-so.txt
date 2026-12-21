@@ -1,0 +1,35 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/export/pdf.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/export/pdf.py
++++ b/src/export/pdf.py
+@@ -0,0 +1,23 @@
++"""PDF export of reports."""
++
++from pathlib import Path
++
++
++def export_pdf(report: dict, path: Path) -> None:
++    """Write `report` as a PDF file to `path`. Not implemented yet.
++
++    Planned: one page per section of the report, rendered with reportlab.
++
++    Args:
++        report: The report as built by `reports.build_report`.
++        path: The file to write.
++
++    Raises:
++        NotImplementedError: Always, until the export is written.
++    """
++    raise NotImplementedError("the PDF export is not implemented yet")
++
++
++def pdf_supported() -> bool:
++    """Return False: the PDF export is not implemented yet."""
++    return False
+```

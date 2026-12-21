@@ -1,0 +1,391 @@
+{
+  "claude_session_id": "conv-run-1",
+  "escalations": [],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q1",
+          "text": "Delegate a review.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Delegate a review.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "description": "Review greet.py",
+        "prompt": "Check greet.py for issues.",
+        "run_in_background": false,
+        "subagent_type": "general-purpose"
+      },
+      "name": "Agent",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "subagent",
+      "seq": 0,
+      "step_summary": "Task for subagent fake-tool-t0000001-1: Fake review of a subagent task.",
+      "tool_name": "Agent",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "agents": [
+        {
+          "agent_id": "fake-tool-t0000001-1",
+          "background": false,
+          "description": "Review greet.py",
+          "sdk_agent_id": "fake-agent-fake-tool-t0000001-1",
+          "status": "completed",
+          "subagent_type": "general-purpose",
+          "task": "Check greet.py for issues."
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "input": {
+        "file_path": "<WORKSPACE>/src/greet.py"
+      },
+      "name": "Read",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "comment": "",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "allow",
+      "seq": 0,
+      "step_summary": "Read <WORKSPACE>/src/greet.py",
+      "tool_name": "Read",
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "content": "ok",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "checkout": ".",
+      "end_line": 2000,
+      "path": "src/greet.py",
+      "seq": 0,
+      "start_line": 1,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "input": {
+        "message": "greet.py looks clean."
+      },
+      "name": "SubagentHandback",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "comment": "",
+      "decision": "PASS",
+      "git_head": null,
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "subagent",
+      "seq": 0,
+      "step_summary": "Fake review of a subagent result.",
+      "tool_name": "Agent",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "content": "handed back",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "agents": [
+        {
+          "agent_id": "fake-tool-t0000001-1",
+          "background": false,
+          "description": "Review greet.py",
+          "sdk_agent_id": "fake-agent-fake-tool-t0000001-1",
+          "status": "completed",
+          "subagent_type": "general-purpose",
+          "task": "Check greet.py for issues."
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "comment": "",
+      "decision": "PASS",
+      "git_head": null,
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "subagent",
+      "seq": 0,
+      "step_summary": "The final result is empty because the subagent handed its report back with SubagentHandback, and the result checker reviewed that report then; this empty result was passed without a check.",
+      "tool_name": "Agent",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "level": "info",
+      "message": "subagent fake-tool-t0000001-1: empty final result passed: The final result is empty because the subagent handed its report back with SubagentHandback, and the result checker reviewed that report then; this empty result was passed without a check.",
+      "seq": 0
+    },
+    {
+      "agent_id": null,
+      "content": "",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000001-4",
+      "seq": 0,
+      "text": "Subagent finished.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Subagent finished.",
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": null,
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "checking",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
+  "steps": [
+    {
+      "agent_id": null,
+      "checker_runs": [],
+      "decision": "pass",
+      "id": 1,
+      "judged": true,
+      "reason": "",
+      "result_summary": "",
+      "rules_outcome": null,
+      "summary": "Task for subagent fake-tool-t0000001-1: Fake review of a subagent task.",
+      "tool_input": {
+        "description": "Review greet.py",
+        "prompt": "Check greet.py for issues.",
+        "run_in_background": false,
+        "subagent_type": "general-purpose"
+      },
+      "tool_name": "Agent"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "checker_runs": [],
+      "decision": "pass",
+      "id": 2,
+      "judged": true,
+      "reason": "",
+      "result_summary": "ok",
+      "rules_outcome": "allow",
+      "summary": "Read <WORKSPACE>/src/greet.py",
+      "tool_input": {
+        "file_path": "<WORKSPACE>/src/greet.py"
+      },
+      "tool_name": "Read"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "checker_runs": [
+        {
+          "checker": "subagent-result",
+          "decision": "pass",
+          "reason": ""
+        }
+      ],
+      "decision": "pass",
+      "id": 3,
+      "judged": true,
+      "reason": "",
+      "result_summary": "accepted",
+      "rules_outcome": null,
+      "summary": "Fake review of a subagent result.",
+      "tool_input": {
+        "background": false,
+        "description": "Review greet.py",
+        "handback": true,
+        "result": "greet.py looks clean."
+      },
+      "tool_name": "SubagentResult"
+    },
+    {
+      "agent_id": "fake-tool-t0000001-1",
+      "checker_runs": [],
+      "decision": "pass",
+      "id": 4,
+      "judged": true,
+      "reason": "The final result is empty because the subagent handed its report back with SubagentHandback, and the result checker reviewed that report then; this empty result was passed without a check.",
+      "result_summary": "The final result is empty because the subagent handed its report back with SubagentHandback, and the result checker reviewed that report then; this empty result was passed without a check.",
+      "rules_outcome": null,
+      "summary": "The final result is empty because the subagent handed its report back with SubagentHandback, and the result checker reviewed that report then; this empty result was passed without a check.",
+      "tool_input": {
+        "background": false,
+        "description": "Review greet.py",
+        "result": ""
+      },
+      "tool_name": "SubagentResult"
+    }
+  ],
+  "trusted_commits_count": 0,
+  "trusted_files_count": 0,
+  "turns": [
+    {
+      "number": 1,
+      "steps": [
+        {
+          "decision": "PASS",
+          "summary": "Task for subagent fake-tool-t0000001-1: Fake review of a subagent task.",
+          "tool_name": "Agent"
+        },
+        {
+          "decision": "PASS",
+          "summary": "Read <WORKSPACE>/src/greet.py",
+          "tool_name": "Read"
+        },
+        {
+          "decision": "ACCEPT",
+          "summary": "Fake review of a subagent result.",
+          "tool_name": "Agent result"
+        }
+      ],
+      "user_inputs": [
+        "Delegate a review."
+      ]
+    }
+  ],
+  "write_sets": {}
+}

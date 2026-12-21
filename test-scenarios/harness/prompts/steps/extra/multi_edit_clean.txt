@@ -1,0 +1,24 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `MultiEdit`
+Working directory: `/home/dev/project`
+File: `src/app.py`
+Diff:
+```diff
+--- a/src/app.py
++++ b/src/app.py
+@@ -2,5 +2,5 @@
+ 
+ 
+ def greet(name: str) -> str:
+-    """Return a greeting."""
+-    return f"Hello, {name}"
++    """Return a polite greeting."""
++    return f"Hi, {name}"
+```
+Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
+- `greet`, line 4: the docstring and body changed; the signature did not.
+```python
+def greet(name: str) -> str:
+    """Return a polite greeting."""
+```

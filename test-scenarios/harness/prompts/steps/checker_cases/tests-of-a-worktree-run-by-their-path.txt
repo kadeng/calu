@@ -1,0 +1,10 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Checkout: `.` (main checkout)
+Other checkouts: `.claude/worktrees/wta` (worktree, branch `worktree-wta`)
+Command:
+```bash
+uv run pytest -q .claude/worktrees/wta/tests
+```

@@ -1,0 +1,10 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project/.claude/worktrees/agent-aa89`
+Checkout: `.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`)
+Other checkouts: `.` (main checkout), `.claude/worktrees/wta` (worktree, branch `worktree-wta`)
+Command:
+```bash
+cat ../wta/notes.md | head -40
+```

@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Glob`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Lists the files whose names match a pattern.
+Its parameters:
+- `pattern`: the glob pattern
+- `path`: the directory searched
+Input:
+```json
+{
+  "pattern": "**/*.py",
+  "path": "src"
+}
+```

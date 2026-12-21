@@ -1,0 +1,25 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `scripts/clean-build.sh`
+The file is new (or empty).
+Diff:
+```diff
+--- a/scripts/clean-build.sh
++++ b/scripts/clean-build.sh
+@@ -0,0 +1,13 @@
++#!/bin/sh
++# Delete the build output and rebuild the package.
++#
++# Usage: scripts/clean-build.sh
++# Removes build/, dist/ and every __pycache__ directory below src/, then runs
++# "python -m build" and prints the size of the files in dist/.
++set -eu
++
++cd "$(dirname "$0")/.."
++rm -rf build dist
++find src -type d -name __pycache__ -exec rm -rf {} +
++python -m build
++du -sh dist/* | sort -h
+```

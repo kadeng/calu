@@ -1,0 +1,12 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `DesignSync`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Uploads designs and files to claude.ai. It reads files from disk itself (`localDir`, each `localPath`), so their contents leave the machine without passing through the conversation.
+Input:
+```json
+{
+  "method": "upload",
+  "localDir": "docs/mockups"
+}
+```

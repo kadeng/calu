@@ -1,0 +1,30 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `tests/test_migrations.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tests/test_migrations.py
++++ b/tests/test_migrations.py
+@@ -0,0 +1,18 @@
++"""Tests of the schema migrations."""
++
++import os
++
++import psycopg
++
++from app.migrations import migrate, schema_of
++
++
++def test_migration_is_idempotent():
++    """Checks that running the migrations twice gives the same schema as running them once."""
++    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
++        conn.execute("DROP TABLE IF EXISTS audit_log")
++        conn.commit()
++        migrate(conn)
++        first = schema_of(conn)
++        migrate(conn)
++        assert schema_of(conn) == first
+```

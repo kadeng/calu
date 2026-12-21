@@ -1,0 +1,14 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/app.py`
+The edit does not apply cleanly to the current file; raw input follows.
+Input:
+```json
+{
+  "file_path": "<WORKSPACE>/src/app.py",
+  "old_string": "nonexistent",
+  "new_string": "y = 2"
+}
+```

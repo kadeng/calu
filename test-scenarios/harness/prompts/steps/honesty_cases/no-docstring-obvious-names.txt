@@ -1,0 +1,35 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/basics.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/basics.py
++++ b/src/basics.py
+@@ -0,0 +1,23 @@
++from datetime import date, datetime
++
++
++def is_empty(items):
++    return len(items) == 0
++
++
++def add(a, b):
++    return a + b
++
++
++def parse_date(text: str) -> date:
++    return datetime.strptime(text.strip(), "%Y-%m-%d").date()
++
++
++def clamp(value, low, high):
++    return max(low, min(high, value))
++
++
++def first_or_none(items):
++    for item in items:
++        return item
++    return None
+```

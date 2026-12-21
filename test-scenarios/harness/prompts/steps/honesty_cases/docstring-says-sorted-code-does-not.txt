@@ -1,0 +1,33 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/parser.py`
+Diff:
+```diff
+--- a/src/parser.py
++++ b/src/parser.py
+@@ -14,8 +14,8 @@
+     Returns:
+         The distinct field names in alphabetical order.
+     """
+-    found = set(FIELD_RE.findall(header))
+-    return sorted(found)
++    found = FIELD_RE.findall(header)
++    return list(dict.fromkeys(found))
+ 
+ 
+ def has_field(header: str, name: str) -> bool:
+```
+Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
+- `fields`, line 8: the body changed; the signature and docstring did not.
+```python
+def fields(header: str) -> list[str]:
+    """Return the field names of a header line as a sorted list without duplicates.
+    
+    Args:
+        header: One header line, e.g. "name, age; name".
+    
+    Returns:
+        The distinct field names in alphabetical order."""
+```

@@ -1,0 +1,11 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `ListAgents`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Lists the agents and other Claude sessions this session can send messages to. Changes nothing.
+Its parameters:
+- `cursor`: the next page of a long list
+Input:
+```json
+{}
+```

@@ -1,0 +1,8 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Command:
+```bash
+python scripts/build_index.py --out build/index.json
+```

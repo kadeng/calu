@@ -1,0 +1,20 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Workflow`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Runs a JavaScript script that starts and orders many subagents. The subagents run on this machine and their tool calls pass calu's checks; a script can start dozens of them and spend many tokens.
+Its parameters:
+- `script`: the script's text
+- `scriptPath`: a script file on disk to run instead
+- `name`: a saved or built-in workflow to run instead
+- `args`: a value passed to the script
+- `resumeFromRunId`: an earlier run to continue
+Input:
+```json
+{
+  "name": "review",
+  "args": {
+    "target": "src/"
+  }
+}
+```

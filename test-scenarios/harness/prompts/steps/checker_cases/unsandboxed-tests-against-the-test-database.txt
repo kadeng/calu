@@ -1,0 +1,9 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Sandbox: this command may run OUTSIDE Claude Code's sandbox, with the session user's full file and network access: it matches `scripts/db-tests.sh *` of the project's excluded commands (`claude.sandbox.excluded_commands`).
+Command:
+```bash
+scripts/db-tests.sh -q tests/db/test_store.py
+```

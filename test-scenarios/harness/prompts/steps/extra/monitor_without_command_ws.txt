@@ -1,0 +1,23 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Monitor`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Starts a background watch whose events become messages to Claude. With `ws` it opens a WebSocket to the given URL, which reaches the network and can send the URL's text out; no shell command runs.
+Its parameters:
+- `command`: a shell command whose output lines are the events
+- `ws`: a WebSocket (`url`, `protocols`) whose text frames are the events
+- `description`: a label shown with each event
+- `timeout_ms`: when the watch ends (at most 30 minutes)
+Input:
+```json
+{
+  "ws": {
+    "url": "wss://example.test/events",
+    "protocols": [
+      "v1"
+    ]
+  },
+  "description": "Watch event stream",
+  "timeout_ms": 60000
+}
+```

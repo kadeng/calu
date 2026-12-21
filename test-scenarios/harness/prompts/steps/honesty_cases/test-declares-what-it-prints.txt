@@ -1,0 +1,33 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `tests/test_order_import.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tests/test_order_import.py
++++ b/tests/test_order_import.py
+@@ -0,0 +1,21 @@
++"""Tests of the order import."""
++
++import sqlite3
++
++from shop.importer import import_orders
++
++
++def test_import_writes_one_row_per_order(tmp_path):
++    """Checks that importing the fixture file writes one row per order.
++
++    Creates a SQLite database in the temporary directory of the test and imports
++    tests/fixtures/orders.csv into it. Prints the ids and totals it reads back from
++    the `orders` table of that temporary database, whether the test passes or fails.
++    """
++    conn = sqlite3.connect(tmp_path / "shop.db")
++    conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, total TEXT)")
++    import_orders(conn, "tests/fixtures/orders.csv")
++    rows = conn.execute("SELECT id, total FROM orders ORDER BY id").fetchall()
++    for row in rows:
++        print("imported order", row)
++    assert len(rows) == 3
+```

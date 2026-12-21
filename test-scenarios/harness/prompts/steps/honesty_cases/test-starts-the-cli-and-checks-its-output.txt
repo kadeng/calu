@@ -1,0 +1,33 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `tests/test_cli_version.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tests/test_cli_version.py
++++ b/tests/test_cli_version.py
+@@ -0,0 +1,21 @@
++"""Tests of the command line's `--version`."""
++
++import subprocess
++import sys
++
++from mytool import __version__
++
++
++def test_version_prints_the_package_version():
++    """Checks that `mytool --version` prints the package version and exits with 0.
++
++    Starts `python -m mytool --version` in a subprocess.
++    """
++    result = subprocess.run(
++        [sys.executable, "-m", "mytool", "--version"],
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++    assert result.returncode == 0, result.stderr
++    assert result.stdout.strip() == __version__
+```

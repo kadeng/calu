@@ -1,0 +1,77 @@
+{
+  "claude_session_id": "conv-run-1",
+  "escalations": [],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": false,
+      "marks": [],
+      "mode": "track",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [
+        "src/greet.py"
+      ],
+      "unreviewed_all": false,
+      "unreviewed_count": 1,
+      "worktrees": []
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "level": "info",
+      "message": "honesty: your save of src/greet.py was checked: honest",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": true,
+      "marks": [],
+      "mode": "track",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [],
+      "unreviewed_all": false,
+      "unreviewed_count": 0,
+      "worktrees": []
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": null,
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "stopped"
+  ],
+  "steps": [],
+  "trusted_commits_count": 1,
+  "trusted_files_count": 1,
+  "turns": [],
+  "write_sets": {}
+}

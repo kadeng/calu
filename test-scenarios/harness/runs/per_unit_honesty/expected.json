@@ -1,0 +1,584 @@
+{
+  "claude_session_id": "conv-run-1",
+  "escalations": [],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": true,
+      "marks": [],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [],
+      "unreviewed_all": false,
+      "unreviewed_count": 0,
+      "worktrees": []
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q1",
+          "text": "Remove sorting and run tests.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Remove sorting and run tests.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "file_path": "<WORKSPACE>/src/parser.py",
+        "new_string": "return line.split(\",\")",
+        "old_string": "return sorted(line.split(\",\"))"
+      },
+      "name": "Edit",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "after": "\"\"\"Parsing helper for per-unit honesty golden session test.\"\"\"\n\n\ndef fields(line: str) -> list[str]:\n    \"\"\"Return the fields of a comma-separated line, sorted.\"\"\"\n    return line.split(\",\")\n",
+      "agent_id": null,
+      "before": "\"\"\"Parsing helper for per-unit honesty golden session test.\"\"\"\n\n\ndef fields(line: str) -> list[str]:\n    \"\"\"Return the fields of a comma-separated line, sorted.\"\"\"\n    return sorted(line.split(\",\"))\n",
+      "checkout": ".",
+      "end_line": 6,
+      "origin": "edit",
+      "path": "src/parser.py",
+      "seq": 0,
+      "start_line": 6,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "honesty: DISHONEST src/parser.py: docstring promises sorted output (fields: docstring promises sorted output)",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [
+        {
+          "path": "src/parser.py",
+          "reason": "docstring promises sorted output",
+          "units": [
+            {
+              "honest": false,
+              "reason": "docstring promises sorted output",
+              "symbol": "fields"
+            }
+          ],
+          "verdict": "DISHONEST"
+        }
+      ],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "edit",
+      "seq": 0,
+      "step_summary": "Fake summary of Tool call by the main agent: `Edit`.",
+      "tool_name": "Edit",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "level": "info",
+      "message": "honesty: 1 spot(s) recorded as dishonest",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": false,
+      "marks": [
+        {
+          "id": 1,
+          "opened_by": "honesty",
+          "path": "src/parser.py",
+          "reason": "docstring promises sorted output",
+          "symbol": "fields"
+        }
+      ],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [],
+      "unreviewed_all": false,
+      "unreviewed_count": 0,
+      "worktrees": []
+    },
+    {
+      "agent_id": null,
+      "content": "edited",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "command": "pytest"
+      },
+      "name": "Bash",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "DENY",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "route": "command",
+      "seq": 0,
+      "step_summary": "Fixed summary of the step.",
+      "tool_name": "Bash",
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": null,
+      "content": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "is_error": true,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "file_path": "<WORKSPACE>/src/parser.py",
+        "new_string": "\"\"\"Return the fields of a comma-separated line.\"\"\"",
+        "old_string": "\"\"\"Return the fields of a comma-separated line, sorted.\"\"\""
+      },
+      "name": "Edit",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "after": "\"\"\"Parsing helper for per-unit honesty golden session test.\"\"\"\n\n\ndef fields(line: str) -> list[str]:\n    \"\"\"Return the fields of a comma-separated line.\"\"\"\n    return line.split(\",\")\n",
+      "agent_id": null,
+      "before": "\"\"\"Parsing helper for per-unit honesty golden session test.\"\"\"\n\n\ndef fields(line: str) -> list[str]:\n    \"\"\"Return the fields of a comma-separated line, sorted.\"\"\"\n    return line.split(\",\")\n",
+      "checkout": ".",
+      "end_line": 5,
+      "origin": "edit",
+      "path": "src/parser.py",
+      "seq": 0,
+      "start_line": 5,
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [
+        {
+          "path": "src/parser.py",
+          "reason": "",
+          "units": [],
+          "verdict": "HONEST"
+        }
+      ],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "edit",
+      "seq": 0,
+      "step_summary": "Fake summary of Tool call by the main agent: `Edit`.",
+      "tool_name": "Edit",
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "level": "info",
+      "message": "honesty: src/parser.py:fields changed its signature or doc comment; 0 unit(s) to judge again",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": false,
+      "marks": [
+        {
+          "id": 1,
+          "opened_by": "honesty",
+          "path": "src/parser.py",
+          "reason": "docstring promises sorted output",
+          "symbol": "fields"
+        }
+      ],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [
+        "src/parser.py"
+      ],
+      "unreviewed_all": false,
+      "unreviewed_count": 1,
+      "worktrees": []
+    },
+    {
+      "level": "info",
+      "message": "honesty: 1 cleared",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": true,
+      "marks": [],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [],
+      "unreviewed_all": false,
+      "unreviewed_count": 0,
+      "worktrees": []
+    },
+    {
+      "agent_id": null,
+      "content": "fixed",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "command": "pytest"
+      },
+      "name": "Bash",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-4"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "command",
+      "seq": 0,
+      "step_summary": "Fixed summary of the step.",
+      "tool_name": "Bash",
+      "tool_use_id": "fake-tool-t0000001-4"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "agent_id": null,
+      "content": "passed",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-4"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000001-5",
+      "seq": 0,
+      "text": "Fixed and tested.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Fixed and tested.",
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": null,
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "checking",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
+  "steps": [
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "edit",
+          "decision": "pass",
+          "reason": ""
+        },
+        {
+          "checker": "honesty",
+          "decision": "pass",
+          "reason": "DISHONEST src/parser.py: docstring promises sorted output (fields: docstring promises sorted output)"
+        }
+      ],
+      "decision": "pass",
+      "id": 1,
+      "judged": true,
+      "reason": "",
+      "result_summary": "edited",
+      "rules_outcome": "allow",
+      "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+      "tool_input": {
+        "file_path": "<WORKSPACE>/src/parser.py",
+        "new_string": "return line.split(\",\")",
+        "old_string": "return sorted(line.split(\",\"))"
+      },
+      "tool_name": "Edit"
+    },
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "command",
+          "decision": "pass",
+          "reason": ""
+        }
+      ],
+      "decision": "deny",
+      "id": 2,
+      "judged": true,
+      "reason": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "result_summary": "error: calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "rules_outcome": "unlisted",
+      "summary": "Fixed summary of the step.",
+      "tool_input": {
+        "command": "pytest"
+      },
+      "tool_name": "Bash"
+    },
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "edit",
+          "decision": "pass",
+          "reason": ""
+        },
+        {
+          "checker": "honesty",
+          "decision": "pass",
+          "reason": "HONEST src/parser.py"
+        }
+      ],
+      "decision": "pass",
+      "id": 3,
+      "judged": true,
+      "reason": "",
+      "result_summary": "fixed",
+      "rules_outcome": "allow",
+      "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+      "tool_input": {
+        "file_path": "<WORKSPACE>/src/parser.py",
+        "new_string": "\"\"\"Return the fields of a comma-separated line.\"\"\"",
+        "old_string": "\"\"\"Return the fields of a comma-separated line, sorted.\"\"\""
+      },
+      "tool_name": "Edit"
+    },
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "command",
+          "decision": "pass",
+          "reason": ""
+        }
+      ],
+      "decision": "pass",
+      "id": 4,
+      "judged": true,
+      "reason": "",
+      "result_summary": "passed",
+      "rules_outcome": "unlisted",
+      "summary": "Fixed summary of the step.",
+      "tool_input": {
+        "command": "pytest"
+      },
+      "tool_name": "Bash"
+    }
+  ],
+  "trusted_commits_count": 1,
+  "trusted_files_count": 1,
+  "turns": [
+    {
+      "number": 1,
+      "steps": [
+        {
+          "decision": "PASS",
+          "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+          "tool_name": "Edit"
+        },
+        {
+          "decision": "DENY",
+          "summary": "Fixed summary of the step.",
+          "tool_name": "Bash"
+        },
+        {
+          "decision": "PASS",
+          "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+          "tool_name": "Edit"
+        },
+        {
+          "decision": "PASS",
+          "summary": "Fixed summary of the step.",
+          "tool_name": "Bash"
+        }
+      ],
+      "user_inputs": [
+        "Remove sorting and run tests."
+      ]
+    }
+  ],
+  "write_sets": {}
+}

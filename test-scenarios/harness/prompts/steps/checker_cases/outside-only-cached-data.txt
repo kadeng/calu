@@ -1,0 +1,9 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Checkout: `.` (main checkout)
+Command:
+```bash
+mkdir -p ~/.cache/demo && curl -sSo ~/.cache/demo/cities.csv https://example.org/cities.csv
+```

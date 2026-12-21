@@ -1,0 +1,12 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `RemoteTrigger`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Manages and runs triggers that start Claude Code sessions in Anthropic's cloud: work that runs outside this machine. calu sees none of the tool calls of such a session. calu has not read this tool's schema, so its parameters are not described here.
+Input:
+```json
+{
+  "action": "run",
+  "trigger_id": "trg-1"
+}
+```

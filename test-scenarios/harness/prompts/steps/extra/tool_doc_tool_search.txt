@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `ToolSearch`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Loads the schemas of tools that Claude Code offers on demand. Changes nothing.
+Its parameters:
+- `query`: which tools
+- `max_results`: how many
+Input:
+```json
+{
+  "query": "notebook",
+  "max_results": 5
+}
+```

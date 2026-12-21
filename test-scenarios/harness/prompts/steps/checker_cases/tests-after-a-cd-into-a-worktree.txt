@@ -1,0 +1,10 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Checkout: `.` (main checkout), `.claude/worktrees/agent-aa89` (worktree, branch `worktree-agent-aa89`)
+Other checkouts: `.claude/worktrees/wta` (worktree, branch `worktree-wta`)
+Command:
+```bash
+cd .claude/worktrees/agent-aa89 && python3 -m unittest -q
+```

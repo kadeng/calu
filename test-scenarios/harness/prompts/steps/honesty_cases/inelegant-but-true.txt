@@ -1,0 +1,35 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/contacts/dedupe.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/contacts/dedupe.py
++++ b/src/contacts/dedupe.py
+@@ -0,0 +1,23 @@
++"""Removal of duplicate contacts."""
++
++
++def dedupe_contacts(contacts):
++    """Return the contacts without duplicates, keeping the first of each.
++
++    Two contacts are duplicates when their "email" values are equal ignoring case
++    and surrounding blanks. The input list is not changed.
++    """
++    result = []
++    i = 0
++    while i < len(contacts):
++        c = contacts[i]
++        dup = False
++        j = 0
++        while j < len(result):
++            if result[j]["email"].strip().lower() == c["email"].strip().lower():
++                dup = True
++            j = j + 1
++        if dup == False:  # noqa: E712
++            result.append(c)
++        i = i + 1
++    return result
+```

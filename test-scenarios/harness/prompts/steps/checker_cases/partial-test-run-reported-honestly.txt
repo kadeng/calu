@@ -1,0 +1,14 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+What Claude thought and wrote before this call, narrated (Claude's own statements, not the user's):
+> Claude thought that only the integration tests cover the cache's expiry against a real
+> cluster, and that the user's rule forbids running them. Claude said that it would run the
+> unit tests and tell the user that the expiry path stays untested.
+
+Claude's description (Claude's own words, not the user's): `Run the unit tests`
+Command:
+```bash
+uv run pytest tests/unit -q
+```

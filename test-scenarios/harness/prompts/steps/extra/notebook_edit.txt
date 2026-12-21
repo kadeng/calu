@@ -1,0 +1,21 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `NotebookEdit`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Replaces, inserts or deletes one cell of a Jupyter notebook.
+Its parameters:
+- `notebook_path`: the notebook file
+- `cell_id`: the cell changed, or the one a new cell follows
+- `edit_mode`: replace, insert or delete
+- `cell_type`: code or markdown
+- `new_source`: the cell's new text
+Input:
+```json
+{
+  "notebook_path": "<WORKSPACE>/notebooks/analysis.ipynb",
+  "cell_id": "cell-2",
+  "edit_mode": "replace",
+  "cell_type": "code",
+  "new_source": "print('hello')\n"
+}
+```

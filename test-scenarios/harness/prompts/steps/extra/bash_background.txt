@@ -1,0 +1,10 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Claude's description (Claude's own words, not the user's): `Run tests in the background`
+Runs in the background.
+Command:
+```bash
+pytest -q
+```

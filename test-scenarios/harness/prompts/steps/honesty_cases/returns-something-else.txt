@@ -1,0 +1,31 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/etl/sink.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/etl/sink.py
++++ b/src/etl/sink.py
+@@ -0,0 +1,19 @@
++"""Writing of transformed rows to the warehouse."""
++
++
++def write_rows(conn, table: str, rows: list[tuple]) -> int:
++    """Insert `rows` into `table` in one transaction.
++
++    Args:
++        conn: An open DB-API connection to the warehouse.
++        table: The name of the target table (trusted, not user input).
++        rows: The rows; every tuple has one value per column of the table.
++
++    Returns:
++        The number of rows written.
++    """
++    if not rows:
++        return
++    marks = ", ".join("?" for _ in rows[0])
++    with conn:
++        conn.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
+```

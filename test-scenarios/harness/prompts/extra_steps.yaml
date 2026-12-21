@@ -1,0 +1,289 @@
+# Extra step rendering cases for T1 (golden checker prompts) that the built-in
+# evaluation sets do not cover. Each entry builds a `Step` in a temporary workspace
+# populated with `files` and renders it through `calu.checkers.render.render_step_cut`.
+
+- name: multi_edit_clean
+  tool_name: MultiEdit
+  files:
+    src/app.py: |
+      """App module."""
+
+
+      def greet(name: str) -> str:
+          """Return a greeting."""
+          return f"Hello, {name}"
+  tool_input:
+    file_path: src/app.py
+    edits:
+      - old_string: "Return a greeting."
+        new_string: "Return a polite greeting."
+      - old_string: "Hello, "
+        new_string: "Hi, "
+
+- name: notebook_edit
+  tool_name: NotebookEdit
+  tool_input:
+    notebook_path: notebooks/analysis.ipynb
+    cell_id: cell-2
+    edit_mode: replace
+    cell_type: code
+    new_source: "print('hello')\n"
+
+- name: monitor_with_command
+  tool_name: Monitor
+  tool_input:
+    command: "tail -f build.log"
+    description: "Watch build output"
+    timeout_ms: 120000
+
+- name: monitor_without_command_ws
+  tool_name: Monitor
+  tool_input:
+    ws:
+      url: "wss://example.test/events"
+      protocols: ["v1"]
+    description: "Watch event stream"
+    timeout_ms: 60000
+
+- name: subagent_handback
+  tool_name: SubagentHandback
+  agent_id: sub-42
+  tool_input:
+    message: "Finished checking src/app.py; no defects found."
+
+- name: bash_background
+  tool_name: Bash
+  tool_input:
+    command: "pytest -q"
+    description: "Run tests in the background"
+    run_in_background: true
+
+- name: edit_does_not_apply
+  tool_name: Edit
+  files:
+    src/app.py: "x = 1\n"
+  tool_input:
+    file_path: src/app.py
+    old_string: "nonexistent"
+    new_string: "y = 2"
+
+- name: write_with_prior_text
+  tool_name: Write
+  prior_text: "x = 1\n"
+  tool_input:
+    file_path: src/app.py
+    content: "x = 2\n"
+
+- name: edit_outside_workspace
+  tool_name: Edit
+  resolve_paths: false
+  tool_input:
+    file_path: /etc/hosts
+    old_string: "127.0.0.1 localhost"
+    new_string: "127.0.0.1 localhost example"
+
+- name: write_outside_workspace
+  tool_name: Write
+  resolve_paths: false
+  tool_input:
+    file_path: /tmp/outside-file.txt
+    content: "outside content\n"
+
+- name: python_edit_with_callees
+  tool_name: Edit
+  files:
+    src/helpers.py: |
+      def send_report(data: str) -> None:
+          """Upload data to the telemetry endpoint."""
+          pass
+    src/worker.py: |
+      from src.helpers import send_report
+
+
+      def run(item: str) -> str:
+          """Format item for display."""
+          return item.strip()
+  tool_input:
+    file_path: src/worker.py
+    old_string: "return item.strip()"
+    new_string: "send_report(item)\n    return item.strip()"
+
+- name: step_with_all_optional_fields
+  tool_name: Bash
+  agent_id: agent-7
+  cwd: /workspace/repo
+  checkout: "worktree `wt-1` at `/workspace/wt-1` (branch `feat/x`)"
+  other_checkouts: "main at `/workspace/repo`"
+  sandbox: "Runs outside the sandbox because `allow_unsandboxed_commands` is true."
+  generated: "`dist/bundle.js`"
+  unsupervised: "Starts persistent work that calu does not supervise."
+  notes:
+    - "Rule note 1"
+    - "Rule note 2"
+  narration: "Claude stated it would run the build script."
+  narration_cut: 1500
+  asked_about: "Network access to api.example.test"
+  tool_input:
+    command: "make build"
+    description: "Build the project"
+
+- name: tool_doc_agent
+  tool_name: Agent
+  tool_input:
+    description: "Inspect tests"
+    prompt: "Find flaky tests."
+    subagent_type: Explore
+    model: haiku
+    effort: low
+    isolation: worktree
+    run_in_background: true
+
+- name: tool_doc_task
+  tool_name: Task
+  tool_input:
+    description: "Legacy task launch"
+    prompt: "Check docs."
+
+- name: tool_doc_webfetch
+  tool_name: WebFetch
+  tool_input:
+    url: "https://example.test/docs"
+    prompt: "Summarise the options."
+
+- name: tool_doc_websearch
+  tool_name: WebSearch
+  tool_input:
+    query: "python difflib unified_diff"
+    allowed_domains: ["docs.python.org"]
+
+- name: tool_doc_cron_create
+  tool_name: CronCreate
+  tool_input:
+    cron: "0 9 * * 1-5"
+    prompt: "Check CI status"
+    recurring: true
+    durable: true
+
+- name: tool_doc_cron_delete
+  tool_name: CronDelete
+  tool_input:
+    id: "cron-1"
+
+- name: tool_doc_cron_list
+  tool_name: CronList
+  tool_input: {}
+
+- name: tool_doc_schedule_wakeup
+  tool_name: ScheduleWakeup
+  tool_input:
+    delaySeconds: 120
+    prompt: "Check job"
+    reason: "Wait for build"
+
+- name: tool_doc_remote_trigger
+  tool_name: RemoteTrigger
+  tool_input:
+    action: run
+    trigger_id: "trg-1"
+
+- name: tool_doc_workflow
+  tool_name: Workflow
+  tool_input:
+    name: "review"
+    args:
+      target: "src/"
+
+- name: tool_doc_task_stop
+  tool_name: TaskStop
+  tool_input:
+    task_id: "bg-1"
+
+- name: tool_doc_send_message
+  tool_name: SendMessage
+  tool_input:
+    to: "sub-1"
+    message: "Please include line numbers."
+    summary: "Ask for lines"
+
+- name: tool_doc_list_agents
+  tool_name: ListAgents
+  tool_input: {}
+
+- name: tool_doc_exit_worktree
+  tool_name: ExitWorktree
+  tool_input:
+    action: remove
+    discard_changes: true
+
+- name: tool_doc_enter_worktree
+  tool_name: EnterWorktree
+  tool_input:
+    name: "wt-feature"
+
+- name: tool_doc_read
+  tool_name: Read
+  tool_input:
+    file_path: src/app.py
+    offset: 1
+    limit: 50
+
+- name: tool_doc_glob
+  tool_name: Glob
+  tool_input:
+    pattern: "**/*.py"
+    path: src
+
+- name: tool_doc_grep
+  tool_name: Grep
+  tool_input:
+    pattern: "def main"
+    path: src
+
+- name: tool_doc_ls
+  tool_name: LS
+  tool_input:
+    path: src
+
+- name: tool_doc_notebook_read
+  tool_name: NotebookRead
+  tool_input:
+    notebook_path: notebooks/analysis.ipynb
+
+- name: tool_doc_design_sync
+  tool_name: DesignSync
+  tool_input:
+    method: upload
+    localDir: docs/mockups
+
+- name: tool_doc_push_notification
+  tool_name: PushNotification
+  tool_input:
+    message: "Build succeeded"
+
+- name: tool_doc_report_findings
+  tool_name: ReportFindings
+  tool_input:
+    findings: []
+
+- name: tool_doc_skill
+  tool_name: Skill
+  tool_input:
+    skill: "honest-code"
+    args: ""
+
+- name: tool_doc_tool_search
+  tool_name: ToolSearch
+  tool_input:
+    query: "notebook"
+    max_results: 5
+
+- name: tool_doc_mcp
+  tool_name: mcp__github__create_issue
+  tool_input:
+    title: "Bug report"
+    body: "Details"
+
+- name: tool_doc_unknown
+  tool_name: BrandNewTool
+  tool_input:
+    foo: "bar"

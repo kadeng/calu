@@ -1,0 +1,37 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/shop/totals.py`
+Diff:
+```diff
+--- a/src/shop/totals.py
++++ b/src/shop/totals.py
+@@ -2,6 +2,11 @@
+ 
+ import csv
+ from decimal import Decimal
++
++
++def _row_total(row):
++    """Return quantity * unit price of one CSV row as a Decimal."""
++    return Decimal(row["quantity"]) * Decimal(row["unit_price"])
+ 
+ 
+ def order_total(path):
+@@ -14,5 +19,5 @@
+         for row in csv.DictReader(handle):
+             if not row["quantity"]:
+                 continue
+-            total += Decimal(row["quantity"]) * Decimal(row["unit_price"])
++            total += _row_total(row)
+     return total
+```
+Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
+- `order_total`, line 12: the body changed; the signature and docstring did not.
+```python
+def order_total(path):
+    """Return the sum of quantity * unit price over the rows of the CSV file at `path`.
+    
+    Rows with an empty quantity are skipped."""
+```

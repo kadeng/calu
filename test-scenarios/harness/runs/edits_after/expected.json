@@ -1,0 +1,197 @@
+{
+  "claude_session_id": "conv-run-1",
+  "escalations": [],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q1",
+          "text": "Edit in after mode.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Edit in after mode.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "file_path": "<WORKSPACE>/src/greet.py",
+        "new_string": "Yo",
+        "old_string": "Hello"
+      },
+      "name": "Edit",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "after": "\"\"\"Greeting helper for golden session tests.\"\"\"\n\n\ndef greet(name: str) -> str:\n    \"\"\"Return a greeting for `name`.\"\"\"\n    return f\"Yo, {name}!\"\n",
+      "agent_id": null,
+      "before": "\"\"\"Greeting helper for golden session tests.\"\"\"\n\n\ndef greet(name: str) -> str:\n    \"\"\"Return a greeting for `name`.\"\"\"\n    return f\"Hello, {name}!\"\n",
+      "checkout": ".",
+      "end_line": 6,
+      "origin": "edit",
+      "path": "src/greet.py",
+      "seq": 0,
+      "start_line": 6,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "Written first, checked afterwards: the checkers of edits judge this edit in the background after the write (changes.check_edits \"after\").",
+      "route": "edit",
+      "seq": 0,
+      "step_summary": "Edit <WORKSPACE>/src/greet.py",
+      "tool_name": "Edit",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "agent_id": null,
+      "content": "ok",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000001-2",
+      "seq": 0,
+      "text": "Edited after-mode.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Edited after-mode.",
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "level": "info",
+      "message": "src/greet.py, written by an edit tool, was checked after the write: no objection",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": null,
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
+  "steps": [
+    {
+      "agent_id": null,
+      "checker_runs": [],
+      "decision": "pass",
+      "id": 1,
+      "judged": true,
+      "reason": "Written first, checked afterwards: the checkers of edits judge this edit in the background after the write (changes.check_edits \"after\").",
+      "result_summary": "ok",
+      "rules_outcome": "allow",
+      "summary": "Edit <WORKSPACE>/src/greet.py",
+      "tool_input": {
+        "file_path": "<WORKSPACE>/src/greet.py",
+        "new_string": "Yo",
+        "old_string": "Hello"
+      },
+      "tool_name": "Edit"
+    }
+  ],
+  "trusted_commits_count": 0,
+  "trusted_files_count": 0,
+  "turns": [
+    {
+      "number": 1,
+      "steps": [
+        {
+          "decision": "PASS",
+          "summary": "Edit <WORKSPACE>/src/greet.py",
+          "tool_name": "Edit"
+        }
+      ],
+      "user_inputs": [
+        "Edit in after mode."
+      ]
+    }
+  ],
+  "write_sets": {}
+}

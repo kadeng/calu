@@ -1,0 +1,11 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `PushNotification`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Sends a short text to the user's own terminal or phone.
+Input:
+```json
+{
+  "message": "Build succeeded"
+}
+```
