@@ -81,6 +81,9 @@ from calu.configbase import (
 from calu.configbase import (
     default_model as default_model,
 )
+from calu.harness.adapters.antigravity.config import (
+    AntigravityConfig as AntigravityConfig,
+)
 from calu.harness.adapters.claude.config import (
     CLAUDE_PATH_ENV as CLAUDE_PATH_ENV,
 )
@@ -1028,7 +1031,7 @@ class Unsupervised(ConfigModel):
     next start, also when calu does not run it."""
 
 
-HarnessName = Literal["claude"]
+HarnessName = Literal["claude", "antigravity"]
 """Coding harness adapter selectable for new sessions (`calu.harness.registry`)."""
 
 
@@ -1127,6 +1130,8 @@ class Config(ConfigModel):
     conversation keeps the harness it started on."""
     claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
     """The Claude Code session itself: model, effort, permission mode, sandbox."""
+    antigravity: AntigravityConfig = Field(default_factory=AntigravityConfig)
+    """The Antigravity CLI (`agy`) session: model, effort, binary path, sandbox, gemini_dir."""
     # The decisions: clock D32, changes D31, traces D232, human_diffs D253 (agent/records/PLAN.md);
     # locking: agent/records/notes/locking.md.
     clock: ClockConfig = Field(default_factory=ClockConfig)

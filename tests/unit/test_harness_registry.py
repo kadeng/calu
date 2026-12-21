@@ -21,7 +21,7 @@ from calu.harness.api import SessionSpec
 
 def test_registry_resolves_claude_and_rejects_unknown_names() -> None:
     """`registry.get('claude')` returns `ClaudeHarness`; unknown names raise `UnknownHarness`."""
-    assert registry.known() == ("claude",)
+    assert registry.known() == ("claude", "antigravity")
     harness = registry.get("claude")
     assert isinstance(harness, ClaudeHarness)
     assert (harness.name, harness.agent_name, harness.product_name) == (
