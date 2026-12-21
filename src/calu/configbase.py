@@ -1,0 +1,200 @@
+"""Shared configuration primitives imported by both `calu.config` and harness adapters.
+
+This module has no dependency on `calu.config` or any harness adapter so that harness-specific
+settings models (such as `ClaudeConfig` and `SandboxConfig`) can live inside their adapters
+without circular imports.
+"""
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+ANTHROPIC_HAIKU = "anthropic:claude-haiku-5-5"
+"""The model of every role whose model is left blank: the current Haiku on the Anthropic API."""
+
+BEDROCK_EU_HAIKU = "bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+"""The same default in Bedrock mode (`claude.use_bedrock`): Haiku through AWS Bedrock's EU
+inference profile, which keeps the requests in EU regions."""
+
+ANTHROPIC_OPUS = "anthropic:claude-opus-5-5"
+"""The appeal judge's model when `honesty.appeal_model` is left blank: the current Opus on
+the Anthropic API (requirement 87)."""
+
+BEDROCK_EU_OPUS = "bedrock:eu.anthropic.claude-opus-5-5"
+"""The same default in Bedrock mode (`claude.use_bedrock`): the same Opus through AWS
+Bedrock's EU inference profile, the ID that AWS's model card of Claude Opus 5.5 gives."""
+
+
+def default_appeal_model(use_bedrock: bool) -> str:
+    """Return the appeal judge's model when `honesty.appeal_model` is left blank.
+
+    Args:
+        use_bedrock: Whether Bedrock mode is on (`claude.use_bedrock`).
+
+    Returns:
+        `BEDROCK_EU_OPUS` in Bedrock mode, else `ANTHROPIC_OPUS`.
+    """
+    return BEDROCK_EU_OPUS if use_bedrock else ANTHROPIC_OPUS
+
+
+def default_model(use_bedrock: bool) -> str:
+    """Return the model a role uses when its model is left blank (agent/records/PLAN.md D194).
+
+    Args:
+        use_bedrock: Whether Bedrock mode is on (`claude.use_bedrock`).
+
+    Returns:
+        `BEDROCK_EU_HAIKU` in Bedrock mode, else `ANTHROPIC_HAIKU`.
+    """
+    return BEDROCK_EU_HAIKU if use_bedrock else ANTHROPIC_HAIKU
+
+
+class ConfigModel(BaseModel):
+    """Base of the configuration models: the docstring under a field is its description.
+
+    Pydantic then carries the text into `FieldInfo.description`, which is what the generated
+    reference (`calu.configdoc`, `docs/CONFIGURATION.md`), the JSON schema of the protocol and
+    the web interface's settings form read. A field without a docstring is therefore a field
+    nobody can look up, so every one of them has one.
+    """
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+"""Reasoning effort levels of Claude Code (`--effort`, `/effort`)."""
+
+
+ReportVerbosity = Literal["default", "technical", "detailed"]
+"""How much Claude reports while it works (`claude.report_verbosity`, `calu.reporting`)."""
+
+
+DEFAULT_DENY_READ = (
+    "~/.config/calu",
+    "~/.local/state/calu",
+    "~/.claude/.credentials.json",
+    "~/.claude.json",
+    "~/.ssh",
+    "~/.aws",
+    "~/.azure",
+    "~/.config/gcloud",
+    "~/.kube",
+    "~/.docker",
+    "~/.netrc",
+    "~/.gnupg",
+    "~/.config/gh",
+    "~/.npmrc",
+    "~/.pypirc",
+)
+"""Paths that sandboxed commands must not read (agent/records/PLAN.md D15): calu's encrypted
+credentials, Claude Code's own credentials, SSH, cloud and registry credentials. Claude Code's
+built-in defaults additionally deny the container sockets, `/run/dbus` and `/run/user`.
+
+The two calu entries are listed for the reader of the setting; removing them changes nothing,
+because `SandboxConfig.settings` always adds `calu_private_paths()`."""
+
+
+DEFAULT_ALLOWED_DOMAINS = (
+    # Python
+    "pypi.org",
+    "files.pythonhosted.org",
+    # JavaScript
+    "registry.npmjs.org",
+    # Rust
+    "crates.io",
+    "static.crates.io",
+    "index.crates.io",
+    # Go
+    "proxy.golang.org",
+    "sum.golang.org",
+    # git over HTTPS and the archives a checkout or an install pulls
+    "github.com",
+    "api.github.com",
+    "codeload.github.com",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "gitlab.com",
+    # Debian and Ubuntu packages
+    "deb.debian.org",
+    "archive.ubuntu.com",
+    "security.ubuntu.com",
+)
+"""What a coding task normally has to reach: package registries, git over HTTPS, OS packages.
+
+`calu project add` writes this into a new project's settings as the starter allow list of the
+"proxy" policy (agent/records/PLAN.md D45), where `calu config add|remove
+claude.sandbox.allowed_domains ...` edits it one entry at a time. It is deliberately **not** the
+default of `SandboxConfig.allowed_domains`: a session whose project says nothing, or that runs
+without a project at all, reaches nothing, and that is the side to err on.
+
+Claude Code itself runs outside the sandbox (D4), so the model API is not in this list; only the
+commands Claude runs are limited by it.
+"""
+
+
+DEFAULT_NETWORK_POLICY = "proxy"
+"""The policy a new project gets.
+
+See agent/records/PLAN.md D45, proposed; Q5 asks the owner to confirm it.
+
+"proxy" together with `DEFAULT_ALLOWED_DOMAINS` lets a session install packages and use git
+over HTTPS and reach nothing else. `calu project add --network full` gives a project the old
+behaviour, and `calu project network --name <p> --network <policy>` changes it later.
+"""
+
+NetworkPolicy = Literal["none", "proxy", "full"]
+"""What a project's commands may reach (`projects.network_policy`, agent/records/PLAN.md §7 and
+D39).
+
+Measured with the real CLI (`agent/records/notes/spike-results.md`, "The sandbox's network
+policy"): the sandbox
+runs a filtering HTTP proxy and exports it as `HTTPS_PROXY`, and raw TCP is blocked whatever the
+policy says. So the three policies are expressed through the proxy's allow list:
+
+    none    `allowedDomains` = []: nothing is reachable, not even through the proxy
+    proxy   `allowedDomains` = the configured list: only those domains
+    full    `allowedDomains` = ["*"]: everything, minus `deniedDomains`, which still wins
+"""
+
+
+PROVIDER_KEYS = frozenset(
+    {
+        "MISTRAL_API_KEY",
+        "FIREWORKS_API_KEY",
+        "OPENAI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "LOGFIRE_TOKEN",
+    }
+)
+"""Keys of model providers used by checkers, and the token of Logfire, a tracing service;
+always hidden from Claude Code."""
+
+CALU_SECRET_ENV = frozenset({"CALU_TOKEN", "CALU_DB_OWNER_PASSWORD", "CALU_LAUNCH"})
+"""calu's own variables that `claude.pass_env` refuses: a client token (`calu attach`), the
+password of a local database's owner (`calu setup`), and the launch record of
+`calu-claude`, which the launcher sets itself."""
+
+_VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+"""A plain environment variable name, as `claude.pass_env` takes it."""
+
+PROVIDER_KEYS_BY_PREFIX: dict[str, tuple[str, ...]] = {
+    "mistral": ("MISTRAL_API_KEY",),
+    "fireworks": ("FIREWORKS_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+    "openai-chat": ("OPENAI_API_KEY",),
+    "openai-responses": ("OPENAI_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "google-gla": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
+    "groq": ("GROQ_API_KEY",),
+}
+"""Pydantic AI model-string prefix -> environment variables, any one of which holds the key.
+These are the providers whose missing key `calu.preflight.key_warnings` reports. Every variable
+here except `ANTHROPIC_API_KEY` (which Claude Code itself may use) is in `PROVIDER_KEYS`."""
+
+KEYLESS_PREFIXES = frozenset({"bedrock", "claude", "function", "google-vertex", "ollama", "test"})
+"""Model-string prefixes that take no API key from an environment variable of their own: AWS and
+Google application credentials, a local server, and the test models. `claude` is the removed CLI
+model type (D258); `calu.preflight.cli_model_warnings` reports it instead."""

@@ -10,10 +10,113 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 if TYPE_CHECKING:
     from calu.checkers.policy import Route
     from calu.config import Config
+    from calu.configbase import NetworkPolicy
     from calu.harness.api.conversations import ConversationArchive
     from calu.harness.api.runner import Runner
     from calu.harness.api.tools import ToolVocabulary
     from calu.launch import RunAs
+
+
+class _UnsetType:
+    """Sentinel type distinguishing omitted keyword arguments from explicit `None`."""
+
+
+UNSET: Any = _UnsetType()
+"""Sentinel value for optional keyword parameters in `SettingsBridge.with_agent`."""
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    """Harness-neutral view of a session's agent settings read by calu core."""
+
+    model: str | None = None
+    effort: str | None = None
+    report_verbosity: str = "default"
+    permission_mode: str | None = None
+    require_auto_mode: bool = False
+
+
+class SettingsBridge(Protocol):
+    """Per-harness bridge reading and updating that harness's section of `Config`."""
+
+    def agent(self, config: Config) -> AgentSettings:
+        """Read neutral agent settings from `config`.
+
+        Args:
+            config: Session configuration.
+
+        Returns:
+            `AgentSettings` view.
+        """
+        ...
+
+    def with_agent(
+        self,
+        config: Config,
+        *,
+        model: Any = UNSET,
+        effort: Any = UNSET,
+        report_verbosity: Any = UNSET,
+    ) -> Config:
+        """Return a copy of `config` with the specified agent fields updated.
+
+        Args:
+            config: Session configuration (not mutated).
+            model: New model or None, or `UNSET` to keep existing.
+            effort: New effort or None, or `UNSET` to keep existing.
+            report_verbosity: New reporting verbosity, or `UNSET` to keep existing.
+
+        Returns:
+            Updated `Config` copy.
+        """
+        ...
+
+    def with_network_policy(self, config: Config, policy: NetworkPolicy) -> Config:
+        """Return a copy of `config` with the project's network policy applied.
+
+        Args:
+            config: Session configuration (not mutated).
+            policy: Project network policy.
+
+        Returns:
+            Updated `Config` copy.
+        """
+        ...
+
+    def with_mode(self, config: Config, mode: str) -> Config:
+        """Return a copy of `config` with the session's execution/permission mode stored.
+
+        Args:
+            config: Session configuration (not mutated).
+            mode: Accepted mode name.
+
+        Returns:
+            Updated `Config` copy.
+        """
+        ...
+
+    def apply_conversation_settings(self, config: Config, own: Mapping[str, str]) -> Config:
+        """Apply harness-specific conversation-owned keys from `own` onto `config`.
+
+        Args:
+            config: Configuration (not mutated).
+            own: Valid conversation-owned key/value pairs.
+
+        Returns:
+            Updated `Config` copy.
+        """
+        ...
+
+    def sandbox_enabled(self, config: Config) -> bool | None:
+        """Return whether the harness's built-in command sandbox is enabled, or None if N/A.
+
+        Args:
+            config: Session configuration.
+
+        Returns:
+            True/False for harnesses with a built-in sandbox, else None.
+        """
+        ...
 
 
 @dataclass(frozen=True)
@@ -120,6 +223,7 @@ class Harness(Protocol):
     agent_name: str
     product_name: str
     tools: ToolVocabulary
+    settings: SettingsBridge
     conversations: ConversationArchive | None
     installation: Installation | None
     open_question_engine: Any | None

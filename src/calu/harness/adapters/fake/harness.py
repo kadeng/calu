@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from calu.config import Config
+from calu.harness.adapters.claude.config import CLAUDE_SETTINGS_BRIDGE
 from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
 from calu.harness.adapters.fake.runner import FAKE_CAPABILITIES as FAKE_CAPABILITIES
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
@@ -13,6 +14,7 @@ from calu.harness.api import (
     Installation,
     Runner,
     SessionSpec,
+    SettingsBridge,
     ToolVocabulary,
 )
 
@@ -24,6 +26,7 @@ class FakeHarness:
     agent_name: str = "Claude"
     product_name: str = "Fake"
     tools: ToolVocabulary = CLAUDE_VOCABULARY
+    settings: SettingsBridge = CLAUDE_SETTINGS_BRIDGE
     conversations: ConversationArchive | None = None
     installation: Installation | None = None
     open_question_engine: Any | None = None

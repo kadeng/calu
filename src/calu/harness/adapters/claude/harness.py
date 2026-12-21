@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from calu.config import Config
+from calu.harness.adapters.claude.config import CLAUDE_SETTINGS_BRIDGE
 from calu.harness.adapters.claude.install import ClaudeInstallation
 from calu.harness.adapters.claude.transcripts import ClaudeConversationArchive
 from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
@@ -18,6 +19,7 @@ from calu.harness.api import (
     Installation,
     Runner,
     SessionSpec,
+    SettingsBridge,
     ToolVocabulary,
 )
 from calu.protocol.messages import REFUSED_PERMISSION_MODES, SWITCHABLE_PERMISSION_MODES
@@ -100,6 +102,7 @@ class ClaudeHarness:
     agent_name: str = "Claude"
     product_name: str = "Claude Code"
     tools: ToolVocabulary = CLAUDE_VOCABULARY
+    settings: SettingsBridge = CLAUDE_SETTINGS_BRIDGE
     conversations: ConversationArchive | None = ClaudeConversationArchive()
     installation: Installation | None = ClaudeInstallation()
     open_question_engine: Any | None = staticmethod(_open_question_engine)
