@@ -19,7 +19,7 @@ class HeldTest {
             ev("session.state", """{"state":"running"}"""),
             ev("tool.use", """{"tool_use_id":"a","name":"Edit","input":{"file_path":"src/a.py"}}"""),
             ev("tool.result", """{"tool_use_id":"a","content":"ok"}"""),
-            ev("tool.use", """{"tool_use_id":"b","name":"Write","input":{"file_path":"/srv/p/b.py"}}"""),
+            ev("tool.use", """{"tool_use_id":"b","name":"write_file","input":{"Path":"/srv/p/b.py"},"kind":"edit","path":"/srv/p/b.py"}"""),
             ev("tool.use", """{"tool_use_id":"c","name":"Bash","input":{"command":"ls"}}"""),
         )
         assertEquals(setOf("/srv/p/src/a.py", "/srv/p/b.py"), heldPaths(applyEvents(initialViewState(), editing)))

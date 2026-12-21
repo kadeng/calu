@@ -42,12 +42,12 @@
 
 <div class="card" id="controls">
   <div class="row">
-    <button id="start" disabled title="Start a Claude session here (possible when none runs)">Start</button>
+    <button id="start" disabled title="Start a session here (possible when none runs)">Start</button>
     <select id="model" title="model for a new session" aria-label="model for a new session" disabled>
-      {% for m in models %}<option value="{{ m }}">{{ m or '(configured model)' }}</option>{% endfor %}
+      <option value="">(configured model)</option>
     </select>
     <select id="effort" title="reasoning effort for a new session" aria-label="reasoning effort for a new session" disabled>
-      {% for e in efforts %}<option value="{{ e }}">{{ e or '(configured effort)' }}</option>{% endfor %}
+      <option value="">(configured effort)</option>
     </select>
     <button id="interrupt" disabled title="End the running turn; the session stays">Interrupt the turn</button>
     <button id="stop" class="danger" disabled title="End the Claude session; it can be continued later">Stop the session</button>
@@ -60,9 +60,7 @@
   </div>
   <div class="row" id="permission">
     <label for="permission-mode" class="muted">Claude Code's permission mode:</label>
-    <select id="permission-mode" disabled title="Claude Code's own Shift+Tab; applies from Claude's next tool call">
-      {% for mode in permission_modes %}<option value="{{ mode }}">{{ mode }}</option>{% endfor %}
-    </select>
+    <select id="permission-mode" disabled title="Claude Code's own Shift+Tab; applies from Claude's next tool call"></select>
     <span class="muted" id="permission-note"></span>
   </div>
   <p class="muted" id="usage-line">

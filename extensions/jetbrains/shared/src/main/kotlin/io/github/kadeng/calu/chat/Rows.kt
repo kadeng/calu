@@ -46,12 +46,12 @@ import io.github.kadeng.calu.state.TurnItem
 import io.github.kadeng.calu.state.UserItem
 import io.github.kadeng.calu.state.UserSource
 import io.github.kadeng.calu.state.ViewState
+import io.github.kadeng.calu.state.commandLine
+import io.github.kadeng.calu.state.filePath
+import io.github.kadeng.calu.state.rowKind
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-
-/** Tools whose row opens a diff. */
-val EDIT_TOOLS: Set<String> = setOf("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 /**
  * Something a click does: an action of `CaluRemoteApi.act`, or "openTab" (handled by the surface).
@@ -213,7 +213,8 @@ private fun rawRowOf(state: ViewState, item: Item): RowModel = when (item) {
  * @return The row (see the table in the file comment).
  */
 private fun toolRow(id: Int, tool: ToolView): RowModel {
-    val path = tool.diffPath ?: tool.input.str("file_path") ?: tool.input.str("notebook_path") ?: tool.input.str("path")
+    val path = tool.filePath() ?: tool.input.str("path")
+    val kind = tool.rowKind()
     val check = tool.check
     val result = tool.result
     val chip = decisionChip(check)
@@ -231,7 +232,7 @@ private fun toolRow(id: Int, tool: ToolView): RowModel {
         failed = showsErrorChip(tool), dim = tool.stored != null,
     )
     val fileArgs = { line: Int? -> buildJsonObject { put("path", JsonPrimitive(path ?: "")); line?.let { put("line", JsonPrimitive(it)) } } }
-    if (tool.name in EDIT_TOOLS && path != null) {
+    if (kind == "edit" && path != null) {
         val line = tool.editRange?.start
         val diff = tool.diffPath != null
         return base.copy(
@@ -243,15 +244,15 @@ private fun toolRow(id: Int, tool: ToolView): RowModel {
             tooltip = if (diff) "Open diff" else "Open file" + (line?.let { " at line $it" } ?: "") + " (no diff is held for this edit)",
         )
     }
-    if (tool.name == "Read" && path != null) {
+    if (kind == "read" && path != null) {
         val line = tool.input.int("offset")
         return base.copy(
             text = check?.summary.orEmpty(), linkText = path.substringAfterLast('/'), link = RowAction("openFile", fileArgs(line)),
             action = RowAction("openFile", fileArgs(line)), tooltip = "Open file" + (line?.let { " at line $it" } ?: ""),
         )
     }
-    val command = tool.input.str("command")
-    val summary = command ?: tool.input.str("description") ?: tool.input.str("pattern") ?: tool.input.str("query") ?: tool.input.str("url") ?: ""
+    val command = tool.commandLine()
+    val summary = command ?: tool.subject ?: tool.input.str("description") ?: tool.input.str("pattern") ?: tool.input.str("query") ?: tool.input.str("url") ?: ""
     val input = command ?: if (tool.input.isEmpty()) "" else CaluJsonPretty.encodeToString(JsonObject.serializer(), tool.input)
     return base.copy(
         // The row names what runs (the command); what the checker said about it is in the detail.

@@ -19,7 +19,7 @@
  */
 
 import type { IdeAttachResult } from '../bridgeProtocol';
-import type { ChatSendParams } from '../protocol.generated';
+import type { ChatSendParams, ConversationSettingSetParams } from '../protocol.generated';
 import { commentMessageText, type SentComment } from '../shared/commentMessage';
 import { BUSY_TEXT, type BusyHandle, BusyTracker, changesSession, sessionChangeBusy } from '../shared/busy';
 import { buildHints } from '../shared/hints';
@@ -495,16 +495,18 @@ export class ChatHost implements Disposable {
         return;
       }
       case 'setEffort':
-        // For this conversation alone. Claude Code fixes the effort when a run starts, so the
-        // choice applies from the conversation's next resume or fork.
+        // For this conversation alone. The effort is fixed when a run starts, so the choice
+        // applies from the conversation's next resume or fork.
         await this.run('Changing the effort', async () => {
-          await this.setConversationSetting('claude.effort', message.effort);
+          await this.setConversationSetting(`${this.chat.state.session.agent.harness}.effort`, message.effort);
           this.notice('info', `Effort "${message.effort}" applies to this conversation from its next resume or fork. Other sessions keep the default in Settings.`);
         });
         return;
       case 'setReportVerbosity':
-        // For this conversation alone; the session tells Claude at once.
-        await this.run('Changing the reporting level', () => this.setConversationSetting('claude.report_verbosity', message.level));
+        // For this conversation alone; the session tells its agent at once.
+        await this.run('Changing the reporting level', () =>
+          this.setConversationSetting(`${this.chat.state.session.agent.harness}.report_verbosity`, message.level),
+        );
         return;
       case 'setLevel':
         await this.run('Changing the supervision level', () => this.bridge.session('auto_escalate.set', flagsForLevel(message.level)));
@@ -830,14 +832,15 @@ export class ChatHost implements Disposable {
    * conversation inherit it. The session answers every client with
    * `conversation_settings.changed`, which the view follows.
    *
-   * @param key "honesty.mode", "honesty.judging", "claude.report_verbosity" or "claude.effort".
+   * @param key "honesty.mode", "honesty.judging", or the reporting level or the effort of the
+   *   session's harness (`<harness>.report_verbosity`, `<harness>.effort`).
    * @param value The new value ("default" is a value of the effort and the reporting level).
    * @returns A promise that resolves when the session took the change.
    * @throws (rejects) Error if no session is attached ("Attach a session first …") or the
    *   session refused the change.
    */
   private async setConversationSetting(
-    key: 'honesty.mode' | 'honesty.judging' | 'claude.report_verbosity' | 'claude.effort',
+    key: ConversationSettingSetParams['key'],
     value: string,
   ): Promise<void> {
     if (!isAttached(this.chat.state)) {

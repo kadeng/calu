@@ -138,12 +138,13 @@ export type WebviewMessage =
   | { type: 'setModel'; model: string }
   /**
    * Change the effort of the attached conversation (`conversation_settings.set`
-   * `claude.effort`); it applies from the conversation's next resume or fork.
+   * `<harness>.effort`); it applies from the conversation's next resume or fork.
    */
   | { type: 'setEffort'; effort: ClaudeEffort }
   /**
-   * Change how much Claude reports in the attached conversation (`conversation_settings.set`
-   * `claude.report_verbosity`); the running session hears of it at once.
+   * Change how much the agent reports in the attached conversation
+   * (`conversation_settings.set` `<harness>.report_verbosity`); the running session hears of
+   * it at once.
    */
   | { type: 'setReportVerbosity'; level: ReportVerbosity }
   /** Change the supervision level (`auto_escalate.set`). */

@@ -92,11 +92,23 @@ the protocol together with the requests `side.ask`, `usage.get` and `model.set` 
 `usage.update`. The protocol version did not change with them, so the field is the sign."""
 
 
+CLAUDE_CHOICES = (
+    ("fable", "opus", "sonnet", "haiku"),
+    ("low", "medium", "high", "xhigh", "max"),
+)
+"""The models and efforts of a session that announces no capabilities. Such a server is older
+than calu's other harnesses, so it runs Claude Code."""
+
+
 @dataclass(frozen=True)
 class Capabilities:
     """The optional functions the attached session offers."""
 
     available: frozenset[str] = frozenset()
+    models: tuple[str, ...] = ()
+    """The models to choose from; empty if the session names none. Another one can be typed."""
+    efforts: tuple[str, ...] = ()
+    """The levels of effort the session's harness knows; empty if it has none."""
 
     def has(self, key: str) -> bool:
         """Tell whether the session offers a function.
@@ -161,8 +173,12 @@ def capabilities(snapshot: dict[str, Any]) -> Capabilities:
             found.add("side_question")
         if explicit.get("modes"):
             found.add("permission_mode")
-        return Capabilities(frozenset(found))
+        return Capabilities(
+            frozenset(found),
+            tuple(explicit.get("models") or ()),
+            tuple(explicit.get("efforts") or ()),
+        )
     found = set(GROWN_WITH_RATE_LIMITS if "rate_limits" in snapshot else ())
     if "permission_mode" in snapshot:
         found.add("permission_mode")
-    return Capabilities(frozenset(found))
+    return Capabilities(frozenset(found), *CLAUDE_CHOICES)

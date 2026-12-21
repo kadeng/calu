@@ -1,9 +1,9 @@
 package io.github.kadeng.calu.sync
 
-import io.github.kadeng.calu.chat.EDIT_TOOLS
-import io.github.kadeng.calu.json.str
 import io.github.kadeng.calu.logic.absoluteRemotePath
 import io.github.kadeng.calu.state.ViewState
+import io.github.kadeng.calu.state.filePath
+import io.github.kadeng.calu.state.rowKind
 
 /** Session states in which no turn runs, so no file is held. */
 private val QUIET_STATES: Set<String> = setOf("idle", "stopped", "failed")
@@ -32,8 +32,8 @@ fun heldPaths(state: ViewState): Set<String> {
     val sinceTurn = main.subList(main.indexOfLast { it.kind == "turn" } + 1, main.size)
         .filterIsInstance<io.github.kadeng.calu.state.ToolItem>().map { it.toolUseId }.toSet()
     return state.tools.values
-        .filter { it.name in EDIT_TOOLS && it.stored == null && (it.result == null || it.toolUseId in sinceTurn) }
-        .mapNotNull { it.diffPath ?: it.input.str("file_path") ?: it.input.str("notebook_path") }
+        .filter { it.rowKind() == "edit" && it.stored == null && (it.result == null || it.toolUseId in sinceTurn) }
+        .mapNotNull { it.filePath() }
         .map { absoluteRemotePath(it, state.session.workspace) }
         .toSet()
 }

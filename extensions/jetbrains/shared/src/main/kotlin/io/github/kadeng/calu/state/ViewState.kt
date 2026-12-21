@@ -26,6 +26,7 @@
 package io.github.kadeng.calu.state
 
 import io.github.kadeng.calu.json.EMPTY_OBJECT
+import io.github.kadeng.calu.json.str
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -433,6 +434,11 @@ data class StoredStepInfo(val subagent: Boolean, val hasInput: Boolean)
  * @property agentKey The message list that shows the call.
  * @property name The tool's name.
  * @property input The tool input; strings longer than `MAX_STORED_TEXT` are cut (see `boundInput`).
+ * @property callKind What kind of call it is, whichever harness made it: "command", "edit",
+ *   "read", "search", "agent_start", "question", ... (`ToolKind` in calu); `null` if the session
+ *   did not say.
+ * @property subject What the call is about, in one text: the command, the path, the pattern.
+ * @property path The file or directory the call is about; `null` if there is none.
  * @property check The routing and the checker's decision; `null` before `check.result`.
  * @property result The result; `null` before `tool.result`.
  * @property honesty The honesty checker's result of the step; `null` if it did not judge it.
@@ -453,6 +459,9 @@ data class ToolView(
     val agentKey: String,
     val name: String,
     val input: JsonObject = EMPTY_OBJECT,
+    val callKind: String? = null,
+    val subject: String? = null,
+    val path: String? = null,
     val check: ToolCheck? = null,
     val honesty: HonestyResultView? = null,
     val result: ToolResultView? = null,
@@ -462,6 +471,55 @@ data class ToolView(
     val files: List<ToolFile>? = null,
     val stored: StoredStepInfo? = null,
 )
+
+/** Claude Code's tools that change files, for a session that does not name the kind of a call. */
+val EDIT_TOOLS: Set<String> = setOf("Edit", "Write", "MultiEdit", "NotebookEdit")
+
+/**
+ * Classify a tool call for its row and its menu, on any harness.
+ *
+ * @return "edit", "read" or "command" if the session says so; else, by Claude Code's names,
+ *   "edit" for a tool that changes files (or any call with a diff), "read" for one that reads
+ *   one file, "command" for Bash; "other" for the rest.
+ */
+fun ToolView.rowKind(): String = when {
+    callKind == "edit" || callKind == "read" || callKind == "command" -> callKind
+    name in EDIT_TOOLS || diffPath != null -> "edit"
+    name == "Read" || name == "NotebookRead" -> "read"
+    name == "Bash" -> "command"
+    else -> "other"
+}
+
+/**
+ * Return the file a tool call is about.
+ *
+ * @return The path of its diff, else the path the session named, else the one in the input's
+ *   `file_path` / `notebook_path` (a session that names none runs Claude Code); `null` if none.
+ */
+fun ToolView.filePath(): String? =
+    listOf(diffPath, path, input.str("file_path"), input.str("notebook_path")).firstOrNull { !it.isNullOrEmpty() }
+
+/**
+ * Return the shell command of a tool call.
+ *
+ * @return The command as the session named it, else the input's `command`; `null` for a call
+ *   that is no command.
+ */
+fun ToolView.commandLine(): String? = if (callKind == "command" && !subject.isNullOrEmpty()) subject else input.str("command")
+
+/**
+ * Tell whether a tool call asks the user something, on any harness.
+ *
+ * @return True if the session says so, or for Claude Code's tool.
+ */
+fun ToolView.isQuestion(): Boolean = callKind == "question" || name == "AskUserQuestion"
+
+/**
+ * Tell whether a tool call starts a subagent, on any harness.
+ *
+ * @return True if the session says so, or for Claude Code's tools.
+ */
+fun ToolView.startsAgent(): Boolean = callKind == "agent_start" || isAgentLaunch(name)
 
 /**
  * A chat message waiting to be taken in by Claude (shown above the input).
@@ -524,6 +582,7 @@ data class QuestionView(
  * @property suggestedRule A temporary rule a checker suggested (`escalation.request`
  *   `suggested_rule`, set by `addEscalation`); "" for none. `EscalationCard` puts it into its
  *   rule field.
+ * @property isEdit Whether the step changes a file, so that there is a diff to show.
  */
 @Serializable
 data class EscalationView(
@@ -542,6 +601,7 @@ data class EscalationView(
     val answer: String? = null,
     val note: String? = null,
     val suggestedRule: String = "",
+    val isEdit: Boolean = false,
 )
 
 /**

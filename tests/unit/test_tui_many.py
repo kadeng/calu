@@ -53,6 +53,8 @@ def tool_use(tool_use_id: str, agent: str | None, command_line: str) -> scenario
         "tool_use_id": tool_use_id,
         "name": "Bash",
         "input": {"command": command_line},
+        "kind": "command",
+        "subject": command_line,
     }
     return scenarios.Item("tool.use", params, 0.1)
 
@@ -161,7 +163,12 @@ def test_a_question_holds_nothing_and_an_agent_call_with_its_subagent_is_not_hel
     assert agent_calls and not any(model.held(call) for call in agent_calls)
     # An Agent call no check was reported for, whose subagent the session lists already.
     started = scenarios.agent_info("a9", "Late job", "Explore", False)
-    call = {"tool_use_id": "a9", "name": "Agent", "input": {"description": "Late job"}}
+    call = {
+        "tool_use_id": "a9",
+        "name": "Agent",
+        "input": {"description": "Late job"},
+        "kind": "agent_start",
+    }
     feed(model, [scenarios.Item("agents.update", {"agents": [started]}, 0.1)])
     feed(model, [scenarios.Item("tool.use", {**call, "agent_id": None}, 0.1)])
     unchecked = model.step("a9")

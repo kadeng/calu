@@ -15,19 +15,15 @@
 package io.github.kadeng.calu.logic
 
 import io.github.kadeng.calu.json.int
-import io.github.kadeng.calu.json.str
 import io.github.kadeng.calu.state.EditRange
 import io.github.kadeng.calu.state.ToolView
 import io.github.kadeng.calu.state.UserItem
 import io.github.kadeng.calu.state.UserSource
 import io.github.kadeng.calu.state.ViewState
+import io.github.kadeng.calu.state.commandLine
+import io.github.kadeng.calu.state.filePath
 import io.github.kadeng.calu.state.isAttached
-
-/** Tools that change files and come with an `edit.diff` (the same set as `chat.EDIT_TOOLS`). */
-val FILE_EDIT_TOOLS: Set<String> = setOf("Edit", "Write", "MultiEdit", "NotebookEdit")
-
-/** Tools that read one file (`file_path` / `notebook_path`). */
-val READ_TOOLS: Set<String> = setOf("Read", "NotebookRead")
+import io.github.kadeng.calu.state.rowKind
 
 /** Actions of a tool row's context menu (`ItemMenuAction.id`). */
 object ItemActionId {
@@ -68,29 +64,6 @@ data class ItemMenuAction(val id: String, val label: String)
 data class ItemMenu(val kind: String, val info: List<Pair<String, String>>, val actions: List<ItemMenuAction>)
 
 /**
- * Classify a tool call.
- *
- * @param name The tool's name.
- * @param hasDiff True if the call has a diff (`ToolView.diffPath` is set).
- * @return "edit" for file-changing tools (or any tool with a diff), "read" for tools that read
- *   one file, "command" for Bash, else "other".
- */
-fun toolKind(name: String, hasDiff: Boolean = false): String = when {
-    name in FILE_EDIT_TOOLS || hasDiff -> "edit"
-    name in READ_TOOLS -> "read"
-    name == "Bash" -> "command"
-    else -> "other"
-}
-
-/**
- * Classify the tool call of a tool view (see the other overload).
- *
- * @param tool The tool view.
- * @return "edit", "read", "command" or "other".
- */
-fun toolKind(tool: ToolView): String = toolKind(tool.name, tool.diffPath != null)
-
-/**
  * Shorten a commit id for display.
  *
  * @param head A commit id, or `null`.
@@ -112,14 +85,12 @@ fun describeRange(range: EditRange?): String = when {
 }
 
 /**
- * Return the file path of an edit or read: the `edit.diff` path, else the tool input's
- * `file_path` / `notebook_path`.
+ * Return the file path of an edit or read (`ToolView.filePath`).
  *
  * @param tool The tool view.
  * @return The path as calu reported it, or `null`.
  */
-fun editPath(tool: ToolView): String? =
-    tool.diffPath?.takeIf { it.isNotEmpty() } ?: tool.input.str("file_path") ?: tool.input.str("notebook_path")
+fun editPath(tool: ToolView): String? = tool.filePath()
 
 /**
  * Return the first line a read tool call read.
@@ -136,7 +107,7 @@ fun readLine(tool: ToolView): Int = tool.input.int("offset")?.takeIf { it > 0 } 
  * @return The menu for edits, reads and commands, or `null` for other tools.
  */
 fun menuFor(tool: ToolView): ItemMenu? {
-    val kind = toolKind(tool)
+    val kind = tool.rowKind()
     val decision = decisionChip(tool.check).ifEmpty { "not checked" }
     return when (kind) {
         "edit" -> ItemMenu(
@@ -159,7 +130,7 @@ fun menuFor(tool: ToolView): ItemMenu? {
         )
         "command" -> ItemMenu(
             kind,
-            listOf("Command" to tool.input.str("command").orEmpty(), "Decision" to decision, "Git HEAD" to shortHead(tool.gitHead)),
+            listOf("Command" to tool.commandLine().orEmpty(), "Decision" to decision, "Git HEAD" to shortHead(tool.gitHead)),
             listOf(ItemMenuAction(ItemActionId.COPY_COMMAND, "Copy command")),
         )
         else -> null
@@ -175,7 +146,7 @@ fun menuFor(tool: ToolView): ItemMenu? {
  */
 fun fileLinkAction(tool: ToolView): String? {
     if (editPath(tool).isNullOrEmpty()) return null
-    return when (toolKind(tool)) {
+    return when (tool.rowKind()) {
         "edit" -> ItemActionId.OPEN_FILE_AT_EDIT
         "read" -> ItemActionId.OPEN_FILE
         else -> null
@@ -227,7 +198,7 @@ fun resolveItemAction(tool: ToolView?, action: String?, folder: String): Resolve
     val menu = menuFor(tool)
     require(menu != null && menu.actions.any { it.id == action }) { "This action is not available here." }
     return when (action) {
-        ItemActionId.COPY_COMMAND -> ResolvedAction.Copy(tool.input.str("command").orEmpty())
+        ItemActionId.COPY_COMMAND -> ResolvedAction.Copy(tool.commandLine().orEmpty())
         ItemActionId.SHOW_EDIT -> ResolvedAction.ShowEdit(tool.toolUseId)
         else -> {
             val rel = workspaceRelative(editPath(tool).orEmpty(), folder)
@@ -334,7 +305,7 @@ fun fileClick(tool: ToolView): RowClick.OpenFile? {
  */
 fun rowClick(tool: ToolView): RowClick {
     if (tool.name == "Agent" || tool.name == "Task") return RowClick.OpenTab(tool.toolUseId, "Open the subagent's tab")
-    val kind = toolKind(tool)
+    val kind = tool.rowKind()
     val file = fileClick(tool)
     if (kind == "edit" && tool.diffPath != null) return RowClick.OpenDiff("Open diff")
     if (kind == "edit" && file != null) return file.copy(title = "${file.title} (no diff was recorded)")

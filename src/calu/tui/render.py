@@ -31,11 +31,11 @@ from rich.syntax import Syntax
 from rich.text import Text
 from rich.theme import Theme
 
+from calu.harness.api import ToolKind
 from calu.protocol.messages import RateLimit, UsagePanelResult
 from calu.tui.capabilities import NOT_AVAILABLE, Capabilities
 from calu.tui.difftools import marked_rows
 from calu.tui.model import (
-    AGENT_TOOLS,
     ALL,
     DIFF_TURNS,
     MAIN,
@@ -491,16 +491,10 @@ def step_title(step: StepBlock) -> str:
         step: The step.
 
     Returns:
-        The checker's summary; without one the first non-empty of the tool input's command,
-        file path, description, pattern, URL, query or skill, or "".
+        The checker's summary; without one what the call is about (`StepBlock.subject`): the
+        command, the path, the pattern, the URL.
     """
-    if step.summary:
-        return step.summary
-    for key in ("command", "file_path", "description", "pattern", "url", "query", "skill"):
-        value = step.input.get(key)
-        if isinstance(value, str) and value.strip():
-            return value
-    return ""
+    return step.summary or step.subject
 
 
 def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool = False) -> Text:
@@ -525,7 +519,7 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
         return Text(f"{'held':<{BADGE_WIDTH}}", style=palette.orange)
     if not word and step.result is None and started:
         return Text(" " * BADGE_WIDTH)
-    if step.waiting == "open" and step.tool == "AskUserQuestion":
+    if step.waiting == "open" and step.kind == ToolKind.QUESTION:
         word = "QUESTION"
     styles = {
         "PASS": palette.muted,
@@ -663,7 +657,8 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
     line.append(" ")
     if view.tab == ALL:
         line.append(f"{cut(model.label(step.agent_id), 9):<10}", palette.muted)
-    started = model.agents.get(step.tool_use_id or "") if step.tool in AGENT_TOOLS else None
+    starts = step.kind == ToolKind.AGENT_START
+    started = model.agents.get(step.tool_use_id or "") if starts else None
     held = model.held(step)
     line.append_text(badge(step, palette, held, started is not None))
     line.append(" ")
@@ -1550,16 +1545,15 @@ def card_step(
     width = max(12, view.width - 4)
     rows: list[Text] = []
     changed = change_rows(decision, model)
-    path = decision.tool_input.get("file_path") or decision.tool_input.get("notebook_path")
-    command = decision.tool_input.get("command")
+    path = decision.path
     what = "command"
-    if isinstance(command, str) and command.strip():
-        for part in command.splitlines():
+    if decision.kind == ToolKind.COMMAND and decision.subject.strip():
+        for part in decision.subject.splitlines():
             rows += wrap_code(part, f"bold {palette.fg}", width, palette.faint)
     elif changed is not None:
         what = "change"
         added = sum(1 for sign, _, _ in changed if sign == "+")
-        head = Text(str(path or decision.tool_name), f"bold {palette.fg}")
+        head = Text(path or decision.tool_name, f"bold {palette.fg}")
         head.append(f"  +{added}", palette.green)
         head.append(f" -{len(changed) - added}", palette.red)
         rows.append(head)
@@ -1567,7 +1561,7 @@ def card_step(
             rows += wrap(diff_row(sign, text, spans, palette, 10_000), width)
     else:
         step = model.step(decision.tool_use_id)
-        shown = path if isinstance(path, str) and path else (step_title(step) if step else "")
+        shown = path or (step_title(step) if step else decision.subject)
         for part in (shown or decision.tool_name).splitlines():
             rows += wrap(Text(part, f"bold {palette.fg}"), width)
     hidden = 0

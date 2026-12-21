@@ -474,7 +474,7 @@ private fun onUserInput(state: ViewState, p: JsonObject): ViewState {
  * subagent for the tools "Agent" and "Task" (see `recordLaunch`).
  *
  * @param state The current state (not modified).
- * @param p The params `{tool_use_id, name, input, agent_id?}` (untrusted).
+ * @param p The params `{tool_use_id, name, input, kind?, subject?, path?, agent_id?}` (untrusted).
  * @return The new state; unchanged without a string `tool_use_id`.
  */
 private fun onToolUse(state: ViewState, p: JsonObject): ViewState {
@@ -484,7 +484,10 @@ private fun onToolUse(state: ViewState, p: JsonObject): ViewState {
     val name = p["name"].jsString()
     val input = boundInput(p["input"])
     val next = updateTool(state, toolUseId) { old ->
-        (old ?: ToolView(toolUseId = toolUseId, agentKey = key, name = name)).copy(toolUseId = toolUseId, name = name, input = input)
+        (old ?: ToolView(toolUseId = toolUseId, agentKey = key, name = name)).copy(
+            toolUseId = toolUseId, name = name, input = input,
+            callKind = nonEmptyStr(p, "kind"), subject = nonEmptyStr(p, "subject"), path = nonEmptyStr(p, "path"),
+        )
     }
     val withLaunch = if (isAgentLaunch(p.str("name"))) recordLaunch(next, toolUseId, p.objOrEmpty("input")) else next
     return if (existed) withLaunch else appendItem(withLaunch, key) { id -> ToolItem(id, toolUseId) }

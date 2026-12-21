@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("textual")
 
+from calu.harness import registry
 from calu.tui import render, scenarios
 from calu.tui.capabilities import Capabilities, capabilities
 from calu.tui.fake import FakeSession
@@ -247,6 +248,52 @@ def test_the_decision_card_shows_the_step_the_reason_and_the_keys() -> None:
     decision.suggested_rule = "Claude may force-push its own branches."
     offered = "\n".join(plain(render.card_lines(decision, model, view(76), (1, 2), max_lines=12)))
     assert "suggested rule: /rule Claude may force-push its own branches." in offered
+
+
+@pytest.mark.parametrize("name", registry.known())
+def test_the_decision_card_shows_the_command_and_the_path_of_every_harness(name: str) -> None:
+    """The card named the tool `run_command` and offered "allow" without the command, because
+    it looked for Claude Code's field names (R23)."""
+    tools = registry.get(name).tools
+    shell, field = {
+        "claude": ("Bash", "command"),
+        "antigravity": ("run_command", "CommandLine"),
+        "pydantic_ai": ("shell", "command"),
+    }[name]
+    line = "rm -r build\nmake all"
+    edit, content = tools.whole_file("src/gate.py", "x = 1\n")
+    for number, (tool, given) in enumerate(((shell, {field: line}), (edit, content))):
+        call = tools.call(tool, given)
+        about = {"kind": call.kind.value, "subject": call.subject, "path": call.path}
+        model = SessionModel()
+        model.apply(
+            "escalation.request",
+            {
+                "escalation_id": "e1",
+                "tool_use_id": "t1",
+                "tool_name": tool,
+                "tool_input": given,
+                "reason": "a person decides",
+                "rendered": "",
+                **about,
+            },
+            1.0,
+        )
+        text = "\n".join(
+            plain(render.card_lines(model.decisions["e1"], model, view(76), (1, 1), max_lines=12))
+        )
+        for shown in line.splitlines() if number == 0 else ["src/gate.py"]:
+            assert shown in text
+        title = plain(render.step_lines(steps(model)[0], model, view(100)))[0]
+        assert ("rm -r build" if number == 0 else "src/gate.py") in title
+
+
+def test_the_pickers_offer_what_the_sessions_harness_has() -> None:
+    """The session names its models and efforts. A server from before that ran Claude Code."""
+    agy = capabilities({"capabilities": {"models": ["gemini-4-neon"], "efforts": ["low"]}})
+    assert (agy.models, agy.efforts) == (("gemini-4-neon",), ("low",))
+    old = capabilities({"rate_limits": []})
+    assert "opus" in old.models and "xhigh" in old.efforts
 
 
 def test_a_reconnecting_client_offers_no_decision_keys() -> None:

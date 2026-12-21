@@ -167,12 +167,6 @@ MODE_ANNOUNCE_S = 4.0
 DOUBLE_ESCAPE_S = 1.0
 """Escape pressed twice within this many seconds interrupts the running turn."""
 
-MODELS = ("default", "fable", "opus", "sonnet", "haiku")
-"""Claude Code's model aliases offered by the model picker; `/model <id>` takes any model id."""
-
-EFFORTS = ("default", "low", "medium", "high", "xhigh", "max")
-"""The efforts a session can be started with."""
-
 SPINNER = "◐◓◑◒"
 """Shown before the state word while the session works, one character per second."""
 
@@ -3658,7 +3652,7 @@ class CaluApp(App[None]):
                     partial(self.run_command, "model", name),
                     how,
                 )
-                for name in MODELS
+                for name in ("default", *self.capabilities.models)
             ]
             self.search_commands(entries, placeholder="model… (/model <id> takes any model id)")
             return
@@ -3679,9 +3673,11 @@ class CaluApp(App[None]):
         with it, and keeps the choice for the next start if the user declines.
 
         Args:
-            rest: One of `EFFORTS`; empty opens the list.
+            rest: "default" or a level the session's harness offers (`Capabilities.efforts`);
+                empty opens the list.
         """
         running = self.model.state not in {"stopped", "failed"}
+        efforts = ("default", *self.capabilities.efforts)
         if not rest:
             how = (
                 "stops and resumes the session with it, after a confirmation"
@@ -3695,12 +3691,12 @@ class CaluApp(App[None]):
                     partial(self.run_command, "effort", name),
                     how,
                 )
-                for name in EFFORTS
+                for name in efforts
             ]
             self.search_commands(entries, placeholder="effort…")
             return
-        if rest not in EFFORTS:
-            self.flash(f"effort is one of: {', '.join(EFFORTS)}", error=True)
+        if rest not in efforts:
+            self.flash(f"effort is one of: {', '.join(efforts)}", error=True)
             return
         self.next_effort = rest
         if running:
@@ -3720,7 +3716,7 @@ class CaluApp(App[None]):
                 `/effort` chose.
         """
         for word in rest.split():
-            if word in EFFORTS:
+            if word in ("default", *self.capabilities.efforts):
                 self.next_effort = word
             else:
                 self.next_model = word

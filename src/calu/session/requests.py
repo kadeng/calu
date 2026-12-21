@@ -389,6 +389,9 @@ async def history(
     except Exception:
         log.exception("reading the history of %s failed", claude_session_id or "this session")
         return SessionHistoryResult(claude_session_id=claude_session_id)
+    for step in result.steps:
+        call = session._harness.tools.call(step.tool_name, step.tool_input)
+        step.kind, step.subject, step.path = call.kind.value, call.subject, call.path
     return await _with_texts(session, result)
 
 

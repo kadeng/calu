@@ -858,6 +858,10 @@ class StoredStep(BaseModel):
     tool_use_id: str | None = None
     tool_name: str
     tool_input: dict[str, Any] = Field(default_factory=dict)
+    kind: str = ""
+    """As in `ToolUse`, like `subject` and `path`; the session fills them in when it answers."""
+    subject: str = ""
+    path: str = ""
     decision: str | None = None
     reason: str = ""
     summary: str = ""

@@ -437,17 +437,26 @@ export interface ContextUsage {
 /**
  * `conversation_settings.set`: change a setting for this conversation alone.
  *
- * The settings of `calu.conversation_settings.KEYS`: `honesty.mode`, `honesty.judging`,
- * `claude.report_verbosity` and `claude.effort` ("default" for Claude Code's default). The
- * value applies to this session and is inherited by its resumes and forks; calu's stored
- * settings and other sessions are not changed. `value` None drops the conversation's own
- * value, so that the stored one applies again. The effort applies from the next start of
- * the conversation (a resume or a fork): Claude Code fixes it when a run starts. The change
- * goes into the session's audit log and reaches every client as
+ * The settings of `calu.conversation_settings.KEYS`: `honesty.mode`, `honesty.judging`, and
+ * `report_verbosity` and `effort` ("default" for the harness's own default) with the name of
+ * the session's harness (`SessionSnapshot.harness`) in front. A key of another harness is
+ * refused. The value applies to this session and is inherited by its resumes and forks;
+ * calu's stored settings and other sessions are not changed. `value` None drops the
+ * conversation's own value, so that the stored one applies again. The effort applies from
+ * the next start of the conversation (a resume or a fork): a harness fixes it when a run
+ * starts. The change goes into the session's audit log and reaches every client as
  * `conversation_settings.changed`. Result: `ConversationSettingsInfo`.
  */
 export interface ConversationSettingSetParams {
-  key: "honesty.mode" | "honesty.judging" | "claude.report_verbosity" | "claude.effort";
+  key:
+    | "honesty.mode"
+    | "honesty.judging"
+    | "claude.report_verbosity"
+    | "claude.effort"
+    | "antigravity.report_verbosity"
+    | "antigravity.effort"
+    | "pydantic_ai.report_verbosity"
+    | "pydantic_ai.effort";
   value?: string | null;
 }
 /**
@@ -1138,9 +1147,12 @@ export interface StoredStep {
   created_at?: string | null;
   decision?: string | null;
   judged?: boolean;
+  kind?: string;
+  path?: string;
   reason?: string;
   result_summary?: string;
   seq: number;
+  subject?: string;
   summary?: string;
   tool_input?: {
     [k: string]: unknown | undefined;

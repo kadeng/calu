@@ -347,6 +347,19 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  it("stores the reporting level and the effort under the name of the session's harness", async () => {
+    const snapshot = { state: 'idle', harness: 'pydantic_ai', agent_name: 'Pydantic AI', capabilities: { efforts: ['low'] } };
+    const { bridge, host } = await started({ 'ide.attach': () => ({ ...ATTACH, snapshot }) });
+    await host.handle({ type: 'setReportVerbosity', level: 'technical' });
+    expect(bridge.last('session.call')).toEqual({
+      method: 'conversation_settings.set',
+      params: { key: 'pydantic_ai.report_verbosity', value: 'technical' },
+    });
+    await host.handle({ type: 'setEffort', effort: 'low' });
+    expect(bridge.last('session.call')).toMatchObject({ params: { key: 'pydantic_ai.effort', value: 'low' } });
+    host.dispose();
+  });
+
   it('sends the text after /statusbar with statusbar.set and says what the session made of it, or why it refused', async () => {
     const { bridge, view, host } = await started({
       'session.call': (p) => {

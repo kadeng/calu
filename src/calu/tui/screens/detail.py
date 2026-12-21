@@ -61,8 +61,8 @@ def proposed_diffs(decision: Decision, model: SessionModel, files: dict[str, str
     step = model.step(decision.tool_use_id)
     if step is not None and step.diffs:
         return step.diffs
-    path = decision.tool_input.get("file_path")
-    if not isinstance(path, str):
+    path = decision.path
+    if not path:
         return []
     before = files.get(path)
     if before is None and len(files) == 1:

@@ -10,7 +10,6 @@ import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
-import io.github.kadeng.calu.chat.EDIT_TOOLS
 import io.github.kadeng.calu.chat.RowModel
 import io.github.kadeng.calu.json.str
 import io.github.kadeng.calu.logic.neutraliseBidi
@@ -239,7 +238,7 @@ class EscalationCard(private val actions: CardActions, private val attached: () 
             buttons.add(denyButton)
         }
         val toolUseId = e.toolUseId
-        if (!question && toolUseId != null && e.toolName in EDIT_TOOLS) {
+        if (!question && toolUseId != null && e.isEdit) {
             buttons.add(ActionLink("Show Diff") { actions.showDiff(toolUseId) }.apply { toolTipText = "Open the edit in the diff viewer" })
         }
         buttons.add(ActionLink("Why?") { actions.why(e.escalationId) }.apply { toolTipText = "Open what the checker knew and said" })
