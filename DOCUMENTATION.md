@@ -208,10 +208,10 @@ variants.
 
 ### Step 3: give the checkers a model
 
-The checkers never use Claude Code's account. By default every role (each checker, the
-narrator, the summarizer) uses Claude Haiku on the Anthropic API. With `claude.use_bedrock` on,
-every role uses the EU Haiku model on AWS Bedrock instead. Put the key into Calu's key
-file, which Claude Code never sees:
+The checkers never reuse a Claude Code or `agy` CLI subscription. By default every role
+(each checker, the narrator, the summarizer) uses Claude Haiku on the Anthropic API. With
+`claude.use_bedrock` on, blank roles use the EU Haiku model on AWS Bedrock instead. Put
+the key into Calu's key file, which Calu strips from every harness's shell environment:
 
 ```bash
 sudoedit /etc/calu/.env                                       # as root: ANTHROPIC_API_KEY=sk-ant-...
@@ -222,17 +222,114 @@ calu doctor --keys               # asks each provider whether its key is accepte
 
 [Models and keys](#models-and-keys) lists the providers.
 
+### Step 3b: set up one or more coding harnesses
+
+Configure whichever harness(es) you plan to run. You don't have to commit to one per
+machine or per server — a single `calu serve` runs sessions of all configured harnesses
+side by side, and you choose the harness per session (`--harness`, the web dialog, or
+`calu config set harness <name>`).
+
+#### Claude Code (`--harness claude`, default)
+
+1. **Install or use the bundled CLI.** Calu uses the `claude` binary bundled with
+   `claude-agent-sdk` (or `claude` on `PATH`). To pin a specific binary on this machine,
+   set `CALU_CLAUDE_PATH=/path/to/claude` in `~/.config/calu/.env` (or `/etc/calu/.env`).
+2. **Sign in as the session OS user.** Run `claude` once in a terminal inside your project
+   folder to complete login and trust the folder (or run `calu login` / `calu login --user
+   <name>` in a root setup). If you want Claude Code itself on an API key rather than a
+   subscription, configure `ANTHROPIC_API_KEY` in `~/.claude/settings.json` (mode `0600`)
+   or enable Bedrock with `calu config set claude.use_bedrock true`.
+3. **Sandbox.** `install.sh --with-sandbox` installs `bubblewrap` and `socat` for Claude
+   Code's Bash sandbox (`claude.sandbox.enabled` defaults to `true`).
+4. **Verify and start:**
+   ```bash
+   calu doctor --keys
+   calu start ~/projects/api --harness claude
+   ```
+
+#### Antigravity CLI (`--harness antigravity`)
+
+1. **Install `agy`.** Make sure `agy` is on `PATH`, or point Calu at the binary explicitly:
+   ```bash
+   calu config set antigravity.cli_path /path/to/agy
+   ```
+2. **Sign in as your OS user:**
+   ```bash
+   agy login
+   ```
+   `agy` stores its OAuth token under `~/.gemini/antigravity-cli/`. At session start, Calu
+   creates a calu-owned `--gemini-dir` under `$XDG_STATE_HOME/calu/antigravity/`, links
+   your login token into it, writes Calu's `PreToolUse` hook (`calu-hook`), and enforces
+   ACP `"toolPermission": "strict"` as a fail-closed second gate. Your personal
+   `~/.gemini` settings aren't modified.
+3. **Optional defaults:**
+   ```bash
+   calu config set antigravity.model gemini-helium-low
+   calu config set antigravity.effort low
+   calu config set antigravity.sandbox true   # off by default; passes --sandbox to agy acp
+   ```
+4. **Start a session:**
+   ```bash
+   calu start ~/projects/web --harness antigravity
+   # or standalone:
+   calu run ~/projects/web --harness antigravity
+   ```
+   Note: `antigravity` runs as the same OS user as `calu serve` / `calu run` (`--sudo` /
+   `--user` isn't supported for `antigravity` yet, so start a non-`--sudo` `calu serve`
+   when mixing `antigravity` sessions on the server).
+
+#### Calu's built-in Pydantic AI harness (`--harness pydantic_ai`)
+
+1. **No extra agent CLI required.** The harness runs in-process inside Calu using
+   Pydantic AI with 7 workspace-confined tools (`shell`, `read_file`, `edit_file`,
+   `write_file`, `glob_files`, `grep_files`, `ask_user`).
+2. **Add your provider credentials.** Put the API key for your chosen model provider in
+   `~/.config/calu/.env` (or `/etc/calu/.env`, the environment, or encrypted in PostgreSQL
+   with `calu keys set <VAR>`):
+
+   | Provider | Env variable / auth | Example model string |
+   |---|---|---|
+   | Mistral (EU endpoint by default; `MISTRAL_BASE_URL` overrides) | `MISTRAL_API_KEY` | `mistral:mistral-5-flash` |
+   | Anthropic API | `ANTHROPIC_API_KEY` | `anthropic:claude-sonnet-4-6` |
+   | OpenAI API | `OPENAI_API_KEY` | `openai:gpt-4.1` |
+   | Google Gemini API | `GEMINI_API_KEY` | `google-gla:gemini-2.5-pro` |
+   | AWS Bedrock | standard AWS credentials in env | `bedrock:eu.anthropic.claude-sonnet-4-6-v1:0` |
+   | Local Ollama | Ollama daemon on localhost | `ollama:qwen2.5-coder:32b` |
+
+   Verify accepted keys with `calu doctor --keys`. Calu strips all provider API keys and
+   `BASH_ENV` from `shell` commands so the coding agent can't read them.
+3. **Sandbox.** `pydantic_ai.sandbox` is `true` by default and runs `shell` commands
+   inside Linux `bubblewrap` (`bwrap`, installed by `install.sh --with-sandbox`) with a
+   read-only host root, writable workspace, and hidden Calu/credential directories.
+   Optional hardening:
+   ```bash
+   calu config set pydantic_ai.sandbox_network false            # pass --unshare-net
+   calu config set pydantic_ai.sandbox_fail_if_unavailable true # refuse shell if bwrap can't run
+   ```
+4. **Optional defaults & start:**
+   ```bash
+   calu config set pydantic_ai.model mistral:mistral-5-flash
+   calu config set pydantic_ai.effort low
+   calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
+   ```
+   Note: `pydantic_ai` runs in-process as the same OS user as `calu serve` / `calu run`
+   (`--sudo` / `--user` isn't supported yet, so use a regular user `calu serve` to host
+   `claude`, `antigravity`, and `pydantic_ai` sessions together on one server).
+
 ### Step 4: start the server and a client
 
 ```bash
-cd ~/projects && calu serve --sudo --web     # as root for you; or `calu serve --web`
+cd ~/projects && calu serve --web            # one server hosting claude, antigravity, and pydantic_ai
+cd ~/projects && calu serve --sudo --web     # root/OS-user isolation (for claude sessions)
 ```
 
 The server starts sessions in its projects directory and below (`--projects DIR`, default:
-the current directory). `--web` also runs the web interface at <http://calu.localhost:8800/>,
-where a browser signs in with the calu user password. The chat pane
-(`/pane#dir=/path/to/project`), the full-screen client (`calu start`, `calu attach`) and the
-IDE extensions start sessions through the server ([working day to day](#working-day-to-day)).
+the current directory), choosing the harness per session. `--web` also runs the web
+interface at <http://calu.localhost:8800/>, where a browser signs in with the calu user
+password and can pick the harness in the **New session** dialog (`/start`). The chat pane
+(`/pane#dir=/path/to/project`), the full-screen client (`calu start --harness ...`,
+`calu attach`), and the IDE extensions start sessions through the server
+([working day to day](#working-day-to-day)).
 
 Register a project to give it its own settings and network policy (a session in an
 unregistered folder reaches nothing on the network):

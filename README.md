@@ -34,36 +34,74 @@ running.
 
 ## Quickstart
 
-Calu's sessions run on Linux and WSL2. You need `sudo`, Docker, an API key for the
-checkers (Anthropic, Mistral, Bedrock, Fireworks, etc.), and at least one coding harness
-configured: a signed-in Claude Code (`claude`), a signed-in Antigravity CLI (`agy`), or an
-API key for Calu's built-in Pydantic AI harness (`pydantic_ai`).
+Calu's sessions run on Linux and WSL2. You need Docker (or an existing PostgreSQL server),
+an API key for the checkers (Anthropic, Mistral, Bedrock, Fireworks, etc.), and at least
+one coding harness configured.
 
 ```bash
-# 1. Install Calu. Let the script run `calu setup`, and choose a password there.
+# 1. Install Calu and bubblewrap/socat. Let the script run `calu setup` and pick a password.
+#    Use `bash` instead of `sudo bash` for a user-only install (no root needed).
 curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash -s -- --with-sandbox
 
 # 2. Give the checkers (and optionally the pydantic_ai harness) their API key(s).
+#    For a user-only install, use ~/.config/calu/.env instead of /etc/calu/.env.
 sudoedit /etc/calu/.env   # e.g. ANTHROPIC_API_KEY=... and/or MISTRAL_API_KEY=...
 
-# 3. Start one server and the web interface. It hosts sessions of any supported harness.
-cd ~/projects && calu serve --sudo --web
+# 3. Start one server and the web interface.
+#    A single user `calu serve --web` hosts sessions of all three harnesses side by side.
+#    Use `calu serve --sudo --web` when you want root/OS-user isolation (Claude Code only).
+cd ~/projects && calu serve --web
 
-# 4. Start sessions on whichever harness you want per project:
-calu start ~/projects/api                                       # default harness (claude)
-calu start ~/projects/web --harness antigravity                 # Antigravity CLI (agy)
-calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
-
-# 5. Optional: package the VSCode extension
+# 4. Optional: package the VSCode extension
 cd extensions/vscode && npm run package
 ```
 
 Open <http://calu.localhost:8800/> and sign in with the password from step 1, or install
 **extensions/vscode/calu.vsix** in VSCode.
 
-See [Installation](DOCUMENTATION.md#installation) for non-root installs and container
-setups, and [Coding harnesses](DOCUMENTATION.md#coding-harnesses) for harness-specific
-details. `sudo calu upgrade` updates Calu in place; `sudo calu uninstall` removes it.
+### Setting up each harness
+
+Set up whichever harness(es) you want to use — you pick the harness per session on the
+same `calu serve` (or set a default with `calu config set harness <name>`):
+
+**1. Claude Code (`--harness claude`, default)**
+```bash
+# Sign in once as your OS user and trust the project folder (Calu uses the bundled or PATH `claude`):
+cd ~/projects/api && claude       # sign in, trust folder, then exit
+calu doctor --keys                # verify Claude Code, sandbox tools, and checker keys
+calu start ~/projects/api         # starts a Claude Code session (also works with `calu serve --sudo`)
+```
+
+**2. Antigravity CLI (`--harness antigravity`)**
+```bash
+# Install `agy` on PATH (or point at it with `calu config set antigravity.cli_path /path/to/agy`) and sign in:
+agy login
+calu config set antigravity.model gemini-helium-low   # optional default model
+calu start ~/projects/web --harness antigravity
+```
+Calu links your `agy` login token into an isolated per-user `--gemini-dir` and enforces
+both a PreToolUse hook and ACP strict mode. (`antigravity` runs as your OS user, not under
+`--sudo`.)
+
+**3. Calu's built-in Pydantic AI harness (`--harness pydantic_ai`)**
+```bash
+# No separate coding-agent CLI needed — just put your model provider's API key in ~/.config/calu/.env
+# (or /etc/calu/.env, environment, or `calu keys set <VAR>`):
+#   Mistral:   MISTRAL_API_KEY=...    -> mistral:mistral-5-flash
+#   Anthropic: ANTHROPIC_API_KEY=...  -> anthropic:claude-sonnet-4-6
+#   OpenAI:    OPENAI_API_KEY=...     -> openai:gpt-4.1
+#   Google:    GEMINI_API_KEY=...     -> google-gla:gemini-2.5-pro
+#   Local:     Ollama running locally -> ollama:qwen2.5-coder:32b
+calu doctor --keys
+calu config set pydantic_ai.model mistral:mistral-5-flash   # optional default model
+calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
+```
+Shell commands run inside Calu's `bwrap` sandbox with all provider API keys stripped from
+the environment. (`pydantic_ai` runs in-process as your OS user, not under `--sudo`.)
+
+See [Installation](DOCUMENTATION.md#installation) for full setup details for each harness
+and [Coding harnesses](DOCUMENTATION.md#coding-harnesses) for the feature comparison.
+`sudo calu upgrade` updates Calu in place; `sudo calu uninstall` removes it.
 
 ## More about Calu
 
