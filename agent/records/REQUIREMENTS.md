@@ -1283,6 +1283,23 @@ broken down or extended. Derived requirements and design decisions belong in
     sections"; for `claude.use_bedrock` "Leave it in phase 1"; the wizard and the code
     questions "Claude-only for now"; for the Antigravity configuration directory "One per
     user". The options with their full wording are in the design's section 13.
+    On 2026-12-21, about the session that implements it: it commits on the branch locally
+    and does not push; it and its subagents honour the honest-code skill; it runs UI tests
+    after important milestones; it uses the human-docs skill for documents for people; and
+    "Every subagent should also be grounded not just in AGENTS.md but also in the projects
+    readme and the code honesty explainer." About the order: "the antigravity adapter is
+    what it should continue building [...] The gate that the abstraction layer / adaptor on
+    top of claude works can be tested with UI testing and unit tests. Once that passes, it
+    may continue with the antigravity adapter etc." About its authority: "the plan is a
+    recommendation and according to the current state of knowledge, it may use it's own
+    judgement new information leads it to believe a different ordering or implementation
+    plan makes more sense. It should act with the authority of a senior tech lead. The goals
+    and priorities are mostly fixed, but if it encounters technical roadblocks I expect it
+    to navigate around them on its own unless it involves major changes, reductions of
+    preexisting functionality, noteworthy increase in complexity or scope or noteworthy
+    performance or security impact. ( End users are going to be performance / latency
+    sensitive ). It should consider simplicity a goal in itself, not every feature is worth
+    it if it costs modularity or simplicity, not even every security relevant feature."
 
 ## Soft goals and priorities
 
