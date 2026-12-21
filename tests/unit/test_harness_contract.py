@@ -5,6 +5,8 @@ scripted backend (currently `fake`; later `antigravity` with a scripted ACP serv
 `pydantic_ai` with Pydantic AI's test model). Writes only inside `tmp_path`.
 """
 
+import json
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +16,8 @@ import anyio
 import pytest
 
 from calu.checkers.model import Step, SubagentResult
+from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
+from calu.harness.adapters.antigravity.config import AntigravityConfig
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.harness.api import (
     NOT_FROM_USER,
@@ -86,8 +90,55 @@ def _build_fake_runner(workspace: Path, turns: list[list[dict[str, Any]]]) -> Ru
     return FakeRunner(FakeScript(turns=turns), workspace)
 
 
+_FAKE_ACP_SERVER = (
+    Path(__file__).resolve().parents[2]
+    / "test-scenarios"
+    / "harness"
+    / "antigravity"
+    / "fake_acp_server.py"
+)
+
+
+def _translate_turn_for_agy(turn: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Map generic Claude-shaped contract turn entries into Antigravity tool shapes."""
+    out: list[dict[str, Any]] = []
+    for item in turn:
+        if item.get("tool") == "Bash":
+            inp = item.get("input") or {}
+            out.append(
+                {
+                    **item,
+                    "tool": "run_command",
+                    "input": {"CommandLine": inp.get("command", "")},
+                }
+            )
+        else:
+            out.append(item)
+    return out
+
+
+def _build_antigravity_runner(workspace: Path, turns: list[list[dict[str, Any]]]) -> Runner:
+    """Build an `AntigravityRunner` backed by the scripted ACP server + real `calu-hook`."""
+    script_path = workspace / ".acp_contract_script.json"
+    script_path.write_text(
+        json.dumps(
+            {
+                "session_id": "agy-contract-1",
+                "turns": [_translate_turn_for_agy(t) for t in turns],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return AntigravityRunner(
+        workspace,
+        AntigravityConfig(),
+        command=[sys.executable, str(_FAKE_ACP_SERVER), str(script_path)],
+    )
+
+
 HARNESS_BUILDERS: list[tuple[str, RunnerBuilder]] = [
     ("fake", _build_fake_runner),
+    ("antigravity", _build_antigravity_runner),
 ]
 
 
@@ -229,7 +280,16 @@ async def test_contract_sink_exception_never_ends_stream(
     tmp_path: Path, build_runner: RunnerBuilder
 ) -> None:
     """A raising sink does not abort the stream or suppress subsequent events / TurnResult."""
-    runner = build_runner(tmp_path, [[{"text": "first"}, {"text": "second"}]])
+    runner = build_runner(
+        tmp_path,
+        [
+            [
+                {"text": "first"},
+                {"tool": "Bash", "input": {"command": "echo ok"}, "result": "ok"},
+                {"text": "second"},
+            ]
+        ],
+    )
     events: list[Event] = []
 
     async def flaky_sink(event: Event) -> None:
