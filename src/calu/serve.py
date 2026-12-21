@@ -54,13 +54,13 @@ from calu import asuser, herd, keys, projects_dir, servers, session_requests
 from calu.arc.store import DatabaseArcStore
 from calu.credentials import wipe
 from calu.db import SESSION_REQUESTED, ConnectionSource, Db, Dirty, LoginRefused, Notifier
+from calu.harness.api import Harness
 from calu.launch import RunAs
 from calu.preflight import LoginProtection
 from calu.protocol.messages import Log, RelayServer, RelayStartParams, SessionState
 from calu.run import (
     ERRORS,
     LABEL,
-    RunnerFactory,
     RunOptions,
     harden_process,
     one_line,
@@ -194,7 +194,7 @@ class Server:
         source: ConnectionSource,
         hidden: set[str],
         options: ServeOptions | None = None,
-        runner_factory: RunnerFactory | None = None,
+        harness: Harness | None = None,
         checker_models: dict[str, str | Model] | None = None,
         hostname: str | None = None,
         user: str | None = None,
@@ -203,10 +203,10 @@ class Server:
 
         Args:
             source: Where database connections with the user login come from.
-            hidden: Names of environment variables Claude Code must not see.
+            hidden: Names of environment variables the coding agent must not see.
             options: Limits and addresses; None uses the defaults.
-            runner_factory: Creates each session's runner; None uses the Agent SDK runner
-                (tests pass a fake runner).
+            harness: Coding harness adapter override for every session; None resolves each
+                session's harness from `calu.harness.registry` (tests pass a `FakeHarness`).
             checker_models: Replacements for the configured checker models, or None.
             hostname: The host whose requests are answered; None uses this machine's name.
             user: The OS user whose requests are answered; None uses this process's user.
@@ -214,7 +214,7 @@ class Server:
         self.source = source
         self.hidden = hidden
         self.options = options or ServeOptions()
-        self.runner_factory = runner_factory
+        self.harness = harness
         self.checker_models = checker_models
         self.hostname = hostname or socket.gethostname()
         self.user = user or os_user()
@@ -740,6 +740,7 @@ class Server:
             fork_before_turn=request.fork_before_turn,
             model=request.model,
             effort=request.effort,  # type: ignore[arg-type]  # checked against EFFORTS above
+            harness=request.harness,
             interactive=False,
             host=self.options.host,
             stay=True,
@@ -952,7 +953,7 @@ class Server:
                     self.source,
                     self.hidden,
                     options,
-                    self.runner_factory,
+                    self.harness,
                     self.checker_models,
                     on_serving=serving,
                     on_ready=ready,
@@ -1152,7 +1153,7 @@ class Server:
 async def serve(
     url: str | bytearray,
     options: ServeOptions | None = None,
-    runner_factory: RunnerFactory | None = None,
+    harness: Harness | None = None,
     checker_models: dict[str, str | Model] | None = None,
     user: str | None = None,
     database_keys: Mapping[str, str] | None = None,
@@ -1163,7 +1164,7 @@ async def serve(
     it starts to that user for good (`calu.asuser.enter`). Clears the process's "dumpable"
     flag (`calu.run.harden_process`), loads the checker keys once, at its start
     (`calu.keys.load`: the environment's, then the env file's, then `database_keys` for the
-    names still unset; all their names hidden from Claude Code), installs handlers for
+    names still unset; all their names hidden from the coding agent), installs handlers for
     SIGINT and SIGTERM for the time it runs, and
     everything `Server.run` does. A `bytearray` passed as `url` is wiped; a copy of the
     connection string stays in this process's memory, so that sessions can be started and
@@ -1172,7 +1173,8 @@ async def serve(
     Args:
         url: The user login's connection string or record.
         options: Limits and addresses; None uses the defaults.
-        runner_factory: Creates each session's runner; None uses the Agent SDK runner.
+        harness: Coding harness adapter override; None resolves each session from
+            `calu.harness.registry`.
         checker_models: Replacements for the configured checker models, or None.
         user: The OS user whose requests are answered; None is the user of this process, or
             with `options.run_as` the name or the number of that user.
@@ -1196,7 +1198,7 @@ async def serve(
     run_as = options.run_as if options is not None else None
     if user is None and run_as is not None:
         user = run_as.user or str(run_as.uid)
-    server = Server(source, hidden, options, runner_factory, checker_models, user=user)
+    server = Server(source, hidden, options, harness, checker_models, user=user)
     code = 0
     async with anyio.create_task_group() as tg:
 

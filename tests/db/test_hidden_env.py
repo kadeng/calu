@@ -7,7 +7,9 @@ import pytest
 
 from calu.config import PROVIDER_KEYS, SETTINGS_KEY
 from calu.db import connect
+from calu.harness.adapters.fake.harness import FakeHarness
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import SessionSpec
 from calu.run import RunOptions, run_session
 from calu.setup import setup
 from calu.testing import fake_models
@@ -32,24 +34,22 @@ async def test_the_runner_is_told_to_hide_the_configured_variables(
         await owner.close()
     hidden: list[set[str]] = []
 
-    def runner_factory(workspace: Path, _config: object, names: set[str]) -> FakeRunner:
+    def make_runner(spec: SessionSpec) -> FakeRunner:
         """Record the names the runner is asked to hide.
 
         Args:
-            workspace: The session's workspace.
-            _config: The Claude configuration (unused).
-            names: The hidden environment names.
+            spec: Session launch parameters.
 
         Returns:
             The fake runner.
         """
-        hidden.append(set(names))
-        return FakeRunner(FakeScript(turns=[[{"text": "Done."}]]), workspace)
+        hidden.append(set(spec.hidden_env))
+        return FakeRunner(FakeScript(turns=[[{"text": "Done."}]]), spec.workspace)
 
     code = await run_session(
         session_url,
         RunOptions(workspace=tmp_path, prompt="have a look", interactive=False),
-        runner_factory=runner_factory,
+        harness=FakeHarness(make_runner),
         checker_models=fake_models(),
     )
     assert code == 0

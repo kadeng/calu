@@ -18,7 +18,7 @@ import pytest
 from calu import herd, session_requests
 from calu.credentials import CredentialStore
 from calu.db import ConnectionSource, Db, connect
-from calu.harness.adapters.fake.runner import FakeRunner
+from calu.harness.adapters.fake.harness import FakeHarness
 from calu.protocol.client import connect as connect_client
 from calu.serve import ServeOptions, Server, os_user
 from calu.session_requests import NoServer, SessionRequest
@@ -60,7 +60,7 @@ async def serving(
         ConnectionSource(session_url),
         set(),
         ServeOptions(**options),
-        runner_factory=lambda workspace, _config, _hidden: FakeRunner(SCRIPT, workspace),
+        harness=FakeHarness.from_script(SCRIPT),
         checker_models=fake_models(),
         hostname=hostname,
         user=user,

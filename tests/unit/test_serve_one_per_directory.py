@@ -123,7 +123,7 @@ class Hosting:
         _source: Any,
         _hidden: Any,
         options: Any,
-        _runner_factory: Any,
+        _harness: Any,
         _checker_models: Any,
         *,
         on_serving: Any,
@@ -137,7 +137,7 @@ class Hosting:
             _source: Ignored.
             _hidden: Ignored.
             options: The run's options; `workspace` and `resume_id` are used.
-            _runner_factory: Ignored; a fake runner with an empty script runs.
+            _harness: Ignored; a fake runner with an empty script runs.
             _checker_models: Ignored; fake models check.
             on_serving: The server's callback for the session's own token.
             on_ready: The server's callback once the session can be attached to.

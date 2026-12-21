@@ -18,7 +18,7 @@ from calu import localsocket
 from calu import run as run_module
 from calu.credentials import CredentialStore
 from calu.db import connect
-from calu.harness.adapters.fake.runner import FakeRunner
+from calu.harness.adapters.fake.harness import FakeHarness
 from calu.run import RunOptions, run_session
 from calu.testing import fake_models
 from tests.db.test_attach_discovery import _read_until
@@ -122,7 +122,7 @@ async def test_a_root_session_whose_claude_code_is_root_binds_no_token_free_sock
             await run_session(
                 session_url,
                 options,
-                runner_factory=lambda workspace, _config, _hidden: FakeRunner(SCRIPT, workspace),
+                harness=FakeHarness.from_script(SCRIPT),
                 checker_models=fake_models(),
             )
         )

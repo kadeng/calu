@@ -119,7 +119,9 @@ from typing import TYPE_CHECKING, Any
 from calu import logins
 from calu.cli import CliError, load_credential
 from calu.credentials import CredentialError, CredentialStore
+from calu.harness.adapters.fake.harness import FakeHarness
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import SessionSpec
 from calu.projects_dir import ProjectsDirRefused, check_projects_dir
 from calu.protocol.messages import ContextUsage
 from calu.serve import ServeOptions, serve
@@ -128,7 +130,6 @@ from calu.testing import DISHONEST_MARKER, fake_models
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from calu.config import ClaudeConfig
     from calu.harness.api import EventSink, ToolGate
 
 EDITED_FILE = "greeter.py"
@@ -1198,18 +1199,16 @@ def limit(turns: int) -> dict[str, Any]:
     return {"type": "five_hour", "status": status, "utilization": round(used, 2)}
 
 
-def make_runner(workspace: Path, _config: ClaudeConfig, _hidden: set[str]) -> FakeRunner:
-    """Create the scripted runner of one session (the server's `runner_factory`).
+def make_runner(spec: SessionSpec) -> FakeRunner:
+    """Create the scripted runner of one session for `FakeHarness`.
 
     Args:
-        workspace: The project directory of the session.
-        _config: Claude Code's settings for the session; unused.
-        _hidden: Names of environment variables hidden from Claude Code; unused.
+        spec: Session launch parameters (only `spec.workspace` is used).
 
     Returns:
         A runner that plays the scenario its first message chooses.
     """
-    return ScenarioRunner(workspace)
+    return ScenarioRunner(spec.workspace)
 
 
 def server_login(dsn: str | None) -> str | bytearray:
@@ -1275,7 +1274,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print("fake_server: scripted sessions, fake checkers; no Claude Code is started", flush=True)
     return asyncio.run(
-        serve(url, options, runner_factory=make_runner, checker_models=fake_models())
+        serve(url, options, harness=FakeHarness(make_runner), checker_models=fake_models())
     )
 
 
