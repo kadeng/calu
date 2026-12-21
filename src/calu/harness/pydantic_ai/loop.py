@@ -16,12 +16,13 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import uuid
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import anyio
 
@@ -286,9 +287,18 @@ class CodingAgent:
             )
         )
 
+        os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
         from pydantic_ai import Agent
+        from pydantic_ai.capabilities import Caching, Thinking
 
-        agent: Any = Agent(model=self._resolve_model(self._model), instructions=system_prompt)
+        caps: list[Any] = [Caching()]
+        if self._settings.effort in ("low", "medium", "high", "max"):
+            caps.append(Thinking(cast(Any, self._settings.effort)))
+        agent: Any = Agent(
+            model=self._resolve_model(self._model),
+            instructions=system_prompt,
+            capabilities=caps,
+        )
         register_tools(agent, rt)
 
         self._ready.set()
@@ -343,7 +353,7 @@ class CodingAgent:
             source: `"user"` for human input, `NOT_FROM_USER` for calu/ARC notes.
             images: Attached images (if any).
         """
-        from pydantic_ai import BinaryContent, UsageLimits
+        from pydantic_ai import Agent, BinaryContent, UsageLimits
 
         prompt_uuid = str(uuid.uuid4())
         await self._emit(UserInput(text=text, source=source, uuid=prompt_uuid))
@@ -371,28 +381,36 @@ class CodingAgent:
         is_error = False
         result_text = ""
         result: Any = None
+        emitted_texts: list[str] = []
+        emitted_thinking: list[str] = []
         scope = anyio.CancelScope()
         self._turn_scope = scope
         try:
             with scope:
-                result = await agent.run(
+                async with agent.iter(
                     prompt,
                     model=self._resolve_model(self._model),
                     message_history=saved_history,
                     usage_limits=UsageLimits(request_limit=self._settings.max_requests_per_turn),
-                )
+                ) as agent_run:
+                    async for node in agent_run:
+                        if Agent.is_call_tools_node(node):
+                            step_texts, step_thinking = _extract_reply_parts([node.model_response])
+                            for block in step_thinking:
+                                emitted_thinking.append(block)
+                                await self._emit(AssistantThinking(text=block))
+                            for block in step_texts:
+                                emitted_texts.append(block)
+                                await self._emit(AssistantText(text=block, agent_id=None))
+                    result = agent_run.result
             if scope.cancelled_caught or result is None:
                 self._history = saved_history
                 result_text = "Interrupted."
             else:
                 new_msgs = list(result.new_messages())
-                texts, thinking = _extract_reply_parts(new_msgs)
-                if not texts and isinstance(result.output, str) and result.output:
-                    texts = [result.output]
-                for block in thinking:
-                    await self._emit(AssistantThinking(text=block))
-                for block in texts:
-                    await self._emit(AssistantText(text=block, agent_id=None))
+                if not emitted_texts and isinstance(result.output, str) and result.output:
+                    emitted_texts.append(result.output)
+                    await self._emit(AssistantText(text=result.output, agent_id=None))
 
                 self._turn_count += 1
                 self._history = compact_history(
@@ -402,7 +420,7 @@ class CodingAgent:
                 assert self.session_id is not None
                 cid = self.session_id
                 turn_num = self._turn_count
-                assistant_joined = "\n\n".join(texts)
+                assistant_joined = "\n\n".join(emitted_texts)
                 await anyio.to_thread.run_sync(
                     lambda: self._store.append_turn(
                         cid,
@@ -411,7 +429,7 @@ class CodingAgent:
                         source=source,
                         user_text=text,
                         assistant_text=assistant_joined,
-                        thinking=thinking,
+                        thinking=emitted_thinking,
                         new_messages=new_msgs,
                     )
                 )

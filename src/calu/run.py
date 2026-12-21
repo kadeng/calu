@@ -56,7 +56,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import anyio
 import anyio.to_thread
@@ -68,7 +68,7 @@ from calu.arc import sessions as arc_sessions
 from calu.arc.store import DatabaseArcStore
 from calu.bus import Bus
 from calu.clock import ClockWatch
-from calu.config import AutoEscalate
+from calu.config import AutoEscalate, HarnessName
 from calu.credentials import wipe
 from calu.db import (
     CONFIG_CHANGED,
@@ -1137,6 +1137,27 @@ async def _project(db: Db, options: RunOptions) -> RunOptions | None:
     return dataclasses.replace(options, project=found)
 
 
+async def _conversation_harness(db: Db, claude_session_id: str) -> str | None:
+    """Return the harness name recorded on the newest run of `claude_session_id`, or None.
+
+    Args:
+        db: The session's database connection.
+        claude_session_id: Conversation id being resumed or forked.
+
+    Returns:
+        Recorded harness name (e.g. `"claude"`, `"antigravity"`, `"pydantic_ai"`), or None
+        when no session row exists for that conversation id.
+    """
+    row = await db.one(
+        "SELECT harness FROM sessions WHERE claude_session_id = %s "
+        "ORDER BY started_at DESC LIMIT 1",
+        (claude_session_id,),
+    )
+    if row is None or not isinstance(row[0], str) or not row[0]:
+        return None
+    return row[0]
+
+
 async def _run(
     db: Db,
     notifier: Notifier,
@@ -1198,15 +1219,37 @@ async def _run(
         # rules and nobody would be told.
         say(f"calu: {exc}; nothing was started", error=True)
         return 1
+    console = Console(options.quiet)
+    if options.continue_last:
+        continued = await _continued(db, options, console)
+        if continued is None:
+            return 1
+        options = continued
     if harness is not None:
         chosen_harness = harness
     else:
-        harness_name = options.harness or settings.config.harness
+        resume_target = options.resume_id or options.fork_id
+        recorded_harness = (
+            await _conversation_harness(db, resume_target)
+            if options.harness is None and resume_target
+            else None
+        )
+        harness_name = options.harness or recorded_harness or settings.config.harness
         try:
             chosen_harness = harness_registry.get(harness_name)
         except harness_registry.UnknownHarness as exc:
             say(f"calu: {exc}; nothing was started", error=True)
             return 1
+    if (
+        chosen_harness.name in harness_registry.known()
+        and settings.config.harness != chosen_harness.name
+    ):
+        settings = dataclasses.replace(
+            settings,
+            config=settings.config.model_copy(
+                update={"harness": cast(HarnessName, chosen_harness.name)}
+            ),
+        )
     if options.run_as is not None and not chosen_harness.capabilities(settings.config).run_as_user:
         say(
             f"calu: {chosen_harness.product_name} does not support running as another user "
@@ -1218,7 +1261,6 @@ async def _run(
     from calu.protocol.server import SessionServer
     from calu.session import Session, SessionError
 
-    console = Console(options.quiet)
     idle = IdleSignal(lambda: activity(session), options.background_timeout_s)
     bus = Bus()
     store = DatabaseSessionStore(db)
@@ -1378,11 +1420,6 @@ async def _run(
     # was never announced to this session: look once each time the subscription is in force.
     notifier.on_listening(dirty.hint)
     failed = False
-    if options.continue_last:
-        continued = await _continued(db, options, console)
-        if continued is None:
-            return 1
-        options = continued
     # Before anything starts: a fork that cannot be made must not turn into a plain resume,
     # which would continue the conversation instead of branching it (agent/records/PLAN.md D36).
     fork = await _fork_point(db, options, console)

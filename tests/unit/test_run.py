@@ -582,3 +582,23 @@ async def test_a_socket_below_a_directory_that_cannot_be_created_is_reported(tmp
     )
     assert "Traceback" not in err and "ExceptionGroup" not in err
     assert server.shutdown.is_set()
+
+
+async def test_conversation_harness_reads_newest_recorded_harness() -> None:
+    """`_conversation_harness` returns the recorded harness for a resumed conversation, or None."""
+
+    class _FakeDb:
+        def __init__(self, row: tuple[object, ...] | None) -> None:
+            self.row = row
+            self.seen: list[tuple[str, tuple[object, ...]]] = []
+
+        async def one(self, sql: str, params: tuple[object, ...] = ()) -> tuple[object, ...] | None:
+            self.seen.append((sql, params))
+            return self.row
+
+    db_found = _FakeDb(("antigravity",))
+    assert await run._conversation_harness(db_found, "conv-123") == "antigravity"  # type: ignore[arg-type]
+    assert db_found.seen[0][1] == ("conv-123",)
+
+    db_missing = _FakeDb(None)
+    assert await run._conversation_harness(db_missing, "conv-missing") is None  # type: ignore[arg-type]

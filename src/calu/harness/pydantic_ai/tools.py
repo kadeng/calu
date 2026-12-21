@@ -275,9 +275,12 @@ async def _gated_call(
     await rt.emit(ToolResult(tool_use_id=call_id, content=output, is_error=not ok))
 
     parts = [output] if output else []
-    if write_set_note:
-        parts.append(write_set_note)
-    parts.extend(silent_notes)
+    notes = [n for n in (write_set_note, *silent_notes) if n]
+    if notes:
+        parts.append(
+            "---\nSupervisor note (from the harness, not part of the tool output):\n"
+            + "\n\n".join(notes)
+        )
     return "\n\n".join(parts) if parts else "(no output)"
 
 
