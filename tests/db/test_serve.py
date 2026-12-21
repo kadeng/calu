@@ -936,3 +936,114 @@ async def test_a_server_beats_and_records_itself_again_after_its_row_was_ended(
         assert server.relay is not None and server.relay.server.server_id == server.server_id
         [row] = await servers.running(owner, HOST, USER)
         assert row.id == server.server_id
+
+
+async def test_one_server_hosts_sessions_of_all_supported_harnesses(
+    db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One `calu serve` process starts claude, antigravity, and pydantic_ai sessions per request.
+
+    Tests direct `session_requests.file`, `relay_start` (migration 0016), refusal of unknown
+    harness names, and distinct `sessions.harness` rows written in PostgreSQL.
+    """
+    from calu import servers
+    from calu.harness import registry as harness_registry
+    from calu.protocol.messages import RelayStartParams
+
+    def _named_fake(harness_name: str) -> FakeHarness:
+        base = FakeHarness.from_script(SCRIPT)
+        base.name = harness_name
+        base.agent_name = harness_name
+        base.product_name = harness_name
+        return base
+
+    by_name = {name: _named_fake(name) for name in harness_registry.known()}
+    seen: list[str] = []
+
+    def _fake_get(name: str):
+        seen.append(name)
+        if name not in by_name:
+            raise harness_registry.UnknownHarness(name)
+        return by_name[name]
+
+    monkeypatch.setattr(harness_registry, "get", _fake_get)
+
+    session_url = await prepare(db_url, tmp_path)
+    ws_claude = tmp_path / "ws_claude"
+    ws_agy = tmp_path / "ws_agy"
+    ws_pai = tmp_path / "ws_pai"
+    for d in (ws_claude, ws_agy, ws_pai):
+        d.mkdir()
+
+    # Production Server has harness=None so every session chooses its own harness.
+    server = Server(
+        ConnectionSource(session_url),
+        set(),
+        ServeOptions(
+            relay_port=0,
+            projects=Path(os.path.realpath(tempfile.gettempdir())),
+        ),
+        harness=None,
+        checker_models=fake_models(),
+        hostname=HOST,
+        user=USER,
+    )
+    async with owner_db(db_url) as owner, anyio.create_task_group() as tg:
+        tg.start_soon(server.run)
+        with anyio.fail_after(20):
+            await server.listening.wait()
+        try:
+            # 1. Start a 'claude' session via session_requests.file.
+            done_claude = await ask(
+                owner,
+                SessionRequest(
+                    hostname=HOST, os_user=USER, directory=str(ws_claude), harness="claude"
+                ),
+            )
+            assert done_claude.state == "started", done_claude.message
+            assert done_claude.session_id is not None
+
+            # 2. Start a 'pydantic_ai' session on the SAME server via session_requests.file.
+            done_pai = await ask(
+                owner,
+                SessionRequest(
+                    hostname=HOST, os_user=USER, directory=str(ws_pai), harness="pydantic_ai"
+                ),
+            )
+            assert done_pai.state == "started", done_pai.message
+            assert done_pai.session_id is not None
+
+            # 3. Start an 'antigravity' session on the SAME server via relay_start (migration 0016).
+            assert server.server_id is not None
+            _, token = await servers.mint(owner, server.server_id, "multi-harness")
+            sha = token_hash(token)
+            agy_session_id = await server.relay_start(
+                sha,
+                "multi-harness",
+                RelayStartParams(directory=str(ws_agy), harness="antigravity"),
+            )
+
+            # 4. Unknown harness is refused cleanly without starting a session.
+            bad = await ask(
+                owner,
+                SessionRequest(
+                    hostname=HOST, os_user=USER, directory=str(ws_claude), harness="nonexistent"
+                ),
+            )
+            assert bad.state == "failed"
+            assert "unknown coding harness" in bad.message
+
+            # Verify PostgreSQL recorded each session's distinct harness.
+            rows = await owner.all(
+                "SELECT id::text, harness FROM sessions WHERE id::text = ANY(%s)",
+                ([done_claude.session_id, done_pai.session_id, agy_session_id],),
+            )
+            recorded = dict(rows)
+            assert recorded == {
+                done_claude.session_id: "claude",
+                done_pai.session_id: "pydantic_ai",
+                agy_session_id: "antigravity",
+            }
+            assert {"claude", "antigravity", "pydantic_ai"} <= set(seen)
+        finally:
+            tg.cancel_scope.cancel()

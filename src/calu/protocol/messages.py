@@ -1310,6 +1310,7 @@ class RelayStartParams(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=100)
     effort: Literal["low", "medium", "high", "xhigh", "max", "default"] | None = None
     project: str | None = Field(default=None, max_length=200)
+    harness: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class RelayStartResult(BaseModel):

@@ -10,7 +10,7 @@ needs nothing but the repository.
 | Unit | none | nothing (a few spawn `python -m calu` or a stub `docker`) | ~1.5 min (one process; ~30 s with `-n 8`) |
 | Database | `db` | PostgreSQL (`docker compose up -d caludb --wait`) | ~2.5 min (the full layer, see the times below) |
 | Browser | `browser` (most also `db`) | a headless Chromium (`scripts/get-browser.sh`) | ~1 min |
-| Live | `live` | a real `claude` and/or model API keys | minutes, costs money |
+| Live | `live` | a real `claude`, `agy`, and/or model API keys | minutes, costs money |
 | Root | `root` (five also `db`) | real root, in the root box (`uitest/rootbox`) | ~15 s |
 | Fuzz | `fuzz` | nothing (threads of one process); run by hand, never in CI | about 1 min |
 | Manual scripts | — | run by hand, against the real CLI (`scripts/manual/`) | minutes each |

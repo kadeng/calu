@@ -1,6 +1,7 @@
 # AGENTS.md
 
-calu runs Claude Code sessions unsupervised for long stretches on Linux, checked by LLM checker
+calu supervises coding-agent sessions (Claude Code, Antigravity CLI, and calu's built-in
+Pydantic AI harness) unsupervised for long stretches on Linux, checked by LLM checker
 agents and humans, with a PostgreSQL database as the central store. It is the successor of
 stay-in-the-loop (sitl).
 

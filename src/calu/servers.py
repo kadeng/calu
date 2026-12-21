@@ -364,7 +364,7 @@ async def file_request(db: Db, server_id: str, sha: str, wanted: SessionRequest)
             kind and ids do not fit together).
     """
     row = await db.one(
-        "SELECT calu_relay_session_request(%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        "SELECT calu_relay_session_request(%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             server_id,
             sha,
@@ -377,6 +377,7 @@ async def file_request(db: Db, server_id: str, sha: str, wanted: SessionRequest)
             wanted.effort,
             wanted.project,
             wanted.label,
+            wanted.harness,
         ),
     )
     assert row is not None
