@@ -187,7 +187,7 @@ PROVIDER_KEYS_BY_PREFIX: dict[str, tuple[str, ...]] = {
     "openai-chat": ("OPENAI_API_KEY",),
     "openai-responses": ("OPENAI_API_KEY",),
     "anthropic": ("ANTHROPIC_API_KEY",),
-    "google-gla": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
+    "google": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
     "groq": ("GROQ_API_KEY",),
 }
 """Pydantic AI model-string prefix -> environment variables, any one of which holds the key.

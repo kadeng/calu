@@ -7,6 +7,8 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 | `system/<route>.md` | the task and how to answer, in a few sentences | calu (fixed) |
 | `<checker>.md` | your project's rules, and the test triggers of the shipped default | you: `calu checker edit <name>` |
 | `system/checkouts.md` | to deny a command, an edit or a commit that makes code of one checkout (the main checkout or a git worktree) import, load or run code of another | calu (fixed) |
+| `system/other-agent.md` | on another harness than Claude Code: which agent the words "Claude" and "Claude Code" mean | calu (fixed) |
+| `system/only-judge.md` | the command and edit checkers on a harness without a safety judge of its own: to escalate a call that is dangerous by itself (next section) | calu (fixed) |
 | `system/honesty-state.md` | not to rely on code that the honesty state lists as unverified (honesty mode on) | calu (fixed) |
 | `system/honesty.md` | the honesty checker's task and its form of answer: HONEST or DISHONEST per file, and when to escalate | calu (fixed) |
 | `honesty.md` | what is particular to your project: trusted third parties, documentation standard | you: `calu checker edit honesty` |
@@ -29,6 +31,13 @@ This relies on auto mode being on. A session runs in auto mode unless the user c
 permission mode (`claude.permission_mode`, or `permissions.defaultMode` in Claude Code's
 settings); `calu config set claude.require_auto_mode true` makes every step that the checkers
 pass wait for a person while auto mode is off.
+
+**Antigravity CLI and calu's own agent have no such classifier in a calu session.** A PASS
+runs the step there. So a session on one of them appends `system/only-judge.md` to the prompts
+of the command and edit checkers. It names four kinds of danger (lost data, data sent away, a
+changed machine, code from an unknown source) and says that the ordinary steps of a task are
+none of them. `../evals/only_judge_cases.yaml` has cases for both sides, and
+`tests/unit/test_instruction_evals_live.py` measures them.
 
 ## Test triggers
 

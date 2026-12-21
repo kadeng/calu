@@ -2,7 +2,7 @@
 
 Drives two real `Session` instances in one shared `MemoryArcStore`:
 - `claude_session`: scripted Claude Code session (`FakeRunner`).
-- `agy_session`: real `AntigravityRunner` backed by the scripted ACP server + real `calu-hook`.
+- `agy_session`: `AntigravityRunner` on the scripted ACP server, with the real hook program.
 """
 
 from __future__ import annotations

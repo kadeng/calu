@@ -121,7 +121,7 @@ def _translate_turn_for_agy(turn: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _build_antigravity_runner(workspace: Path, turns: list[list[dict[str, Any]]]) -> Runner:
-    """Build an `AntigravityRunner` backed by the scripted ACP server + real `calu-hook`."""
+    """Build an `AntigravityRunner` on the scripted ACP server, with the real hook program."""
     script_path = workspace / ".acp_contract_script.json"
     script_path.write_text(
         json.dumps(
