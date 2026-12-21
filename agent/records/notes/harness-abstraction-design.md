@@ -827,10 +827,24 @@ changelog. A choice that's the owner's to make (a setting's name, a changed beha
 feature left out) goes to him as a question, and into `PLAN.md` section 11 until he
 answers.
 
-**Where this phase ends.** S8: the boundary rules all fail on a violation, the documents
-are current, the real runs of T9 are recorded. The Antigravity adapter is the next piece of
-work and starts with the probes of A0, which run `agy` on the owner's account; the owner
-said it follows "once this works", so report and let him say go.
+**Where this phase ends, and what follows.** S8: the boundary rules all fail on a
+violation, the documents are current, the real runs of T9 are recorded. That's the gate the
+owner set for going on (2026-12-21): the abstraction with Claude Code as its one adapter
+has to pass the unit tests and the UI tests. Once it does, the work continues without
+waiting for him:
+
+1. **The Antigravity adapter**, section 10, in the order A0 to A5. A0's probes run `agy` on
+   the owner's account: use the cheapest model at low effort and short prompts, as the
+   spike did. With this adapter come the things section 7 put off until a second harness
+   exists: capabilities and `kind` / `subject` / `path` in the protocol and in the clients,
+   the rename of section 6, the agent's name in composed texts, and the placeholders in the
+   instruction files with their evaluation runs. Its own gate is the same kind: the
+   contract suite (T4) against a scripted ACP server, a real session on `agy`, and a UI
+   test run with a session on each harness.
+2. **Our own harness on Pydantic AI.** Section 11 is an outline, not a design. Write the
+   design first, as a note beside this one, have it reviewed, and put what's the owner's to
+   decide to him before building on it. Its tests run on Pydantic AI's test model; a run
+   with a real model needs his word on which model and how much.
 
 ## Appendix A: where the numbers come from
 
