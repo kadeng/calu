@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from calu.config import Config
     from calu.harness.api.conversations import ConversationArchive
     from calu.harness.api.runner import Runner
+    from calu.harness.api.tools import ToolVocabulary
     from calu.launch import RunAs
 
 
@@ -118,6 +119,7 @@ class Harness(Protocol):
     name: str
     agent_name: str
     product_name: str
+    tools: ToolVocabulary
     conversations: ConversationArchive | None
     installation: Installation | None
     open_question_engine: Any | None

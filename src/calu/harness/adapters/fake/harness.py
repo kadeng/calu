@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from calu.config import Config
+from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.harness.api import (
     Capabilities,
@@ -11,6 +12,7 @@ from calu.harness.api import (
     Installation,
     Runner,
     SessionSpec,
+    ToolVocabulary,
 )
 
 FAKE_CAPABILITIES = Capabilities(
@@ -44,6 +46,7 @@ class FakeHarness:
     name: str = "fake"
     agent_name: str = "Claude"
     product_name: str = "Fake"
+    tools: ToolVocabulary = CLAUDE_VOCABULARY
     conversations: ConversationArchive | None = None
     installation: Installation | None = None
     open_question_engine: Any | None = None
@@ -53,15 +56,18 @@ class FakeHarness:
         factory: Callable[[SessionSpec], Runner],
         *,
         capabilities: Capabilities = FAKE_CAPABILITIES,
+        tools: ToolVocabulary = CLAUDE_VOCABULARY,
     ) -> None:
         """Create a fake harness delegating `runner(spec)` to `factory`.
 
         Args:
             factory: Callable taking a `SessionSpec` and returning a `Runner`.
             capabilities: Capabilities reported by `capabilities(config)`.
+            tools: Tool vocabulary used to decode calls; defaults to `CLAUDE_VOCABULARY`.
         """
         self._factory = factory
         self._capabilities = capabilities
+        self.tools = tools
 
     @classmethod
     def from_script(cls, script: FakeScript) -> FakeHarness:

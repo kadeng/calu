@@ -11,7 +11,15 @@ from typing import Any
 from calu.config import Config
 from calu.harness.adapters.claude.install import ClaudeInstallation
 from calu.harness.adapters.claude.transcripts import ClaudeConversationArchive
-from calu.harness.api import Capabilities, ConversationArchive, Installation, Runner, SessionSpec
+from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
+from calu.harness.api import (
+    Capabilities,
+    ConversationArchive,
+    Installation,
+    Runner,
+    SessionSpec,
+    ToolVocabulary,
+)
 from calu.protocol.messages import REFUSED_PERMISSION_MODES, SWITCHABLE_PERMISSION_MODES
 
 CLAUDE_SETUP_HINT = (
@@ -91,6 +99,7 @@ class ClaudeHarness:
     name: str = "claude"
     agent_name: str = "Claude"
     product_name: str = "Claude Code"
+    tools: ToolVocabulary = CLAUDE_VOCABULARY
     conversations: ConversationArchive | None = ClaudeConversationArchive()
     installation: Installation | None = ClaudeInstallation()
     open_question_engine: Any | None = staticmethod(_open_question_engine)

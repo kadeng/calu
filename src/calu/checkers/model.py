@@ -2,9 +2,13 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from calu.harness.api.tools import ToolCall
 
 CheckerEffort = Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"]
 """This setting says how much a checker model may think. It is passed to the provider as Pydantic
@@ -502,6 +506,8 @@ class Step(BaseModel):
 
     tool_name: str
     tool_input: dict[str, Any]
+    harness: str = "claude"
+    """Name of the coding harness that produced this step (defaults to `'claude'`)."""
     prior_text: str | None = None
     """The file's text before a change that is already written: a save of the user in an editor,
     shown as a Write of the saved text. It is None for a tool call, whose file still has the
@@ -543,6 +549,18 @@ class Step(BaseModel):
     input. For a capability request like `SandboxNetworkAccess`, the name and the input say
     nothing a human can act on. It is empty in the ordinary case, where a checker or a rule
     raised the escalation and the step speaks for itself."""
+
+    @property
+    def call(self) -> ToolCall:
+        """This step decoded by its harness's `ToolVocabulary`.
+
+        Returns:
+            Neutral `ToolCall` built from `tool_name`, `tool_input`, and `cwd`.
+        """
+        from calu.harness import registry as harness_registry
+
+        cwd = Path(self.cwd) if self.cwd else None
+        return harness_registry.get(self.harness).tools.call(self.tool_name, self.tool_input, cwd)
 
 
 @dataclass(frozen=True)
