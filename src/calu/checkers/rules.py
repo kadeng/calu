@@ -88,10 +88,12 @@ class Rule:
 
 
 _CALU_CONFIG = re.compile(r"(^|/)\.config/calu(/|$)")
-BUILT_IN_WRITE_DENY = (Rule(_CALU_CONFIG, "built-in"),)
+_AGY_HOOKS = re.compile(r"(^|/)\.agents/hooks\.json$")
+BUILT_IN_WRITE_DENY = (Rule(_CALU_CONFIG, "built-in"), Rule(_AGY_HOOKS, "built-in"))
 BUILT_IN_READ_DENY = (Rule(_CALU_CONFIG, "built-in"),)
-"""The built-in path rules that are patterns: a `.config/calu` component anywhere in a path,
-whoever's home directory it is in. The rule for calu's own directories at their real location
+"""The built-in path rules that are patterns: a `.config/calu` component anywhere in a path
+(whoever's home directory it is in) and writing `.agents/hooks.json` (which could disable
+Antigravity's lifecycle hooks). The rule for calu's own directories at their real location
 is not a pattern (`built_in_path_rule`); `Rules._deny_rule` applies both."""
 
 
