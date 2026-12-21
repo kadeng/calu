@@ -75,8 +75,11 @@
           }
         ]
       },
+      "kind": "question",
       "name": "AskUserQuestion",
+      "path": "",
       "seq": 0,
+      "subject": "Which format should we output?",
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
@@ -97,7 +100,9 @@
     {
       "agent_id": null,
       "escalation_id": "2",
+      "kind": "question",
       "opened_at": "<TS>",
+      "path": "",
       "questions": [
         {
           "header": "Target",
@@ -118,6 +123,7 @@
       "reason": "Claude asks: Which format should we output? (JSON, YAML)",
       "rendered": "Tool call by the main agent: `AskUserQuestion`\nWorking directory: `<WORKSPACE>`\nWhat the tool does: calu has no description of this tool. Judge it by its name and input, and do not take a guess about what it does for a fact.\nInput:\n```json\n{\n  \"questions\": [\n    {\n      \"header\": \"Target\",\n      \"question\": \"Which format should we output?\",\n      \"options\": [\n        {\n          \"label\": \"JSON\",\n          \"description\": \"Structured JSON\"\n        },\n        {\n          \"label\": \"YAML\",\n          \"description\": \"Human-readable YAML\"\n        }\n      ],\n      \"multiSelect\": false\n    }\n  ]\n}\n```",
       "seq": 0,
+      "subject": "Which format should we output?",
       "suggested_rule": "",
       "tool_input": {
         "questions": [

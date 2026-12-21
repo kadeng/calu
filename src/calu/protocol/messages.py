@@ -1091,6 +1091,31 @@ class HonestyInfo(BaseModel):
     complete the names (agent/records/PLAN.md D252)."""
 
 
+class HarnessCapabilities(BaseModel):
+    """Capabilities announced by the session's coding harness in `SessionSnapshot`."""
+
+    side_questions: bool = False
+    usage_report: bool = False
+    context_usage: bool = False
+    rate_limits: bool = False
+    model_switch: bool = False
+    models: list[str] = Field(default_factory=list)
+    efforts: list[str] = Field(default_factory=list)
+    modes: list[str] = Field(default_factory=list)
+    own_approval: bool = False
+    subagents: bool = False
+    background_subagents: bool = False
+    fork_at_turn: bool = False
+    images: bool = False
+    partial_text: bool = False
+    thinking: bool = False
+    foreign_conversations: bool = False
+    code_questions: bool = False
+    run_as_user: bool = False
+    own_sandbox: bool = False
+    slash_commands: list[str] = Field(default_factory=list)
+
+
 class SessionSnapshot(BaseModel):
     """Result of `state.get`: everything a client needs to show the session right now.
 
@@ -1100,8 +1125,16 @@ class SessionSnapshot(BaseModel):
     """
 
     state: State
+    harness: str = "claude"
+    """Coding harness adapter running this session (e.g. `"claude"`, `"antigravity"`)."""
+    agent_name: str = "Claude"
+    """Display name of the coding agent (e.g. `"Claude"`, `"Antigravity"`)."""
     claude_session_id: str | None = None
+    conversation_id: str | None = None
+    """Harness-neutral alias of `claude_session_id` (both carry the conversation id)."""
     calu_session_id: str | None = None
+    capabilities: HarnessCapabilities | None = None
+    """Capabilities of the active harness/runner; None from older servers."""
     workspace: str
     project: str | None = None
     model: str | None = None
@@ -1378,13 +1411,19 @@ class AssistantThinking(Event):
 
 
 class ToolUse(Event):
-    """Claude requested a tool call (before any check)."""
+    """The agent requested a tool call (before any check)."""
 
     method: ClassVar[str] = "tool.use"
     agent_id: str | None = None
     tool_use_id: str
     name: str
     input: dict[str, Any]
+    kind: str = ""
+    """Neutral `ToolKind` value decoded by the harness vocabulary (e.g. `"edit"`, `"command"`)."""
+    subject: str = ""
+    """Short single-topic summary decoded by the harness vocabulary."""
+    path: str = ""
+    """Primary file or directory path referenced by the call, if any."""
 
 
 class ToolResult(Event):
@@ -1613,6 +1652,12 @@ class EscalationRequest(Event):
     agent_id: str | None = None
     tool_name: str
     tool_input: dict[str, Any]
+    kind: str = ""
+    """Neutral `ToolKind` value decoded by the harness vocabulary."""
+    subject: str = ""
+    """Short single-topic summary decoded by the harness vocabulary."""
+    path: str = ""
+    """Primary file or directory path referenced by the call, if any."""
     reason: str
     rendered: str
     """Markdown rendering of the step, as the checker saw it."""

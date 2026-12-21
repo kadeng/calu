@@ -96,6 +96,12 @@ export interface ToolView {
   toolUseId: string;
   agentKey: AgentKey;
   name: string;
+  /** Neutral tool kind from the harness vocabulary ("command", "edit", "read", ...), if sent. */
+  toolKind?: string;
+  /** Single-topic subject decoded by the harness vocabulary, if sent. */
+  subject?: string;
+  /** Primary file or directory path decoded by the harness vocabulary, if sent. */
+  path?: string;
   /** The tool input; strings longer than `MAX_STORED_TEXT` are cut (see `boundInput`). */
   input: Record<string, unknown>;
   /**
@@ -1937,11 +1943,17 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       if (!str(e.tool_use_id)) return state;
       const key = agentKeyOf(e.agent_id);
       const existed = Boolean(own(state.tools, e.tool_use_id));
+      const toolKind = typeof e.kind === 'string' && e.kind ? e.kind : undefined;
+      const subject = typeof e.subject === 'string' && e.subject ? e.subject : undefined;
+      const path = typeof e.path === 'string' && e.path ? e.path : undefined;
       const next = updateTool(state, e.tool_use_id, (old) => ({
         ...old,
         toolUseId: e.tool_use_id,
         agentKey: old?.agentKey ?? key,
         name: String(e.name),
+        ...(toolKind ? { toolKind } : {}),
+        ...(subject ? { subject } : {}),
+        ...(path ? { path } : {}),
         input: boundInput(e.input),
       }));
       const withLaunch = isAgentLaunch(e.name) ? recordLaunch(next, e.tool_use_id, e.input) : next;
@@ -2343,7 +2355,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
     session: {
       state: stateName,
       sessionId: p.session_id,
-      claudeSessionId: str(snapshot.claude_session_id) ?? next.session.claudeSessionId,
+      claudeSessionId: str(snapshot.conversation_id) ?? str(snapshot.claude_session_id) ?? next.session.claudeSessionId,
       workspace: str(snapshot.workspace) ?? str(init.workspace),
       project: str(snapshot.project) ?? str(init.project),
       model: str(snapshot.model),

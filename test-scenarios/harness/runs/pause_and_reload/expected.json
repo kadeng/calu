@@ -62,8 +62,11 @@
       "input": {
         "command": "make step1 # calu:allow"
       },
+      "kind": "command",
       "name": "Bash",
+      "path": "",
       "seq": 0,
+      "subject": "make step1 # calu:allow",
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
