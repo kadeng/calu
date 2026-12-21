@@ -40,8 +40,11 @@ continues on `feature/harness-abstraction`.
 - Mistral 5 Nano and Flash were measured the same day and are no reason to switch
   (`agent/records/notes/mistral-5-eval-2026-12-19.md`).
 
-Next, once the owner agrees: step S0 of the design's section 9, the golden tests, before
-anything in `src/` moves. The implementation's branch is `feature/harness-abstraction`,
+Next: step S0 of the design's section 9, the golden tests, before anything in `src/` moves.
+The design's section 14 says how to start from the repository alone, and the two
+inventories (`harness-inventory-claude-code.md`, `harness-inventory-tool-vocabulary.md`)
+are the work lists. The owner hands the implementation to a fresh session and told it to
+commit on this branch locally and not to push (2026-12-21). The implementation's branch is `feature/harness-abstraction`,
 created on 2026-12-20 from the tip of `spike/agycodex` (`f7bf7386`), so that it carries the
 design and the spike notes; it has no commit of its own in `src/` yet.
 

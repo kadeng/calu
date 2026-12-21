@@ -754,6 +754,84 @@ Six questions were open when this was first written. You answered them on 2026-1
 | Q5 | `calu wizard` and the code questions | Claude Code-only for now. The code questions are offered when a harness provides an engine, and only the Claude adapter does |
 | Q6 | The configuration directory for `agy` | One calu-owned directory per OS user, with a link to that user's login token, shared by all of the user's calu sessions on Antigravity |
 
+## 14. If you're the one implementing this
+
+This section is for somebody who wasn't there when the design was written, a person or an
+agent, and has to start from the repository alone.
+
+**Where things stand.** The branch is `feature/harness-abstraction`. It has this design, the
+spike notes and the probe scripts, and no change in `src/`: the code is `main` as of
+`22701d1d`. Nothing of section 9 is started. `agent/records/HANDOFF.md` has a "NOW" section
+for this work; keep it current, it's what the next session reads first.
+
+**What to read before you touch anything, in this order:**
+
+| File | Why |
+|---|---|
+| `AGENTS.md` | the layout of the code, the commands, the coding rules |
+| `README.md` | what calu is for, from a user's side |
+| `CODE_HONESTY_EXPLAINER.md` | what code honesty means here; it's also a rule for the code you write (the skill `honest-code`) |
+| `agent/records/notes/working-here.md` | the owner's working rules, what's off limits on this machine, how things are run |
+| this note | the plan |
+| `harness-inventory-claude-code.md`, `harness-inventory-tool-vocabulary.md` (beside this note) | every place the design talks about, with file and line as of `26c7285d`. These are your work lists for S3 and S5 |
+| `agy-codex-spike.md` | only for section 10 |
+| `docs/TESTING.md` | the test layers and how each is run |
+
+**The rules this work leans on hardest.** They're all in the files above; these are the
+ones a refactoring of this size breaks first.
+
+- No change in behaviour, except the one in 4.2. If a step seems to need another, stop and
+  write down why before you make it.
+- A golden file changes only in a commit whose message says why, and never as a side effect
+  of making a test pass.
+- Checker instruction files are code. Don't reword one; the golden prompts will catch it if
+  you do.
+- Source for test scenarios goes into `test-scenarios/` as real files, not into strings
+  inside a test.
+- Every new module in `src/` gets a row in `AGENTS.md`, and every function a docstring with
+  its contract. A name has to say what the thing does: when you move `ClaudeRunner` to
+  `Runner`, the docstrings that say "Claude" move with the meaning, not with the letters.
+- One step, one commit (or a short series), with every layer green.
+
+**S0 in concrete terms.** It adds tests and data and touches nothing in `src/`.
+
+| Test | Build it from | Where the data goes |
+|---|---|---|
+| T1, golden checker prompts | `calu.evals.cases.builtin_cases()` plus the auto-mode cases loaded with the same loader; the `Step` of a case as `calu.evals.runner` builds it; `calu.checkers.render.render_step_cut`; `calu.defaults.instructions.compose_instructions`. For the hand-written steps, a YAML file in the cases' own format | `test-scenarios/harness/prompts/`: one text file per case and checker, in a form a person can read in a diff |
+| T2, golden session runs | `tests/unit/helpers.make_session` with scripts for `FakeRunner`. The runner draws a random id prefix at construction (`_id_prefix`); give the scenarios a fixed one, and replace times and generated ids in the recorded stream by placeholders | `test-scenarios/harness/runs/`: per scenario the script, the event stream and the stored rows |
+| T3, golden hook exchanges | the hook callables `SdkRunner._options` builds (`pre_tool_use`, `post_tool_use`, `post_command`, `post_edit`, `subagent_stop`, `pre_compact`, `can_use_tool`), called with recorded inputs. `tests/unit/test_sdk_runner.py` shows how to get at them without a `claude` process | `test-scenarios/harness/hooks/` |
+| T6 oracles | copies of `honesty.expected_edit` and `render._edited_contents` as they are at `22701d1d`, in the test tree, named as what they are | `tests/unit/` |
+
+Give the golden tests one switch that rewrites the files (an environment variable), and make
+the failure message show a diff. Check the net before you trust it: change one word of a
+rendered step in a scratch copy and see T1 fail, reorder two events and see T2 fail.
+
+**When a step is done.** `uv run pytest -q -n 8`, the database layer as
+`scripts/db-tests.sh -q` (never with `-n`, never two at once), `uv run pytest -m browser`,
+`uv run ruff format .`, `uv run ruff check .`, `uv run pyright`, and for a step that touches
+them the extension tests. The goldens are unchanged or changed with a reason. The boundary
+rule of that step (T5) is switched from "report" to "fail". Then commit.
+
+**Bigger checkpoints.** After S2, after S5 and at the end of the phase, run the UI tests in
+the test desktop (the skill `ui-testing-with-cua`; the scripted backend is enough until the
+end, where one run uses a real Claude Code on Haiku), and record each run in
+`agent/records/notes/test-plan.md`. The owner also likes a second opinion at milestones: a
+read-only review by Gemini Neon through `agy` in a temporary worktree, with every finding
+checked against the code before it changes anything. Appendix B shows what such a review
+looks like.
+
+**When the design is wrong.** It was written from inventories and a review, not from doing
+the work, so it will be wrong in places. The code decides. Fix the design in the same commit
+as the code that showed the mistake, in the section where the rule lives, without a
+changelog. A choice that's the owner's to make (a setting's name, a changed behaviour, a
+feature left out) goes to him as a question, and into `PLAN.md` section 11 until he
+answers.
+
+**Where this phase ends.** S8: the boundary rules all fail on a violation, the documents
+are current, the real runs of T9 are recorded. The Antigravity adapter is the next piece of
+work and starts with the probes of A0, which run `agy` on the owner's account; the owner
+said it follows "once this works", so report and let him say go.
+
 ## Appendix A: where the numbers come from
 
 - The tool-vocabulary inventory: 147 quoted tool names outside the runner and `policy.py`;
@@ -768,6 +846,9 @@ Six questions were open when this was first written. You answered them on 2026-1
   through `make_session`).
 - The spike: `agent/records/notes/agy-codex-spike.md`, with the probe scripts in
   `scripts/manual/spike_agycodex/`.
+
+Both inventories are kept in full beside this note: `harness-inventory-claude-code.md` and
+`harness-inventory-tool-vocabulary.md`.
 
 ## Appendix B: the review by Gemini Neon
 
