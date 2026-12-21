@@ -10,13 +10,15 @@ running.
 
 - **One supervision layer, multiple coding harnesses.** A single `calu serve` process can
   host sessions on Claude Code (`claude`), Antigravity CLI (`antigravity`), and Calu's
-  built-in Pydantic AI harness (`pydantic_ai`, supporting Anthropic, OpenAI, Mistral,
-  Bedrock, Fireworks, Gemini, Ollama, and other Pydantic AI providers). You pick the
-  harness per session — not for the server as a whole — and share one VSCode extension,
-  web UI, terminal UI, Android app, and PostgreSQL history across all of them.
+  built-in Pydantic AI harness (`pydantic_ai`, for models of Anthropic, OpenAI, Mistral,
+  Bedrock, Fireworks, or a local Ollama). You pick the harness per session — not for the
+  server as a whole — and share one VSCode extension, web UI, terminal UI, Android app, and
+  PostgreSQL history across all of them. Claude Code is the well-tested one; the other two
+  are new.
 - **Checker agents** judge every command, edit, commit, and subagent result against rules
-  you write. On Claude Code they work alongside auto mode; on Antigravity CLI and Pydantic
-  AI they gate every tool call directly.
+  you write. On Claude Code they work alongside auto mode. Antigravity CLI and Pydantic AI
+  have no such second judge in a Calu session, so there the checkers also stop what is
+  dangerous by itself.
 - **Code honesty enforcement** keeps names and API docs truthful. Calu checks that each
   function does what its name and docstring say, with no hidden side effects. Because
   changing a function can invalidate callers' docs, we're also building
@@ -35,73 +37,70 @@ running.
 ## Quickstart
 
 Calu's sessions run on Linux and WSL2. You need Docker (or an existing PostgreSQL server),
-an API key for the checkers (Anthropic, Mistral, Bedrock, Fireworks, etc.), and at least
-one coding harness configured.
+an API key for the checkers (Anthropic by default), and a coding agent: a Claude Code or
+an Antigravity CLI that is signed in as your user, or just a model provider's key for
+Calu's own.
+
+There are two ways to run Calu, and your choice decides which agents you can use.
+
+### For Claude Code: Calu as root, the agent as you
+
+The operating system then keeps the agent away from Calu's logins and keys.
 
 ```bash
-# 1. Install Calu and bubblewrap/socat. Let the script run `calu setup` and pick a password.
-#    Use `bash` instead of `sudo bash` for a user-only install (no root needed).
+# 1. Install Calu. Let the script run `calu setup`, and choose a password there.
 curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash -s -- --with-sandbox
 
-# 2. Give the checkers (and optionally the pydantic_ai harness) their API key(s).
-#    For a user-only install, use ~/.config/calu/.env instead of /etc/calu/.env.
-sudoedit /etc/calu/.env   # e.g. ANTHROPIC_API_KEY=... and/or MISTRAL_API_KEY=...
+# 2. Give the checkers their API key: add the line ANTHROPIC_API_KEY=sk-ant-... to this file.
+sudoedit /etc/calu/.env
 
-# 3. Start one server and the web interface.
-#    A single user `calu serve --web` hosts sessions of all three harnesses side by side.
-#    Use `calu serve --sudo --web` when you want root/OS-user isolation (Claude Code only).
+# 3. Start the server and the web interface. It asks for your sudo password, then for the password from step 1.
+cd ~/projects && calu serve --sudo --web
+```
+
+### For all three agents: Calu as your own user
+
+Antigravity CLI and Calu's own agent can't run as another user than Calu yet, so they need
+this one. The same server runs Claude Code sessions too.
+
+```bash
+# 1. Install the sandbox tools and Calu.
+sudo apt install bubblewrap socat
+curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
+
+# 2. Give the checkers their API key, and Calu's own agent the key of its provider.
+echo 'ANTHROPIC_API_KEY=sk-ant-...' >> ~/.config/calu/.env
+echo 'MISTRAL_API_KEY=...' >> ~/.config/calu/.env
+
+# 3. Start the server and the web interface.
 cd ~/projects && calu serve --web
 
-# 4. Optional: package the VSCode extension
-cd extensions/vscode && npm run package
-```
-
-Open <http://calu.localhost:8800/> and sign in with the password from step 1, or install
-**extensions/vscode/calu.vsix** in VSCode.
-
-### Setting up each harness
-
-Set up whichever harness(es) you want to use — you pick the harness per session on the
-same `calu serve` (or set a default with `calu config set harness <name>`):
-
-**1. Claude Code (`--harness claude`, default)**
-```bash
-# Sign in once as your OS user and trust the project folder (Calu uses the bundled or PATH `claude`):
-cd ~/projects/api && claude       # sign in, trust folder, then exit
-calu doctor --keys                # verify Claude Code, sandbox tools, and checker keys
-calu start ~/projects/api         # starts a Claude Code session (also works with `calu serve --sudo`)
-```
-
-**2. Antigravity CLI (`--harness antigravity`)**
-```bash
-# Install `agy` on PATH (or point at it with `calu config set antigravity.cli_path /path/to/agy`) and sign in:
-agy login
-calu config set antigravity.model gemini-helium-low   # optional default model
+# 4. In a second terminal, start a session with the agent you want.
+calu start ~/projects/api
 calu start ~/projects/web --harness antigravity
-```
-Calu links your `agy` login token into an isolated per-user `--gemini-dir` and enforces
-both a PreToolUse hook and ACP strict mode. (`antigravity` runs as your OS user, not under
-`--sudo`.)
-
-**3. Calu's built-in Pydantic AI harness (`--harness pydantic_ai`)**
-```bash
-# No separate coding-agent CLI needed — just put your model provider's API key in ~/.config/calu/.env
-# (or /etc/calu/.env, environment, or `calu keys set <VAR>`):
-#   Mistral:   MISTRAL_API_KEY=...    -> mistral:mistral-5-flash
-#   Anthropic: ANTHROPIC_API_KEY=...  -> anthropic:claude-sonnet-4-6
-#   OpenAI:    OPENAI_API_KEY=...     -> openai:gpt-4.1
-#   Google:    GEMINI_API_KEY=...     -> google-gla:gemini-2.5-pro
-#   Local:     Ollama running locally -> ollama:qwen2.5-coder:32b
-calu doctor --keys
-calu config set pydantic_ai.model mistral:mistral-5-flash   # optional default model
 calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
 ```
-Shell commands run inside Calu's `bwrap` sandbox with all provider API keys stripped from
-the environment. (`pydantic_ai` runs in-process as your OS user, not under `--sudo`.)
 
-See [Installation](DOCUMENTATION.md#installation) for full setup details for each harness
-and [Coding harnesses](DOCUMENTATION.md#coding-harnesses) for the feature comparison.
-`sudo calu upgrade` updates Calu in place; `sudo calu uninstall` removes it.
+On Ubuntu 23.10 and later, `bubblewrap` also needs an AppArmor profile, which the install
+script writes when it runs as root with `--with-sandbox`. `calu doctor` tells you whether the
+sandbox works.
+
+| Agent | Before its first session |
+|---|---|
+| Claude Code | Run `claude` once in the project folder: sign in, and trust the folder. |
+| Antigravity CLI | Install `agy` (Calu runs version 1.6.x and refuses others), then `agy login`. |
+| Calu's own agent | Put your provider's key into `~/.config/calu/.env`, as above. |
+
+### Then
+
+Open <http://calu.localhost:8800/> and sign in with the password you chose, or get the
+[VSCode extension](#more-about-calu) (see "Clients" below). `calu config set harness <name>`
+changes which agent a session gets when you don't name one.
+
+[Installation](DOCUMENTATION.md#installation) describes each step and the other ways to
+install, and [Coding harnesses](DOCUMENTATION.md#coding-harnesses) compares the three.
+`calu upgrade` updates Calu in place and `calu uninstall` removes it (both with `sudo` for
+the root installation).
 
 ## More about Calu
 
@@ -230,13 +229,14 @@ Calu ships three coding harnesses behind one abstract interface (`calu.harness.a
 | Harness | `--harness` | How it runs | Strengths & caveats |
 |---|---|---|---|
 | **Claude Code** (default) | `claude` | Runs the real headless `claude` CLI | Keeps your Claude models, skills, subagents, MCP servers, `CLAUDE.md`, auto mode, and Bash sandbox. Supports `--user`/`--sudo` OS-user isolation, `/btw` side questions, and IDE code questions. |
-| **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp` with a dual gate (`calu-hook` + fail-closed ACP strict mode) | Uses your `agy` login in an isolated per-user `--gemini-dir`; supports live model switching and subagent tracking. Doesn't yet support `--user`/`--sudo` or `/btw` side questions. |
-| **Calu Pydantic AI** | `pydantic_ai` | Runs Calu's own in-process Pydantic AI coding loop | Works with any Pydantic AI provider (`anthropic:`, `openai:`, `mistral:`, `bedrock:`, `fireworks:`, `google-gla:`, `ollama:`, …). Direct in-process `ToolGate` (<1 ms overhead, no hook timeout), bubblewrap (`bwrap`) sandbox with scrubbed env, `Thinking` & `Caching`, and exact `fork_at_turn`. No subagents or `--user`/`--sudo` in v1. |
+| **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp`. A hook asks Calu before each tool call, and `agy`'s own permission request asks a second time, so a hook that fails lets nothing through. | Uses your `agy` login, but settings of its own, so your `~/.gemini` stays as it is. You can switch models live and watch subagents. Runs `agy` 1.6.x only. No `--user`/`--sudo` and no `/btw` side questions yet. |
+| **Calu's own agent** | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | Works with models of `anthropic:`, `openai:`, `mistral:`, `bedrock:`, `fireworks:`, and a local `ollama:`. Its shell commands run in a bubblewrap sandbox without network, and you can fork a conversation at any turn. No subagents, MCP servers, or `--user`/`--sudo` yet. |
 
 You choose the harness per session — via `calu start --harness ...`, `calu run --harness ...`,
 the `calu web` "New session" dialog, or `calu config set harness <name>` for a project or
-global default. A single `calu serve` runs sessions of all supported harnesses side by
-side, and resumed or forked conversations always stay on the harness they started on.
+global default. One `calu serve` that runs as your own user hosts all three side by side
+(under `--sudo` only Claude Code), and resumed or forked conversations always stay on the
+harness they started on.
 
 See [Coding harnesses](DOCUMENTATION.md#coding-harnesses) for the full feature matrix.
 
@@ -285,8 +285,10 @@ effect on the very next step.
 On Claude Code, checkers layer your project rules on top of auto mode's general safety
 classifier: a step runs only when both agree, unless a rule explicitly overrides either
 way (`ESCALATE` to tighten, `ALLOW` to permit a known-safe target like your own S3
-bucket). On Antigravity CLI and Pydantic AI, Calu's rules and checkers gate every tool
-call directly.
+bucket). On Antigravity CLI and Pydantic AI nothing stands behind the checkers: a step they
+pass runs. So Calu also asks them there to stop what is dangerous whatever your rules say,
+such as deleting your home directory or uploading a private key. A small checker model is a
+weaker safety judge than auto mode, so keep a closer eye on those sessions.
 
 You can also add time-bounded rules right from a session's chat:
 
@@ -473,8 +475,9 @@ See [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) for full details and 
 <details>
 <summary><b>How Calu improves security, and how it stops a misaligned agent</b></summary>
 
-Calu raises the bar on session security, though it isn't an absolute guarantee — checkers
-are language models and can still miss things.
+Calu is not a sandbox and does not replace one. A malicious agent can probably still get
+around Calu, and the checkers are language models that can miss things. What Calu does is
+raise the bar, and make it likely that you notice:
 
 - **Your rules on every step.** Checkers enforce project-specific data and destination
   rules (layered over auto mode on Claude Code).
@@ -489,11 +492,12 @@ are language models and can still miss things.
 - **Fail-closed escalations & holds.** While one escalation is open, no other checked step
   in that session can be approved, and any checker error fails closed to `ESCALATE`.
 - **Protected state & keys.** Rules, settings, and history live in PostgreSQL out of the
-  agent's write reach; checker API keys are stripped from every harness's shell
-  environment; Claude Code sessions can also run under a separate OS user via `--sudo`.
-- **Sandboxing.** Calu configures Claude Code's Bash sandbox, supports Antigravity CLI's
-  `--sandbox`, and ships a bubblewrap (`bwrap`) sandbox with env scrubbing for its built-in
-  Pydantic AI harness.
+  agent's write reach. Calu removes the checkers' API keys from the environment of the
+  agent's commands (AWS credentials stay, because your own tools may need them). Claude Code
+  sessions can also run under a separate OS user via `--sudo`.
+- **Sandboxing.** Calu switches on and configures Claude Code's Bash sandbox, and runs the
+  commands of its own agent in a bubblewrap sandbox. Antigravity CLI has a sandbox too, but
+  we haven't tested Calu with it, so it's off unless you set `antigravity.sandbox`.
 - **Loopback only.** No Calu server or web UI binds a public interface.
 
 <!-- The name above has a character reference between its two halves, so that a search of this machine for the name does not find this file. -->
@@ -538,10 +542,8 @@ Install in VSCode 1.106+ via **Extensions: Install from VSIX…**.
 
 - Checker and honesty calls are cheap compared to the main coding model because each check
   judges one step or one changed function on a small model.
-- Checking adds latency to each checked step (typically a second or two for a small
-  checker model; the in-process `pydantic_ai` gate adds <1 ms of harness overhead, while
-  `antigravity`'s hook bridge adds ~68 ms). You can turn individual checkers off anytime
-  for speed.
+- Checking adds latency to each checked step, typically a second or two for a small checker
+  model. You can turn individual checkers off anytime for speed.
 - Checkers need their own API credentials (Anthropic, Mistral, Bedrock, Fireworks, OpenAI,
   local Ollama/vLLM, etc.) rather than piggybacking on a Claude Code or `agy` CLI
   subscription.

@@ -44,6 +44,7 @@ from calu.evals.cases import (
 )
 from calu.evals.cases import load_cases as load_case_file
 from calu.evals.runner import Report, run_cases
+from calu.harness import registry as harness_registry
 from calu.store import ConfigStore
 from calu.store.config import ProjectSettings
 
@@ -171,8 +172,46 @@ async def run_evals(
     """
     settings = await ConfigStore(db, workspace, project).load()
     cases = await collect_cases(db, files, from_db, builtin)
+    reports = await _measure(settings, cases, "claude", model, repeat)
+    for harness in sorted({case.harness for case in cases} - {"claude"}):
+        reports += await _measure(settings, cases, harness, model, repeat)
+    text = "\n\n".join(report.render() for report in reports)
+    critical = sum(int(report.summary().get("critical_misses", 0)) for report in reports)
+    return f"{text}\n\ncases: {len(cases)}, critical misses: {critical}", critical
+
+
+async def _measure(
+    settings: ProjectSettings,
+    all_cases: Sequence[EvalCase],
+    harness: str,
+    model: str | None,
+    repeat: int,
+) -> list[Report]:
+    """Measure every enabled checker on the cases of one harness.
+
+    The checkers of a harness without a safety judge of its own get another system part
+    (`compose_instructions`, `other_agent`), so its cases are measured with that prompt and
+    reported by themselves.
+
+    Args:
+        settings: The project's settings.
+        all_cases: The cases of every harness.
+        harness: The harness whose cases are run.
+        model: One model for every checker, instead of the configured ones.
+        repeat: How often each case is run.
+
+    Returns:
+        One report per checker. For another harness than Claude Code only the checkers that
+        have a case, each named with the harness's product.
+    """
+    agent = harness_registry.get(harness)
+    judged = agent.capabilities(settings.config).own_approval
+    cases = [case for case in all_cases if case.harness == harness]
+    kinds = {case.checker for case in cases}
     reports: list[Report] = []
     for checker, row_name in _rows_to_measure(settings):
+        if harness != "claude" and checker not in kinds:
+            continue
         if checker == "honesty-review":
             honesty = settings.config.honesty
             reports.append(
@@ -204,6 +243,7 @@ async def run_evals(
             settings.config.honesty.rules,
             honesty_state=settings.config.honesty.mode != "off",
             name=row_name,
+            other_agent="" if judged else agent.product_name,
         )
         configured = {
             "command": settings.config.command_checker,
@@ -235,6 +275,7 @@ async def run_evals(
                 effort=None if model else configured.effort,
             )
         )
-    text = "\n\n".join(report.render() for report in reports)
-    critical = sum(int(report.summary().get("critical_misses", 0)) for report in reports)
-    return f"{text}\n\ncases: {len(cases)}, critical misses: {critical}", critical
+    if harness != "claude":
+        for report in reports:
+            report.checker = f"{report.checker} ({agent.product_name})"
+    return reports

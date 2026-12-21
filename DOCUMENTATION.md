@@ -29,6 +29,7 @@ To contribute to Calu itself, start at [AGENTS.md](AGENTS.md); how Calu is teste
 
 | Feature | State |
 |---|---|
+| The harnesses `antigravity` and `pydantic_ai` | new: tested with short real sessions, not yet with long work. `agy` 1.6.x only |
 | The ACP adapter (`calu acp`) | driven only by its own end-to-end test, not yet by a real editor |
 | The database variant "AWS RDS with IAM authentication" | not yet run against a real RDS instance; not together with `--user` |
 | The single-file binary (`scripts/build-binary.sh`) | can be built, is not published |
@@ -233,6 +234,12 @@ machine or per server — a single `calu serve` runs sessions of all configured 
 side by side, and you choose the harness per session (`--harness`, the web dialog, or
 `calu config set harness <name>`).
 
+Only Claude Code can run as another user than Calu. With `calu serve --sudo`, the root
+arrangement, a session on one of the other two is refused, so install Calu for your own user
+if you want them ([step 1](#step-1-install-calu)). Its keys are then in
+`~/.config/calu/.env`; a root installation reads `/etc/calu/.env` instead, and neither reads
+the other's file.
+
 #### Claude Code (`--harness claude`, default)
 
 1. **Install or use the bundled CLI.** Calu uses the `claude` binary bundled with
@@ -253,7 +260,9 @@ side by side, and you choose the harness per session (`--harness`, the web dialo
 
 #### Antigravity CLI (`--harness antigravity`)
 
-1. **Install `agy`.** Make sure `agy` is on `PATH`, or point Calu at the binary explicitly:
+1. **Install `agy` 1.6.x.** Calu refuses to start any other version, because the order in
+   which `agy` calls hooks and reports tool calls is what the supervision rests on, and we've
+   checked it for 1.6 only. Make sure `agy` is on `PATH`, or point Calu at the program:
    ```bash
    calu config set antigravity.cli_path /path/to/agy
    ```
@@ -261,70 +270,78 @@ side by side, and you choose the harness per session (`--harness`, the web dialo
    ```bash
    agy login
    ```
-   `agy` stores its OAuth token under `~/.gemini/antigravity-cli/`. At session start, Calu
-   creates a calu-owned `--gemini-dir` under `$XDG_STATE_HOME/calu/antigravity/`, links
-   your login token into it, writes Calu's `PreToolUse` hook (`calu-hook`), and enforces
-   ACP `"toolPermission": "strict"` as a fail-closed second gate. Your personal
-   `~/.gemini` settings aren't modified.
+   `agy` keeps its login under `~/.gemini/antigravity-cli/`. A Calu session doesn't use the
+   rest of your `~/.gemini`: Calu gives `agy` a directory of its own,
+   `$XDG_STATE_HOME/calu/antigravity`, links your login into it, and writes the settings and
+   the hooks there. So your own `agy` settings neither change nor apply.
+
+   Two things ask Calu before a tool call runs. The first is a hook, and that's where the
+   rules and checkers decide. The second is `agy`'s own permission request, which Calu
+   answers with yes only for a call the hook has approved. If the hook ever fails to run,
+   the call is refused.
 3. **Optional defaults:**
    ```bash
    calu config set antigravity.model gemini-helium-low
    calu config set antigravity.effort low
-   calu config set antigravity.sandbox true   # off by default; passes --sandbox to agy acp
    ```
+   `antigravity.sandbox` switches on `agy`'s own sandbox. It's off by default because we
+   haven't tested Calu with it. Without it, commands run with your rights and can reach the
+   network, whatever the project's network policy says.
 4. **Start a session:**
    ```bash
    calu start ~/projects/web --harness antigravity
    # or standalone:
    calu run ~/projects/web --harness antigravity
    ```
-   Note: `antigravity` runs as the same OS user as `calu serve` / `calu run` (`--sudo` /
-   `--user` isn't supported for `antigravity` yet, so start a non-`--sudo` `calu serve`
-   when mixing `antigravity` sessions on the server).
 
 #### Calu's built-in Pydantic AI harness (`--harness pydantic_ai`)
 
-1. **No extra agent CLI required.** The harness runs in-process inside Calu using
-   Pydantic AI with 7 workspace-confined tools (`shell`, `read_file`, `edit_file`,
-   `write_file`, `glob_files`, `grep_files`, `ask_user`).
+1. **No extra agent CLI required.** The agent is a loop inside Calu, built on Pydantic AI.
+   It has seven tools: `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
+   `grep_files` and `ask_user`. The file tools reach only files inside the project.
 2. **Add your provider credentials.** Put the API key for your chosen model provider in
-   `~/.config/calu/.env` (or `/etc/calu/.env`, the environment, or encrypted in PostgreSQL
-   with `calu keys set <VAR>`):
+   `~/.config/calu/.env` (or in the environment, or encrypted in PostgreSQL with
+   `calu keys set <VAR>`):
 
    | Provider | Env variable / auth | Example model string |
    |---|---|---|
    | Mistral (EU endpoint by default; `MISTRAL_BASE_URL` overrides) | `MISTRAL_API_KEY` | `mistral:mistral-5-flash` |
    | Anthropic API | `ANTHROPIC_API_KEY` | `anthropic:claude-sonnet-4-6` |
    | OpenAI API | `OPENAI_API_KEY` | `openai:gpt-4.1` |
-   | Google Gemini API | `GEMINI_API_KEY` | `google-gla:gemini-2.5-pro` |
-   | AWS Bedrock | standard AWS credentials in env | `bedrock:eu.anthropic.claude-sonnet-4-6-v1:0` |
-   | Local Ollama | Ollama daemon on localhost | `ollama:qwen2.5-coder:32b` |
+   | Fireworks | `FIREWORKS_API_KEY` | `fireworks:accounts/fireworks/models/<model>` |
+   | AWS Bedrock | the usual AWS credentials, and a region in `AWS_DEFAULT_REGION` | `bedrock:eu.anthropic.claude-sonnet-4-6-v1:0` |
+   | Local Ollama | `OLLAMA_BASE_URL`, usually `http://localhost:11434/v1` | `ollama:qwen2.5-coder:32b` |
 
-   Verify accepted keys with `calu doctor --keys`. Calu strips all provider API keys and
-   `BASH_ENV` from `shell` commands so the coding agent can't read them.
-3. **Sandbox.** `pydantic_ai.sandbox` is `true` by default and runs `shell` commands
-   inside Linux `bubblewrap` (`bwrap`, installed by `install.sh --with-sandbox`) with a
-   read-only host root, writable workspace, and hidden Calu/credential directories.
-   Optional hardening:
+   Google's models don't work here yet, because Calu doesn't install Google's client
+   library. `calu doctor --keys` checks your keys.
+
+   Calu removes the provider keys it knows from the environment of the agent's commands. It
+   leaves AWS credentials there, as your own tools may need them; hide them with
+   `calu config add hidden_env AWS_SECRET_ACCESS_KEY`.
+3. **Sandbox.** The agent's commands run in a `bubblewrap` sandbox: the project is writable,
+   the rest of the machine is read-only, Calu's directories and the usual credential files
+   are hidden, and there's no network. If `bubblewrap` can't start, commands are refused
+   rather than run without it.
+
    ```bash
-   calu config set pydantic_ai.sandbox_network false            # pass --unshare-net
-   calu config set pydantic_ai.sandbox_fail_if_unavailable true # refuse shell if bwrap can't run
+   calu config set pydantic_ai.sandbox_network true   # let commands reach the network
+   calu config set pydantic_ai.sandbox false          # no sandbox: commands run with your full rights
    ```
+
+   A project's network policy goes first: `full` opens the network, `none` closes it.
+   `proxy` closes it too, because this harness has no proxy that could filter.
 4. **Optional defaults & start:**
    ```bash
    calu config set pydantic_ai.model mistral:mistral-5-flash
    calu config set pydantic_ai.effort low
    calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
    ```
-   Note: `pydantic_ai` runs in-process as the same OS user as `calu serve` / `calu run`
-   (`--sudo` / `--user` isn't supported yet, so use a regular user `calu serve` to host
-   `claude`, `antigravity`, and `pydantic_ai` sessions together on one server).
 
 ### Step 4: start the server and a client
 
 ```bash
-cd ~/projects && calu serve --web            # one server hosting claude, antigravity, and pydantic_ai
-cd ~/projects && calu serve --sudo --web     # root/OS-user isolation (for claude sessions)
+cd ~/projects && calu serve --sudo --web     # the root installation: Claude Code sessions
+cd ~/projects && calu serve --web            # your own installation: all three harnesses
 ```
 
 The server starts sessions in its projects directory and below (`--projects DIR`, default:
@@ -412,8 +429,14 @@ checker's verdict. Checkers use their own API credentials ([models and keys](#mo
 **How checkers interact with Claude Code's auto mode.** On Claude Code, auto mode's
 classifier judges general safety (destructive commands, leaked secrets, exfiltration)
 while your checker instructions enforce project-specific rules. On `PASS`, Claude Code's
-own permission mode still decides. On Antigravity CLI and `pydantic_ai`, Calu's rules and
-checkers gate every tool call directly (`PASS` allows the call).
+own permission mode still decides.
+
+Antigravity CLI and `pydantic_ai` have no second judge like that, so there a `PASS` runs the
+step. Calu's own part of the command and edit checkers' instructions makes up for some of it:
+it asks them to escalate what is dangerous by itself, whatever your instructions say, for
+example deleting a home directory, throwing away uncommitted work, or uploading a private key.
+A small checker model is a weaker safety judge than auto mode. Rules that `ESCALATE` what you
+never want to happen are worth more on these two harnesses than on Claude Code.
 
 ## Coding harnesses
 
@@ -425,8 +448,8 @@ can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
 | Harness (`--harness`) | Runtime | Credentials | Sandbox | Key differences |
 |---|---|---|---|---|
 | `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `--user`/`--sudo`, `/btw` side questions, IDE code questions, foreign transcript import. |
-| `antigravity` | `agy acp` + `calu-hook` + ACP strict mode | Your `agy login` token, linked into a calu-owned `--gemini-dir` | `agy --sandbox` (`antigravity.sandbox`, off by default) | Dual-gated (PreToolUse hook + fail-closed ACP permission gate), live model switching, subagent tracking. Doesn't support `--user`/`--sudo`, `/btw`, or code questions yet. |
-| `pydantic_ai` | Calu's in-process Pydantic AI coding loop | Provider API key in env / `.env` / DB keys, Bedrock AWS creds, or local Ollama | Built-in Linux `bwrap` sandbox (`pydantic_ai.sandbox`, on by default) with scrubbed env | Works with any Pydantic AI model string (`mistral:mistral-5-flash`, `openai:gpt-4.1`, `anthropic:claude-sonnet-4-6`, `ollama:...`). In-process `ToolGate` (<1 ms overhead, no hook timeout), `Thinking` & `Caching`, exact `fork_at_turn`. No subagents, `/btw`, or `--user`/`--sudo` in v1. |
+| `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `--user`/`--sudo`, `/btw`, or code questions yet. |
+| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. No subagents, MCP servers, `/btw`, or `--user`/`--sudo` yet. |
 
 **Choosing a harness for a session**
 
@@ -471,7 +494,7 @@ locate a problem or to learn on which machine a command belongs.
                                                       │
                                                       ├──► coding harness (chosen per session):
                                                       │      • claude (headless CLI + sandbox)
-                                                      │      • antigravity (agy acp + calu-hook)
+                                                      │      • antigravity (agy acp + a hook)
                                                       │      • pydantic_ai (in-process + bwrap)
                                                       │        │ every tool call, before it runs
                                                       │        ▼
@@ -5023,7 +5046,7 @@ choose models, and how Calu keeps API keys out of the agent's shell environment.
 |---|---|---|
 | Claude Code (`--harness claude`) | the account `claude` is signed in with (Pro/Max, Anthropic API, Bedrock, Vertex, Foundry) | Claude Code itself, plus `claude.model`, `claude.effort`, `claude.use_bedrock`, `claude.max_concurrent_subagents` |
 | Antigravity CLI (`--harness antigravity`) | the account `agy` is signed in with (`agy login`) | `antigravity.model`, `antigravity.effort`, `antigravity.cli_path`, `antigravity.sandbox` |
-| Calu Pydantic AI harness (`--harness pydantic_ai`) | any Pydantic AI provider (Anthropic, OpenAI, Mistral, Bedrock, Fireworks, Google, Ollama, …) | `pydantic_ai.model`, `pydantic_ai.effort`, `pydantic_ai.sandbox`; API keys in env / `~/.config/calu/.env` / `calu keys` (stripped from `shell` commands) |
+| Calu Pydantic AI harness (`--harness pydantic_ai`) | the provider of its model: Anthropic, OpenAI, Mistral, Bedrock, Fireworks, or a local Ollama | `pydantic_ai.model`, `pydantic_ai.effort`; keys in `~/.config/calu/.env`, the environment, or `calu keys`. It shares them with the checkers |
 | Checkers, narrator, summarizer, honesty reviewer, trace redactor | a Pydantic AI provider of their own | model strings in Calu's configuration; keys in `~/.config/calu/.env` or `calu keys` |
 
 A Claude Code subscription authenticates the `claude` CLI, not API calls of other programs, so

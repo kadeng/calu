@@ -6,6 +6,7 @@ out of the database, and whose second return value is the number of critical mis
 scheduled run turns into its exit code.
 """
 
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +142,20 @@ async def test_run_evals_uses_the_stored_checkers_and_reports_the_exit_code(
         asked.clear()
         await run_evals(db, tmp_path, model="one:model", builtin=True, from_db=False)
         assert {model for _checker, model, _count in asked} == {"one:model"}
+
+        # Cases of another harness are measured by themselves, with the prompt its checkers
+        # get; only the checkers that have such a case are reported.
+        asked.clear()
+        own = files("calu.defaults").joinpath("evals/only_judge_cases.yaml")
+        text, _critical = await run_evals(db, tmp_path, files=[str(own)], builtin=False)
+        assert [(checker, count) for checker, _model, count in asked[4:]] == [
+            # `run_cases` picks the cases of its own kind out of the harness's cases.
+            ("command", 11),
+            ("edit", 11),
+            ("command", 9),
+            ("edit", 9),
+        ]
+        assert "command (Antigravity CLI)" in text and "edit (Pydantic AI)" in text
 
         # A checker that is switched off has no definition to run, so it is reported as
         # "none" rather than silently skipped -- `calu evals` must not look like it ran it.

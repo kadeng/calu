@@ -1,4 +1,5 @@
-"""Unit tests for the Antigravity hook bridge (`calu-hook`), socket server, and `--gemini-dir`."""
+"""The program `agy` starts for each tool call, the session's socket behind it, and the
+directory calu writes for `agy`."""
 
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ def test_dispatch_fails_closed_for_pre_tool_use_when_socket_missing(tmp_path: Pa
 
 
 async def test_hook_server_round_trip_and_token_rejection(tmp_path: Path) -> None:
-    """Real `calu-hook` subprocess reaches `HookServer`, authenticates, and gets the answer."""
+    """The real hook program reaches `HookServer`, authenticates, and gets the answer."""
     seen: list[dict[str, Any]] = []
 
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
@@ -77,7 +78,7 @@ async def test_hook_server_round_trip_and_token_rejection(tmp_path: Path) -> Non
 
 
 async def test_hook_server_cancels_handler_when_client_is_killed(tmp_path: Path) -> None:
-    """When `agy` kills `calu-hook` mid-wait (e.g. on `session/cancel`), the handler stops."""
+    """When `agy` kills the hook program mid-wait (as on an interrupt), the handler stops."""
     started = anyio.Event()
     cancelled = anyio.Event()
 
@@ -113,7 +114,7 @@ async def test_hook_server_cancels_handler_when_client_is_killed(tmp_path: Path)
 
 
 def test_calu_hook_imports_only_stdlib() -> None:
-    """`calu-hook` startup stays fast by importing no heavy packages (pydantic, calu.cli, etc.)."""
+    """The hook program starts for every tool call, so it imports only the standard library."""
     code = (
         "import sys, calu.harness.adapters.antigravity.hook; "
         "heavy = [m for m in ('pydantic', 'pydantic_ai', 'claude_agent_sdk', 'anyio', 'psycopg') "
