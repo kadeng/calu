@@ -10,6 +10,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -517,7 +518,10 @@ async def test_all_seven_tools_hook_ordering_ask_user_and_silent_context(tmp_pat
         if step_idx < len(sequence):
             name, args = sequence[step_idx]
             step_idx += 1
-            return ModelResponse(parts=[ToolCallPart(name, args, tool_call_id=f"c-{step_idx}")])
+            parts: list[Any] = [ToolCallPart(name, args, tool_call_id=f"c-{step_idx}")]
+            if step_idx == 1:
+                parts.insert(0, ThinkingPart("Planning write_file."))
+            return ModelResponse(parts=parts)
         return ModelResponse(
             parts=[ThinkingPart("Checked everything."), TextPart("All 7 tools succeeded.")]
         )
@@ -574,6 +578,17 @@ async def test_all_seven_tools_hook_ordering_ask_user_and_silent_context(tmp_pat
         "ToolResult:pai-tool-2"
     )
     assert gate.events.index("review_write_set:shell") < gate.events.index("ToolResult:pai-tool-7")
+
+    # Pre-step thinking arrives strictly BEFORE the tool call it precedes (for checker narration).
+    think_idx = next(
+        i
+        for i, e in enumerate(events)
+        if isinstance(e, AssistantThinking) and "Planning write_file." in e.text
+    )
+    first_tool_idx = next(
+        i for i, e in enumerate(events) if isinstance(e, ToolUse) and e.name == "write_file"
+    )
+    assert think_idx < first_tool_idx
 
     # Thinking and final text emitted cleanly.
     assert any(isinstance(e, AssistantThinking) and "Checked everything." in e.text for e in events)
