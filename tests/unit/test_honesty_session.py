@@ -17,10 +17,10 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
-from calu.claude.fake_runner import FakeRunner
 from calu.config import ChangesConfig, CodaluConfig, Config, HonestyConfig
 from calu.decoys import PROJECT_DECOY, Decoys
 from calu.disguise import COVER
+from calu.harness.adapters.fake.runner import FakeRunner
 from calu.honesty import NOTE_RECHECK_UNITS, HonestySnapshot, HonestyState, MarkChanges
 from calu.preflight import honesty_warnings
 from calu.protocol.client import RequestFailed

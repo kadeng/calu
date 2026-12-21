@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from calu.claude.sdk_runner import SdkRunner
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
 
 
 @pytest.fixture(autouse=True)

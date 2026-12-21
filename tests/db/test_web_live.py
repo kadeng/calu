@@ -16,8 +16,8 @@ import pytest
 from websockets.asyncio.client import connect as ws_connect
 
 from calu.bus import Bus
-from calu.claude import FakeRunner, FakeScript
 from calu.db import Db, connect
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.server import SessionServer
 from calu.session import Session
 from calu.setup import setup

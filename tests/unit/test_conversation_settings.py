@@ -11,9 +11,9 @@ import anyio
 import pytest
 
 from calu import conversation_settings
-from calu.claude.runner import Fork
 from calu.config import ClaudeConfig, CodaluConfig, Config, HonestyConfig
 from calu.context.turns import TurnRecord
+from calu.harness.api import Fork
 from calu.protocol.messages import ConversationSettingsChanged
 from calu.session import SessionError
 from tests.unit.helpers import default_settings, make_session

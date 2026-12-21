@@ -4,7 +4,7 @@ The warnings are reported to the clients as `log` warnings at every start
 (`Session(startup_warnings=...)`), so an operator sees why a session cannot work before Claude
 Code fails or a checker escalates every step. One of the checks is more than a warning:
 `settings_file_sandbox_blockers` returns the reasons for which the runner does not start a
-session at all (`calu.claude.sdk_runner.SdkRunner.run`).
+session at all (`calu.harness.adapters.claude.sdk_runner.SdkRunner.run`).
 """
 
 import json

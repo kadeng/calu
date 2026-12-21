@@ -1,5 +1,5 @@
 """What the scripted runner can play beyond plain turns: timing, interrupts, subagents beside
-the turn, calls at the same time, transcript uuids (see `calu.claude.fake_runner`)."""
+the turn, calls at the same time, transcript uuids (see `calu.harness.adapters.fake.runner`)."""
 
 from pathlib import Path
 from typing import Any
@@ -7,8 +7,12 @@ from typing import Any
 import anyio
 import pytest
 
-from calu.claude import FakeRunner, FakeScript
-from calu.claude.fake_runner import INTERRUPTED_TOOL_RESULT, LAUNCH_ACKNOWLEDGEMENT
+from calu.harness.adapters.fake.runner import (
+    INTERRUPTED_TOOL_RESULT,
+    LAUNCH_ACKNOWLEDGEMENT,
+    FakeRunner,
+    FakeScript,
+)
 from calu.protocol.messages import (
     AgentsUpdate,
     AssistantDelta,

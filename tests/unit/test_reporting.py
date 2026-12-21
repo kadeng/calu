@@ -5,9 +5,9 @@ from pathlib import Path
 import anyio
 import pytest
 
-from calu.claude.runner import NOT_FROM_USER
 from calu.config import ClaudeConfig, Config
 from calu.disguise import COVER
+from calu.harness.api import NOT_FROM_USER
 from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
 from calu.reporting import BACK_TO_DEFAULT, INSTRUCTIONS, change_message, system_prompt_part
 from tests.unit.helpers import Recorder, default_settings, make_session

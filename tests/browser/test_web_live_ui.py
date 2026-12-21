@@ -362,7 +362,7 @@ async def test_side_questions_and_the_usage_panel_in_the_live_view(
 ) -> None:
     """D248: a side question is answered in this page only. A follow-up sends the history.
     The usage line opens the panel with Claude Code's /usage, read without a turn."""
-    from calu.claude import FakeRunner
+    from calu.harness.adapters.fake.runner import FakeRunner
 
     async with running(db_url, tmp_path, []) as (base, session_id, session):
         await page.goto(f"{base}/sessions/{session_id}/live")

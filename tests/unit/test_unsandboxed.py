@@ -10,9 +10,9 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import Step
 from calu.checkers.render import render_step
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import ClaudeConfig, Config, SandboxConfig
 from calu.defaults.instructions import compose_instructions, system_part
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.protocol.messages import ChatSendParams, TurnResult
 from calu.testing import fake_models, fixed_checker
 from tests.unit.helpers import make_session

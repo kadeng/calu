@@ -9,8 +9,8 @@ from pathlib import Path
 import anyio
 import pytest
 
-from calu.claude.runner import Fork
 from calu.config import ClaudeConfig, Config
+from calu.harness.api import Fork
 from tests.unit.helpers import make_session
 
 pytestmark = pytest.mark.anyio

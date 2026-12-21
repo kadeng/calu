@@ -1,4 +1,4 @@
-"""`ClaudeRunner` implementation on top of the Claude Agent SDK (`claude-agent-sdk`).
+"""`Runner` implementation on top of the Claude Agent SDK (`claude-agent-sdk`).
 
 The SDK runs Claude Code headless (stream-json over stdin/stdout). This runner
 
@@ -59,7 +59,15 @@ from claude_agent_sdk.types import (
 from calu.checkers.model import Step
 from calu.checkers.policy import SHELL_TOOLS, Route, unknown_tools
 from calu.checkers.result_checker import SubagentResult
-from calu.claude.runner import (
+from calu.config import ClaudeConfig, PermissionMode, claude_cli_path
+from calu.context.foreign import (
+    SkillContentFilter,
+    skill_directory,
+    user_message_source,
+)
+from calu.files import skill_file
+from calu.harness.adapters.claude.helpers import hook_decision, runs_in_background
+from calu.harness.api.runner import (
     NOT_FROM_USER,
     EventSink,
     Fork,
@@ -71,17 +79,8 @@ from calu.claude.runner import (
     ToolGate,
     UsageReport,
     Verdict,
-    hook_decision,
     joined_run,
-    runs_in_background,
 )
-from calu.config import ClaudeConfig, PermissionMode, claude_cli_path
-from calu.context.foreign import (
-    SkillContentFilter,
-    skill_directory,
-    user_message_source,
-)
-from calu.files import skill_file
 from calu.launch import LAUNCH_ENV, RunAs, claude_path, launcher_path
 from calu.markdown import fence
 from calu.paths import INSIDE_SESSION_ENV
@@ -518,7 +517,7 @@ class SdkRunner:
         `claude.sandbox.fail_if_unavailable`, a sandbox entry in them that goes beyond calu's
         configuration refuses the start (`calu.preflight.settings_file_sandbox_blockers`).
 
-        The sink contract (`calu.claude.runner.EventSink`): `sink` is called once for every
+        The sink contract (`calu.harness.api.EventSink`): `sink` is called once for every
         event, in order. A message that cannot be translated and an event on which `sink`
         raises are logged at level "error" and do not stop the stream (`_forward`, `_emit`);
         a result message that cannot be translated still gives a `turn.result`, so the end of
@@ -674,7 +673,7 @@ class SdkRunner:
     async def _emit(self, event: Event, sink: EventSink | None = None) -> None:
         """Hand one event to the sink; a sink that raises is logged, never propagated.
 
-        This is the runner's half of the sink contract (`calu.claude.runner.EventSink`): the
+        This is the runner's half of the sink contract (`calu.harness.api.EventSink`): the
         stream goes on, the next event is delivered, and the failed event is not delivered
         again. `sink_failures` counts the failures. Each one is logged at level "error". The
         traceback is included for the first three and for every `turn.result`, because a sink
@@ -965,8 +964,17 @@ class SdkRunner:
             raise ModelChangeFailed(f"Claude Code did not change the model: {exc}") from exc
 
     @property
-    def permission_mode(self) -> str | None:
-        """The main agent's permission mode (see `ClaudeRunner.permission_mode`).
+    def gate_budget_s(self) -> float | None:
+        """Maximum seconds `pre_tool_use` may take before Claude Code's hook times out.
+
+        Returns:
+            `float(HOOK_TIMEOUT_S)` (900.0 s).
+        """
+        return float(HOOK_TIMEOUT_S)
+
+    @property
+    def mode(self) -> str | None:
+        """The main agent's permission mode (see `Runner.mode`).
 
         Returns:
             The mode Claude Code last reported for the main agent (init and status messages,
@@ -975,7 +983,7 @@ class SdkRunner:
         """
         return self._modes.get(None) or self._expected_mode
 
-    async def set_permission_mode(self, mode: str) -> None:
+    async def set_mode(self, mode: str) -> None:
         """Switch Claude Code's permission mode through the SDK (`set_permission_mode`).
 
         Measured with CLI 2.1.319 (`spike_permission_mode_switch.py` in the branch

@@ -14,8 +14,8 @@ network is needed. The scripted conversations are those of `uitest/fake_server.p
 (`scenario: <name>` as the first message; anything else plays `tour`).
 
 With `FAKECALU_SCRIPT=<file>` every session plays that script instead (JSON as
-`calu.claude.FakeScript.load` reads it), for a test that needs its own steps, such as a
-command whose `"writes"` create files in the project.
+`calu.harness.adapters.fake.runner.FakeScript.load` reads it), for a test that needs its own
+steps, such as a command whose `"writes"` create files in the project.
 
 `--sudo` is not passed on to a fake: calu's `--sudo` runs the `calu` of its installation
 again. The same command line is `sudo fakecalu serve --user "$USER" --from-sudo`, which is what
@@ -38,8 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import fake_server  # uitest/fake_server.py: the scenarios and their runner
 
 import calu.cli
-from calu.claude import FakeRunner
-from calu.claude.fake_runner import FakeScript
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.run import run_session
 from calu.serve import serve
 from calu.testing import fake_models

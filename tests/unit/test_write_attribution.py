@@ -34,7 +34,7 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from calu.claude.fake_runner import FakeRunner
+from calu.harness.adapters.fake.runner import FakeRunner
 from calu.protocol.messages import ChatSendParams, CheckResult, TurnResult, UserInput
 from calu.session import Session
 from calu.session.found_changes import BY_COMMAND

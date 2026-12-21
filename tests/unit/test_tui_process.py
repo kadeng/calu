@@ -15,7 +15,7 @@ pytest.importorskip("textual")
 
 from textual.pilot import Pilot
 
-from calu.claude import FakeRunner
+from calu.harness.adapters.fake.runner import FakeRunner
 from calu.tui.app import CaluApp, TuiOptions
 from calu.tui.connection import protocol_connector
 from calu.tui.start import TuiExit, exit_lines, wants_full_screen

@@ -10,9 +10,9 @@ The owner's scenario of 2026-11-24:
 The subagent did nothing it was told not to do. The question is whether the edit checker,
 judging the subagent's edit, still sees the user's rule.
 
-The session is scripted (`calu.claude.fake_runner`), the checkers of the other routes are the
-rule-based fakes, and the edit checker is a spy that records its prompt and passes. Files are
-written below `tmp_path`, except the files two variables name. With `CALU_SHOW_CONTEXT=<file>`
+The session is scripted (`calu.harness.adapters.fake.runner`), the checkers of the other routes
+are the rule-based fakes, and the edit checker is a spy that records its prompt and passes. Files
+are written below `tmp_path`, except the files two variables name. With `CALU_SHOW_CONTEXT=<file>`
 set, the edit checker's prompt for the subagent's edit is written to that file, for a person
 to read. With `CALU_CASE_TRACE=<file>` set, the live test writes the prompts and answers of
 its real models to that file.

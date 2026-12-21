@@ -16,10 +16,10 @@ import anyio
 import pytest
 from claude_agent_sdk import ResultMessage, SystemMessage, UserMessage
 
-from calu.claude import FakeRunner, FakeScript
-from calu.claude.runner import NOT_FROM_USER, NOT_FROM_USER_LABEL, GateResult, StartRefused, Verdict
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import ClaudeConfig, SandboxConfig
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import NOT_FROM_USER, NOT_FROM_USER_LABEL, GateResult, StartRefused, Verdict
 from calu.protocol.messages import (
     AssistantText,
     ChatSendParams,
@@ -62,7 +62,7 @@ async def test_a_sink_that_fails_on_the_end_of_a_turn_is_logged_and_the_stream_g
         if isinstance(event, TurnResult):
             raise OSError(28, "No space left on device")
 
-    with caplog.at_level(logging.ERROR, logger="calu.claude.sdk_runner"):
+    with caplog.at_level(logging.ERROR, logger="calu.harness.adapters.claude.sdk_runner"):
         for _ in range(5):  # more often than the tracebacks of other events are kept
             await runner._forward(result_message(), sink)  # must not raise
     assert runner.sink_failures == 5
@@ -85,7 +85,7 @@ async def test_every_sink_failure_is_logged_as_an_error(
     async def sink(event: Event) -> None:
         raise BrokenPipeError("stdout is gone")
 
-    with caplog.at_level(logging.ERROR, logger="calu.claude.sdk_runner"):
+    with caplog.at_level(logging.ERROR, logger="calu.harness.adapters.claude.sdk_runner"):
         for index in range(6):
             await runner._emit(Log(message=f"line {index}"), sink)
     records = [r for r in caplog.records if "event sink raised" in r.getMessage()]
@@ -458,14 +458,14 @@ async def test_the_hook_answers_by_an_accepted_switch_before_its_report(tmp_path
 
     async def switch() -> None:
         """A client switches the mode; Claude Code's report has not arrived yet."""
-        await runner.set_permission_mode("default")
+        await runner.set_mode("default")
 
     out = await hook_answer(runner, SwitchDuringCheck(switch))
     assert out["permissionDecision"] == "allow"
     # Once the report arrives it is the mode in force, and a switch back is followed too.
     runner._mode_events("default")
     assert runner._mode_now(None, "auto") == "default"
-    await runner.set_permission_mode("auto")
+    await runner.set_mode("auto")
     assert runner._mode_now(None, "default") == "auto"
     # A subagent's mode is known only from its own hook input.
     assert runner._mode_now("sub-1", "plan") == "plan"
@@ -477,7 +477,7 @@ async def test_a_switch_the_user_made_gives_no_auto_mode_warning(tmp_path: Path)
     runner._sink = no_sink
     runner._options(AllowAll(), None)  # calu asks for auto mode
     runner._client = SwitchingClient()  # type: ignore[assignment]
-    await runner.set_permission_mode("acceptEdits")
+    await runner.set_mode("acceptEdits")
     _changed, line = runner._mode_events("acceptEdits")
     assert isinstance(line, Log)
     assert line.level == "info", line.message
@@ -491,6 +491,6 @@ async def test_a_switch_the_user_made_gives_no_auto_mode_warning(tmp_path: Path)
 
     # A switch to auto that Claude Code answers with another mode is a warning as well.
     runner._client = SwitchingClient()  # type: ignore[assignment]
-    await runner.set_permission_mode("auto")
+    await runner.set_mode("auto")
     _changed, line = runner._mode_events("acceptEdits")
     assert isinstance(line, Log) and line.level == "warning"

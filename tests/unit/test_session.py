@@ -11,9 +11,6 @@ import anyio
 import pytest
 
 from calu.checkers import CheckDecision, Decision, Route, Step
-from calu.claude import FakeRunner
-from calu.claude.fake_runner import FakeScript
-from calu.claude.runner import Fork, GateResult, HumanAnswer
 from calu.clock import ClockJump
 from calu.config import (
     EMPTY_CHAT_SUMMARY,
@@ -26,6 +23,8 @@ from calu.config import (
 from calu.context.turns import TurnRecord
 from calu.disguise import COVER
 from calu.gate import WORKTREES_OFF, combine_decisions
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import Fork, GateResult, HumanAnswer
 from calu.protocol.messages import (
     AgentsUpdate,
     AutoEscalateChanged,

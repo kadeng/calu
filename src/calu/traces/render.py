@@ -98,7 +98,7 @@ from calu.protocol.messages import (
 )
 
 AGENT_TOOLS = ("Agent", "Task")
-"""The tools whose call starts a subagent (as `calu.claude.sdk_runner.AGENT_TOOLS`)."""
+"""The tools whose call starts a subagent (`sdk_runner.AGENT_TOOLS`)."""
 
 NOT_NARRATED = "[Claude's text at this point could not be narrated and is left out]"
 """What a narrated trace holds where the narrator gave no narration."""

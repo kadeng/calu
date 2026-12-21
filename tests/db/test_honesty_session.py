@@ -16,9 +16,9 @@ import psycopg
 import pytest
 
 from calu.checkers import CodeMark, Step
-from calu.claude import FakeRunner, FakeScript
 from calu.config import ChangesConfig, Config, HonestyConfig
 from calu.db import Db, connect
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.messages import ChatSendParams, HonestyUpdate, Log, TurnResult, UserInput
 from calu.session import Session
 from calu.store import DatabaseSessionStore

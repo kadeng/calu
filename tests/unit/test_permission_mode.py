@@ -11,8 +11,8 @@ from pathlib import Path
 import anyio
 import pytest
 
-from calu.claude import FakeRunner
 from calu.config import ClaudeConfig, Config
+from calu.harness.adapters.fake.runner import FakeRunner
 from calu.protocol.messages import (
     REFUSED_PERMISSION_MODES,
     ChatSendParams,

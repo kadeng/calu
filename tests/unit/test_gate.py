@@ -14,10 +14,10 @@ import calu.escalations as escalations_module
 import calu.gate as gate_module
 from calu.changes import SnapshotError
 from calu.checkers import Route, Step
-from calu.claude.runner import GateResult, HumanAnswer, Verdict
-from calu.claude.sdk_runner import HOOK_TIMEOUT_S
 from calu.config import ChangesConfig, Config
 from calu.disguise import COVER
+from calu.harness.adapters.claude.sdk_runner import HOOK_TIMEOUT_S
+from calu.harness.api import GateResult, HumanAnswer, Verdict
 from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,

@@ -8,6 +8,7 @@ with `SubagentHandback`; both run the result checker (`_review`).
 """
 
 import re
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import anyio
@@ -24,16 +25,15 @@ from calu.checkers import (
     SubagentTask,
 )
 from calu.checkers.render import safe_name
-from calu.claude.runner import GateResult, Verdict, runs_in_background
-from calu.claude.sdk_runner import AGENT_TOOLS
 from calu.context import StepRecord
 from calu.disguise import disguise_within
 from calu.escalations import NOBODY_ASKED as NOBODY_ASKED
+from calu.harness.api import GateResult, Verdict
 from calu.protocol.messages import CheckResult as CheckResultEvent
 from calu.protocol.messages import Log
 from calu.recorder import model_name
 from calu.session import configuration, events, found_changes, tool_gate
-from calu.session.shared import log
+from calu.session.shared import AGENT_TOOLS, log
 from calu.store import CheckerRun, StepDecision
 
 if TYPE_CHECKING:
@@ -88,7 +88,7 @@ report (requirement 51)."""
 
 HANDBACK_REPORT_CHARS = 240_000
 """The longest handed-back report the result checker reads, as for a final result
-(`calu.claude.sdk_runner.SUBAGENT_RESULT_CHARS`)."""
+(`calu.harness.adapters.claude.sdk_runner.SUBAGENT_RESULT_CHARS`)."""
 
 
 def _message_text(tool_input: dict[str, Any]) -> str:
@@ -478,6 +478,21 @@ def _reviews_task(session: Session, step: Step) -> bool:
     return True
 
 
+def _runs_in_background(agent_input: Mapping[str, Any]) -> bool:
+    """Tell whether an Agent call runs in the background from its input (replaced in S5).
+
+    Args:
+        agent_input: Raw Agent tool input mapping.
+
+    Returns:
+        False when `run_in_background` is false, 0 or "false"/"0"/"no"; True otherwise.
+    """
+    value = agent_input.get("run_in_background")
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no")
+    return value is None or bool(value)
+
+
 async def _review_task(session: Session, step: Step) -> CheckDecision:
     """Review what Claude tells a subagent, before the subagent gets it; never raises.
 
@@ -504,7 +519,7 @@ async def _review_task(session: Session, step: Step) -> CheckDecision:
             description=str(step.tool_input.get("description") or ""),
             prompt=str(step.tool_input.get("prompt") or ""),
             kind="start",
-            background=runs_in_background(step.tool_input),
+            background=_runs_in_background(step.tool_input),
             narration=step.narration,
         )
         who = f"Task for subagent {safe_name(step.tool_use_id or 'new')}"

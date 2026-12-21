@@ -118,7 +118,7 @@ def test_a_conversation_is_continued_only_in_its_own_folder(
 ) -> None:
     from datetime import UTC, datetime
 
-    from calu.claude.transcripts import Transcript
+    from calu.harness.adapters.claude.transcripts import Transcript
 
     root = projects_dir(tmp_path)
     known = "0b2a6a8e-3c1d-4f5e-9a7b-1c2d3e4f5a6b"

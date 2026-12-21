@@ -22,8 +22,8 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.call_locks import OUTSIDE_CHANGED, CallLocks, shared_space
 from calu.checkers import Step
-from calu.claude.runner import HumanAnswer
 from calu.config import Config, LockingConfig
+from calu.harness.api import HumanAnswer
 from calu.locking import GLOBAL_KEY, LockTimeouts, RWLockingScheme
 from calu.protocol.messages import CheckResult, EscalationRequest, Log, ToolResult
 from calu.session import Session, events, tool_gate
@@ -599,7 +599,7 @@ async def test_a_second_check_without_time_left_asks_a_person(
             await scene.started.wait()
         other.edit_in_worktree(root, path=str(scene.hello)).release()
         # The hook's time is used up when the first check answers.
-        monkeypatch.setattr(tool_gate, "HOOK_TIMEOUT_S", 0.0)
+        monkeypatch.setattr(tool_gate, "_gate_budget_s", lambda _session: 0.0)
         scene.go.set()
     assert results[0].verdict.value == "ask"
     assert "The second check did not finish" in results[0].reason

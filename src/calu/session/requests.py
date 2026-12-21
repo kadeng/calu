@@ -20,18 +20,18 @@ import anyio
 from calu import __version__, conversation_settings
 from calu.checkers import Step
 from calu.checkers.tools import StepTime
-from calu.claude.runner import (
+from calu.clock import ClockJump
+from calu.comments import Comment, format_comment, map_selection
+from calu.comments.mapping import excerpt, split_lines
+from calu.context.foreign import RELAY_TEMPLATE as RELAY_TEMPLATE
+from calu.escalations import EscalationError
+from calu.harness.api import (
     ModelChangeFailed,
     PermissionModeChangeFailed,
     SideQuestionFailed,
     UsageReport,
     joined_run,
 )
-from calu.clock import ClockJump
-from calu.comments import Comment, format_comment, map_selection
-from calu.comments.mapping import excerpt, split_lines
-from calu.context.foreign import RELAY_TEMPLATE as RELAY_TEMPLATE
-from calu.escalations import EscalationError
 from calu.logfile import one_line
 from calu.protocol.messages import (
     REFUSED_PERMISSION_MODES,
@@ -562,7 +562,7 @@ async def usage_panel(session: Session) -> UsagePanelResult:
     """Return what a client's usage panel shows (`usage.panel`, agent/records/PLAN.md D248).
 
     Claude Code's `/usage` text and the account's limits are read with control requests
-    (`ClaudeRunner.usage_report`), not sent as a chat message: no turn starts, nothing is
+    (`Runner.usage_report`), not sent as a chat message: no turn starts, nothing is
     recorded in the history, no event is published, and the checkers see nothing of it.
     The limits kept from Claude Code's reports are not changed by it.
 
@@ -774,7 +774,7 @@ async def set_permission_mode(session: Session, mode: str, client: str = "unknow
     reports = session._mode_reports
     session._mode_request = (mode, client)
     try:
-        await runner.set_permission_mode(mode)
+        await runner.set_mode(mode)
     except PermissionModeChangeFailed as exc:
         await session.recorder.attempt(
             "recording that Claude Code refused a permission mode",

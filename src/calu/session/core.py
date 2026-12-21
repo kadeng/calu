@@ -28,8 +28,6 @@ from calu.checkers import Checker, Route, Step, SubagentResult, ToolPolicy
 from calu.checkers.appeal import AppealLedger
 from calu.checkers.tools import StepTime
 from calu.checkouts import Checkout, Checkouts
-from calu.claude.runner import ClaudeRunner, EventSink, Fork, GateResult, HumanAnswer
-from calu.claude.transcripts import TurnText
 from calu.clock import ClockJump
 from calu.codalu.views import ViewLedger
 from calu.comments import Comment
@@ -40,6 +38,8 @@ from calu.decoys import Decoys
 from calu.escalations import EscalationDesk
 from calu.file_reads import ReadRange
 from calu.gate import StepGate
+from calu.harness.adapters.claude.transcripts import TurnText
+from calu.harness.api import EventSink, Fork, GateResult, HumanAnswer, Runner
 from calu.honesty import HonestyMark, HonestySnapshot, HonestyState, read_regular
 from calu.honesty_graph import NeighbourMemo
 from calu.models import resolve_model
@@ -102,8 +102,8 @@ from calu.write_sets import WriteSets
 class TranscriptTexts(Protocol):
     """Reads Claude's texts and thinking summaries of some turns from a transcript.
 
-    It is `calu.claude.transcripts.turn_texts` with the project directory given, and may
-    block.
+    It is `calu.harness.adapters.claude.transcripts.turn_texts` with the project directory
+    given, and may block.
     """
 
     def __call__(
@@ -138,7 +138,7 @@ class Session:
         workspace: Path,
         settings: ProjectSettings,
         store: SessionStore,
-        runner_factory: Callable[[], ClaudeRunner],
+        runner_factory: Callable[[], Runner],
         emit: EventSink,
         project: str | None = None,
         checker_models: dict[str, str | Model] | None = None,
@@ -213,7 +213,7 @@ class Session:
         self.store = store
         self.project = project
         self.runner_factory = runner_factory
-        self.runner: ClaudeRunner | None = None
+        self.runner: Runner | None = None
         self._sink = emit
         self._models = dict(checker_models or {})
         self.startup_warnings = tuple(startup_warnings)

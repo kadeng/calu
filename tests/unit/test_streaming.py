@@ -7,8 +7,8 @@ import pytest
 from claude_agent_sdk import AssistantMessage, TextBlock
 from claude_agent_sdk.types import StreamEvent
 
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import ClaudeConfig
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.protocol.messages import (
     AssistantDelta,
     AssistantText,

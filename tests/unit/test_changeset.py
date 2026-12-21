@@ -20,8 +20,8 @@ from calu.checkers.changeset import (
     resolve_long_option,
     without_binary_content,
 )
-from calu.claude.runner import Verdict
 from calu.config import AutoEscalate, Config
+from calu.harness.api import Verdict
 from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,

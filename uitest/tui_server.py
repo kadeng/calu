@@ -41,7 +41,7 @@ from typing import Any
 import fake_server  # the sibling module: this file is run as a script from `uitest/`
 from fake_server import bash, edit
 
-from calu.claude.fake_runner import FakeScript
+from calu.harness.adapters.fake.runner import FakeScript
 
 LONG_TURNS = 60
 """Scenario `long`: how many scripted turns it has."""

@@ -11,8 +11,8 @@ import anyio
 import pytest
 
 from calu.bus import Bus
-from calu.claude import FakeRunner, FakeScript
 from calu.config import Config
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.client import ProtocolClient, RequestFailed, connect
 from calu.protocol.server import SessionServer
 from calu.session import Session

@@ -16,8 +16,8 @@ import pytest
 from anyio.abc import TaskGroup
 
 from calu import serve, session_requests
-from calu.claude import FakeRunner, FakeScript
 from calu.config import Config, ServeConfig
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.messages import Log
 from calu.run import both
 from calu.serve import Occupant, ServeOptions, Server

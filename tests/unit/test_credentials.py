@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from calu import preflight
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import CheckerConfig, ClaudeConfig, Config, load_secrets
 from calu.credentials import (
     CorruptStore,
@@ -17,6 +16,7 @@ from calu.credentials import (
     default_path,
     wipe,
 )
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
 
 
 def test_save_and_load_round_trip(store: CredentialStore) -> None:
