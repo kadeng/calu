@@ -16,19 +16,18 @@ from typing import Any
 import pytest
 
 from calu.checkers.model import Step
-from calu.checkers.policy import (
-    EDIT_TOOLS,
-    KNOWN_TOOLS,
-    READ_ONLY_TOOLS,
-    SHELL_TOOLS,
-    Route,
-    unknown_tools,
-)
-from calu.checkers.tool_docs import TOOL_DOCS
-from calu.checkers.tool_docs import describe as legacy_describe
+from calu.checkers.policy import Route, unknown_tools
 from calu.config import ClaudeConfig, Config, SandboxConfig
 from calu.context.foreign import own_words
-from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
+from calu.harness.adapters.claude.tool_docs import TOOL_DOCS
+from calu.harness.adapters.claude.tool_docs import describe as legacy_describe
+from calu.harness.adapters.claude.vocabulary import (
+    CLAUDE_EDIT_TOOLS,
+    CLAUDE_KNOWN_TOOLS,
+    CLAUDE_READ_ONLY_TOOLS,
+    CLAUDE_SHELL_TOOLS,
+    CLAUDE_VOCABULARY,
+)
 from calu.harness.api import (
     FileChange,
     Flag,
@@ -339,16 +338,16 @@ def test_claude_vocabulary_table(
 
 
 def test_every_known_and_documented_tool_has_consistent_flags() -> None:
-    assert CLAUDE_VOCABULARY.known_tools() == KNOWN_TOOLS
-    for name in READ_ONLY_TOOLS:
+    assert CLAUDE_VOCABULARY.known_tools() == CLAUDE_KNOWN_TOOLS
+    for name in CLAUDE_READ_ONLY_TOOLS:
         call = CLAUDE_VOCABULARY.call(name, {})
         assert Flag.UNCHECKED_BY_DEFAULT in call.flags, name
         assert Flag.WRITES_NO_PROJECT_FILE in call.flags, name
-    for name in EDIT_TOOLS:
+    for name in CLAUDE_EDIT_TOOLS:
         call = CLAUDE_VOCABULARY.call(name, {"file_path": "x.py", "notebook_path": "x.ipynb"})
         assert call.kind is ToolKind.EDIT, name
         assert call.change is not None, name
-    for name in SHELL_TOOLS:
+    for name in CLAUDE_SHELL_TOOLS:
         call = CLAUDE_VOCABULARY.call(name, {"command": "echo hi"})
         assert call.kind is ToolKind.COMMAND, name
         assert call.command is not None, name

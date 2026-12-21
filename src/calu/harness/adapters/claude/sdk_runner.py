@@ -57,7 +57,7 @@ from claude_agent_sdk.types import (
 )
 
 from calu.checkers.model import Step
-from calu.checkers.policy import SHELL_TOOLS, Route, unknown_tools
+from calu.checkers.policy import Route, unknown_tools
 from calu.checkers.result_checker import SubagentResult
 from calu.config import ClaudeConfig, PermissionMode, claude_cli_path
 from calu.context.foreign import (
@@ -67,6 +67,7 @@ from calu.context.foreign import (
 )
 from calu.files import skill_file
 from calu.harness.adapters.claude.helpers import hook_decision, runs_in_background
+from calu.harness.adapters.claude.vocabulary import CLAUDE_SHELL_TOOLS
 from calu.harness.api.runner import (
     NOT_FROM_USER,
     EventSink,
@@ -1121,7 +1122,10 @@ class SdkRunner:
             output: dict[str, Any] = {"hookEventName": "PreToolUse"}
             if result.context:
                 output["additionalContext"] = result.context  # verified: Claude reads it
-            if result.verdict in (Verdict.PASS, Verdict.ALLOW) and step.tool_name in SHELL_TOOLS:
+            if (
+                result.verdict in (Verdict.PASS, Verdict.ALLOW)
+                and step.tool_name in CLAUDE_SHELL_TOOLS
+            ):
                 # The settings files can change while a session runs, and Claude Code reads
                 # them again. A command runs only while calu is sure of the sandbox.
                 blockers = self._sandbox_blockers()

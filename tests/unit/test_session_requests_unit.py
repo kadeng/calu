@@ -13,7 +13,7 @@ from calu import session_requests
 pytestmark = pytest.mark.anyio
 
 ROW = (
-    5, "h", "u", "/p", "new", None, None, None, None, None, None, "", "claimed", None, "",
+    5, "h", "u", "/p", "new", None, None, None, None, None, None, "", "claimed", None, "", None,
 )  # fmt: skip
 """A claimed request as `SELECT {COLUMNS}` returns it."""
 

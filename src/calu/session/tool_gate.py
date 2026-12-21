@@ -11,7 +11,7 @@ a person. The module also says which checkouts a step belongs to (`step_checkout
 
 import contextlib
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +20,6 @@ import anyio
 
 from calu import debuglog
 from calu.checkers import CheckDecision, Checker, CheckOutcome, Decision, Route, Step
-from calu.checkers.policy import EDIT_TOOLS, HANDBACK_TOOL, READ_ONLY_TOOLS, SHELL_TOOLS
 from calu.checkers.render import changed_lines, edited_file, safe_name
 from calu.checkers.shell import parse_command
 from calu.checkouts import Checkout, run_paths, worktree_name
@@ -29,7 +28,7 @@ from calu.dependents import ContractChange
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
 from calu.gate import GATE_BUDGET_S, Decided, PendingNarration, unrecorded
-from calu.harness.api import GateResult, HumanAnswer, Verdict
+from calu.harness.api import Flag, GateResult, HumanAnswer, Question, ToolKind, Verdict
 from calu.ignored_files import written_paths
 from calu.protocol.messages import CheckResult as CheckResultEvent
 from calu.protocol.messages import EditDiff, HonestyFileStatus, HonestyUnitStatus, Log
@@ -104,13 +103,13 @@ context and in the stored turn that every history view shows. `questions` is wha
 (`question_lines`), `answer` the user's own text (the chosen options and any free text)."""
 
 
-def question_lines(tool_input: dict[str, Any]) -> str:
-    """Render the questions of an `AskUserQuestion` call for the record of the user's answer.
+def question_lines(source: Sequence[Question] | Mapping[str, Any]) -> str:
+    """Render the questions of a `ToolKind.QUESTION` call for the record of the user's answer.
 
     An answer alone ("Spaces", "Option 2") says nothing without its question, and the answers
     are authoritative input for the requirements. So the record keeps each question with its
-    header and its options. The input is Claude's and is read defensively: entries that are not
-    objects are skipped.
+    header and its options. Accepts either decoded `Question` records or a raw input mapping
+    carrying `"questions"`.
 
     Example: one question with the header "Indentation" and two options gives
 
@@ -118,34 +117,51 @@ def question_lines(tool_input: dict[str, Any]) -> str:
         Options: Tabs (tab characters); Spaces (space characters)
 
     Args:
-        tool_input: The input of the `AskUserQuestion` call.
+        source: Sequence of `Question` objects, or raw question tool input mapping.
 
     Returns:
         One "Question ..." line per question, each followed by an "Options ..." line if it has
         options ("Options, several may be chosen: ..." for a multiple choice), the questions
-        separated by a blank line. "Question: (not recorded)" if the input holds no question.
+        separated by a blank line. "Question: (not recorded)" if no question is present.
     """
-    questions = tool_input.get("questions")
     blocks: list[str] = []
-    for question in questions if isinstance(questions, list) else []:
-        if not isinstance(question, dict):
-            continue
-        header = str(question.get("header") or "").strip()
-        text = str(question.get("question") or "").strip() or "(no text)"
-        lines = [f"Question ({header}): {text}" if header else f"Question: {text}"]
-        options = question.get("options")
-        shown: list[str] = []
-        for option in options if isinstance(options, list) else []:
-            if not isinstance(option, dict):
+    if isinstance(source, Mapping):
+        questions = source.get("questions")
+        for question in questions if isinstance(questions, list) else []:
+            if not isinstance(question, dict):
                 continue
-            label = str(option.get("label") or "").strip()
-            description = str(option.get("description") or "").strip()
-            if label:
-                shown.append(f"{label} ({description})" if description else label)
-        if shown:
-            several = ", several may be chosen" if question.get("multiSelect") is True else ""
-            lines.append(f"Options{several}: " + "; ".join(shown))
-        blocks.append("\n".join(lines))
+            header = str(question.get("header") or "").strip()
+            text = str(question.get("question") or "").strip() or "(no text)"
+            lines = [f"Question ({header}): {text}" if header else f"Question: {text}"]
+            options = question.get("options")
+            shown: list[str] = []
+            for option in options if isinstance(options, list) else []:
+                if not isinstance(option, dict):
+                    continue
+                label = str(option.get("label") or "").strip()
+                description = str(option.get("description") or "").strip()
+                if label:
+                    shown.append(f"{label} ({description})" if description else label)
+            if shown:
+                several = ", several may be chosen" if question.get("multiSelect") is True else ""
+                lines.append(f"Options{several}: " + "; ".join(shown))
+            blocks.append("\n".join(lines))
+    else:
+        for question in source:
+            header = question.header.strip()
+            text = question.question.strip() or "(no text)"
+            lines = [f"Question ({header}): {text}" if header else f"Question: {text}"]
+            shown = [
+                f"{opt.label.strip()} ({opt.description.strip()})"
+                if opt.description.strip()
+                else opt.label.strip()
+                for opt in question.options
+                if opt.label.strip()
+            ]
+            if shown:
+                several = ", several may be chosen" if question.multi_select else ""
+                lines.append(f"Options{several}: " + "; ".join(shown))
+            blocks.append("\n".join(lines))
     return "\n\n".join(blocks) if blocks else "Question: (not recorded)"
 
 
@@ -212,16 +228,6 @@ def _same_text(one: str, other: str) -> bool:
         True when both give the same words in lower case.
     """
     return one.lower().split() == other.lower().split()
-
-
-WRITES_NO_PROJECT_FILE = READ_ONLY_TOOLS | frozenset(
-    {"WebSearch", "WebFetch", "AskUserQuestion", "ExitWorktree", HANDBACK_TOOL}
-)
-"""Tools of Claude Code that write no file of a checkout: after such a call no background
-review of changed files is due (`tool_gate._enter_scope` has the rule for every tool).
-`ExitWorktree` may remove a worktree and writes nothing in one that stays. A tool named
-neither here nor in `EDIT_TOOLS` or `SHELL_TOOLS` may write anything. Examples are an MCP
-tool and a tool calu does not know. Such a tool counts as writing in its own checkouts."""
 
 
 PAUSE_HOOK_MARGIN_S = 60.0
@@ -353,9 +359,9 @@ def step_checkouts(session: Session, step: Step) -> list[Checkout]:
     cwd = Path(step.cwd or session.workspace)
     directories: list[Path] = []
     run: list[Path] = []
-    command = step.tool_input.get("command")
-    if step.tool_name in SHELL_TOOLS and isinstance(command, str) and command:
-        parsed = parse_command(command, cwd)
+    call = step.call
+    if call.kind is ToolKind.COMMAND and call.command is not None and call.command.line:
+        parsed = parse_command(call.command.line, cwd)
         directories, run = parsed.directories, run_paths(parsed)
     return session.checkouts.step_checkouts(cwd, directories, run)
 
@@ -368,14 +374,13 @@ def _edit_checkout(session: Session, step: Step) -> Checkout | None:
         step: The tool call.
 
     Returns:
-        The checkout of its `file_path` or `notebook_path`, relative to the call's working
-        directory; None for another tool, a call without a path, and a file outside every
-        checkout.
+        The checkout of its target file, relative to the call's working directory; None for
+        another tool, a call without a path, and a file outside every checkout.
     """
-    raw = step.tool_input.get("file_path") or step.tool_input.get("notebook_path")
-    if step.tool_name not in EDIT_TOOLS or not isinstance(raw, str) or not raw:
+    call = step.call
+    if call.kind is not ToolKind.EDIT or call.change is None or not call.change.path:
         return None
-    return session.checkouts.of(Path(step.cwd or session.workspace) / raw)
+    return session.checkouts.of(Path(step.cwd or session.workspace) / call.change.path)
 
 
 def _written_checkouts(session: Session, step: Step) -> list[Checkout]:
@@ -396,10 +401,10 @@ def _written_checkouts(session: Session, step: Step) -> list[Checkout]:
         UnicodeEncodeError: If the command holds a lone surrogate, which the parser cannot
             encode. The error reaches the call's check.
     """
-    command = step.tool_input.get("command")
-    if step.tool_name not in SHELL_TOOLS or not isinstance(command, str) or not command:
+    call = step.call
+    if call.kind is not ToolKind.COMMAND or call.command is None or not call.command.line:
         return []
-    paths = written_paths(command, Path(step.cwd or session.workspace))
+    paths = written_paths(call.command.line, Path(step.cwd or session.workspace))
     found = [session.checkouts.of(path) for path in sorted(paths)]
     return list(dict.fromkeys(checkout for checkout in found if checkout is not None))
 
@@ -450,28 +455,29 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
         (`_note_contents_before`): `own`, then those of the paths it writes. `own` for
         every other tool.
     """
+    call = step.call
     edited = await anyio.to_thread.run_sync(partial(_edit_checkout, session), step)
     aimed = await anyio.to_thread.run_sync(partial(_written_checkouts, session), step)
     reached: list[Checkout] = list(dict.fromkeys([*own, *aimed]))
     touched: list[Checkout] = list(dict.fromkeys([*reached, *([edited] if edited else [])]))
     await anyio.to_thread.run_sync(partial(honesty_states._use_checkouts, session), touched)
     # Where the agent works now: a review it asks for judges these checkouts.
-    mine = [edited] if step.tool_name in EDIT_TOOLS and edited is not None else list(own)
+    mine = [edited] if call.kind is ToolKind.EDIT and edited is not None else list(own)
     session._agent_checkouts[step.agent_id] = tuple(checkout.root for checkout in mine)
-    if step.tool_name in EDIT_TOOLS:
+    if call.kind is ToolKind.EDIT:
         # Who edited or ran a command in a worktree last gets the note about a change
         # there that no call explains (`calu.write_log`, rule 4).
         session._run_state.writes.worked(step.agent_id, [(edited or session.checkouts.main).root])
-    elif step.tool_name in SHELL_TOOLS:
+    elif call.kind is ToolKind.COMMAND:
         session._run_state.writes.worked(step.agent_id, [checkout.root for checkout in own])
     if not step.tool_use_id:
         return reached
-    if step.tool_name in EDIT_TOOLS:
+    if call.kind is ToolKind.EDIT:
         # A file outside every checkout is judged by the main checkout's state.
         writes = [edited if edited is not None else session.checkouts.main]
-    elif step.tool_name in SHELL_TOOLS:
+    elif call.kind is ToolKind.COMMAND:
         writes = reached
-    elif step.tool_name in WRITES_NO_PROJECT_FILE:
+    elif Flag.WRITES_NO_PROJECT_FILE in call.flags:
         writes = []
     else:
         writes = list(own)
@@ -536,7 +542,7 @@ async def pre_tool_use(session: Session, step: Step) -> GateResult:
         BaseException: The cancellation of the hook, or another exception that is no
             `Exception` (a keyboard interrupt, the end of the process).
     """
-    if step.tool_name == HANDBACK_TOOL and step.agent_id is not None:
+    if step.call.kind is ToolKind.AGENT_REPORT and step.agent_id is not None:
         return await subagents._handback(session, step)
     started = time.monotonic()
     session.locks.issue(step)  # its place in its agent's order, before its check (D276)
@@ -667,19 +673,18 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
         await found_changes._note_call_begins(session, step, reached)
         # An edit is judged in the checkout of its file, whatever its working directory
         # is: the checkers read that checkout as the step's, also while honesty is off.
+        call = step.call
         edited = (
             await anyio.to_thread.run_sync(partial(_edit_checkout, session), step)
-            if step.tool_name in EDIT_TOOLS
+            if call.kind is ToolKind.EDIT
             else None
         )
         step.checkout, step.other_checkouts = session.checkouts.header(
             own if edited is None else [edited]
         )
-        if step.tool_name == "Bash":
-            step.sandbox = session.config.claude.sandbox.outside_reason(
-                str(step.tool_input.get("command", "")),
-                step.tool_input.get("dangerouslyDisableSandbox") is True,
-            )
+        isolation = session._harness.tools.isolation_note(call, session.config)
+        if isolation:
+            step.sandbox = isolation
         step.generated = await anyio.to_thread.run_sync(session.gate.generated_named, step)
         step_id = await session.recorder.add_step(step)
         expected = await dependents._expect_edit(session, step)
@@ -1376,7 +1381,7 @@ async def _ask(session: Session, step: Step) -> Asked:
         # stored history, and these answers decide requirements.
         session.context.user_input(
             QUESTION_ANSWER_TEMPLATE.format(
-                questions=question_lines(step.tool_input),
+                questions=question_lines(step.call.questions),
                 answer=asked.answer.answer.strip(),
             )
         )

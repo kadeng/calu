@@ -22,11 +22,11 @@ import anyio
 
 from calu import dirty_files
 from calu.checkers import Step
-from calu.checkers.policy import EDIT_TOOLS, SHELL_TOOLS
 from calu.checkers.render import inline
 from calu.checkouts import Checkout
 from calu.decoys import is_project_decoy
 from calu.disguise import disguise
+from calu.harness.api import ToolKind
 from calu.honesty import GitError, expected_edit, read_regular
 from calu.logfile import one_line
 from calu.protocol.messages import Log
@@ -428,15 +428,15 @@ async def _note_call_begins(session: Session, step: Step, reached: Sequence[Chec
     if step.agent_id is not None:
         session._ended_agents.discard(step.agent_id)
     writes = session._run_state.writes
-    raw = step.tool_input.get("file_path") or step.tool_input.get("notebook_path")
+    call = step.call
     try:
         if not step.tool_use_id:
             return
-        if step.tool_name in SHELL_TOOLS:
+        if call.kind is ToolKind.COMMAND:
             roots = [checkout.root for checkout in reached]
             writes.command_begins(step.tool_use_id, step.agent_id, roots)
-        elif step.tool_name in EDIT_TOOLS and isinstance(raw, str) and raw:
-            target = Path(step.cwd or session.workspace) / raw
+        elif call.kind is ToolKind.EDIT and call.change is not None and call.change.path:
+            target = Path(step.cwd or session.workspace) / call.change.path
 
             def look() -> tuple[str, str | None, str | None]:
                 """Read the file and predict the edit.
@@ -447,7 +447,7 @@ async def _note_call_begins(session: Session, step: Step, reached: Sequence[Chec
                 """
                 before, data = session._content_of(target)
                 after = (
-                    expected_edit(step.tool_name, step.tool_input, data)
+                    expected_edit(step.tool_name, step.tool_input, data, step.harness)
                     if before is not None
                     else None
                 )
@@ -461,7 +461,7 @@ async def _note_call_begins(session: Session, step: Step, reached: Sequence[Chec
                 file,
                 before if before is not None else ABSENT,
                 predicted,
-                whole=step.tool_name == "Write",
+                whole=call.change.whole is not None,
             )
     except Exception:
         log.exception("entering a tool call in the write log failed")
@@ -854,7 +854,7 @@ async def _note_contents_before(
     cfg = session.config.honesty
     edits = session.config.changes.check_command_edits
     if (
-        step.tool_name not in SHELL_TOOLS
+        step.call.kind is not ToolKind.COMMAND
         or not step.tool_use_id
         or session.config.auto_escalate.unchecked
     ):
@@ -1103,16 +1103,18 @@ async def _note_edit_before(session: Session, step: Step) -> None:
         session: The session.
         step: The tool call whose check begins.
     """
-    raw = step.tool_input.get("file_path")
+    call = step.call
     if (
-        step.tool_name not in EDIT_TOOLS
-        or not raw
+        call.kind is not ToolKind.EDIT
+        or call.change is None
+        or not call.change.text_edit
+        or not call.change.path
         or not step.tool_use_id
         or session.config.changes.check_edits != "after"
         or session.config.auto_escalate.unchecked
     ):
         return
-    target = (Path(step.cwd or session.workspace) / str(raw)).resolve()
+    target = (Path(step.cwd or session.workspace) / call.change.path).resolve()
 
     def text() -> str:
         """Read the file as it is before the edit.

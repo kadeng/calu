@@ -16,8 +16,8 @@ import pytest
 from calu.checkers import Step
 from calu.checkers.model import Decision
 from calu.checkers.render import render_step
-from calu.checkers.tool_docs import TOOL_DOCS, describe
 from calu.config import Config, Unsupervised
+from calu.harness.adapters.claude.tool_docs import TOOL_DOCS, describe
 from calu.testing import fake_models, fixed_checker
 from calu.unsupervised import kind_of, line
 from tests.unit.helpers import make_session

@@ -71,6 +71,8 @@ def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
     """
     if not inputs:
         return None
+    from calu.context.turns import TurnRecord
+
     shown = inputs[-MAX_INPUTS:]
     lines = [
         "This conversation was started in Claude Code without calu and is continued here. "

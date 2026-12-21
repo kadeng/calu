@@ -20,11 +20,11 @@ from typing import TYPE_CHECKING, Any
 import anyio
 
 from calu.checkers import CodeMark, Decision, Route, Step
-from calu.checkers.policy import EDIT_TOOLS, SHELL_TOOLS
 from calu.checkouts import Checkout, checkout_name, worktree_name
 from calu.config import COMMIT_ENFORCING
 from calu.dependents import ContractChange
 from calu.gate import Decided
+from calu.harness.api import ToolKind
 from calu.honesty import (
     NOTE_LIMIT,
     ExcludedFiles,
@@ -260,7 +260,7 @@ def _watches_ignored(session: Session, step: Step) -> bool:
         watched for a command that writes or runs it.
     """
     cfg = session.config.honesty
-    return cfg.mode == "enforce" and not cfg.exclude_ignored and step.tool_name in SHELL_TOOLS
+    return cfg.mode == "enforce" and not cfg.exclude_ignored and step.call.kind is ToolKind.COMMAND
 
 
 def _watch_ignored(session: Session, step: Step) -> None:
@@ -882,9 +882,9 @@ def _keep_honesty(
         and ((run.decision.marks_dirty and not at_once) or run.decision.marks_clean)
     ]
     edit_path: str | None = None
-    if step.tool_name in EDIT_TOOLS:
-        raw = step.tool_input.get("file_path") or step.tool_input.get("notebook_path")
-        edit_path = str(Path(step.cwd or session.workspace) / raw) if raw else None
+    call = step.call
+    if call.kind is ToolKind.EDIT and call.change is not None and call.change.path:
+        edit_path = str(Path(step.cwd or session.workspace) / call.change.path)
     checked = (
         decided.route is Route.EDIT
         and any(checker.judges_honesty for checker, _run in decided.runs)

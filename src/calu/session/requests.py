@@ -853,7 +853,7 @@ async def send_chat(session: Session, params: ChatSendParams) -> None:
         )
     if params.to != "main":
         agent = events._find_agent(session, params.to)
-        text = RELAY_TEMPLATE.format(
+        text = session._harness.tools.relay_instruction(
             name=agent.description or agent.agent_id,
             to=agent.sdk_agent_id or agent.agent_id,
             text=params.text,

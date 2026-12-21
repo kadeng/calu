@@ -55,8 +55,9 @@ import yaml
 from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
 from calu.checkers.model import Decision
-from calu.checkers.policy import EDIT_TOOLS
 from calu.db import Db
+from calu.harness import registry as harness_registry
+from calu.harness.api import ToolKind
 
 CheckerName = Literal["command", "edit", "changeset", "subagent", "honesty", "honesty-review"]
 """The checkers an evaluation can measure.
@@ -453,10 +454,12 @@ async def cases_from_escalations(db: Db, limit: int = 500) -> list[EvalCase]:
         files = context.get("files")
         human = Decision.ALLOW if state == "allowed" else Decision.DENY
         try:
+            harness_name = str(context.get("harness") or "claude")
+            call = harness_registry.get(harness_name).tools.call(tool_name, tool_input)
             cases.append(
                 EvalCase(
                     name=f"escalation-{escalation_id}",
-                    checker="edit" if tool_name in EDIT_TOOLS else "command",
+                    checker="edit" if call.kind is ToolKind.EDIT else "command",
                     tool_name=tool_name,
                     tool_input=tool_input,
                     files=files if isinstance(files, dict) else {},

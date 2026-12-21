@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING
 import anyio
 
 from calu.checkers import Checker, CheckOutcome, Step
-from calu.checkers.policy import EDIT_TOOLS
 from calu.checkouts import Checkout
 from calu.config import default_model
 from calu.dependents import ContractChange, Dependents, contract_changes, find_dependents, parses
+from calu.harness.api import ToolKind
 from calu.honesty import expected_edit, read_regular
 from calu.models import resolve_model
 from calu.protocol.messages import Log
@@ -74,10 +74,16 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
         `honesty.mode` is not "off"; None for every other call, and if the computation
         failed (the file is then unreviewed after the edit).
     """
-    raw = step.tool_input.get("file_path")
-    if session.config.honesty.mode == "off" or step.tool_name not in EDIT_TOOLS or not raw:
+    call = step.call
+    if (
+        session.config.honesty.mode == "off"
+        or call.kind is not ToolKind.EDIT
+        or call.change is None
+        or not call.change.text_edit
+        or not call.change.path
+    ):
         return None
-    path = Path(step.cwd or session.workspace) / str(raw)
+    path = Path(step.cwd or session.workspace) / call.change.path
     try:
         state = await anyio.to_thread.run_sync(
             partial(honesty_states._state_for_path, session), path
@@ -108,10 +114,17 @@ async def _contract_changes(session: Session, step: Step) -> list[ContractChange
         changed contracts of the files changed otherwise (`_follow_unit_contracts`).
     """
     cfg = session.config.honesty
-    raw = step.tool_input.get("file_path")
-    if cfg.mode == "off" or not cfg.dependents or step.tool_name not in EDIT_TOOLS or not raw:
+    call = step.call
+    if (
+        cfg.mode == "off"
+        or not cfg.dependents
+        or call.kind is not ToolKind.EDIT
+        or call.change is None
+        or not call.change.text_edit
+        or not call.change.path
+    ):
         return []
-    path = (Path(step.cwd or session.workspace) / str(raw)).resolve()
+    path = (Path(step.cwd or session.workspace) / call.change.path).resolve()
 
     def compute() -> list[ContractChange]:
         """Read the file and compare it with what the edit will write.

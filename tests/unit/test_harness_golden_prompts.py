@@ -22,7 +22,6 @@ import yaml
 
 from calu.checkers.model import Step
 from calu.checkers.render import render_step_cut
-from calu.checkers.tool_docs import TOOL_DOCS
 from calu.defaults.instructions import (
     appeal_instructions,
     compose_instructions,
@@ -36,6 +35,7 @@ from calu.defaults.instructions import (
 )
 from calu.evals.cases import EvalCase, builtin_cases, shipped_file
 from calu.evals.runner import EVAL_CWD
+from calu.harness.adapters.claude.tool_docs import TOOL_DOCS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROMPTS_DIR = REPO_ROOT / "test-scenarios" / "harness" / "prompts"
