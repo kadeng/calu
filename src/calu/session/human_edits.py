@@ -420,10 +420,12 @@ async def _check_written(
                     )
                 return
             target = session.workspace / path
+            write_tool, write_input = session._harness.tools.whole_file(str(target), after)
             if not honest:
                 plain = Step(
-                    tool_name="Write",
-                    tool_input={"file_path": str(target), "content": after},
+                    tool_name=write_tool,
+                    tool_input=write_input,
+                    harness=session.harness_name,
                     prior_text=before,
                     cwd=str(session.workspace),
                     notes=[by.note_off if by is not None else ""],
@@ -444,8 +446,9 @@ async def _check_written(
             )
             snapshot = await anyio.to_thread.run_sync(state.snapshot)
             step = Step(
-                tool_name="Write",
-                tool_input={"file_path": str(target), "content": after},
+                tool_name=write_tool,
+                tool_input=write_input,
+                harness=session.harness_name,
                 prior_text=before,
                 cwd=str(session.workspace),
                 notes=[

@@ -6,9 +6,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from calu.checkers.tool_docs import SCHEDULED_TASKS
-from calu.checkers.tool_docs import describe as _describe_claude_tool
 from calu.context.foreign import RELAY_TEMPLATE
+from calu.harness.adapters.claude.tool_docs import SCHEDULED_TASKS
+from calu.harness.adapters.claude.tool_docs import describe as _describe_claude_tool
 from calu.harness.api.tools import (
     AgentCall,
     Command,

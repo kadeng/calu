@@ -25,8 +25,10 @@ leads to.
 from pathlib import Path
 from typing import Any, Literal
 
-from calu.checkers.tool_docs import SCHEDULED_TASKS
 from calu.harness import registry as harness_registry
+
+SCHEDULED_TASKS = ".claude/scheduled_tasks.json"
+"""Default schedule file path named in the persistent-work explanation."""
 
 Kind = Literal["remote", "persistent"]
 Outcome = Literal["escalate", "deny", "allow", "pass"]

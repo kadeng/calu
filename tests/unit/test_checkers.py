@@ -84,7 +84,7 @@ class TestPolicy:
         the subagent tools (`Agent`, `Task`, `SendMessage`) and `Skill` and `EnterWorktree`;
         `READ_ONLY_TOOLS` documents why each one may run unchecked.
         """
-        from calu.checkers.policy import READ_ONLY_TOOLS
+        from calu.harness.adapters.claude.vocabulary import CLAUDE_READ_ONLY_TOOLS
 
         allowed_to_write = {
             "TodoWrite",
@@ -96,7 +96,7 @@ class TestPolicy:
             "Skill",
             "EnterWorktree",
         }
-        for tool in READ_ONLY_TOOLS - allowed_to_write:
+        for tool in CLAUDE_READ_ONLY_TOOLS - allowed_to_write:
             assert not any(
                 word in tool for word in ("Write", "Edit", "Bash", "Fetch", "Execute", "Run")
             ), f"{tool} looks like it changes something but runs without a check"

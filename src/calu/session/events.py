@@ -25,9 +25,9 @@ from calu.checkers import Step
 from calu.checkers.appeal import APPEAL_MARKER
 from calu.context import StepRecord, TurnRecord
 from calu.context.narrator import ClaudeOutput
-from calu.file_reads import reads_of
+from calu.file_reads import reads_of_call
 from calu.files import command_files
-from calu.harness.api import Runner
+from calu.harness.api import Runner, ToolCall, ToolKind
 from calu.protocol.messages import (
     AgentInfo,
     AgentsUpdate,
@@ -60,7 +60,6 @@ from calu.session import (
     trace_files,
 )
 from calu.session.shared import (
-    AGENT_TOOLS,
     COMMAND_EDIT_CALLS,
     NARRATOR_DEADLINE_S,
     REVIEW_MARKER,
@@ -260,16 +259,16 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 outputs = session._run_state.claude_outputs.setdefault(event.agent_id, [])
                 outputs.append(ClaudeOutput(kind, event.text))
                 del outputs[:-MAX_PENDING_OUTPUTS]
-            case ToolUse() if event.name in AGENT_TOOLS:
-                # The task, for the review of a report the subagent hands back (D252).
-                session._run_state.agent_prompts[event.tool_use_id] = str(
-                    event.input.get("prompt", "")
-                )
-                # The subagent's own id is this call's id; the caller is its parent (D29).
-                await session.recorder.attempt(
-                    "recording a subagent",
-                    session.store.add_agent(event.tool_use_id, event.agent_id),
-                )
+            case ToolUse():
+                decoded = session._harness.tools.call(event.name, event.input, session.workspace)
+                if decoded.kind is ToolKind.AGENT_START and decoded.agent is not None:
+                    # The task, for the review of a report the subagent hands back (D252).
+                    session._run_state.agent_prompts[event.tool_use_id] = decoded.agent.prompt
+                    # The subagent's own id is this call's id; the caller is its parent (D29).
+                    await session.recorder.attempt(
+                        "recording a subagent",
+                        session.store.add_agent(event.tool_use_id, event.agent_id),
+                    )
             case AgentsUpdate():
                 await session.recorder.attempt(
                     "recording the subagents", session.store.update_agents(event.agents)
@@ -356,10 +355,21 @@ async def _after_event(session: Session, event: Event) -> None:
         await _hint_on_login_error(session, event.text)
     if isinstance(event, TurnResult) and event.is_error:
         await _hint_on_login_error(session, event.result)
-    if isinstance(event, ToolUse) and event.name == "Bash":
-        await _emit_command_files(session, event)
-    if isinstance(event, ToolUse) and event.name in ("Bash", "Read"):
-        await _note_reads(session, event)
+    if isinstance(event, ToolUse):
+        decoded = session._harness.tools.call(event.name, event.input, session.workspace)
+        if (
+            decoded.kind is ToolKind.COMMAND
+            and decoded.command is not None
+            and not decoded.command.watch
+        ):
+            await _emit_command_files(session, event, decoded.command.line)
+            await _note_reads(session, event, decoded)
+        elif (
+            decoded.kind is ToolKind.READ
+            and decoded.read is not None
+            and decoded.read.line_count is not None
+        ):
+            await _note_reads(session, event, decoded)
     if isinstance(event, ToolResult):
         await _emit_reads(session, event)
 
@@ -420,18 +430,19 @@ async def _hint_on_login_error(session: Session, text: str) -> None:
     await session.emit(Log(level="warning", message=hint))
 
 
-async def _emit_command_files(session: Session, event: ToolUse) -> None:
-    """Send `tool.files` with the existing text files that a Bash command names.
+async def _emit_command_files(session: Session, event: ToolUse, command: str) -> None:
+    """Send `tool.files` with the existing text files that a shell command names.
 
-    Relative paths resolve against the workspace (Claude's working directory); errors are
-    logged, never raised, because links are optional.
+    Relative paths resolve against the workspace; errors are logged, never raised, because
+    links are optional.
 
     Args:
         session: The session.
-        event: The Bash `tool.use` event.
+        event: The command's `tool.use` event.
+        command: Shell command line from `ToolCall.command.line`.
     """
     try:
-        files = command_files(str(event.input.get("command", "")), session.workspace, session.rules)
+        files = command_files(command, session.workspace, session.rules)
     except Exception:
         log.exception("finding the files of a command failed")
         return
@@ -441,8 +452,8 @@ async def _emit_command_files(session: Session, event: ToolUse) -> None:
         )
 
 
-async def _note_reads(session: Session, event: ToolUse) -> None:
-    """Keep the files and lines a `Read` or `Bash` call reads until its result arrives.
+async def _note_reads(session: Session, event: ToolUse, call: ToolCall) -> None:
+    """Keep the files and lines a read or shell command call reads until its result arrives.
 
     Side effects: looks at the file system in a worker thread (`calu.file_reads`). Keeps
     at most `COMMAND_EDIT_CALLS` calls; the oldest goes first. Never raises.
@@ -450,11 +461,10 @@ async def _note_reads(session: Session, event: ToolUse) -> None:
     Args:
         session: The session.
         event: The call's `tool.use` event.
+        call: Decoded `ToolCall`.
     """
     try:
-        reads = await anyio.to_thread.run_sync(
-            reads_of, event.name, dict(event.input), session.workspace
-        )
+        reads = await anyio.to_thread.run_sync(reads_of_call, call, session.workspace)
     except Exception:
         log.exception("finding the reads of a tool call failed")
         return
@@ -911,7 +921,8 @@ def _own_agent(session: Session, step: Step) -> bool:
         True if `to` is the protocol id, the SDK id or the description of a subagent of
         this session; False for anything else, including when no session runs.
     """
-    target = str(step.tool_input.get("to", "")).strip()
+    call = step.call
+    target = (call.agent.to if call.agent is not None else "").strip()
     if not target or session.runner is None:
         return False
     known: set[str] = set()

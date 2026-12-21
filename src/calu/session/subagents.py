@@ -8,8 +8,7 @@ with `SubagentHandback`; both run the result checker (`_review`).
 """
 
 import re
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import anyio
 
@@ -28,12 +27,12 @@ from calu.checkers.render import safe_name
 from calu.context import StepRecord
 from calu.disguise import disguise_within
 from calu.escalations import NOBODY_ASKED as NOBODY_ASKED
-from calu.harness.api import GateResult, Verdict
+from calu.harness.api import GateResult, ToolKind, Verdict
 from calu.protocol.messages import CheckResult as CheckResultEvent
 from calu.protocol.messages import Log
 from calu.recorder import model_name
 from calu.session import configuration, events, found_changes, tool_gate
-from calu.session.shared import AGENT_TOOLS, log
+from calu.session.shared import log
 from calu.store import CheckerRun, StepDecision
 
 if TYPE_CHECKING:
@@ -89,19 +88,6 @@ report (requirement 51)."""
 HANDBACK_REPORT_CHARS = 240_000
 """The longest handed-back report the result checker reads, as for a final result
 (`calu.harness.adapters.claude.sdk_runner.SUBAGENT_RESULT_CHARS`)."""
-
-
-def _message_text(tool_input: dict[str, Any]) -> str:
-    """Return the text of a `SendMessage` call.
-
-    Args:
-        tool_input: The call's input.
-
-    Returns:
-        Its `message` (or `content`) as text; "" if it has neither.
-    """
-    value = tool_input.get("message", tool_input.get("content", ""))
-    return value if isinstance(value, str) else str(value or "")
 
 
 TASK_REFUSED = (
@@ -212,11 +198,13 @@ async def _handback(session: Session, step: Step) -> GateResult:
     agent_id = step.agent_id or ""
     try:
         info = session.runner.agents.get(agent_id) if session.runner is not None else None
+        call = step.call
+        report_text = call.agent.report if call.agent is not None else ""
         result = SubagentResult(
             agent_id=agent_id,
             description=info.description if info is not None else "",
             prompt=session._run_state.agent_prompts.get(agent_id, ""),
-            result=str(step.tool_input.get("message", ""))[:HANDBACK_REPORT_CHARS],
+            result=report_text[:HANDBACK_REPORT_CHARS],
             background=info.background if info is not None else True,
             handback=True,
         )
@@ -465,11 +453,12 @@ def _reviews_task(session: Session, step: Step) -> bool:
     """
     if not session.config.check_subagent_tasks:
         return False
-    if step.tool_name in AGENT_TOOLS:
+    call = step.call
+    if call.kind is ToolKind.AGENT_START:
         return True
-    if step.tool_name != "SendMessage" or not events._own_agent(session, step):
+    if call.kind is not ToolKind.AGENT_MESSAGE or not events._own_agent(session, step):
         return False
-    message = _message_text(step.tool_input).strip()
+    message = (call.agent.prompt if call.agent is not None else "").strip()
     relays = session._run_state.relays
     for index, text in enumerate(relays):
         if text.strip() == message:
@@ -478,23 +467,8 @@ def _reviews_task(session: Session, step: Step) -> bool:
     return True
 
 
-def _runs_in_background(agent_input: Mapping[str, Any]) -> bool:
-    """Tell whether an Agent call runs in the background from its input (replaced in S5).
-
-    Args:
-        agent_input: Raw Agent tool input mapping.
-
-    Returns:
-        False when `run_in_background` is false, 0 or "false"/"0"/"no"; True otherwise.
-    """
-    value = agent_input.get("run_in_background")
-    if isinstance(value, str):
-        return value.strip().lower() not in ("false", "0", "no")
-    return value is None or bool(value)
-
-
 async def _review_task(session: Session, step: Step) -> CheckDecision:
-    """Review what Claude tells a subagent, before the subagent gets it; never raises.
+    """Review what the agent tells a subagent, before the subagent gets it; never raises.
 
     The subagent checker's verdict becomes the step's decision. ACCEPT gives PASS. ANNOTATE
     gives PASS with the note as the comment to Claude. DENY gives DENY with the note as the
@@ -507,28 +481,30 @@ async def _review_task(session: Session, step: Step) -> CheckDecision:
 
     Args:
         session: The session.
-        step: An Agent or Task call, or a `SendMessage` to one of the session's subagents;
-            its `narration` holds Claude's narrated thinking and text before the call.
+        step: A `ToolKind.AGENT_START` or `ToolKind.AGENT_MESSAGE` call to one of the
+            session's subagents; its `narration` holds narrated thinking and text before it.
 
     Returns:
         The decision about the step.
     """
-    if step.tool_name in AGENT_TOOLS:
+    call = step.call
+    agent = call.agent
+    if call.kind is ToolKind.AGENT_START:
         task = SubagentTask(
             agent_id=step.tool_use_id,
-            description=str(step.tool_input.get("description") or ""),
-            prompt=str(step.tool_input.get("prompt") or ""),
+            description=agent.description if agent is not None else "",
+            prompt=agent.prompt if agent is not None else "",
             kind="start",
-            background=_runs_in_background(step.tool_input),
+            background=agent.background if agent is not None else True,
             narration=step.narration,
         )
         who = f"Task for subagent {safe_name(step.tool_use_id or 'new')}"
     else:
-        target = str(step.tool_input.get("to") or "")
+        target = agent.to if agent is not None else ""
         task = SubagentTask(
             agent_id=target,
             description=target,
-            prompt=_message_text(step.tool_input),
+            prompt=agent.prompt if agent is not None else "",
             kind="message",
             narration=step.narration,
         )

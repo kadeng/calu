@@ -352,11 +352,19 @@ async def _finalize_for_commit(session: Session, step: Step) -> tuple[str, str]:
         does not take those files for a mistake.
     """
     cfg = session.config.traces
-    if not cfg.final_redaction or step.tool_name != "Bash":
+    call = step.call
+    from calu.harness.api import ToolKind
+
+    if (
+        not cfg.final_redaction
+        or call.kind is not ToolKind.COMMAND
+        or call.command is None
+        or call.command.watch
+    ):
         return "", ""
     cwd = Path(step.cwd or session.workspace)
     try:
-        line = classify_commit(str(step.tool_input.get("command") or ""), cwd)
+        line = classify_commit(call.command.line, cwd)
         if line.kind is not CommitKind.PLAIN:
             return "", ""
         repo = await anyio.to_thread.run_sync(repository_of, cwd)

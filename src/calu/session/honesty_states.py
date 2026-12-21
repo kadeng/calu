@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING
 import anyio
 
 from calu.checkers import CodeMark, Step
-from calu.checkers.policy import EDIT_TOOLS
 from calu.checkers.render import inline
 from calu.checkouts import Checkout, checkout_name, worktree_name
 from calu.decoys import PROJECT_DECOY
+from calu.harness.api import ToolKind
 from calu.honesty import GitError, HonestyMark, HonestyState, resolve_commit
 from calu.honesty_graph import add_neighbours, build_graph
 from calu.protocol.messages import (
@@ -54,10 +54,10 @@ def _step_root(session: Session, step: Step) -> Path | None:
         every checkout, and after a failure.
     """
     try:
-        raw = step.tool_input.get("file_path") or step.tool_input.get("notebook_path")
+        call = step.call
         base = Path(step.cwd or session.workspace)
-        if step.tool_name in EDIT_TOOLS and isinstance(raw, str) and raw:
-            checkout = session.checkouts.of(base / raw)
+        if call.kind is ToolKind.EDIT and call.change is not None and call.change.path:
+            checkout = session.checkouts.of(base / call.change.path)
         else:
             checkout = session.checkouts.of(base)
     except Exception:

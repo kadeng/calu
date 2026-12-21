@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from calu.config import ClaudeConfig
 from calu.harness.adapters.claude.sdk_runner import MAX_SUBAGENTS_ENV, SdkRunner
-from calu.harness.api import GateResult, HumanAnswer, Verdict
+from calu.harness.api import ForkRefused, GateResult, HumanAnswer, Verdict
 from calu.plugins import HONESTY, plugin_dir
 from calu.protocol.messages import (
     AgentsUpdate,
@@ -716,7 +716,7 @@ async def test_a_fork_that_discards_several_turns_is_started_without_the_guard(
     # A pair that does not match is refused with another text: no second start.
     starts.clear()
     Client.refusal = "Resume rejected by --resume-drops-turn: the turn does not start there"
-    with pytest.raises(ResultError):
+    with pytest.raises(ForkRefused):
         await SdkRunner(tmp_path, ClaudeConfig()).run(AllowAll(), sink, "claude-1", fork)
     assert starts == [("e3", "p4")]
 

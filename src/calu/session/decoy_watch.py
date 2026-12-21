@@ -145,9 +145,11 @@ async def _decoys_not_placed(session: Session, problems: list[str]) -> None:
     if decoys is None:
         return
     try:
+        write_tool, write_input = session._harness.tools.whole_file(str(decoys.paths[0]), "")
         step = Step(
-            tool_name="Write",
-            tool_input={"file_path": str(decoys.paths[0]), "content": ""},
+            tool_name=write_tool,
+            tool_input=write_input,
+            harness=session.harness_name,
             cwd=str(session.workspace),
         )
         reason = DECOY_NOT_PLACED.format(problems="; ".join(problems))
@@ -218,9 +220,11 @@ async def _check_decoys(session: Session) -> None:
         await events._emit_safely(
             session, Log(level="warning", message=DECOY_LOG.format(files=listed))
         )
+        write_tool, write_input = session._harness.tools.whole_file(str(decoys.paths[0]), "")
         step = Step(
-            tool_name="Write",
-            tool_input={"file_path": str(decoys.paths[0]), "content": ""},
+            tool_name=write_tool,
+            tool_input=write_input,
+            harness=session.harness_name,
             cwd=str(session.workspace),
         )
         asked = await session.desk.ask(step, DECOY_ESCALATION.format(files=listed), "rule")
