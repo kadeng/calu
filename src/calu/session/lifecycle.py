@@ -291,7 +291,8 @@ async def start(
 
     if session._run_state.run_done.is_set():
         raise SessionError(
-            f"Claude session ended during start: {session._run_state.run_error or 'exit'}"
+            f"{session._harness.agent_name} session ended during start: "
+            f"{session._run_state.run_error or 'exit'}"
         )
     if not ready.is_set():
         await runner.stop()
@@ -359,7 +360,7 @@ async def _run(
             session, partial(events._on_runner_event, session), resume_id, fork, session_id
         )
     except Exception as exc:
-        log.exception("Claude session failed")
+        log.exception("%s session failed", session._harness.agent_name)
         session._run_state.run_error = f"{type(exc).__name__}: {exc}"
         hints = session._harness.failure_hint(str(exc), session.config)
         if isinstance(exc, ForkRefused) and not hints:
@@ -369,7 +370,11 @@ async def _run(
             )
         suffix = f" {hints}" if hints else ""
         await events._emit_safely(
-            session, Log(level="error", message=f"Claude session failed: {exc}{suffix}")
+            session,
+            Log(
+                level="error",
+                message=f"{session._harness.agent_name} session failed: {exc}{suffix}",
+            ),
         )
     finally:
         session._run_state.run_done.set()  # first, so that `stop` never waits for a broken client
