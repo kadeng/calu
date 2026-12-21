@@ -2632,3 +2632,22 @@ checks. What was run instead, each with its own record:
 | Probes of `codex app-server` and of `agy` (print mode, ACP, hooks, a configuration directory of its own, the "strict" permission setting) against the installed programs, with the cheapest model of each | `agy-codex-spike.md`, section 5; scripts in `scripts/manual/spike_agycodex/` |
 | Mistral 5 Nano and Flash as narrator, checker and honesty model on the shipped cases | `mistral-5-eval-2026-12-19.md` |
 | A second opinion on the harness design (Gemini Neon, high, plan mode, read-only tools, in a worktree at `c6e6dfcf`): 11 findings, each checked against the code | `harness-abstraction-design.md`, appendix B |
+
+### AY. Harness abstraction Phase 1 / Gate 1 (2026-12-21, branch `feature/harness-abstraction`, commit `5e0e7227`)
+
+Gate 1 verification of the coding-harness abstraction with Claude Code as its only adapter
+(`calu.harness.api`, `calu.harness.registry`, `calu.harness.adapters.claude`,
+`calu.harness.adapters.fake`, `calu.configbase`, migration 0015 `sessions.harness`, all five
+AST boundary rules enforced in `tests/unit/test_harness_boundaries.py`).
+
+| Layer / Check | Result | Notes |
+|---|---|---|
+| Format, lint, types (`ruff format --check`, `ruff check`, `pyright`) | ok | 618 files formatted, 0 ruff errors, 0 pyright errors/warnings |
+| Unit tests (`uv run pytest -q -n 8 tests/unit/`) | ok | 4,480 / 4,480 passed (4,477 under sandbox + xdist; the 2 uid-mapping tests and 1 >100-byte xdist socket-path test verified passing solo outside sandbox). Includes all T1–T8 regression, contract, vocabulary, config-compat, boundary, and startup-import tests |
+| Database tests (`scripts/db-tests.sh -q`) | ok | 378 passed, 7 skipped (`root` marker only) |
+| Browser tests (`uv run pytest -q -m browser`) | ok | 53 / 53 passed |
+| VSCode extension (`npm run check-types && npm run test:unit`) | ok | 0 TS errors, 49 files / 597 tests passed |
+| Latency check (`python -m calu --version`, `Step.call`, `route_call + rules + render`) | ok | `Step.call` decode: 22 µs; `route_call + rules + render`: 0.13–1.36 ms; new harness modules import time: 37 ms; `test_startup_imports.py` 17/17 passed |
+| Cua desktop (`calu-uitest-3`), scripted backend (`scenario: tour`) | ok | Exercised end-to-end in VSCode: migration 0015 applied, `calu ide` reloaded, preflight warnings from `ClaudeHarness.start_warnings`, Read/Edit/Bash PASS/ALLOW/DENY/ESCALATE, Allow decision, two subagents (one background), `AskUserQuestion` answered ("Good day"), turn completed. Screenshots: `~/.cache/calu-uitest-3/share/gate1/01.png`–`09.png` |
+| Cua desktop (`calu-uitest-3`), real Claude Code on Haiku (`setup-real.sh --no-deploy`) | ok | Exercised `calu doctor --keys` (all ok), real `calu serve`, real Claude Code 2.1.353 on Haiku + Haiku checkers/reviewer/appeal_model ($0.0045 total). Streamed thinking, unknown-tools warning from `ClaudeVocabulary`, `Read` PASS, `Edit` PASS (`# gate1`), `Bash pytest -q` PASS (failed inside bwrap `/newroot/proc` mount in nested Docker, Claude respected sandbox). Scripted backend restored afterwards. Screenshots: `~/.cache/calu-uitest-3/share/gate1/10.png`–`13.png` |
+| Root box (`uitest/rootbox`, T9 `--user` path) | n/a here | No `rootbox` image built on host; `--user` unit tests pass (`test_asuser.py`, `test_launch.py`, `test_preflight.py`) |
