@@ -624,9 +624,27 @@ also when the hook failed. A question nobody answers lets nothing run. So:
 | `PreInvocation` hook | hands over the queued notes, each exactly once: the socket marks a note as taken when it answers the hook, since this hook runs before every model call of a turn |
 | a child's `send_message` to its parent | `review_subagent_result` before the report is delivered; `agy` has no SubagentStop |
 
-The call's id in the hook input (`toolCall.id`) is the `toolCallId` of the permission
-request, which is what makes the second row possible. PASS is ALLOW here: in this
-arrangement `agy` has no approval of its own behind ours.
+The call's id in the hook input (`toolCall.id`) matches the `toolCallId` of the permission
+request for main-agent calls, and `<conversationId>:<toolCall.id>` for subagent calls
+(measured in A0 on `agy` 1.6.1), which is what makes the second row possible for both main
+and subagent calls. PASS is ALLOW here: in this arrangement `agy` has no approval of its
+own behind ours.
+
+A0 probes against `agy` 1.6.1 also confirmed:
+- Declared tools in `agy acp` 1.6.1: `run_command`, `manage_task`, `read_file`, `write_file`,
+  `edit_file`, `ask_question`, `update_steps`, `define_subagent`, `invoke_subagent`,
+  `manage_subagents`, `send_message`, `schedule`, `search_web`, `run_workflow`, `swarm`.
+- `edit_file` with a single `Target`/`Replacement` replaces every occurrence (`all=True`);
+  multi-entry `Edits` match simultaneously against the original file, so multi-entry calls
+  stay undescribed (checked after the write per 4.2).
+- `PreInvocation` `injectSteps` with `systemMessage` is delivered to the model.
+- `session/cancel` while a `PreToolUse` hook waits terminates the hook immediately and ends
+  the turn with `stopReason: "cancelled"` in ~10 ms.
+- A colliding workspace `.agents/hooks.json` disables a hook of the same name, and
+  `"toolPermission": "strict"` still sends `session/request_permission` to our ACP client.
+  Using a per-directory random hook name plus denying writes to `.agents/hooks.json` gives
+  defense in depth.
+- Login token file: `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (mode 0600).
 
 **calu's own notes.** There are two paths, because a hook only runs inside a turn. During a
 turn, a note waits for the next `PreInvocation` and goes in as a system message, which
