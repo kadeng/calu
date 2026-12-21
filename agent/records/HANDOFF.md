@@ -44,7 +44,12 @@ Next: step S0 of the design's section 9, the golden tests, before anything in `s
 The design's section 14 says how to start from the repository alone, and the two
 inventories (`harness-inventory-claude-code.md`, `harness-inventory-tool-vocabulary.md`)
 are the work lists. The owner hands the implementation to a fresh session and told it to
-commit on this branch locally and not to push (2026-12-21). The implementation's branch is `feature/harness-abstraction`,
+commit on this branch locally and not to push (2026-12-21). The same day he set the gate
+and the order: when the abstraction with Claude Code as its adapter passes the unit tests
+and the UI tests, the session goes on to the Antigravity adapter and then to the harness on
+Pydantic AI, without waiting for another go ("The gate that the abstraction layer / adaptor
+on top of claude works can be tested with UI testing and unit tests. Once that passes, it
+may continue with the antigravity adapter etc."). The implementation's branch is `feature/harness-abstraction`,
 created on 2026-12-20 from the tip of `spike/agycodex` (`f7bf7386`), so that it carries the
 design and the spike notes; it has no commit of its own in `src/` yet.
 
