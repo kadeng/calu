@@ -113,6 +113,7 @@ from pydantic import BaseModel, Field
 
 from calu.checkers.model import Step, SubagentResult
 from calu.context.foreign import user_message_source
+from calu.harness.api.harness import Capabilities
 from calu.harness.api.runner import (
     NOT_FROM_USER,
     EventSink,
@@ -125,6 +126,8 @@ from calu.harness.api.runner import (
     Verdict,
 )
 from calu.protocol.messages import (
+    REFUSED_PERMISSION_MODES,
+    SWITCHABLE_PERMISSION_MODES,
     AgentInfo,
     AgentsUpdate,
     AssistantDelta,
@@ -141,6 +144,31 @@ from calu.protocol.messages import (
     UsageUpdate,
     UserInput,
 )
+
+FAKE_CAPABILITIES = Capabilities(
+    side_questions=True,
+    usage_report=True,
+    context_usage=True,
+    rate_limits=True,
+    model_switch=True,
+    models=("fable", "opus", "sonnet", "haiku"),
+    efforts=("low", "medium", "high", "xhigh", "max"),
+    modes=SWITCHABLE_PERMISSION_MODES,
+    refused_modes=REFUSED_PERMISSION_MODES,
+    own_approval=True,
+    subagents=True,
+    background_subagents=True,
+    fork_at_turn=True,
+    images=True,
+    partial_text=True,
+    thinking=True,
+    foreign_conversations=False,
+    code_questions=False,
+    run_as_user=True,
+    own_sandbox=False,
+    slash_commands=("/compact", "/clear", "/context", "/cost"),
+)
+"""Default capabilities reported by `FakeRunner` and `FakeHarness`."""
 
 log = logging.getLogger(__name__)
 
@@ -193,15 +221,22 @@ class FakeScript(BaseModel):
 class FakeRunner:
     """`Runner` that replays a `FakeScript`. See the module docstring."""
 
-    def __init__(self, script: FakeScript, workspace: Path) -> None:
+    def __init__(
+        self,
+        script: FakeScript,
+        workspace: Path,
+        capabilities: Capabilities = FAKE_CAPABILITIES,
+    ) -> None:
         """Create a runner that replays `script` from its first turn.
 
         Args:
             script: The scripted turns.
             workspace: Reported as the working directory (`Step.cwd`) of tool calls.
+            capabilities: Capabilities reported by `self.capabilities`.
         """
         self.script = script
         self.workspace = workspace
+        self._capabilities = capabilities
         self.session_id: str | None = "fake-session"
         self._turns = iter(script.turns)
         self._ids = itertools.count(1)
@@ -502,6 +537,15 @@ class FakeRunner:
             900.0 seconds.
         """
         return 900.0
+
+    @property
+    def capabilities(self) -> Capabilities:
+        """Capabilities reported for this fake runner.
+
+        Returns:
+            Configured `Capabilities`.
+        """
+        return self._capabilities
 
     @property
     def mode(self) -> str | None:

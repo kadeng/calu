@@ -5,6 +5,7 @@ from typing import Any
 
 from calu.config import Config
 from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
+from calu.harness.adapters.fake.runner import FAKE_CAPABILITIES as FAKE_CAPABILITIES
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.harness.api import (
     Capabilities,
@@ -14,30 +15,6 @@ from calu.harness.api import (
     SessionSpec,
     ToolVocabulary,
 )
-
-FAKE_CAPABILITIES = Capabilities(
-    side_questions=True,
-    usage_report=True,
-    context_usage=True,
-    rate_limits=True,
-    model_switch=True,
-    models=("fable", "opus", "sonnet", "haiku"),
-    efforts=("low", "medium", "high", "xhigh", "max"),
-    modes=("default", "acceptEdits", "auto"),
-    own_approval=True,
-    subagents=True,
-    background_subagents=True,
-    fork_at_turn=True,
-    images=True,
-    partial_text=True,
-    thinking=True,
-    foreign_conversations=False,
-    code_questions=False,
-    run_as_user=True,
-    own_sandbox=False,
-    slash_commands=("/compact", "/clear", "/context", "/cost"),
-)
-"""Baseline capabilities reported by `FakeHarness`."""
 
 
 class FakeHarness:
@@ -57,6 +34,7 @@ class FakeHarness:
         *,
         capabilities: Capabilities = FAKE_CAPABILITIES,
         tools: ToolVocabulary = CLAUDE_VOCABULARY,
+        product_name: str = "Fake",
     ) -> None:
         """Create a fake harness delegating `runner(spec)` to `factory`.
 
@@ -64,22 +42,36 @@ class FakeHarness:
             factory: Callable taking a `SessionSpec` and returning a `Runner`.
             capabilities: Capabilities reported by `capabilities(config)`.
             tools: Tool vocabulary used to decode calls; defaults to `CLAUDE_VOCABULARY`.
+            product_name: Human-facing product name used in capability error messages.
         """
         self._factory = factory
         self._capabilities = capabilities
         self.tools = tools
+        self.product_name = product_name
 
     @classmethod
-    def from_script(cls, script: FakeScript) -> FakeHarness:
+    def from_script(
+        cls,
+        script: FakeScript,
+        *,
+        capabilities: Capabilities = FAKE_CAPABILITIES,
+        product_name: str = "Fake",
+    ) -> FakeHarness:
         """Create a fake harness whose runners each replay `script`.
 
         Args:
             script: Scripted turns for every started runner.
+            capabilities: Capabilities reported by both the harness and each started runner.
+            product_name: Human-facing product name.
 
         Returns:
             A `FakeHarness` instance.
         """
-        return cls(lambda spec: FakeRunner(script, spec.workspace))
+        return cls(
+            lambda spec: FakeRunner(script, spec.workspace, capabilities=capabilities),
+            capabilities=capabilities,
+            product_name=product_name,
+        )
 
     def capabilities(self, config: Config) -> Capabilities:
         """Return the fake harness's configured capabilities.

@@ -26,6 +26,7 @@ from calu.comments.mapping import excerpt, split_lines
 from calu.context.foreign import RELAY_TEMPLATE as RELAY_TEMPLATE
 from calu.escalations import EscalationError
 from calu.harness.api import (
+    Capabilities,
     ModelChangeFailed,
     PermissionModeChangeFailed,
     SideQuestionFailed,
@@ -34,8 +35,6 @@ from calu.harness.api import (
 )
 from calu.logfile import one_line
 from calu.protocol.messages import (
-    REFUSED_PERMISSION_MODES,
-    SWITCHABLE_PERMISSION_MODES,
     ChatQueue,
     ChatSendParams,
     CheckerContextResult,
@@ -510,8 +509,22 @@ def checker_context(session: Session) -> CheckerContextResult:
     )
 
 
+def _capabilities(session: Session) -> Capabilities:
+    """Return the active capabilities for `session` (from its running runner or its harness).
+
+    Args:
+        session: The session.
+
+    Returns:
+        Active `Capabilities`.
+    """
+    if session.runner is not None:
+        return session.runner.capabilities
+    return session._harness.capabilities(session.config)
+
+
 async def ask_side(session: Session, question: str, history: Sequence[tuple[str, str]] = ()) -> str:
-    """Ask Claude a question beside the running work (`side.ask`).
+    """Ask the agent a question beside the running work (`side.ask`).
 
     The runner answers from the conversation as it stands, without tools. Nothing of the
     session changes: no message is sent to the main agent, no turn starts, the state stays
@@ -524,12 +537,15 @@ async def ask_side(session: Session, question: str, history: Sequence[tuple[str,
         history: Earlier side questions of the asking client with their answers.
 
     Returns:
-        Claude's answer.
+        The agent's answer.
 
     Raises:
-        SessionError: If no session runs, or Claude Code gave no answer.
+        SessionError: If no session runs, the harness does not support side questions, or the
+            runner gave no answer.
     """
     runner = events._require_running(session)
+    if not runner.capabilities.side_questions:
+        raise SessionError(f"{session._harness.product_name} does not support side questions.")
     try:
         return await runner.side_question(question, history)
     except SideQuestionFailed as exc:
@@ -543,12 +559,16 @@ async def usage(session: Session) -> UsageResult:
         session: The session.
 
     Returns:
-        The context fill as Claude Code counts it now (None when no session runs), the
-        newest state of each usage limit Claude Code reported in this calu process, and cost
-        and turn count of the last turn result.
+        The context fill as the harness counts it now (None when no session runs or the
+        harness does not report context usage), the newest state of each usage limit reported
+        in this calu process, and cost and turn count of the last turn result.
     """
     context = None
-    if session.runner is not None and session.state not in ("stopped", "failed", "starting"):
+    if (
+        session.runner is not None
+        and session.state not in ("stopped", "failed", "starting")
+        and session.runner.capabilities.context_usage
+    ):
         context = await session.runner.context_usage()
     return UsageResult(
         context=context,
@@ -561,28 +581,28 @@ async def usage(session: Session) -> UsageResult:
 async def usage_panel(session: Session) -> UsagePanelResult:
     """Return what a client's usage panel shows (`usage.panel`, agent/records/PLAN.md D248).
 
-    Claude Code's `/usage` text and the account's limits are read with control requests
+    The harness's `/usage` text and account limits are read with control requests
     (`Runner.usage_report`), not sent as a chat message: no turn starts, nothing is
     recorded in the history, no event is published, and the checkers see nothing of it.
-    The limits kept from Claude Code's reports are not changed by it.
+    The limits kept from previous reports are not changed by it.
 
     Args:
         session: The session.
 
     Returns:
-        The limits Claude Code reported in this calu process, each with when it was
-        reported; Claude Code's `/usage` text and the account's limits as it reads them
-        now (empty, with the reason in `claude_usage_problem`, when no session runs); when
-        the account's limits cannot be read now (`get_usage` failed or answered in an
-        unknown shape, or no session runs), the reason in `account_limits_problem`,
-        pointing to the reported limits (D250); the context fill, cost and turn count of
-        `usage`.
+        The limits reported in this calu process, each with when it was reported; the
+        harness's usage text and account limits (or a reason naming the harness when
+        unsupported or stopped); and the context fill, cost and turn count of `usage`.
     """
     usage = await session.usage()
     stopped = "no Claude session is running"
     report = UsageReport(problem=stopped, account_problem=stopped)
     if session.runner is not None and session.state not in ("stopped", "failed", "starting"):
-        report = await session.runner.usage_report()
+        if not session.runner.capabilities.usage_report:
+            unsupported = f"{session._harness.product_name} does not provide a usage report"
+            report = UsageReport(problem=unsupported, account_problem=unsupported)
+        else:
+            report = await session.runner.usage_report()
     problem = report.account_problem
     if problem:
         problem += (
@@ -604,23 +624,27 @@ async def usage_panel(session: Session) -> UsagePanelResult:
 
 
 async def set_model(session: Session, model: str | None, client: str = "unknown") -> None:
-    """Change the model of the running Claude session (`model.set`).
+    """Change the model of the running session (`model.set`).
 
-    Side effects: the runner applies the model from Claude's next model request; the
-    configured `claude.model` of this process changes with it, so the snapshot and later
-    starts use it; the session's row records it (`SessionStore.set_model`), so that a
-    later resume in another process uses it too; a `log` event names the change and who
-    made it.
+    Side effects: the runner applies the model from the next model request; the configured
+    model of this process changes with it, so the snapshot and later starts use it; the
+    session's row records it (`SessionStore.set_model`), so that a later resume in another
+    process uses it too; a `log` event names the change and who made it.
 
     Args:
         session: The session.
-        model: A Claude Code alias or model id; None for Claude Code's default model.
+        model: A harness model alias or id; None for the harness's default model.
         client: Name of the client that asked, for the log.
 
     Raises:
-        SessionError: If no session runs or Claude Code refused the change.
+        SessionError: If no session runs, the harness does not support live model switching,
+            or the runner refused the change.
     """
     runner = events._require_running(session)
+    if not runner.capabilities.model_switch:
+        raise SessionError(
+            f"{session._harness.product_name} does not support switching models during a session."
+        )
     try:
         await runner.set_model(model)
     except ModelChangeFailed as exc:
@@ -754,9 +778,14 @@ async def set_permission_mode(session: Session, mode: str, client: str = "unknow
         the client's name, unless Claude Code's own report of the mode came first (that
         report then carries the name). A mode the session already runs in changes nothing.
     """
-    if mode not in SWITCHABLE_PERMISSION_MODES:
-        reason = REFUSED_PERMISSION_MODES.get(mode, "Claude Code has no such mode")
-        offered = ", ".join(SWITCHABLE_PERMISSION_MODES)
+    caps = _capabilities(session)
+    if not caps.modes:
+        raise SessionError(
+            f"{session._harness.product_name} does not support switching permission modes."
+        )
+    if mode not in caps.modes:
+        reason = caps.refused_modes.get(mode, f"{session._harness.product_name} has no such mode")
+        offered = ", ".join(caps.modes)
         raise SessionError(f"permission mode {mode!r} refused: {reason}. calu offers {offered}.")
     if session.config.claude.require_auto_mode and mode != "auto":
         raise SessionError(
@@ -846,12 +875,18 @@ async def send_chat(session: Session, params: ChatSendParams) -> None:
         return
     priority: Literal["next", "later"] = "next" if params.delivery == "inject" else "later"
     text = params.text
+    if params.images and not runner.capabilities.images:
+        raise SessionError(f"{session._harness.product_name} does not support image attachments.")
     if params.images and params.to != "main":
         raise SessionError(
             "an image can be sent to the main agent only: a message to a subagent is "
             "relayed as text"
         )
     if params.to != "main":
+        if not runner.capabilities.background_subagents:
+            raise SessionError(
+                f"{session._harness.product_name} does not support messaging background subagents."
+            )
         agent = events._find_agent(session, params.to)
         text = session._harness.tools.relay_instruction(
             name=agent.description or agent.agent_id,
