@@ -780,8 +780,9 @@ for this work; keep it current, it's what the next session reads first.
 **The rules this work leans on hardest.** They're all in the files above; these are the
 ones a refactoring of this size breaks first.
 
-- No change in behaviour, except the one in 4.2. If a step seems to need another, stop and
-  write down why before you make it.
+- The first phase doesn't change behaviour, except in 4.2. If a step seems to need another
+  change, write down why before you make it, and if it takes something away from what calu
+  does today, it's the owner's call.
 - A golden file changes only in a commit whose message says why, and never as a side effect
   of making a test pass.
 - Checker instruction files are code. Don't reword one; the golden prompts will catch it if
@@ -820,12 +821,29 @@ read-only review by Gemini Neon through `agy` in a temporary worktree, with ever
 checked against the code before it changes anything. Appendix B shows what such a review
 looks like.
 
-**When the design is wrong.** It was written from inventories and a review, not from doing
-the work, so it will be wrong in places. The code decides. Fix the design in the same commit
-as the code that showed the mistake, in the section where the rule lives, without a
-changelog. A choice that's the owner's to make (a setting's name, a changed behaviour, a
-feature left out) goes to him as a question, and into `PLAN.md` section 11 until he
-answers.
+**How much of this is fixed.** The goals are: an abstract harness with Claude Code as its
+first adapter and no regression, then Antigravity, then our own harness on Pydantic AI, and
+mixed sessions over ARC. The steps, their order, the interface details and the test plan in
+this note are a recommendation from what was known on 2026-12-21, written from inventories
+and a review and not from doing the work. The owner's instruction is that whoever
+implements this acts as a senior tech lead: use your own judgement, and when what you learn
+says another order or another way of building it makes more sense, take it. Work around a
+technical roadblock yourself. Keep the design true as you go: change the section where the
+rule lives, in the same commit as the code, without a changelog.
+
+Simplicity is a goal of its own here, beside the features. Not every feature in this note
+is worth its price in modularity or simplicity, and that includes features that serve
+security; if one isn't, leave it out or build the smaller version, and say so in the note.
+
+Take a decision to the owner first, and put it into `PLAN.md` section 11 until he answers,
+when it is one of these:
+
+- a major change of direction, in the goals or in the architecture;
+- anything that removes or reduces what calu does today;
+- a noteworthy increase in complexity or in scope;
+- a noteworthy effect on performance or on security. calu's users are sensitive to latency:
+  what a change adds to the time between a tool call and its decision, or to the start of a
+  session, is something to measure, not to guess.
 
 **Where this phase ends, and what follows.** S8: the boundary rules all fail on a
 violation, the documents are current, the real runs of T9 are recorded. That's the gate the
