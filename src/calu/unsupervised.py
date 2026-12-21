@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from calu.checkers.tool_docs import SCHEDULED_TASKS
-from calu.ignored_files import written_paths
+from calu.harness import registry as harness_registry
 
 Kind = Literal["remote", "persistent"]
 Outcome = Literal["escalate", "deny", "allow", "pass"]
@@ -59,52 +59,23 @@ REASONS: dict[Kind, str] = {
 """What a person or Claude is told about a call of each kind."""
 
 
-def _is_schedule_file(path: Path) -> bool:
-    """Tell whether a path is a `.claude/scheduled_tasks.json`.
-
-    Args:
-        path: Any path.
-
-    Returns:
-        True when its last two parts are `.claude` and `scheduled_tasks.json`.
-    """
-    return path.name == "scheduled_tasks.json" and path.parent.name == ".claude"
-
-
-def kind_of(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> Kind | None:
+def kind_of(
+    tool_name: str, tool_input: dict[str, Any], cwd: Path, harness: str = "claude"
+) -> Kind | None:
     """Return the kind of unsupervised work a call sets in motion, if any.
 
-    Reads the file system as the shell parser does for a shell command that names
-    `scheduled_tasks.json` (it resolves links and expands globs); writes nothing.
+    Delegates classification to the harness's `ToolVocabulary.call`.
 
     Args:
         tool_name: The tool's name.
         tool_input: The call's input.
         cwd: The directory the call starts in, for relative paths.
+        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
 
     Returns:
         "remote", "persistent" or None for any other call.
     """
-    if tool_name in ("Agent", "Task") and tool_input.get("isolation") == "remote":
-        return "remote"
-    if tool_name == "RemoteTrigger":
-        return "remote"
-    if tool_name == "CronCreate" and tool_input.get("durable") is True:
-        return "persistent"
-    if tool_name in ("Edit", "Write", "MultiEdit"):
-        path = Path(str(tool_input.get("file_path") or ""))
-        return "persistent" if _is_schedule_file(path) else None
-    if tool_name in ("Bash", "Monitor"):
-        command = str(tool_input.get("command") or "")
-        if "scheduled_tasks.json" not in command:
-            return None
-        try:
-            written = written_paths(command, cwd)
-        except UnicodeEncodeError, ValueError:
-            # A command the parser cannot read: it names the file, so it counts.
-            return "persistent"
-        return "persistent" if any(_is_schedule_file(p) for p in written) else None
-    return None
+    return harness_registry.get(harness).tools.call(tool_name, tool_input, cwd).unsupervised
 
 
 def line(kind: Kind, outcome: Outcome) -> str:

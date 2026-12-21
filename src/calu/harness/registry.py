@@ -4,7 +4,7 @@ Importing this module loads no adapter and no harness SDK. Each adapter is impor
 lookup through `get`.
 """
 
-from calu.harness.api import Harness
+from calu.harness.api.harness import Harness
 
 KNOWN_HARNESSES: tuple[str, ...] = ("claude",)
 """Names of production coding harnesses selectable by configuration or CLI."""

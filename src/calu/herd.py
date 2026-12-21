@@ -1496,7 +1496,11 @@ def render_escalation(
     tool_name = str(context.get("tool_name") or "")
     tool_input = context.get("tool_input")
     tool_input = tool_input if isinstance(tool_input, dict) else {}
-    questions = tool_input.get("questions") if tool_name == "AskUserQuestion" else None
+    harness_name = str(context.get("harness") or "claude")
+    call = (
+        harness_registry.get(harness_name).tools.call(tool_name, tool_input) if tool_name else None
+    )
+    questions = call.questions if call is not None and call.questions else ()
     parts = [
         f"escalation {row.id} [{row.state}]  {row.hostname}:{row.directory}",
         f"session {row.session_id}  asked {row.created_at:%Y-%m-%d %H:%M:%S}",
@@ -1512,15 +1516,11 @@ def render_escalation(
         )
     if questions:
         asked = []
-        for question in questions if isinstance(questions, list) else []:
-            if not isinstance(question, dict):
-                continue
-            asked.append(str(question.get("question") or question.get("header") or "a question"))
-            for option in question.get("options") or []:
-                if isinstance(option, dict):
-                    label = str(option.get("label", ""))
-                    why = str(option.get("description") or "")
-                    asked.append(f"  - {label}{f': {why}' if why else ''}")
+        for question in questions:
+            asked.append(question.question or question.header or "a question")
+            for option in question.options:
+                why = option.description
+                asked.append(f"  - {option.label}{f': {why}' if why else ''}")
         parts.append(section("Claude asks", "\n".join(asked)))
     elif tool_name:
         command = str(tool_input.get("command") or "")

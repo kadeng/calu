@@ -138,7 +138,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 import anyio
 import anyio.to_thread
@@ -164,20 +164,13 @@ from calu.checkers.changeset import (
     classify_commit,
 )
 from calu.checkers.checker import HONESTY_CHECKER
-from calu.checkers.policy import EDIT_TOOLS, SHELL_TOOLS
-from calu.checkers.rules import (
-    OTHER_RULED_TOOLS,
-    READ_PATH_TOOLS,
-    WRITE_PATH_TOOLS,
-    RuleOutcome,
-    Rules,
-    named_paths,
-)
+from calu.checkers.rules import RuleOutcome, Rules, named_paths
 from calu.checkers.shell import parse_command
-from calu.checkouts import asks_for_worktree, checkout_name, worktree_name
+from calu.checkouts import checkout_name, worktree_name
 from calu.config import COMMIT_ENFORCING, CheckerConfig, Config
 from calu.context import label_for_unchecked
 from calu.context.narrator import ClaudeOutput, unread_chars
+from calu.harness.api import Flag, ToolCall, ToolKind
 from calu.honesty import (
     NOTE_PATH_CHARS,
     NOTE_REASON_CHARS,
@@ -193,7 +186,6 @@ from calu.steps import paths_of_step
 from calu.store import CheckerDefinition
 from calu.unsupervised import REASONS as UNSUPERVISED_REASONS
 from calu.unsupervised import Kind as UnsupervisedKind
-from calu.unsupervised import kind_of as unsupervised_kind_of
 from calu.unsupervised import line as unsupervised_line
 
 log = logging.getLogger(__name__)
@@ -426,10 +418,6 @@ CHECKED_AFTER_REASON = (
 )
 """Reason of the PASS of an edit of the edit tools before its write, while
 `changes.check_edits` is "after"."""
-
-NEVER_EXECUTES = READ_PATH_TOOLS | {"WebFetch", "WebSearch"}
-"""Tools on the command route that read and cannot execute code of the project. The honesty
-state does not stop them, whatever a checker answers."""
 
 WORKTREES_OFF = (
     "Git worktrees are switched off in this session (the setting worktrees), so this "
@@ -858,7 +846,7 @@ class StepGate:
             the command route if the tool policy or the label of the step fails.
         """
         try:
-            route = self._policy().route(step.tool_name)
+            route = self._policy().route_call(step.call)
             label = label_for_unchecked(step.tool_name, step.tool_input)
         except Exception:
             log.exception("routing an unchecked step failed")
@@ -1129,7 +1117,8 @@ class StepGate:
             The route, the decision, who decided, what the rules found and the checker's model
             call. Checker failures already yield ESCALATE decisions.
         """
-        route = self._policy().route(step.tool_name)
+        call = step.call
+        route = self._policy().route_call(call)
         # In a worker thread: the rules list files (git, a directory walk for `grep -r`, glob
         # expansion; D146-D149). On a large tree that takes up to about a second, and it would
         # otherwise stop the stream and the heartbeat of every client meanwhile (D151).
@@ -1158,13 +1147,16 @@ class StepGate:
                 route=route,
                 decision=CheckDecision(
                     decision=Decision.ESCALATE,
-                    reason=_question_reason(step.tool_input),
+                    reason=_question_reason(call),
                     step_summary=label,
                 ),
                 source="question",
                 rules=rules,
             )
-        if not self._config().worktrees and asks_for_worktree(step.tool_name, step.tool_input):
+        if not self._config().worktrees and (
+            Flag.CREATES_WORKTREE in call.flags
+            or (call.agent is not None and call.agent.isolation == "worktree")
+        ):
             # The user switched worktrees off (the setting `worktrees`): refused without a
             # check.
             return Decided(
@@ -1184,9 +1176,17 @@ class StepGate:
                 source="rules",
                 rules=rules,
             )
-        if route is Route.ALLOW and step.tool_name in READ_PATH_TOOLS and not outcome.allowed:
+        if (
+            route is Route.ALLOW
+            and call.kind in (ToolKind.READ, ToolKind.SEARCH)
+            and not outcome.allowed
+        ):
             route = Route.COMMAND  # a read outside the read allowlist: the command checker decides
-        if route is Route.ALLOW and step.tool_name == "SendMessage" and not self._own_agent(step):
+        if (
+            route is Route.ALLOW
+            and call.kind is ToolKind.AGENT_MESSAGE
+            and not self._own_agent(step)
+        ):
             # Unchecked only while it stays inside this session (agent/records/PLAN.md D69). Claude
             # Code's SendMessage also reaches other sessions on the machine, which the checkers
             # never see, so a message out of the session is decided like any other unknown action.
@@ -1251,15 +1251,16 @@ class StepGate:
             hold_started = anyio.current_time()
             held = await self._hold(step, budget)
             hold_left -= anyio.current_time() - hold_started
-        command = str(step.tool_input.get("command") or "")
+        is_shell = call.kind is ToolKind.COMMAND and call.command is not None
+        command = call.command.line if call.command is not None else ""
         cwd = Path(step.cwd or self._workspace)
         mode = self._config().honesty.mode
         commit: CommitLine | None = None
-        if route is Route.COMMAND and step.tool_name in SHELL_TOOLS and command:
+        if route is Route.COMMAND and is_shell and command:
             if self._checks_changesets() or mode != "off":
                 commit = classify_commit(command, cwd)
         plain_commit = commit is not None and commit.kind is CommitKind.PLAIN
-        listed = route is Route.COMMAND and step.tool_name in SHELL_TOOLS and outcome.allowed
+        listed = route is Route.COMMAND and is_shell and outcome.allowed
         # The honesty state is computed once per step that a checker judges, and again only
         # after an honesty review. With the mode "off" it is None and nothing below uses it.
         # An allow-listed command under "track" passes without a checker, so the state is
@@ -1437,8 +1438,8 @@ class StepGate:
             and route is Route.COMMAND
             and not plain_commit
             and decision.decision is not Decision.DENY
-            and step.tool_name not in NEVER_EXECUTES
-            and self._executes(route, runs, shell=step.tool_name in SHELL_TOOLS)
+            and Flag.NEVER_EXECUTES not in call.flags
+            and self._executes(route, runs, shell=is_shell)
         ):
             summary = decision.step_summary or label
             if decision.decision is not Decision.ESCALATE:
@@ -1864,10 +1865,10 @@ class StepGate:
         return decided
 
     def _unsupervised_kind(self, step: Step) -> UnsupervisedKind | None:
-        """Return the kind of unsupervised work `step` starts (`calu.unsupervised.kind_of`).
+        """Return the kind of unsupervised work `step` starts (`ToolCall.unsupervised`).
 
         Reads the file system as the shell parser does, only for a shell command that names
-        `scheduled_tasks.json`.
+        the harness's schedule file.
 
         Args:
             step: The tool call.
@@ -1875,8 +1876,14 @@ class StepGate:
         Returns:
             "remote", "persistent" or None.
         """
-        return unsupervised_kind_of(
-            step.tool_name, step.tool_input, Path(step.cwd or self._workspace)
+        if step.cwd:
+            return step.call.unsupervised
+        from calu.harness import registry as harness_registry
+
+        return (
+            harness_registry.get(step.harness)
+            .tools.call(step.tool_name, step.tool_input, self._workspace)
+            .unsupervised
         )
 
     def _left_out_edit(self, step: Step) -> str:
@@ -1892,10 +1899,10 @@ class StepGate:
             The first file and the setting that leaves it out (`ExcludedFiles.reason`), such
             as "README.md: honesty.excluded_extensions `.md`" or
             ".github/ci.yml: honesty.exclude_hidden `.github`". This holds only for an edit
-            tool (`EDIT_TOOLS`) whose files are all left out. Every other call gets "", and
+            tool (`ToolKind.EDIT`) whose files are all left out. Every other call gets "", and
             so does an edit that names no file or a file that counts.
         """
-        if step.tool_name not in EDIT_TOOLS:
+        if step.call.kind is not ToolKind.EDIT:
             return ""
         keys = sorted(paths_of_step(step, self._workspace))
         if not keys:
@@ -1944,19 +1951,21 @@ class StepGate:
             step: The tool call.
 
         Returns:
-            For an edit tool (`EDIT_TOOLS`): its `file_path` or `notebook_path`, resolved
-            against the call's working directory, relative to the session directory with
-            "/", or absolute for a file outside it (`HonestyState.key`). Empty for any other
-            tool and for a path that cannot be resolved.
+            For an edit tool (`ToolKind.EDIT`): its target file path resolved against the
+            call's working directory, relative to the session directory with "/", or absolute
+            for a file outside it (`HonestyState.key`). Empty for any other tool and for a
+            path that cannot be resolved.
         """
-        if step.tool_name not in EDIT_TOOLS:
+        call = step.call
+        if call.kind is not ToolKind.EDIT:
             return set()
         cwd = Path(step.cwd or self._workspace)
         found: set[str] = set()
-        for key in ("file_path", "notebook_path"):
-            raw = step.tool_input.get(key)
-            if not isinstance(raw, str) or not raw:
-                continue
+        raw_paths = [call.change.path] if call.change is not None and call.change.path else []
+        for use in call.paths:
+            if use.path and use.path not in raw_paths:
+                raw_paths.append(use.path)
+        for raw in raw_paths:
             try:
                 written = Path(os.path.normpath(cwd / raw))
                 path = written.parent.resolve() / written.name
@@ -2006,12 +2015,13 @@ class StepGate:
             pattern; "" for a shell command, a reading tool, a call that names no generated
             file, or no patterns configured.
         """
-        if step.tool_name in SHELL_TOOLS or step.tool_name in NEVER_EXECUTES:
+        call = step.call
+        if call.kind is ToolKind.COMMAND or Flag.NEVER_EXECUTES in call.flags:
             return ""
         rules = self._generated_rules()
         if rules is None:
             return ""
-        if step.tool_name in EDIT_TOOLS:
+        if call.kind is ToolKind.EDIT:
             keys = sorted(paths_of_step(step, self._workspace))
         else:
             cwd = Path(step.cwd or self._workspace)
@@ -2020,9 +2030,8 @@ class StepGate:
         for key in keys:
             own = self._own_path(key)
             found = rules.file_reason(self._workspace, key, own)
-            written = step.tool_input.get("content")
-            if not found and step.tool_name == "Write" and isinstance(written, str):
-                found = rules.reason(own, written)
+            if not found and call.change is not None and call.change.whole is not None:
+                found = rules.reason(own, call.change.whole)
             if found:
                 return f"{key}: {found}"
         return ""
@@ -2049,11 +2058,12 @@ class StepGate:
         Raises:
             UnicodeEncodeError: The command holds a lone surrogate (from `parse_command`).
         """
-        if step.tool_name not in SHELL_TOOLS:
+        call = step.call
+        if call.kind is not ToolKind.COMMAND or call.command is None:
             return ""
         rules = self._generated_rules()
-        command = step.tool_input.get("command")
-        if rules is None or not isinstance(command, str) or not command:
+        command = call.command.line
+        if rules is None or not command:
             return ""
         root = self._workspace.resolve()
         found: dict[str, str] = {}
@@ -2200,12 +2210,10 @@ def _rules_outcome(step: Step, outcome: RuleOutcome) -> str | None:
         "unlisted" otherwise, or None for a tool whose calls the lists do not cover (the rules
         then say nothing about it).
     """
-    tool = step.tool_name
+    call = step.call
     if (
-        tool not in SHELL_TOOLS
-        and tool not in READ_PATH_TOOLS
-        and tool not in WRITE_PATH_TOOLS
-        and tool not in OTHER_RULED_TOOLS
+        call.kind not in (ToolKind.COMMAND, ToolKind.READ, ToolKind.SEARCH, ToolKind.EDIT)
+        and Flag.SPECIAL_RULES not in call.flags
     ):
         return None
     if outcome.ask:
@@ -2322,27 +2330,19 @@ def _changeset_block(change: Changeset) -> str:
     return f"# Changeset of this commit\n\n{CHANGESET_NOTE}\n\n{fence(change.text, 'diff')}"
 
 
-def _question_reason(tool_input: dict[str, Any]) -> str:
-    """Render the reason of a question escalation: what Claude wants to know.
+def _question_reason(call: ToolCall) -> str:
+    """Render the reason of a question escalation: what the agent wants to know.
 
     Args:
-        tool_input: The input of the `AskUserQuestion` call.
+        call: The decoded `ToolKind.QUESTION` call.
 
     Returns:
         "Claude asks: " and the questions, each with its options (if any) in parentheses, joined by
-        "; " into one line. "Claude asks a question." if the input holds no question.
+        "; " into one line. "Claude asks a question." if the call holds no question.
     """
-    questions = tool_input.get("questions")
     lines: list[str] = []
-    for question in questions if isinstance(questions, list) else []:
-        if not isinstance(question, dict):
-            continue
-        options = question.get("options")
-        labels = [
-            str(option.get("label", ""))
-            for option in (options if isinstance(options, list) else [])
-            if isinstance(option, dict)
-        ]
-        text = str(question.get("question") or question.get("header") or "a question")
+    for question in call.questions:
+        labels = [option.label for option in question.options]
+        text = question.question or question.header or "a question"
         lines.append(f"{text} ({', '.join(labels)})" if labels else text)
     return "Claude asks: " + "; ".join(lines) if lines else "Claude asks a question."

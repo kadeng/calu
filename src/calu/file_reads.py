@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from calu.checkers.shell import parse_command
+from calu.harness import registry as harness_registry
+from calu.harness.api import FileRead, ToolCall, ToolKind
 
 MAX_READS = 8
 """Most reads `reads_of` gives for one tool call; the rest are left out."""
@@ -59,7 +61,9 @@ class ReadRange:
     """Last line read, inclusive; None for "to the end of the file"."""
 
 
-def reads_of(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> list[ReadRange]:
+def reads_of(
+    tool_name: str, tool_input: dict[str, Any], cwd: Path, harness: str = "claude"
+) -> list[ReadRange]:
     """Say which files and lines a tool call reads.
 
     Side effects: looks at the file system (whether a path is a file; for `tail`, the
@@ -68,20 +72,34 @@ def reads_of(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> list[Read
 
     Args:
         tool_name: The tool, e.g. "Read" or "Bash".
-        tool_input: The call's input as Claude sent it.
+        tool_input: The call's input as the agent sent it.
         cwd: The directory a relative path resolves against, where the command starts.
+        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
 
     Returns:
         At most `MAX_READS` reads, in the order of the command line, without repeats; empty
         for another tool, a call that reads no existing file, or a command line that cannot
         be parsed.
     """
-    if tool_name == "Read":
-        return _read_tool(tool_input, cwd)
-    if tool_name != "Bash":
+    return reads_of_call(harness_registry.get(harness).tools.call(tool_name, tool_input, cwd), cwd)
+
+
+def reads_of_call(call: ToolCall, cwd: Path) -> list[ReadRange]:
+    """Say which files and lines a decoded `ToolCall` reads.
+
+    Args:
+        call: Decoded tool call.
+        cwd: The directory relative paths resolve against.
+
+    Returns:
+        At most `MAX_READS` reads, in order, without repeats.
+    """
+    if call.kind is ToolKind.READ and call.read is not None and call.read.line_count is not None:
+        return _read_tool(call.read, cwd)
+    if call.kind is not ToolKind.COMMAND or call.command is None or call.command.watch:
         return []
-    command = tool_input.get("command")
-    if not isinstance(command, str) or not command.strip():
+    command = call.command.line
+    if not command.strip():
         return []
     try:
         argvs = parse_command(command, cwd).argvs
@@ -101,28 +119,24 @@ def reads_of(tool_name: str, tool_input: dict[str, Any], cwd: Path) -> list[Read
     return unique[:MAX_READS]
 
 
-def _read_tool(tool_input: dict[str, Any], cwd: Path) -> list[ReadRange]:
-    """Give the read of a `Read` tool call.
+def _read_tool(read: FileRead, cwd: Path) -> list[ReadRange]:
+    """Give the reads of a line-oriented file read tool call.
 
     Args:
-        tool_input: The call's input: `file_path`, and optionally `offset` (first line,
-            1-based) and `limit` (number of lines).
-        cwd: The directory a relative `file_path` resolves against.
+        read: Decoded `FileRead` payload.
+        cwd: The directory relative paths resolve against.
 
     Returns:
-        One read, or none when the path is no existing file.
+        One read per existing file in `read.paths`, capped at `MAX_READS`.
     """
-    raw = tool_input.get("file_path")
-    if not isinstance(raw, str) or not raw:
-        return []
-    path = _existing_file(raw, cwd)
-    if path is None:
-        return []
-    offset = tool_input.get("offset")
-    limit = tool_input.get("limit")
-    start = offset if isinstance(offset, int) and offset >= 1 else 1
-    count = limit if isinstance(limit, int) and limit >= 1 else READ_TOOL_LIMIT
-    return [ReadRange(path, start, start + count - 1)]
+    found: list[ReadRange] = []
+    start = read.first_line if read.first_line >= 1 else 1
+    end = start + read.line_count - 1 if read.line_count is not None else None
+    for raw in read.paths:
+        path = _existing_file(raw, cwd)
+        if path is not None:
+            found.append(ReadRange(path, start, end))
+    return found[:MAX_READS]
 
 
 def _changed_directory(here: Path, arguments: Sequence[str], start: Path) -> Path:

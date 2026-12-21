@@ -1190,13 +1190,16 @@ def hash_bytes(data: bytes, object_format: str = "sha1") -> ContentIds:
 
 
 def expected_edit(
-    tool_name: str, tool_input: Mapping[str, Any], before: bytes | None
+    tool_name: str,
+    tool_input: Mapping[str, Any],
+    before: bytes | None,
+    harness: str = "claude",
 ) -> bytes | None:
-    """Compute the content a file has after an Edit, Write or MultiEdit, from the tool's input.
+    """Compute the content a file has after an edit tool call, from the tool's input.
 
-    The edit checkers judge this content: the whole of it for a Write, the replacements for an
-    Edit or MultiEdit. calu verifies a file after an edit only at exactly this content
-    (`HonestyState.expect_edit`, `HonestyState.record_edit`).
+    Delegates edit prediction to `FileChange.result` from the harness's `ToolVocabulary`.
+    The edit checkers judge this content, and calu verifies a file after an edit only at
+    exactly this content (`HonestyState.expect_edit`, `HonestyState.record_edit`).
 
     The prediction is exact for UTF-8 text that the tool writes back unchanged outside the
     replacements. Where the tool writes other bytes (another encoding, converted line
@@ -1204,52 +1207,35 @@ def expected_edit(
     unreviewed.
 
     Args:
-        tool_name: "Write", "Edit" or "MultiEdit".
-        tool_input: The tool's input: `content` for Write; `old_string`, `new_string` and
-            optionally `replace_all` for Edit; `edits` (a list of such objects) for MultiEdit.
+        tool_name: Edit tool name in the harness's vocabulary.
+        tool_input: Raw tool input mapping.
         before: The file's bytes before the edit; None if there is no file.
+        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
 
     Returns:
-        The expected bytes. None if the tool is another one, the input does not have that
-        shape, or (for Edit and MultiEdit) the present content is not UTF-8 or a replacement
-        does not apply (its `old_string` does not occur; an empty `old_string` applies only to
-        a missing or empty file). A Write does not read the present content.
+        The expected bytes. None if the tool is not a predictable text edit, the input is
+        malformed, or (for partial edits) the present content is not UTF-8 or a replacement
+        does not apply. A whole-file write does not read `before`.
     """
-    if tool_name == "Write":
-        content = tool_input.get("content")
-        return content.encode("utf-8", "surrogatepass") if isinstance(content, str) else None
-    if tool_name == "Edit":
-        edits: object = [tool_input]
-    elif tool_name == "MultiEdit":
-        edits = tool_input.get("edits")
-    else:
+    from calu.harness import registry as harness_registry
+    from calu.harness.api import ToolKind
+
+    call = harness_registry.get(harness).tools.call(tool_name, tool_input)
+    if call.kind is not ToolKind.EDIT or call.change is None:
         return None
-    if not isinstance(edits, list) or not edits:
+    if call.change.whole is not None:
+        return call.change.whole.encode("utf-8", "surrogatepass")
+    if not call.change.replacements:
         return None
     try:
         text = (before or b"").decode("utf-8")
     except UnicodeDecodeError:
         return None
-    for edit in edits:
-        if not isinstance(edit, Mapping):
-            return None
-        old, new = edit.get("old_string"), edit.get("new_string")
-        if not isinstance(old, str) or not isinstance(new, str):
-            return None
-        if not old:
-            if text:
-                return None
-            text = new
-        elif old not in text:
-            return None
-        else:
-            text = (
-                text.replace(old, new)
-                if edit.get("replace_all") is True
-                else text.replace(old, new, 1)
-            )
+    after = call.change.result(text)
+    if after is None:
+        return None
     try:
-        return text.encode("utf-8")
+        return after.encode("utf-8")
     except UnicodeEncodeError:
         return None
 
@@ -3044,7 +3030,11 @@ class HonestyState:
         after = expected_edit(tool_name, tool_input, before)
         if after is None:
             return None
-        if tool_name != "Write" and before is not None:
+        from calu.harness import registry as harness_registry
+
+        call = harness_registry.get("claude").tools.call(tool_name, tool_input)
+        is_whole = call.change is not None and call.change.whole is not None
+        if not is_whole and before is not None:
             if self._reviewed_source(key, hash_bytes(before, self._format())) is None:
                 return None
         return hashlib.sha256(after).hexdigest()
