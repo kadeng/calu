@@ -1,9 +1,10 @@
 # Coding harnesses: one interface, Claude Code as the first adapter
 
-Design for requirement 119 (2026-12-20). Status: proposal for review, nothing built. It
-builds on the spike in `agy-codex-spike.md` and on two inventories of the code as it stands
-at `26c7285d`. A read-only review by Gemini Neon is worked in; the appendix says what it
-found.
+Design for requirement 119 (2026-12-20). Status: Phase 1 (the abstraction layer and the
+Claude Code adapter) is implemented on `feature/harness-abstraction`; Phase 2 (Antigravity
+CLI) and Phase 3 (Pydantic AI) follow. It builds on the spike in `agy-codex-spike.md` and on
+two inventories of the code at `26c7285d`. A read-only review by Gemini Neon is worked in;
+the appendix says what it found.
 
 The goal in one paragraph: calu should supervise a **coding harness**, and Claude Code
 should be one implementation of it. Two more follow, in this order: Antigravity CLI (`agy`),
@@ -66,7 +67,7 @@ Packages, as you named them, under `src/calu/`:
 
 | Package | Holds | May import |
 |---|---|---|
-| `calu.harness.api` | The protocols (`Harness`, `Runner`, `ToolGate`, `ToolVocabulary`), the plain data they exchange (`ToolCall`, `SessionSpec`, `Capabilities`, `Fork`, `GateResult`, `HumanAnswer`), the exceptions | `calu.protocol.messages`, `calu.checkers.model`; no adapter, no SDK |
+| `calu.harness.api` | The protocols (`Harness`, `Runner`, `ToolGate`, `ToolVocabulary`, `SettingsBridge`, `Installation`, `ConversationArchive`), the plain data they exchange (`ToolCall`, `SessionSpec`, `Capabilities`, `AgentSettings`, `Fork`, `GateResult`, `HumanAnswer`), the exceptions | standard library only at runtime (`calu.*` types under `TYPE_CHECKING`, except lazy `TurnRecord` in `unwitnessed_turn`); no adapter, no SDK |
 | `calu.harness.registry` | Which harnesses exist, by name; loads an adapter on first use | adapters, lazily |
 | `calu.harness.adapters.claude` | Everything that knows Claude Code: today's `calu/claude/`, the program's path and environment, the settings-file checks, the sandbox settings, the plugin loading, the login, the code-question engine, the wizard, its tool vocabulary and tool descriptions, its settings model | `claude_agent_sdk`, `calu.harness.api`, core helpers |
 | `calu.harness.adapters.antigravity` | The ACP client, the hook bridge, agy's vocabulary (section 10) | `calu.harness.api`, core helpers |
@@ -139,11 +140,17 @@ class Harness(Protocol):
     tools: ToolVocabulary                       # section 4
     def capabilities(self, config: Config) -> Capabilities: ...   # before a run; a runner reports its own
     def runner(self, spec: SessionSpec) -> Runner: ...
-    def start_findings(self, spec: SessionSpec) -> list[Finding]: ...   # warnings and blockers
-    def failure_hint(self, error: str, config: Config) -> str: ...      # what to do when a run fails
-    def login_hint(self, text: str, config: Config) -> str: ...         # missing-login warning
+    def start_warnings(
+        self,
+        config: Config,
+        environ: Mapping[str, str] | None = None,
+        workspace: Path | None = None,
+        store: CredentialStore | None = None,
+    ) -> list[str]: ...                                             # preflight warnings
+    def failure_hint(self, error: str, config: Config) -> str: ...  # what to do when a run fails
+    def login_hint(self, text: str, config: Config) -> str: ...     # missing-login warning
     settings: SettingsBridge                    # the adapter's section of the configuration
-    installation: Installation | None           # executable, user home, config env
+    installation: Installation | None           # executable, user home, config env, doctor findings
     conversations: ConversationArchive | None   # conversations the harness keeps itself
     open_question_engine: OpenEngine | None     # read-only code questions (requirement 89)
 ```
@@ -177,7 +184,7 @@ it looks like. These are all the places, and what each becomes:
 | applies the project's network policy with `claude.sandbox.with_policy(policy)` (`store/config.py`) | `settings.with_network_policy(config, policy) -> Config` |
 | reads `require_auto_mode` and stores `permission_mode` for later starts (`session/requests.py`) | the runner's `set_mode` refuses, and `settings.with_mode(config, mode) -> Config` stores |
 | holds the conversation's own `claude.effort` and `claude.report_verbosity` (`conversation_settings.py`) | the keys stay as they are, and another harness's conversations use that harness's keys (section 13, Q3); the module reads and writes them through the bridge |
-| reads `claude.sandbox.*` for warnings and for `calu setup`'s sandbox choice | the adapter's `start_findings` and `installation` |
+| reads `claude.sandbox.*` for warnings and for `calu setup`'s sandbox choice | `settings.sandbox_enabled(config)`, `Harness.start_warnings(...)`, and `Installation` (`permission_mode_line`, `expected_permission_mode`, `settings_sandbox_findings`) |
 
 **`Installation`** gathers what `doctor`, `preflight`, `cli`, `asuser` and `containers` ask
 Claude Code today. It has three kinds of findings, as `doctor` has them now (for the
@@ -263,12 +270,12 @@ class ToolCall:
 | Part | Fields | Which reader needs it |
 |---|---|---|
 | `Command` | `line`, `description`, `background`, `asks_outside_sandbox`, `watch` (a command that is watched, not just run: Claude Code's `Monitor`), `timeout_ms` | shell parser, rules, checkouts, locks, write sets, commit classification; `watch` keeps today's `Bash`-only checks apart from `Monitor` |
-| `FileChange` | `path`, and one of: `whole` (the new content), `replacements` (a list of old, new, every-occurrence), or neither for a change calu can't describe (a notebook cell, with `cell`) | edit checker, honesty, diffs, file locks; `whole` is asked for in three places |
+| `FileChange` | `path`, `text_edit` (`True` for text edits, `False` for structured edits like `NotebookEdit` so they always render with tool docs and raw input), and one of: `whole` (the new content), `replacements` (a list of old, new, every-occurrence), or neither for a change calu can't describe (a notebook cell, with `cell`) | edit checker, honesty, diffs, file locks; `whole` is asked for in three places |
 | `FileRead` | `paths`, `first_line`, `line_count` (with the tool's own default filled in: 2000 lines for `Read`), and for a search `pattern`, `pattern_is_glob`, `only_files` (a filter such as `Grep`'s `glob`), `reads_contents` | read rules, the directory-search check, `file.read` for the spectator |
 | `AgentCall` | `description`, `prompt`, `type`, `background` (with the harness's default filled in), `isolation` (`"worktree"`, `"remote"`, None), `to` (for a message), `report` (for a hand-back) | task review, result review, agent list, checkouts |
 | `Question` | `header`, `question`, `options` (each `label`, `description`), `multi_select` | escalations with questions, the clients |
 | `PathUse` | `path`, `write`, `recursive`, `include_ignored` | the rule engine; the two flags are what `DesignSync` needs |
-| `Flag` | `UNCHECKED_BY_DEFAULT` (today's `READ_ONLY_TOOLS`), `NEVER_EXECUTES`, `WRITES_NO_PROJECT_FILE` (three different sets today), `CREATES_WORKTREE` (`EnterWorktree`), `DISCARDS_WORKTREE` (`ExitWorktree` with `discard_changes`) | routing, the "executes project code" default, the write scope, checkouts, the `worktree_force_remove` rule |
+| `Flag` | `UNCHECKED_BY_DEFAULT` (today's `READ_ONLY_TOOLS`), `NEVER_EXECUTES`, `WRITES_NO_PROJECT_FILE` (three different sets today), `ROUTE_COMMAND` (routes command-less `Monitor` to `Route.COMMAND` even when `ToolPolicy.default` is `Route.ALLOW`), `SPECIAL_RULES` (tools with dedicated rule logic such as `DesignSync` and `ExitWorktree` that `Rules.evaluate` never auto-allows), `CREATES_WORKTREE` (`EnterWorktree`), `DISCARDS_WORKTREE` (`ExitWorktree` with `discard_changes`) | routing, the "executes project code" default, the write scope, checkouts, the `worktree_force_remove` rule |
 
 | Kind | Claude Code | agy (section 10) | What the core does with it |
 |---|---|---|---|
@@ -397,8 +404,8 @@ section of its own (`antigravity`, `pydantic_ai`).
 One coupling needs a decision of its own rather than a move: `claude.use_bedrock` also picks
 the *checkers'* default model in nine places. That's a statement about which provider the
 machine has credentials for, and it happens to live under `claude`. In the first phase it
-stays, read through one function; what it becomes is decided with the second harness
-(section 13, Q4).
+stays, read through one function (`calu.config.use_bedrock_default(config)`); what it becomes
+is decided with the second harness (section 13, Q4).
 
 **Login and environment.** calu doesn't authenticate Claude Code; it builds the process
 environment (`_claude_env`), hides its own keys, and for another user starts Claude Code
@@ -754,10 +761,10 @@ Six questions were open when this was first written. You answered them on 2026-1
 This section is for somebody who wasn't there when the design was written, a person or an
 agent, and has to start from the repository alone.
 
-**Where things stand.** The branch is `feature/harness-abstraction`. It has this design, the
-spike notes and the probe scripts, and no change in `src/`: the code is `main` as of
-`22701d1d`. Nothing of section 9 is started. `agent/records/HANDOFF.md` has a "NOW" section
-for this work; keep it current, it's what the next session reads first.
+**Where things stand.** The branch is `feature/harness-abstraction`. Phase 1 (steps S0–S8)
+is implemented, with all five AST boundary rules enforced in `tests/unit/test_harness_boundaries.py`.
+`agent/records/HANDOFF.md` has a "NOW" section for this work; keep it current, it's what the
+next session reads first.
 
 **What to read before you touch anything, in this order:**
 
