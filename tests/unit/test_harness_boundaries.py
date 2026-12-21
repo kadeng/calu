@@ -29,7 +29,7 @@ ENFORCE_SDK_ISOLATION = True  # enforced since S3b
 ENFORCE_ADAPTER_IMPORTS = True  # enforced since S3a
 ENFORCE_QUOTED_TOOL_NAMES = True  # enforced since S5
 ENFORCE_TOOL_INPUT_FIELDS = True  # enforced since S5
-ENFORCE_CONFIG_CLAUDE = False  # S7
+ENFORCE_CONFIG_CLAUDE = True  # enforced since S7
 
 CLAUDE_TOOL_NAMES = frozenset(
     {
@@ -202,6 +202,7 @@ def find_config_claude_violations() -> list[str]:
     allow = {
         "calu/config.py",
         "calu/cli.py",
+        "calu/launch.py",  # LaunchSpec.claude is the executable path, not Config.claude
         "calu/web/settings.py",
         "calu/ide/database.py",
     }

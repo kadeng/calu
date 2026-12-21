@@ -145,9 +145,10 @@ def _open_debug_log(session: Session) -> debuglog.DebugLog:
         log.warning("the debug log could not be opened (%s); this run has none", exc)
         return debuglog.OFF
     honesty = session.config.honesty
+    agent = session._harness.settings.agent(session.config)
     opened.info(
         f"session: run starts in {session.workspace}: debug_log.level {cfg.level}, "
-        f"model {session.config.claude.model or 'default'}, honesty.mode {honesty.mode}, "
+        f"model {agent.model or 'default'}, honesty.mode {honesty.mode}, "
         f"honesty.judging {honesty.judging}, honesty.settle_s {honesty.settle_s}"
     )
     return opened
@@ -410,7 +411,9 @@ async def _record_claude_session(session: Session, claude_session_id: str | None
     session.session_id = claude_session_id
     await session.recorder.attempt(
         "recording Claude's session id",
-        session.store.set_claude_session(claude_session_id, session.config.claude.model),
+        session.store.set_claude_session(
+            claude_session_id, session._harness.settings.agent(session.config).model
+        ),
     )
 
 
@@ -622,6 +625,7 @@ def _identity(session: Session) -> SessionIdentity:
         Host name, operating system, OS user, directory, process id, git commit, project,
         Claude model and effort, and the identity of this machine's process table.
     """
+    agent = session._harness.settings.agent(session.config)
     return SessionIdentity(
         hostname=socket.gethostname(),
         os_user=session_os_user(),
@@ -630,8 +634,8 @@ def _identity(session: Session) -> SessionIdentity:
         os=f"{platform.system()} {platform.release()}".strip(),
         git_commit=session._git_head_value,
         project=session.project,
-        model=session.config.claude.model,
-        effort=session.config.claude.effort,
+        model=agent.model,
+        effort=agent.effort,
         harness=session.harness_name,
         machine=machine.here().text(),
     )

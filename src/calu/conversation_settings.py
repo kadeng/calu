@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from typing import Any, Literal, cast, get_args
 
 from calu.config import Config, Effort, HonestyMode, ReportVerbosity
+from calu.harness import registry as harness_registry
 
 log = logging.getLogger(__name__)
 
@@ -106,21 +107,16 @@ def apply(config: Config, own: Mapping[str, str]) -> Config:
         of `own` where it names them; `config` itself when `own` names none of them.
     """
     honesty: dict[str, Any] = {}
-    claude: dict[str, Any] = {}
     if "honesty.mode" in own:
         honesty["mode"] = own["honesty.mode"]
     if "honesty.judging" in own:
         honesty["judging"] = own["honesty.judging"]
-    if "claude.report_verbosity" in own:
-        claude["report_verbosity"] = own["claude.report_verbosity"]
-    if not honesty and not claude:
-        return config
-    return config.model_copy(
-        update={
-            "honesty": config.honesty.model_copy(update=honesty),
-            "claude": config.claude.model_copy(update=claude),
-        }
+    updated = (
+        config.model_copy(update={"honesty": config.honesty.model_copy(update=honesty)})
+        if honesty
+        else config
     )
+    return harness_registry.get(updated.harness).settings.apply_conversation_settings(updated, own)
 
 
 def effort_of(own: Mapping[str, str]) -> Effort | Literal["default"] | None:

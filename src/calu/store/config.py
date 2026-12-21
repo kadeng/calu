@@ -36,9 +36,11 @@ from calu.config import (
     NetworkPolicy,
     build_config,
     default_model,
+    use_bedrock_default,
 )
 from calu.db import Db
 from calu.db.notify import CONFIG_CHANGED, Dirty, Notifier
+from calu.harness import registry as harness_registry
 from calu.temp_rules import TemporaryRule
 
 log = logging.getLogger(__name__)
@@ -214,17 +216,13 @@ class ConfigStore:
             # The project's network policy shapes the sandbox the commands run in (D39). It
             # lives in its own column rather than in the settings, because it is a property of
             # the project, not a value someone sets per session.
-            config = config.model_copy(
-                update={
-                    "claude": config.claude.model_copy(
-                        update={"sandbox": config.claude.sandbox.with_policy(policy)}
-                    )
-                }
+            config = harness_registry.get(config.harness).settings.with_network_policy(
+                config, policy
             )
         seen = repr((project_id, policy, layers, sorted(checkers.items()), rule_rows, temporary))
         # A definition without a model of its own (an extra checker such as `honesty`) uses
         # the default model, which follows Bedrock mode (D194).
-        fallback = default_model(config.claude.use_bedrock)
+        fallback = default_model(use_bedrock_default(config))
         checkers = {
             name: definition if definition.model.strip() else replace(definition, model=fallback)
             for name, definition in checkers.items()

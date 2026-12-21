@@ -765,9 +765,10 @@ async def stored_sandbox(url: str) -> bool | None:
         await conn.close()
     stored = row[0] if row else {}
     try:
-        return Config.model_validate(
-            stored if isinstance(stored, dict) else {}
-        ).claude.sandbox.enabled
+        from calu.harness import registry as harness_registry
+
+        cfg = Config.model_validate(stored if isinstance(stored, dict) else {})
+        return harness_registry.get(cfg.harness).settings.sandbox_enabled(cfg)
     except ValueError:
         return None
 
@@ -865,7 +866,12 @@ def permission_mode_findings(
         `calu.preflight.permission_mode_line`, with a note that it is judged with
         `claude.permission_mode` unset when `config` is None.
     """
-    _, line = preflight.permission_mode_line(config or Config(), home, workspace)
+    from calu.harness import registry as harness_registry
+
+    cfg = config or Config()
+    inst = harness_registry.get(cfg.harness).installation
+    assert inst is not None
+    _, line = inst.permission_mode_line(cfg, home, workspace)
     return [
         Finding(
             "permission mode",
@@ -1160,8 +1166,12 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         (`codalu_findings`), and the permission mode when a settings file of the project
         sets it, with that file taken into account.
     """
+    from calu.harness import registry as harness_registry
+
+    inst = harness_registry.get("claude").installation
+    assert inst is not None
     mode: list[Finding] = []
-    if workspace.is_dir() and preflight.expected_permission_mode(Config(), workspace=workspace)[
+    if workspace.is_dir() and inst.expected_permission_mode(Config(), workspace=workspace)[
         1
     ].startswith("permissions.defaultMode in .claude/"):
         mode = [
@@ -1205,6 +1215,10 @@ def settings_file_findings(workspace: Path, home: Path | None = None) -> list[Fi
         One finding per settings file with such entries
         (`calu.preflight.settings_file_sandbox_findings`), else [].
     """
+    from calu.harness import registry as harness_registry
+
+    inst = harness_registry.get("claude").installation
+    assert inst is not None
     return [
         Finding(
             "sandbox settings",
@@ -1214,7 +1228,7 @@ def settings_file_findings(workspace: Path, home: Path | None = None) -> list[Fi
             "A session does not start while a settings file goes beyond calu's own sandbox "
             f"configuration (claude.sandbox.fail_if_unavailable). {preflight.SANDBOX_ENTRY_REMEDY}",
         )
-        for label, beyond in preflight.settings_file_sandbox_findings(Config(), home, workspace)
+        for label, beyond in inst.settings_sandbox_findings(Config(), home, workspace)
     ]
 
 

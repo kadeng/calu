@@ -7,6 +7,7 @@ binary via `importlib.util.find_spec` only.
 import importlib.util
 import shutil
 from pathlib import Path
+from typing import Any
 
 from calu.launch import LaunchError
 
@@ -81,3 +82,54 @@ class ClaudeInstallation:
             `{"CLAUDE_CONFIG_DIR": "<home>/.claude"}`.
         """
         return {"CLAUDE_CONFIG_DIR": str(home / ".claude")}
+
+    def permission_mode_line(
+        self, config: Any, home: Path | None = None, workspace: Path | None = None
+    ) -> tuple[bool, str]:
+        """Describe the expected Claude Code permission mode for `calu doctor`.
+
+        Args:
+            config: Session configuration.
+            home: Optional user home directory.
+            workspace: Optional workspace directory.
+
+        Returns:
+            `(is_auto, description_line)`.
+        """
+        from calu.harness.adapters.claude import preflight as claude_preflight
+
+        return claude_preflight.permission_mode_line(config, home, workspace)
+
+    def expected_permission_mode(
+        self, config: Any, home: Path | None = None, workspace: Path | None = None
+    ) -> tuple[str, str]:
+        """Return the expected Claude Code permission mode and its source phrase.
+
+        Args:
+            config: Session configuration.
+            home: Optional user home directory.
+            workspace: Optional workspace directory.
+
+        Returns:
+            `(mode, source_phrase)`.
+        """
+        from calu.harness.adapters.claude import preflight as claude_preflight
+
+        return claude_preflight.expected_permission_mode(config, home, workspace)
+
+    def settings_sandbox_findings(
+        self, config: Any, home: Path | None = None, workspace: Path | None = None
+    ) -> list[tuple[str, list[str]]]:
+        """List Claude Code settings-file sandbox entries beyond calu's configuration.
+
+        Args:
+            config: Session configuration.
+            home: Optional user home directory.
+            workspace: Optional workspace directory.
+
+        Returns:
+            `(label, entries)` pairs.
+        """
+        from calu.harness.adapters.claude import preflight as claude_preflight
+
+        return claude_preflight.settings_file_sandbox_findings(config, home, workspace)

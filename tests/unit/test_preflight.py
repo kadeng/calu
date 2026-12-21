@@ -15,6 +15,7 @@ from calu.config import (
     HonestyConfig,
     SandboxConfig,
 )
+from calu.harness.adapters.claude import preflight as claude_preflight
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.herd import STALE_AFTER_S
 
@@ -65,7 +66,10 @@ def test_the_settings_document_holds_exactly_the_keys_the_docstrings_name():
     ):
         assert sorted(_dotted(config.settings()["sandbox"])) == sorted(PINNED_SANDBOX_KEYS)
     # Every key preflight treats as widening is one calu writes itself.
-    widening = [name for name, *_ in preflight.SANDBOX_LIST_KEYS + preflight.SANDBOX_SWITCH_KEYS]
+    widening = [
+        name
+        for name, *_ in claude_preflight.SANDBOX_LIST_KEYS + claude_preflight.SANDBOX_SWITCH_KEYS
+    ]
     assert set(widening) <= set(PINNED_SANDBOX_KEYS)
     written = SandboxConfig(allow_unix_sockets=["/run/pg.sock"]).settings()["sandbox"]
     assert written["network"]["allowUnixSockets"] == ["/run/pg.sock"]
@@ -90,31 +94,33 @@ def test_the_runner_passes_the_sandbox_settings_to_claude_code(tmp_path: Path):
 
 def test_missing_sandbox_tools_are_reported(monkeypatch):
     monkeypatch.setattr(preflight.shutil, "which", lambda name: None)
-    (warning,) = preflight.sandbox_warnings(Config())
+    (warning,) = claude_preflight.sandbox_warnings(Config())
     assert "bwrap and socat" in warning and "refuses to start" in warning
     monkeypatch.setattr(preflight.shutil, "which", lambda name: f"/usr/bin/{name}")
-    assert preflight.sandbox_warnings(Config()) == []
+    assert claude_preflight.sandbox_warnings(Config()) == []
 
 
 def test_a_temporary_directory_too_long_for_the_sandbox_sockets_is_reported(monkeypatch):
     """Host rehearsal (test plan M15): a TMPDIR of 120 bytes made Claude Code's sandbox fail
     with "Failed to create bridge sockets". Every Bash command of the session failed."""
-    monkeypatch.setattr(preflight.sys, "platform", "linux")
+    monkeypatch.setattr(claude_preflight.sys, "platform", "linux")
     long_dir = "/tmp/" + "x" * 100
-    (warning,) = preflight.sandbox_socket_warnings(Config(), {"TMPDIR": long_dir})
+    (warning,) = claude_preflight.sandbox_socket_warnings(Config(), {"TMPDIR": long_dir})
     assert long_dir in warning and "TMPDIR" in warning
-    assert preflight.sandbox_socket_warnings(Config(), {}) == []  # /tmp
-    fits = "/" + "y" * (preflight.UNIX_SOCKET_PATH_MAX - preflight.SANDBOX_SOCKET_NAME_LENGTH - 1)
-    assert preflight.sandbox_socket_warnings(Config(), {"TMPDIR": fits + "/"}) == []
-    assert preflight.sandbox_socket_warnings(Config(), {"TMPDIR": fits + "z"}) != []
+    assert claude_preflight.sandbox_socket_warnings(Config(), {}) == []  # /tmp
+    fits = "/" + "y" * (
+        claude_preflight.UNIX_SOCKET_PATH_MAX - claude_preflight.SANDBOX_SOCKET_NAME_LENGTH - 1
+    )
+    assert claude_preflight.sandbox_socket_warnings(Config(), {"TMPDIR": fits + "/"}) == []
+    assert claude_preflight.sandbox_socket_warnings(Config(), {"TMPDIR": fits + "z"}) != []
     off = Config(claude=ClaudeConfig(sandbox=SandboxConfig(enabled=False)))
-    assert preflight.sandbox_socket_warnings(off, {"TMPDIR": long_dir}) == []
+    assert claude_preflight.sandbox_socket_warnings(off, {"TMPDIR": long_dir}) == []
     assert any(long_dir in w for w in preflight.warnings(Config(), {"TMPDIR": long_dir}))
 
 
 def test_a_disabled_sandbox_is_reported_as_well():
     config = Config(claude=ClaudeConfig(sandbox=SandboxConfig(enabled=False)))
-    (warning,) = preflight.sandbox_warnings(config)
+    (warning,) = claude_preflight.sandbox_warnings(config)
     assert "sandbox for Bash commands is off" in warning
 
 
@@ -186,25 +192,25 @@ def test_an_open_network_is_reported_at_every_start() -> None:
     open_network = Config(
         claude=ClaudeConfig(sandbox=SandboxConfig(allowed_domains=["*"], denied_domains=["x.io"]))
     )
-    said = preflight.network_warnings(open_network)
+    said = claude_preflight.network_warnings(open_network)
     assert len(said) == 1
     assert "every domain" in said[0] and "except x.io" in said[0]
     assert said[0] in preflight.warnings(open_network, {})
 
     # A narrow policy says nothing: it is neither risky nor surprising.
     narrow = Config(claude=ClaudeConfig(sandbox=SandboxConfig(allowed_domains=["pypi.org"])))
-    assert preflight.network_warnings(narrow) == []
+    assert claude_preflight.network_warnings(narrow) == []
 
     # A closed network is the safe end. It explains every failing download, so it is said once
     # at the start, not left to be guessed from a stuck install (D45).
-    closed = preflight.network_warnings(Config())
+    closed = claude_preflight.network_warnings(Config())
     assert len(closed) == 1
     assert "blocks every outgoing connection" in closed[0]
     assert "calu config add claude.sandbox.allowed_domains" in closed[0]
     disabled = Config(
         claude=ClaudeConfig(sandbox=SandboxConfig(enabled=False, allowed_domains=["*"]))
     )
-    assert preflight.network_warnings(disabled) == []
+    assert claude_preflight.network_warnings(disabled) == []
 
 
 def test_unix_sockets_on_linux_are_reported_as_without_effect() -> None:
@@ -217,19 +223,19 @@ def test_unix_sockets_on_linux_are_reported_as_without_effect() -> None:
             )
         )
     )
-    said = preflight.network_warnings(with_socket, platform="linux")
+    said = claude_preflight.network_warnings(with_socket, platform="linux")
     assert len(said) == 1
     assert "no effect on Linux" in said[0] and "/share/pg/.s.PGSQL.5432" in said[0]
     # On macOS Claude Code applies the list: nothing to say.
-    assert preflight.network_warnings(with_socket, platform="darwin") == []
+    assert claude_preflight.network_warnings(with_socket, platform="darwin") == []
     # The warning comes in addition to the one about a closed network.
     closed = Config(claude=ClaudeConfig(sandbox=SandboxConfig(allow_unix_sockets=["/run/pg.sock"])))
-    assert len(preflight.network_warnings(closed, platform="linux")) == 2
+    assert len(claude_preflight.network_warnings(closed, platform="linux")) == 2
     # Without the sandbox the list does not matter.
     off = Config(
         claude=ClaudeConfig(sandbox=SandboxConfig(enabled=False, allow_unix_sockets=["/x"]))
     )
-    assert preflight.network_warnings(off, platform="linux") == []
+    assert claude_preflight.network_warnings(off, platform="linux") == []
 
 
 def test_a_missing_key_says_what_it_costs_per_role() -> None:
@@ -359,7 +365,7 @@ def test_the_users_own_claude_setup_that_a_session_leaves_out_is_named(tmp_path:
     (project / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
 
     narrowed = Config.model_validate({"claude": {"setting_sources": ["project"]}})
-    (said,) = preflight.setting_source_warnings(narrowed, home, project)
+    (said,) = claude_preflight.setting_source_warnings(narrowed, home, project)
     assert "~/.claude/settings.json (hooks, enabledPlugins)" in said, "theme does not matter"
     assert "~/.claude/CLAUDE.md" in said and "~/.claude/skills/" in said
     assert ".claude/settings.local.json" in said
@@ -368,13 +374,13 @@ def test_the_users_own_claude_setup_that_a_session_leaves_out_is_named(tmp_path:
     everything = Config.model_validate(
         {"claude": {"setting_sources": ["user", "project", "local"]}}
     )
-    assert preflight.setting_source_warnings(everything, home, project) == []
+    assert claude_preflight.setting_source_warnings(everything, home, project) == []
     # Nothing of the user's: nothing to say. A broken settings file is skipped, not fatal.
     (tmp_path / "empty" / ".claude").mkdir(parents=True)
     (tmp_path / "empty" / ".claude" / "settings.json").write_text("{broken", encoding="utf-8")
-    assert preflight.setting_source_warnings(narrowed, tmp_path / "empty", None) == []
+    assert claude_preflight.setting_source_warnings(narrowed, tmp_path / "empty", None) == []
     # D178: by default every source loads, so nothing is left out to name.
-    assert preflight.setting_source_warnings(Config(), home, project) == []
+    assert claude_preflight.setting_source_warnings(Config(), home, project) == []
 
 
 def test_a_password_free_credential_without_a_sandbox_is_named(tmp_path: Path) -> None:
@@ -387,17 +393,17 @@ def test_a_password_free_credential_without_a_sandbox_is_named(tmp_path: Path) -
     )
     store.save(logins.USER, "postgresql://calu_admin@localhost/calu", None)
     off = Config.model_validate({"claude": {"sandbox": {"enabled": False}}})
-    (said,) = preflight.self_approval_warnings(off, store)
+    (said,) = claude_preflight.self_approval_warnings(off, store)
     assert "the credential(s) user stored without a password" in said
     assert "(`calu setup --set-password`)" in said
 
     enforced = Config.model_validate(
         {"claude": {"sandbox": {"enabled": True, "fail_if_unavailable": True}}}
     )
-    assert preflight.self_approval_warnings(enforced, store) == [], "a working sandbox: fine"
+    assert claude_preflight.self_approval_warnings(enforced, store) == [], "a working sandbox: fine"
 
     store.save(logins.USER, "postgresql://calu_admin@localhost/calu", "pw")
-    assert preflight.self_approval_warnings(off, store) == [], "a password: fine"
+    assert claude_preflight.self_approval_warnings(off, store) == [], "a password: fine"
 
 
 def test_the_password_commands_name_setup_for_calus_logins_and_credential_set_for_others() -> None:
@@ -472,7 +478,7 @@ def test_sandbox_entries_of_the_settings_files_are_named(tmp_path: Path) -> None
     sandbox = SandboxConfig(allowed_domains=["pypi.org"], excluded_commands=["docker"])
     config = Config(claude=ClaudeConfig(sandbox=sandbox))
 
-    project, local = preflight.settings_file_sandbox_warnings(config, home, workspace)
+    project, local = claude_preflight.settings_file_sandbox_warnings(config, home, workspace)
     assert project.startswith(".claude/settings.json") and "enabled: false" in project
     assert local.startswith(".claude/settings.local.json")
     assert "filesystem.allowRead: ~/.config/calu/.env" in local
@@ -484,7 +490,7 @@ def test_sandbox_entries_of_the_settings_files_are_named(tmp_path: Path) -> None
     # A source calu does not load cannot widen anything, and neither can a file that says
     # nothing beyond calu's own configuration.
     narrowed = Config(claude=ClaudeConfig(sandbox=sandbox, setting_sources=["user"]))
-    assert preflight.settings_file_sandbox_warnings(narrowed, home, workspace) == []
+    assert claude_preflight.settings_file_sandbox_warnings(narrowed, home, workspace) == []
     everything = Config(
         claude=ClaudeConfig(
             sandbox=SandboxConfig(
@@ -495,7 +501,7 @@ def test_sandbox_entries_of_the_settings_files_are_named(tmp_path: Path) -> None
             setting_sources=["local"],
         )
     )
-    (only,) = preflight.settings_file_sandbox_warnings(everything, home, workspace)
+    (only,) = claude_preflight.settings_file_sandbox_warnings(everything, home, workspace)
     assert "allowedDomains" not in only and "excludedCommands" not in only
     assert "allowUnsandboxedCommands" not in only and "filesystem.allowRead" in only
 
@@ -505,7 +511,7 @@ def test_a_broken_settings_file_is_reported_not_taken_for_empty(tmp_path: Path) 
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_text("{not json")
     (tmp_path / ".claude" / "settings.local.json").write_text('{"sandbox": ["x"]}')
-    found = preflight.settings_file_sandbox_warnings(Config(), tmp_path, tmp_path)
+    found = claude_preflight.settings_file_sandbox_warnings(Config(), tmp_path, tmp_path)
     assert any("cannot read it" in line for line in found)
     assert any("not an object" in line for line in found)
 
@@ -515,7 +521,7 @@ def test_an_empty_settings_file_sets_nothing(tmp_path: Path) -> None:
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_text("")
     (tmp_path / ".claude" / "settings.local.json").write_text(" \n")
-    assert preflight.settings_file_sandbox_findings(Config(), tmp_path, tmp_path) == []
+    assert claude_preflight.settings_file_sandbox_findings(Config(), tmp_path, tmp_path) == []
 
 
 # ---------------------------------------------------------------- ci1: keys calu cannot hide
@@ -627,29 +633,29 @@ def test_a_session_does_not_start_on_sandbox_entries_calu_did_not_configure(
     home, workspace = _settings_files(
         tmp_path, user={"excludedCommands": ["docker"]}, project={"enabled": True}
     )
-    (blocker,) = preflight.settings_file_sandbox_blockers(Config(), home, workspace)
+    (blocker,) = claude_preflight.settings_file_sandbox_blockers(Config(), home, workspace)
     assert blocker.startswith("~/.claude/settings.json") and "excludedCommands: docker" in blocker
     assert "no session starts" in blocker and "fail_if_unavailable" in blocker
     # The same sentence is a start-up warning, so the reason is read before the refusal.
-    assert preflight.settings_file_sandbox_warnings(Config(), home, workspace) == [blocker]
+    assert claude_preflight.settings_file_sandbox_warnings(Config(), home, workspace) == [blocker]
     # What calu's own configuration also says is not beyond it.
     own = Config.model_validate({"claude": {"sandbox": {"excluded_commands": ["docker"]}}})
-    assert preflight.settings_file_sandbox_blockers(own, home, workspace) == []
-    assert preflight.settings_file_sandbox_blockers(own.claude, home, workspace) == []
+    assert claude_preflight.settings_file_sandbox_blockers(own, home, workspace) == []
+    assert claude_preflight.settings_file_sandbox_blockers(own.claude, home, workspace) == []
     # A source that is not loaded is not read by Claude Code either.
     narrowed = Config.model_validate({"claude": {"setting_sources": ["project", "local"]}})
-    assert preflight.settings_file_sandbox_blockers(narrowed, home, workspace) == []
+    assert claude_preflight.settings_file_sandbox_blockers(narrowed, home, workspace) == []
 
 
 def test_without_fail_if_unavailable_the_entries_are_a_warning(tmp_path: Path) -> None:
     home, workspace = _settings_files(tmp_path, local={"filesystem": {"allowWrite": ["/etc"]}})
     lenient = Config.model_validate({"claude": {"sandbox": {"fail_if_unavailable": False}}})
-    assert preflight.settings_file_sandbox_blockers(lenient, home, workspace) == []
-    (warning,) = preflight.settings_file_sandbox_warnings(lenient, home, workspace)
+    assert claude_preflight.settings_file_sandbox_blockers(lenient, home, workspace) == []
+    (warning,) = claude_preflight.settings_file_sandbox_warnings(lenient, home, workspace)
     assert "filesystem.allowWrite: /etc" in warning and "runs anyway" in warning
     # With the sandbox off, calu asks for none, and there is nothing to compare with.
     off = Config.model_validate({"claude": {"sandbox": {"enabled": False}}})
-    assert preflight.settings_file_sandbox_warnings(off, home, workspace) == []
+    assert claude_preflight.settings_file_sandbox_warnings(off, home, workspace) == []
 
 
 def test_every_sandbox_key_that_weakens_is_named(tmp_path: Path) -> None:
@@ -664,7 +670,7 @@ def test_every_sandbox_key_that_weakens_is_named(tmp_path: Path) -> None:
             "filesystem": {"allowWrite": ["~/.ssh"]},
         },
     )
-    ((label, entries),) = preflight.settings_file_sandbox_findings(Config(), home, workspace)
+    ((label, entries),) = claude_preflight.settings_file_sandbox_findings(Config(), home, workspace)
     assert label == ".claude/settings.json"
     names = sorted(entry.partition(":")[0] for entry in entries)
     assert names == [
@@ -688,7 +694,7 @@ def test_every_sandbox_key_that_weakens_is_named(tmp_path: Path) -> None:
             "network": {"allowedDomains": [], "deniedDomains": ["x.example"]},
         },
     )
-    assert preflight.settings_file_sandbox_findings(Config(), home, workspace) == []
+    assert claude_preflight.settings_file_sandbox_findings(Config(), home, workspace) == []
 
 
 # ---------------------------------------------------------------- round 2: the permission mode
@@ -699,47 +705,49 @@ def test_the_mode_line_says_whether_auto_modes_classifier_is_active(tmp_path: Pa
 
     home, workspace = _settings_files(tmp_path)
     # Nothing chooses a mode: calu passes "auto", as an interactive claude has it (D241).
-    active, line = preflight.permission_mode_line(Config(), home, workspace)
+    active, line = claude_preflight.permission_mode_line(Config(), home, workspace)
     assert active and '"auto"' in line and "calu's default" in line
-    assert preflight.launch_permission_mode(Config(), home, workspace) == "auto"
+    assert claude_preflight.launch_permission_mode(Config(), home, workspace) == "auto"
 
     chosen = Config.model_validate({"claude": {"permission_mode": "default"}})
-    active, line = preflight.permission_mode_line(chosen, home, workspace)
+    active, line = claude_preflight.permission_mode_line(chosen, home, workspace)
     assert not active and '"default"' in line and "claude.permission_mode" in line
     assert "runs on their approval alone" in line
     required = Config.model_validate(
         {"claude": {"permission_mode": "default", "require_auto_mode": True}}
     )
-    assert "waits for a human" in preflight.permission_mode_line(required, home, workspace)[1]
+    assert (
+        "waits for a human" in claude_preflight.permission_mode_line(required, home, workspace)[1]
+    )
 
     # Unset in calu: Claude Code's own settings decide, the nearest file first, and calu
     # passes no mode then.
     (home / ".claude" / "settings.json").write_text(
         json.dumps({"permissions": {"defaultMode": "default"}})
     )
-    active, line = preflight.permission_mode_line(Config(), home, workspace)
+    active, line = claude_preflight.permission_mode_line(Config(), home, workspace)
     assert not active and "~/.claude/settings.json" in line
-    assert preflight.launch_permission_mode(Config(), home, workspace) is None
+    assert claude_preflight.launch_permission_mode(Config(), home, workspace) is None
     (workspace / ".claude" / "settings.json").write_text(
         json.dumps({"permissions": {"defaultMode": "acceptEdits"}})
     )
-    active, line = preflight.permission_mode_line(Config(), home, workspace)
+    active, line = claude_preflight.permission_mode_line(Config(), home, workspace)
     assert not active and '"acceptEdits"' in line and ".claude/settings.json" in line
     # A source that is not loaded does not count.
     project_only = Config.model_validate({"claude": {"setting_sources": ["local"]}})
-    assert preflight.permission_mode_line(project_only, home, workspace)[0]
-    assert preflight.launch_permission_mode(project_only, home, workspace) == "auto"
+    assert claude_preflight.permission_mode_line(project_only, home, workspace)[0]
+    assert claude_preflight.launch_permission_mode(project_only, home, workspace) == "auto"
     # calu's own setting has the last word.
     plan = Config.model_validate({"claude": {"permission_mode": "plan"}})
-    assert not preflight.permission_mode_line(plan, home, workspace)[0]
-    assert preflight.launch_permission_mode(plan, home, workspace) == "plan"
+    assert not claude_preflight.permission_mode_line(plan, home, workspace)[0]
+    assert claude_preflight.launch_permission_mode(plan, home, workspace) == "plan"
 
 
 def test_a_mode_without_auto_mode_gives_no_start_up_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The owner (D241): off is the user's choice, and it is not repeated at every start."""
-    monkeypatch.setattr(preflight, "claude_home", lambda: tmp_path)
+    monkeypatch.setattr(claude_preflight, "claude_home", lambda: tmp_path)
     for mode in ("plan", "default", "auto"):
         config = Config.model_validate({"claude": {"permission_mode": mode}})
         said = preflight.warnings(config, {}, workspace=tmp_path)
@@ -790,7 +798,7 @@ def test_a_settings_file_calu_cannot_judge_is_a_finding(tmp_path: Path) -> None:
 
     def findings() -> dict[str, list[str]]:
         """Return the findings by file label."""
-        return dict(preflight.settings_file_sandbox_findings(Config(), home, workspace))
+        return dict(claude_preflight.settings_file_sandbox_findings(Config(), home, workspace))
 
     assert findings() == {}
     user = home / ".claude" / "settings.json"
@@ -820,7 +828,7 @@ def test_the_users_settings_file_is_found_where_claude_code_reads_it(
     relocated.mkdir()
     (relocated / "settings.json").write_text('{"sandbox": {"enabled": false}}', encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(relocated))
-    ((label, entries),) = preflight.settings_file_sandbox_findings(Config())
+    ((label, entries),) = claude_preflight.settings_file_sandbox_findings(Config())
     assert label == "$CLAUDE_CONFIG_DIR/settings.json" and "enabled: false" in entries[0]
 
 
@@ -846,14 +854,14 @@ def test_under_another_user_the_users_claude_settings_are_read(tmp_path: Path, m
     narrowed = Config.model_validate({"claude": {"setting_sources": ["project"]}})
 
     # Nobody switched to: calu's own home, as before.
-    assert preflight.claude_home() == root_home
-    assert preflight.expected_permission_mode(Config())[0] == "plan"
-    assert preflight.setting_source_warnings(narrowed) == []
+    assert claude_preflight.claude_home() == root_home
+    assert claude_preflight.expected_permission_mode(Config())[0] == "plan"
+    assert claude_preflight.setting_source_warnings(narrowed) == []
 
     monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(user_home)))
-    assert preflight.claude_home() == user_home
-    assert preflight.expected_permission_mode(Config())[0] == "auto"
-    (said,) = preflight.setting_source_warnings(narrowed)
+    assert claude_preflight.claude_home() == user_home
+    assert claude_preflight.expected_permission_mode(Config())[0] == "auto"
+    (said,) = claude_preflight.setting_source_warnings(narrowed)
     assert "~/.claude/CLAUDE.md" in said
 
 
@@ -956,10 +964,10 @@ def test_without_the_sandbox_nothing_of_calu_or_claude_code_asks_for_bubblewrap(
     monkeypatch.setattr(preflight.shutil, "which", lambda name: None)
     off = Config.model_validate({"claude": {"sandbox": {"enabled": False}}})
     assert off.claude.sandbox.settings()["sandbox"]["enabled"] is False
-    (said,) = preflight.sandbox_warnings(off)
+    (said,) = claude_preflight.sandbox_warnings(off)
     assert "refuses" not in said and "bwrap" not in said
     home, workspace = _settings_files(tmp_path, project={"excludedCommands": ["docker"]})
-    assert preflight.settings_file_sandbox_blockers(off, home, workspace) == []
+    assert claude_preflight.settings_file_sandbox_blockers(off, home, workspace) == []
     # With it on, the same machine is refused.
-    (said,) = preflight.sandbox_warnings(Config())
+    (said,) = claude_preflight.sandbox_warnings(Config())
     assert "refuses to start" in said

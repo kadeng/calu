@@ -1,6 +1,7 @@
 """Scripted `FakeHarness` adapter for tests, `uitest/`, and front-end development."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from calu.config import Config
@@ -124,3 +125,25 @@ class FakeHarness:
         """
         _ = (text, config)
         return ""
+
+    def start_warnings(
+        self,
+        config: Config,
+        *,
+        environ: Mapping[str, str] | None = None,
+        workspace: Path | None = None,
+        protection: Any = None,
+    ) -> list[str]:
+        """Return no harness-specific start-up warnings for scripted fake runs.
+
+        Args:
+            config: Session configuration.
+            environ: Unused.
+            workspace: Unused.
+            protection: Unused.
+
+        Returns:
+            Empty list.
+        """
+        _ = (config, environ, workspace, protection)
+        return []

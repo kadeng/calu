@@ -249,15 +249,16 @@ def snapshot(session: Session) -> SessionSnapshot:
     Returns:
         The snapshot.
     """
+    agent = session._harness.settings.agent(session.config)
     return SessionSnapshot(
         state=session.state,
         claude_session_id=session.session_id,
         calu_session_id=session.store.session_id,
         workspace=str(session.workspace),
         project=session.project,
-        model=session.config.claude.model,
-        effort=session.config.claude.effort,
-        report_verbosity=session.config.claude.report_verbosity,
+        model=agent.model,
+        effort=agent.effort,
+        report_verbosity=agent.report_verbosity,
         agents=list(session.runner.agents.values()) if session.runner else [],
         escalations=session.desk.requests(),
         queue=[message for message, _ in session._run_state.queue],
@@ -649,7 +650,7 @@ async def set_model(session: Session, model: str | None, client: str = "unknown"
         await runner.set_model(model)
     except ModelChangeFailed as exc:
         raise SessionError(str(exc)) from exc
-    session.config.claude = session.config.claude.model_copy(update={"model": model})
+    session.config = session._harness.settings.with_agent(session.config, model=model)
     await session.recorder.attempt("recording the model change", session.store.set_model(model))
     await events._emit_safely(
         session, Log(message=f"model changed to {model or 'the default'} by {client}")
@@ -665,12 +666,13 @@ def conversation_settings_info(session: Session) -> ConversationSettingsInfo:
     Returns:
         The info for the snapshot and for `conversation_settings.changed`.
     """
+    agent = session._harness.settings.agent(session.config)
     return ConversationSettingsInfo(
         own=dict(session._own_settings),
         honesty_mode=session.config.honesty.mode,
         honesty_judging=session.config.honesty.judging,
-        report_verbosity=session.config.claude.report_verbosity,
-        effort=session.config.claude.effort,
+        report_verbosity=agent.report_verbosity,
+        effort=agent.effort,
     )
 
 
@@ -787,7 +789,7 @@ async def set_permission_mode(session: Session, mode: str, client: str = "unknow
         reason = caps.refused_modes.get(mode, f"{session._harness.product_name} has no such mode")
         offered = ", ".join(caps.modes)
         raise SessionError(f"permission mode {mode!r} refused: {reason}. calu offers {offered}.")
-    if session.config.claude.require_auto_mode and mode != "auto":
+    if session._harness.settings.agent(session.config).require_auto_mode and mode != "auto":
         raise SessionError(
             f"permission mode {mode!r} refused: claude.require_auto_mode is set, so a step "
             "needs auto mode's classifier as well as the checkers and the session stays in "
@@ -817,7 +819,7 @@ async def set_permission_mode(session: Session, mode: str, client: str = "unknow
         raise SessionError(str(exc)) from exc
     finally:
         session._mode_request = None
-    session.config.claude = session.config.claude.model_copy(update={"permission_mode": mode})
+    session.config = session._harness.settings.with_mode(session.config, mode)
     if session._mode_reports == reports:
         # Claude Code's status message has not arrived yet; it confirms the mode (and
         # changes nothing) or reports the one it really took.

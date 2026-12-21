@@ -33,7 +33,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from calu.checkers.checker import HONESTY_CHECKER
-from calu.config import default_model
+from calu.config import default_model, use_bedrock_default
 from calu.db import Db
 from calu.defaults.instructions import compose_instructions, review_instructions
 from calu.evals.cases import (
@@ -183,7 +183,7 @@ async def run_evals(
                     review_instructions(honesty.rules),
                     model
                     or honesty.reviewer_model.strip()
-                    or default_model(settings.config.claude.use_bedrock),
+                    or default_model(use_bedrock_default(settings.config)),
                     repeat=repeat,
                     request_limit=honesty.reviewer_request_limit,
                     rules=settings.rules,

@@ -210,6 +210,51 @@ class Installation(Protocol):
         """
         ...
 
+    def permission_mode_line(
+        self, config: Config, home: Path | None = None, workspace: Path | None = None
+    ) -> tuple[bool, str]:
+        """Describe the expected approval/permission mode for `calu doctor`.
+
+        Args:
+            config: Session configuration.
+            home: Optional user home directory override.
+            workspace: Optional workspace directory.
+
+        Returns:
+            `(is_auto, human_readable_line)`.
+        """
+        ...
+
+    def expected_permission_mode(
+        self, config: Config, home: Path | None = None, workspace: Path | None = None
+    ) -> tuple[str, str]:
+        """Return `(mode, source_phrase)` expected for a new session.
+
+        Args:
+            config: Session configuration.
+            home: Optional user home directory override.
+            workspace: Optional workspace directory.
+
+        Returns:
+            `(mode_name, source_description)`.
+        """
+        ...
+
+    def settings_sandbox_findings(
+        self, config: Config, home: Path | None = None, workspace: Path | None = None
+    ) -> list[tuple[str, list[str]]]:
+        """List harness settings-file sandbox entries exceeding calu's configuration.
+
+        Args:
+            config: Session configuration.
+            home: Optional user home directory override.
+            workspace: Optional workspace directory.
+
+        Returns:
+            `(file_label, entry_descriptions)` pairs.
+        """
+        ...
+
 
 class Harness(Protocol):
     """One coding-harness adapter (Claude Code, Antigravity CLI, Pydantic AI, or fake).
@@ -271,5 +316,26 @@ class Harness(Protocol):
 
         Returns:
             Warning text to emit once per session, or `""` if `text` is not a login error.
+        """
+        ...
+
+    def start_warnings(
+        self,
+        config: Config,
+        *,
+        environ: Mapping[str, str] | None = None,
+        workspace: Path | None = None,
+        protection: Any = None,
+    ) -> list[str]:
+        """Return harness-specific start-up warnings for a session.
+
+        Args:
+            config: Session configuration.
+            environ: Optional environment mapping; None uses `os.environ`.
+            workspace: Optional project directory.
+            protection: Optional login protection facts.
+
+        Returns:
+            Warning strings to show before a session starts.
         """
         ...
