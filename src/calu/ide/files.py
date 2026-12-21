@@ -27,7 +27,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 from calu.acp.peer import RpcError
-from calu.checkers.policy import EDIT_TOOLS
+from calu.harness import registry as harness_registry
+from calu.harness.api import ToolKind
 from calu.paths import calu_private_dirs
 
 INVALID_PARAMS = -32602
@@ -862,8 +863,10 @@ class TurnFiles:
             call = self._calls.setdefault(call_id, (name, set()))
             self._calls[call_id] = (name, call[1])
             tool_input = params.get("input")
-            if name in EDIT_TOOLS and isinstance(tool_input, dict):
-                self._touch(call_id, [tool_input.get("file_path"), tool_input.get("notebook_path")])
+            if isinstance(tool_input, dict):
+                decoded = harness_registry.get("claude").tools.call(name, tool_input)
+                if decoded.kind is ToolKind.EDIT and decoded.change is not None:
+                    self._touch(call_id, [decoded.change.path])
         elif method == "tool.files":
             files = params.get("files")
             if isinstance(files, list):

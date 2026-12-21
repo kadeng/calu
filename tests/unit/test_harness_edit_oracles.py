@@ -93,7 +93,12 @@ def test_oracles_match_live_functions_on_normal_edits(
 
 
 def test_section_4_2_disagreement_rows_are_pinned(tmp_path: Path) -> None:
-    """Every row of the section 4.2 table behaves as documented before S5(d)."""
+    """Every row of the section 4.2 table now follows strict `FileChange.result` rules.
+
+    The pre-abstraction oracles (`oracle_expected_edit` and `oracle_edited_contents`) stay
+    pinned to their original behaviour, while both live `expected_edit` and `_edited_contents`
+    now agree strictly on `FileChange.result`.
+    """
     target = tmp_path / "a.py"
     target.write_text("ab", encoding="utf-8")
 
@@ -103,7 +108,7 @@ def test_section_4_2_disagreement_rows_are_pinned(tmp_path: Path) -> None:
     assert oracle_expected_edit("Edit", inp_empty_old, b"ab") is None
     assert oracle_edited_contents(step_1a, target) == ("ab", "Xab")
     assert expected_edit("Edit", inp_empty_old, b"ab") is None
-    assert _edited_contents(step_1a, target) == ("ab", "Xab")
+    assert _edited_contents(step_1a, target) is None
 
     # Row 1b: old_string is "" and file is non-empty (replace_all=True)
     inp_empty_old_all = {**inp_empty_old, "replace_all": True}
@@ -111,7 +116,7 @@ def test_section_4_2_disagreement_rows_are_pinned(tmp_path: Path) -> None:
     assert oracle_expected_edit("Edit", inp_empty_old_all, b"ab") is None
     assert oracle_edited_contents(step_1b, target) == ("ab", "XaXbX")
     assert expected_edit("Edit", inp_empty_old_all, b"ab") is None
-    assert _edited_contents(step_1b, target) == ("ab", "XaXbX")
+    assert _edited_contents(step_1b, target) is None
 
     # Row 2: old_string is "" and there is no file
     missing = tmp_path / "missing.py"
@@ -120,7 +125,7 @@ def test_section_4_2_disagreement_rows_are_pinned(tmp_path: Path) -> None:
     assert oracle_expected_edit("Edit", inp_missing, None) == b"hi"
     assert oracle_edited_contents(step_2, missing) is None
     assert expected_edit("Edit", inp_missing, None) == b"hi"
-    assert _edited_contents(step_2, missing) is None
+    assert _edited_contents(step_2, missing) == ("", "hi")
 
     # Row 3: content / old_string / new_string is not a string
     inp_non_str_write: dict[str, Any] = {"file_path": "a.py", "content": 123}
@@ -128,15 +133,17 @@ def test_section_4_2_disagreement_rows_are_pinned(tmp_path: Path) -> None:
     assert oracle_expected_edit("Write", inp_non_str_write, b"ab") is None
     assert oracle_edited_contents(step_3a, target) == ("ab", "123")
     assert expected_edit("Write", inp_non_str_write, b"ab") is None
-    assert _edited_contents(step_3a, target) == ("ab", "123")
+    assert _edited_contents(step_3a, target) is None
 
     target.write_text("123", encoding="utf-8")
     inp_non_str_edit: dict[str, Any] = {"file_path": "a.py", "old_string": 123, "new_string": 456}
     step_3b = Step(tool_name="Edit", tool_input=inp_non_str_edit, cwd=str(tmp_path))
     assert oracle_expected_edit("Edit", inp_non_str_edit, b"123") is None
     assert oracle_edited_contents(step_3b, target) == ("123", "456")
+    assert expected_edit("Edit", inp_non_str_edit, b"123") is None
+    assert _edited_contents(step_3b, target) is None
 
-    # Row 4: replace_all is a truthy non-boolean
+    # Row 4: replace_all is a truthy non-boolean -> first occurrence only
     target.write_text("aa", encoding="utf-8")
     inp_truthy: dict[str, Any] = {
         "file_path": "a.py",
@@ -148,28 +155,29 @@ def test_section_4_2_disagreement_rows_are_pinned(tmp_path: Path) -> None:
     assert oracle_expected_edit("Edit", inp_truthy, b"aa") == b"ba"
     assert oracle_edited_contents(step_4, target) == ("aa", "bb")
     assert expected_edit("Edit", inp_truthy, b"aa") == b"ba"
-    assert _edited_contents(step_4, target) == ("aa", "bb")
+    assert _edited_contents(step_4, target) == ("aa", "ba")
 
-    # Row 5: MultiEdit with empty edits list
+    # Row 5: MultiEdit with empty edits list -> None
     inp_empty_multi: dict[str, Any] = {"file_path": "a.py", "edits": []}
     step_5 = Step(tool_name="MultiEdit", tool_input=inp_empty_multi, cwd=str(tmp_path))
     assert oracle_expected_edit("MultiEdit", inp_empty_multi, b"aa") is None
     assert oracle_edited_contents(step_5, target) == ("aa", "aa")
     assert expected_edit("MultiEdit", inp_empty_multi, b"aa") is None
-    assert _edited_contents(step_5, target) == ("aa", "aa")
+    assert _edited_contents(step_5, target) is None
 
-    # Row 6: MultiEdit with an edits entry that is not an object
+    # Row 6: MultiEdit with an edits entry that is not an object -> None (does not raise)
     inp_bad_entry: dict[str, Any] = {"file_path": "a.py", "edits": ["not-a-dict"]}
     step_6 = Step(tool_name="MultiEdit", tool_input=inp_bad_entry, cwd=str(tmp_path))
     assert oracle_expected_edit("MultiEdit", inp_bad_entry, b"aa") is None
     with pytest.raises(AttributeError):
         oracle_edited_contents(step_6, target)
     assert expected_edit("MultiEdit", inp_bad_entry, b"aa") is None
-    with pytest.raises(AttributeError):
-        _edited_contents(step_6, target)
+    assert _edited_contents(step_6, target) is None
 
     # Row 7: old_string occurs more than once, no replace_all (both replace first occurrence)
     inp_multi_occ: dict[str, Any] = {"file_path": "a.py", "old_string": "a", "new_string": "b"}
     step_7 = Step(tool_name="Edit", tool_input=inp_multi_occ, cwd=str(tmp_path))
     assert oracle_expected_edit("Edit", inp_multi_occ, b"aa") == b"ba"
     assert oracle_edited_contents(step_7, target) == ("aa", "ba")
+    assert expected_edit("Edit", inp_multi_occ, b"aa") == b"ba"
+    assert _edited_contents(step_7, target) == ("aa", "ba")

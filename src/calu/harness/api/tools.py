@@ -50,6 +50,9 @@ class Flag(StrEnum):
     """Deletes a worktree together with uncommitted work and unmerged commits."""
     SPECIAL_RULES = "special_rules"
     """Non-read/edit/command tool with dedicated rules in `Rules.evaluate`, never auto-allowed."""
+    ROUTE_COMMAND = "route_command"
+    """Non-command call that still routes to `Route.COMMAND` even when `ToolPolicy.default`
+    differs (for example a watched monitor without a shell command)."""
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,9 @@ class FileChange:
     """Ordered exact replacements to apply; None for whole-file writes or undescribed edits."""
     cell: str | None = None
     """Notebook cell identifier for notebook edits, if present."""
+    text_edit: bool = True
+    """True for text-file edits that calu renders as unified diffs when predictable; False for
+    structured non-text edits (such as Jupyter notebook cell edits)."""
 
     def result(self, before: str | None) -> str | None:
         """Compute the file's text after applying this change, or None if calu cannot say.

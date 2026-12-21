@@ -133,21 +133,28 @@ def worktree_name(label: str) -> str:
     return label
 
 
-def asks_for_worktree(tool_name: str, tool_input: Mapping[str, object]) -> bool:
-    """Say whether a tool call of Claude Code makes a git worktree of its own.
+def asks_for_worktree(
+    tool_name: str, tool_input: Mapping[str, object], harness: str = "claude"
+) -> bool:
+    """Say whether a tool call creates a git worktree of its own.
 
     Args:
         tool_name: The tool's name.
         tool_input: The tool's arguments.
+        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
 
     Returns:
-        True for `EnterWorktree`, and for a subagent started with `isolation` "worktree"
-        (the tools `Agent` and `Task`). False for every other call, also for a shell
-        command such as `git worktree add`.
+        True when the decoded `ToolCall` carries `Flag.CREATES_WORKTREE` or starts a subagent
+        with `isolation == 'worktree'`. False for every other call, also for a shell command
+        such as `git worktree add`.
     """
-    if tool_name == "EnterWorktree":
-        return True
-    return tool_name in ("Agent", "Task") and tool_input.get("isolation") == "worktree"
+    from calu.harness import registry as harness_registry
+    from calu.harness.api import Flag
+
+    call = harness_registry.get(harness).tools.call(tool_name, tool_input)
+    return Flag.CREATES_WORKTREE in call.flags or (
+        call.agent is not None and call.agent.isolation == "worktree"
+    )
 
 
 DATA_PROGRAMS = frozenset(

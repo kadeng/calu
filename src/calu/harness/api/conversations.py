@@ -4,13 +4,16 @@ Allows calu core (`herd`, `run`, `web/start`, `session`) to list and inspect con
 kept by a coding harness without importing any harness adapter or SDK.
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from calu.context.turns import TurnRecord
+if TYPE_CHECKING:
+    from calu.context.turns import TurnRecord
 
 MAX_INPUTS = 30
 """How many user messages of a foreign transcript are reported to checkers (latest ones)."""

@@ -889,20 +889,26 @@ def _render_safely(step: Step, workspace: Path) -> str:
 
 
 def _questions(step: Step) -> list[dict[str, Any]]:
-    """Return the questions of an `AskUserQuestion` call, for the client that shows them.
+    """Return the questions of a `ToolKind.QUESTION` call, for the client that shows them.
 
     Args:
         step: The tool call.
 
     Returns:
-        The `questions` list as Claude sent it (each with its text, header, options and whether
-        several may be chosen), or an empty list for any other tool.
+        List of question dicts in calu's neutral protocol shape (`header`, `question`,
+        `options`, `multiSelect`), or an empty list for any other tool.
     """
-    if step.tool_name != "AskUserQuestion":
+    from calu.harness.api import ToolKind
+
+    call = step.call
+    if call.kind is not ToolKind.QUESTION:
         return []
-    questions = step.tool_input.get("questions")
-    return (
-        [question for question in questions if isinstance(question, dict)]
-        if (isinstance(questions, list))
-        else []
-    )
+    return [
+        {
+            "header": q.header,
+            "question": q.question,
+            "options": [{"label": o.label, "description": o.description} for o in q.options],
+            "multiSelect": q.multi_select,
+        }
+        for q in call.questions
+    ]

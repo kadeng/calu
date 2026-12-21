@@ -61,7 +61,7 @@ from tests.unit.edit_oracles import oracle_edited_contents, oracle_expected_edit
             "Monitor",
             {"ws": {"url": "wss://example.com/events"}},
             ToolKind.OTHER,
-            frozenset(),
+            frozenset({Flag.ROUTE_COMMAND}),
             None,
         ),
         (

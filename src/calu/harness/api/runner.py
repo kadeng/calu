@@ -8,15 +8,18 @@ Adapters implement `Runner` (`calu.harness.adapters.claude.sdk_runner.SdkRunner`
 `calu.harness.adapters.fake.runner.FakeRunner`, and future harness adapters).
 """
 
+from __future__ import annotations
+
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
-from calu.checkers.model import Step, SubagentResult
-from calu.protocol.messages import AgentInfo, ChatImage, ContextUsage, Event, RateLimit
+if TYPE_CHECKING:
+    from calu.checkers.model import Step, SubagentResult
+    from calu.protocol.messages import AgentInfo, ChatImage, ContextUsage, Event, RateLimit
 
-EventSink = Callable[[Event], Awaitable[None]]
+EventSink = Callable[["Event"], Awaitable[None]]
 """Receives events in the order the harness produced them. Must not block for long.
 
 The contract between a runner and its sink (`Runner.run`): the runner calls the sink

@@ -520,27 +520,33 @@ def _short(text: str, limit: int = 60) -> str:
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
-def status_of(tool_name: str, tool_input: Mapping[str, Any]) -> str:
+def status_of(tool_name: str, tool_input: Mapping[str, Any], harness: str = "claude") -> str:
     """Say in a few words what a tool call of a session does, for the editor.
 
     Args:
-        tool_name: The tool, as Claude Code names it.
+        tool_name: The tool, as the harness names it.
         tool_input: The call's input.
+        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
 
     Returns:
         E.g. "Reading src/a.py", "Searching for 'plant'", "Looking up references of plant".
     """
-    value = {key: str(tool_input.get(key) or "") for key in ("file_path", "path", "pattern")}
-    if tool_name == "Read":
-        return f"Reading {_short(value['file_path'])}"
-    if tool_name == "Grep":
-        return f"Searching for {_short(value['pattern'])!r}"
-    if tool_name == "Glob":
-        return f"Listing {_short(value['pattern'])}"
+    from calu.harness import registry as harness_registry
+    from calu.harness.api import ToolKind
+
+    call = harness_registry.get(harness).tools.call(tool_name, tool_input)
+    if call.kind is ToolKind.READ and call.read is not None:
+        target = call.read.paths[0] if call.read.paths else ""
+        return f"Reading {_short(target)}"
+    if call.kind is ToolKind.SEARCH and call.read is not None:
+        if call.read.reads_contents:
+            return f"Searching for {_short(call.read.pattern)!r}"
+        if call.read.pattern_is_glob:
+            return f"Listing {_short(call.read.pattern)}"
     for kind in LOOKUPS:
         if tool_name == lookup_tool(kind.name):
             what = kind.name.replace("_", " ")
-            subject = tool_input.get("symbol") or tool_input.get("query") or value["path"]
+            subject = tool_input.get("symbol") or tool_input.get("query") or tool_input.get("path")
             return f"Looking up {what} of {_short(str(subject or ''))}"
     return f"Calling {_short(tool_name)}"
 

@@ -319,12 +319,12 @@ def _decode_edit(
         path = _str(raw.get("notebook_path"))
         cell_raw = raw.get("cell_id")
         cell = str(cell_raw) if cell_raw else None
-        change = FileChange(path=path, cell=cell)
+        change = FileChange(path=path, cell=cell, text_edit=False)
         raw_paths = _tool_path_strings(raw)
         uses = tuple(PathUse(path=p, write=True) for p in raw_paths)
         return change, uses, None
 
-    path = _str(raw.get("file_path"))
+    path = _str(raw.get("file_path")) or _str(raw.get("notebook_path"))
     raw_paths = _tool_path_strings(raw)
     uses = tuple(PathUse(path=p, write=True) for p in raw_paths)
     unsupervised: Literal["remote", "persistent"] | None = (
@@ -410,24 +410,33 @@ class ClaudeVocabulary:
                 flags=frozenset(flags),
             )
 
-        if name == "Monitor" and raw.get("command"):
-            line = str(raw.get("command", ""))
-            desc = str(raw.get("description") or "")
-            cmd = Command(
-                line=line,
-                description=desc,
-                background=True,
-                asks_outside_sandbox=False,
-                watch=True,
-                timeout_ms=_timeout_ms(raw.get("timeout_ms")),
-            )
+        if name == "Monitor":
+            if raw.get("command"):
+                line = str(raw.get("command", ""))
+                desc = str(raw.get("description") or "")
+                cmd = Command(
+                    line=line,
+                    description=desc,
+                    background=True,
+                    asks_outside_sandbox=False,
+                    watch=True,
+                    timeout_ms=_timeout_ms(raw.get("timeout_ms")),
+                )
+                return ToolCall(
+                    kind=ToolKind.COMMAND,
+                    name=name,
+                    raw=raw,
+                    subject=line or desc,
+                    command=cmd,
+                    unsupervised=_command_unsupervised(line, cwd),
+                    flags=frozenset(flags),
+                )
+            flags.add(Flag.ROUTE_COMMAND)
             return ToolCall(
-                kind=ToolKind.COMMAND,
+                kind=ToolKind.OTHER,
                 name=name,
                 raw=raw,
-                subject=line or desc,
-                command=cmd,
-                unsupervised=_command_unsupervised(line, cwd),
+                subject=_default_subject(raw),
                 flags=frozenset(flags),
             )
 

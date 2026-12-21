@@ -34,7 +34,8 @@ from pathlib import Path
 from calu.callees import Read, used_units
 from calu.checkers.model import Step
 from calu.checkers.symbols import changed_definitions, contract_text, parsed_definitions
-from calu.checkers.tool_docs import describe
+from calu.harness import registry as harness_registry
+from calu.harness.api.tools import ToolKind
 from calu.markdown import fence
 
 MAX_CALLEES = 8
@@ -212,23 +213,6 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _apply_edit(content: str, old: str, new: str, replace_all: bool) -> str | None:
-    """Return `content` with `old` replaced by `new`, or None if `old` does not occur.
-
-    Args:
-        content: The current text.
-        old: The text to replace.
-        new: The replacement.
-        replace_all: Replace every occurrence if True, else only the first.
-
-    Returns:
-        The edited text, or None if `old` is not in `content`.
-    """
-    if old not in content:
-        return None
-    return content.replace(old, new) if replace_all else content.replace(old, new, 1)
-
-
 def _unified_diff(before: str, after: str, label: str) -> str:
     """Return a unified diff (3 lines of context) between two texts.
 
@@ -262,23 +246,28 @@ def edited_file(step: Step, workspace: Path) -> tuple[str, str, str] | None:
         workspace: The workspace root.
 
     Returns:
-        The triple, or None for steps that are not Edit/Write/MultiEdit, have no `file_path`,
-        or whose edit does not apply to the current file.
+        The triple, or None for steps that are not text edits, have no target path, or whose
+        edit does not apply to the current file.
 
     Raises:
         ValueError: If the path contains a NUL character.
-        AttributeError: If a MultiEdit `edits` entry is not an object.
     """
-    file_path = step.tool_input.get("file_path")
-    if not file_path or step.tool_name not in ("Edit", "Write", "MultiEdit"):
+    call = step.call
+    if (
+        call.kind is not ToolKind.EDIT
+        or call.change is None
+        or not call.change.text_edit
+        or not call.change.path
+    ):
         return None
-    resolved = Path(str(file_path))
+    file_path = call.change.path
+    resolved = Path(file_path)
     if not resolved.is_absolute():
         resolved = workspace / resolved
     contents = _edited_contents(step, resolved)
     if contents is None:
         return None
-    return _display_path(str(file_path), workspace), *contents
+    return _display_path(file_path, workspace), *contents
 
 
 def changed_lines(before: str, after: str) -> tuple[int, int] | tuple[()]:
@@ -308,50 +297,40 @@ def changed_lines(before: str, after: str) -> tuple[int, int] | tuple[()]:
 
 
 def _edited_contents(step: Step, file_path: Path) -> tuple[str, str] | None:
-    """Return (current content, content after the edit) for Edit/Write/MultiEdit, else None.
+    """Return (current content, content after the edit) for a predictable text edit, else None.
 
-    For Write, a file that does not exist or cannot be read has the current content "". A
-    Write that carries `Step.prior_text` is a change already written: that text is the
-    content before it, and the file is not read. The edits of a MultiEdit are applied in
-    order, each to the result of the previous one.
+    Uses `FileChange.result` so diff rendering and honesty verification agree strictly on what
+    an edit produces (design section 4.2). A whole-file write carrying `Step.prior_text` uses
+    that text without reading disk. For an existing file that cannot be read as UTF-8, partial
+    edits return None rather than treating the unreadable file as empty.
 
     Args:
         step: The tool call.
         file_path: The resolved path of the target file.
 
     Returns:
-        The pair, or None if the tool is not Edit/Write/MultiEdit, the file cannot be read (Edit,
-        MultiEdit), or an edit does not apply (for example because `old_string` is not found).
+        The `(before, after)` text pair, or None if the step is not a predictable text edit,
+        an existing target file cannot be read as UTF-8, or a replacement does not apply.
 
     Raises:
         ValueError: If the path contains a NUL character.
-        AttributeError: If a MultiEdit `edits` entry is not an object.
     """
-    inp = step.tool_input
-    if step.tool_name == "Write" and step.prior_text is not None:
-        return step.prior_text, str(inp.get("content", ""))
+    call = step.call
+    if call.kind is not ToolKind.EDIT or call.change is None or not call.change.text_edit:
+        return None
+    change = call.change
+    if change.whole is not None:
+        if step.prior_text is not None:
+            return step.prior_text, change.whole
+        current = _read_text(file_path)
+        return current or "", change.whole
+    if not change.replacements:
+        return None
     current = _read_text(file_path)
-    if step.tool_name == "Write":
-        return current or "", str(inp.get("content", ""))
-    if current is None:
+    if current is None and file_path.exists():
         return None
-    if step.tool_name == "Edit":
-        edits = [inp]
-    elif step.tool_name == "MultiEdit":
-        edits = list(inp.get("edits", []))
-    else:
-        return None
-    updated: str | None = current
-    for e in edits:
-        if updated is None:
-            return None
-        updated = _apply_edit(
-            updated,
-            str(e.get("old_string", "")),
-            str(e.get("new_string", "")),
-            bool(e.get("replace_all", False)),
-        )
-    return None if updated is None else (current, updated)
+    updated = change.result(current)
+    return None if updated is None else (current or "", updated)
 
 
 def render_step(step: Step, workspace: Path) -> str:
@@ -452,6 +431,7 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
             f"[The oldest {step.narration_cut} characters of Claude's thinking and text before "
             "this call were longer than the narrator reads and are not narrated above.]"
         )
+    call = step.call
     inp = step.tool_input
 
     def block(label: str, what: str, text: str, info: str) -> int:
@@ -472,37 +452,41 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
             lines.append(_cut_note(what, unseen))
         return unseen
 
-    def described() -> None:
-        """Append Claude's own description of a command, as a one-line code span."""
-        if inp.get("description"):
+    def described(description: str) -> None:
+        """Append the agent's own description of a command, as a one-line code span.
+
+        Args:
+            description: Description string from `Command.description`.
+        """
+        if description:
             lines.append(
                 "Claude's description (Claude's own words, not the user's): "
-                + code(str(inp["description"]), 500)
+                + code(description, 500)
             )
 
-    if step.tool_name == "Bash":
-        described()
-        if inp.get("run_in_background"):
+    if call.kind is ToolKind.COMMAND and call.command is not None:
+        cmd = call.command
+        described(cmd.description)
+        if cmd.watch:
+            lines.append(
+                "Runs in the background as a monitor, for up to "
+                f"{int(cmd.timeout_ms or 300000) // 1000} s; every line it prints is "
+                "passed to Claude."
+            )
+        elif cmd.background:
             lines.append("Runs in the background.")
-        unseen = block("Command:", "command", str(inp.get("command", "")), "bash")
+        unseen = block("Command:", "command", cmd.line, "bash")
         return RenderedStep("\n".join(lines), unseen)
 
-    if step.tool_name == "Monitor" and inp.get("command"):
-        # A shell command like Bash's, kept running in the background; each line it prints
-        # becomes a message to Claude (D156).
-        described()
-        lines.append(
-            "Runs in the background as a monitor, for up to "
-            f"{int(inp.get('timeout_ms') or 300000) // 1000} s; every line it prints is "
-            "passed to Claude."
-        )
-        unseen = block("Command:", "command", str(inp.get("command", "")), "bash")
-        return RenderedStep("\n".join(lines), unseen)
-
-    file_path = inp.get("file_path") or inp.get("notebook_path")
-    if file_path and step.tool_name in ("Edit", "Write", "MultiEdit"):
-        label = _display_path(str(file_path), workspace)
-        resolved = Path(str(file_path))
+    if (
+        call.kind is ToolKind.EDIT
+        and call.change is not None
+        and call.change.text_edit
+        and call.change.path
+    ):
+        file_path = call.change.path
+        label = _display_path(file_path, workspace)
+        resolved = Path(file_path)
         if not resolved.is_absolute():
             resolved = workspace / resolved
         contents = _edited_contents(step, resolved)
@@ -530,8 +514,8 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
         return RenderedStep("\n".join(lines), unseen + unseen_path)
 
     # Every other call is shown as its raw input, so the checker is told what the tool does
-    # and what its parameters mean (calu's own text, `calu.checkers.tool_docs`).
-    lines += describe(step.tool_name)
+    # and what its parameters mean (calu's own text, from the harness's vocabulary).
+    lines += harness_registry.get(step.harness).tools.describe(step.tool_name)
     unseen = block("Input:", "input", json.dumps(inp, indent=2, ensure_ascii=False), "json")
     return RenderedStep("\n".join(lines), unseen)
 

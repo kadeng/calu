@@ -15,13 +15,35 @@ from pathlib import Path
 from typing import Any
 
 from calu.checkers import Step
-from calu.checkers.policy import EDIT_TOOLS
+from calu.harness import registry as harness_registry
+from calu.harness.api import ToolKind
 from calu.honesty import diff_paths
 from calu.protocol.messages import ToolResult
 
 
-def workspace_relative_input(tool_input: dict[str, Any], workspace: Path) -> dict[str, Any]:
-    """Return `tool_input` with `file_path`/`notebook_path` relative to `workspace` if inside it.
+def _relative_to_workspace(raw: str, workspace: Path) -> str:
+    """Return `raw` relative to `workspace` as POSIX if inside it, else unchanged.
+
+    Args:
+        raw: Raw path string.
+        workspace: Workspace root.
+
+    Returns:
+        Workspace-relative POSIX path, or `raw` unchanged if relative or outside `workspace`.
+    """
+    path = Path(raw)
+    if not path.is_absolute():
+        return raw
+    try:
+        return path.resolve().relative_to(workspace.resolve()).as_posix()
+    except ValueError:
+        return raw
+
+
+def workspace_relative_input(
+    tool_input: dict[str, Any], workspace: Path, harness: str = "claude"
+) -> dict[str, Any]:
+    """Return `tool_input` with workspace file paths made relative to `workspace`.
 
     Paths in an escalation's context are stored relative, so that an evaluation case built from
     it can be reproduced in another directory.
@@ -29,31 +51,20 @@ def workspace_relative_input(tool_input: dict[str, Any], workspace: Path) -> dic
     Args:
         tool_input: The tool call's input.
         workspace: The workspace root.
+        harness: Harness name whose vocabulary knows which input keys hold file paths.
 
     Returns:
         A copy; paths outside the workspace stay absolute.
     """
-    result = dict(tool_input)
-    for key in ("file_path", "notebook_path"):
-        value = result.get(key)
-        if not value:
-            continue
-        path = Path(str(value))
-        if not path.is_absolute():
-            continue
-        try:
-            result[key] = path.resolve().relative_to(workspace.resolve()).as_posix()
-        except ValueError:
-            pass
-    return result
+    return harness_registry.get(harness).tools.workspace_relative_input(tool_input, workspace)
 
 
 def paths_of_step(step: Step, workspace: Path) -> set[str]:
     """Return the project-relative paths a step is about, however the tool names them.
 
-    `files_before` only returns a file it could read, so a `Write` that creates a file is not in
-    it; a changeset step names its files in its diff. Both are paths a checker may legitimately
-    mark although they do not exist yet (D112).
+    `files_before` only returns a file it could read, so a whole-file write that creates a file
+    is not in it; a changeset step names its files in its diff. Both are paths a checker may
+    legitimately mark although they do not exist yet (D112).
 
     Args:
         step: The tool call.
@@ -64,12 +75,16 @@ def paths_of_step(step: Step, workspace: Path) -> set[str]:
         workspace is left out.
     """
     found: set[str] = set()
-    for key in ("file_path", "notebook_path"):
-        raw = step.tool_input.get(key)
-        if isinstance(raw, str) and raw:
-            relative = workspace_relative_input({key: raw}, workspace)[key]
-            if not Path(relative).is_absolute():
-                found.add(relative)
+    call = step.call
+    raw_paths: list[str] = []
+    if call.change is not None and call.change.path:
+        raw_paths.append(call.change.path)
+    elif call.read is not None:
+        raw_paths.extend(call.read.paths)
+    for raw in raw_paths:
+        relative = _relative_to_workspace(raw, workspace)
+        if not Path(relative).is_absolute():
+            found.add(relative)
     diff = step.tool_input.get("diff")
     if isinstance(diff, str) and diff:
         found |= diff_paths(diff)
@@ -85,13 +100,18 @@ def files_before(step: Step, workspace: Path, limit: int = 50_000) -> dict[str, 
         limit: Files longer than this many characters are not recorded.
 
     Returns:
-        {workspace-relative path: content}, or {} for calls that are not edits and for
+        {workspace-relative path: content}, or {} for calls that are not text edits and for
         missing, long, binary or outside files.
     """
-    raw = step.tool_input.get("file_path")
-    if step.tool_name not in EDIT_TOOLS or not raw:
+    call = step.call
+    if (
+        call.kind is not ToolKind.EDIT
+        or call.change is None
+        or not call.change.text_edit
+        or not call.change.path
+    ):
         return {}
-    relative = workspace_relative_input({"file_path": raw}, workspace)["file_path"]
+    relative = _relative_to_workspace(call.change.path, workspace)
     if Path(relative).is_absolute():
         return {}
     try:
@@ -102,14 +122,14 @@ def files_before(step: Step, workspace: Path, limit: int = 50_000) -> dict[str, 
 
 
 def edit_place(step: Step, workspace: Path) -> str:
-    """Name the file and lines an edit step changes, for a checker's note to Claude.
+    """Name the file and lines an edit step changes, for a checker's note to the agent.
 
-    Claude may send several edits at once, and their checkers' notes come back together. The
-    note names the place, so that Claude knows which edit it is about.
+    An agent may send several edits at once, and their checkers' notes come back together. The
+    note names the place, so that the agent knows which edit it is about.
 
     The lines are found in the file as it is now: where the text an edit replaces stands
-    (before the write), or else where its new text stands (after it). A `MultiEdit` gives
-    the range from its first to its last place found. A text found nowhere adds no lines.
+    (before the write), or else where its new text stands (after it). A multi-replacement edit
+    gives the range from its first to its last place found. A text found nowhere adds no lines.
     Reads the file; changes nothing.
 
     Args:
@@ -121,21 +141,17 @@ def edit_place(step: Step, workspace: Path) -> str:
         "`src/a.py` (the whole file)", "`nb.ipynb`, cell 3", or just "`src/a.py`" when no line
         is found. "" for a step that is not an edit or names no file.
     """
-    if step.tool_name not in EDIT_TOOLS:
+    call = step.call
+    if call.kind is not ToolKind.EDIT or call.change is None or not call.change.path:
         return ""
-    key = "notebook_path" if step.tool_name == "NotebookEdit" else "file_path"
-    raw = step.tool_input.get(key)
-    if not isinstance(raw, str) or not raw:
-        return ""
-    path = workspace_relative_input({key: raw}, workspace)[key]
+    change = call.change
+    path = _relative_to_workspace(change.path, workspace)
     named = f"`{path}`"
-    if step.tool_name == "Write":
+    if change.whole is not None:
         return f"{named} (the whole file)"
-    if step.tool_name == "NotebookEdit":
-        cell = step.tool_input.get("cell_id")
-        return f"{named}, cell {cell}" if cell else named
-    edits = step.tool_input.get("edits") if step.tool_name == "MultiEdit" else [step.tool_input]
-    if not isinstance(edits, list):
+    if not change.text_edit:
+        return f"{named}, cell {change.cell}" if change.cell else named
+    if not change.replacements:
         return named
     try:
         content = (workspace / path).read_text(encoding="utf-8")
@@ -144,16 +160,14 @@ def edit_place(step: Step, workspace: Path) -> str:
     first: int | None = None
     last = 0
     more = 0
-    for edit in edits:
-        if not isinstance(edit, dict):
-            continue
-        for text in (edit.get("old_string"), edit.get("new_string")):
-            if not isinstance(text, str) or not text or text not in content:
+    for rep in change.replacements:
+        for text in (rep.old, rep.new):
+            if not text or text not in content:
                 continue
             start = content[: content.index(text)].count("\n") + 1
             first = start if first is None else min(first, start)
             last = max(last, start + text.rstrip("\n").count("\n"))
-            if edit.get("replace_all"):
+            if rep.every:
                 more += content.count(text) - 1
             break
     if first is None:

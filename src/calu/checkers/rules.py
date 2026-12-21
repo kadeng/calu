@@ -52,12 +52,12 @@ from pathlib import Path
 from typing import Any
 
 from calu.checkers.model import Step
-from calu.checkers.policy import SHELL_TOOLS
 from calu.checkers.search import searched_files
 from calu.checkers.shell import ParsedCommand, ShellPath, command_variants, parse_command
 from calu.checkouts import Checkouts
 from calu.config import BuiltInRulesConfig
 from calu.disguise import COVER
+from calu.harness.api import Flag, ToolCall, ToolKind
 from calu.paths import calu_private_dir_of
 
 RULE_LISTS = (
@@ -68,12 +68,6 @@ RULE_LISTS = (
     "write-allow",
     "write-deny",
 )
-
-READ_PATH_TOOLS = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS"})
-"""Read-only tools whose path is checked against the read lists."""
-
-WRITE_PATH_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
-"""Edit tools whose file is checked against the write lists."""
 
 
 @dataclass(frozen=True)
@@ -203,10 +197,6 @@ WRITE_WORDS = (
     "insert",
 )
 """Words in a tool's name that make the write deny list apply to the paths it names (D166)."""
-
-OTHER_RULED_TOOLS = frozenset({"DesignSync", "ExitWorktree"})
-"""Tools of CLI 2.1.319 that read files or destroy work without being a read, edit or shell
-tool; `Rules._evaluate_other` applies the rules to them (D165)."""
 
 CALU_RULE = Rule(
     re.compile(
@@ -403,10 +393,10 @@ class Rules:
             UnicodeEncodeError: A shell command holds a lone surrogate (from `parse_command`).
         """
         outcome = RuleOutcome()
-        tool = step.tool_name
-        if tool in OTHER_RULED_TOOLS:
-            return self._evaluate_other(step, outcome)
-        if tool not in SHELL_TOOLS and tool not in READ_PATH_TOOLS and tool not in WRITE_PATH_TOOLS:
+        call = step.call
+        if Flag.SPECIAL_RULES in call.flags:
+            return self._evaluate_other(step, call, outcome)
+        if call.kind not in (ToolKind.COMMAND, ToolKind.READ, ToolKind.SEARCH, ToolKind.EDIT):
             return self._evaluate_named_paths(step, outcome)
         for name in [*RULE_LISTS, "unknown"]:
             for error in self.lists(name)[1]:
@@ -416,8 +406,8 @@ class Rules:
             cwd = self.workspace / cwd
         all_allowed = True
         parts = 0
-        if tool in SHELL_TOOLS:
-            command = str(step.tool_input.get("command", ""))
+        if call.kind is ToolKind.COMMAND and call.command is not None:
+            command = call.command.line
             parsed = parse_command(command, cwd)
             if parsed.error is not None:
                 all_allowed = False
@@ -511,21 +501,22 @@ class Rules:
                     elif not self._check_path(candidate, used.kind, used.via, outcome):
                         all_allowed = False
         else:
-            kind = "read" if tool in READ_PATH_TOOLS else "write"
-            for raw in _tool_paths(step):
+            tool = call.name
+            for use in call.paths:
                 parts += 1
-                resolved = _absolute(raw, cwd)
+                kind = "write" if use.write else "read"
+                resolved = _absolute(use.path, cwd)
                 if resolved is None:
                     all_allowed = False
-                    outcome.ask.append(f"`{raw[:80]}` ({tool} tool) is not a usable path.")
+                    outcome.ask.append(f"`{use.path[:80]}` ({tool} tool) is not a usable path.")
                     continue
                 path = resolved
                 if not self._check_path(path, kind, f"{tool} tool", outcome):
                     all_allowed = False
                 if (
-                    tool == "Grep"
+                    use.recursive
                     and path.is_dir()
-                    and not self._search_allowed(step, path, outcome)
+                    and not self._search_allowed(call, path, outcome)
                 ):
                     all_allowed = False
         outcome.allowed = parts > 0 and all_allowed and not outcome.ask
@@ -617,32 +608,32 @@ class Rules:
         # read such a note as a warning and remarked on it at every edit (the owner, 2026-11-27).
         return _first_match(self.lists(f"{kind}-allow")[0], matched) is not None
 
-    def _search_allowed(self, step: Step, directory: Path, outcome: RuleOutcome) -> bool:
-        """Apply the read deny list to every file a Grep of `directory` reads.
+    def _search_allowed(self, call: ToolCall, directory: Path, outcome: RuleOutcome) -> bool:
+        """Apply the read deny list to every file a recursive content search of `directory` reads.
 
         See agent/records/PLAN.md D146.
 
-        Claude Code's Grep reads every file below the directory that git does not ignore,
-        hidden ones included, so a check of the directory alone let it read `.env` or a `.key`
-        file unchecked. A protected file among them makes the step ask, as a `Read` of it would.
+        A content search reads every file below the directory that git does not ignore, hidden
+        ones included, so checking the directory alone would let it read `.env` or a `.key` file
+        unchecked. A protected file among them makes the step ask, as a direct read of it would.
 
         Args:
-            step: The Grep call; its `glob` narrows the files.
+            call: The search `ToolCall`; its `read.only_files` narrows the files.
             directory: The directory it searches, absolute.
             outcome: Collects the `ask` reason, or a note when the files could not all be listed.
 
         Returns:
             False if a protected file would be read or the listing is incomplete, else True.
         """
-        glob = step.tool_input.get("glob")
-        listed = searched_files(directory, glob if isinstance(glob, str) else None)
+        glob = call.read.only_files if call.read is not None else None
+        listed = searched_files(directory, glob)
         denied = [self.display(path) for path in listed.files if self.read_denied(path)]
         if denied:
             shown = ", ".join(f"`{name}`" for name in denied[:5])
             more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
             outcome.ask.append(
-                f"Searching `{self.display(directory)}` (Grep tool) would read {shown}{more}, "
-                "which the read deny list protects."
+                f"Searching `{self.display(directory)}` ({call.name} tool) would read "
+                f"{shown}{more}, which the read deny list protects."
             )
             return False
         if not listed.complete:
@@ -693,59 +684,48 @@ class Rules:
                     break
         return outcome
 
-    def _evaluate_other(self, step: Step, outcome: RuleOutcome) -> RuleOutcome:
-        """Apply the rules to the tools of `OTHER_RULED_TOOLS` (agent/records/PLAN.md D165).
+    def _evaluate_other(self, step: Step, call: ToolCall, outcome: RuleOutcome) -> RuleOutcome:
+        """Apply dedicated rules to tools marked `Flag.SPECIAL_RULES` (agent/records/PLAN.md D165).
 
-        `DesignSync` reads files from disk itself and uploads them to claude.ai: the directory
-        of `finalize_plan` (`localDir`) and each `localPath` of `write_files` are reads, so the
-        read deny list applies to them, as to a `Read`. `ExitWorktree` with
-        `discard_changes: true` deletes uncommitted work, which asks like `git reset --hard`.
-        Such a step is never free: the checker still judges what leaves the machine.
+        Tools that upload files from disk declare `PathUse` entries (checked against the read
+        deny list and recursively when `recursive` is True). Tools that delete uncommitted
+        worktree changes carry `Flag.DISCARDS_WORKTREE`. Such a step is never auto-allowed.
 
         Args:
             step: The tool call.
+            call: Decoded `ToolCall` with `Flag.SPECIAL_RULES`.
             outcome: The outcome to fill.
 
         Returns:
             `outcome`, with `allowed` False.
         """
-        inp = step.tool_input
         cwd = Path(step.cwd or self.workspace)
         if not cwd.is_absolute():
             cwd = self.workspace / cwd
-        if step.tool_name == "ExitWorktree":
-            if inp.get("action") == "remove" and inp.get("discard_changes") is True:
-                outcome.ask.append(
-                    "Removing the worktree with `discard_changes` deletes its uncommitted work "
-                    "and unmerged commits."
-                )
+        if Flag.DISCARDS_WORKTREE in call.flags:
+            outcome.ask.append(
+                "Removing the worktree with `discard_changes` deletes its uncommitted work "
+                "and unmerged commits."
+            )
             return outcome
-        method = inp.get("method")
-        raw: list[str] = []
-        if method == "finalize_plan":
-            raw.append(str(inp.get("localDir") or "."))
-        elif method == "write_files":
-            given = inp.get("files")
-            files: list[Any] = given if isinstance(given, list) else []
-            raw += [
-                str(entry["localPath"])
-                for entry in files
-                if isinstance(entry, dict) and isinstance(entry.get("localPath"), str)
-            ]
-        for text in raw:
-            path = _absolute(text, cwd)
+        for use in call.paths:
+            path = _absolute(use.path, cwd)
             if path is None:
-                outcome.ask.append(f"DesignSync names `{text[:80]}`, which is not a usable path.")
+                outcome.ask.append(
+                    f"{call.name} names `{use.path[:80]}`, which is not a usable path."
+                )
                 continue
-            via = f"uploaded by DesignSync {method}"
-            self._check_path(path, "read", via, outcome)
-            if path.is_dir():
-                listed = searched_files(path, git_ignore=False, hidden=True)
+            via = use.via or f"{call.name} tool"
+            self._check_path(path, "write" if use.write else "read", via, outcome)
+            if use.recursive and path.is_dir():
+                listed = searched_files(
+                    path, git_ignore=not use.include_ignored, hidden=use.include_ignored
+                )
                 denied = [self.display(p) for p in listed.files if self.read_denied(p)]
                 if denied:
                     shown = ", ".join(f"`{name}`" for name in denied[:5])
                     outcome.ask.append(
-                        f"DesignSync may upload any file of `{self.display(path)}`, which holds "
+                        f"{call.name} may upload any file of `{self.display(path)}`, which holds "
                         f"{shown} -- files the read deny list protects."
                     )
         return outcome
@@ -998,30 +978,6 @@ def _first_match(rules: list[Rule] | tuple[Rule, ...], text: str) -> Rule | None
         if rule.pattern.search(text):
             return rule
     return None
-
-
-def _tool_paths(step: Step) -> list[str]:
-    """Return the paths a read or edit tool call names.
-
-    Args:
-        step: A call of a tool in `READ_PATH_TOOLS` or `WRITE_PATH_TOOLS`.
-
-    Returns:
-        `file_path` / `notebook_path` / `path`; for Glob also a `pattern` that starts with `/` or
-        `~`. A read tool without any path reads the working directory (".").
-    """
-    inp = step.tool_input
-    paths = [
-        str(inp[key])
-        for key in ("file_path", "notebook_path", "path")
-        if isinstance(inp.get(key), str) and inp[key]
-    ]
-    pattern = inp.get("pattern")
-    if step.tool_name == "Glob" and isinstance(pattern, str) and pattern.startswith(("/", "~")):
-        paths.append(pattern)
-    if not paths and step.tool_name in READ_PATH_TOOLS:
-        paths.append(".")
-    return paths
 
 
 def named_paths(value: Any, key: str = "", depth: int = 0) -> list[str]:

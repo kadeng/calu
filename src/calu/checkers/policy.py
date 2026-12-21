@@ -24,9 +24,12 @@ answer. The answer reaches Claude as the message of the refusal that keeps the c
 running (D35).
 """
 
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
+
+from calu.harness.api.tools import Flag, ToolCall, ToolKind
 
 
 class Route(StrEnum):
@@ -128,26 +131,42 @@ class ToolPolicy(BaseModel):
     overrides: dict[str, Route] = Field(default_factory=dict)
     default: Route = Route.COMMAND
 
-    def route(self, tool_name: str) -> Route:
-        """Return the route for a call of `tool_name`.
+    def route_call(self, call: ToolCall) -> Route:
+        """Return the route for a decoded `ToolCall`.
 
         Args:
-            tool_name: Name of the tool as Claude Code reports it (e.g. "Bash", "mcp__x__y").
+            call: Decoded tool call from a harness's `ToolVocabulary`.
 
         Returns:
-            The route from `overrides`, else from the built-in table, else `default`.
+            The route from `overrides`, else from `call.kind` / `call.flags`, else `default`.
+        """
+        if call.name in self.overrides:
+            return self.overrides[call.name]
+        if call.kind is ToolKind.COMMAND or Flag.ROUTE_COMMAND in call.flags:
+            return Route.COMMAND
+        if call.kind is ToolKind.EDIT:
+            return Route.EDIT
+        if call.kind is ToolKind.QUESTION:
+            return Route.QUESTION
+        if Flag.UNCHECKED_BY_DEFAULT in call.flags:
+            return Route.ALLOW
+        return self.default
+
+    def route(self, tool_name: str, harness: str = "claude") -> Route:
+        """Return the route for a call of `tool_name` without its input.
+
+        Args:
+            tool_name: Name of the tool as the harness reports it (e.g. "Bash", "mcp__x__y").
+            harness: Harness name whose vocabulary decodes `tool_name` (defaults to `'claude'`).
+
+        Returns:
+            The route from `overrides`, else from the harness's vocabulary, else `default`.
         """
         if tool_name in self.overrides:
             return self.overrides[tool_name]
-        if tool_name in SHELL_TOOLS:
-            return Route.COMMAND
-        if tool_name in EDIT_TOOLS:
-            return Route.EDIT
-        if tool_name == "AskUserQuestion":
-            return Route.QUESTION
-        if tool_name in READ_ONLY_TOOLS:
-            return Route.ALLOW
-        return self.default
+        from calu.harness import registry as harness_registry
+
+        return self.route_call(harness_registry.get(harness).tools.call(tool_name, {}))
 
 
 HANDBACK_TOOL = "SubagentHandback"
@@ -168,24 +187,27 @@ it although they fall to the default route, because that is deliberate. Every ot
 reaches the default route only because nobody looked at it (`unknown_tools`, D154)."""
 
 
-def unknown_tools(offered: list[str], configured: dict[str, Route] | None = None) -> list[str]:
-    """Return the tools Claude Code offers that no route was chosen for.
+def unknown_tools(
+    offered: Sequence[str],
+    configured: Mapping[str, Route] | None = None,
+    harness: str = "claude",
+) -> list[str]:
+    """Return the tools a harness offers that no route was chosen for.
 
     See agent/records/PLAN.md D154.
 
-    Claude Code adds tools with its own updates (2.1.319 offers `RemoteTrigger`, `CronCreate`,
-    `Artifact`, `Workflow` and others). Such a tool goes to `default_route`, which is the command
-    checker unless configured otherwise. So it is not unchecked. But some of them reach outside
-    the session (a cloud agent, a published page), and the user should hear that they exist.
-    MCP tools (`mcp__...`) are left out: they are the user's own, and going to the default route
-    is their documented behaviour.
+    A harness may add tools with its own updates. Such a tool goes to `default_route`, which is
+    the command checker unless configured otherwise, so it is not unchecked. Naming them warns
+    the user that they exist.
 
     Args:
-        offered: The tool names of the CLI's init message.
+        offered: The tool names announced by the harness at startup.
         configured: `tool_routes`, whose names count as chosen.
+        harness: Harness name whose vocabulary defines the known tools (defaults to `'claude'`).
 
     Returns:
         The unknown names, sorted.
     """
-    chosen = KNOWN_TOOLS | set(configured or {})
-    return sorted(name for name in offered if name not in chosen and not name.startswith("mcp__"))
+    from calu.harness import registry as harness_registry
+
+    return harness_registry.get(harness).tools.unknown_tools(offered, configured)

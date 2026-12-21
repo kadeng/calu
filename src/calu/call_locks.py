@@ -49,9 +49,9 @@ import anyio
 import anyio.to_thread
 
 from calu.checkers.model import Step
-from calu.checkers.policy import EDIT_TOOLS, SHELL_TOOLS
 from calu.checkouts import Checkout
 from calu.config import LockingConfig
+from calu.harness.api import ToolKind
 from calu.locking import (
     GLOBAL_KEY,
     FileLockSpace,
@@ -134,9 +134,9 @@ def needs_locks(step: Step) -> bool:
         step: The tool call.
 
     Returns:
-        True for `SHELL_TOOLS` and `EDIT_TOOLS`.
+        True for `ToolKind.COMMAND` and `ToolKind.EDIT`.
     """
-    return step.tool_name in SHELL_TOOLS or step.tool_name in EDIT_TOOLS
+    return step.call.kind in (ToolKind.COMMAND, ToolKind.EDIT)
 
 
 @dataclass
@@ -331,7 +331,7 @@ class CallLocks:
                 `take` will lock.
         """
         key = step.tool_use_id or ""
-        if step.tool_name not in SHELL_TOOLS or not key:
+        if step.call.kind is not ToolKind.COMMAND or not key:
             return
         with self._mutex:
             mode = self._modes.get(key)
@@ -396,7 +396,7 @@ class CallLocks:
             global lock shared, and only a new `take` makes it exclusive. False when the call
             was marked before, or is ignored.
         """
-        if step.tool_name not in SHELL_TOOLS or not step.tool_use_id:
+        if step.call.kind is not ToolKind.COMMAND or not step.tool_use_id:
             return False
         with self._mutex:
             new = step.tool_use_id not in self._outside
@@ -567,7 +567,8 @@ class CallLocks:
         Returns:
             The plan.
         """
-        if step.tool_name in SHELL_TOOLS:
+        call = step.call
+        if call.kind is ToolKind.COMMAND:
             checkouts = self._step_checkouts(step)
             roots = tuple(str(checkout.root) for checkout in checkouts)
             labels = {
@@ -578,8 +579,8 @@ class CallLocks:
             with self._mutex:
                 outside = (step.tool_use_id or "") in self._outside
             return _Plan("command", roots, labels=labels, writes_outside=outside)
-        raw = step.tool_input.get("file_path") or step.tool_input.get("notebook_path") or ""
-        target = Path(step.cwd or self._workspace) / str(raw)
+        raw = call.change.path if call.change is not None else ""
+        target = Path(step.cwd or self._workspace) / raw
         checkout = self._checkout_of(target)
         if checkout is None:
             return _Plan(
