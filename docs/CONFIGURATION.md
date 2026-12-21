@@ -123,7 +123,7 @@ here.
 | `context.narrator_model` | text | `""` | Model that narrates Claude's thinking and text in indirect speech, so that a checker does not read it as an instruction; blank uses the default (see a checker's `model`). |
 | `context.escalate_on_cut` | bool | `true` | A step waits for a human when a checker could not see all of what it judges. That happens when a text is longer than calu's (generous) limits: Claude's thinking and text before the step, or a subagent's task or result. The checker's verdict and the size of the cut are in the escalation. A cut of the command or diff itself always escalates. |
 | `context.max_recent_chars` | int | `100000` | Upper bound in characters for the unfolded turns and the running turn in a checker's context. Above it the oldest turns are folded into the chat summary at once, as many as it takes to get under it, not only after `fold_every` turns. |
-| `harness` | one of `claude`, `antigravity` | `"claude"` | Coding harness adapter for new sessions (`calu.harness.registry`); a resumed or forked conversation keeps the harness it started on. |
+| `harness` | one of `claude`, `antigravity`, `pydantic_ai` | `"claude"` | Coding harness adapter for new sessions (`calu.harness.registry`); a resumed or forked conversation keeps the harness it started on. |
 | `claude` | ClaudeConfig | see below | The Claude Code session itself: model, effort, permission mode, sandbox. |
 | `claude.use_bedrock` | bool | `false` | Set `CLAUDE_CODE_USE_BEDROCK=1` for Claude Code, so that it runs on AWS Bedrock with the environment's AWS credentials. False leaves the variable as it is; calu does not otherwise touch how Claude Code authenticates. |
 | `claude.max_concurrent_subagents` | int (or empty) | `30` | How many subagents Claude Code may run at once. calu sets `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` to this number for Claude Code. Without the variable, Claude Code 2.1.332 reported a limit of 20 in its own message. None leaves the variable as calu's environment has it. A change applies from the next start of a session. |
@@ -155,6 +155,16 @@ here.
 | `antigravity.sandbox` | bool | `false` | Pass `--sandbox` to `agy acp` so shell commands run inside Antigravity's namespace sandbox. Off by default until sandbox integration is enabled. |
 | `antigravity.gemini_dir` | text (or empty) | (empty) | Override for calu's `--gemini-dir` directory; None uses calu's per-OS-user directory under `$XDG_STATE_HOME/calu/antigravity`. |
 | `antigravity.pass_env` | list of text | (empty) | Extra environment variable names kept in `agy`'s environment. |
+| `pydantic_ai` | PydanticAiConfig | see below | calu's own Pydantic AI coding harness: model, effort, bubblewrap sandbox, history limits. |
+| `pydantic_ai.model` | text | `""` | Pydantic AI model string for the coding agent (e.g. `anthropic:claude-sonnet-4-6`, `openai:gpt-4.1`, `google-gla:gemini-2.5-pro`, `ollama:qwen2.5-coder:32b`). Blank uses calu's default model. |
+| `pydantic_ai.effort` | one of `low`, `medium`, `high`, `xhigh`, `max` (or empty) | (empty) | Optional reasoning effort hint (`low`, `medium`, `high`, `max`) for providers that support it, or None for the model's default. |
+| `pydantic_ai.report_verbosity` | one of `default`, `technical`, `detailed` | `"default"` | How much the coding agent writes in its updates: `default`, `brief`, or `detailed`. |
+| `pydantic_ai.sandbox` | bool | `true` | Run `shell` commands inside a Linux bubblewrap (`bwrap`) sandbox with the workspace writable and calu's private directories hidden. |
+| `pydantic_ai.sandbox_fail_if_unavailable` | bool | `false` | Refuse to run `shell` commands if `sandbox` is True and `bwrap` cannot run on this host (otherwise fall back to unsandboxed execution with a startup warning). |
+| `pydantic_ai.sandbox_network` | bool | `true` | Allow network access inside the bubblewrap sandbox; False adds `--unshare-net`. |
+| `pydantic_ai.max_requests_per_turn` | int | `60` | Maximum LLM requests (tool-call round trips) allowed in a single turn. |
+| `pydantic_ai.compact_after_messages` | int | `80` | Compact older middle messages once in-memory history exceeds this message count. |
+| `pydantic_ai.pass_env` | list of text | (empty) | Extra non-secret environment variable names passed through to `shell` commands. |
 | `clock` | ClockConfig | see below | Watching the system clock for tampering. |
 | `clock.check_interval_s` | number | `10.0` | Seconds between samples; 0 switches the watch off. The interval only decides how soon a jump is noticed, not whether it is: each sample is compared with the previous one. The heartbeat that tells the database the session is still running has a fixed interval of its own and does not depend on this value. |
 | `clock.max_backward_s` | number | `1.0` | A backward move up to this size counts as a time-server correction. Above it, the session escalates its next tool call, because the attribution of file changes is no longer sound. |

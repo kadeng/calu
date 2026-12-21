@@ -6,7 +6,7 @@ lookup through `get`.
 
 from calu.harness.api.harness import Harness
 
-KNOWN_HARNESSES: tuple[str, ...] = ("claude", "antigravity")
+KNOWN_HARNESSES: tuple[str, ...] = ("claude", "antigravity", "pydantic_ai")
 """Names of production coding harnesses selectable by configuration or CLI."""
 
 _CACHE: dict[str, Harness] = {}
@@ -50,5 +50,10 @@ def get(name: str) -> Harness:
 
         _CACHE[name] = ANTIGRAVITY_HARNESS
         return ANTIGRAVITY_HARNESS
+    if name == "pydantic_ai":
+        from calu.harness.adapters.pydantic_ai.harness import PYDANTIC_AI_HARNESS
+
+        _CACHE[name] = PYDANTIC_AI_HARNESS
+        return PYDANTIC_AI_HARNESS
     available = ", ".join(KNOWN_HARNESSES)
     raise UnknownHarness(f"unknown coding harness {name!r} (available: {available})")

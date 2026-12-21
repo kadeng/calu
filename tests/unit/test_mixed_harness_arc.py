@@ -22,6 +22,8 @@ from calu.config import Config
 from calu.harness import registry as harness_registry
 from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
 from calu.harness.adapters.antigravity.config import AntigravityConfig
+from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
+from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
 from calu.harness.api import NOT_FROM_USER
 from calu.protocol.messages import (
     ArcMessage,
@@ -193,7 +195,7 @@ async def test_claude_and_antigravity_sessions_exchange_arc_messages(tmp_path: P
 
 
 def test_render_step_cut_uses_harness_agent_name(tmp_path: Path) -> None:
-    """Checker step rendering uses the harness's `agent_name` ('Antigravity' vs 'Claude')."""
+    """Checker step rendering uses the harness's `agent_name` ('Antigravity' / 'Pydantic AI')."""
     agy_step = Step(
         tool_name="run_command",
         tool_input={"CommandLine": "pytest -q", "toolSummary": "Run tests"},
@@ -207,3 +209,177 @@ def test_render_step_cut_uses_harness_agent_name(tmp_path: Path) -> None:
     assert "Antigravity's description (Antigravity's own words, not the user's)" in rendered
     assert "120 characters of Antigravity's thinking" in rendered
     assert "Claude" not in rendered
+
+    pai_step = Step(
+        tool_name="shell",
+        tool_input={"command": "pytest -q", "description": "Run tests"},
+        cwd=str(tmp_path),
+        harness="pydantic_ai",
+        narration="Running pytest.",
+    )
+    pai_rendered = render_step_cut(pai_step, tmp_path).text
+    assert "What Pydantic AI thought and wrote before this call" in pai_rendered
+    assert "Pydantic AI's description (Pydantic AI's own words, not the user's)" in pai_rendered
+    assert "Claude" not in pai_rendered
+
+
+def _make_pydantic_ai_session(
+    directory: Path,
+    model: Any,
+    arc_store: MemoryArcStore,
+) -> tuple[Session, Recorder]:
+    """Build a real `Session` wired to `PydanticAiHarness` and a scripted `FunctionModel`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    cfg = Config(harness="pydantic_ai")
+    rec = Recorder()
+    store = MemorySessionStore()
+    pai_harness = harness_registry.get("pydantic_ai")
+
+    def make_runner() -> PydanticAiRunner:
+        return PydanticAiRunner(
+            directory,
+            PydanticAiConfig(sandbox=False),
+            effective_model="test",
+            storage_root=directory / ".pai_store",
+            model_override=model,
+        )
+
+    session = Session(
+        directory,
+        default_settings(directory, config=cfg),
+        store,
+        make_runner,
+        rec,
+        checker_models=fake_models(),
+        harness_name="pydantic_ai",
+        harness=pai_harness,
+    )
+    session.arc.store = arc_store
+    arc_store.on_message(lambda _channel, _message: session.arc_changed())
+    arc_store.on_changed(session.arc_changed)
+    return session, rec
+
+
+async def test_three_way_mixed_harness_arc_claude_antigravity_pydantic_ai(tmp_path: Path) -> None:
+    """Claude, Antigravity, and Pydantic AI sessions converse together over one ARC channel."""
+    from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo as PaiAgentInfo
+    from pydantic_ai.models.function import FunctionModel
+
+    arc_store = MemoryArcStore()
+
+    claude_dir = tmp_path / "claude_ws"
+    claude_dir.mkdir()
+    claude_session, claude_rec, _ = make_session(
+        claude_dir,
+        [
+            [{"text": "Starting handoff.\n/arc #dev Step 1 from Claude"}],
+            [{"text": "Received first reply."}],
+            [{"text": "All three harnesses synced."}],
+        ],
+    )
+    claude_session.arc.store = arc_store
+    arc_store.on_message(lambda _ch, _msg: claude_session.arc_changed())
+    arc_store.on_changed(claude_session.arc_changed)
+
+    agy_session, agy_rec = _make_agy_session(
+        tmp_path / "agy_ws",
+        {
+            "session_id": "agy-three-way-1",
+            "turns": [
+                [{"text": "Passing on.\n/arc #dev Step 2 from Antigravity"}],
+            ],
+        },
+        arc_store,
+    )
+
+    pai_calls = 0
+
+    def _pai_model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        nonlocal pai_calls
+        _ = info
+        last = messages[-1]
+        is_tool_return = last.kind == "request" and any(
+            getattr(p, "part_kind", "") == "tool-return" for p in last.parts
+        )
+        if is_tool_return:
+            return ModelResponse(parts=[TextPart("Verified.\n/arc #dev Step 3 from Pydantic AI")])
+        pai_calls += 1
+        if pai_calls == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="shell",
+                        args={"command": "echo pai-ok # calu:allow"},
+                        tool_call_id="pai-arc-call-1",
+                    )
+                ]
+            )
+        return ModelResponse(parts=[TextPart("Standing by.")])
+
+    pai_session, pai_rec = _make_pydantic_ai_session(
+        tmp_path / "pai_ws",
+        FunctionModel(_pai_model),
+        arc_store,
+    )
+
+    async with anyio.create_task_group() as tg:
+        await claude_session.start(tg, session_id="claude-three-1")
+        await agy_session.start(tg)
+        await pai_session.start(tg, session_id="11111111-1111-4111-8111-111111111111")
+
+        pai_snap = pai_session.snapshot()
+        assert pai_snap.harness == "pydantic_ai"
+        assert pai_snap.agent_name == "Pydantic AI"
+        assert pai_snap.conversation_id == "11111111-1111-4111-8111-111111111111"
+        assert pai_snap.capabilities is not None
+        assert pai_snap.capabilities.fork_at_turn is True
+        assert pai_snap.capabilities.model_switch is True
+        assert pai_snap.capabilities.side_questions is False
+
+        await arc_store.join(
+            "#dev", "claude-dev", by="cli:lead", conversation="claude-three-1", wake="all"
+        )
+        await arc_store.join(
+            "#dev", "agy-dev", by="cli:lead", conversation="agy-three-way-1", wake="all"
+        )
+        await arc_store.join(
+            "#dev",
+            "pai-dev",
+            by="cli:lead",
+            conversation="11111111-1111-4111-8111-111111111111",
+            wake="all",
+        )
+
+        # Claude posts Step 1 -> wakes Antigravity & Pydantic AI -> both reply on #dev ->
+        # Claude receives BOTH Antigravity's and Pydantic AI's messages.
+        await claude_session.send_chat(ChatSendParams(text="Kick off the 3-way check."))
+        await agy_rec.wait_for(TurnResult, count=1)
+        await pai_rec.wait_for(TurnResult, count=1)
+        await _until(
+            lambda: (
+                any(
+                    m.text == "Step 2 from Antigravity" and not m.own
+                    for m in claude_rec.of(ArcMessage)
+                )
+                and any(
+                    m.text == "Step 3 from Pydantic AI" and not m.own
+                    for m in claude_rec.of(ArcMessage)
+                )
+            ),
+            "Claude session received both Antigravity's and Pydantic AI's ARC messages",
+        )
+        await claude_rec.wait_for(TurnResult, count=2)
+
+        await claude_session.stop()
+        await agy_session.stop()
+        await pai_session.stop()
+
+    pai_inputs = pai_rec.of(UserInput)
+    assert any(u.source == NOT_FROM_USER and "Step 1 from Claude" in u.text for u in pai_inputs)
+    assert not any(u.source == "user" for u in pai_inputs)
+
+    pai_tools = pai_rec.of(ToolUse)
+    assert any(
+        t.name == "shell" and t.kind == "command" and "echo pai-ok" in t.subject for t in pai_tools
+    )
