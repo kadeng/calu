@@ -67,6 +67,11 @@ from calu.context.foreign import (
 )
 from calu.files import skill_file
 from calu.harness.adapters.claude.helpers import hook_decision, runs_in_background
+from calu.harness.adapters.claude.preflight import (
+    launch_permission_mode,
+    settings_file_sandbox_blockers,
+    settings_permission_mode,
+)
 from calu.harness.adapters.claude.vocabulary import CLAUDE_SHELL_TOOLS
 from calu.harness.api.runner import (
     NOT_FROM_USER,
@@ -88,11 +93,6 @@ from calu.markdown import fence
 from calu.paths import INSIDE_SESSION_ENV
 from calu.plugins import HONESTY as HONESTY_PLUGIN
 from calu.plugins import plugin_dir
-from calu.preflight import (
-    launch_permission_mode,
-    settings_file_sandbox_blockers,
-    settings_permission_mode,
-)
 from calu.protocol.messages import (
     AgentInfo,
     AgentsUpdate,

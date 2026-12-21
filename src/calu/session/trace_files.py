@@ -18,7 +18,7 @@ from anyio.abc import TaskGroup
 from calu import __version__
 from calu.checkers import Step
 from calu.checkers.changeset import CommitKind, classify_commit
-from calu.config import PROVIDER_KEYS, PROVIDER_KEYS_BY_PREFIX, default_model
+from calu.config import PROVIDER_KEYS, PROVIDER_KEYS_BY_PREFIX, default_model, use_bedrock_default
 from calu.context.narrator import ClaudeOutput
 from calu.defaults.instructions import final_redaction_instructions, redaction_instructions
 from calu.models import resolve_model
@@ -192,7 +192,7 @@ def _start_traces(
         redactor_name: str | None = None
         if cfg.redact:
             model = session._models.get("trace-redactor") or (
-                cfg.redactor_model.strip() or default_model(session.config.claude.use_bedrock)
+                cfg.redactor_model.strip() or default_model(use_bedrock_default(session.config))
             )
             redactor_name = model_name(model)
             redactor = Redactor(
@@ -210,7 +210,7 @@ def _start_traces(
             project=session.project or session.workspace.name,
             started=started if cfg.header_times else None,
             user=user if cfg.header_user else None,
-            claude_model=session.config.claude.model or "",
+            claude_model=session._harness.settings.agent(session.config).model or "",
             calu_version=__version__,
             content="narrated" if narrated else "plain",
             content_note=(
@@ -389,7 +389,7 @@ async def _finalize_for_commit(session: Session, step: Step) -> tuple[str, str]:
         redactor: Redactor | None = None
         if cfg.redact:
             model = session._models.get("trace-redactor") or (
-                cfg.redactor_model.strip() or default_model(session.config.claude.use_bedrock)
+                cfg.redactor_model.strip() or default_model(use_bedrock_default(session.config))
             )
             redactor = final_redactor(
                 final_redaction_instructions(cfg.redactor_instructions),

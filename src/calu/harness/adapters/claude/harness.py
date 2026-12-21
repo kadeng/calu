@@ -4,6 +4,7 @@ Importing this module does not import `claude_agent_sdk`; `SdkRunner` and `quest
 are imported lazily when first used.
 """
 
+from collections.abc import Mapping
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any
@@ -186,6 +187,31 @@ class ClaudeHarness:
             else BEDROCK_HINT
         )
         return f"Claude Code is not signed in. {CLAUDE_SETUP_HINT} {bedrock}"
+
+    def start_warnings(
+        self,
+        config: Config,
+        *,
+        environ: Mapping[str, str] | None = None,
+        workspace: Path | None = None,
+        protection: Any = None,
+    ) -> list[str]:
+        """Return Claude-specific start-up warnings (sandbox, network, settings files).
+
+        Args:
+            config: Session configuration.
+            environ: Environment mapping; None uses `os.environ`.
+            workspace: Optional project directory.
+            protection: Optional `LoginProtection` facts.
+
+        Returns:
+            Warning strings.
+        """
+        from calu.harness.adapters.claude import preflight as claude_preflight
+
+        return claude_preflight.start_warnings(
+            config, environ=environ, workspace=workspace, protection=protection
+        )
 
 
 CLAUDE_HARNESS = ClaudeHarness()

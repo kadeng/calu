@@ -42,7 +42,7 @@ from calu.codalu.shadow import ShadowRow, compare
 from calu.codalu.sweep import Sweep, Swept, Target
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluError, CodaluUnusable
-from calu.config import default_model
+from calu.config import default_model, use_bedrock_default
 from calu.dependents import (
     ContractChange,
     Dependents,
@@ -353,7 +353,7 @@ def _sweeper(session: Session) -> Sweep:
     model = (
         session._models.get("site-sweep")
         or cfg.honesty.reviewer_model.strip()
-        or default_model(cfg.claude.use_bedrock)
+        or default_model(use_bedrock_default(cfg))
     )
     return Sweep(resolve_model(model))
 

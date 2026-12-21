@@ -470,10 +470,10 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
         settings: The newly loaded settings.
     """
     laid = conversation_settings.apply(settings.config, session._own_settings)
-    claude = session.config.claude
-    reporting = laid.claude.report_verbosity
-    if reporting != claude.report_verbosity:
-        claude = claude.model_copy(update={"report_verbosity": reporting})
+    bridge = session._harness.settings
+    current_agent = bridge.agent(session.config)
+    reporting = bridge.agent(laid).report_verbosity
+    if reporting != current_agent.report_verbosity:
         events._spawn(session, partial(claude_notes._tell_reporting, session), reporting)
     traced = trace_files._trace_settings(session)
     auto = session.config.auto_escalate
@@ -486,7 +486,15 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
         session.config.honesty.judging,
         session.config.auto_escalate.unchecked,
     )
-    session.config = laid.model_copy(update={"claude": claude, "auto_escalate": auto})
+    updated = bridge.with_agent(
+        laid.model_copy(update={"auto_escalate": auto}),
+        model=current_agent.model,
+        effort=current_agent.effort,
+        report_verbosity=reporting,
+    )
+    if current_agent.permission_mode is not None:
+        updated = bridge.with_mode(updated, current_agent.permission_mode)
+    session.config = updated
     now = (
         session.config.honesty.mode,
         session.config.honesty.judging,

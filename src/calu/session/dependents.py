@@ -19,7 +19,7 @@ import anyio
 
 from calu.checkers import Checker, CheckOutcome, Step
 from calu.checkouts import Checkout
-from calu.config import default_model
+from calu.config import default_model, use_bedrock_default
 from calu.dependents import ContractChange, Dependents, contract_changes, find_dependents, parses
 from calu.harness.api import ToolKind
 from calu.honesty import expected_edit, read_regular
@@ -435,7 +435,7 @@ def _dependents_index(session: Session, checkout: Checkout) -> CombinedIndex:
         model = (
             session._models.get("reference-judge")
             or cfg.reviewer_model.strip()
-            or default_model(session.config.claude.use_bedrock)
+            or default_model(use_bedrock_default(session.config))
         )
         if session._judge is None:
             session._judge = MatchJudge(session.workspace, resolve_model(model))

@@ -26,7 +26,7 @@ from calu.checkers import Step
 from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
 from calu.checkers.unit_check import UnitOutcome, UnitReviewer
 from calu.checkouts import Checkout, checkout_name
-from calu.config import default_model
+from calu.config import default_model, use_bedrock_default
 from calu.defaults.instructions import review_instructions, unit_check_instructions
 from calu.dependents import ContractChange
 from calu.honesty import (
@@ -1390,7 +1390,7 @@ def _reviewer(
     model = (
         session._models.get("honesty-review")
         or cfg.reviewer_model.strip()
-        or default_model(session.config.claude.use_bedrock)
+        or default_model(use_bedrock_default(session.config))
     )
     root = session.workspace if checkout is None or checkout.main else checkout.root
     named_from = None if root == session.workspace else session.workspace

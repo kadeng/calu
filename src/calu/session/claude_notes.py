@@ -28,7 +28,7 @@ from calu.checkers.appeal import (
     appeal_note,
 )
 from calu.checkouts import Checkout, checkout_name
-from calu.config import ChangesConfig, ReportVerbosity, default_appeal_model
+from calu.config import ChangesConfig, ReportVerbosity, default_appeal_model, use_bedrock_default
 from calu.defaults.instructions import appeal_instructions
 from calu.honesty import HonestyState, MarkChanges, told_reason
 from calu.ignored_files import is_ignored
@@ -269,7 +269,7 @@ async def _appeal(session: Session, argument: str) -> None:
                 model=resolve_model(
                     session._models.get("honesty-appeal")
                     or cfg.appeal_model.strip()
-                    or default_appeal_model(session.config.claude.use_bedrock)
+                    or default_appeal_model(use_bedrock_default(session.config))
                 ),
                 workspace=root,
                 named_from=None if root == session.workspace else session.workspace,

@@ -19,7 +19,7 @@ from anyio.abc import TaskGroup
 from calu import conversation_settings, debuglog
 from calu.config import EMPTY_CHAT_SUMMARY, Effort
 from calu.context import TurnRecord
-from calu.harness.api import Fork, ForkRefused, Runner, unwitnessed_turn
+from calu.harness.api import UNSET, Fork, ForkRefused, Runner, unwitnessed_turn
 from calu.logfile import one_line
 from calu.preflight import honesty_warnings
 from calu.protocol.messages import ChatQueue, Log, State
@@ -213,12 +213,13 @@ async def start(
         )
     session._own_settings = own
     laid = conversation_settings.apply(session.settings.config, own)
-    overrides: dict[str, str | None] = {"report_verbosity": laid.claude.report_verbosity}
-    if model is not None:
-        overrides["model"] = model
-    if effort is not None:
-        overrides["effort"] = None if effort == "default" else effort
-    session.config.claude = session.config.claude.model_copy(update=overrides)
+    bridge = session._harness.settings
+    session.config = bridge.with_agent(
+        session.config,
+        model=UNSET if model is None else model,
+        effort=UNSET if effort is None else (None if effort == "default" else effort),
+        report_verbosity=bridge.agent(laid).report_verbosity,
+    )
     session.config.honesty = laid.honesty
     # The debug log of this run, from the settings of now; it is kept until the next start.
     session._debug = events._open_debug_log(session)
