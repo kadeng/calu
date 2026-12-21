@@ -10,11 +10,14 @@ from calu.harness.api.conversations import (
     unwitnessed_turn,
 )
 from calu.harness.api.harness import (
+    UNSET,
+    AgentSettings,
     Capabilities,
     Finding,
     Harness,
     Installation,
     SessionSpec,
+    SettingsBridge,
 )
 from calu.harness.api.runner import (
     NOT_FROM_USER,
@@ -53,7 +56,9 @@ from calu.harness.api.tools import (
 __all__ = [
     "NOT_FROM_USER",
     "NOT_FROM_USER_LABEL",
+    "UNSET",
     "AgentCall",
+    "AgentSettings",
     "Capabilities",
     "Command",
     "ConversationArchive",
@@ -77,6 +82,7 @@ __all__ = [
     "Replacement",
     "Runner",
     "SessionSpec",
+    "SettingsBridge",
     "SideQuestionFailed",
     "StartRefused",
     "ToolCall",
