@@ -580,9 +580,9 @@ class _Thread:
 def claude_engine(
     project: Path, model: str, effort: str | None, lookup: Lookup | None
 ) -> AbstractAsyncContextManager[Engine]:
-    """Open a read-only Claude Code session (`calu.ide.question_engine.open_session`).
+    """Open a read-only code-question session through the Claude harness adapter.
 
-    The module is imported here, with the first question, because it imports the Agent SDK.
+    The engine module is imported lazily on the first question because it imports the Agent SDK.
 
     Args:
         project: The project directory.
@@ -592,10 +592,16 @@ def claude_engine(
 
     Returns:
         The context manager of the session.
-    """
-    from calu.ide.question_engine import open_session
 
-    return open_session(project, model, effort, lookup)
+    Raises:
+        RuntimeError: If the Claude harness provides no question engine.
+    """
+    from calu.harness import registry as harness_registry
+
+    opener = harness_registry.get("claude").open_question_engine
+    if opener is None:
+        raise RuntimeError("the claude harness does not provide a code-question engine")
+    return opener(project, model, effort, lookup)
 
 
 class QuestionDesk:

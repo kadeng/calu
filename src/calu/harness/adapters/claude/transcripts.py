@@ -20,6 +20,7 @@ conversation, never as words of the user that calu witnessed.
 
 import json
 import logging
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,57 +28,33 @@ from pathlib import Path
 from typing import Any
 
 from calu.context.foreign import CROSS_SESSION_MARKER, own_words
-from calu.context.turns import TurnRecord
+from calu.harness.api.conversations import (
+    MAX_INPUT_CHARS as MAX_INPUT_CHARS,
+)
+from calu.harness.api.conversations import (
+    MAX_INPUTS as MAX_INPUTS,
+)
+from calu.harness.api.conversations import (
+    MAX_TEXT_CHARS as MAX_TEXT_CHARS,
+)
+from calu.harness.api.conversations import (
+    MAX_TEXTS as MAX_TEXTS,
+)
+from calu.harness.api.conversations import (
+    Transcript as Transcript,
+)
+from calu.harness.api.conversations import (
+    TurnText as TurnText,
+)
+from calu.harness.api.conversations import (
+    unwitnessed_turn as unwitnessed_turn,
+)
 
 log = logging.getLogger(__name__)
-
-MAX_INPUTS = 30
-"""How many of the user's messages of a transcript are reported to the checkers, the latest
-ones; an older conversation is mentioned by its count only."""
-
-MAX_INPUT_CHARS = 2000
-"""Longest reported message; a longer one is cut and marked."""
 
 NOT_TYPED = ("<", "[Request interrupted", "Caveat:")
 """Beginnings of user entries that Claude Code writes itself: slash commands and their output,
 task notifications, reminders, the note of an interruption."""
-
-
-MAX_TEXT_CHARS = 20_000
-"""Longest text or thinking summary `turn_texts` returns; a longer one is cut and marked."""
-
-MAX_TEXTS = 2_000
-"""Most texts `turn_texts` returns, the latest ones."""
-
-
-@dataclass(frozen=True)
-class TurnText:
-    """A text or thinking summary of one turn, as `turn_texts` reads it from a transcript."""
-
-    prompt_uuid: str
-    """The transcript uuid of the prompt that started the turn."""
-    kind: str
-    """"text" or "thinking"."""
-    text: str
-    """The text, cut at `MAX_TEXT_CHARS`."""
-    before_tool_use_id: str | None
-    """The id of the tool call that followed it in the turn; None after the last one."""
-    before_tool_index: int | None = None
-    """The number of that tool call among the main agent's calls of the turn, from 0; None
-    after the last one. For a client whose record of a step holds no id."""
-
-
-@dataclass(frozen=True)
-class Transcript:
-    """One conversation Claude Code has stored for a directory."""
-
-    session_id: str
-    """The Claude session id, which `--resume` and `--fork` take."""
-    last_activity: datetime
-    """When the transcript was last written."""
-    first_input: str
-    """The first message of the user, as Claude Code reports it, without calu's relay
-    wrapper; "" if it reports none."""
 
 
 def transcripts(directory: Path, limit: int | None = None) -> list[Transcript]:
@@ -329,37 +306,66 @@ def _cut(text: str) -> str:
     return text if len(text) <= MAX_TEXT_CHARS else text[:MAX_TEXT_CHARS] + " [...]"
 
 
-def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
-    """Describe an earlier conversation that ran without calu as one turn for the checkers.
+class ClaudeConversationArchive:
+    """`ConversationArchive` backed by Claude Code's on-disk transcripts."""
 
-    The turn has no user input of its own. The messages are quoted inside a narration that
-    says where they come from, so a checker reads them as a report, not as the user's words
-    in this session.
+    def list_conversations(self, directory: Path, limit: int | None = None) -> list[Transcript]:
+        """List Claude Code conversations stored for `directory`, newest first.
 
-    Args:
-        inputs: What `user_inputs` returned.
+        Args:
+            directory: Project directory.
+            limit: Maximum number of conversations to return, or None for all.
 
-    Returns:
-        The turn, with the index 1; None if `inputs` is empty.
-    """
-    if not inputs:
-        return None
-    shown = inputs[-MAX_INPUTS:]
-    lines = [
-        "This conversation was started in Claude Code without calu and is continued here. "
-        "calu saw none of it: no step of it was checked. According to Claude Code's own "
-        f"transcript, which calu cannot verify, the user wrote {len(inputs)} message(s) in it"
-        + (f"; the last {len(shown)} were:" if len(shown) < len(inputs) else ":"),
-        "",
-    ]
-    for text in shown:
-        if len(text) > MAX_INPUT_CHARS:
-            text = text[:MAX_INPUT_CHARS] + " [...]"
-        lines.extend("    " + line for line in text.splitlines())
-        lines.append("")
-    return TurnRecord(
-        index=1,
-        answer_narration="\n".join(lines).rstrip(),
-        narrated=True,
-        ended_at=datetime.now(UTC),
-    )
+        Returns:
+            Stored transcripts, newest first.
+        """
+        return transcripts(directory, limit=limit)
+
+    def user_inputs(self, session_id: str, directory: Path) -> list[str]:
+        """Read typed user messages from a Claude Code transcript.
+
+        Args:
+            session_id: Claude session UUID.
+            directory: Project directory.
+
+        Returns:
+            User messages, oldest first.
+        """
+        return user_inputs(session_id, directory)
+
+    def turn_texts(
+        self,
+        session_id: str,
+        prompt_uuids: list[str],
+        directory: Path,
+        last_entries: Mapping[str, str] | None = None,
+    ) -> list[TurnText]:
+        """Read assistant text and thinking summaries for `prompt_uuids`.
+
+        Args:
+            session_id: Claude session UUID.
+            prompt_uuids: Prompt UUIDs of the turns.
+            directory: Project directory.
+            last_entries: Optional mapping from prompt UUID to last entry UUID.
+
+        Returns:
+            Extracted `TurnText` entries, oldest first.
+        """
+        return turn_texts(session_id, prompt_uuids, directory, last_entries)
+
+    def normalize_id(self, session_id: str) -> str:
+        """Validate and normalize a Claude Code session id (UUID).
+
+        Args:
+            session_id: Candidate conversation id.
+
+        Returns:
+            Lowercase canonical UUID string.
+
+        Raises:
+            ValueError: If `session_id` is not a valid UUID.
+        """
+        try:
+            return str(uuid.UUID(session_id.strip()))
+        except ValueError:
+            raise ValueError(f"{session_id!r} is no Claude session id (a UUID)") from None

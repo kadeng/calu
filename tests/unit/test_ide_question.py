@@ -1,4 +1,4 @@
-"""Code questions of `calu ide` (`calu.ide.question`, `calu.ide.question_engine`).
+"""Code questions of `calu ide` (`calu.ide.question`, `question_engine`).
 
 No test starts Claude Code: the desk runs scripted engines, and the engine's own tests feed
 it hand-built SDK messages. The tests write into `tmp_path` only; one reads no file outside
@@ -17,6 +17,11 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, ToolU
 
 from calu.config import PROVIDER_KEYS
 from calu.credentials import CredentialStore
+from calu.harness.adapters.claude.question_engine import (
+    ClaudeEngine,
+    lookup_tools,
+    question_options,
+)
 from calu.ide import question as q
 from calu.ide.question import (
     LOOKUPS,
@@ -37,7 +42,6 @@ from calu.ide.question import (
     render_lookup,
     status_of,
 )
-from calu.ide.question_engine import ClaudeEngine, lookup_tools, question_options
 from tests.unit.ide_helpers import Editor, Failed, bridged
 
 pytestmark = pytest.mark.anyio
@@ -820,7 +824,7 @@ async def test_the_engine_reports_tool_calls_and_the_growing_text(
 ) -> None:
     """Each tool call is a status. The text of the message being written is told as it grows,
     and it starts anew with each message. The answer is Claude Code's result."""
-    monkeypatch.setattr("calu.ide.question_engine.TEXT_INTERVAL_S", 0.0)
+    monkeypatch.setattr("calu.harness.adapters.claude.question_engine.TEXT_INTERVAL_S", 0.0)
     start = StreamEvent(uuid="u", session_id="s", event={"type": "message_start"})
     reading = AssistantMessage(
         content=[ToolUseBlock(id="t", name="Read", input={"file_path": "src/a.py"})],

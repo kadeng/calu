@@ -61,8 +61,6 @@ from calu.session import (
 )
 from calu.session.shared import (
     AGENT_TOOLS,
-    BEDROCK_HINT,
-    CLAUDE_SETUP_HINT,
     COMMAND_EDIT_CALLS,
     NARRATOR_DEADLINE_S,
     REVIEW_MARKER,
@@ -106,10 +104,6 @@ the `traces` settings in an idle session takes effect with the first of them
 
 MAX_PENDING_OUTPUTS = 500
 """Thinking/text blocks kept per agent until its next tool call (older ones are dropped)."""
-
-
-LOGIN_ERROR = "please run /login"
-"""Lower-case text of Claude Code's errors about a missing sign-in."""
 
 
 def _debug_place(session: Session, path: Path) -> str:
@@ -411,27 +405,19 @@ async def _record_claude_session(session: Session, claude_session_id: str | None
 
 
 async def _hint_on_login_error(session: Session, text: str) -> None:
-    """After Claude Code's "Please run /login" error, send a setup hint once per process.
+    """Ask the session's harness for a login setup hint once per process if `text` shows one.
 
     Args:
         session: The session.
         text: An answer of the main agent or the result of a failed turn.
     """
-    if session._login_hint_sent or LOGIN_ERROR not in text.lower():
+    if session._login_hint_sent:
+        return
+    hint = session._harness.login_hint(text, session.config)
+    if not hint:
         return
     session._login_hint_sent = True
-    bedrock = (
-        "Claude Code runs through AWS Bedrock here (use_bedrock is on): check the AWS "
-        "credentials and the region on this machine."
-        if session.config.claude.use_bedrock
-        else BEDROCK_HINT
-    )
-    await session.emit(
-        Log(
-            level="warning",
-            message=f"Claude Code is not signed in. {CLAUDE_SETUP_HINT} {bedrock}",
-        )
-    )
+    await session.emit(Log(level="warning", message=hint))
 
 
 async def _emit_command_files(session: Session, event: ToolUse) -> None:

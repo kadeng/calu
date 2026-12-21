@@ -25,22 +25,6 @@ NARRATOR_DEADLINE_S = 60
 """A narration that takes longer is left out; the checker then sees no narration."""
 
 
-CLAUDE_SETUP_HINT = (
-    "If Claude Code is not set up for this folder yet, run `claude` once in a terminal in this "
-    "folder on this machine: sign in (claude.ai, Bedrock, Vertex, ...) and trust the folder; "
-    "then start the session again."
-)
-"""Added to the error when the Claude session fails: the usual cause is a missing setup."""
-
-
-BEDROCK_HINT = (
-    "If you use Claude Code through AWS Bedrock and `claude` works in your terminal, set "
-    "`claude.use_bedrock = true` in calu's configuration: the terminal may set "
-    "CLAUDE_CODE_USE_BEDROCK=1, while calu's environment does not."
-)
-"""Added when Claude Code reports a missing login (`LOGIN_ERROR`) or the session fails."""
-
-
 @dataclass
 class ReviewRun:
     """An honesty review of one checkout in flight (`review_runs._review_checkout`)."""

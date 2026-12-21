@@ -97,7 +97,6 @@ from calu import (
     servers,
     session_requests,
     temp_rules,
-    wizard,
 )
 from calu import keys as db_keys
 from calu.acp import serve_acp
@@ -141,7 +140,7 @@ from calu.defaults.instructions import (
     shipped_status,
 )
 from calu.evals.cases import case_line, cases_to_yaml
-from calu.harness.adapters.claude.transcripts import transcripts, user_inputs
+from calu.harness.adapters.claude import wizard
 from calu.honesty import GitError, content_ids, resolve_commit
 from calu.ide import serve_ide
 from calu.launch import LAUNCH_ENV, LaunchError, RunAs, claude_path, launcher_path
@@ -5967,7 +5966,7 @@ def cmd_list_sessions(args: argparse.Namespace, store: CredentialStore) -> None:
         known = await herd.known_conversations(db, here, host, user)
         # Conversations that were started with `claude` itself, from its own transcripts
         # (D209); read in a worker thread, because it reads files.
-        found = await anyio.to_thread.run_sync(transcripts, Path(here))
+        found = await anyio.to_thread.run_sync(herd.transcripts, Path(here))
 
         def last_input(session_id: str) -> str:
             """Return the last message the user typed in a transcript.
@@ -5978,7 +5977,7 @@ def cmd_list_sessions(args: argparse.Namespace, store: CredentialStore) -> None:
             Returns:
                 The message, or "" if the transcript holds none.
             """
-            inputs = user_inputs(session_id, Path(here))
+            inputs = herd.user_inputs(session_id, Path(here))
             return inputs[-1] if inputs else ""
 
         rows = await anyio.to_thread.run_sync(

@@ -190,6 +190,7 @@
       "state": "stopped"
     }
   ],
+  "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
   "states": [

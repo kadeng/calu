@@ -267,7 +267,11 @@ def enter(run_as: RunAs, state_root: Path = STATE_ROOT) -> None:
             pass  # the first error is the one to report; the caller ends the process
         raise
     os.environ["XDG_STATE_HOME"] = str(state_home(run_as, state_root))
-    os.environ["CLAUDE_CONFIG_DIR"] = str(Path(run_as.home) / ".claude")
+    from calu.harness import registry as harness_registry
+
+    installation = harness_registry.get("claude").installation
+    if installation is not None:
+        os.environ.update(installation.config_env(Path(run_as.home)))
     _active = run_as
 
 

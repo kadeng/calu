@@ -38,8 +38,8 @@ from calu.decoys import Decoys
 from calu.escalations import EscalationDesk
 from calu.file_reads import ReadRange
 from calu.gate import StepGate
-from calu.harness.adapters.claude.transcripts import TurnText
-from calu.harness.api import EventSink, Fork, GateResult, HumanAnswer, Runner
+from calu.harness import registry as harness_registry
+from calu.harness.api import EventSink, Fork, GateResult, Harness, HumanAnswer, Runner, TurnText
 from calu.honesty import HonestyMark, HonestySnapshot, HonestyState, read_regular
 from calu.honesty_graph import NeighbourMemo
 from calu.models import resolve_model
@@ -149,6 +149,7 @@ class Session:
         secret_env: Collection[str] = (),
         auto_resume: bool = False,
         harness_name: str = "claude",
+        harness: Harness | None = None,
     ) -> None:
         """Set up the checkers, the context builder and the rules from `settings`.
 
@@ -194,8 +195,18 @@ class Session:
                 serve`, interactive `calu run`); False (an unattended run) leaves it stopped.
             harness_name: Name of the coding harness adapter running this session (recorded
                 in `sessions.harness`, default `"claude"`).
+            harness: Optional `Harness` instance; None resolves `harness_name` through
+                `calu.harness.registry` (falling back to `"claude"` for unregistered test
+                names such as `"fake"`).
         """
         self.harness_name = harness_name
+        if harness is not None:
+            self._harness = harness
+        else:
+            try:
+                self._harness = harness_registry.get(harness_name)
+            except harness_registry.UnknownHarness:
+                self._harness = harness_registry.get("claude")
         self.auto_resume = auto_resume
         self._auto_resumed: list[float] = []
         """`anyio.current_time()` of the automatic resumes within the last

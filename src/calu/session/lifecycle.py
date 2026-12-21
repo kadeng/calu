@@ -19,8 +19,7 @@ from anyio.abc import TaskGroup
 from calu import conversation_settings, debuglog
 from calu.config import EMPTY_CHAT_SUMMARY, Effort
 from calu.context import TurnRecord
-from calu.harness.adapters.claude.transcripts import unwitnessed_turn
-from calu.harness.api import Fork, Runner
+from calu.harness.api import Fork, ForkRefused, Runner, unwitnessed_turn
 from calu.logfile import one_line
 from calu.preflight import honesty_warnings
 from calu.protocol.messages import ChatQueue, Log, State
@@ -34,7 +33,7 @@ from calu.session import (
     tool_gate,
     trace_files,
 )
-from calu.session.shared import BEDROCK_HINT, CLAUDE_SETUP_HINT, SessionError, log
+from calu.session.shared import SessionError, log
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -57,17 +56,6 @@ that ends at every start is not started for ever."""
 
 AUTO_RESUME_WINDOW_S = 600.0
 """The time window of `AUTO_RESUME_LIMIT`, in seconds."""
-
-
-FORK_REJECTED = "Resume rejected by --resume-drops-turn:"
-"""What Claude Code says when a fork point does not match the turn it should discard (D36)."""
-
-
-FORK_HINT = (
-    "Claude Code refused the fork point: the turn to discard does not start where calu said it "
-    "does. Resume the conversation whole (without --fork-before-turn), or pick another turn."
-)
-"""Hint for a refused fork, instead of the authentication hint."""
 
 
 def _named(own: Mapping[str, str]) -> str:
@@ -364,15 +352,15 @@ async def _run(
     except Exception as exc:
         log.exception("Claude session failed")
         session._run_state.run_error = f"{type(exc).__name__}: {exc}"
-        hints = CLAUDE_SETUP_HINT
-        if not session.config.claude.use_bedrock:
-            hints += f" {BEDROCK_HINT}"
-        if FORK_REJECTED in str(exc):
-            # Deterministic: the fork point does not match the dropped turn (D36). Say so
-            # instead of pointing at the authentication.
-            hints = FORK_HINT
+        hints = session._harness.failure_hint(str(exc), session.config)
+        if isinstance(exc, ForkRefused) and not hints:
+            hints = (
+                "The harness refused the fork point: resume the conversation whole "
+                "(without --fork-before-turn), or pick another turn."
+            )
+        suffix = f" {hints}" if hints else ""
         await events._emit_safely(
-            session, Log(level="error", message=f"Claude session failed: {exc} {hints}")
+            session, Log(level="error", message=f"Claude session failed: {exc}{suffix}")
         )
     finally:
         session._run_state.run_done.set()  # first, so that `stop` never waits for a broken client

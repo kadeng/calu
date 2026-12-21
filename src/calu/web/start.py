@@ -30,7 +30,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from calu import asuser
-from calu.harness.adapters.claude.transcripts import transcripts
+from calu.harness import registry as harness_registry
+from calu.harness.api import Transcript
 from calu.projects_dir import NotServed, served_path
 
 CLONE_TIMEOUT_S = 300.0
@@ -146,6 +147,19 @@ def repository_name(url: str) -> str:
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 """`subprocess.run`, or a fake of it in tests."""
+
+
+def transcripts(directory: Path) -> list[Transcript]:
+    """List foreign conversations kept by the default harness for `directory`.
+
+    Args:
+        directory: Project directory.
+
+    Returns:
+        Stored transcripts, newest first, or empty list if unavailable.
+    """
+    archive = harness_registry.get("claude").conversations
+    return archive.list_conversations(directory) if archive is not None else []
 
 
 def check_resume(projects: Path, at: str, name: str, url: str, session_id: str) -> str:

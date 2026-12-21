@@ -18,9 +18,7 @@ own uid and gid, so running it by hand gains nothing.
 """
 
 import fnmatch
-import importlib.util
 import os
-import shutil
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -253,34 +251,26 @@ def launcher_path() -> Path:
 
 
 def claude_path(configured: str | None) -> str:
-    """Return the Claude Code executable calu starts.
+    """Return the Claude Code executable calu starts via the Claude harness installation.
 
     Args:
         configured: `CALU_CLAUDE_PATH` of this machine (`calu.config.claude_cli_path`), or
             None.
 
     Returns:
-        `configured` if set; else the executable bundled with the Agent SDK; else the `claude`
-        found on `PATH`.
+        Executable path for Claude Code.
 
     Raises:
-        LaunchError: If none of the three exists.
+        LaunchError: If no executable is found.
     """
-    if configured:
-        return configured
-    # Only located, not imported: importing the SDK takes several hundred milliseconds, and
-    # `calu doctor`, `calu ide` and the launcher only need to know where its files are.
-    spec = importlib.util.find_spec("claude_agent_sdk")
-    if spec is not None and spec.origin:
-        bundled = Path(spec.origin).parent / "_bundled" / "claude"
-        if bundled.is_file():
-            return str(bundled)
-    found = shutil.which("claude")
-    if found is None:
+    from calu.harness import registry as harness_registry
+
+    installation = harness_registry.get("claude").installation
+    if installation is None:
         raise LaunchError(
             "no Claude Code executable was found (set CALU_CLAUDE_PATH in calu's env file)"
         )
-    return found
+    return installation.executable(configured)
 
 
 def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> NoReturn:
