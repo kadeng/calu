@@ -102,6 +102,9 @@ from calu.harness.adapters.claude.config import (
 from calu.harness.adapters.claude.config import (
     claude_cli_path as claude_cli_path,
 )
+from calu.harness.adapters.pydantic_ai.config import (
+    PydanticAiConfig as PydanticAiConfig,
+)
 from calu.paths import calu_private_paths
 
 __all__ = ["calu_private_paths"]  # re-exported: `calu.paths` holds it, callers import it here
@@ -1031,7 +1034,7 @@ class Unsupervised(ConfigModel):
     next start, also when calu does not run it."""
 
 
-HarnessName = Literal["claude", "antigravity"]
+HarnessName = Literal["claude", "antigravity", "pydantic_ai"]
 """Coding harness adapter selectable for new sessions (`calu.harness.registry`)."""
 
 
@@ -1132,6 +1135,8 @@ class Config(ConfigModel):
     """The Claude Code session itself: model, effort, permission mode, sandbox."""
     antigravity: AntigravityConfig = Field(default_factory=AntigravityConfig)
     """The Antigravity CLI (`agy`) session: model, effort, binary path, sandbox, gemini_dir."""
+    pydantic_ai: PydanticAiConfig = Field(default_factory=PydanticAiConfig)
+    """calu's own Pydantic AI coding harness: model, effort, bubblewrap sandbox, history limits."""
     # The decisions: clock D32, changes D31, traces D232, human_diffs D253 (agent/records/PLAN.md);
     # locking: agent/records/notes/locking.md.
     clock: ClockConfig = Field(default_factory=ClockConfig)

@@ -797,12 +797,19 @@ def _derived_state(session: Session) -> State:
 async def _refresh_state(session: Session) -> None:
     """Set the state to what the running work implies, unless the session is not active.
 
+    When a background check or narration finishes and returns the session from `"checking"` to
+    `"idle"`, checks whether a pending ARC channel message is waiting to wake the session.
+
     Args:
         session: The session.
     """
     if session.state in ("stopped", "failed", "starting"):
         return
-    await _set_state_safely(session, _derived_state(session))
+    was = session.state
+    now = _derived_state(session)
+    await _set_state_safely(session, now)
+    if was == "checking" and now == "idle" and session.arc.wants_turn():
+        _spawn(session, partial(arc_link._arc_wake, session))
 
 
 async def _set_state(session: Session, state: State) -> None:

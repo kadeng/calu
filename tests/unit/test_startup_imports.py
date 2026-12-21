@@ -102,9 +102,22 @@ def test_the_harness_packages_import_none_of_the_heavy_packages() -> None:
     """Importing the harness API and adapter packages pulls in no harness SDK or checker."""
     modules = (
         "calu.harness, calu.harness.api, calu.harness.adapters, "
-        "calu.harness.adapters.claude, calu.harness.adapters.fake"
+        "calu.harness.adapters.claude, calu.harness.adapters.antigravity, "
+        "calu.harness.adapters.pydantic_ai, calu.harness.pydantic_ai, "
+        "calu.harness.adapters.fake"
     )
     assert loaded(f"import {modules}") == []
+
+
+def test_getting_every_registered_harness_imports_none_of_the_heavy_packages() -> None:
+    """Looking up every registered harness in `registry` must not import SDKs or `pydantic_ai`."""
+    code = (
+        "from calu.harness import registry\n"
+        "for name in registry.known():\n"
+        "    h = registry.get(name)\n"
+        "    assert h.name == name\n"
+    )
+    assert loaded(code) == []
 
 
 def test_the_full_screen_client_and_the_web_interface_import_no_checker() -> None:

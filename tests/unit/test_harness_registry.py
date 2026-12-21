@@ -21,7 +21,7 @@ from calu.harness.api import SessionSpec
 
 def test_registry_resolves_claude_and_rejects_unknown_names() -> None:
     """`registry.get('claude')` returns `ClaudeHarness`; unknown names raise `UnknownHarness`."""
-    assert registry.known() == ("claude", "antigravity")
+    assert registry.known() == ("claude", "antigravity", "pydantic_ai")
     harness = registry.get("claude")
     assert isinstance(harness, ClaudeHarness)
     assert (harness.name, harness.agent_name, harness.product_name) == (
@@ -89,7 +89,33 @@ def test_config_and_cli_accept_harness_option() -> None:
     """`Config.harness` defaults to `'claude'`; `calu run` and `calu start` accept `--harness`."""
     assert Config().harness == "claude"
     parser = cli.build_parser()
-    run_args = parser.parse_args(["run", "--harness", "claude", "."])
-    assert run_args.harness == "claude"
-    start_args = parser.parse_args(["start", "--harness", "claude", "."])
-    assert start_args.harness == "claude"
+    for name in registry.known():
+        run_args = parser.parse_args(["run", "--harness", name, "."])
+        assert run_args.harness == name
+        start_args = parser.parse_args(["start", "--harness", name, "."])
+        assert start_args.harness == name
+
+
+def test_pydantic_ai_harness_resolves_and_builds_runner(tmp_path: Path) -> None:
+    """`registry.get('pydantic_ai')` returns `PydanticAiHarness` and builds `PydanticAiRunner`."""
+    from calu.harness.adapters.pydantic_ai.harness import PydanticAiHarness
+    from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
+
+    harness = registry.get("pydantic_ai")
+    assert isinstance(harness, PydanticAiHarness)
+    assert harness.name == "pydantic_ai"
+    assert harness.conversations is not None
+    spec = SessionSpec(
+        workspace=tmp_path,
+        config=Config(),
+        model="openai:gpt-4.1",
+        system_append="extra rules",
+        hidden_env=frozenset({"SECRET_KEY"}),
+    )
+    runner = harness.runner(spec)
+    assert isinstance(runner, PydanticAiRunner)
+    assert runner.gate_budget_s is None
+    assert runner.mode is None
+    assert runner.capabilities.fork_at_turn is True
+    assert runner.capabilities.model_switch is True
+    assert runner.capabilities.subagents is False

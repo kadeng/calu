@@ -19,6 +19,8 @@ from calu.checkers.model import Step, SubagentResult
 from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
 from calu.harness.adapters.antigravity.config import AntigravityConfig
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
+from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
 from calu.harness.api import (
     NOT_FROM_USER,
     GateResult,
@@ -136,9 +138,78 @@ def _build_antigravity_runner(workspace: Path, turns: list[list[dict[str, Any]]]
     )
 
 
+def _build_pydantic_ai_runner(workspace: Path, turns: list[list[dict[str, Any]]]) -> Runner:
+    """Build a `PydanticAiRunner` backed by a scripted `FunctionModel` (no paid API calls)."""
+    import shlex
+
+    from pydantic_ai.messages import (
+        ModelMessage,
+        ModelResponse,
+        TextPart,
+        ToolCallPart,
+    )
+    from pydantic_ai.models.function import AgentInfo as PaiAgentInfo
+    from pydantic_ai.models.function import FunctionModel
+
+    turn_idx = -1
+    step_idx = 0
+
+    def _next_response(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        nonlocal turn_idx, step_idx
+        _ = info
+        last = messages[-1]
+        is_tool_return = last.kind == "request" and any(
+            getattr(p, "part_kind", "") in ("tool-return", "retry-prompt") for p in last.parts
+        )
+        if not is_tool_return:
+            turn_idx += 1
+            step_idx = 0
+        if turn_idx >= len(turns):
+            return ModelResponse(parts=[TextPart("done")])
+        script = turns[turn_idx]
+        parts: list[Any] = []
+        while step_idx < len(script):
+            item = script[step_idx]
+            step_idx += 1
+            if "text" in item:
+                parts.append(TextPart(str(item["text"])))
+            elif "tool" in item:
+                inp = item.get("input") or {}
+                writes = item.get("writes")
+                if isinstance(writes, dict) and writes:
+                    # Run real `shell` producing exact requested file bytes so both
+                    # `ToolKind.COMMAND` gating and exact content assertions are exercised.
+                    cmds = [
+                        f"printf %s {shlex.quote(str(content))} > {shlex.quote(str(rel))}"
+                        for rel, content in writes.items()
+                    ]
+                    cmd = " && ".join(cmds)
+                else:
+                    cmd = str(inp.get("command", ""))
+                parts.append(
+                    ToolCallPart(
+                        tool_name="shell",
+                        args={"command": cmd},
+                        tool_call_id=f"pai-call-{turn_idx}-{step_idx}",
+                    )
+                )
+                break
+        return ModelResponse(parts=parts or [TextPart("")])
+
+    cfg = PydanticAiConfig(sandbox=False)
+    return PydanticAiRunner(
+        workspace,
+        cfg,
+        effective_model="test",
+        storage_root=workspace / ".pai_store",
+        model_override=FunctionModel(_next_response),
+    )
+
+
 HARNESS_BUILDERS: list[tuple[str, RunnerBuilder]] = [
     ("fake", _build_fake_runner),
     ("antigravity", _build_antigravity_runner),
+    ("pydantic_ai", _build_pydantic_ai_runner),
 ]
 
 
