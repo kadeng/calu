@@ -85,6 +85,7 @@ export function describeRange(range: ToolView['editRange']): string {
  */
 export function editPath(tool: ToolView): string | undefined {
   if (tool.diffPath) return tool.diffPath;
+  if (tool.path) return tool.path;
   const p = tool.input.file_path ?? tool.input.notebook_path;
   return typeof p === 'string' ? p : undefined;
 }
@@ -133,7 +134,12 @@ export function menuFor(tool: ToolView): ItemMenu | undefined {
     };
   }
   if (kind === 'command') {
-    const command = typeof tool.input.command === 'string' ? tool.input.command : '';
+    const command =
+      typeof tool.input.command === 'string'
+        ? tool.input.command
+        : tool.toolKind === 'command' && tool.subject
+          ? tool.subject
+          : '';
     return {
       kind,
       info: [
@@ -198,7 +204,15 @@ export function resolveItemAction(tool: ToolView | undefined, action: unknown, f
   if (!menu || !menu.actions.some((a) => a.id === action)) throw new Error('This action is not available here.');
   switch (action as ItemActionId) {
     case 'copyCommand':
-      return { action: 'copy', text: typeof tool.input.command === 'string' ? tool.input.command : '' };
+      return {
+        action: 'copy',
+        text:
+          typeof tool.input.command === 'string'
+            ? tool.input.command
+            : tool.toolKind === 'command' && tool.subject
+              ? tool.subject
+              : '',
+      };
     case 'showEdit':
       return { action: 'showEdit', toolUseId: tool.toolUseId };
     default: {

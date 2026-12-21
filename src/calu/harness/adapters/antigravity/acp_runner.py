@@ -276,7 +276,7 @@ class AntigravityRunner:
         self._later_queue: deque[
             tuple[str, Literal["user", "cross_session", "system"], Sequence[ChatImage]]
         ] = deque()
-        self._pending_notes: dict[str, list[str]] = {}
+        self._pending_notes: dict[str, list[tuple[str, bool]]] = {}
         self._approved: set[str] = set()
         self._denied: dict[str, str] = {}
         self._tool_names: dict[str, str] = {}
@@ -359,28 +359,31 @@ class AntigravityRunner:
         if full:
             await self._emit(AssistantText(text=full, agent_id=None, message_id=msg_id))
 
-    def _queue_note(self, text: str, *, cid: str = "") -> None:
+    def _queue_note(self, text: str, *, cid: str = "", emit_input: bool = True) -> None:
         """Queue a note to be injected on the next `PreInvocation` for `cid` (or main agent).
 
         Args:
             text: Note text from calu or a checker.
             cid: Target conversation ID (`""` targets the main agent).
+            emit_input: True to emit `UserInput(source=NOT_FROM_USER)` upon delivery (for
+                ARC/write-set/subagent notes); False for silent per-call hook context such as
+                `decision.context` and `answer.note`.
         """
         if not text:
             return
         key = cid or (self.session_id or "")
-        self._pending_notes.setdefault(key, []).append(text)
+        self._pending_notes.setdefault(key, []).append((text, emit_input))
 
-    def _pop_notes(self, cid: str) -> list[str]:
+    def _pop_notes(self, cid: str) -> list[tuple[str, bool]]:
         """Pop all queued notes for `cid` (plus any unkeyed main-agent notes), once only.
 
         Args:
             cid: Hook `conversationId`.
 
         Returns:
-            List of note strings to inject, or empty list.
+            List of `(text, emit_input)` pairs to inject, or empty list.
         """
-        notes: list[str] = []
+        notes: list[tuple[str, bool]] = []
         if cid and cid in self._pending_notes:
             notes.extend(self._pending_notes.pop(cid))
         if (not cid or cid == self.session_id) and "" in self._pending_notes:
@@ -504,6 +507,10 @@ class AntigravityRunner:
                     tg.cancel_scope.cancel()
         except* StartRefused as group:
             raise group.exceptions[0] from None
+        except* Exception as group:
+            if len(group.exceptions) == 1:
+                raise group.exceptions[0] from None
+            raise
 
     async def _drain_stderr(self, stream: ByteReceiveStream) -> None:
         """Read child stderr so the pipe never fills and log lines at debug level.
@@ -801,14 +808,14 @@ class AntigravityRunner:
                     self._denied[acp_key] = reason
                 return {"decision": "deny", "reason": reason}
             if answer.note:
-                self._queue_note(answer.note, cid=cid)
+                self._queue_note(answer.note, cid=cid, emit_input=False)
             if acp_key:
                 self._approved.add(acp_key)
             return {"decision": "allow"}
 
         # PASS and ALLOW both permit execution (agy has no separate classifier behind calu).
         if decision.context:
-            self._queue_note(decision.context, cid=cid)
+            self._queue_note(decision.context, cid=cid, emit_input=False)
         if acp_key:
             self._approved.add(acp_key)
         return {"decision": "allow"}
@@ -864,10 +871,11 @@ class AntigravityRunner:
         notes = self._pop_notes(cid)
         if not notes:
             return {}
-        for note in notes:
-            await self._emit(UserInput(text=note, source=NOT_FROM_USER))
+        for note, emit_input in notes:
+            if emit_input:
+                await self._emit(UserInput(text=note, source=NOT_FROM_USER))
         return {
-            "injectSteps": [{"systemMessage": {"systemMessage": note}} for note in notes],
+            "injectSteps": [{"systemMessage": {"systemMessage": note}} for note, _ in notes],
         }
 
     # ------------------------------------------------------------------ ACP inbound
@@ -958,10 +966,10 @@ class AntigravityRunner:
                     self._queue_note(f"Tool call denied: {reason}")
                 return _select(reject_id)
             if answer.note:
-                self._queue_note(answer.note, cid=agent_id or "")
+                self._queue_note(answer.note, cid=agent_id or "", emit_input=False)
             return _select(allow_id)
         if decision.context:
-            self._queue_note(decision.context, cid=agent_id or "")
+            self._queue_note(decision.context, cid=agent_id or "", emit_input=False)
         return _select(allow_id)
 
     async def _on_session_update(self, params: dict[str, Any]) -> None:

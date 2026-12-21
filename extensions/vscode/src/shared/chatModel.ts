@@ -120,13 +120,21 @@ export function previewLines(text: string, count: number, from: 'head' | 'tail')
  * @returns `text` for display and `isPath` true if the text is a file path (it is then cut in
  *   the middle by the caller instead of at the end).
  */
-export function toolHead(tool: Pick<ToolView, 'input' | 'diffPath'>): { text: string; isPath: boolean } {
+export function toolHead(
+  tool: Pick<ToolView, 'input' | 'diffPath' | 'toolKind' | 'subject' | 'path'>,
+): { text: string; isPath: boolean } {
   const input = tool.input ?? {};
+  if (tool.toolKind === 'command' && tool.subject) return { text: oneLine(tool.subject, 300), isPath: false };
+  if ((tool.toolKind === 'edit' || tool.toolKind === 'read') && (tool.diffPath || tool.path)) {
+    return { text: tool.diffPath ?? tool.path!, isPath: true };
+  }
   if (typeof input.command === 'string') return { text: oneLine(input.command, 300), isPath: false };
   for (const key of ['file_path', 'notebook_path', 'path']) {
     if (typeof input[key] === 'string') return { text: input[key] as string, isPath: true };
   }
   if (tool.diffPath) return { text: tool.diffPath, isPath: true };
+  if (tool.path) return { text: tool.path, isPath: true };
+  if (tool.subject) return { text: oneLine(tool.subject, 300), isPath: false };
   for (const key of ['description', 'pattern', 'query', 'url', 'skill', 'prompt']) {
     if (typeof input[key] === 'string') return { text: oneLine(input[key] as string, 300), isPath: false };
   }

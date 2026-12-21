@@ -32,7 +32,10 @@ from calu.plugins import HONESTY as HONESTY_PLUGIN
 from calu.plugins import plugin_dir
 
 TOKEN_FILENAME = "antigravity-oauth-token-unified"
-"""Login token filename inside `antigravity-cli/`."""
+"""Login token filename inside `antigravity-cli/` on bare-metal hosts."""
+
+CONTAINER_TOKEN_FILENAME = "antigravity-oauth-token"
+"""Login token filename inside `antigravity-cli/` when `agy` detects a container environment."""
 
 PRE_TOOL_TIMEOUT_S = 86400
 """Hook timeout for `PreToolUse` (one day, so human escalations do not time out in `agy`)."""
@@ -141,23 +144,16 @@ def _hook_name(config_dir: Path) -> str:
     return name
 
 
-def _sync_token_link(target_dir: Path, source_token: Path) -> bool:
-    """Ensure `<target_dir>/<TOKEN_FILENAME>` symlinks to `source_token` when it exists.
-
-    If `agy` previously atomically replaced the symlink with a regular file, replace it with a
-    fresh symlink to `source_token` unless the regular file is newer (in which case leave the
-    fresher token intact rather than regressing auth).
+def _link_one_token(dest: Path, source_token: Path) -> bool:
+    """Ensure `dest` symlinks to `source_token` without regressing a newer refreshed token.
 
     Args:
-        target_dir: The `<gemini_dir>/antigravity-cli` directory.
-        source_token: The user's real `antigravity-oauth-token-unified` path.
+        dest: Target symlink path inside calu's `--gemini-dir`.
+        source_token: Existing user OAuth token path.
 
     Returns:
-        True if a readable token exists at the destination after syncing, else False.
+        True if a readable token exists at `dest`.
     """
-    dest = target_dir / TOKEN_FILENAME
-    if not source_token.exists():
-        return dest.exists()
     if dest.is_symlink():
         try:
             if os.readlink(dest) == str(source_token):
@@ -174,6 +170,34 @@ def _sync_token_link(target_dir: Path, source_token: Path) -> bool:
         dest.unlink()
     os.symlink(source_token, dest)
     return True
+
+
+def _sync_token_link(target_dir: Path, source_token: Path) -> bool:
+    """Ensure both bare-metal and container token filenames symlink to the user's login token.
+
+    On bare-metal Linux `agy` reads `antigravity-oauth-token-unified`; inside containers
+    (`composite_token_storage.go`) it reads `antigravity-oauth-token`. Linking both when
+    either exists lets calu's `--gemini-dir` work identically on hosts and dev containers.
+
+    Args:
+        target_dir: The `<gemini_dir>/antigravity-cli` directory.
+        source_token: Primary token path (falls back to sibling container filename if absent).
+
+    Returns:
+        True if a readable token exists at the destination after syncing, else False.
+    """
+    resolved = source_token
+    if not resolved.exists():
+        alt = source_token.parent / CONTAINER_TOKEN_FILENAME
+        if alt.exists():
+            resolved = alt
+        else:
+            return (target_dir / TOKEN_FILENAME).exists() or (
+                target_dir / CONTAINER_TOKEN_FILENAME
+            ).exists()
+    ok1 = _link_one_token(target_dir / TOKEN_FILENAME, resolved)
+    ok2 = _link_one_token(target_dir / CONTAINER_TOKEN_FILENAME, resolved)
+    return ok1 or ok2
 
 
 def _sync_honesty_skill(config_dir: Path) -> None:
