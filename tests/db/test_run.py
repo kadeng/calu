@@ -17,7 +17,9 @@ from calu import admin
 from calu.config import SETTINGS_KEY
 from calu.db import Db, connect
 from calu.db import connect as connect_db
+from calu.harness.adapters.fake.harness import FakeHarness
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import SessionSpec
 from calu.protocol.client import connect as connect_client
 from calu.protocol.messages import Event
 from calu.run import RunOptions, format_event, run_session
@@ -139,7 +141,7 @@ async def test_a_batch_run_records_the_session_and_waits_for_the_operator(
             await run_session(
                 session_url,
                 options,
-                runner_factory=lambda workspace, _config, _hidden: FakeRunner(SCRIPT, workspace),
+                harness=FakeHarness.from_script(SCRIPT),
                 checker_models=fake_models(),
                 on_event=heard,
             )
@@ -225,7 +227,7 @@ async def test_a_client_attaches_to_a_running_session(db_url: str, tmp_path: Pat
             await run_session(
                 session_url,
                 options,
-                runner_factory=lambda workspace, _c, _h: FakeRunner(CHAT_SCRIPT, workspace),
+                harness=FakeHarness.from_script(CHAT_SCRIPT),
                 checker_models=fake_models(),
                 on_serving=on_serving,
             )
@@ -284,24 +286,22 @@ async def test_the_session_credential_is_wiped_before_claude_starts(
     credential = bytearray(session_url.encode())
     seen: list[bytes] = []
 
-    def runner_factory(workspace: Path, _config: object, _hidden: object) -> FakeRunner:
+    def make_runner(spec: SessionSpec) -> FakeRunner:
         """Record the credential's bytes when the runner is built.
 
         Args:
-            workspace: The session's workspace.
-            _config: The Claude configuration (unused).
-            _hidden: The hidden environment names (unused).
+            spec: Session launch parameters.
 
         Returns:
             The fake runner.
         """
         seen.append(bytes(credential))
-        return FakeRunner(CHAT_SCRIPT, workspace)
+        return FakeRunner(CHAT_SCRIPT, spec.workspace)
 
     code = await run_session(
         credential,
         RunOptions(workspace=tmp_path, prompt="have a look", interactive=False),
-        runner_factory=runner_factory,
+        harness=FakeHarness(make_runner),
         checker_models=fake_models(),
     )
     assert code == 0
@@ -399,7 +399,7 @@ async def test_the_checkers_still_see_the_conversation_after_two_resumes(
                 interactive=False,
                 resume_id=await first_session_id() if resume else None,
             ),
-            runner_factory=lambda workspace, _c, _h: FakeRunner(one_turn(command), workspace),
+            harness=FakeHarness.from_script(one_turn(command)),
             checker_models=recording_models(),
         )
 
@@ -467,7 +467,7 @@ async def test_a_batch_run_waits_for_claude_codes_background_tasks(
     code = await run_session(
         session_url,
         options,
-        runner_factory=lambda workspace, _c, _h: FakeRunner(script, workspace),
+        harness=FakeHarness.from_script(script),
         checker_models=fake_models(),
         on_event=heard,
     )
@@ -501,7 +501,7 @@ async def test_a_session_survives_the_loss_of_both_database_connections(
             await run_session(
                 bytearray(session_url.encode()),
                 RunOptions(workspace=tmp_path, prompt="have a look", interactive=False),
-                runner_factory=lambda workspace, _config, _hidden: FakeRunner(SCRIPT, workspace),
+                harness=FakeHarness.from_script(SCRIPT),
                 checker_models=fake_models(),
                 on_event=heard,
             )
@@ -596,7 +596,7 @@ async def test_a_session_whose_login_is_refused_for_good_stops_and_says_why(
             await run_session(
                 session_url,
                 RunOptions(workspace=tmp_path, prompt="have a look", interactive=False),
-                runner_factory=lambda workspace, _config, _hidden: FakeRunner(SCRIPT, workspace),
+                harness=FakeHarness.from_script(SCRIPT),
                 checker_models=fake_models(),
                 on_event=heard,
             )
@@ -695,14 +695,14 @@ async def test_an_unknown_project_is_an_error_at_the_start(
         await owner.close()
     built: list[Path] = []
 
-    def runner_factory(workspace: Path, _config: object, _hidden: object) -> FakeRunner:
-        built.append(workspace)
-        return FakeRunner(CHAT_SCRIPT, workspace)
+    def make_runner(spec: SessionSpec) -> FakeRunner:
+        built.append(spec.workspace)
+        return FakeRunner(CHAT_SCRIPT, spec.workspace)
 
     code = await run_session(
         session_url,
         RunOptions(workspace=tmp_path, project="payment", prompt="go", interactive=False),
-        runner_factory=runner_factory,
+        harness=FakeHarness(make_runner),
         checker_models=fake_models(),
     )
     assert code == 1 and built == []
@@ -744,7 +744,7 @@ async def test_a_run_in_a_registered_directory_gets_its_project(
             await run_session(
                 session_url,
                 RunOptions(workspace=workspace, prompt="go", interactive=False),
-                runner_factory=lambda w, _c, _h: FakeRunner(CHAT_SCRIPT, w),
+                harness=FakeHarness.from_script(CHAT_SCRIPT),
                 checker_models=fake_models(),
             )
         )
@@ -776,7 +776,7 @@ async def test_a_run_outside_every_registered_directory_says_that_no_project_app
     code = await run_session(
         session_url,
         RunOptions(workspace=tmp_path, prompt="go", interactive=False),
-        runner_factory=lambda w, _c, _h: FakeRunner(CHAT_SCRIPT, w),
+        harness=FakeHarness.from_script(CHAT_SCRIPT),
         checker_models=fake_models(),
     )
     assert code == 0
@@ -899,7 +899,7 @@ async def test_a_clients_shutdown_ends_an_interactive_run(
                 await run_session(
                     session_url,
                     RunOptions(workspace=tmp_path, interactive=True),
-                    runner_factory=lambda w, _c, _h: FakeRunner(CHAT_SCRIPT, w),
+                    harness=FakeHarness.from_script(CHAT_SCRIPT),
                     checker_models=fake_models(),
                     on_serving=on_serving,
                 )
@@ -939,7 +939,7 @@ async def test_a_closed_stdin_does_not_stop_a_session_that_has_work(
             await run_session(
                 session_url,
                 RunOptions(workspace=tmp_path, prompt="have a look", interactive=True),
-                runner_factory=lambda w, _c, _h: FakeRunner(SCRIPT, w),
+                harness=FakeHarness.from_script(SCRIPT),
                 checker_models=fake_models(),
                 on_event=heard,
             )
@@ -973,7 +973,7 @@ async def test_a_closed_stdin_ends_a_session_that_was_given_nothing(
         code = await run_session(
             session_url,
             RunOptions(workspace=tmp_path, interactive=True, serve=False),
-            runner_factory=lambda w, _c, _h: FakeRunner(CHAT_SCRIPT, w),
+            harness=FakeHarness.from_script(CHAT_SCRIPT),
             checker_models=fake_models(),
         )
     assert code == 0
@@ -1021,7 +1021,7 @@ async def test_the_heartbeat_does_not_depend_on_the_clock_watch(
                         run_session,
                         session_url,
                         RunOptions(workspace=tmp_path, prompt="go", interactive=False),
-                        runner_factory=lambda w, _c, _h: FakeRunner(SCRIPT, w),
+                        harness=FakeHarness.from_script(SCRIPT),
                         checker_models=fake_models(),
                     )
                 )
@@ -1050,7 +1050,7 @@ async def test_settings_that_cannot_be_reloaded_hold_every_checked_step(
             await run_session(
                 session_url,
                 RunOptions(workspace=tmp_path, prompt="have a look", interactive=False),
-                runner_factory=lambda workspace, _config, _hidden: FakeRunner(SCRIPT, workspace),
+                harness=FakeHarness.from_script(SCRIPT),
                 checker_models=fake_models(),
             )
         )
@@ -1138,7 +1138,7 @@ async def text_only_run(
     return await run_session(
         session_url,
         options,
-        runner_factory=lambda w, _c, _h: FakeRunner(SLOW_TEXT_TURNS, w),
+        harness=FakeHarness.from_script(SLOW_TEXT_TURNS),
         checker_models=fake_models(),
         on_serving=on_serving,
         on_event=heard,
@@ -1228,7 +1228,7 @@ async def test_a_conversation_is_listed_resumed_and_forked_by_its_printed_id(
         code = await run_session(
             session_url,
             RunOptions(workspace=tmp_path, prompt=prompt, interactive=False, **how),  # type: ignore[arg-type]
-            runner_factory=lambda workspace, _c, _h: FakeRunner(one_turn("ok"), workspace),
+            harness=FakeHarness.from_script(one_turn("ok")),
             checker_models=fake_models(),
         )
         assert code == 0

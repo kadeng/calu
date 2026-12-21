@@ -68,7 +68,7 @@ from calu.arc import sessions as arc_sessions
 from calu.arc.store import DatabaseArcStore
 from calu.bus import Bus
 from calu.clock import ClockWatch
-from calu.config import AutoEscalate, ClaudeConfig
+from calu.config import AutoEscalate
 from calu.credentials import wipe
 from calu.db import (
     CONFIG_CHANGED,
@@ -81,8 +81,9 @@ from calu.db import (
     Notifier,
 )
 from calu.db.notify import ARC_CHANGED, ARC_MESSAGE
+from calu.harness import registry as harness_registry
 from calu.harness.adapters.claude.transcripts import turn_texts, user_inputs
-from calu.harness.api import Fork, Runner
+from calu.harness.api import Fork, Harness, SessionSpec
 from calu.launch import RunAs
 from calu.protocol.messages import (
     ArcMessage,
@@ -202,10 +203,6 @@ class ReloadHold:
 PR_SET_DUMPABLE = 4
 """`prctl` option that sets whether other processes of the same user may read this one."""
 
-RunnerFactory = Callable[[Path, ClaudeConfig, set[str]], Runner]
-"""Creates the runner of one Claude session from workspace, Claude settings and the names of
-the environment variables that Claude Code must not see."""
-
 Serving = Callable[[str, str], Awaitable[None]]
 """Called with the WebSocket address and the client token once the protocol server listens."""
 
@@ -277,6 +274,8 @@ class RunOptions:
     `resume_id` or `fork_id`."""
     model: str | None = None
     effort: Literal["low", "medium", "high", "xhigh", "max", "default"] | None = None
+    harness: str | None = None
+    """Coding harness adapter name; None uses `config.harness`."""
     interactive: bool = True
     socket_path: Path | None = None
     """Serve a Unix socket at this path instead of a TCP port (agent/records/PLAN.md §6): the file
@@ -970,7 +969,7 @@ def harden_process() -> bool:
 async def run_session(
     url: str | bytearray,
     options: RunOptions,
-    runner_factory: RunnerFactory | None = None,
+    harness: Harness | None = None,
     checker_models: dict[str, str | Model] | None = None,
     on_serving: Serving | None = None,
     on_event: EventSink | None = None,
@@ -982,25 +981,25 @@ async def run_session(
 
     - It loads the checker keys into `os.environ` (`calu.keys.load`): the environment's,
       then the env file's, then `database_keys` for the names still unset. All their names
-      are hidden from Claude Code.
+      are hidden from the coding agent.
     - With `options.run_as`, it switches the process's file access and the programs it starts
       to that user for good (`calu.asuser.enter`). The caller has run `calu.asuser.prepare`.
     - It clears the process's "dumpable" flag (`harden_process`). `calu run` has done that
       already before it read the password; this call covers a caller that embeds the
       function. The flag stays cleared for the rest of the process.
-    - It opens two database connections, creates a `sessions` row and starts a Claude Code
-      process.
+    - It opens two database connections, creates a `sessions` row and starts a coding-harness
+      runner.
     - It prints the session's status to stdout (`Console`). With `options.interactive`, it
       reads messages from stdin.
-    - It wipes a `bytearray` passed as `url` before Claude Code starts. A copy of the
+    - It wipes a `bytearray` passed as `url` before the runner starts. A copy of the
       connection string stays in a `ConnectionSource` inside this process until the function
       returns, so that a lost connection can be reopened (see the module docstring).
 
     Args:
         url: The user login's connection string (a `bytearray` is wiped by this function).
         options: What to run.
-        runner_factory: Creates the runner from workspace, Claude settings and the names of the
-            hidden environment variables; None uses `SdkRunner` (tests pass a fake runner).
+        harness: Coding harness adapter to run; None looks up `options.harness` or
+            `config.harness` in `calu.harness.registry` (tests pass a `FakeHarness`).
         checker_models: Replacements for the configured checker models; None uses the models
             from the database (tests pass fake models).
         on_serving: Awaited with the WebSocket address and the client token once the protocol
@@ -1013,7 +1012,8 @@ async def run_session(
 
     Returns:
         0 if the session ended normally, 1 if it failed or could not start (the reason was
-        printed): among others an unknown `--project`, or a fork point that does not exist.
+        printed): among others an unknown `--project`, an unknown `--harness`, or a fork point
+        that does not exist.
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login.
@@ -1027,10 +1027,10 @@ async def run_session(
     source = ConnectionSource(url)
     if isinstance(url, bytearray):
         # The caller's buffer is not needed any more. The copy in `source` stays in this
-        # process's memory; nothing of it reaches Claude Code, which starts below.
+        # process's memory; nothing of it reaches the coding agent, which starts below.
         wipe(url)
     return await run_from(
-        source, hidden, options, runner_factory, checker_models, on_serving, on_event=on_event
+        source, hidden, options, harness, checker_models, on_serving, on_event=on_event
     )
 
 
@@ -1038,7 +1038,7 @@ async def run_from(
     source: ConnectionSource,
     hidden: set[str],
     options: RunOptions,
-    runner_factory: RunnerFactory | None = None,
+    harness: Harness | None = None,
     checker_models: dict[str, str | Model] | None = None,
     on_serving: Serving | None = None,
     on_ready: Ready | None = None,
@@ -1054,9 +1054,9 @@ async def run_from(
 
     Args:
         source: Where connections come from; it is not closed or changed.
-        hidden: Names of environment variables Claude Code must not see.
+        hidden: Names of environment variables the coding agent must not see.
         options: What to run.
-        runner_factory: Creates the runner; None uses `SdkRunner`.
+        harness: Coding harness adapter; None resolves from `calu.harness.registry`.
         checker_models: Replacements for the configured checker models, or None.
         on_serving: Awaited with the address and the token once the server listens, or None.
         on_ready: Awaited with the session row's id and the address once a client can find the
@@ -1066,7 +1066,7 @@ async def run_from(
 
     Returns:
         0 if the session ended normally. 1 if it failed or could not start, and also if the
-        pickup timeout ended the run while a message was still waiting for Claude.
+        pickup timeout ended the run while a message was still waiting for the agent.
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login,
@@ -1082,7 +1082,7 @@ async def run_from(
                 notifier,
                 hidden,
                 options,
-                runner_factory,
+                harness,
                 checker_models,
                 on_serving,
                 on_ready,
@@ -1143,7 +1143,7 @@ async def _run(
     notifier: Notifier,
     hidden: set[str],
     options: RunOptions,
-    runner_factory: RunnerFactory | None = None,
+    harness: Harness | None = None,
     checker_models: dict[str, str | Model] | None = None,
     on_serving: Serving | None = None,
     on_ready: Ready | None = None,
@@ -1153,9 +1153,9 @@ async def _run(
 ) -> int:
     """Load the settings, start the session and drive it until it ends.
 
-    The runner gives Claude Code calu's briefing as an addition to its system prompt
+    The runner gives the coding agent calu's briefing as an addition to its system prompt
     (`calu.briefing.BRIEFING`). That text names calu by its cover name and not by "calu"
-    (`calu.disguise`, requirement 82), so Claude is not told calu's real name.
+    (`calu.disguise`, requirement 82), so the agent is not told calu's real name.
 
     The session takes part in ARC, the agent relay chat, through this database: its link
     gets a store on `db` (`calu.arc.store.DatabaseArcStore`) and a reader of the members'
@@ -1165,9 +1165,10 @@ async def _run(
     Args:
         db: Connection for queries; it reconnects by itself.
         notifier: Notifier on the connection for notifications; it reconnects by itself.
-        hidden: Names of environment variables Claude Code must not see.
+        hidden: Names of environment variables the coding agent must not see.
         options: What to run.
-        runner_factory: Creates the runner; None uses `SdkRunner`.
+        harness: Coding harness adapter; None resolves `options.harness` or `config.harness`
+            through `calu.harness.registry`.
         checker_models: Replacements for the configured checker models, or None.
         on_serving: Awaited with the address and the token once the server listens, or None.
         on_ready: Awaited with the session row's id and the address once a client can find the
@@ -1180,7 +1181,7 @@ async def _run(
 
     Returns:
         0 if the session ended normally. 1 if it failed or could not start, and also if the
-        pickup timeout ended the run while a message was still waiting for Claude.
+        pickup timeout ended the run while a message was still waiting for the agent.
 
     Raises:
         psycopg.Error: On database errors while choosing the project, loading the settings,
@@ -1198,8 +1199,16 @@ async def _run(
         # rules and nobody would be told.
         say(f"calu: {exc}; nothing was started", error=True)
         return 1
+    if harness is not None:
+        chosen_harness = harness
+    else:
+        harness_name = options.harness or settings.config.harness
+        try:
+            chosen_harness = harness_registry.get(harness_name)
+        except harness_registry.UnknownHarness as exc:
+            say(f"calu: {exc}; nothing was started", error=True)
+            return 1
     from calu.briefing import BRIEFING
-    from calu.harness.adapters.claude.sdk_runner import SdkRunner
     from calu.protocol.server import SessionServer
     from calu.session import Session, SessionError
 
@@ -1214,16 +1223,16 @@ async def _run(
         options.workspace,
         settings,
         store,
-        lambda: (
-            runner_factory
-            or functools.partial(
-                SdkRunner,
-                tool_routes=session.config.tool_routes,
+        lambda: chosen_harness.runner(
+            SessionSpec(
+                workspace=options.workspace,
+                config=session.config,
+                system_append=BRIEFING,
+                hidden_env=frozenset(hidden | set(session.config.hidden_env)),
                 run_as=options.run_as,
-                # What Claude is told about calu; the same for every setting.
-                briefing=BRIEFING,
+                tool_routes=session.config.tool_routes,
             )
-        )(options.workspace, session.config.claude, hidden | set(session.config.hidden_env)),
+        ),
         emit,
         project=options.project,
         checker_models=checker_models,
@@ -1246,6 +1255,7 @@ async def _run(
         # the user (D282): a session of `calu serve`, or `calu run` that reads a terminal. An
         # unattended run ends as before.
         auto_resume=options.stay or (options.interactive and sys.stdin.isatty()),
+        harness_name=chosen_harness.name,
     )
     session.add_trace_secret(login_password, "password")
     if on_session is not None:

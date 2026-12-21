@@ -148,6 +148,7 @@ class Session:
         transcript_texts: TranscriptTexts | None = None,
         secret_env: Collection[str] = (),
         auto_resume: bool = False,
+        harness_name: str = "claude",
     ) -> None:
         """Set up the checkers, the context builder and the rules from `settings`.
 
@@ -191,7 +192,10 @@ class Session:
                 message (D282). At most `AUTO_RESUME_LIMIT` times within
                 `AUTO_RESUME_WINDOW_S`. For a session a person can come back to (`calu
                 serve`, interactive `calu run`); False (an unattended run) leaves it stopped.
+            harness_name: Name of the coding harness adapter running this session (recorded
+                in `sessions.harness`, default `"claude"`).
         """
+        self.harness_name = harness_name
         self.auto_resume = auto_resume
         self._auto_resumed: list[float] = []
         """`anyio.current_time()` of the automatic resumes within the last

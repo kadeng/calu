@@ -41,7 +41,7 @@ POLL_S = 0.25
 
 COLUMNS = (
     "id, hostname, os_user, directory, kind, claude_session_id, fork_before_turn, prompt, "
-    "model, effort, project, label, state, session_id::text, message"
+    "model, effort, project, label, state, session_id::text, message, harness"
 )
 
 
@@ -74,6 +74,8 @@ class SessionRequest:
     state: State = "pending"
     session_id: str | None = None
     message: str = ""
+    harness: str | None = None
+    """Requested coding harness adapter name, or None for the configured default."""
 
 
 def _request(row: tuple) -> SessionRequest:
@@ -101,6 +103,7 @@ def _request(row: tuple) -> SessionRequest:
         state,
         session_id,
         message,
+        harness,
     ) = row
     return SessionRequest(
         hostname=hostname,
@@ -118,6 +121,7 @@ def _request(row: tuple) -> SessionRequest:
         state=state,
         session_id=session_id,
         message=message,
+        harness=harness,
     )
 
 
@@ -139,8 +143,8 @@ async def file(db: Db, request: SessionRequest) -> int:
         await db.scalar(
             """INSERT INTO session_requests
                    (hostname, os_user, directory, kind, claude_session_id, fork_before_turn,
-                    prompt, model, effort, project, label)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    prompt, model, effort, project, label, harness)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                RETURNING id""",
             (
                 request.hostname,
@@ -154,6 +158,7 @@ async def file(db: Db, request: SessionRequest) -> int:
                 request.effort,
                 request.project,
                 request.label,
+                request.harness,
             ),
         )
     )

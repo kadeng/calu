@@ -636,6 +636,7 @@ def _identity(session: Session) -> SessionIdentity:
         project=session.project,
         model=session.config.claude.model,
         effort=session.config.claude.effort,
+        harness=session.harness_name,
         machine=machine.here().text(),
     )
 

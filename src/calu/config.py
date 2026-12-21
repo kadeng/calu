@@ -1480,6 +1480,10 @@ class Unsupervised(ConfigModel):
     next start, also when calu does not run it."""
 
 
+HarnessName = Literal["claude"]
+"""Coding harness adapter selectable for new sessions (`calu.harness.registry`)."""
+
+
 class Config(ConfigModel):
     """The complete configuration with defaults for every field."""
 
@@ -1570,6 +1574,9 @@ class Config(ConfigModel):
     newer Claude Code adds. "command" means such a call is checked rather than allowed."""
     context: ContextConfig = Field(default_factory=ContextConfig)
     """What the checkers read as context, and how the conversation is folded."""
+    harness: HarnessName = "claude"
+    """Coding harness adapter for new sessions (`calu.harness.registry`); a resumed or forked
+    conversation keeps the harness it started on."""
     claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
     """The Claude Code session itself: model, effort, permission mode, sandbox."""
     # The decisions: clock D32, changes D31, traces D232, human_diffs D253 (agent/records/PLAN.md);

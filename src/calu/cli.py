@@ -3606,6 +3606,7 @@ def cmd_start(args: argparse.Namespace, store: CredentialStore) -> None:
         effort=args.effort,
         project=args.project,
         label=f"calu start ({user})",
+        harness=args.harness,
     )
 
     async def work(db: Db) -> tuple[Endpoint, str]:
@@ -3825,6 +3826,7 @@ def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
         socket_path=socket_path,
         model=args.model,
         effort=args.effort,
+        harness=args.harness,
         interactive=not args.batch,
         background_timeout_s=args.background_timeout,
         run_as=run_as,
@@ -8450,6 +8452,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--model", help="Claude model alias or id (overrides the configuration)")
     p.add_argument(
+        "--harness",
+        help="coding harness adapter name (overrides the `harness` configuration setting)",
+    )
+    p.add_argument(
         "--effort",
         choices=["low", "medium", "high", "xhigh", "max", "default"],
         help="reasoning effort (overrides the configuration)",
@@ -8579,6 +8585,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --resume: branch the conversation off before turn N instead of continuing it",
     )
     p.add_argument("--model", help="Claude model alias or id (overrides the configuration)")
+    p.add_argument(
+        "--harness",
+        help="coding harness adapter name (overrides the `harness` configuration setting)",
+    )
     p.add_argument(
         "--effort",
         choices=["low", "medium", "high", "xhigh", "max", "default"],

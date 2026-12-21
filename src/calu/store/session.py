@@ -133,7 +133,9 @@ class SessionIdentity:
     project: str | None = None
     model: str | None = None
     effort: str | None = None
-    """Reasoning effort of Claude Code in this run; None for Claude Code's default."""
+    """Reasoning effort of the coding agent in this run; None for the harness default."""
+    harness: str = "claude"
+    """Coding harness adapter name for this session (migration 0015)."""
     machine: str = ""
     """In which process table the session runs (`calu.machine.Machine.text`); "" records
     none, and `calu sessions` then judges such a session by its host name alone."""
@@ -927,6 +929,13 @@ class DatabaseSessionStore:
                 await conn.execute(
                     b"UPDATE sessions SET effort = %s WHERE id = %s",
                     (identity.effort, self.session_id),
+                )
+            if identity.harness and identity.harness != "claude":
+                # `sessions.harness` defaults to 'claude' (migration 0015), so skip the
+                # extra round-trip on the common path.
+                await conn.execute(
+                    b"UPDATE sessions SET harness = %s WHERE id = %s",
+                    (identity.harness, self.session_id),
                 )
         return self.session_id
 

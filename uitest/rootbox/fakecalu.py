@@ -31,14 +31,15 @@ import functools
 import os
 import sys
 from pathlib import Path
-from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import fake_server  # uitest/fake_server.py: the scenarios and their runner
 
 import calu.cli
+from calu.harness.adapters.fake.harness import FakeHarness
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import SessionSpec
 from calu.run import run_session
 from calu.serve import serve
 from calu.testing import fake_models
@@ -47,15 +48,11 @@ SCRIPT_ENV = "FAKECALU_SCRIPT"
 """Environment variable that names a script file every session plays."""
 
 
-def make_runner(workspace: Path, config: Any, hidden: set[str]) -> FakeRunner:
-    """Create the scripted runner of one session.
+def make_runner(spec: SessionSpec) -> FakeRunner:
+    """Create the scripted runner of one session for `FakeHarness`.
 
     Args:
-        workspace: The project directory of the session.
-        config: Claude Code's settings for the session. Passed to the scenario runner only,
-            which does not use them; the script runner ignores them.
-        hidden: Names of environment variables hidden from Claude Code. Passed to the
-            scenario runner only, which does not use them; the script runner ignores them.
+        spec: Session launch parameters.
 
     Returns:
         A runner for the script file `SCRIPT_ENV` names, else the scenario runner of
@@ -63,8 +60,8 @@ def make_runner(workspace: Path, config: Any, hidden: set[str]) -> FakeRunner:
     """
     chosen = os.environ.get(SCRIPT_ENV)
     if chosen:
-        return FakeRunner(FakeScript.load(Path(chosen)), workspace)
-    return fake_server.make_runner(workspace, config, hidden)
+        return FakeRunner(FakeScript.load(Path(chosen)), spec.workspace)
+    return fake_server.make_runner(spec)
 
 
 def main() -> int:
@@ -76,7 +73,7 @@ def main() -> int:
     Returns:
         The exit code of `calu.cli.main`.
     """
-    fakes = {"runner_factory": make_runner, "checker_models": fake_models()}
+    fakes = {"harness": FakeHarness(make_runner), "checker_models": fake_models()}
     calu.cli.serve_sessions = functools.partial(serve, **fakes)
     calu.cli.run_session = functools.partial(run_session, **fakes)
     return calu.cli.main()
