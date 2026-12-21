@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
     from calu.checkers.model import Step, SubagentResult
+    from calu.harness.api.harness import Capabilities
     from calu.protocol.messages import AgentInfo, ChatImage, ContextUsage, Event, RateLimit
 
 EventSink = Callable[["Event"], Awaitable[None]]
@@ -298,6 +299,15 @@ class Runner(Protocol):
 
     session_id: str | None
     agents: dict[str, AgentInfo]
+
+    @property
+    def capabilities(self) -> Capabilities:
+        """Capabilities supported by this running session.
+
+        Returns:
+            `Capabilities` describing which optional operations this runner supports.
+        """
+        ...
 
     @property
     def mode(self) -> str | None:

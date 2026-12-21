@@ -203,6 +203,14 @@ async def start(
             model = last_model
         if effort is None and last_effort in get_args(Effort):
             effort = cast(Effort, last_effort)
+    if (
+        fork is not None
+        and fork.before_turn is not None
+        and not session._harness.capabilities(session.config).fork_at_turn
+    ):
+        raise SessionError(
+            f"{session._harness.product_name} does not support forking before a specific turn."
+        )
     session._own_settings = own
     laid = conversation_settings.apply(session.settings.config, own)
     overrides: dict[str, str | None] = {"report_verbosity": laid.claude.report_verbosity}

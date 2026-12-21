@@ -979,6 +979,17 @@ class SdkRunner:
         return float(HOOK_TIMEOUT_S)
 
     @property
+    def capabilities(self) -> Any:
+        """Capabilities supported by this Claude Code session.
+
+        Returns:
+            `CLAUDE_CAPABILITIES`.
+        """
+        from calu.harness.adapters.claude.harness import CLAUDE_CAPABILITIES
+
+        return CLAUDE_CAPABILITIES
+
+    @property
     def mode(self) -> str | None:
         """The main agent's permission mode (see `Runner.mode`).
 
