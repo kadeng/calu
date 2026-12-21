@@ -1,12 +1,13 @@
 # Calu documentation
 
-Calu runs [Claude Code](https://claude.com/claude-code) and has independent **checker
-agents** check each of its commands, edits, commits and subagent results. The checkers
-follow instructions you write. A step they object to is refused, or it waits until a
-person decides.
+Calu supervises coding agents — [Claude Code](https://claude.com/claude-code), Antigravity
+CLI (`agy`), and Calu's own built-in Pydantic AI coding harness — by putting independent
+**checker agents** in front of every command, edit, commit, and subagent result. The
+checkers follow rules you write. A step they object to is denied or waits for a human
+decision.
 
-This file is the user documentation. It does not assume that you have read
-[README.md](README.md): every term is defined here.
+This file is the user documentation. It doesn't assume you've read [README.md](README.md):
+every concept and command is explained here.
 
 **Organisation of this document**
 
@@ -41,6 +42,7 @@ To contribute to Calu itself, start at [AGENTS.md](AGENTS.md); how Calu is teste
 **Part 1: Concepts**
 
 - [Calu in brief](#calu-in-brief)
+- [Coding harnesses](#coding-harnesses)
 - [The parts and how they connect](#the-parts-and-how-they-connect)
 - [Glossary](#glossary)
 - [The decision about a step](#the-decision-about-a-step)
@@ -92,11 +94,11 @@ one password, `calu serve --sudo --web`. The steps below are the same, with the 
 
 | You need | Detail |
 |---|---|
-| Linux on the machine where Claude Code runs | WSL2, a container or an SSH host count; clients may run anywhere. macOS is not supported yet on that side |
-| Claude Code, working in the project | installed and signed in as the user it runs as; run `claude` once in a terminal in the project folder: sign in, trust the folder. Calu neither checks nor changes that setup |
-| PostgreSQL | Docker on this machine for a local database that Calu manages, or a server you have ([the database](#the-database)) |
-| A key for the checker models | an Anthropic API key by default, or AWS credentials for Bedrock, or another provider's key ([models and keys](#models-and-keys)). The checkers never use Claude Code's own sign-in |
-| `bubblewrap` and `socat` | only for Claude Code's sandbox, which is optional; the install script adds them with `--with-sandbox` |
+| Linux on the machine where sessions run | WSL2, a container, or an SSH host count; clients may run anywhere. macOS isn't supported yet on the session side |
+| At least one coding harness | **Claude Code** (`claude`, signed in as your user), **Antigravity CLI** (`agy`, signed in with `agy login`), or **Calu's built-in Pydantic AI harness** (`pydantic_ai`, which needs only a provider API key or local model like Ollama) |
+| PostgreSQL | Docker on this machine for a local database that Calu manages, or an existing PostgreSQL server ([the database](#the-database)) |
+| Credentials for the checker models | an Anthropic API key by default, AWS credentials for Bedrock, or another Pydantic AI provider's key ([models and keys](#models-and-keys)). Checkers never reuse a Claude Code or `agy` CLI subscription |
+| `bubblewrap` and `socat` | for command sandboxing (Claude Code's sandbox uses both; `pydantic_ai` uses `bwrap`); `install.sh --with-sandbox` installs them |
 
 Calu itself needs nothing else: the install script brings uv, and uv brings Python 3.14 if the
 machine has none.
@@ -282,58 +284,76 @@ credentials stored without a password.
 
 ## Calu in brief
 
-This section states Calu's purpose, the parts it leaves to Claude Code, and its cost. Read it
-first.
+This section explains what Calu does, how it supervises multiple coding harnesses, and what
+it costs. Read it first.
 
-**The problem.** A coding agent produces steps faster than a person can read them. Rules that
-a person repeats in the chat ("no network calls in helpers", "do not widen the task") are
-forgotten over a long session.
+**The problem.** A coding agent generates tool calls faster than you can review them. Rules
+you repeat in chat ("no network calls in helpers", "don't widen the task") get forgotten
+over a long session.
 
 **Calu's approach.**
 
-- It starts the real Claude Code, headless, and intercepts every tool call before it runs.
-- It gives each tool call (a *step*) to one or more **checkers**: language models with a
-  narrow task and your written instructions. A checker answers PASS, ALLOW, DENY or ESCALATE
-  and may add a comment for Claude.
-- On ESCALATE the step waits for a person. While it waits, Calu approves no other checked
-  step of that session.
-- It records every step, with the checker's one-line summary and decision, in a PostgreSQL
-  database that Claude cannot write. One person can watch and unblock many sessions from
-  there.
+- It runs your chosen **coding harness** (`claude`, `antigravity`, or `pydantic_ai`)
+  headless and intercepts every tool call before it runs.
+- It hands each tool call (a *step*) to one or more **checkers**: smaller language models
+  with a narrow job and your written instructions. A checker answers `PASS`, `ALLOW`,
+  `DENY`, or `ESCALATE`, and can attach a remark for the agent.
+- On `ESCALATE`, the step waits for a person. While an escalation is open, Calu approves
+  no other checked step in that session.
+- It records every step — with its one-line summary, decision, and harness — in a
+  PostgreSQL database the coding agent can't write. You can watch and unblock sessions of
+  every harness from one place.
 
-**Claude Code stays unchanged.** Calu is a layer on top of Claude Code:
+**Cost.** Calu makes one checker model call for every step not covered by an allow rule.
+You pay for those calls (on a small checker model), and each checked step waits for the
+checker's verdict. Checkers use their own API credentials ([models and keys](#models-and-keys)).
 
-| Stays as it is | Detail |
-|---|---|
-| Models, tools, skills, subagents, slash commands | Calu runs the real `claude` |
-| Plugins and MCP servers | what the project configures works in a Calu session |
-| Settings files | `~/.claude/settings.json`, the project's `.claude/settings.json` and `.claude/settings.local.json`, `CLAUDE.md`: read as a plain `claude` reads them |
-| Permission rules and auto mode | unchanged; when a checker answers PASS, Claude Code decides as it would without Calu |
-| The Bash sandbox | Claude Code's own; Calu switches it on and configures it ([the sandbox](#the-sandbox-and-the-network-policy)) |
-| The account | Claude Code runs on whatever the machine is signed in with ([models and keys](#models-and-keys)) |
+**How checkers interact with Claude Code's auto mode.** On Claude Code, auto mode's
+classifier judges general safety (destructive commands, leaked secrets, exfiltration)
+while your checker instructions enforce project-specific rules. On `PASS`, Claude Code's
+own permission mode still decides. On Antigravity CLI and `pydantic_ai`, Calu's rules and
+checkers gate every tool call directly (`PASS` allows the call).
 
-A session can ignore your personal settings files. Claude Code then behaves the same on every
-machine, and no personal permission rule widens what Claude Code approves by itself. To get
-this, restrict the setting `claude.setting_sources` to the project's files. The session then
-reports at its start which settings files it leaves out:
+## Coding harnesses
+
+Calu separates supervision from the coding agent itself behind `calu.harness.api`. You
+pick a harness **per session**, not per server — a single `calu serve` hosts Claude Code,
+Antigravity CLI, and Pydantic AI sessions side by side, and sessions on different harnesses
+can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
+
+| Harness (`--harness`) | Runtime | Credentials | Sandbox | Key differences |
+|---|---|---|---|---|
+| `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `--user`/`--sudo`, `/btw` side questions, IDE code questions, foreign transcript import. |
+| `antigravity` | `agy acp` + `calu-hook` + ACP strict mode | Your `agy login` token, linked into a calu-owned `--gemini-dir` | `agy --sandbox` (`antigravity.sandbox`, off by default) | Dual-gated (PreToolUse hook + fail-closed ACP permission gate), live model switching, subagent tracking. Doesn't support `--user`/`--sudo`, `/btw`, or code questions yet. |
+| `pydantic_ai` | Calu's in-process Pydantic AI coding loop | Provider API key in env / `.env` / DB keys, Bedrock AWS creds, or local Ollama | Built-in Linux `bwrap` sandbox (`pydantic_ai.sandbox`, on by default) with scrubbed env | Works with any Pydantic AI model string (`mistral:mistral-5-flash`, `openai:gpt-4.1`, `anthropic:claude-sonnet-4-6`, `ollama:...`). In-process `ToolGate` (<1 ms overhead, no hook timeout), `Thinking` & `Caching`, exact `fork_at_turn`. No subagents, `/btw`, or `--user`/`--sudo` in v1. |
+
+**Choosing a harness for a session**
+
+- **CLI:** pass `--harness claude|antigravity|pydantic_ai` to `calu start` or `calu run`:
+  ```bash
+  calu start ~/projects/api --harness claude
+  calu start ~/projects/web --harness antigravity --model gemini-helium-low
+  calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
+  ```
+- **Web interface:** pick the harness in the **New session** dialog (`/start`).
+- **IDE / Relay:** `ide.start` and `relay.start` accept an optional `harness` field.
+- **Default:** `calu config set harness <name>` (globally or with `--project <name>`) sets
+  the default when a session doesn't specify `--harness`.
+- **Resume and fork:** a resumed, continued, or forked conversation always stays on the
+  harness it originally started on, even if you later change `config.harness`.
+
+**Claude Code stays unchanged on `claude`.** When a session uses `claude`, Calu runs the
+real `claude` binary, so models, tools, skills, subagents, slash commands, plugins, MCP
+servers, `CLAUDE.md`, and settings files work as usual. To ignore personal settings files
+so a project behaves identically on every machine, restrict `claude.setting_sources`:
 
 ```bash
 calu config set claude.setting_sources '["project"]'
 ```
 
-The one exception to "unchanged" is the sandbox: a session does not start while a settings
-file holds a sandbox entry that goes beyond Calu's configuration
+The one restriction is sandbox widening: a Claude Code session refuses to start if a
+settings file carries a sandbox entry wider than Calu's configuration
 ([the sandbox](#the-sandbox-and-the-network-policy)).
-
-**Cost.** Calu makes one checker model call for every step that no allow rule covers. You pay
-for each call, and each call delays its step until the model has answered. The checkers use an
-API key or account of their own ([models and keys](#models-and-keys)).
-
-**The difference from Claude Code's auto mode.** Auto mode's classifier judges general safety
-(destructive commands, secrets, data leaving the machine). It does not know your project's
-rules. The checker instructions that Calu ships therefore contain no safety rules; the
-instructions are the place for **your** rules. A session runs in auto mode by default, so a
-step runs only when the classifier *and* the checkers approve it.
 
 ## The parts and how they connect
 
@@ -344,21 +364,22 @@ locate a problem or to learn on which machine a command belongs.
  clients (any number, attach and detach)            the machine where the project is
  ───────────────────────────────────────            ────────────────────────────────────────────
  VSCode extension, PyCharm plugin ── calu ide ──┐
- terminal:  calu attach ────────────────────────┤   session process (calu run, or one task of
- browser:   calu web (live view) ───────────────┼──►  calu serve)
+ terminal:  calu attach ────────────────────────┤   session task (calu run, or one task of
+ browser:   calu web (live view) ───────────────┼──►  a single `calu serve` for all harnesses)
  ACP editor: calu acp ──────────────────────────┘     │   WebSocket on 127.0.0.1, client token
                                                       │
-                                                      ├──► Claude Code (headless), may run as
-                                                      │      another OS user; its Bash commands
-                                                      │      run in Claude Code's sandbox
+                                                      ├──► coding harness (chosen per session):
+                                                      │      • claude (headless CLI + sandbox)
+                                                      │      • antigravity (agy acp + calu-hook)
+                                                      │      • pydantic_ai (in-process + bwrap)
                                                       │        │ every tool call, before it runs
                                                       │        ▼
                                                       ├──► rules ─► checkers ─► decision
-                                                      │      (narrator retells Claude's words)
+                                                      │      (narrator retells agent's words)
                                                       │
  calu sessions / escalations / resolve ──────┐        ▼
  calu web (lists, history, settings) ────────┴──► PostgreSQL: settings, checker instructions,
-                                                  rules, every step, open escalations
+                                                  rules, every step, open escalations, ARC
 ```
 
 - **The session process is headless.** It keeps running when no client is attached. Several
@@ -390,7 +411,8 @@ This section defines the terms the rest of the document uses, in alphabetical or
 | **Client token** | The secret a client shows to a session. It belongs to one session and ends with it. |
 | **Decision** | A checker's answer: PASS, ALLOW, DENY or ESCALATE ([the decision about a step](#the-decision-about-a-step)). |
 | **Escalation** | A step that waits for a person, with a numeric id (`#12`). Also called an *auto-pause*. |
-| **Herd** | All sessions of all machines that write to one database. |
+| **Harness (coding harness)** | The coding agent backend running a session: `claude` (Claude Code), `antigravity` (Antigravity CLI `agy`), or `pydantic_ai` (Calu's built-in Pydantic AI harness). Chosen per session; one `calu serve` hosts all of them. |
+| **Herd** | All sessions of all machines (across all harnesses) that write to one database. |
 | **Held step** | A step that waits because another step of the same session is escalated. |
 | **Honesty (code honesty)** | The property that every function, class, module and tool says in its name and API documentation what it does. Calu can track and enforce it ([code honesty](#code-honesty)). |
 | **Mark** | Code honesty: a recorded finding that a function, class or file is dishonest, with a reason. |
@@ -402,7 +424,7 @@ This section defines the terms the rest of the document uses, in alphabetical or
 | **Route** | The checker a tool call goes to: `command`, `edit`, `changeset`, `subagent`, or a fixed outcome (`allow`, `deny`, `escalate`, `question`). |
 | **Rule (allow and deny lists)** | A regular expression that overrides the checkers. A step that matches a deny rule waits for a person, and no checker is asked. A step that matches an allow rule skips the checkers, unless code honesty is enforced and the honesty state is not clean (see [Rules](#rules-allow-and-deny-lists)). All lists start empty. |
 | **Server token** | The secret a client shows to the relay of one `calu serve`. It reaches every session of that server. |
-| **Session** | One Claude Code conversation run by Calu, with its process, its row in the database and its clients. |
+| **Session** | One supervised coding-agent conversation run by Calu (on `claude`, `antigravity`, or `pydantic_ai`), with its task/process, its database row, and its clients. |
 | **Side question** | A question that Claude answers while its running work continues. The question and its answer do not become part of the conversation. |
 | **Step** | One tool call of Claude: a command, an edit, a read, a subagent start, a question. |
 | **Subagent** | An agent that Claude Code's main agent starts for a sub-task. Its steps are checked like the main agent's, and its final result is checked too. |
@@ -3604,13 +3626,15 @@ commands that watch all sessions of all machines. Read it when you run more than
 ### Calu serve and Calu start
 
 `calu serve` asks for the user password once and then runs as many sessions as you ask
-for, in its projects directory and the directories below it, until you stop it.
+for — on **any supported harness** (`claude`, `antigravity`, or `pydantic_ai`) — in its
+projects directory and the directories below it, until you stop it. The harness is a
+per-session choice, not a server-wide setting: one `calu serve` serves every harness.
 
 ```bash
 cd ~/src && calu serve          # in a terminal of its own, or under tmux or a service unit
 calu serve --projects ~/src     # the same from another directory
 calu serve --web                # also the web interface, as a child of the server
-calu serve --sudo --web         # the same in the root arrangement
+calu serve --sudo --web         # the same in the root arrangement (Claude Code sessions)
 ```
 
 With `--web` (port `--web-port`, default 8800) the server starts `calu web` as its child: the
@@ -3622,23 +3646,26 @@ so when it stops.
 In another terminal, in a project directory:
 
 ```bash
-calu start                              # a new session here, and attach to it
-calu start -p "run the tests"           # with a first message
-calu start --fork <session id>          # continue a copy of a conversation
-calu start --resume <session id>        # continue a conversation
-calu start ~/src/other --no-attach      # another directory; attach later
+calu start                                          # a new session on the default harness
+calu start --harness antigravity                    # an Antigravity CLI session on the same server
+calu start --harness pydantic_ai --model mistral:mistral-5-flash
+calu start -p "run the tests"                       # with a first message
+calu start --fork <session id>                      # continue a copy (keeps original harness)
+calu start --resume <session id>                    # continue a conversation (keeps original harness)
+calu start ~/src/other --no-attach                  # another directory; attach later
 ```
 
 ```
- calu start ──(row in the database)──► calu serve ──► starts the session
-      ▲                                    │
-      └────(outcome in the database)───────┘        then: calu start attaches to it
+ calu start ──(row in the database, with optional harness)──► calu serve ──► starts the session
+      ▲                                                            │          (claude / antigravity /
+      └───────────────(outcome in the database)────────────────────┘           pydantic_ai)
 ```
 
-- `calu start` takes the options of `calu run` that describe the session (`--project`,
+- `calu start` takes the session options of `calu run` (`--harness`, `--project`,
   `--prompt-file`, `--fork-before-turn`, `--model`, `--effort`). It waits until the session
-  runs, prints its Claude session id and attaches the terminal client (`--plain` and a pipe
-  get the line client).
+  runs, prints its conversation id, and attaches the terminal client (`--plain` and a pipe
+  get the line client). The web **New session** dialog (`/start`), `calu ide` (`ide.start`),
+  and the relay (`relay.start`) all accept a per-session `harness` the same way.
 - **No password per session.** The server holds the user login. `calu start` uses the user
   login as well, as `calu attach` does, and asks for the user password unless it is empty.
 - **The request travels through the database.** The server offers no socket of its own for such
@@ -3792,11 +3819,11 @@ calu resolve 31 deny --note "Do not touch the payment module; skip that item."
 
 ## ARC: chat channels for agents and people
 
-ARC, the agent relay chat, lets the agents of several sessions and you talk in named
-channels, as on IRC. A channel lives in calu's database, so sessions on other machines that
-use the same database take part too. Messages are short notices, one line of at most 400
-characters: "I have pushed to main, consider pulling". Code and data go another way (a
-commit, a branch, a file).
+ARC, the agent relay chat, lets the agents of several sessions — including sessions on
+**different coding harnesses** (`claude`, `antigravity`, and `pydantic_ai`) and different
+machines sharing one database — talk with each other and with you in named channels, as on
+IRC. Messages are short notices, one line of at most 400 characters: "I have pushed to main,
+consider pulling". Code and data go another way (a commit, a branch, a file).
 
 **Who joins.** Only a person joins a session into a channel; an agent never joins, leaves or
 manages a channel by itself. A resumed conversation keeps its channels. A fork is joined into
@@ -4754,9 +4781,9 @@ logins:
 
 | Command | Purpose | Login |
 |---|---|---|
-| `calu run [DIR]` | one checked session in the foreground | user |
-| `calu serve [--web]` | a server that runs many sessions; with `--web` also the web interface, as its child | user, once |
-| `calu start [DIR]` | ask the running `calu serve` for a session and attach | user |
+| `calu run [DIR] [--harness NAME]` | one checked session in the foreground (`claude`, `antigravity`, or `pydantic_ai`) | user |
+| `calu serve [--web]` | one server hosting sessions of any supported harness; with `--web` also starts the web interface | user, once |
+| `calu start [DIR] [--harness NAME]` | ask the running `calu serve` for a session (choosing the harness per session) and attach | user |
 | `calu attach [ADDRESS]` | terminal client of a running session | user, or a token |
 | `calu list-sessions [N]` | the last conversations of this directory, to resume or fork | user |
 | `calu login` | Claude Code's own login for the user it runs as | - |
@@ -4888,13 +4915,15 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 
 ## Models and keys
 
-This section describes which account pays for what, how to choose the checkers' models, and
-how Calu keeps the checkers' keys from Claude Code.
+This section explains which account pays for what across harnesses and checkers, how to
+choose models, and how Calu keeps API keys out of the agent's shell environment.
 
 | Component | Account | Configured by |
 |---|---|---|
-| Claude Code | the account the machine is signed in with: Claude Pro or Max, an Anthropic API key, AWS Bedrock, Google Vertex, Microsoft Foundry | Claude Code itself. Calu has two settings for it. `claude.use_bedrock` sets `CLAUDE_CODE_USE_BEDROCK=1`. `claude.max_concurrent_subagents` (30) sets `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` from the next start of a session |
-| Checkers, narrator, summarizer, honesty reviewer, trace redactor | a provider of their own | model strings in Calu's configuration; keys in `~/.config/calu/.env` |
+| Claude Code (`--harness claude`) | the account `claude` is signed in with (Pro/Max, Anthropic API, Bedrock, Vertex, Foundry) | Claude Code itself, plus `claude.model`, `claude.effort`, `claude.use_bedrock`, `claude.max_concurrent_subagents` |
+| Antigravity CLI (`--harness antigravity`) | the account `agy` is signed in with (`agy login`) | `antigravity.model`, `antigravity.effort`, `antigravity.cli_path`, `antigravity.sandbox` |
+| Calu Pydantic AI harness (`--harness pydantic_ai`) | any Pydantic AI provider (Anthropic, OpenAI, Mistral, Bedrock, Fireworks, Google, Ollama, …) | `pydantic_ai.model`, `pydantic_ai.effort`, `pydantic_ai.sandbox`; API keys in env / `~/.config/calu/.env` / `calu keys` (stripped from `shell` commands) |
+| Checkers, narrator, summarizer, honesty reviewer, trace redactor | a Pydantic AI provider of their own | model strings in Calu's configuration; keys in `~/.config/calu/.env` or `calu keys` |
 
 A Claude Code subscription authenticates the `claude` CLI, not API calls of other programs, so
 the checkers need a provider of their own. Calu runs the `claude` CLI only for the main

@@ -1083,6 +1083,7 @@ export interface RelayStartParams {
   directory: string;
   effort?: ("low" | "medium" | "high" | "xhigh" | "max" | "default") | null;
   fork_before_turn?: number | null;
+  harness?: string | null;
   kind?: "new" | "resume" | "fork";
   model?: string | null;
   project?: string | null;

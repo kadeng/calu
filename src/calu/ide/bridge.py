@@ -72,6 +72,7 @@ from calu.acp.peer import Peer, ReadLine, RpcError, WriteLine
 from calu.acp.serve import DRAIN_S, RECONNECT_WAIT_S
 from calu.credentials import CredentialStore
 from calu.db.connection import Db
+from calu.harness import registry as harness_registry
 from calu.ide import database
 from calu.ide.access import INVALID_PARAMS, NEEDS_PASSWORD, NO_DATABASE, Access
 from calu.ide.arcview import ArcIde
@@ -1000,6 +1001,13 @@ class Bridge:
             )
         named = _text(params, "directory")
         directory = _named_directory(named) if named else self.workspace
+        chosen_harness = _text(params, "harness")
+        if chosen_harness is not None and chosen_harness not in harness_registry.known():
+            available = ", ".join(harness_registry.known())
+            raise RpcError(
+                INVALID_PARAMS,
+                f"unknown coding harness {chosen_harness!r}; one of {available}",
+            )
         user = self.user or _os_user()
         wanted = SessionRequest(
             hostname=self.hostname,
@@ -1013,6 +1021,7 @@ class Bridge:
             effort=_text(params, "effort"),
             project=_text(params, "project"),
             label=f"calu ide ({user})",
+            harness=chosen_harness,
         )
         return await self._request_session(wanted, name, _password(params))
 

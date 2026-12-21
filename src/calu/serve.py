@@ -54,6 +54,7 @@ from calu import asuser, herd, keys, projects_dir, servers, session_requests
 from calu.arc.store import DatabaseArcStore
 from calu.credentials import wipe
 from calu.db import SESSION_REQUESTED, ConnectionSource, Db, Dirty, LoginRefused, Notifier
+from calu.harness import registry as harness_registry
 from calu.harness.api import Harness
 from calu.launch import RunAs
 from calu.preflight import LoginProtection
@@ -656,6 +657,7 @@ class Server:
             effort=params.effort,
             project=params.project,
             label=f"relay: {label}" if label else "relay",
+            harness=params.harness,
         )
         try:
             with anyio.fail_after(FINISH_WAIT_S):
@@ -726,6 +728,9 @@ class Server:
                 ) from None
         if request.effort is not None and request.effort not in EFFORTS:
             raise Refused(f"unknown effort {request.effort!r}; one of {', '.join(EFFORTS)}")
+        if request.harness is not None and request.harness not in harness_registry.known():
+            available = ", ".join(harness_registry.known())
+            raise Refused(f"unknown coding harness {request.harness!r}; one of {available}")
         if any(not self._stopped(key) for key in self._holders(request)):
             raise Refused(
                 f"this server already runs the conversation {request.claude_session_id}; "
