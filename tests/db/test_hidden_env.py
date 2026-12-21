@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from calu.claude import FakeRunner, FakeScript
 from calu.config import PROVIDER_KEYS, SETTINGS_KEY
 from calu.db import connect
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.run import RunOptions, run_session
 from calu.setup import setup
 from calu.testing import fake_models

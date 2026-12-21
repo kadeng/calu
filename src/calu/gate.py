@@ -208,8 +208,9 @@ this is more than `NARRATOR_DEADLINE_S + CHECKER_DEADLINE_S`."""
 HOLD_BUDGET_S = 300
 """How long a new tool call waits in the gate while an escalation of the session is open
 (`EscalationDesk.hold`). The gate runs inside Claude Code's PreToolUse hook, whose timeout is
-`calu.claude.sdk_runner.HOOK_TIMEOUT_S` (900 s). `HOLD_BUDGET_S + GATE_BUDGET_S` leaves three
-minutes of it for recording the step, so the hook answers before Claude Code gives up on it."""
+`calu.harness.adapters.claude.sdk_runner.HOOK_TIMEOUT_S` (900 s). `HOLD_BUDGET_S + GATE_BUDGET_S`
+leaves three minutes of it for recording the step, so the hook answers before Claude Code gives
+up on it."""
 
 REVIEW_MARGIN_S = 20
 """How long before the end of `GATE_BUDGET_S` the gate stops waiting for an honesty review, so

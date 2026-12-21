@@ -30,7 +30,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from calu import asuser
-from calu.claude.transcripts import transcripts
+from calu.harness.adapters.claude.transcripts import transcripts
 from calu.projects_dir import NotServed, served_path
 
 CLONE_TIMEOUT_S = 300.0
@@ -152,8 +152,9 @@ def check_resume(projects: Path, at: str, name: str, url: str, session_id: str) 
     """Check a conversation the dialog is asked to continue, before anything is filed.
 
     Claude Code continues a conversation only in the folder it was started in: it keeps the
-    transcript per folder. Reads the transcripts of the folder (`calu.claude.transcripts`) of
-    the user the web interface works for; writes nothing.
+    transcript per folder. Reads the transcripts of the folder
+    (`calu.harness.adapters.claude.transcripts`) of the user the web interface works for; writes
+    nothing.
 
     Args:
         projects: The server's projects directory (resolved).

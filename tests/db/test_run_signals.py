@@ -16,9 +16,9 @@ import pytest
 
 from calu import localsocket
 from calu import run as run_module
-from calu.claude import FakeRunner
 from calu.credentials import CredentialStore
 from calu.db import connect
+from calu.harness.adapters.fake.runner import FakeRunner
 from calu.run import RunOptions, run_session
 from calu.testing import fake_models
 from tests.db.test_attach_discovery import _read_until

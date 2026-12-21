@@ -8,7 +8,7 @@ See agent/records/PLAN.md phase 3.
                     the connection string stays in one object in this process's memory
     find the project (`--project`, or the one registered for the directory)
     load configuration, rules and checker instructions (calu.store.ConfigStore)
-    create the sessions row, start Claude Code (calu.session.Session, calu.claude.SdkRunner)
+    create the sessions row, start the runner (calu.session.Session, calu.harness)
     serve the protocol on a WebSocket (calu.protocol.server) and print its address and token
     print the session's status to the terminal (never the conversation), read further
     messages from stdin
@@ -67,8 +67,6 @@ from calu import asuser, herd, keys, localsocket, preflight
 from calu.arc import sessions as arc_sessions
 from calu.arc.store import DatabaseArcStore
 from calu.bus import Bus
-from calu.claude.runner import ClaudeRunner, Fork
-from calu.claude.transcripts import turn_texts, user_inputs
 from calu.clock import ClockWatch
 from calu.config import AutoEscalate, ClaudeConfig
 from calu.credentials import wipe
@@ -83,6 +81,8 @@ from calu.db import (
     Notifier,
 )
 from calu.db.notify import ARC_CHANGED, ARC_MESSAGE
+from calu.harness.adapters.claude.transcripts import turn_texts, user_inputs
+from calu.harness.api import Fork, Runner
 from calu.launch import RunAs
 from calu.protocol.messages import (
     ArcMessage,
@@ -202,7 +202,7 @@ class ReloadHold:
 PR_SET_DUMPABLE = 4
 """`prctl` option that sets whether other processes of the same user may read this one."""
 
-RunnerFactory = Callable[[Path, ClaudeConfig, set[str]], ClaudeRunner]
+RunnerFactory = Callable[[Path, ClaudeConfig, set[str]], Runner]
 """Creates the runner of one Claude session from workspace, Claude settings and the names of
 the environment variables that Claude Code must not see."""
 
@@ -1199,7 +1199,7 @@ async def _run(
         say(f"calu: {exc}; nothing was started", error=True)
         return 1
     from calu.briefing import BRIEFING
-    from calu.claude.sdk_runner import SdkRunner
+    from calu.harness.adapters.claude.sdk_runner import SdkRunner
     from calu.protocol.server import SessionServer
     from calu.session import Session, SessionError
 

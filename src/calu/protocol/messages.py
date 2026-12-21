@@ -875,8 +875,8 @@ class HistoryText(BaseModel):
 
     calu's own record keeps a turn's user inputs, tool calls and final answer, not what Claude
     wrote between the tool calls nor its thinking. These come from Claude Code's transcript of
-    the conversation (`calu.claude.transcripts.turn_texts`), so that a client that rebuilds a
-    resumed conversation shows them in their place.
+    the conversation (`calu.harness.adapters.claude.transcripts.turn_texts`), so that a client
+    that rebuilds a resumed conversation shows them in their place.
     """
 
     turn: int
@@ -884,7 +884,7 @@ class HistoryText(BaseModel):
     kind: Literal["text", "thinking"]
     """"text": what Claude wrote; "thinking": the summary of its thinking."""
     text: str
-    """The text, cut at `calu.claude.transcripts.MAX_TEXT_CHARS`."""
+    """The text, cut at `calu.harness.adapters.claude.transcripts.MAX_TEXT_CHARS`."""
     before_tool_use_id: str | None = None
     """The tool call that came right after it in the same turn; None for a text after the
     turn's last tool call."""

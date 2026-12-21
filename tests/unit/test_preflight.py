@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from calu import logins, preflight
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import (
     ChangesConfig,
     CheckerConfig,
@@ -16,6 +15,7 @@ from calu.config import (
     HonestyConfig,
     SandboxConfig,
 )
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.herd import STALE_AFTER_S
 
 

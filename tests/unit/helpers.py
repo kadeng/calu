@@ -9,9 +9,9 @@ import anyio
 from pydantic_ai.models import Model
 
 from calu.checkers.rules import Rules
-from calu.claude import FakeRunner, FakeScript
 from calu.config import CheckerConfig, Config
 from calu.defaults import default_instructions
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.honesty import ReviewFile
 from calu.protocol.messages import Event
 from calu.session import Session
@@ -143,7 +143,7 @@ def make_session(
 
     Args:
         workspace: The workspace root (usually `tmp_path`).
-        turns: The fake runner's script (see `calu.claude.fake_runner`).
+        turns: The fake runner's script (see `calu.harness.adapters.fake.runner`).
         config: The configuration; None uses the defaults.
         settings: Complete settings; None builds them from `config` and the built-in defaults.
             The write-set snapshots (D31) are kept next to the workspace, not in the user's

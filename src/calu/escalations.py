@@ -33,7 +33,7 @@ import anyio
 
 from calu.checkers import Step
 from calu.checkers.render import render_step
-from calu.claude.runner import HumanAnswer
+from calu.harness.api import HumanAnswer
 from calu.protocol.messages import EscalationRequest, EscalationResolved, Event, Log, StepHeld
 from calu.store import SessionStore
 

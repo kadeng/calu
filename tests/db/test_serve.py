@@ -16,9 +16,9 @@ import psycopg
 import pytest
 
 from calu import herd, session_requests
-from calu.claude import FakeRunner
 from calu.credentials import CredentialStore
 from calu.db import ConnectionSource, Db, connect
+from calu.harness.adapters.fake.runner import FakeRunner
 from calu.protocol.client import connect as connect_client
 from calu.serve import ServeOptions, Server, os_user
 from calu.session_requests import NoServer, SessionRequest

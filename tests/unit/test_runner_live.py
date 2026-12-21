@@ -21,9 +21,9 @@ from pathlib import Path
 import anyio
 import pytest
 
-from calu.claude.runner import NOT_FROM_USER
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import Config
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
+from calu.harness.api import NOT_FROM_USER
 from calu.protocol.messages import ChatSendParams, ToolResult, ToolUse, TurnResult, UserInput
 from calu.session import Session
 from calu.store.memory import MemorySessionStore

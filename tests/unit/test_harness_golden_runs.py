@@ -36,8 +36,6 @@ import pytest
 from pydantic_ai.models import Model
 
 from calu.arc.memory import MemoryArcStore
-from calu.claude import FakeRunner, FakeScript
-from calu.claude.runner import Fork
 from calu.config import (
     ChangesConfig,
     ClaudeConfig,
@@ -48,6 +46,8 @@ from calu.config import (
 )
 from calu.decoys import DIRECTORY as DECOY_DIRECTORY
 from calu.disguise import COVER
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import Fork
 from calu.protocol.messages import (
     ArcMessage,
     ChatSendParams,

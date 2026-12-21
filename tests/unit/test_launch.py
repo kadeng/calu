@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import ClaudeConfig
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.launch import (
     LAUNCH_ENV,
     REFUSED,

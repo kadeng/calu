@@ -23,11 +23,11 @@ import pytest
 
 from calu import __version__, doctor, logins
 from calu.bus import Bus
-from calu.claude import FakeRunner, FakeScript
 from calu.config import BEDROCK_EU_HAIKU
 from calu.credentials import CredentialStore
 from calu.db import place as db_place
 from calu.db.target import Target
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.ide import presets as ide_presets
 from calu.model_choice import FIREWORKS_MODEL
 from calu.protocol.schema import protocol_schema

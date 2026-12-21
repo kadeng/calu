@@ -10,7 +10,8 @@ import pytest
 from claude_agent_sdk._internal.sessions import _sanitize_path
 
 from calu import herd
-from calu.claude.transcripts import (
+from calu.context.turns import TurnRecord
+from calu.harness.adapters.claude.transcripts import (
     MAX_INPUTS,
     Transcript,
     TurnText,
@@ -19,7 +20,6 @@ from calu.claude.transcripts import (
     unwitnessed_turn,
     user_inputs,
 )
-from calu.context.turns import TurnRecord
 from calu.protocol.messages import ChatSendParams, Log, SessionHistoryResult, TurnResult
 from tests.unit.test_session import make_session
 

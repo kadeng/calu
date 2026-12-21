@@ -11,7 +11,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from calu.claude import FakeRunner
+from calu.harness.adapters.fake.runner import FakeRunner
 from calu.protocol.client import RequestFailed
 from calu.session import events as session_events
 from tests.unit.test_protocol_server import Events, client, served
@@ -244,7 +244,7 @@ async def test_the_usage_panel_reads_claude_codes_usage_without_a_turn(tmp_path:
 
 
 def test_the_plan_limits_of_get_usage_are_read_and_odd_shapes_skipped():
-    from calu.claude.sdk_runner import account_limits
+    from calu.harness.adapters.claude.sdk_runner import account_limits
 
     found, plan = account_limits(
         {
@@ -303,7 +303,7 @@ async def test_the_usage_panel_says_why_get_usage_gave_no_plan_limits(tmp_path: 
 
 
 def test_the_shape_of_get_usage_is_checked():
-    from calu.claude.sdk_runner import usage_shape_problem
+    from calu.harness.adapters.claude.sdk_runner import usage_shape_problem
 
     assert usage_shape_problem({"rate_limits": None}) == ""
     assert usage_shape_problem({"rate_limits": {"five_hour": {"utilization": 4}, "x": None}}) == ""

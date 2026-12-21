@@ -14,10 +14,10 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu import admin
-from calu.claude import FakeRunner, FakeScript
 from calu.config import SETTINGS_KEY
 from calu.db import Db, connect
 from calu.db import connect as connect_db
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.client import connect as connect_client
 from calu.protocol.messages import Event
 from calu.run import RunOptions, format_event, run_session

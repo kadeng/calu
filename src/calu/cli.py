@@ -104,7 +104,6 @@ from calu.acp import serve_acp
 from calu.arc import cli as arc_cli
 from calu.arc.model import ArcError
 from calu.attach import attach, unreachable
-from calu.claude.transcripts import transcripts, user_inputs
 from calu.codalu import binary as codalu_binary
 from calu.codalu import shadow as codalu_shadow
 from calu.config import (
@@ -142,6 +141,7 @@ from calu.defaults.instructions import (
     shipped_status,
 )
 from calu.evals.cases import case_line, cases_to_yaml
+from calu.harness.adapters.claude.transcripts import transcripts, user_inputs
 from calu.honesty import GitError, content_ids, resolve_commit
 from calu.ide import serve_ide
 from calu.launch import LAUNCH_ENV, LaunchError, RunAs, claude_path, launcher_path

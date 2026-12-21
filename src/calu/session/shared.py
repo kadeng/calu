@@ -17,6 +17,9 @@ from calu.protocol.messages import HonestyReviewResult
 
 log = logging.getLogger("calu.session")
 
+AGENT_TOOLS = ("Agent", "Task")
+"""Tool names that start a subagent (temporary core constant until S5 moves to ToolCall)."""
+
 
 NARRATOR_DEADLINE_S = 60
 """A narration that takes longer is left out; the checker then sees no narration."""

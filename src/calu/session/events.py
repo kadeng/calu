@@ -23,12 +23,11 @@ from calu import __version__, asuser, debuglog, machine
 from calu.arc.commands import PREFIX as ARC_PREFIX
 from calu.checkers import Step
 from calu.checkers.appeal import APPEAL_MARKER
-from calu.claude.runner import ClaudeRunner
-from calu.claude.sdk_runner import AGENT_TOOLS
 from calu.context import StepRecord, TurnRecord
 from calu.context.narrator import ClaudeOutput
 from calu.file_reads import reads_of
 from calu.files import command_files
+from calu.harness.api import Runner
 from calu.protocol.messages import (
     AgentInfo,
     AgentsUpdate,
@@ -61,6 +60,7 @@ from calu.session import (
     trace_files,
 )
 from calu.session.shared import (
+    AGENT_TOOLS,
     BEDROCK_HINT,
     CLAUDE_SETUP_HINT,
     COMMAND_EDIT_CALLS,
@@ -886,7 +886,7 @@ async def _git_head(session: Session) -> str | None:
     return value
 
 
-def _require_running(session: Session) -> ClaudeRunner:
+def _require_running(session: Session) -> Runner:
     """Return the active runner.
 
     Args:

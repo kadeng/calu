@@ -1,4 +1,4 @@
-"""Translating the Agent SDK's messages into calu's events (`calu.claude.sdk_runner`).
+"""Translating the Agent SDK's messages into calu's events (`calu.harness.adapters.claude`).
 
 The fake runner covers the session's behaviour; this covers the layer below it, which turns what
 the SDK reports into what the checkers, the clients and the database see. The subagent
@@ -17,8 +17,8 @@ from claude_agent_sdk import (
     TaskStartedMessage,
 )
 
-from calu.claude.sdk_runner import SdkRunner, command_output, tool_result_text
 from calu.config import ClaudeConfig
+from calu.harness.adapters.claude.sdk_runner import SdkRunner, command_output, tool_result_text
 from calu.protocol.messages import AgentInfo, AgentsUpdate, TurnResult
 
 
@@ -204,7 +204,7 @@ def test_what_claude_code_says_it_is_asking_about_is_collected() -> None:
 
     See agent/records/PLAN.md D60.
     """
-    from calu.claude.sdk_runner import permission_prompt
+    from calu.harness.adapters.claude.sdk_runner import permission_prompt
 
     class Context:
         """A stand-in for the SDK's permission context."""
@@ -353,7 +353,7 @@ def test_a_rate_limit_report_becomes_a_usage_update_with_every_known_limit(tmp_p
 
 @pytest.mark.anyio
 async def test_a_side_question_and_a_model_change_need_a_connected_client(tmp_path: Path):
-    from calu.claude.runner import ModelChangeFailed, SideQuestionFailed
+    from calu.harness.api import ModelChangeFailed, SideQuestionFailed
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     with pytest.raises(SideQuestionFailed, match="no Claude session is running"):
@@ -365,7 +365,7 @@ async def test_a_side_question_and_a_model_change_need_a_connected_client(tmp_pa
 
 @pytest.mark.anyio
 async def test_a_side_question_goes_out_as_the_control_request_of_the_cli(tmp_path: Path):
-    from calu.claude.runner import SideQuestionFailed
+    from calu.harness.api import SideQuestionFailed
 
     sent: list[tuple[dict, float]] = []
 

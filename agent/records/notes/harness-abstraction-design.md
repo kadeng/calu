@@ -104,10 +104,11 @@ five methods, `EventSink`, `Verdict`, `GateResult`, `HumanAnswer`, `Fork`, `Prio
 `calu.harness.api` unchanged. Keeping the shape is deliberate: 41 test files drive a session
 through `make_session`, and they shouldn't notice.
 
-Three helpers that sit beside the protocol today are Claude Code's own and go into its
-adapter instead: `hook_decision` (how a verdict becomes a hook answer), `runs_in_background`
-(Claude Code's default for a subagent) and `joined_run` (how Claude Code joins queued
-messages when it replays them).
+Two helpers that sit beside the protocol today are Claude Code's own and go into its
+adapter instead: `hook_decision` (how a verdict becomes a hook answer) and
+`runs_in_background` (Claude Code's default for a subagent). `joined_run` stays in
+`calu.harness.api` because `session/requests.py` uses it directly to match replayed queued
+messages and it has no Claude Code dependency.
 
 Some contracts are implicit today and become written ones, because ARC and the checkers
 rely on them and a new adapter has to meet them:

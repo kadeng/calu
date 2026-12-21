@@ -2,10 +2,10 @@
 
 It runs the real `calu.serve.Server`, which is the same code path as `calu serve`. The server
 claims the session requests of this host and user from the database and runs each session as a
-task. Every session gets a `calu.claude.FakeRunner` in place of Claude Code, and rule-based
-fake models in place of the checkers (`calu.testing.fake_models`). So no `claude`, no API key
-and no network are needed, and the VSCode extension's "New session" plays the conversation
-below.
+task. Every session gets a `calu.harness.adapters.fake.runner.FakeRunner` in place of Claude Code,
+and rule-based fake models in place of the checkers (`calu.testing.fake_models`). So no `claude`,
+no API key and no network are needed, and the VSCode extension's "New session" plays the
+conversation below.
 
 The default projects directory is the home directory (`--projects`), so a session can run in
 any project below it. The scripted Edit of `tour` and `graph` really writes `greeter.py` in the
@@ -97,7 +97,7 @@ reports a five-hour limit.
 The fake checkers decide by markers in the step (`calu.testing`): the scripted commands carry
 `# calu:allow`, `# calu:deny` or `# calu:escalate` as a shell comment.
 
-What the scripted runner does not play (`calu.claude.fake_runner`):
+What the scripted runner does not play (`calu.harness.adapters.fake.runner`):
 
 - A resumed or forked session starts its script from the beginning. The runner has no
   transcript. The turns the session inherits are real rows of the database, so
@@ -117,10 +117,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from calu import logins
-from calu.claude import FakeRunner
-from calu.claude.fake_runner import FakeScript
 from calu.cli import CliError, load_credential
 from calu.credentials import CredentialError, CredentialStore
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.projects_dir import ProjectsDirRefused, check_projects_dir
 from calu.protocol.messages import ContextUsage
 from calu.serve import ServeOptions, serve
@@ -129,8 +128,8 @@ from calu.testing import DISHONEST_MARKER, fake_models
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from calu.claude.runner import EventSink, ToolGate
     from calu.config import ClaudeConfig
+    from calu.harness.api import EventSink, ToolGate
 
 EDITED_FILE = "greeter.py"
 """The project file the scripted Edit changes, relative to the project directory."""

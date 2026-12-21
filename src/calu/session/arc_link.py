@@ -15,9 +15,9 @@ from typing import TYPE_CHECKING, Literal
 
 from calu.arc.model import ArcError
 from calu.arc.model import Message as ChannelMessage
-from calu.claude.runner import NOT_FROM_USER_LABEL
 from calu.context import StepRecord
 from calu.context.narrator import ClaudeOutput
+from calu.harness.api import NOT_FROM_USER_LABEL
 from calu.protocol.messages import ArcCommandResult, ArcMessage
 from calu.session import events
 from calu.session.shared import log
@@ -205,7 +205,7 @@ async def _arc_wake(session: Session) -> None:
     Does nothing unless the session is idle and the link says that a waiting message
     may start a turn (`ArcLink.wants_turn`: the member's `wake`, and at most
     `arc.wake_turns` turns in a row from agents' messages). Otherwise it sends ARC's
-    note as a message of calu's own (`ClaudeRunner.send_note`), which starts a turn.
+    note as a message of calu's own (`Runner.send_note`), which starts a turn.
     The runner reports it as not from the user.
 
     Side effects: takes the note; writes to the runner; marks the session busy. Never

@@ -32,10 +32,10 @@ from typing import Any
 import psycopg
 
 from calu import machine
-from calu.claude.transcripts import Transcript, transcripts, user_inputs
 from calu.context.foreign import own_words
 from calu.context.turns import TurnRecord
 from calu.db import Db
+from calu.harness.adapters.claude.transcripts import Transcript, transcripts, user_inputs
 from calu.store import lineage
 from calu.store.session import turn_record
 from calu.tokens import new_token, token_hash

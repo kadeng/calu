@@ -1871,8 +1871,8 @@ async def test_the_new_session_dialog_continues_a_conversation_of_the_folder(
     from pathlib import Path
 
     from calu import herd, servers, session_requests
-    from calu.claude.transcripts import Transcript
     from calu.context.turns import TurnRecord
+    from calu.harness.adapters.claude.transcripts import Transcript
     from calu.web import start
 
     projects = (tmp_path / "projects").resolve()

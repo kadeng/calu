@@ -16,8 +16,8 @@ import pytest
 
 from calu import herd
 from calu.bus import Bus
-from calu.claude import FakeRunner, FakeScript
 from calu.db import Db, connect
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.client import RequestFailed
 from calu.protocol.client import connect as attach
 from calu.protocol.server import SessionServer

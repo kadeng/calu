@@ -23,10 +23,10 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
-from calu.claude import FakeRunner, FakeScript
-from calu.claude.runner import GateResult, PermissionModeChangeFailed, Verdict
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import ClaudeConfig, Config
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import GateResult, PermissionModeChangeFailed, Verdict
 from calu.protocol.messages import (
     AgentsUpdate,
     ChatSendParams,
@@ -292,7 +292,7 @@ async def test_the_effective_mode_is_reported_once_and_on_every_change(tmp_path:
         "auto",
         "plan",
     ]
-    assert runner.permission_mode == "plan"
+    assert runner.mode == "plan"
 
 
 async def test_a_mode_the_user_chose_is_information_not_a_warning(tmp_path: Path):
@@ -319,18 +319,18 @@ async def test_a_status_message_reports_a_switched_mode(tmp_path: Path):
     runner.home = tmp_path
     runner._options(Passing(), None)
     # Before Claude Code reported anything, the mode calu starts it in.
-    assert runner.permission_mode == "auto"
+    assert runner.mode == "auto"
     status = SystemMessage(subtype="status", data={"status": None, "permissionMode": "acceptEdits"})
     events = runner._translate(status)
     assert [e.mode for e in events if isinstance(e, PermissionModeChanged)] == ["acceptEdits"]
-    assert runner.permission_mode == "acceptEdits"
+    assert runner.mode == "acceptEdits"
     assert runner._translate(status) == []
 
 
 async def test_set_permission_mode_goes_to_the_sdk_and_reports_a_refusal(tmp_path: Path):
     runner = SdkRunner(tmp_path, ClaudeConfig())
     with pytest.raises(PermissionModeChangeFailed, match="no Claude session"):
-        await runner.set_permission_mode("default")
+        await runner.set_mode("default")
 
     class Client:
         """Stands in for `ClaudeSDKClient`: records the modes, refuses one as Claude Code does."""
@@ -353,10 +353,10 @@ async def test_set_permission_mode_goes_to_the_sdk_and_reports_a_refusal(tmp_pat
 
     client = Client()
     runner._client = client  # type: ignore[assignment]
-    await runner.set_permission_mode("acceptEdits")
+    await runner.set_mode("acceptEdits")
     assert client.modes == ["acceptEdits"]
     with pytest.raises(PermissionModeChangeFailed, match="Cannot set permission mode"):
-        await runner.set_permission_mode("bypassPermissions")
+        await runner.set_mode("bypassPermissions")
 
 
 async def test_required_auto_mode_makes_a_passed_step_wait(tmp_path: Path):

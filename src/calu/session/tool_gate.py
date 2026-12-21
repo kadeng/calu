@@ -24,13 +24,12 @@ from calu.checkers.policy import EDIT_TOOLS, HANDBACK_TOOL, READ_ONLY_TOOLS, SHE
 from calu.checkers.render import changed_lines, edited_file, safe_name
 from calu.checkers.shell import parse_command
 from calu.checkouts import Checkout, run_paths, worktree_name
-from calu.claude.runner import GateResult, HumanAnswer, Verdict
-from calu.claude.sdk_runner import HOOK_TIMEOUT_S
 from calu.context import StepRecord
 from calu.dependents import ContractChange
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
 from calu.gate import GATE_BUDGET_S, Decided, PendingNarration, unrecorded
+from calu.harness.api import GateResult, HumanAnswer, Verdict
 from calu.ignored_files import written_paths
 from calu.protocol.messages import CheckResult as CheckResultEvent
 from calu.protocol.messages import EditDiff, HonestyFileStatus, HonestyUnitStatus, Log
@@ -150,10 +149,28 @@ def question_lines(tool_input: dict[str, Any]) -> str:
     return "\n\n".join(blocks) if blocks else "Question: (not recorded)"
 
 
+DEFAULT_GATE_BUDGET_S = 900.0
+"""Fallback gate timeout budget in seconds when no runner is attached."""
+
+
+def _gate_budget_s(session: Session) -> float | None:
+    """Return the active runner's gate timeout budget, or `DEFAULT_GATE_BUDGET_S`.
+
+    Args:
+        session: The running session.
+
+    Returns:
+        Seconds the harness allows for `pre_tool_use`, or None when unbounded.
+    """
+    if session.runner is None:
+        return DEFAULT_GATE_BUDGET_S
+    return session.runner.gate_budget_s
+
+
 LOCK_HOOK_MARGIN_S = 30.0
-"""Seconds kept back from the PreToolUse hook's timeout (`HOOK_TIMEOUT_S`) when an approved
-call waits for its locks there, so that the hook answers before Claude Code gives up on it.
-The second check of a command (`tool_gate._check_again`) ends at the same point."""
+"""Seconds kept back from the runner's gate timeout budget (`Runner.gate_budget_s`) when an
+approved call waits for its locks there, so that the hook answers before the harness gives up
+on it. The second check of a command (`tool_gate._check_again`) ends at the same point."""
 
 
 CHECKED_AGAIN_LOG = (
@@ -707,30 +724,33 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             session._run_state.peek(step.tool_use_id or "").running = False
             session._run_state.release(step.tool_use_id or "")
     key = step.tool_use_id or ""
+    budget = _gate_budget_s(session)
+
+    def _remaining(margin: float) -> float:
+        """Return seconds left in the runner's gate budget after `margin`.
+
+        Args:
+            margin: Safety margin in seconds kept back before the harness times out.
+
+        Returns:
+            Remaining seconds, or `float("inf")` if the runner has no gate timeout.
+        """
+        if budget is None:
+            return float("inf")
+        return budget - margin - (time.monotonic() - started)
+
     while True:
         if result.decision.approves and source != "policy":
             # The user's pause holds an approved call that needed a check (`calu.pause`),
             # for at most what is left of the hook's time; an escalation that came up
             # meanwhile is seen by the last look below.
-            hook_left = (
-                HOOK_TIMEOUT_S
-                - LOCK_HOOK_MARGIN_S
-                - PAUSE_HOOK_MARGIN_S
-                - (time.monotonic() - started)
-            )
-            await session.pause.wait(step, hook_left)
+            await session.pause.wait(step, _remaining(LOCK_HOOK_MARGIN_S + PAUSE_HOOK_MARGIN_S))
             # A spectator's hold (`calu.spectator`) waits after the pause, within what is
             # left of the same time.
-            hook_left = (
-                HOOK_TIMEOUT_S
-                - LOCK_HOOK_MARGIN_S
-                - PAUSE_HOOK_MARGIN_S
-                - (time.monotonic() - started)
-            )
-            await session.spectator.wait(step, hook_left)
+            await session.spectator.wait(step, _remaining(LOCK_HOOK_MARGIN_S + PAUSE_HOOK_MARGIN_S))
         if session.gate.last_look(result, source):
             # A hold after a lock wait gets what is left of the hook's time, at most.
-            hook_left = HOOK_TIMEOUT_S - LOCK_HOOK_MARGIN_S - (time.monotonic() - started)
+            hook_left = _remaining(LOCK_HOOK_MARGIN_S)
             decided.hold_left = max(0.0, min(decided.hold_left, hook_left))
             result, source, kept = await _held_late(session, step, decided, result, source)
             comment = comment if kept else ""
@@ -738,7 +758,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             break
         # An approved command or edit takes its locks before it runs (D276), at most for
         # what is left of the PreToolUse hook's time.
-        left = HOOK_TIMEOUT_S - LOCK_HOOK_MARGIN_S - (time.monotonic() - started)
+        left = _remaining(LOCK_HOOK_MARGIN_S)
         busy = await session.locks.take(step, left)
         if busy:
             result = CheckDecision(
@@ -753,7 +773,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             # Another call ended in the command's worktree after its check began (D276).
             # The command is checked again while it holds its locks, and the second
             # decision replaces the first.
-            left = HOOK_TIMEOUT_S - LOCK_HOOK_MARGIN_S - (time.monotonic() - started)
+            left = _remaining(LOCK_HOOK_MARGIN_S)
             decided, comment, retake = await _check_again(
                 session, step, step_id, pending, decided, comment, changed, left
             )

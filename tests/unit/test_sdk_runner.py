@@ -14,9 +14,9 @@ from claude_agent_sdk import (
 )
 from pydantic import ValidationError
 
-from calu.claude.runner import GateResult, HumanAnswer, Verdict
-from calu.claude.sdk_runner import MAX_SUBAGENTS_ENV, SdkRunner
 from calu.config import ClaudeConfig
+from calu.harness.adapters.claude.sdk_runner import MAX_SUBAGENTS_ENV, SdkRunner
+from calu.harness.api import GateResult, HumanAnswer, Verdict
 from calu.plugins import HONESTY, plugin_dir
 from calu.protocol.messages import (
     AgentsUpdate,
@@ -275,8 +275,8 @@ async def test_without_effective_auto_mode_pass_becomes_allow(tmp_path: Path):
 def test_the_hook_timeouts_match_what_each_hook_waits_for(tmp_path: Path):
     """PreToolUse never waits for a human. The result review hooks may: an escalated result
     is decided inside them (`REVIEW_HOOK_TIMEOUT_S`)."""
-    from calu.claude.sdk_runner import HOOK_TIMEOUT_S, REVIEW_HOOK_TIMEOUT_S
     from calu.gate import CHECKER_DEADLINE_S
+    from calu.harness.adapters.claude.sdk_runner import HOOK_TIMEOUT_S, REVIEW_HOOK_TIMEOUT_S
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     hooks = runner._options(None, None).hooks  # type: ignore[arg-type]
@@ -293,7 +293,7 @@ def test_a_chosen_session_id_goes_to_a_new_conversation_and_to_a_fork_only(tmp_p
     `archive/spikes`: Claude Code takes the id of a new
     conversation and of a fork from the caller. A plain resume keeps its id; passing another
     one there would ask Claude Code for something else than calu means."""
-    from calu.claude.runner import Fork
+    from calu.harness.api import Fork
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     gate: Any = None
@@ -363,7 +363,7 @@ async def test_the_fork_that_answers_a_side_question_is_no_subagent(tmp_path: Pa
     agent in the client and its answer went to the subagent checker. It is recognised by its
     last message, which is the answer; any other unknown agent that stops meanwhile is still
     reviewed, and so is everything when the side question fails."""
-    from calu.claude.runner import SideQuestionFailed
+    from calu.harness.api import SideQuestionFailed
 
     reviewed: list[str] = []
 
@@ -572,7 +572,7 @@ async def test_the_same_text_sent_twice_gets_its_own_images_in_order(tmp_path: P
 def test_joined_run_finds_one_text_first_then_consecutive_texts_joined():
     """The replay of Claude Code is one sent text, or several that waited together, joined
     with newlines (measured with CLI 2.1.337)."""
-    from calu.claude.runner import joined_run
+    from calu.harness.api import joined_run
 
     assert joined_run(" B ", ["A", "B", "B"]) == range(1, 2), "the oldest exact match"
     assert joined_run("A\nB", ["x", "A", "B", "C"]) == range(1, 3)
@@ -613,7 +613,7 @@ async def test_a_join_with_text_nobody_sent_is_not_the_users(tmp_path: Path):
 
 @pytest.mark.anyio
 async def test_images_of_unreplayed_texts_are_bounded(tmp_path: Path):
-    from calu.claude import sdk_runner
+    from calu.harness.adapters.claude import sdk_runner
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     runner._client = _NullClient()  # type: ignore[assignment]
@@ -674,8 +674,8 @@ async def test_a_fork_that_discards_several_turns_is_started_without_the_guard(
     the newest turn; the same fork without it works. Any other refusal is still an error."""
     from claude_agent_sdk._errors import ResultError
 
-    import calu.claude.sdk_runner as sdk_runner
-    from calu.claude.runner import Fork
+    import calu.harness.adapters.claude.sdk_runner as sdk_runner
+    from calu.harness.api import Fork
 
     later_turns = (
         "Claude Code returned an error result: Resume rejected by --resume-drops-turn: "
@@ -727,7 +727,7 @@ def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Pa
     the briefing about calu when the runner has one, exactly as the runner got it. The runner
     replaces no name. The real briefing is disguised where it is defined
     (`calu.briefing.BRIEFING`), and this test hands the runner a briefing that is not."""
-    from calu.claude.sdk_runner import CLAUDE_APPEND
+    from calu.harness.adapters.claude.sdk_runner import CLAUDE_APPEND
 
     options = SdkRunner(tmp_path, ClaudeConfig())._options(AllowAll(), None)
     assert options.system_prompt == {
@@ -746,7 +746,7 @@ def test_claude_keeps_its_own_system_prompt_and_gets_calus_sentence(tmp_path: Pa
 
 def test_a_reporting_level_other_than_default_is_appended_to_the_system_prompt(tmp_path: Path):
     """ "default" adds nothing to the system prompt; "detailed" adds its instruction last."""
-    from calu.claude.sdk_runner import CLAUDE_APPEND
+    from calu.harness.adapters.claude.sdk_runner import CLAUDE_APPEND
     from calu.reporting import INSTRUCTIONS
 
     config = ClaudeConfig(report_verbosity="detailed")
@@ -762,7 +762,7 @@ def test_only_an_explicit_false_keeps_a_subagent_in_the_foreground():
     """Without `run_in_background` Claude Code runs a subagent in the background in an SDK
     session (agent/records/notes/spike-results.md, 2026-11-25); only an explicit false means
     the foreground."""
-    from calu.claude.runner import runs_in_background
+    from calu.harness.adapters.claude.helpers import runs_in_background
 
     for value in (None, True, 1, "true", "yes"):
         assert runs_in_background({"run_in_background": value})
@@ -772,7 +772,7 @@ def test_only_an_explicit_false_keeps_a_subagent_in_the_foreground():
 
 
 def test_the_tool_result_of_an_agent_call_tells_where_the_subagent_ran():
-    from calu.claude.sdk_runner import launched_in_background
+    from calu.harness.adapters.claude.sdk_runner import launched_in_background
 
     assert launched_in_background({"status": "async_launched", "agentId": "a1"}) is True
     assert launched_in_background({"isAsync": True}) is True

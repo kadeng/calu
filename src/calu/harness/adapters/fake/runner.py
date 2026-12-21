@@ -112,7 +112,8 @@ from anyio.abc import TaskGroup
 from pydantic import BaseModel, Field
 
 from calu.checkers.model import Step, SubagentResult
-from calu.claude.runner import (
+from calu.context.foreign import user_message_source
+from calu.harness.api.runner import (
     NOT_FROM_USER,
     EventSink,
     Fork,
@@ -121,9 +122,8 @@ from calu.claude.runner import (
     SideQuestionFailed,
     ToolGate,
     UsageReport,
-    hook_decision,
+    Verdict,
 )
-from calu.context.foreign import user_message_source
 from calu.protocol.messages import (
     AgentInfo,
     AgentsUpdate,
@@ -191,7 +191,7 @@ class FakeScript(BaseModel):
 
 
 class FakeRunner:
-    """`ClaudeRunner` that replays a `FakeScript`. See the module docstring."""
+    """`Runner` that replays a `FakeScript`. See the module docstring."""
 
     def __init__(self, script: FakeScript, workspace: Path) -> None:
         """Create a runner that replays `script` from its first turn.
@@ -257,8 +257,8 @@ class FakeRunner:
         """The scopes of the tool calls that wait for a human; an interrupt cancels them."""
         self._detached = 0
         """How many detached background subagents are running."""
-        self.permission_mode: str | None = script.permission_mode
-        """The main agent's permission mode (`ClaudeRunner.permission_mode`)."""
+        self._mode: str | None = script.permission_mode
+        """The main agent's execution/permission mode (`Runner.mode`)."""
         self.mode_changes: list[str] = []
         """Every mode `set_permission_mode` was called with, in order, for tests."""
         self.permission_mode_error: str | None = None
@@ -267,7 +267,7 @@ class FakeRunner:
         """(tool name, permission mode) of every scripted tool call, at its check."""
         self.hook_answers: list[tuple[str, str | None]] = []
         """(tool name, `permissionDecision`) the hook gave each scripted tool call, None for
-        no decision (`calu.claude.runner.hook_decision`), for tests."""
+        no decision (`_fake_hook_decision`), for tests."""
         self.hook_contexts: list[tuple[str, str]] = []
         """(tool name, `additionalContext`) of each scripted tool call whose gate result
         carried context (`GateResult.context`), as the SDK runner's hook passes it on; for
@@ -285,7 +285,7 @@ class FakeRunner:
         """Run one scripted turn per received message until `stop` is called.
 
         Each message is first reported as a `UserInput` event. Like the real runner, this one
-        keeps the sink contract (`calu.claude.runner.EventSink`): a sink that raises is logged
+        keeps the sink contract (`calu.harness.api.EventSink`): a sink that raises is logged
         at level "error", and the script goes on with the next event.
 
         Args:
@@ -325,8 +325,8 @@ class FakeRunner:
             async with anyio.create_task_group() as tasks:
                 self._cancel = tasks.cancel_scope
                 self._tasks = tasks
-                if self.permission_mode is not None:
-                    await sink(PermissionModeChanged(mode=self.permission_mode))
+                if self._mode is not None:
+                    await sink(PermissionModeChanged(mode=self._mode))
                 self._ready.set()
                 lookahead: tuple[str | None, list[ChatImage]] | None = None
                 while True:
@@ -494,10 +494,28 @@ class FakeRunner:
         self.model = model
         self.model_changes += 1
 
-    async def set_permission_mode(self, mode: str) -> None:
-        """Switch the scripted permission mode and report it, as Claude Code's status message.
+    @property
+    def gate_budget_s(self) -> float | None:
+        """Maximum seconds `pre_tool_use` may take (matches Claude Code's 900 s hook budget).
 
-        Side effects: appends `mode` to `mode_changes`, sets `permission_mode` and sends a
+        Returns:
+            900.0 seconds.
+        """
+        return 900.0
+
+    @property
+    def mode(self) -> str | None:
+        """The main agent's execution/permission mode (`Runner.mode`).
+
+        Returns:
+            Current scripted mode, or None.
+        """
+        return self._mode
+
+    async def set_mode(self, mode: str) -> None:
+        """Switch the scripted execution/permission mode and report it (`Runner.set_mode`).
+
+        Side effects: appends `mode` to `mode_changes`, sets `_mode` and sends a
         `PermissionModeChanged` event through the sink of `run` (after this call has
         returned its control answer, as Claude Code does; a mode equal to the current one
         sends it too). The next scripted tool call runs in the new mode.
@@ -515,7 +533,7 @@ class FakeRunner:
             message, self.permission_mode_error = self.permission_mode_error, None
             raise PermissionModeChangeFailed(message)
         self.mode_changes.append(mode)
-        self.permission_mode = mode
+        self._mode = mode
         sink = self._sink
         assert self._tasks is not None
 
@@ -660,8 +678,8 @@ class FakeRunner:
         elif "sleep" in action:
             await self._pause(float(action["sleep"]))
         elif "permission_mode" in action:
-            self.permission_mode = str(action["permission_mode"])
-            await sink(PermissionModeChanged(mode=self.permission_mode))
+            self._mode = str(action["permission_mode"])
+            await sink(PermissionModeChanged(mode=self._mode))
         elif "rate_limit" in action:
             limit = RateLimit.model_validate(action["rate_limit"])
             if limit.reported_at is None:
@@ -834,7 +852,7 @@ class FakeRunner:
         tool_use_id = f"fake-tool-{self._id_prefix}-{next(self._ids)}"
         name, tool_input = str(action["tool"]), dict(action.get("input", {}))
         await sink(ToolUse(agent_id=agent, tool_use_id=tool_use_id, name=name, input=tool_input))
-        self.tool_modes.append((name, self.permission_mode))
+        self.tool_modes.append((name, self._mode))
         cwd = self.workspace / str(action.get("cwd", ""))
         step = Step(
             tool_name=name,
@@ -891,9 +909,9 @@ class FakeRunner:
             await sink(UserInput(text=gate_result.main_note, source=NOT_FROM_USER))
         # As the SDK runner's hook: the mode Claude Code is in when the answer goes out decides
         # what a PASS means (D250), not the one the call started in.
-        decision = hook_decision(gate_result.verdict, self.permission_mode, False)
+        decision = _fake_hook_decision(gate_result.verdict, self._mode)
         self.hook_answers.append((step.tool_name, decision))
-        if decision is None and self.permission_mode != "auto":
+        if decision is None and self._mode != "auto":
             # No decision and no auto mode by now: Claude Code asks for its own approval.
             decision = "ask"
         if decision == "ask":
@@ -924,6 +942,22 @@ class FakeRunner:
         """
         await self._pause(float(seconds))
         return self._interrupted
+
+
+def _fake_hook_decision(verdict: Verdict, mode: str | None) -> str | None:
+    """Translate a gate verdict for the scripted runner without importing the Claude adapter.
+
+    Args:
+        verdict: Verdict from `ToolGate.pre_tool_use`.
+        mode: Current scripted mode.
+
+    Returns:
+        None for PASS in "auto" mode (deferred to scripted auto-mode classifier), "allow" for
+        PASS in other modes, else `verdict.value`.
+    """
+    if verdict is Verdict.PASS:
+        return None if mode == "auto" else "allow"
+    return verdict.value
 
 
 def _write_files(workspace: Path, writes: dict[str, str]) -> None:

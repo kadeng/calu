@@ -1,6 +1,6 @@
 """Sessions take part in ARC: two scripted sessions chat through one in-memory store.
 
-Each session is a real `Session` with the scripted runner (`calu.claude.fake_runner`) and
+Each session is a real `Session` with the scripted runner (`calu.harness.adapters.fake.runner`) and
 the rule-based fake checkers. The two share a `MemoryArcStore`, whose callbacks stand for
 PostgreSQL's notifications (`arc_message`, `arc_changed`). Nothing leaves `tmp_path`, and
 no model or database is used.
@@ -15,7 +15,7 @@ import pytest
 from calu.arc.link import NEW
 from calu.arc.memory import MemoryArcStore
 from calu.arc.model import Wake
-from calu.claude.runner import Fork
+from calu.harness.api import Fork
 from calu.protocol.messages import ArcMessage, ChatSendParams, TurnResult, UserInput
 from calu.session import Session
 from calu.session.arc_link import ARC_LABEL

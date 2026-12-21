@@ -22,9 +22,9 @@ import pytest
 from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
 
 from calu.checkers.model import Step, SubagentResult
-from calu.claude.runner import GateResult, HumanAnswer, Verdict
-from calu.claude.sdk_runner import SdkRunner
 from calu.config import ClaudeConfig
+from calu.harness.adapters.claude.sdk_runner import SdkRunner
+from calu.harness.api import GateResult, HumanAnswer, Verdict
 from calu.protocol.messages import AgentInfo, Event
 
 pytestmark = pytest.mark.anyio

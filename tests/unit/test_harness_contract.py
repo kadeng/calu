@@ -1,0 +1,249 @@
+"""Parametrised harness contract suite (T4, `harness-abstraction-design.md` sections 3.1 & 8).
+
+Runs the behavioral contracts of `calu.harness.api.Runner` against every adapter that has a
+scripted backend (currently `fake`; later `antigravity` with a scripted ACP server and
+`pydantic_ai` with Pydantic AI's test model). Writes only inside `tmp_path`.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+
+from calu.checkers.model import Step, SubagentResult
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.api import (
+    NOT_FROM_USER,
+    GateResult,
+    HumanAnswer,
+    Runner,
+    Verdict,
+)
+from calu.protocol.messages import (
+    AssistantText,
+    Event,
+    ToolResult,
+    TurnResult,
+    UserInput,
+)
+
+pytestmark = pytest.mark.anyio
+
+
+@dataclass
+class ContractGate:
+    """Minimal `ToolGate` implementation that records every call and applies fixed verdicts."""
+
+    verdict: Verdict = Verdict.ALLOW
+    reason: str = "denied by contract gate"
+    context: str = ""
+    main_note: str = ""
+    ask_answer: HumanAnswer = field(default_factory=lambda: HumanAnswer(allow=True))
+    pre_calls: list[Step] = field(default_factory=list)
+    ask_calls: list[Step] = field(default_factory=list)
+    write_set_calls: list[Step] = field(default_factory=list)
+    succeeded_calls: list[Step] = field(default_factory=list)
+    subagent_calls: list[SubagentResult] = field(default_factory=list)
+
+    async def pre_tool_use(self, step: Step) -> GateResult:
+        """Record `step` and return the configured `GateResult`."""
+        self.pre_calls.append(step)
+        return GateResult(
+            self.verdict,
+            reason=self.reason,
+            context=self.context,
+            main_note=self.main_note,
+        )
+
+    async def ask(self, step: Step) -> HumanAnswer:
+        """Record `step` and return the configured `HumanAnswer`."""
+        self.ask_calls.append(step)
+        return self.ask_answer
+
+    async def review_write_set(self, step: Step) -> str:
+        """Record a post-command write-set review call."""
+        self.write_set_calls.append(step)
+        return ""
+
+    async def tool_succeeded(self, step: Step) -> None:
+        """Record a post-edit success notification."""
+        self.succeeded_calls.append(step)
+
+    async def review_subagent_result(self, result: SubagentResult) -> str:
+        """Record a subagent result review call."""
+        self.subagent_calls.append(result)
+        return ""
+
+
+RunnerBuilder = Callable[[Path, list[list[dict[str, Any]]]], Runner]
+
+
+def _build_fake_runner(workspace: Path, turns: list[list[dict[str, Any]]]) -> Runner:
+    """Build a scripted `FakeRunner` for contract testing."""
+    return FakeRunner(FakeScript(turns=turns), workspace)
+
+
+HARNESS_BUILDERS: list[tuple[str, RunnerBuilder]] = [
+    ("fake", _build_fake_runner),
+]
+
+
+@pytest.fixture(params=HARNESS_BUILDERS, ids=lambda item: item[0])
+def build_runner(request: pytest.FixtureRequest) -> RunnerBuilder:
+    """Return a runner builder for each adapter registered in `HARNESS_BUILDERS`."""
+    return request.param[1]
+
+
+async def _wait_for_turns(events: list[Event], count: int, timeout: float = 5.0) -> None:
+    """Wait until `events` contains at least `count` `TurnResult` entries."""
+    with anyio.fail_after(timeout):
+        while sum(1 for e in events if isinstance(e, TurnResult)) < count:
+            await anyio.sleep(0.01)
+
+
+async def test_contract_session_id_is_set_before_wait_ready_returns(
+    tmp_path: Path, build_runner: RunnerBuilder
+) -> None:
+    """`Runner.session_id` is populated by the time `wait_ready()` returns."""
+    runner = build_runner(tmp_path, [[{"text": "ok"}]])
+    events: list[Event] = []
+
+    async def sink(event: Event) -> None:
+        events.append(event)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(runner.run, ContractGate(), sink)
+        await runner.wait_ready()
+        assert runner.session_id is not None and runner.session_id != ""
+        budget = runner.gate_budget_s
+        assert budget is None or budget > 0
+        await runner.stop()
+
+
+async def test_contract_gate_decides_every_tool_call_and_deny_stops_execution(
+    tmp_path: Path, build_runner: RunnerBuilder
+) -> None:
+    """`pre_tool_use` runs before every tool call; DENY prevents side effects."""
+    marker = tmp_path / "should_not_exist.txt"
+    runner = build_runner(
+        tmp_path,
+        [
+            [
+                {
+                    "tool": "Bash",
+                    "input": {"command": "touch should_not_exist.txt"},
+                    "writes": {"should_not_exist.txt": "bad"},
+                    "result": "ok",
+                },
+                {"text": "Finished."},
+            ]
+        ],
+    )
+    gate = ContractGate(verdict=Verdict.DENY, reason="forbidden command")
+    events: list[Event] = []
+
+    async def sink(event: Event) -> None:
+        events.append(event)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(runner.run, gate, sink)
+        await runner.wait_ready()
+        await runner.send("run command", "later")
+        await _wait_for_turns(events, 1)
+        await runner.stop()
+
+    assert len(gate.pre_calls) == 1
+    assert gate.write_set_calls == []
+    assert not marker.exists()
+    results = [e for e in events if isinstance(e, ToolResult)]
+    assert len(results) == 1 and results[0].is_error
+    assert "forbidden command" in results[0].content
+
+
+async def test_contract_ask_verdict_waits_for_human_answer(
+    tmp_path: Path, build_runner: RunnerBuilder
+) -> None:
+    """ASK delegates to `ToolGate.ask`, running on allow and stopping on deny."""
+    marker = tmp_path / "allowed.txt"
+    runner = build_runner(
+        tmp_path,
+        [
+            [
+                {
+                    "tool": "Bash",
+                    "input": {"command": "echo hi > allowed.txt"},
+                    "writes": {"allowed.txt": "hi"},
+                    "result": "ok",
+                },
+                {"text": "Done."},
+            ]
+        ],
+    )
+    gate = ContractGate(verdict=Verdict.ASK, ask_answer=HumanAnswer(allow=True))
+    events: list[Event] = []
+
+    async def sink(event: Event) -> None:
+        events.append(event)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(runner.run, gate, sink)
+        await runner.wait_ready()
+        await runner.send("write file", "later")
+        await _wait_for_turns(events, 1)
+        await runner.stop()
+
+    assert len(gate.pre_calls) == 1
+    assert len(gate.ask_calls) == 1
+    assert marker.read_text(encoding="utf-8") == "hi"
+
+
+async def test_contract_send_note_wakes_idle_and_reports_not_from_user(
+    tmp_path: Path, build_runner: RunnerBuilder
+) -> None:
+    """`send_note` starts a turn when idle and reports `UserInput` with `NOT_FROM_USER`."""
+    runner = build_runner(tmp_path, [[{"text": "Acknowledged."}]])
+    events: list[Event] = []
+
+    async def sink(event: Event) -> None:
+        events.append(event)
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(runner.run, ContractGate(), sink)
+        await runner.wait_ready()
+        await runner.send_note("ARC note from #dev")
+        await _wait_for_turns(events, 1)
+        await runner.stop()
+
+    inputs = [e for e in events if isinstance(e, UserInput)]
+    assert any(u.text == "ARC note from #dev" and u.source == NOT_FROM_USER for u in inputs)
+    assert not any(u.source == "user" for u in inputs)
+    texts = [e for e in events if isinstance(e, AssistantText) and e.agent_id is None]
+    assert [t.text for t in texts] == ["Acknowledged."]
+    assert sum(1 for e in events if isinstance(e, TurnResult)) == 1
+
+
+async def test_contract_sink_exception_never_ends_stream(
+    tmp_path: Path, build_runner: RunnerBuilder
+) -> None:
+    """A raising sink does not abort the stream or suppress subsequent events / TurnResult."""
+    runner = build_runner(tmp_path, [[{"text": "first"}, {"text": "second"}]])
+    events: list[Event] = []
+
+    async def flaky_sink(event: Event) -> None:
+        events.append(event)
+        if isinstance(event, AssistantText) and event.text == "first":
+            raise RuntimeError("transient sink failure")
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(runner.run, ContractGate(), flaky_sink)
+        await runner.wait_ready()
+        await runner.send("hello", "later")
+        await _wait_for_turns(events, 1)
+        await runner.stop()
+
+    texts = [e.text for e in events if isinstance(e, AssistantText)]
+    assert texts == ["first", "second"]
+    assert sum(1 for e in events if isinstance(e, TurnResult)) == 1

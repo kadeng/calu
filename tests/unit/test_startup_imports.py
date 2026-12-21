@@ -98,6 +98,15 @@ def test_the_modules_of_the_client_commands_import_none_of_them(modules: str) ->
     assert loaded(f"import {modules}") == []
 
 
+def test_the_harness_packages_import_none_of_the_heavy_packages() -> None:
+    """Importing the harness API and adapter packages pulls in no harness SDK or checker."""
+    modules = (
+        "calu.harness, calu.harness.api, calu.harness.adapters, "
+        "calu.harness.adapters.claude, calu.harness.adapters.fake"
+    )
+    assert loaded(f"import {modules}") == []
+
+
 def test_the_full_screen_client_and_the_web_interface_import_no_checker() -> None:
     """They may import their own toolkit (Textual, Starlette), and nothing of the checkers."""
     tui = loaded("import calu.tui.app, calu.tui.connection, calu.tui.adminaccess")

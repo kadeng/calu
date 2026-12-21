@@ -17,10 +17,10 @@ import anyio
 from anyio.abc import TaskGroup
 
 from calu import conversation_settings, debuglog
-from calu.claude.runner import ClaudeRunner, Fork
-from calu.claude.transcripts import unwitnessed_turn
 from calu.config import EMPTY_CHAT_SUMMARY, Effort
 from calu.context import TurnRecord
+from calu.harness.adapters.claude.transcripts import unwitnessed_turn
+from calu.harness.api import Fork, Runner
 from calu.logfile import one_line
 from calu.preflight import honesty_warnings
 from calu.protocol.messages import ChatQueue, Log, State
@@ -315,10 +315,10 @@ async def start(
         await session.arc.forked(resume_id)
     else:
         await session.arc.sync()
-    if session._permission_mode is None and runner.permission_mode is not None:
-        # Claude Code reports its mode with the first turn; until then the mode calu
+    if session._permission_mode is None and runner.mode is not None:
+        # The harness reports its mode with the first turn; until then the mode calu
         # started it in is the best a client can be shown.
-        await requests._note_permission_mode(session, runner.permission_mode, None)
+        await requests._note_permission_mode(session, runner.mode, None)
     if fork is not None and resume_id is not None:
         # So that the fork's page can say where its first turns come from, and the
         # conversation it left can be found from it.
@@ -337,7 +337,7 @@ async def start(
 
 async def _run(
     session: Session,
-    runner: ClaudeRunner,
+    runner: Runner,
     resume_id: str | None = None,
     fork: Fork | None = None,
     session_id: str | None = None,
@@ -730,8 +730,8 @@ async def _unwitnessed(session: Session, resume_id: str) -> TurnRecord | None:
 
     Returns:
         One turn that tells the checkers what the transcript says the user asked for
-        (`calu.claude.transcripts.unwitnessed_turn`); None without a transcript reader,
-        without a readable transcript or without a typed message in it.
+        (`calu.harness.adapters.claude.transcripts.unwitnessed_turn`); None without a
+        transcript reader, without a readable transcript or without a typed message in it.
     """
     if session.transcript_inputs is None:
         return None

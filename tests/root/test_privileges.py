@@ -103,8 +103,8 @@ def test_pass_env_reaches_claude_code_as_another_user(
     shared_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`claude.pass_env`: the runner's record keeps the named variable through the switch."""
-    from calu.claude.sdk_runner import SdkRunner
     from calu.config import ClaudeConfig
+    from calu.harness.adapters.claude.sdk_runner import SdkRunner
 
     recorder = shared_dir / "claude"
     recorder.write_text(
