@@ -262,6 +262,18 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 del outputs[:-MAX_PENDING_OUTPUTS]
             case ToolUse():
                 decoded = session._harness.tools.call(event.name, event.input, session.workspace)
+                primary_path = (
+                    decoded.change.path
+                    if decoded.change is not None and decoded.change.path
+                    else (decoded.paths[0].path if decoded.paths else "")
+                )
+                event = event.model_copy(
+                    update={
+                        "kind": decoded.kind.value,
+                        "subject": decoded.subject,
+                        "path": primary_path,
+                    }
+                )
                 if decoded.kind is ToolKind.AGENT_START and decoded.agent is not None:
                     # The task, for the review of a report the subagent hands back (D252).
                     session._run_state.agent_prompts[event.tool_use_id] = decoded.agent.prompt

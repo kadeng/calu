@@ -44,6 +44,7 @@ from calu.protocol.messages import (
     ConversationSettingsChanged,
     ConversationSettingsInfo,
     EscalationContextResult,
+    HarnessCapabilities,
     HistoryText,
     InitializeResult,
     Log,
@@ -250,10 +251,37 @@ def snapshot(session: Session) -> SessionSnapshot:
         The snapshot.
     """
     agent = session._harness.settings.agent(session.config)
+    caps = _capabilities(session)
+    wire_caps = HarnessCapabilities(
+        side_questions=caps.side_questions,
+        usage_report=caps.usage_report,
+        context_usage=caps.context_usage,
+        rate_limits=caps.rate_limits,
+        model_switch=caps.model_switch,
+        models=list(caps.models),
+        efforts=list(caps.efforts),
+        modes=list(caps.modes),
+        own_approval=caps.own_approval,
+        subagents=caps.subagents,
+        background_subagents=caps.background_subagents,
+        fork_at_turn=caps.fork_at_turn,
+        images=caps.images,
+        partial_text=caps.partial_text,
+        thinking=caps.thinking,
+        foreign_conversations=caps.foreign_conversations,
+        code_questions=caps.code_questions,
+        run_as_user=caps.run_as_user,
+        own_sandbox=caps.own_sandbox,
+        slash_commands=list(caps.slash_commands),
+    )
     return SessionSnapshot(
         state=session.state,
+        harness=session.harness_name,
+        agent_name=session._harness.agent_name,
         claude_session_id=session.session_id,
+        conversation_id=session.session_id,
         calu_session_id=session.store.session_id,
+        capabilities=wire_caps,
         workspace=str(session.workspace),
         project=session.project,
         model=agent.model,

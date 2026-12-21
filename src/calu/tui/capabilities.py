@@ -135,16 +135,33 @@ class Capabilities:
 def capabilities(snapshot: dict[str, Any]) -> Capabilities:
     """Derive the capabilities from a `state.get` result.
 
+    When `snapshot` carries an explicit `capabilities` object (from a harness-aware server),
+    its boolean flags and `modes` list decide which client features are enabled. Otherwise
+    falls back to the legacy `rate_limits` / `permission_mode` presence checks for older
+    servers.
+
     Args:
         snapshot: The snapshot as the session returned it.
 
     Returns:
-        The capabilities the snapshot shows: the functions of `GROWN_WITH_RATE_LIMITS` if it
-        has the field `rate_limits`, and "permission_mode" if it has the field
-        `permission_mode` (which came with the request `permission_mode.set`, agent/records/
-        PLAN.md D247), even while its value is null. The other capabilities need protocol
-        additions that do not exist yet and stay off.
+        The capabilities the snapshot shows.
     """
+    explicit = snapshot.get("capabilities")
+    if isinstance(explicit, dict):
+        found: set[str] = set()
+        if explicit.get("usage_report"):
+            found.add("usage")
+        if explicit.get("rate_limits"):
+            found.add("rate_limits")
+        if explicit.get("context_usage"):
+            found.add("context_fill")
+        if explicit.get("model_switch"):
+            found.add("live_model_change")
+        if explicit.get("side_questions"):
+            found.add("side_question")
+        if explicit.get("modes"):
+            found.add("permission_mode")
+        return Capabilities(frozenset(found))
     found = set(GROWN_WITH_RATE_LIMITS if "rate_limits" in snapshot else ())
     if "permission_mode" in snapshot:
         found.add("permission_mode")

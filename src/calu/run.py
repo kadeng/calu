@@ -1207,6 +1207,13 @@ async def _run(
         except harness_registry.UnknownHarness as exc:
             say(f"calu: {exc}; nothing was started", error=True)
             return 1
+    if options.run_as is not None and not chosen_harness.capabilities(settings.config).run_as_user:
+        say(
+            f"calu: {chosen_harness.product_name} does not support running as another user "
+            "(--user / --sudo); nothing was started",
+            error=True,
+        )
+        return 1
     from calu.briefing import BRIEFING
     from calu.protocol.server import SessionServer
     from calu.session import Session, SessionError

@@ -53,8 +53,11 @@
         "new_string": "Yo",
         "old_string": "Hello"
       },
+      "kind": "edit",
       "name": "Edit",
+      "path": "<WORKSPACE>/src/greet.py",
       "seq": 0,
+      "subject": "<WORKSPACE>/src/greet.py",
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {

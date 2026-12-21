@@ -51,8 +51,11 @@
       "input": {
         "command": "python3 mutate.py # calu:allow"
       },
+      "kind": "command",
       "name": "Bash",
+      "path": "",
       "seq": 0,
+      "subject": "python3 mutate.py # calu:allow",
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {

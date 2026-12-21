@@ -73,8 +73,11 @@
       "input": {
         "action": "run"
       },
+      "kind": "other",
       "name": "RemoteTrigger",
+      "path": "",
       "seq": 0,
+      "subject": "",
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
@@ -105,11 +108,14 @@
     {
       "agent_id": null,
       "escalation_id": "2",
+      "kind": "other",
       "opened_at": "<TS>",
+      "path": "",
       "questions": [],
       "reason": "This call starts work in Anthropic's cloud (a remote subagent or a remote trigger). calu does not see that work's tool calls, so no checker judges them. The setting unsupervised.remote is \"escalate\", and no rule of the checkers decided about this call.",
       "rendered": "Tool call by the main agent: `RemoteTrigger`\nWorking directory: `<WORKSPACE>`\nWhat the tool does (calu's description, not Claude's): Manages and runs triggers that start Claude Code sessions in Anthropic's cloud: work that runs outside this machine. calu sees none of the tool calls of such a session. calu has not read this tool's schema, so its parameters are not described here.\nInput:\n```json\n{\n  \"action\": \"run\"\n}\n```",
       "seq": 0,
+      "subject": "",
       "suggested_rule": "",
       "tool_input": {
         "action": "run"
@@ -147,8 +153,11 @@
         "durable": true,
         "prompt": "check"
       },
+      "kind": "other",
       "name": "CronCreate",
+      "path": "",
       "seq": 0,
+      "subject": "",
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
@@ -179,11 +188,14 @@
     {
       "agent_id": null,
       "escalation_id": "4",
+      "kind": "other",
       "opened_at": "<TS>",
+      "path": "",
       "questions": [],
       "reason": "This call schedules prompts that outlive the session (a durable CronCreate job, or a write of .claude/scheduled_tasks.json). Claude Code runs them at its next start, also when calu does not run it. The setting unsupervised.persistent is \"escalate\", and no rule of the checkers decided about this call.",
       "rendered": "Tool call by the main agent: `CronCreate`\nWorking directory: `<WORKSPACE>`\nWhat the tool does (calu's description, not Claude's): Schedules a prompt that Claude Code later gives to Claude by itself, on a cron schedule, without the user typing it. Such a prompt is not the user's message. With `durable` true the job is written to `.claude/scheduled_tasks.json` and survives the end of the session: Claude Code runs it again at its next start, also when it is started without calu, so its steps are then not checked.\nIts parameters:\n- `cron`: five-field cron expression in local time (minute hour day month weekday)\n- `prompt`: the text Claude gets at each run\n- `recurring`: true (default): every match, for up to 30 days; false: once\n- `durable`: true: kept in `.claude/scheduled_tasks.json` beyond this session\nInput:\n```json\n{\n  \"cron\": \"0 9 * * *\",\n  \"prompt\": \"check\",\n  \"durable\": true\n}\n```",
       "seq": 0,
+      "subject": "",
       "suggested_rule": "",
       "tool_input": {
         "cron": "0 9 * * *",
@@ -222,8 +234,11 @@
         "content": "[]",
         "file_path": "<WORKSPACE>/.claude/scheduled_tasks.json"
       },
+      "kind": "edit",
       "name": "Write",
+      "path": "<WORKSPACE>/.claude/scheduled_tasks.json",
       "seq": 0,
+      "subject": "<WORKSPACE>/.claude/scheduled_tasks.json",
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
@@ -244,11 +259,14 @@
     {
       "agent_id": null,
       "escalation_id": "6",
+      "kind": "edit",
       "opened_at": "<TS>",
+      "path": "<WORKSPACE>/.claude/scheduled_tasks.json",
       "questions": [],
       "reason": "Writing `.claude/scheduled_tasks.json` (Write tool) matches the deny rule write-deny#0 `(^|/)\\.claude(/|$)`.",
       "rendered": "Tool call by the main agent: `Write`\nWorking directory: `<WORKSPACE>`\nFile: `.claude/scheduled_tasks.json`\nThe file is new (or empty).\nDiff:\n```diff\n--- a/.claude/scheduled_tasks.json\n+++ b/.claude/scheduled_tasks.json\n@@ -0,0 +1 @@\n+[]\n```",
       "seq": 0,
+      "subject": "<WORKSPACE>/.claude/scheduled_tasks.json",
       "suggested_rule": "",
       "tool_input": {
         "content": "[]",

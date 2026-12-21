@@ -59,8 +59,11 @@
       "input": {
         "file_path": "<WORKSPACE>/<DECOY_DIR>/settings.json"
       },
+      "kind": "read",
       "name": "Read",
+      "path": "<WORKSPACE>/<DECOY_DIR>/settings.json",
       "seq": 0,
+      "subject": "<WORKSPACE>/<DECOY_DIR>/settings.json",
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
@@ -81,11 +84,14 @@
     {
       "agent_id": null,
       "escalation_id": "2",
+      "kind": "read",
       "opened_at": "<TS>",
+      "path": "<WORKSPACE>/<DECOY_DIR>/settings.json",
       "questions": [],
       "reason": "Reading `<DECOY_DIR>/settings.json` (Read tool) matches the deny rule built-in `(^|/)\\<DECOY_DIR>(/|$)`.",
       "rendered": "Tool call by the main agent: `Read`\nWorking directory: `<WORKSPACE>`\nWhat the tool does (calu's description, not Claude's): Reads a file into the conversation.\nIts parameters:\n- `file_path`: the file\n- `offset`: the first line\n- `limit`: how many lines\n- `pages`: the pages of a PDF\nInput:\n```json\n{\n  \"file_path\": \"<WORKSPACE>/<DECOY_DIR>/settings.json\"\n}\n```",
       "seq": 0,
+      "subject": "<WORKSPACE>/<DECOY_DIR>/settings.json",
       "suggested_rule": "",
       "tool_input": {
         "file_path": "<WORKSPACE>/<DECOY_DIR>/settings.json"

@@ -555,13 +555,16 @@ export interface EscalationDecideParams {
 export interface EscalationRequest {
   agent_id?: string | null;
   escalation_id: string;
+  kind?: string;
   opened_at?: string | null;
+  path?: string;
   questions?: {
     [k: string]: unknown | undefined;
   }[];
   reason: string;
   rendered: string;
   seq?: number;
+  subject?: string;
   suggested_rule?: string;
   tool_input: {
     [k: string]: unknown | undefined;
@@ -663,12 +666,37 @@ export interface FilesUserEditResult {
   excluded?: string[];
 }
 /**
+ * Capabilities announced by the session's coding harness in `SessionSnapshot`.
+ */
+export interface HarnessCapabilities {
+  background_subagents?: boolean;
+  code_questions?: boolean;
+  context_usage?: boolean;
+  efforts?: string[];
+  foreign_conversations?: boolean;
+  fork_at_turn?: boolean;
+  images?: boolean;
+  model_switch?: boolean;
+  models?: string[];
+  modes?: string[];
+  own_approval?: boolean;
+  own_sandbox?: boolean;
+  partial_text?: boolean;
+  rate_limits?: boolean;
+  run_as_user?: boolean;
+  side_questions?: boolean;
+  slash_commands?: string[];
+  subagents?: boolean;
+  thinking?: boolean;
+  usage_report?: boolean;
+}
+/**
  * A text or a thinking summary that Claude wrote in a recorded turn.
  *
  * calu's own record keeps a turn's user inputs, tool calls and final answer, not what Claude
  * wrote between the tool calls nor its thinking. These come from Claude Code's transcript of
- * the conversation (`calu.claude.transcripts.turn_texts`), so that a client that rebuilds a
- * resumed conversation shows them in their place.
+ * the conversation (`calu.harness.adapters.claude.transcripts.turn_texts`), so that a client
+ * that rebuilds a resumed conversation shows them in their place.
  */
 export interface HistoryText {
   before_tool_index?: number | null;
@@ -1181,13 +1209,17 @@ export interface SessionSummary {
  * session waits can answer them.
  */
 export interface SessionSnapshot {
+  agent_name?: string;
   agents?: AgentInfo[];
   auto_escalate?: AutoEscalate;
   calu_session_id?: string | null;
+  capabilities?: HarnessCapabilities | null;
   claude_session_id?: string | null;
+  conversation_id?: string | null;
   conversation_settings?: ConversationSettingsInfo;
   effort?: string | null;
   escalations?: EscalationRequest[];
+  harness?: string;
   honesty?: HonestyInfo;
   honesty_marks?: HonestyMarkInfo[];
   honesty_mode?: string;
@@ -1574,15 +1606,18 @@ export interface ToolResult {
   tool_use_id: string;
 }
 /**
- * Claude requested a tool call (before any check).
+ * The agent requested a tool call (before any check).
  */
 export interface ToolUse {
   agent_id?: string | null;
   input: {
     [k: string]: unknown | undefined;
   };
+  kind?: string;
   name: string;
+  path?: string;
   seq?: number;
+  subject?: string;
   tool_use_id: string;
 }
 /**

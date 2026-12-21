@@ -105,7 +105,7 @@ def _arc_record(session: Session, message: ChannelMessage, own: bool = False) ->
         own: True if this session's own agent posted it.
     """
     if own:
-        who = "Claude, this session's agent,"
+        who = f"{session._harness.agent_name}, this session's agent,"
     else:
         who = f"the {'person' if message.sender == 'user' else 'agent'} {message.nick}"
     if message.kind == "msg":

@@ -454,6 +454,12 @@ class EscalationDesk:
                 )
             escalation_id = str(db_id)
             esc = Escalation(step=step, reason=reason, source=source, db_id=db_id)
+            decoded = step.call
+            primary_path = (
+                decoded.change.path
+                if decoded.change is not None and decoded.change.path
+                else (decoded.paths[0].path if decoded.paths else "")
+            )
             esc.request = EscalationRequest(
                 escalation_id=escalation_id,
                 questions=_questions(step),
@@ -461,6 +467,9 @@ class EscalationDesk:
                 agent_id=step.agent_id,
                 tool_name=step.tool_name,
                 tool_input=step.tool_input,
+                kind=decoded.kind.value,
+                subject=decoded.subject,
+                path=primary_path,
                 reason=reason,
                 rendered=rendered,
                 opened_at=datetime.now(UTC),

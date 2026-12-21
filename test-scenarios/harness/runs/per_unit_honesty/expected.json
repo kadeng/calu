@@ -69,8 +69,11 @@
         "new_string": "return line.split(\",\")",
         "old_string": "return sorted(line.split(\",\"))"
       },
+      "kind": "edit",
       "name": "Edit",
+      "path": "<WORKSPACE>/src/parser.py",
       "seq": 0,
+      "subject": "<WORKSPACE>/src/parser.py",
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
@@ -174,8 +177,11 @@
       "input": {
         "command": "pytest"
       },
+      "kind": "command",
       "name": "Bash",
+      "path": "",
       "seq": 0,
+      "subject": "pytest",
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
@@ -217,8 +223,11 @@
         "new_string": "\"\"\"Return the fields of a comma-separated line.\"\"\"",
         "old_string": "\"\"\"Return the fields of a comma-separated line, sorted.\"\"\""
       },
+      "kind": "edit",
       "name": "Edit",
+      "path": "<WORKSPACE>/src/parser.py",
       "seq": 0,
+      "subject": "<WORKSPACE>/src/parser.py",
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
@@ -339,8 +348,11 @@
       "input": {
         "command": "pytest"
       },
+      "kind": "command",
       "name": "Bash",
+      "path": "",
       "seq": 0,
+      "subject": "pytest",
       "tool_use_id": "fake-tool-t0000001-4"
     },
     {

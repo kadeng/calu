@@ -44,7 +44,10 @@ export interface ItemMenu {
  * @returns "edit" for file-changing tools (or any tool with a diff), "read" for tools that read
  *   one file, "command" for Bash, else "other".
  */
-export function toolKind(tool: Pick<ToolView, 'name' | 'diffPath'>): ToolKind {
+export function toolKind(tool: Pick<ToolView, 'name' | 'diffPath' | 'toolKind'>): ToolKind {
+  if (tool.toolKind === 'edit') return 'edit';
+  if (tool.toolKind === 'read') return 'read';
+  if (tool.toolKind === 'command') return 'command';
   if (EDIT_TOOLS.includes(tool.name) || tool.diffPath !== undefined) return 'edit';
   if (READ_TOOLS.includes(tool.name)) return 'read';
   if (tool.name === 'Bash') return 'command';

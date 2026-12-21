@@ -419,17 +419,18 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
     if step.notes:
         lines.append("Notes from the user's allow and deny lists:")
         lines += [f"- {inline(note, None)}" for note in step.notes]
+    agent_name = harness_registry.get(step.harness).agent_name
     if step.narration:
         lines.append(
-            "What Claude thought and wrote before this call, narrated (Claude's own statements, "
-            "not the user's):\n" + _quote(step.narration)
+            f"What {agent_name} thought and wrote before this call, narrated ({agent_name}'s own "
+            "statements, not the user's):\n" + _quote(step.narration)
         )
         lines.append("")  # ends the block quote
     if step.narration_cut:
-        # calu's own line: the narration above misses the oldest part of Claude's text.
+        # calu's own line: the narration above misses the oldest part of the agent's text.
         lines.append(
-            f"[The oldest {step.narration_cut} characters of Claude's thinking and text before "
-            "this call were longer than the narrator reads and are not narrated above.]"
+            f"[The oldest {step.narration_cut} characters of {agent_name}'s thinking and text "
+            "before this call were longer than the narrator reads and are not narrated above.]"
         )
     call = step.call
     inp = step.tool_input
@@ -460,7 +461,7 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
         """
         if description:
             lines.append(
-                "Claude's description (Claude's own words, not the user's): "
+                f"{agent_name}'s description ({agent_name}'s own words, not the user's): "
                 + code(description, 500)
             )
 
@@ -471,7 +472,7 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
             lines.append(
                 "Runs in the background as a monitor, for up to "
                 f"{int(cmd.timeout_ms or 300000) // 1000} s; every line it prints is "
-                "passed to Claude."
+                f"passed to {agent_name}."
             )
         elif cmd.background:
             lines.append("Runs in the background.")

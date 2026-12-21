@@ -58,8 +58,11 @@
       "input": {
         "command": "make hi # calu:allow"
       },
+      "kind": "command",
       "name": "Bash",
+      "path": "",
       "seq": 0,
+      "subject": "make hi # calu:allow",
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
