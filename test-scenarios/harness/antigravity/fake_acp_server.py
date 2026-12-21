@@ -1,31 +1,38 @@
-"""Scripted ACP server for Antigravity runner unit and contract tests (T4).
+"""`agy acp` played from a script, for the tests of the Antigravity adapter.
 
-Reads a JSON script path from argv[1], speaks ACP JSON-RPC 2.0 over stdin/stdout, and invokes
-the real `calu.harness.adapters.antigravity.hook` command (via the `CALU_AGY_HOOK_SOCKET` and
-`CALU_AGY_HOOK_TOKEN` environment variables) for `PreInvocation`, `PreToolUse`, and
-`PostToolUse` events, followed by `session/request_permission` (mirroring `agy acp` with
-`"toolPermission": "strict"`).
+It speaks ACP (JSON-RPC, one message per line) on stdin and stdout and runs calu's real hook
+command, as `agy` 1.6.1 does. What `agy` does was measured on 2026-12-21
+(`agent/records/notes/harness-review-2026-12-21.md`), and this server does the same:
 
-Script JSON format:
-    {
-        "session_id": "agy-sess-1",
-        "version": "1.6.1",
-        "models": ["gemini-4-hydrogen-low"],
-        "turns": [
-            [
-                {"text": "Hello"},
-                {
-                    "tool": "run_command",
-                    "input": {"CommandLine": "echo hi"},
-                    "writes": {"out.txt": "hi"},
-                    "result": "ok",
-                    "child_cid": "",        # optional: simulate a subagent call
-                    "skip_hook": false,     # optional: simulate a failed/bypassed hook
-                    "ask_permission": true  # default true; set false for hook-only tools
-                }
-            ]
-        ]
-    }
+    a tool call    update "pending" ─► PreToolUse hook ─► session/request_permission
+                   ─► the tool ─► PostToolUse hook ─► update "completed" or "failed"
+    a model call   PreInvocation hook, before each
+    session/load   sends the old conversation again as updates; session/resume and
+                   session/fork do not
+    a prompt while a turn runs   answers the earlier prompt at once ("end_turn"); the turn goes
+                   on, and its end answers the new prompt
+    a subagent     has a conversation id of its own; its calls are `<conversation>:<call>` in
+                   ACP; a Stop hook runs when it is done
+
+Usage: `python fake_acp_server.py SCRIPT.json`. The script:
+
+    {"session_id": "root", "version": "1.6.1", "models": ["low", "neon"], "levels": ["low"],
+     "exit_after_open": false,
+     "turns": [[ACTION, ...], ...]}        one list per turn that a prompt starts
+
+An action is one of:
+
+    {"text": "..."}                        "$NOTES" gives what the hooks injected so far,
+                                           "$PROMPTS" the prompts so far, both joined with "|"
+    {"thinking": "..."}, {"usage": {...}}, {"sleep": seconds}
+    {"until": "path"}                      waits until the file exists in the session's cwd
+    {"stderr": "..."}                      writes to stderr as it is
+    {"tool": "name", "input": {...}, "result": "...", "writes": {"path": "content"},
+     "is_error": false, "call_id": "c1", "agent": "<conversation of a subagent>",
+     "skip_hook": false}                   skip_hook: the PreToolUse hook does not run
+    {"stop": "<conversation>"}             the Stop hook of a subagent
+
+Standard library only. It writes the files an action names below the session's directory.
 """
 
 from __future__ import annotations
@@ -39,367 +46,229 @@ import time
 from pathlib import Path
 from typing import Any
 
+HOOK = [sys.executable, "-I", "-m", "calu.harness.adapters.antigravity.hook"]
 
-class ScriptedAcpServer:
-    """Minimal synchronous ACP server driven by a JSON turn script."""
+
+class Server:
+    """One `agy acp` process."""
 
     def __init__(self, script: dict[str, Any]) -> None:
-        self.script = script
-        self.session_id = str(script.get("session_id") or "agy-scripted-1")
-        self.version = str(script.get("version") or "1.6.1")
-        self.models = list(script.get("models") or ["gemini-4-hydrogen-low"])
-        self.turns: list[list[dict[str, Any]]] = list(script.get("turns") or [])
-        self.turn_idx = 0
-        self.call_seq = 0
+        self.session_id = str(script.get("session_id", "agy-scripted-1"))
+        self.version = str(script.get("version", "1.6.1"))
+        self.models = list(script.get("models", ["gemini-4-hydrogen-low"]))
+        self.levels = list(script.get("levels", ["low", "medium", "high"]))
+        self.exit_after_open = bool(script.get("exit_after_open", False))
+        self.turns = list(script.get("turns", []))
         self.cwd = os.getcwd()
+        self.lock = threading.RLock()
+        self.running: Any = None  # the id of the prompt that the end of the turn answers
         self.cancelled = threading.Event()
-        self.write_lock = threading.Lock()
-        self.next_req_id = 1000
-        self.pending: dict[int, tuple[threading.Event, list[dict[str, Any]]]] = {}
-        self.injected_messages: list[str] = []
-        self.model = self.models[0] if self.models else ""
+        self.calls = 0
+        self.requests: dict[int, tuple[threading.Event, list[Any]]] = {}
+        self.notes: list[str] = []
+        self.prompts: list[str] = []
 
-    def send(self, msg: dict[str, Any]) -> None:
-        line = json.dumps(msg, ensure_ascii=False)
-        with self.write_lock:
-            sys.stdout.write(line + "\n")
+    # ---------------------------------------------------------------- Messages
+
+    def send(self, message: dict[str, Any]) -> None:
+        """Write one message."""
+        with self.lock:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
             sys.stdout.flush()
 
-    def notify(self, method: str, params: dict[str, Any]) -> None:
-        self.send({"jsonrpc": "2.0", "method": method, "params": params})
+    def update(self, kind: str, **fields: Any) -> None:
+        """Send a `session/update`."""
+        params = {"sessionId": self.session_id, "update": {"sessionUpdate": kind, **fields}}
+        self.send({"method": "session/update", "params": params})
 
-    def request_client(self, method: str, params: dict[str, Any]) -> Any:
-        rid = self.next_req_id
-        self.next_req_id += 1
-        ev = threading.Event()
-        box: list[dict[str, Any]] = []
-        self.pending[rid] = (ev, box)
-        self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
-        ev.wait(timeout=30.0)
-        self.pending.pop(rid, None)
-        if not box:
-            raise RuntimeError(f"client did not answer {method}")
-        return box[0].get("result")
+    def ask(self, method: str, params: dict[str, Any]) -> Any:
+        """Send a request to calu and wait for its result."""
+        number = 1000 + len(self.requests)
+        done, box = threading.Event(), []
+        self.requests[number] = (done, box)
+        self.send({"id": number, "method": method, "params": params})
+        done.wait(30)
+        return box[0].get("result") if box else None
 
-    def run_hook(self, payload: dict[str, Any]) -> dict[str, Any]:
-        proc = subprocess.run(
-            [sys.executable, "-m", "calu.harness.adapters.antigravity.hook"],
-            input=json.dumps(payload),
-            text=True,
-            capture_output=True,
-            env=os.environ,
-            check=False,
-        )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return {}
-        try:
-            data = json.loads(proc.stdout)
-            return data if isinstance(data, dict) else {}
-        except ValueError:
-            return {}
-
-    def _run_pre_invocation(self, cid: str, inv_num: int) -> None:
-        ans = self.run_hook(
-            {
-                "hookEventName": "PreInvocation",
-                "conversationId": cid,
-                "rootConversationId": self.session_id,
-                "cwd": self.cwd,
-                "invocationNum": inv_num,
-            }
-        )
-        for step in ans.get("injectSteps") or []:
-            if isinstance(step, dict) and isinstance(step.get("systemMessage"), dict):
-                text = step["systemMessage"].get("systemMessage")
-                if isinstance(text, str):
-                    self.injected_messages.append(text)
-
-    def _run_prompt(self, req_id: Any, params: dict[str, Any]) -> None:
-        _ = params
-        self.cancelled.clear()
-        actions = self.turns[self.turn_idx] if self.turn_idx < len(self.turns) else []
-        self.turn_idx += 1
-
-        self._run_pre_invocation(self.session_id, 0)
-        inv = 1
-        for action in actions:
-            if self.cancelled.is_set():
-                self.send(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": {"stopReason": "cancelled"},
-                    }
-                )
-                return
-            if "sleep" in action:
-                deadline = time.monotonic() + float(action["sleep"])
-                while time.monotonic() < deadline and not self.cancelled.is_set():
-                    time.sleep(0.02)
-                continue
-            if "usage" in action:
-                self.notify(
-                    "session/update",
-                    {
-                        "sessionId": self.session_id,
-                        "update": {"sessionUpdate": "usage_update", **action["usage"]},
-                    },
-                )
-                continue
-            if "thinking" in action:
-                self.notify(
-                    "session/update",
-                    {
-                        "sessionId": self.session_id,
-                        "update": {
-                            "sessionUpdate": "agent_thought_chunk",
-                            "content": {"type": "text", "text": action["thinking"]},
-                        },
-                    },
-                )
-                continue
-            if "text" in action:
-                text = str(action["text"])
-                if text == "$INJECTED":
-                    text = "|".join(self.injected_messages)
-                self.notify(
-                    "session/update",
-                    {
-                        "sessionId": self.session_id,
-                        "update": {
-                            "sessionUpdate": "agent_message_chunk",
-                            "content": {"type": "text", "text": text},
-                        },
-                    },
-                )
-                continue
-            if "tool" in action:
-                self._run_tool(action)
-                self._run_pre_invocation(self.session_id, inv)
-                inv += 1
-
-        stop_reason = "cancelled" if self.cancelled.is_set() else "end_turn"
-        self.send(
-            {"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": stop_reason}}
-        )
-
-    def _run_tool(self, action: dict[str, Any]) -> None:
-        self.call_seq += 1
-        raw_call_id = str(action.get("call_id") or f"call_{self.call_seq}")
-        child_cid = str(action.get("child_cid") or "")
-        cid = child_cid or self.session_id
-        acp_id = f"{child_cid}:{raw_call_id}" if child_cid else raw_call_id
-        tool_name = str(action["tool"])
-        tool_input = dict(action.get("input") or {})
-        skip_hook = bool(action.get("skip_hook", False))
-        ask_permission = bool(action.get("ask_permission", True))
-
-        self.notify(
-            "session/update",
-            {
-                "sessionId": self.session_id,
-                "update": {
-                    "sessionUpdate": "tool_call",
-                    "toolCallId": acp_id,
-                    "name": tool_name,
-                    "title": tool_name,
-                    "rawInput": tool_input,
-                    "status": "pending",
-                },
-            },
-        )
-
-        # 1. PreToolUse hook (unless skipped to test fail-closed ACP second gate).
-        if not skip_hook:
-            hook_ans = self.run_hook(
-                {
-                    "hookEventName": "PreToolUse",
-                    "conversationId": cid,
-                    "rootConversationId": self.session_id,
-                    "cwd": self.cwd,
-                    "toolCall": {
-                        "id": raw_call_id,
-                        "name": tool_name,
-                        "args": tool_input,
-                    },
-                }
-            )
-            if hook_ans.get("decision") == "deny":
-                reason = str(hook_ans.get("reason") or "denied by hook")
-                self.notify(
-                    "session/update",
-                    {
-                        "sessionId": self.session_id,
-                        "update": {
-                            "sessionUpdate": "tool_call_update",
-                            "toolCallId": acp_id,
-                            "status": "failed",
-                            "rawOutput": f"tool call denied by pre-tool hook: {reason}",
-                        },
-                    },
-                )
-                return
-
-        # 2. ACP session/request_permission (strict mode second gate).
-        if ask_permission:
-            perm = self.request_client(
-                "session/request_permission",
-                {
-                    "sessionId": self.session_id,
-                    "toolCall": {
-                        "toolCallId": acp_id,
-                        "name": tool_name,
-                        "title": tool_name,
-                        "args": tool_input,
-                        "rawInput": tool_input,
-                    },
-                    "options": [
-                        {
-                            "optionId": "allow_once",
-                            "kind": "allow_once",
-                            "name": "Allow once",
-                        },
-                        {
-                            "optionId": "reject_once",
-                            "kind": "reject_once",
-                            "name": "Reject once",
-                        },
-                    ],
-                },
-            )
-            selected = ((perm or {}).get("outcome") or {}).get("optionId")
-            if selected != "allow_once":
-                self.notify(
-                    "session/update",
-                    {
-                        "sessionId": self.session_id,
-                        "update": {
-                            "sessionUpdate": "tool_call_update",
-                            "toolCallId": acp_id,
-                            "status": "failed",
-                            "rawOutput": "tool call rejected by ACP permission gate",
-                        },
-                    },
-                )
-                return
-
-        # 3. Execute scripted writes and emit completion + PostToolUse.
-        for rel, content in (action.get("writes") or {}).items():
-            target = Path(self.cwd) / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(str(content), encoding="utf-8")
-
-        result = str(action.get("result", "ok"))
-        is_error = bool(action.get("is_error", False))
-        self.notify(
-            "session/update",
-            {
-                "sessionId": self.session_id,
-                "update": {
-                    "sessionUpdate": "tool_call_update",
-                    "toolCallId": acp_id,
-                    "status": "failed" if is_error else "completed",
-                    "rawOutput": result,
-                },
-            },
-        )
-        post_payload: dict[str, Any] = {
-            "hookEventName": "PostToolUse",
-            "conversationId": cid,
+    def hook(self, event: str, conversation: str, **fields: Any) -> dict[str, Any]:
+        """Run calu's hook command; an interrupt kills it, as `agy` does."""
+        payload = {
+            "hookEventName": event,
+            "conversationId": conversation,
             "rootConversationId": self.session_id,
             "cwd": self.cwd,
-            "toolCall": {"id": raw_call_id, "name": tool_name, "args": tool_input},
-            "result": result,
+            **fields,
         }
-        if is_error:
-            post_payload["error"] = result
-        self.run_hook(post_payload)
+        with subprocess.Popen(
+            HOOK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as process:
+            assert process.stdin is not None and process.stdout is not None
+            process.stdin.write(json.dumps(payload))
+            process.stdin.close()
+            while process.poll() is None:
+                if self.cancelled.is_set() and event != "Stop":
+                    process.kill()
+                time.sleep(0.01)
+            answer = process.stdout.read()
+        return json.loads(answer) if answer.strip() else {}
+
+    # ---------------------------------------------------------------- A turn
+
+    def model_call(self) -> None:
+        """Run the hook that comes before a model call, and keep what it injects."""
+        answer = self.hook("PreInvocation", self.session_id)
+        for step in answer.get("injectSteps", []):
+            self.notes.append(step["systemMessage"]["systemMessage"])
+
+    def turn(self) -> None:
+        """Play the next turn of the script and answer the prompt that is due at its end."""
+        actions = self.turns.pop(0) if self.turns else []
+        self.model_call()
+        for action in actions:
+            if self.cancelled.is_set():
+                break
+            self.act(action)
+            if "tool" in action and "agent" not in action:
+                self.model_call()
+        with self.lock:
+            prompt, self.running = self.running, None
+            reason = "cancelled" if self.cancelled.is_set() else "end_turn"
+            self.send({"id": prompt, "result": {"stopReason": reason}})
+
+    def act(self, action: dict[str, Any]) -> None:
+        """Carry out one action."""
+        if "tool" in action:
+            self.tool(action)
+        elif "stop" in action:
+            self.hook("Stop", action["stop"])
+        elif "stderr" in action:
+            sys.stderr.write(action["stderr"])
+            sys.stderr.flush()
+        elif "usage" in action:
+            self.update("usage_update", **action["usage"])
+        elif "thinking" in action:
+            content = {"type": "text", "text": action["thinking"]}
+            self.update("agent_thought_chunk", content=content)
+        elif "text" in action:
+            known = {"$NOTES": "|".join(self.notes), "$PROMPTS": "|".join(self.prompts)}
+            content = {"type": "text", "text": known.get(action["text"], action["text"])}
+            self.update("agent_message_chunk", content=content)
+        else:
+            until = time.monotonic() + float(action.get("sleep", 20))
+            path = Path(self.cwd, action["until"]) if "until" in action else None
+            while time.monotonic() < until and not self.cancelled.is_set():
+                if path is not None and path.exists():
+                    break
+                time.sleep(0.01)
+
+    def tool(self, action: dict[str, Any]) -> None:
+        """Make one tool call, with both gates and the hook after it."""
+        self.calls += 1
+        own_id = action.get("call_id", f"call_{self.calls}")
+        conversation = action.get("agent", self.session_id)
+        acp_id = own_id if conversation == self.session_id else f"{conversation}:{own_id}"
+        name, given = action["tool"], action.get("input", {})
+        call = {"id": own_id, "name": name, "args": given}
+
+        def end(status: str, output: str) -> None:
+            """Report how the call ended."""
+            self.update("tool_call_update", toolCallId=acp_id, status=status, rawOutput=output)
+
+        described = {"toolCallId": acp_id, "name": name, "title": name, "rawInput": given}
+        self.update("tool_call", **described, status="pending")
+        if not action.get("skip_hook"):
+            answer = self.hook("PreToolUse", conversation, toolCall=call)
+            if answer.get("decision") == "deny":
+                end("failed", f"tool call denied by pre-tool hook: {answer.get('reason')}")
+                return
+        options = [
+            {"optionId": f"{kind}_once", "kind": f"{kind}_once", "name": kind}
+            for kind in ("allow", "reject")
+        ]
+        asked = {"sessionId": self.session_id, "toolCall": described, "options": options}
+        answer = self.ask("session/request_permission", asked) or {}
+        if answer.get("outcome", {}).get("optionId") != "allow_once":
+            end("failed", "the user rejected the tool call")
+            return
+        for path, content in action.get("writes", {}).items():
+            target = Path(self.cwd, path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        result = action.get("result", "ok")
+        failed = {"error": result} if action.get("is_error") else {}
+        self.hook("PostToolUse", conversation, toolCall=call, result=result, **failed)
+        end("failed" if failed else "completed", result)
+
+    # ---------------------------------------------------------------- Requests of calu
+
+    def opened(self) -> dict[str, Any]:
+        """Describe the open conversation."""
+        return {
+            "sessionId": self.session_id,
+            "models": {"availableModels": [{"modelId": model} for model in self.models]},
+            "configOptions": [
+                {"id": "thought_level", "options": [{"value": level} for level in self.levels]}
+            ],
+        }
+
+    def prompt(self, number: Any, params: dict[str, Any]) -> None:
+        """Start a turn, or steer the running one."""
+        self.prompts.append(params["prompt"][0]["text"])
+        with self.lock:
+            earlier, self.running = self.running, number
+            if earlier is not None:
+                self.send({"id": earlier, "result": {"stopReason": "end_turn"}})
+                return
+            self.cancelled.clear()
+        threading.Thread(target=self.turn, daemon=True).start()
+
+    def answer(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Answer a request that is done at once.
+
+        Raises:
+            ValueError: If a parameter is refused.
+        """
+        if method == "initialize":
+            return {"protocolVersion": 1, "agentInfo": {"name": "agy", "version": self.version}}
+        if method in ("session/new", "session/load", "session/resume", "session/fork"):
+            self.cwd = params["cwd"]
+            if method != "session/new":
+                self.session_id = params["sessionId"]
+            if method == "session/load":
+                self.update("agent_message_chunk", content={"type": "text", "text": "OLD TEXT"})
+            if method == "session/fork":
+                self.session_id += "-fork"
+            return self.opened()
+        if method == "session/set_model" and params["modelId"] not in self.models:
+            raise ValueError(f"unknown model {params['modelId']}")
+        if method == "session/set_config_option" and params["value"] not in self.levels:
+            raise ValueError(f"invalid value for {params['configId']}")
+        return {}
 
     def serve(self) -> None:
-        for raw in sys.stdin:
-            line = raw.strip()
-            if not line:
-                continue
-            msg = json.loads(line)
-            if "method" not in msg and "id" in msg:
-                rid = int(msg["id"])
-                entry = self.pending.get(rid)
-                if entry is not None:
-                    ev, box = entry
-                    box.append(msg)
-                    ev.set()
-                continue
-            method = msg.get("method")
-            req_id = msg.get("id")
-            params = msg.get("params") or {}
-            if method == "initialize":
-                self.send(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": {
-                            "protocolVersion": 1,
-                            "agentInfo": {
-                                "name": "agy-scripted",
-                                "version": self.version,
-                            },
-                            "agentCapabilities": {},
-                        },
-                    }
-                )
-            elif method in ("session/new", "session/load", "session/fork"):
-                if params.get("cwd"):
-                    self.cwd = str(params["cwd"])
-                sid = (
-                    self.session_id
-                    if method != "session/fork"
-                    else f"{self.session_id}-fork"
-                )
-                self.session_id = sid
-                self.send(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": req_id,
-                        "result": {
-                            "sessionId": sid,
-                            "models": {
-                                "availableModels": [
-                                    {"modelId": m} for m in self.models
-                                ],
-                            },
-                        },
-                    }
-                )
-            elif method == "session/set_model":
-                model_id = str(params.get("modelId") or "")
-                if self.models and model_id not in self.models:
-                    self.send(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "error": {
-                                "code": -32602,
-                                "message": f"unknown model {model_id}",
-                            },
-                        }
-                    )
-                else:
-                    self.model = model_id
-                    self.send({"jsonrpc": "2.0", "id": req_id, "result": {}})
+        """Handle messages until stdin ends."""
+        for line in sys.stdin:
+            message = json.loads(line)
+            method, number = message.get("method"), message.get("id")
+            if method is None:
+                done, box = self.requests[number]
+                box.append(message)
+                done.set()
             elif method == "session/cancel":
                 self.cancelled.set()
             elif method == "session/prompt":
-                threading.Thread(
-                    target=self._run_prompt, args=(req_id, params), daemon=True
-                ).start()
-            elif req_id is not None:
-                self.send({"jsonrpc": "2.0", "id": req_id, "result": {}})
-
-
-def main() -> None:
-    script = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    ScriptedAcpServer(script).serve()
+                self.prompt(number, message["params"])
+            else:
+                try:
+                    result = self.answer(method, message.get("params", {}))
+                except ValueError as exc:
+                    self.send({"id": number, "error": {"code": -32602, "message": str(exc)}})
+                    continue
+                self.send({"id": number, "result": result})
+                if self.exit_after_open and method.startswith("session/"):
+                    sys.stderr.write("\nlicence expired\n")
+                    return
 
 
 if __name__ == "__main__":
-    main()
+    Server(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))).serve()

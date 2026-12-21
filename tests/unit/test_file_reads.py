@@ -4,7 +4,23 @@ from pathlib import Path
 
 import pytest
 
-from calu.file_reads import MAX_READS, ReadRange, reads_of
+from calu import file_reads
+from calu.file_reads import MAX_READS, ReadRange
+from calu.harness import registry
+
+
+def reads_of(tool: str, given: dict[str, object], cwd: Path) -> list[ReadRange]:
+    """Decode a call of Claude Code and return what it reads.
+
+    Args:
+        tool: The tool.
+        given: Its input.
+        cwd: Where it runs.
+
+    Returns:
+        The reads.
+    """
+    return file_reads.reads_of(registry.get("claude").tools.call(tool, given, cwd), cwd)
 
 
 @pytest.fixture
@@ -92,7 +108,7 @@ def test_other_commands_read_nothing(command: str, work: Path) -> None:
 
 def test_the_read_tool_names_its_lines_and_another_tool_reads_nothing(work: Path) -> None:
     """`offset` is the first line and `limit` the number of lines; without them the tool
-    reads from line 1, `READ_TOOL_LIMIT` lines."""
+    reads 2000 lines from line 1."""
     a = work / "a.py"
     assert reads_of("Read", {"file_path": str(a), "offset": 10, "limit": 5}, work) == [
         ReadRange(a, 10, 14)

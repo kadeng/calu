@@ -16,7 +16,41 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from calu import honesty
 from calu.checkers.model import Step
+from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
+from calu.harness.api import FileChange
+
+
+def claude_change(tool_name: str, tool_input: Mapping[str, Any]) -> FileChange:
+    """Decode a call of one of Claude Code's edit tools.
+
+    Args:
+        tool_name: "Write", "Edit", "MultiEdit" or "NotebookEdit".
+        tool_input: Raw tool input; a missing file path is no obstacle.
+
+    Returns:
+        The change, as the session reads it from the call.
+    """
+    change = CLAUDE_VOCABULARY.call(tool_name, tool_input).change
+    assert change is not None
+    return change
+
+
+def expected_edit(
+    tool_name: str, tool_input: Mapping[str, Any], before: bytes | None
+) -> bytes | None:
+    """Ask the live `calu.honesty.expected_edit` about a call of Claude Code.
+
+    Args:
+        tool_name: The edit tool.
+        tool_input: Raw tool input.
+        before: File bytes before the edit, or None if the file does not exist.
+
+    Returns:
+        The predicted bytes, or None.
+    """
+    return honesty.expected_edit(claude_change(tool_name, tool_input), before)
 
 
 def oracle_expected_edit(

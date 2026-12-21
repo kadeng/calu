@@ -78,7 +78,6 @@ def _make_agy_session(
         make_runner,
         rec,
         checker_models=fake_models(),
-        harness_name="antigravity",
         harness=agy_harness,
     )
     session.arc.store = arc_store
@@ -239,9 +238,8 @@ def _make_pydantic_ai_session(
         return PydanticAiRunner(
             directory,
             PydanticAiConfig(sandbox=False),
-            effective_model="test",
+            model,
             storage_root=directory / ".pai_store",
-            model_override=model,
         )
 
     session = Session(
@@ -251,7 +249,6 @@ def _make_pydantic_ai_session(
         make_runner,
         rec,
         checker_models=fake_models(),
-        harness_name="pydantic_ai",
         harness=pai_harness,
     )
     session.arc.store = arc_store

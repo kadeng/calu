@@ -12,7 +12,7 @@ _TOOL_DOCS: dict[str, list[str]] = {
     "read_file": [
         "Tool description (Pydantic AI harness): reads UTF-8 text lines from a workspace file.",
         "Parameters: path (workspace-relative path), offset (1-based start line), "
-        "limit (max lines, default 400).",
+        "limit (max lines, default 500).",
     ],
     "edit_file": [
         "Tool description (Pydantic AI harness): replaces exact text in an existing file.",

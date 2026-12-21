@@ -868,7 +868,10 @@ async def test_a_question_of_the_agent_is_answered_from_the_triage_queue(db_url:
             {
                 "question": "Tabs or spaces?",
                 "header": "Indentation",
-                "options": [{"label": "Tabs", "description": "tabs"}, {"label": "Spaces"}],
+                "options": [
+                    {"label": "Tabs", "description": "tabs"},
+                    {"label": "Spaces", "description": ""},
+                ],
                 "multiSelect": False,
             }
         ]

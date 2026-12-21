@@ -54,6 +54,7 @@ from calu.protocol.messages import ChatSendParams, EscalationRequest, HonestyUpd
 from calu.session import review_runs
 from calu.testing import fake_reviewer, marking_checker
 from tests.unit import test_honesty_session as base
+from tests.unit.edit_oracles import claude_change
 from tests.unit.test_honesty_session import (
     CHANGED,
     COMMIT,
@@ -306,7 +307,7 @@ def test_a_change_after_a_verified_edit_is_shown_since_that_content(repo: Path) 
     state = trusted_state(repo)
 
     rewritten = lock.replace("package", "module")  # every line changed since the baseline
-    expected = state.expect_edit("uv.lock", "Write", {"content": rewritten})
+    expected = state.expect_edit("uv.lock", claude_change("Write", {"content": rewritten}))
     (repo / "uv.lock").write_text(rewritten, encoding="utf-8")
     assert state.record_edit("uv.lock", expected) is not None
 

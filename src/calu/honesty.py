@@ -52,7 +52,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Concatenate, Literal
+from typing import Concatenate, Literal
 
 import anyio.to_thread
 
@@ -63,6 +63,7 @@ from calu.checkers.model import ALL_SYMBOLS
 from calu.checkers.symbols import definition_names
 from calu.config import DEFAULT_EXCLUDED_EXTENSIONS
 from calu.disguise import disguise
+from calu.harness.api import FileChange
 from calu.store.trust import TrustSource, stronger, sufficient, weakest
 
 
@@ -1189,17 +1190,12 @@ def hash_bytes(data: bytes, object_format: str = "sha1") -> ContentIds:
     return ContentIds(hashlib.sha256(data).hexdigest(), blob.hexdigest())
 
 
-def expected_edit(
-    tool_name: str,
-    tool_input: Mapping[str, Any],
-    before: bytes | None,
-    harness: str = "claude",
-) -> bytes | None:
-    """Compute the content a file has after an edit tool call, from the tool's input.
+def expected_edit(change: FileChange, before: bytes | None) -> bytes | None:
+    """Compute the content a file has after an edit tool call.
 
-    Delegates edit prediction to `FileChange.result` from the harness's `ToolVocabulary`.
-    The edit checkers judge this content, and calu verifies a file after an edit only at
-    exactly this content (`HonestyState.expect_edit`, `HonestyState.record_edit`).
+    This is `FileChange.result` for bytes. The edit checkers judge this content, and calu
+    verifies a file after an edit only at exactly this content (`HonestyState.expect_edit`,
+    `HonestyState.record_edit`).
 
     The prediction is exact for UTF-8 text that the tool writes back unchanged outside the
     replacements. Where the tool writes other bytes (another encoding, converted line
@@ -1207,31 +1203,21 @@ def expected_edit(
     unreviewed.
 
     Args:
-        tool_name: Edit tool name in the harness's vocabulary.
-        tool_input: Raw tool input mapping.
+        change: What the call does to the file (`ToolCall.change`).
         before: The file's bytes before the edit; None if there is no file.
-        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
 
     Returns:
-        The expected bytes. None if the tool is not a predictable text edit, the input is
-        malformed, or (for partial edits) the present content is not UTF-8 or a replacement
-        does not apply. A whole-file write does not read `before`.
+        The expected bytes. None if the change is not described (`FileChange`), or (for
+        partial edits) the present content is not UTF-8 or a replacement does not apply. A
+        whole-file write does not read `before`.
     """
-    from calu.harness import registry as harness_registry
-    from calu.harness.api import ToolKind
-
-    call = harness_registry.get(harness).tools.call(tool_name, tool_input)
-    if call.kind is not ToolKind.EDIT or call.change is None:
-        return None
-    if call.change.whole is not None:
-        return call.change.whole.encode("utf-8", "surrogatepass")
-    if not call.change.replacements:
-        return None
+    if change.whole is not None:
+        return change.whole.encode("utf-8", "surrogatepass")
     try:
         text = (before or b"").decode("utf-8")
     except UnicodeDecodeError:
         return None
-    after = call.change.result(text)
+    after = change.result(text)
     if after is None:
         return None
     try:
@@ -2988,12 +2974,10 @@ class HonestyState:
             self.watched.add(self.key(path))
 
     @_locked
-    def expect_edit(
-        self, path: str | Path, tool_name: str, tool_input: Mapping[str, Any]
-    ) -> str | None:
+    def expect_edit(self, path: str | Path, change: FileChange) -> str | None:
         """Compute, before an edit runs, the hash of the content the edit checkers judge.
 
-        The session calls this when an Edit, Write or MultiEdit reaches the gate and passes
+        The session calls this when a call that edits a file reaches the gate and passes
         the result to `record_edit` after the tool succeeded. The file is then verified only
         if it has exactly this content, so a change that anything else makes to the file
         between the gate and the tool's result leaves the file unreviewed.
@@ -3002,16 +2986,15 @@ class HonestyState:
         (`_recheck_seen`): those are the ones the checkers of this edit can be shown, and the
         only ones `record_edit` may settle.
 
-        The bytes of the file are read once. For a Write the expected content is the tool's
-        `content`. For an Edit or MultiEdit it is the replacements applied to the bytes read
-        (`expected_edit`), and those bytes must themselves be reviewed (verified, or the
-        baseline's content for the path): the checkers judge the replacements, so the rest of
-        the file must have been reviewed before.
+        The bytes of the file are read once. For a write of the whole file the expected
+        content is what the tool writes. For a partial edit it is the replacements applied to
+        the bytes read (`expected_edit`), and those bytes must themselves be reviewed
+        (verified, or the baseline's content for the path): the checkers judge the
+        replacements, so the rest of the file must have been reviewed before.
 
         Args:
             path: The file the tool names; absolute, or relative to the workspace.
-            tool_name: "Write", "Edit" or "MultiEdit".
-            tool_input: The tool's input as Claude sent it.
+            change: What the call does to it (`ToolCall.change`).
 
         Returns:
             The SHA-256 of the expected content. None if the result would not be a verified
@@ -3027,14 +3010,10 @@ class HonestyState:
             before = read_regular(target)
             if before is None:
                 return None
-        after = expected_edit(tool_name, tool_input, before)
+        after = expected_edit(change, before)
         if after is None:
             return None
-        from calu.harness import registry as harness_registry
-
-        call = harness_registry.get("claude").tools.call(tool_name, tool_input)
-        is_whole = call.change is not None and call.change.whole is not None
-        if not is_whole and before is not None:
+        if change.whole is None and before is not None:
             if self._reviewed_source(key, hash_bytes(before, self._format())) is None:
                 return None
         return hashlib.sha256(after).hexdigest()

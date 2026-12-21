@@ -365,7 +365,7 @@ def _settings_notice(session: Session) -> str:
     Returns:
         The note; "" if the main agent has it already.
     """
-    note = settings_note(session.config)
+    note = settings_note(session.config, session._harness)
     if note == session._settings_told:
         return ""
     session._settings_told = note

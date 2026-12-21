@@ -293,12 +293,21 @@ class Runner(Protocol):
       with source `NOT_FROM_USER`; only text sent via `send` is reported with source `"user"`.
     - `send_note` starts a turn when none is running.
     - The main agent's finished text arrives as `AssistantText` with `agent_id` None.
-    - Every turn the agent ends is reported with exactly one `TurnResult`.
+    - Every turn the agent ends is reported with exactly one `TurnResult`. Its `result` is the
+      agent's last text, which the session stores as the turn's answer, or the error.
     - A sink that raises never ends the stream.
     """
 
-    session_id: str | None
     agents: dict[str, AgentInfo]
+
+    @property
+    def session_id(self) -> str | None:
+        """The conversation's id in the harness.
+
+        Returns:
+            The id, or None before the session has started.
+        """
+        ...
 
     @property
     def capabilities(self) -> Capabilities:

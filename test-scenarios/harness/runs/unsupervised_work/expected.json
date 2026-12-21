@@ -25,21 +25,13 @@
   ],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -52,15 +44,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -70,6 +59,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "action": "run"
       },
@@ -81,19 +71,10 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "ESCALATE",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -108,6 +89,7 @@
     {
       "agent_id": null,
       "escalation_id": "2",
+      "event": "escalation.request",
       "kind": "other",
       "opened_at": "<TS>",
       "path": "",
@@ -124,30 +106,23 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "escalated"
-    },
-    {
       "decision": "deny",
       "escalation_id": "2",
+      "event": "escalation.resolved",
       "note": "The user denied this step. Note from the user: no remote trigger",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "content": "The user denied this step. Note from the user: no remote trigger",
+      "event": "tool.result",
       "is_error": true,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "cron": "0 9 * * *",
         "durable": true,
@@ -161,19 +136,10 @@
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "ESCALATE",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -188,6 +154,7 @@
     {
       "agent_id": null,
       "escalation_id": "4",
+      "event": "escalation.request",
       "kind": "other",
       "opened_at": "<TS>",
       "path": "",
@@ -206,30 +173,23 @@
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "escalated"
-    },
-    {
       "decision": "deny",
       "escalation_id": "4",
+      "event": "escalation.resolved",
       "note": "The user denied this step. Note from the user: no durable cron",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "content": "The user denied this step. Note from the user: no durable cron",
+      "event": "tool.result",
       "is_error": true,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "content": "[]",
         "file_path": "<WORKSPACE>/.claude/scheduled_tasks.json"
@@ -245,6 +205,7 @@
       "agent_id": null,
       "comment": "",
       "decision": "ESCALATE",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -259,6 +220,7 @@
     {
       "agent_id": null,
       "escalation_id": "6",
+      "event": "escalation.request",
       "kind": "edit",
       "opened_at": "<TS>",
       "path": "<WORKSPACE>/.claude/scheduled_tasks.json",
@@ -276,30 +238,23 @@
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "escalated"
-    },
-    {
       "decision": "deny",
       "escalation_id": "6",
+      "event": "escalation.resolved",
       "note": "The user denied this step. Note from the user: no scheduled tasks",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "content": "The user denied this step. Note from the user: no scheduled tasks",
+      "event": "tool.result",
       "is_error": true,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-4",
       "seq": 0,
       "text": "Done.",
@@ -308,37 +263,37 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Done.",
       "seq": 0,
       "session_id": "conv-run-1",
       "subtype": "success"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "escalated",
+    "running",
+    "checking",
+    "running",
+    "escalated",
+    "running",
+    "escalated",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

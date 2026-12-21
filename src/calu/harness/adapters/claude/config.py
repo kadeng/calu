@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field, field_validator
@@ -19,7 +19,7 @@ from calu.configbase import (
     NetworkPolicy,
     ReportVerbosity,
 )
-from calu.harness.api.harness import UNSET, AgentSettings
+from calu.harness.api.settings import AgentSettings, SettingsBridge
 from calu.paths import calu_private_paths
 
 if TYPE_CHECKING:
@@ -416,114 +416,50 @@ def claude_cli_path() -> str | None:
     return value or None
 
 
-class ClaudeSettingsBridge:
-    """`SettingsBridge` reading and updating `Config.claude` for core modules."""
+class ClaudeSettingsBridge(SettingsBridge):
+    """The `claude` section, with its permission modes, sandbox and network policy."""
 
     def agent(self, config: Config) -> AgentSettings:
-        """Read the Claude Code agent settings from `config`.
+        """Read the agent settings, the permission mode among them.
 
         Args:
             config: Session configuration.
 
         Returns:
-            Neutral `AgentSettings` snapshot of `config.claude`.
+            The settings of `config.claude`.
         """
-        c = config.claude
-        return AgentSettings(
-            model=c.model,
-            effort=c.effort,
-            report_verbosity=c.report_verbosity,
-            permission_mode=c.permission_mode,
-            require_auto_mode=c.require_auto_mode,
+        return replace(
+            super().agent(config),
+            permission_mode=config.claude.permission_mode,
+            require_auto_mode=config.claude.require_auto_mode,
         )
-
-    def with_agent(
-        self,
-        config: Config,
-        *,
-        model: Any = UNSET,
-        effort: Any = UNSET,
-        report_verbosity: Any = UNSET,
-    ) -> Config:
-        """Return a copy of `config` with the given `config.claude` agent fields updated.
-
-        Args:
-            config: Session configuration (not mutated).
-            model: New model string or None, or `UNSET` to keep existing.
-            effort: New effort string or None, or `UNSET` to keep existing.
-            report_verbosity: New reporting verbosity string, or `UNSET` to keep existing.
-
-        Returns:
-            Updated `Config` copy (or `config` unchanged when nothing is set).
-        """
-        updates: dict[str, Any] = {}
-        if model is not UNSET:
-            updates["model"] = model
-        if effort is not UNSET:
-            updates["effort"] = effort
-        if report_verbosity is not UNSET:
-            updates["report_verbosity"] = report_verbosity
-        if not updates:
-            return config
-        return config.model_copy(update={"claude": config.claude.model_copy(update=updates)})
 
     def with_network_policy(self, config: Config, policy: NetworkPolicy) -> Config:
-        """Return a copy of `config` with `policy` applied to `config.claude.sandbox`.
+        """Apply the policy to the sandbox's list of domains (`SandboxConfig.with_policy`).
 
         Args:
             config: Session configuration (not mutated).
-            policy: Project network policy (`"none"`, `"proxy"`, `"full"`).
+            policy: Project network policy.
 
         Returns:
-            Updated `Config` copy.
+            The copy.
         """
-        return config.model_copy(
-            update={
-                "claude": config.claude.model_copy(
-                    update={"sandbox": config.claude.sandbox.with_policy(policy)}
-                )
-            }
-        )
+        return self._with(config, sandbox=config.claude.sandbox.with_policy(policy))
 
     def with_mode(self, config: Config, mode: str) -> Config:
-        """Return a copy of `config` with `config.claude.permission_mode` set to `mode`.
+        """Store the permission mode later starts begin in.
 
         Args:
             config: Session configuration (not mutated).
-            mode: Accepted permission mode string.
+            mode: Accepted permission mode.
 
         Returns:
-            Updated `Config` copy.
+            The copy.
         """
-        return config.model_copy(
-            update={"claude": config.claude.model_copy(update={"permission_mode": mode})}
-        )
-
-    def apply_conversation_settings(self, config: Config, own: Mapping[str, str]) -> Config:
-        """Apply Claude-specific conversation-owned keys from `own` onto `config`.
-
-        `claude.effort` is intentionally not applied here because it takes effect at the next
-        start of the conversation (`calu.conversation_settings.effort_of`).
-
-        Args:
-            config: Configuration (not mutated).
-            own: Valid conversation-owned key/value pairs.
-
-        Returns:
-            Updated `Config` copy, or `config` unchanged when no Claude key is present.
-        """
-        if "claude.report_verbosity" not in own:
-            return config
-        return config.model_copy(
-            update={
-                "claude": config.claude.model_copy(
-                    update={"report_verbosity": own["claude.report_verbosity"]}
-                )
-            }
-        )
+        return self._with(config, permission_mode=mode)
 
     def sandbox_enabled(self, config: Config) -> bool | None:
-        """Return whether Claude Code's command sandbox is enabled in `config`.
+        """Tell whether Claude Code's Bash sandbox is switched on.
 
         Args:
             config: Session configuration.
@@ -534,5 +470,5 @@ class ClaudeSettingsBridge:
         return config.claude.sandbox.enabled
 
 
-CLAUDE_SETTINGS_BRIDGE = ClaudeSettingsBridge()
+CLAUDE_SETTINGS_BRIDGE = ClaudeSettingsBridge("claude")
 """Singleton `ClaudeSettingsBridge` instance."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -126,55 +127,70 @@ def test_calu_hook_imports_only_stdlib() -> None:
 
 
 def test_prepare_gemini_dir_sets_strict_hooks_token_and_skill(tmp_path: Path) -> None:
-    """`prepare_gemini_dir` sets strict permissions, random hook name, token link, and skill."""
-    source_tok = tmp_path / "user-home" / ".gemini" / "antigravity-cli" / gemini_dir.TOKEN_FILENAME
-    source_tok.parent.mkdir(parents=True)
-    source_tok.write_text("dummy-token", encoding="utf-8")
+    """Strict permissions, the hooks under a name that stays and that nobody guesses, the
+    user's login under both names `agy` looks for, and the skill. Both hooks that may wait for
+    a person have a day (R11)."""
+    home = tmp_path / "home"
+    login = home / ".gemini" / "antigravity-cli" / gemini_dir.TOKEN_FILES[1]
+    login.parent.mkdir(parents=True)
+    login.write_text("dummy-token", encoding="utf-8")
 
     target = tmp_path / "state" / "antigravity"
-    result = gemini_dir.prepare_gemini_dir(
-        target,
-        hook_command="/usr/bin/calu-hook",
-        source_token=source_tok,
-        extra_settings={"toolPermission": "allow", "customKey": 1},
-    )
-    assert result == target
+    assert gemini_dir.prepare_gemini_dir(target, hook_command="hook", home=home) == target
     assert stat.S_IMODE(target.stat().st_mode) == 0o700
 
     settings = json.loads((target / "antigravity-cli" / "settings.json").read_text())
-    assert settings["toolPermission"] == "strict"
-    assert settings["customKey"] == 1
+    assert settings == {"toolPermission": "strict"}
 
     hooks = json.loads((target / "config" / "hooks.json").read_text())
-    (hook_name,) = hooks.keys()
-    assert hook_name.startswith("calu-gate-") and len(hook_name) >= 20
-    assert hooks[hook_name]["PreToolUse"][0]["hooks"][0]["command"] == "/usr/bin/calu-hook"
-    assert hooks[hook_name]["PreToolUse"][0]["hooks"][0]["timeout"] == gemini_dir.PRE_TOOL_TIMEOUT_S
-    assert set(hooks[hook_name].keys()) == {"PreToolUse", "PostToolUse", "PreInvocation", "Stop"}
+    ((name, events),) = hooks.items()
+    assert re.fullmatch(r"gate-[0-9a-f]{16}", name)
+    assert set(events) == {"PreToolUse", "PostToolUse", "PreInvocation", "Stop"}
+    for event in ("PreToolUse", "PostToolUse"):
+        assert events[event] == [
+            {"matcher": "*", "hooks": [{"type": "command", "command": "hook", "timeout": 86400}]}
+        ]
 
-    # Second call keeps the same random hook name.
-    gemini_dir.prepare_gemini_dir(
-        target, hook_command="/usr/bin/calu-hook", source_token=source_tok
-    )
-    hooks2 = json.loads((target / "config" / "hooks.json").read_text())
-    assert list(hooks2.keys()) == [hook_name]
+    gemini_dir.prepare_gemini_dir(target, hook_command="hook", home=home)
+    assert json.loads((target / "config" / "hooks.json").read_text()) == hooks
 
-    # Token symlink points to source_tok.
-    tok_link = target / "antigravity-cli" / gemini_dir.TOKEN_FILENAME
-    assert tok_link.is_symlink() and os.readlink(tok_link) == str(source_tok)
-
-    # Bundled honest-code skill is symlinked into config/skills/honest-code.
-    skill_link = target / "config" / "skills" / "honest-code"
-    assert skill_link.is_symlink() and (skill_link / "SKILL.md").is_file()
+    for each in gemini_dir.TOKEN_FILES:
+        link = target / "antigravity-cli" / each
+        assert link.is_symlink() and os.readlink(link) == str(login)
+    skill = target / "config" / "skills" / "honest-code"
+    assert skill.is_symlink() and (skill / "SKILL.md").is_file()
 
 
-def test_rules_deny_writing_agents_hooks_json(tmp_path: Path) -> None:
-    """Built-in write-deny blocks edits to `.agents/hooks.json` so repos cannot disable hooks."""
+def test_a_login_that_agy_renewed_is_kept(tmp_path: Path) -> None:
+    """`agy` renews a login by renaming a new file over the link. The next session keeps the
+    newer file, and goes back to the link once the user signs in again."""
+    home = tmp_path / "home"
+    login = home / ".gemini" / "antigravity-cli" / gemini_dir.TOKEN_FILES[0]
+    login.parent.mkdir(parents=True)
+    login.write_text("old", encoding="utf-8")
+    os.utime(login, (1000, 1000))
+    target = gemini_dir.prepare_gemini_dir(tmp_path / "state", hook_command="hook", home=home)
+    link = target / "antigravity-cli" / gemini_dir.TOKEN_FILES[0]
+    link.unlink()
+    link.write_text("renewed", encoding="utf-8")
+    os.utime(link, (2000, 2000))
+
+    gemini_dir.prepare_gemini_dir(target, hook_command="hook", home=home)
+    assert link.read_text(encoding="utf-8") == "renewed"
+    login.write_text("signed in again", encoding="utf-8")
+    os.utime(login, (3000, 3000))
+    gemini_dir.prepare_gemini_dir(target, hook_command="hook", home=home)
+    assert link.is_symlink() and link.read_text(encoding="utf-8") == "signed in again"
+
+
+def test_a_person_is_asked_before_the_agent_writes_hooks_of_its_own(tmp_path: Path) -> None:
+    """`agy` runs the commands in the project's `.agents/hooks.json` unchecked."""
     rules = Rules(tmp_path)
     step = Step(
-        tool_name="Write",
-        tool_input={"file_path": str(tmp_path / ".agents" / "hooks.json"), "content": "{}"},
+        tool_name="write_file",
+        tool_input={"Path": str(tmp_path / ".agents" / "hooks.json"), "Content": "{}"},
         cwd=str(tmp_path),
+        harness="antigravity",
     )
     outcome = rules.evaluate(step)
     assert outcome.ask and ".agents/hooks.json" in outcome.reason

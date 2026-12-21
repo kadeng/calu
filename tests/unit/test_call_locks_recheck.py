@@ -599,7 +599,7 @@ async def test_a_second_check_without_time_left_asks_a_person(
             await scene.started.wait()
         other.edit_in_worktree(root, path=str(scene.hello)).release()
         # The hook's time is used up when the first check answers.
-        monkeypatch.setattr(tool_gate, "_gate_budget_s", lambda _session: 0.0)
+        monkeypatch.setattr(tool_gate, "DEFAULT_GATE_BUDGET_S", 0.0)
         scene.go.set()
     assert results[0].verdict.value == "ask"
     assert "The second check did not finish" in results[0].reason

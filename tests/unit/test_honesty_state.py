@@ -27,7 +27,6 @@ from calu.honesty import (
     Unreviewed,
     ancestors,
     content_ids,
-    expected_edit,
     find_baseline,
     match_symbol,
     nearest_trusted,
@@ -38,6 +37,7 @@ from calu.honesty import (
 )
 from calu.store import MemorySessionStore
 from calu.store.trust import TrustSource, sufficient, weakest
+from tests.unit.edit_oracles import claude_change, expected_edit
 
 PARSER = '''\
 class Parser:
@@ -175,7 +175,7 @@ def checked_write(state: HonestyState, path: str | Path, content: str) -> bool:
     Returns:
         Whether the file was recorded as verified.
     """
-    expected = state.expect_edit(path, "Write", {"content": content})
+    expected = state.expect_edit(path, claude_change("Write", {"content": content}))
     (state.workspace / path).write_text(content, encoding="utf-8")
     return state.record_edit(path, expected) is not None
 
@@ -192,7 +192,8 @@ def checked_edit(state: HonestyState, path: str, old: str, new: str) -> bool:
     Returns:
         Whether the file was recorded as verified.
     """
-    expected = state.expect_edit(path, "Edit", {"old_string": old, "new_string": new})
+    change = claude_change("Edit", {"old_string": old, "new_string": new})
+    expected = state.expect_edit(path, change)
     target = state.workspace / path
     target.write_text(target.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
     return state.record_edit(path, expected) is not None
@@ -351,9 +352,8 @@ def test_an_edit_of_unreviewed_content_does_not_verify_the_file(repo: Path) -> N
     target = repo / "src" / "parser.py"
     target.write_text(PARSER + "\nX = 1\n", encoding="utf-8")
     assert not state.is_reviewed("src/parser.py")
-    assert (
-        state.expect_edit("src/parser.py", "Edit", {"old_string": "X", "new_string": "Y"}) is None
-    )
+    change = claude_change("Edit", {"old_string": "X", "new_string": "Y"})
+    assert state.expect_edit("src/parser.py", change) is None
     assert not checked_edit(state, "src/parser.py", "X = 1", "X = 1\nY = 2")
     assert state.snapshot().unreviewed.paths == ("src/parser.py",)
     # A Write replaces the whole content, so the checkers judged all of it.
@@ -887,7 +887,7 @@ def test_a_named_pipe_is_unreviewed_and_nothing_waits_for_it(repo: Path) -> None
         done.append(read_regular(pipe))
         done.append(state.is_reviewed("build/pipe.py"))
         done.append(state.content_sha256("build/pipe.py"))
-        done.append(state.expect_edit("build/pipe.py", "Write", {"content": "x"}))
+        done.append(state.expect_edit("build/pipe.py", claude_change("Write", {"content": "x"})))
         done.append(state.record_edit("build/pipe.py", "0" * 64))
         state.record([], [dirty("build/pipe.py", "run")], "edit", edited={"build/pipe.py"})
         done.append(state.snapshot().unreviewed.paths)
@@ -984,16 +984,15 @@ def test_only_the_content_the_checkers_judged_is_verified(repo: Path) -> None:
     target = repo / "src" / "parser.py"
 
     # Between the gate and the tool: the edit applies to other bytes than the gate read.
-    expected = state.expect_edit(
-        "src/parser.py", "Edit", {"old_string": "Run everything.", "new_string": "Run all."}
-    )
+    change = claude_change("Edit", {"old_string": "Run everything.", "new_string": "Run all."})
+    expected = state.expect_edit("src/parser.py", change)
     assert expected == hashlib.sha256(PARSER.replace("everything", "all").encode()).hexdigest()
     target.write_text(PARSER.replace("everything", "all") + "import os\n", encoding="utf-8")
     assert state.record_edit("src/parser.py", expected) is None
     assert state.snapshot().unreviewed.paths == ("src/parser.py",)
 
     # Between the tool and its result, for a Write.
-    expected = state.expect_edit("src/parser.py", "Write", {"content": PARSER})
+    expected = state.expect_edit("src/parser.py", claude_change("Write", {"content": PARSER}))
     target.write_text(PARSER + "import sys\n", encoding="utf-8")
     assert state.record_edit("src/parser.py", expected) is None
     assert state.snapshot().unreviewed.paths == ("src/parser.py",)
@@ -1036,7 +1035,8 @@ def test_an_edit_through_a_symbolic_link_verifies_nothing(repo: Path, tmp_path: 
     outside.write_text("A = 1\n", encoding="utf-8")
     (repo / "build").mkdir()
     (repo / "build" / "link.py").symlink_to(outside)
-    assert state.expect_edit("build/link.py", "Write", {"content": "A = 2\n"}) is None
+    change = claude_change("Write", {"content": "A = 2\n"})
+    assert state.expect_edit("build/link.py", change) is None
     outside.write_text("A = 2\n", encoding="utf-8")
     assert state.record_edit("build/link.py", None) is None
     assert outside.resolve().as_posix() in state.snapshot().unreviewed.paths

@@ -56,7 +56,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 import anyio
 import anyio.to_thread
@@ -68,7 +68,7 @@ from calu.arc import sessions as arc_sessions
 from calu.arc.store import DatabaseArcStore
 from calu.bus import Bus
 from calu.clock import ClockWatch
-from calu.config import AutoEscalate, HarnessName
+from calu.config import AutoEscalate
 from calu.credentials import wipe
 from calu.db import (
     CONFIG_CHANGED,
@@ -1137,25 +1137,36 @@ async def _project(db: Db, options: RunOptions) -> RunOptions | None:
     return dataclasses.replace(options, project=found)
 
 
-async def _conversation_harness(db: Db, claude_session_id: str) -> str | None:
-    """Return the harness name recorded on the newest run of `claude_session_id`, or None.
+async def _choose_harness(store: DatabaseSessionStore, options: RunOptions, stored: str) -> Harness:
+    """Pick the harness of a session: the conversation's own, the one asked for, the stored one.
+
+    A conversation stays on the harness it was started on, because no other program can read
+    it. One that calu has no row of was started outside calu, and only Claude Code's
+    conversations can be continued then.
 
     Args:
-        db: The session's database connection.
-        claude_session_id: Conversation id being resumed or forked.
+        store: The store of the session; it needs no session row yet.
+        options: What to run.
+        stored: The default harness of the stored settings.
 
     Returns:
-        Recorded harness name (e.g. `"claude"`, `"antigravity"`, `"pydantic_ai"`), or None
-        when no session row exists for that conversation id.
+        The harness.
+
+    Raises:
+        UnknownHarness: If the name is no harness of this calu.
+        ValueError: If another harness was asked for than the one the conversation runs on.
+        psycopg.Error: On database errors.
     """
-    row = await db.one(
-        "SELECT harness FROM sessions WHERE claude_session_id = %s "
-        "ORDER BY started_at DESC LIMIT 1",
-        (claude_session_id,),
-    )
-    if row is None or not isinstance(row[0], str) or not row[0]:
-        return None
-    return row[0]
+    conversation = options.resume_id or options.fork_id
+    if conversation is None:
+        return harness_registry.get(options.harness or stored)
+    own = await store.last_run_harness(conversation) or "claude"
+    if options.harness not in (None, own):
+        raise ValueError(
+            f"conversation {conversation} runs on the harness {own!r} and cannot be continued "
+            f"on {options.harness!r}; leave out --harness"
+        )
+    return harness_registry.get(own)
 
 
 async def _run(
@@ -1174,7 +1185,7 @@ async def _run(
     """Load the settings, start the session and drive it until it ends.
 
     The runner gives the coding agent calu's briefing as an addition to its system prompt
-    (`calu.briefing.BRIEFING`). That text names calu by its cover name and not by "calu"
+    (`calu.briefing.briefing`). That text names calu by its cover name and not by "calu"
     (`calu.disguise`, requirement 82), so the agent is not told calu's real name.
 
     The session takes part in ARC, the agent relay chat, through this database: its link
@@ -1225,31 +1236,17 @@ async def _run(
         if continued is None:
             return 1
         options = continued
-    if harness is not None:
-        chosen_harness = harness
-    else:
-        resume_target = options.resume_id or options.fork_id
-        recorded_harness = (
-            await _conversation_harness(db, resume_target)
-            if options.harness is None and resume_target
-            else None
-        )
-        harness_name = options.harness or recorded_harness or settings.config.harness
-        try:
-            chosen_harness = harness_registry.get(harness_name)
-        except harness_registry.UnknownHarness as exc:
-            say(f"calu: {exc}; nothing was started", error=True)
-            return 1
-    if (
-        chosen_harness.name in harness_registry.known()
-        and settings.config.harness != chosen_harness.name
-    ):
-        settings = dataclasses.replace(
-            settings,
-            config=settings.config.model_copy(
-                update={"harness": cast(HarnessName, chosen_harness.name)}
-            ),
-        )
+    store = DatabaseSessionStore(db)
+    try:
+        chosen_harness = harness or await _choose_harness(store, options, settings.config.harness)
+    except ValueError as exc:
+        say(f"calu: {exc}; nothing was started", error=True)
+        return 1
+    # From here on `config.harness` is the harness of this session, not the stored default (a
+    # reload keeps it: `SettingsBridge.as_started`).
+    settings = dataclasses.replace(
+        settings, config=settings.config.model_copy(update={"harness": chosen_harness.name})
+    )
     if options.run_as is not None and not chosen_harness.capabilities(settings.config).run_as_user:
         say(
             f"calu: {chosen_harness.product_name} does not support running as another user "
@@ -1257,17 +1254,28 @@ async def _run(
             error=True,
         )
         return 1
-    from calu.briefing import BRIEFING
+    from calu.briefing import briefing
     from calu.protocol.server import SessionServer
     from calu.session import Session, SessionError
 
     idle = IdleSignal(lambda: activity(session), options.background_timeout_s)
     bus = Bus()
-    store = DatabaseSessionStore(db)
     emit = both(bus.publish, both(console, idle))
     if on_event is not None:
         emit = both(emit, on_event)
     archive = chosen_harness.conversations
+    # In a worker thread: some checks start a program (`agy --version`, a test of bubblewrap)
+    # or ask AWS, and the other sessions of `calu serve` go on meanwhile.
+    warnings = await anyio.to_thread.run_sync(
+        functools.partial(
+            preflight.warnings,
+            settings.config,
+            checkers=settings.checkers,
+            workspace=options.workspace,
+            protection=options.login_protection,
+            network_policy=settings.network_policy,
+        )
+    )
     session = Session(
         options.workspace,
         settings,
@@ -1276,7 +1284,7 @@ async def _run(
             SessionSpec(
                 workspace=options.workspace,
                 config=session.config,
-                system_append=BRIEFING,
+                system_append=briefing(chosen_harness),
                 hidden_env=frozenset(hidden | set(session.config.hidden_env)),
                 run_as=options.run_as,
                 tool_routes=session.config.tool_routes,
@@ -1285,12 +1293,7 @@ async def _run(
         emit,
         project=options.project,
         checker_models=checker_models,
-        startup_warnings=preflight.warnings(
-            settings.config,
-            checkers=settings.checkers,
-            workspace=options.workspace,
-            protection=options.login_protection,
-        ),
+        startup_warnings=warnings,
         # A conversation that was started outside calu: the checkers are told what its
         # archive says the user asked for (D209).
         transcript_inputs=(
@@ -1312,7 +1315,6 @@ async def _run(
         # the user (D282): a session of `calu serve`, or `calu run` that reads a terminal. An
         # unattended run ends as before.
         auto_resume=options.stay or (options.interactive and sys.stdin.isatty()),
-        harness_name=chosen_harness.name,
         harness=chosen_harness,
     )
     session.add_trace_secret(login_password, "password")

@@ -4,7 +4,7 @@ A client of a running session (the chat pane, VSCode) chooses some settings for 
 conversation: the honesty mode, how honesty is judged, the reporting level and the effort.
 They do not change calu's stored settings, so other sessions keep the stored values:
 
-    config rows (global, project) ──► Config ──► apply(config, own) ──► the session's config
+    config rows (global, project) ──► Config ──► apply(config, own, agent) ──► the session's config
                                                        ▲
     sessions.settings of the conversation's newest run ┘   (a resume and a fork inherit it)
 
@@ -12,7 +12,10 @@ The values live in the column `sessions.settings` (migration 0012) of the run's 
 resume and a fork read them from the conversation's newest run, as they read its model and
 effort. A new conversation starts without values of its own.
 
-The effort is the exception among the four. Claude Code fixes it when a run starts. So a
+The reporting level and the effort belong to the agent, so their keys begin with the section
+of the conversation's harness: `claude.effort`, `antigravity.effort`, `pydantic_ai.effort`.
+
+The effort is the exception among the four. A harness fixes it when a run starts. So a
 changed effort applies from the next start of the conversation (a resume or a fork), not to
 the running one. `apply` therefore leaves the effort alone; the session reads it at `start`
 (`effort_of`).
@@ -24,26 +27,22 @@ from typing import Any, Literal, cast, get_args
 
 from calu.config import Config, Effort, HonestyMode, ReportVerbosity
 from calu.harness import registry as harness_registry
+from calu.harness.api import SettingsBridge
 
 log = logging.getLogger(__name__)
 
-EFFORT_KEY = "claude.effort"
-"""The key of the effort, which applies from the next start of the conversation."""
-
 DEFAULT_EFFORT = "default"
-"""The value of `EFFORT_KEY` that asks for Claude Code's default effort (`claude.effort` None)."""
+"""The effort that asks for the harness's own default (`<section>.effort` None)."""
 
 KEYS: dict[str, tuple[str, ...]] = {
     "honesty.mode": get_args(HonestyMode),
     "honesty.judging": ("edits", "units"),
-    "claude.report_verbosity": get_args(ReportVerbosity),
-    EFFORT_KEY: (*get_args(Effort), DEFAULT_EFFORT),
+    **{f"{name}.report_verbosity": get_args(ReportVerbosity) for name in harness_registry.known()},
+    **{f"{name}.effort": (*get_args(Effort), DEFAULT_EFFORT) for name in harness_registry.known()},
 }
 """The settings a conversation may hold, each with its allowed values (from `calu.config`'s
-types; `tests/unit/test_conversation_settings.py` checks `honesty.judging` against the field)."""
-
-Key = Literal["honesty.mode", "honesty.judging", "claude.report_verbosity", "claude.effort"]
-"""The names in `KEYS`, as a type for the protocol."""
+types; `tests/unit/test_conversation_settings.py` checks `honesty.judging` against the field).
+The protocol's `ConversationSettingSetParams.key` lists the same names."""
 
 
 def validate(key: str, value: object) -> str:
@@ -54,7 +53,7 @@ def validate(key: str, value: object) -> str:
         value: The value a client asked for.
 
     Returns:
-        The value as it is stored (each of the four is a string).
+        The value as it is stored (each of them is a string).
 
     Raises:
         ValueError: If `key` is not in `KEYS` (the message names the settings) or `value` is
@@ -66,6 +65,19 @@ def validate(key: str, value: object) -> str:
     if not isinstance(value, str) or value not in allowed:
         raise ValueError(f"{value!r} is no value of {key} (these are: {', '.join(allowed)})")
     return value
+
+
+def belongs(key: str, agent: SettingsBridge) -> bool:
+    """Tell whether a key means something to a conversation on one harness.
+
+    Args:
+        key: One of `KEYS`.
+        agent: The settings bridge of the conversation's harness.
+
+    Returns:
+        False for the reporting level or the effort of another harness; True otherwise.
+    """
+    return key.partition(".")[0] in ("honesty", agent.section)
 
 
 def parse(raw: object) -> dict[str, str]:
@@ -92,15 +104,16 @@ def parse(raw: object) -> dict[str, str]:
     return own
 
 
-def apply(config: Config, own: Mapping[str, str]) -> Config:
+def apply(config: Config, own: Mapping[str, str], agent: SettingsBridge) -> Config:
     """Lay a conversation's own settings over a configuration.
 
-    The effort is not applied: it is fixed for a running Claude Code process, and the
-    session takes it at `start` (`effort_of`).
+    The effort is not applied: it is fixed for a running program, and the session takes it at
+    `start` (`effort_of`).
 
     Args:
         config: The stored configuration (it is not changed).
         own: Valid settings of the conversation (`parse`, `validate`).
+        agent: The settings bridge of the conversation's harness.
 
     Returns:
         A copy of `config` with the honesty mode, the way of judging and the reporting level
@@ -111,25 +124,21 @@ def apply(config: Config, own: Mapping[str, str]) -> Config:
         honesty["mode"] = own["honesty.mode"]
     if "honesty.judging" in own:
         honesty["judging"] = own["honesty.judging"]
-    updated = (
-        config.model_copy(update={"honesty": config.honesty.model_copy(update=honesty)})
-        if honesty
-        else config
-    )
-    return harness_registry.get(updated.harness).settings.apply_conversation_settings(updated, own)
+    if honesty:
+        config = config.model_copy(update={"honesty": config.honesty.model_copy(update=honesty)})
+    level = own.get(f"{agent.section}.report_verbosity")
+    return config if level is None else agent.with_agent(config, report_verbosity=level)
 
 
-def effort_of(own: Mapping[str, str]) -> Effort | Literal["default"] | None:
+def effort_of(own: Mapping[str, str], agent: SettingsBridge) -> Effort | Literal["default"] | None:
     """Return the effort a conversation chose for its next start.
 
     Args:
         own: Valid settings of the conversation.
+        agent: The settings bridge of the conversation's harness.
 
     Returns:
-        The effort, "default" for Claude Code's default effort, or None if the conversation
+        The effort, "default" for the harness's default effort, or None if the conversation
         chose none.
     """
-    value = own.get(EFFORT_KEY)
-    if value == DEFAULT_EFFORT or value in get_args(Effort):
-        return cast("Effort | Literal['default']", value)
-    return None
+    return cast("Effort | Literal['default'] | None", own.get(f"{agent.section}.effort"))

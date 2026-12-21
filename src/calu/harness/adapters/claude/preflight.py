@@ -17,10 +17,8 @@ from calu.preflight import (
     SANDBOX_ENTRY_REMEDY,
     SANDBOX_PACKAGES,
     SANDBOX_TOOLS,
-    LoginProtection,
     missing_sandbox_tools,
     password_commands,
-    sandbox_off_warnings,
 )
 
 if TYPE_CHECKING:
@@ -598,7 +596,6 @@ def start_warnings(
     *,
     environ: Mapping[str, str] | None = None,
     workspace: Path | None = None,
-    protection: LoginProtection | None = None,
 ) -> list[str]:
     """Return all Claude-specific start-up warnings for a session.
 
@@ -606,7 +603,6 @@ def start_warnings(
         config: Session configuration.
         environ: Environment mapping; None uses `os.environ`.
         workspace: Project directory; None skips project-local files.
-        protection: Login protection status for `sandbox_off_warnings`.
 
     Returns:
         Combined list of sandbox, network, settings-source, settings-file, and self-approval
@@ -615,7 +611,6 @@ def start_warnings(
     return (
         sandbox_warnings(config)
         + sandbox_socket_warnings(config, environ)
-        + sandbox_off_warnings(config, protection)
         + network_warnings(config)
         + setting_source_warnings(config, workspace=workspace)
         + settings_file_sandbox_warnings(config, workspace=workspace)

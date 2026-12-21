@@ -3,21 +3,13 @@
   "escalations": [],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -30,15 +22,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -48,6 +37,7 @@
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-1",
       "seq": 0,
       "text": "Announcing.\n/arc #dev ready to merge",
@@ -55,6 +45,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "command": "make hi # calu:allow"
       },
@@ -68,6 +59,7 @@
     {
       "channel": "#dev",
       "created_at": "<TIME>",
+      "event": "arc.message",
       "id": 7,
       "kind": "say",
       "nick": "worker",
@@ -78,39 +70,10 @@
       "to": ""
     },
     {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "running"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "running"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "ALLOW",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -123,11 +86,7 @@
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "tool_call"
-    },
-    {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "system",
@@ -138,17 +97,14 @@
     {
       "agent_id": null,
       "content": "hi",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-3",
       "seq": 0,
       "text": "Done.",
@@ -157,6 +113,7 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Done.",
@@ -165,18 +122,9 @@
       "subtype": "success"
     },
     {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "checking"
-    },
-    {
       "channel": "#dev",
       "created_at": "<TIME>",
+      "event": "arc.message",
       "id": 5,
       "kind": "join",
       "nick": "alice",
@@ -189,6 +137,7 @@
     {
       "channel": "#dev",
       "created_at": "<TIME>",
+      "event": "arc.message",
       "id": 6,
       "kind": "say",
       "nick": "alice",
@@ -197,21 +146,28 @@
       "seq": 0,
       "text": "Please run tests first.",
       "to": ""
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-arc-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "checking",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

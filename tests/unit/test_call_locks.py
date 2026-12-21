@@ -497,7 +497,7 @@ async def test_an_edit_that_lands_while_a_command_waits_is_not_counted_as_its_ch
 async def test_a_hold_after_a_lock_wait_ends_within_the_hooks_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(tool_gate, "_gate_budget_s", lambda _session: 4.0)
+    monkeypatch.setattr(tool_gate, "DEFAULT_GATE_BUDGET_S", 4.0)
     monkeypatch.setattr(tool_gate, "LOCK_HOOK_MARGIN_S", 0.5)
     monkeypatch.setattr(gate_module, "HOLD_BUDGET_S", 2.0)
     workspace = tmp_path / "project"

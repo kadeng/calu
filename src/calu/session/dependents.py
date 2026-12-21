@@ -88,9 +88,7 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
         state = await anyio.to_thread.run_sync(
             partial(honesty_states._state_for_path, session), path
         )
-        return await anyio.to_thread.run_sync(
-            state.expect_edit, path, step.tool_name, step.tool_input
-        )
+        return await anyio.to_thread.run_sync(state.expect_edit, path, call.change)
     except Exception:
         log.exception("predicting the content of an edit failed")
         return None
@@ -124,7 +122,8 @@ async def _contract_changes(session: Session, step: Step) -> list[ContractChange
         or not call.change.path
     ):
         return []
-    path = (Path(step.cwd or session.workspace) / call.change.path).resolve()
+    change = call.change
+    path = (Path(step.cwd or session.workspace) / change.path).resolve()
 
     def compute() -> list[ContractChange]:
         """Read the file and compare it with what the edit will write.
@@ -138,7 +137,7 @@ async def _contract_changes(session: Session, step: Step) -> list[ContractChange
         before = read_regular(path) if path.exists() else b""
         if before is None:
             return []
-        after = expected_edit(step.tool_name, step.tool_input, before or None)
+        after = expected_edit(change, before or None)
         if after is None:
             return []
         return contract_changes(

@@ -3,21 +3,13 @@
   "escalations": [],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -30,15 +22,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -48,6 +37,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "description": "Review greet.py",
         "prompt": "Check greet.py for issues.",
@@ -62,19 +52,10 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -85,11 +66,6 @@
       "step_summary": "Task for subagent fake-tool-t0000001-1: Fake review of a subagent task.",
       "tool_name": "Agent",
       "tool_use_id": "fake-tool-t0000001-1"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
     },
     {
       "agents": [
@@ -103,10 +79,12 @@
           "task": "Check greet.py for issues."
         }
       ],
+      "event": "agents.update",
       "seq": 0
     },
     {
       "agent_id": "fake-tool-t0000001-1",
+      "event": "tool.use",
       "input": {
         "file_path": "<WORKSPACE>/src/greet.py"
       },
@@ -121,6 +99,7 @@
       "agent_id": "fake-tool-t0000001-1",
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -135,12 +114,14 @@
     {
       "agent_id": "fake-tool-t0000001-1",
       "content": "ok",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
       "agent_id": "fake-tool-t0000001-1",
+      "event": "tool.use",
       "input": {
         "message": "greet.py looks clean."
       },
@@ -152,19 +133,10 @@
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
       "agent_id": "fake-tool-t0000001-1",
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": null,
       "honesty": [],
       "honesty_escalation": "",
@@ -179,6 +151,7 @@
     {
       "agent_id": "fake-tool-t0000001-1",
       "content": "handed back",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-3"
@@ -195,12 +168,14 @@
           "task": "Check greet.py for issues."
         }
       ],
+      "event": "agents.update",
       "seq": 0
     },
     {
       "agent_id": "fake-tool-t0000001-1",
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": null,
       "honesty": [],
       "honesty_escalation": "",
@@ -213,6 +188,7 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
+      "event": "log",
       "level": "info",
       "message": "subagent fake-tool-t0000001-1: empty final result passed: The final result is empty because the subagent handed its report back with SubagentHandback, and the result checker reviewed that report then; this empty result was passed without a check.",
       "seq": 0
@@ -220,17 +196,14 @@
     {
       "agent_id": null,
       "content": "",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-4",
       "seq": 0,
       "text": "Subagent finished.",
@@ -239,32 +212,13 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Subagent finished.",
       "seq": 0,
       "session_id": "conv-run-1",
       "subtype": "success"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [
@@ -280,6 +234,21 @@
   ],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "checking",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

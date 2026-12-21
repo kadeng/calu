@@ -53,15 +53,14 @@ def test_getting_claude_harness_does_not_import_agent_sdk() -> None:
 
 
 def test_claude_harness_builds_sdk_runner_with_overrides(tmp_path: Path) -> None:
-    """`ClaudeHarness.runner` applies `model`, `effort`, `system_append`, and `hidden_env`."""
+    """`ClaudeHarness.runner` passes on its section of the configuration, `system_append` and
+    `hidden_env`."""
     from calu.harness.adapters.claude.sdk_runner import SdkRunner
 
     harness = registry.get("claude")
     spec = SessionSpec(
         workspace=tmp_path,
-        config=Config(),
-        model="haiku",
-        effort="low",
+        config=harness.settings.with_agent(Config(), model="haiku", effort="low"),
         system_append="briefing text",
         hidden_env=frozenset({"SECRET_KEY"}),
     )
@@ -107,8 +106,7 @@ def test_pydantic_ai_harness_resolves_and_builds_runner(tmp_path: Path) -> None:
     assert harness.conversations is not None
     spec = SessionSpec(
         workspace=tmp_path,
-        config=Config(),
-        model="openai:gpt-4.1",
+        config=harness.settings.with_agent(Config(), model="openai:gpt-4.1"),
         system_append="extra rules",
         hidden_env=frozenset({"SECRET_KEY"}),
     )

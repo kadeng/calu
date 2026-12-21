@@ -127,12 +127,16 @@ class ProjectSettings:
     checker definitions by name, `rules` the allow and deny lists of the project, and
     `temporary_rules` the temporary rules that may apply to a session of the project
     (`calu.temp_rules.for_project`: every conversation's; the session picks its own).
+    `network_policy` is what the project's commands may reach, None without a project. `config`
+    carries it out already, as far as each harness can (`SettingsBridge.with_network_policy`);
+    the start of a session warns about the rest (`SettingsBridge.network_gap`).
     """
 
     config: Config
     checkers: Mapping[str, CheckerDefinition] = field(default_factory=dict)
     rules: Rules = field(default_factory=lambda: Rules(Path.cwd()))
     temporary_rules: tuple[TemporaryRule, ...] = ()
+    network_policy: NetworkPolicy | None = None
 
     def instructions(self, name: str, default: str = "") -> str:
         """Return the instructions of one checker type.
@@ -215,10 +219,10 @@ class ConfigStore:
         if policy is not None:
             # The project's network policy shapes the sandbox the commands run in (D39). It
             # lives in its own column rather than in the settings, because it is a property of
-            # the project, not a value someone sets per session.
-            config = harness_registry.get(config.harness).settings.with_network_policy(
-                config, policy
-            )
+            # the project, not a value someone sets per session. Every harness's section gets
+            # it: which harness runs is decided per session, after these settings are loaded.
+            for name in harness_registry.known():
+                config = harness_registry.get(name).settings.with_network_policy(config, policy)
         seen = repr((project_id, policy, layers, sorted(checkers.items()), rule_rows, temporary))
         # A definition without a model of its own (an extra checker such as `honesty`) uses
         # the default model, which follows Bedrock mode (D194).
@@ -229,7 +233,11 @@ class ConfigStore:
         }
         self.fingerprint = hashlib.sha256(seen.encode()).hexdigest()
         return ProjectSettings(
-            config=config, checkers=checkers, rules=rules, temporary_rules=temporary
+            config=config,
+            checkers=checkers,
+            rules=rules,
+            temporary_rules=temporary,
+            network_policy=policy,
         )
 
     async def watch(

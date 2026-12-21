@@ -254,7 +254,7 @@ def _watches_ignored(session: Session, step: Step) -> bool:
         step: The tool call.
 
     Returns:
-        True for a shell command (`SHELL_TOOLS`) while `honesty.mode` is "enforce" and
+        True for a shell command while `honesty.mode` is "enforce" and
         `honesty.exclude_ignored` is off. With `honesty.exclude_ignored` on, the honesty
         checks leave every ignored file out (`ExcludedFiles`), so no such file is
         watched for a command that writes or runs it.
@@ -281,7 +281,7 @@ def _watch_ignored(session: Session, step: Step) -> None:
         session: The session.
         step: The shell command.
     """
-    command = str(step.tool_input.get("command", ""))
+    command = step.call.command_line
     roots = [session.workspace, *(checkout.root for checkout in session.checkouts.all())]
     cwd = Path(step.cwd or session.workspace)
     found = ignored_named(command, cwd, session.rules, roots)
@@ -322,7 +322,7 @@ def _ignored_at_gate(session: Session, step: Step) -> list[str]:
         UnicodeEncodeError: If the command holds a lone surrogate (`ignored_named` and
             `written_paths` both parse it).
     """
-    command = str(step.tool_input.get("command", ""))
+    command = step.call.command_line
     roots = [session.workspace, *(checkout.root for checkout in session.checkouts.all())]
     cwd = Path(step.cwd or session.workspace)
     found = ignored_named(command, cwd, session.rules, roots)

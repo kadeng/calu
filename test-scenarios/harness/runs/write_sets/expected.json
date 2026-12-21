@@ -3,21 +3,13 @@
   "escalations": [],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -30,15 +22,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -48,6 +37,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "command": "python3 mutate.py # calu:allow"
       },
@@ -59,19 +49,10 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "ALLOW",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -84,26 +65,13 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
+      "event": "log",
       "level": "warning",
       "message": "the command wrote 1 path(s) its summary did not mention: src/greet.py",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
+      "event": "log",
       "level": "warning",
       "message": "the write set of a command was refused and reverted: 1 path(s): changed: src/greet.py (20 bytes)",
       "seq": 0
@@ -111,16 +79,13 @@
     {
       "agent_id": null,
       "content": "wrote",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "system",
@@ -130,6 +95,7 @@
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-2",
       "seq": 0,
       "text": "Command finished.",
@@ -138,37 +104,33 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Command finished.",
       "seq": 0,
       "session_id": "conv-run-1",
       "subtype": "success"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "checking",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

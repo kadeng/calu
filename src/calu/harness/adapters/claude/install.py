@@ -60,18 +60,6 @@ class ClaudeInstallation:
         """
         return claude_path(configured)
 
-    def user_home(self, state_root: Path, uid: int) -> Path:
-        """Return the home directory calu allocates for a bare numeric `uid`.
-
-        Args:
-            state_root: Root of calu's state directory (e.g. `/var/lib/calu`).
-            uid: Numeric POSIX user id.
-
-        Returns:
-            `<state_root>/claude/<uid>`.
-        """
-        return state_root / "claude" / str(uid)
-
     def config_env(self, home: Path) -> dict[str, str]:
         """Return environment variables pointing Claude Code at `home`.
 

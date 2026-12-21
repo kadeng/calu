@@ -3,21 +3,13 @@
   "escalations": [],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -30,15 +22,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -48,6 +37,7 @@
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-1",
       "seq": 0,
       "text": "Turn 1 reply.",
@@ -56,6 +46,7 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Turn 1 reply.",
@@ -64,41 +55,13 @@
       "subtype": "success"
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "stopped"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -111,15 +74,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -129,6 +89,7 @@
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000002-1",
       "seq": 0,
       "text": "Turn 1 reply.",
@@ -137,6 +98,7 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Turn 1 reply.",
@@ -145,41 +107,13 @@
       "subtype": "success"
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "stopped"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -192,15 +126,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -210,6 +141,7 @@
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000003-1",
       "seq": 0,
       "text": "Turn 1 reply.",
@@ -218,32 +150,13 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Turn 1 reply.",
       "seq": 0,
       "session_id": "conv-orig",
       "subtype": "success"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-orig",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
@@ -252,6 +165,29 @@
     2
   ],
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped",
+    "starting",
+    "idle",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped",
+    "starting",
+    "idle",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

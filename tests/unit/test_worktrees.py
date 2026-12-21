@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 from calu.checkers import Step
-from calu.checkouts import Checkout, Checkouts, asks_for_worktree, parse_worktrees
+from calu.checkouts import Checkout, Checkouts, parse_worktrees
+from calu.harness import registry
 from calu.session import honesty_states, tool_gate
 
 pytestmark = pytest.mark.anyio
@@ -79,11 +80,15 @@ def worktree(root: Path, name: str) -> Path:
 def test_the_calls_that_make_a_worktree_are_recognised() -> None:
     """`EnterWorktree` and a subagent with isolation "worktree" make one; a subagent without
     isolation and a shell command do not count."""
-    assert asks_for_worktree("EnterWorktree", {"name": "wta"})
-    assert asks_for_worktree("Agent", {"prompt": "x", "isolation": "worktree"})
-    assert asks_for_worktree("Task", {"prompt": "x", "isolation": "worktree"})
-    assert not asks_for_worktree("Agent", {"prompt": "x"})
-    assert not asks_for_worktree("Bash", {"command": "git worktree add ../w"})
+    decode = registry.get("claude").tools.call
+    assert decode("EnterWorktree", {"name": "wta"}).makes_worktree
+    assert decode("Agent", {"prompt": "x", "isolation": "worktree"}).makes_worktree
+    assert decode("Task", {"prompt": "x", "isolation": "worktree"}).makes_worktree
+    assert not decode("Agent", {"prompt": "x"}).makes_worktree
+    assert not decode("Bash", {"command": "git worktree add ../w"}).makes_worktree
+    agy = registry.get("antigravity").tools.call
+    assert agy("invoke_subagent", {"Prompt": "x", "Workspace": "branch"}).makes_worktree
+    assert not agy("invoke_subagent", {"Prompt": "x"}).makes_worktree
 
 
 def test_u1_porcelain_is_parsed_with_branches_and_detached_heads() -> None:

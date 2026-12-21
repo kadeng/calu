@@ -654,17 +654,27 @@ class ModelSetParams(BaseModel):
 class ConversationSettingSetParams(BaseModel):
     """`conversation_settings.set`: change a setting for this conversation alone.
 
-    The settings of `calu.conversation_settings.KEYS`: `honesty.mode`, `honesty.judging`,
-    `claude.report_verbosity` and `claude.effort` ("default" for Claude Code's default). The
-    value applies to this session and is inherited by its resumes and forks; calu's stored
-    settings and other sessions are not changed. `value` None drops the conversation's own
-    value, so that the stored one applies again. The effort applies from the next start of
-    the conversation (a resume or a fork): Claude Code fixes it when a run starts. The change
-    goes into the session's audit log and reaches every client as
+    The settings of `calu.conversation_settings.KEYS`: `honesty.mode`, `honesty.judging`, and
+    `report_verbosity` and `effort` ("default" for the harness's own default) with the name of
+    the session's harness (`SessionSnapshot.harness`) in front. A key of another harness is
+    refused. The value applies to this session and is inherited by its resumes and forks;
+    calu's stored settings and other sessions are not changed. `value` None drops the
+    conversation's own value, so that the stored one applies again. The effort applies from
+    the next start of the conversation (a resume or a fork): a harness fixes it when a run
+    starts. The change goes into the session's audit log and reaches every client as
     `conversation_settings.changed`. Result: `ConversationSettingsInfo`.
     """
 
-    key: Literal["honesty.mode", "honesty.judging", "claude.report_verbosity", "claude.effort"]
+    key: Literal[
+        "honesty.mode",
+        "honesty.judging",
+        "claude.report_verbosity",
+        "claude.effort",
+        "antigravity.report_verbosity",
+        "antigravity.effort",
+        "pydantic_ai.report_verbosity",
+        "pydantic_ai.effort",
+    ]
     value: str | None = Field(default=None, max_length=40)
 
 
@@ -679,10 +689,10 @@ class ConversationSettingsInfo(BaseModel):
     honesty_judging: str = "units"
     """`honesty.judging` in force now."""
     report_verbosity: str = "default"
-    """`claude.report_verbosity` in force now."""
+    """The report level in force now (`<harness>.report_verbosity`)."""
     effort: str | None = None
-    """The effort of the running Claude Code process; None for Claude Code's default. The
-    effort in `own` can differ: it applies from the next start."""
+    """The effort of the running agent; None for the harness's default. The effort in `own`
+    can differ: it applies from the next start."""
 
 
 class PermissionModeSetParams(BaseModel):

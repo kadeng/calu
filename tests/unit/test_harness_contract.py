@@ -1,8 +1,9 @@
-"""Parametrised harness contract suite (T4, `harness-abstraction-design.md` sections 3.1 & 8).
+"""What every runner must do alike (T4, `harness-abstraction-design.md` sections 3.1 & 8).
 
-Runs the behavioral contracts of `calu.harness.api.Runner` against every adapter that has a
-scripted backend (currently `fake`; later `antigravity` with a scripted ACP server and
-`pydantic_ai` with Pydantic AI's test model). Writes only inside `tmp_path`.
+Runs contracts of `calu.harness.api.Runner` against the runners that can play a script: `fake`,
+`antigravity` with a scripted ACP server, `pydantic_ai` with a scripted model. What only one of
+them does is in `test_antigravity_runner.py` and `test_pydantic_ai_harness.py`. Writes only
+inside `tmp_path`.
 """
 
 import json
@@ -196,13 +197,11 @@ def _build_pydantic_ai_runner(workspace: Path, turns: list[list[dict[str, Any]]]
                 break
         return ModelResponse(parts=parts or [TextPart("")])
 
-    cfg = PydanticAiConfig(sandbox=False)
     return PydanticAiRunner(
         workspace,
-        cfg,
-        effective_model="test",
+        PydanticAiConfig(sandbox=False),
+        FunctionModel(_next_response),
         storage_root=workspace / ".pai_store",
-        model_override=FunctionModel(_next_response),
     )
 
 
@@ -285,10 +284,12 @@ async def test_contract_gate_decides_every_tool_call_and_deny_stops_execution(
     assert "forbidden command" in results[0].content
 
 
+@pytest.mark.parametrize("allow", [True, False])
 async def test_contract_ask_verdict_waits_for_human_answer(
-    tmp_path: Path, build_runner: RunnerBuilder
+    tmp_path: Path, build_runner: RunnerBuilder, allow: bool
 ) -> None:
-    """ASK delegates to `ToolGate.ask`, running on allow and stopping on deny."""
+    """After ASK the runner asks `ToolGate.ask`; the command runs if the person allows it, and
+    not if they refuse it."""
     marker = tmp_path / "allowed.txt"
     runner = build_runner(
         tmp_path,
@@ -304,7 +305,7 @@ async def test_contract_ask_verdict_waits_for_human_answer(
             ]
         ],
     )
-    gate = ContractGate(verdict=Verdict.ASK, ask_answer=HumanAnswer(allow=True))
+    gate = ContractGate(verdict=Verdict.ASK, ask_answer=HumanAnswer(allow=allow, message="no"))
     events: list[Event] = []
 
     async def sink(event: Event) -> None:
@@ -319,7 +320,10 @@ async def test_contract_ask_verdict_waits_for_human_answer(
 
     assert len(gate.pre_calls) == 1
     assert len(gate.ask_calls) == 1
-    assert marker.read_text(encoding="utf-8") == "hi"
+    assert marker.exists() == allow
+    assert [event.is_error for event in events if isinstance(event, ToolResult)] == [not allow]
+    (end,) = (event for event in events if isinstance(event, TurnResult))
+    assert end.result == "Done.", "the answer that is stored with the turn"
 
 
 async def test_contract_send_note_wakes_idle_and_reports_not_from_user(

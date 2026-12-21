@@ -108,6 +108,8 @@ class MemorySessionStore:
     """What `highest_turn` answers for a conversation, filled by a test."""
     run_settings: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
     """What `last_run_settings` answers for a conversation, filled by a test."""
+    run_harness: dict[str, str] = field(default_factory=dict)
+    """What `last_run_harness` answers for a conversation, filled by a test."""
     stored_settings: dict[str, object] = field(default_factory=dict)
     """What `conversation_settings` answers for a conversation, filled by a test."""
     own_settings: dict[str, str] = field(default_factory=dict)
@@ -424,6 +426,17 @@ class MemorySessionStore:
             `run_settings` of that conversation if a test filled it; else (None, None).
         """
         return self.run_settings.get(claude_session_id, (None, None))
+
+    async def last_run_harness(self, claude_session_id: str) -> str | None:
+        """Return the harness a conversation ran on last.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            `run_harness` of that conversation if a test filled it; else None.
+        """
+        return self.run_harness.get(claude_session_id)
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash.

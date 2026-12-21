@@ -366,13 +366,10 @@ def test_the_files_of_the_running_turn_are_held_until_it_ends(tmp_path: Path):
     turn.attach("s1", "idle", [])
     assert turn.event("session.state", {"state": "running"}) is False
     turn.event("edit.diff", {"tool_use_id": "t1", "path": "src/a.py", "before": "", "after": "x"})
-    turn.event(
-        "tool.use",
-        {"tool_use_id": "t2", "name": "Write", "input": {"file_path": str(tmp_path / "b.py")}},
-    )
-    turn.event("tool.use", {"tool_use_id": "t3", "name": "Bash", "input": {"command": "make"}})
+    turn.event("tool.use", {"tool_use_id": "t2", "kind": "edit", "path": str(tmp_path / "b.py")})
+    turn.event("tool.use", {"tool_use_id": "t3", "kind": "command"})
     turn.event("tool.files", {"tool_use_id": "t3", "files": [{"raw": "c", "path": "c.txt"}]})
-    turn.event("tool.use", {"tool_use_id": "t4", "name": "Read", "input": {"file_path": "r.py"}})
+    turn.event("tool.use", {"tool_use_id": "t4", "kind": "read", "path": "r.py"})
     assert [turn.held(p) for p in ("src/a.py", "b.py", "c.txt", "r.py", "other.py")] == [
         True,
         True,
@@ -420,7 +417,7 @@ def test_the_hints_attribute_changes_to_the_agent(tmp_path: Path):
     hints = turn.take_hints()
     assert hints.origin("a.py") == "agent" and hints.origin("b.py") == "other"
     # While a command runs, and in the look after it, every change is the agent's.
-    turn.event("tool.use", {"tool_use_id": "t2", "name": "Bash", "input": {}})
+    turn.event("tool.use", {"tool_use_id": "t2", "kind": "command"})
     assert turn.take_hints().origin("anything") == "agent"
     turn.event("tool.result", {"tool_use_id": "t2"})
     assert turn.take_hints().origin("anything") == "agent"

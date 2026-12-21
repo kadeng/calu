@@ -67,7 +67,7 @@ class ToolPolicy(BaseModel):
         """
         if call.name in self.overrides:
             return self.overrides[call.name]
-        if call.kind is ToolKind.COMMAND or Flag.ROUTE_COMMAND in call.flags:
+        if call.kind is ToolKind.COMMAND:
             return Route.COMMAND
         if call.kind is ToolKind.EDIT:
             return Route.EDIT
@@ -75,6 +75,8 @@ class ToolPolicy(BaseModel):
             return Route.QUESTION
         if Flag.UNCHECKED_BY_DEFAULT in call.flags:
             return Route.ALLOW
+        if Flag.ASKS_PERSON in call.flags:
+            return Route.ESCALATE
         return self.default
 
     def route(self, tool_name: str, harness: str = "claude") -> Route:

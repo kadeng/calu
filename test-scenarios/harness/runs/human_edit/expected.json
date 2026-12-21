@@ -3,14 +3,10 @@
   "escalations": [],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "baseline": "<HASH>",
       "baseline_source": "user",
       "clean": false,
+      "event": "honesty.update",
       "marks": [],
       "mode": "track",
       "recheck": [],
@@ -27,15 +23,12 @@
     },
     {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "log",
       "level": "info",
       "message": "honesty: your save of src/greet.py was checked: honest",
       "seq": 0
@@ -44,6 +37,7 @@
       "baseline": "<HASH>",
       "baseline_source": "user",
       "clean": true,
+      "event": "honesty.update",
       "marks": [],
       "mode": "track",
       "recheck": [],
@@ -55,16 +49,16 @@
       "unreviewed_all": false,
       "unreviewed_count": 0,
       "worktrees": []
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

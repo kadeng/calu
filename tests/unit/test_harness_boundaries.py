@@ -1,260 +1,218 @@
-"""AST boundary tests for the coding-harness abstraction (S0 / T5).
+"""calu's core knows no coding harness by its tools, its inputs, its settings or its package.
 
-Checks the five boundary rules from `agent/records/notes/harness-abstraction-design.md`
-sections 2 and 8:
+Each scanner reads the syntax trees of `src/calu` and reports the places that break one rule
+of `agent/records/notes/harness-abstraction-design.md` (sections 2 and 8):
 
-1. `sdk_isolation`: `claude_agent_sdk` is imported or looked up via `find_spec` only under
-   `calu.harness.adapters.claude`.
-2. `adapter_imports`: `calu.harness.adapters.*` is imported only by `calu.harness.registry`
-   and the composition roots `calu.config` and `calu.cli`.
-3. `quoted_tool_names`: Outside adapters (and `calu.checkers.policy` until S5), core modules
-   do not compare against or embed Claude Code tool-name literals.
-4. `tool_input_fields`: Outside adapters, core modules do not read Claude Code's raw
-   `tool_input` keys directly.
-5. `config_claude_access`: Outside adapters and composition roots, core modules do not access
-   `config.claude` attributes directly.
+    imports       an adapter or its SDK is imported outside the adapters
+    tool names    a string is exactly the name of one of Claude Code's tools
+    inputs        a key is read from a raw tool input; the core reads the decoded `ToolCall`
+    settings      the section `claude` of the configuration is read
+    harness       the harness "claude" is asked for by name
 
-Each rule has an `ENFORCED` flag that flips from False ("report" mode) to True ("fail" mode)
-as its corresponding refactoring step completes (S1 -> S8).
+The clients (`tui`, `web`, `acp`), the evaluation cases and the traces are not the core for the
+rules about tools: they show calls to a person, or write calls down. A place that is right as it
+is stands in `ALLOWED` with the reason. `test_the_scanners_find_what_they_are_for` plants each
+violation, because a scanner that finds nothing would pass every other test.
 """
 
 import ast
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SRC_ROOT = REPO_ROOT / "src" / "calu"
+import pytest
 
-# Flipped to True step-by-step as S1..S8 land:
-ENFORCE_SDK_ISOLATION = True  # enforced since S3b
-ENFORCE_ADAPTER_IMPORTS = True  # enforced since S3a
-ENFORCE_QUOTED_TOOL_NAMES = True  # enforced since S5
-ENFORCE_TOOL_INPUT_FIELDS = True  # enforced since S5
-ENFORCE_CONFIG_CLAUDE = True  # enforced since S7
+from calu.harness.adapters.claude.tool_docs import TOOL_DOCS
+from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
 
-CLAUDE_TOOL_NAMES = frozenset(
-    {
-        "Bash",
-        "Edit",
-        "Write",
-        "MultiEdit",
-        "NotebookEdit",
-        "NotebookRead",
-        "AskUserQuestion",
-        "SubagentHandback",
-        "EnterWorktree",
-        "ExitWorktree",
-        "RemoteTrigger",
-        "CronCreate",
-        "CronDelete",
-        "CronList",
-        "DesignSync",
-    }
-)
+SRC = Path(__file__).resolve().parents[2] / "src"
 
-CLAUDE_INPUT_FIELDS = frozenset(
-    {
-        "file_path",
-        "notebook_path",
-        "old_string",
-        "new_string",
-        "replace_all",
-        "run_in_background",
-        "dangerouslyDisableSandbox",
-    }
-)
+NOT_CORE = ("calu/tui/", "calu/web/", "calu/acp/", "calu/traces/", "calu/evals/")
+"""Packages that the rules about tools and inputs leave out."""
 
-ADAPTER_IMPORT_ALLOWLIST = frozenset(
-    {
-        "calu/harness/registry.py",
-        "calu/config.py",
-        "calu/cli.py",
-    }
-)
+TOOL_NAMES = CLAUDE_VOCABULARY.known_tools() | set(TOOL_DOCS)
+"""Claude Code's tools: those with a route of their own and those calu describes."""
+
+ALLOWED: dict[str, dict[str, str]] = {
+    "imports": {
+        "calu/harness/registry.py": "it finds the adapters",
+        "calu/config.py": "the configuration has a section per harness",
+        "calu/cli.py": "`calu wizard` runs Claude Code itself",
+    },
+    "tool names": {
+        "calu/context/foreign.py": "how Claude Code's own messages are told from the user's",
+        "calu/ide/question.py": "code questions are answered by Claude Code",
+        "calu/session/subagents.py": "the clients know the review of a result by this name",
+    },
+    "inputs": {
+        "calu/steps.py": "`diff` is the input of calu's own write-set step",
+        "calu/escalations.py": "`background` is the input of calu's own SubagentResult step",
+        "calu/ide/question.py": "an editor's lookup, not a session's call",
+    },
+    "settings": {
+        "calu/config.py": "it defines the section",
+        "calu/cli.py": "`calu wizard`, and Bedrock mode",
+        "calu/launch.py": "`LaunchSpec.claude` is a path",
+        "calu/ide/database.py": "the editor's settings",
+    },
+    "harness": {
+        "calu/asuser.py": "running as another user is a feature of Claude Code",
+        "calu/launch.py": "it starts Claude Code",
+        "calu/doctor.py": "its findings about Claude Code",
+        "calu/herd.py": "conversations started outside calu exist only for Claude Code",
+        "calu/web/start.py": "conversations started outside calu exist only for Claude Code",
+        "calu/ide/question.py": "code questions are answered by Claude Code",
+        "calu/session/core.py": "the default of `Session`",
+    },
+}
+"""Rule -> file -> why it may."""
+
+Scanner = Callable[[ast.AST], str]
+"""Says what a node does against a rule; "" if nothing."""
 
 
-def _iter_src_files() -> list[tuple[str, ast.Module]]:
-    """Parse every Python module under `src/calu`.
+def text_of(node: ast.AST | None) -> str:
+    """Return a string constant's value.
+
+    Args:
+        node: Any node.
 
     Returns:
-        Sorted list of `(relative_posix_path, ast_module)`.
+        The string; "" for every other node.
     """
-    parsed: list[tuple[str, ast.Module]] = []
-    for path in sorted(SRC_ROOT.rglob("*.py")):
-        rel = path.relative_to(REPO_ROOT / "src").as_posix()
-        parsed.append((rel, ast.parse(path.read_text(encoding="utf-8"), filename=rel)))
-    return parsed
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
 
 
-def _is_in_claude_adapter(rel: str) -> bool:
-    """Return True if `rel` lives under `calu/harness/adapters/claude/`."""
-    return rel.startswith("calu/harness/adapters/claude/")
+def name_of(node: ast.AST) -> str:
+    """Return the last name of an expression: `tool_input` for `step.tool_input`.
+
+    Args:
+        node: Any node.
+
+    Returns:
+        The name; "" for an expression without one.
+    """
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ""
 
 
-def _is_in_any_adapter(rel: str) -> bool:
-    """Return True if `rel` lives under `calu/harness/adapters/`."""
-    return rel.startswith("calu/harness/adapters/")
+def imports(node: ast.AST) -> str:
+    """Find an import of an adapter or of Claude's SDK, by statement or by name."""
+    modules: list[str] = []
+    if isinstance(node, ast.Import):
+        modules = [alias.name for alias in node.names]
+    elif isinstance(node, ast.ImportFrom) and node.module:
+        modules = [f"{node.module}.{alias.name}" for alias in node.names]
+    elif isinstance(node, ast.Call) and name_of(node.func) in ("import_module", "find_spec"):
+        modules = [text_of(argument) for argument in node.args]
+    found = [m for m in modules if m.startswith(("calu.harness.adapters", "claude_agent_sdk"))]
+    return f"imports {found[0]}" if found else ""
 
 
-def find_sdk_violations() -> list[str]:
-    """Return locations outside `calu.harness.adapters.claude` referencing `claude_agent_sdk`."""
-    violations: list[str] = []
-    for rel, tree in _iter_src_files():
-        if _is_in_claude_adapter(rel):
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name == "claude_agent_sdk" or alias.name.startswith(
-                        "claude_agent_sdk."
-                    ):
-                        violations.append(f"{rel}:{node.lineno} import {alias.name}")
-            elif isinstance(node, ast.ImportFrom):
-                if node.module and (
-                    node.module == "claude_agent_sdk" or node.module.startswith("claude_agent_sdk.")
-                ):
-                    violations.append(f"{rel}:{node.lineno} from {node.module}")
-            elif isinstance(node, ast.Call):
-                if (
-                    isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "find_spec"
-                    and node.args
-                    and isinstance(node.args[0], ast.Constant)
-                    and node.args[0].value == "claude_agent_sdk"
-                ):
-                    violations.append(f"{rel}:{node.lineno} find_spec('claude_agent_sdk')")
-    return violations
+def tool_names(node: ast.AST) -> str:
+    """Find the name of a tool, wherever the string stands."""
+    return f"names the tool {text_of(node)}" if text_of(node) in TOOL_NAMES else ""
 
 
-def find_adapter_import_violations() -> list[str]:
-    """Return locations importing `calu.harness.adapters.*` outside allowed composition roots."""
-    violations: list[str] = []
-    for rel, tree in _iter_src_files():
-        if _is_in_any_adapter(rel) or rel in ADAPTER_IMPORT_ALLOWLIST:
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.startswith("calu.harness.adapters"):
-                        violations.append(f"{rel}:{node.lineno} import {alias.name}")
-            elif isinstance(node, ast.ImportFrom):
-                if node.module and node.module.startswith("calu.harness.adapters"):
-                    violations.append(f"{rel}:{node.lineno} from {node.module}")
-    return violations
-
-
-def find_quoted_tool_name_violations() -> list[str]:
-    """Return core locations (outside adapters and clients) using Claude tool-name literals."""
-    violations: list[str] = []
-    # Front-end clients keep tool-name heuristics until Phase 2 (design section 4.4 / 7).
-    client_prefixes = (
-        "calu/tui/",
-        "calu/web/",
-        "calu/acp/",
-        "calu/traces/",
-        "calu/evals/",
+def inputs(node: ast.AST) -> str:
+    """Find a key read from something called `tool_input`, or from a call's `raw`."""
+    if isinstance(node, ast.Subscript):
+        source, key = node.value, text_of(node.slice)
+    elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
+        source, key = node.func.value, text_of(node.args[0]) if node.func.attr == "get" else ""
+    else:
+        return ""
+    raw = name_of(source) == "tool_input" or (
+        isinstance(source, ast.Attribute) and source.attr == "raw"
     )
-    for rel, tree in _iter_src_files():
-        if _is_in_any_adapter(rel) or rel.startswith(client_prefixes):
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Compare):
-                for item in (node.left, *node.comparators):
-                    if isinstance(item, ast.Constant) and item.value in CLAUDE_TOOL_NAMES:
-                        violations.append(f"{rel}:{node.lineno} compares {item.value!r}")
-    return violations
+    return f"reads {key!r}" if key and raw else ""
 
 
-def find_tool_input_field_violations() -> list[str]:
-    """Return core locations reading Claude tool-input keys by string literal."""
-    violations: list[str] = []
-    client_prefixes = (
-        "calu/tui/",
-        "calu/web/",
-        "calu/acp/",
-        "calu/traces/",
-        "calu/evals/",
+def settings(node: ast.AST) -> str:
+    """Find an access to the section `claude`, by attribute or by name."""
+    by_name = (
+        isinstance(node, ast.Call)
+        and name_of(node.func) == "getattr"
+        and "claude" in [text_of(argument) for argument in node.args]
     )
-    for rel, tree in _iter_src_files():
-        if _is_in_any_adapter(rel) or rel.startswith(client_prefixes):
+    by_attribute = isinstance(node, ast.Attribute) and node.attr == "claude"
+    return "reads the section claude" if by_name or by_attribute else ""
+
+
+def harness(node: ast.AST) -> str:
+    """Find `registry.get("claude")`."""
+    asks = (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and name_of(node.func.value).endswith("registry")
+        and [text_of(argument) for argument in node.args] == ["claude"]
+    )
+    return "asks for the harness claude" if asks else ""
+
+
+SCANNERS: dict[str, Scanner] = {
+    "imports": imports,
+    "tool names": tool_names,
+    "inputs": inputs,
+    "settings": settings,
+    "harness": harness,
+}
+
+
+def core_files(rule: str) -> Iterator[Path]:
+    """List the files a rule holds for.
+
+    Args:
+        rule: The rule.
+
+    Yields:
+        Every module of calu outside the adapters, without `NOT_CORE` for the rules about
+        tools.
+    """
+    for path in sorted((SRC / "calu").rglob("*.py")):
+        name = path.relative_to(SRC).as_posix()
+        if name.startswith("calu/harness/adapters/"):
             continue
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "get"
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value in CLAUDE_INPUT_FIELDS
-            ):
-                violations.append(f"{rel}:{node.lineno} .get({node.args[0].value!r})")
-            elif (
-                isinstance(node, ast.Subscript)
-                and isinstance(node.slice, ast.Constant)
-                and node.slice.value in CLAUDE_INPUT_FIELDS
-            ):
-                violations.append(f"{rel}:{node.lineno} [{node.slice.value!r}]")
-    return violations
-
-
-def find_config_claude_violations() -> list[str]:
-    """Return core locations accessing `.claude` on a config object directly."""
-    violations: list[str] = []
-    allow = {
-        "calu/config.py",
-        "calu/cli.py",
-        "calu/launch.py",  # LaunchSpec.claude is the executable path, not Config.claude
-        "calu/web/settings.py",
-        "calu/ide/database.py",
-    }
-    for rel, tree in _iter_src_files():
-        if _is_in_any_adapter(rel) or rel in allow:
+        if rule in ("tool names", "inputs") and name.startswith(NOT_CORE):
             continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and node.attr == "claude":
-                violations.append(f"{rel}:{node.lineno} .claude")
-    return violations
+        yield path
 
 
-def test_boundary_sdk_isolation() -> None:
-    """`claude_agent_sdk` is imported or probed only inside `calu.harness.adapters.claude`."""
-    found = find_sdk_violations()
-    if ENFORCE_SDK_ISOLATION:
-        assert found == [], "claude_agent_sdk referenced outside Claude adapter:\n" + "\n".join(
-            found
-        )
-    else:
-        assert found, "scanner sanity check: pre-refactoring SDK references should be detected"
+@pytest.mark.parametrize("rule", SCANNERS)
+def test_the_core_keeps_the_rule(rule: str) -> None:
+    """No file breaks the rule but those that may, and each of those still needs to."""
+    found: dict[str, list[str]] = {}
+    for path in core_files(rule):
+        name = path.relative_to(SRC).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if said := SCANNERS[rule](node):
+                found.setdefault(name, []).append(f"{name}:{getattr(node, 'lineno', 0)} {said}")
+    broken = [line for name, lines in found.items() if name not in ALLOWED[rule] for line in lines]
+    assert broken == []
+    assert set(ALLOWED[rule]) - set(found) == set(), "exceptions that nothing needs any more"
 
 
-def test_boundary_adapter_imports() -> None:
-    """`calu.harness.adapters.*` is imported only by registry and composition roots."""
-    found = find_adapter_import_violations()
-    if ENFORCE_ADAPTER_IMPORTS:
-        assert found == [], "adapter imported outside allowed roots:\n" + "\n".join(found)
-
-
-def test_boundary_quoted_tool_names() -> None:
-    """Core modules do not compare against Claude Code tool-name literals."""
-    found = find_quoted_tool_name_violations()
-    if ENFORCE_QUOTED_TOOL_NAMES:
-        assert found == [], "Claude tool-name literals in core:\n" + "\n".join(found)
-    else:
-        assert found, "scanner sanity check: pre-refactoring tool literals should be detected"
-
-
-def test_boundary_tool_input_fields() -> None:
-    """Core modules do not read Claude Code raw `tool_input` field names."""
-    found = find_tool_input_field_violations()
-    if ENFORCE_TOOL_INPUT_FIELDS:
-        assert found == [], "Claude tool_input field reads in core:\n" + "\n".join(found)
-    else:
-        assert found, "scanner sanity check: pre-refactoring field reads should be detected"
-
-
-def test_boundary_config_claude_access() -> None:
-    """Core modules read/write Claude settings through `SettingsBridge`, not `config.claude`."""
-    found = find_config_claude_violations()
-    if ENFORCE_CONFIG_CLAUDE:
-        assert found == [], "direct .claude access in core:\n" + "\n".join(found)
-    else:
-        assert found, "scanner sanity check: pre-refactoring .claude reads should be detected"
+@pytest.mark.parametrize(
+    ("rule", "code"),
+    [
+        ("imports", "import claude_agent_sdk"),
+        ("imports", "from calu.harness.adapters.claude import harness"),
+        ("imports", "from calu.harness import adapters"),
+        ("imports", "importlib.import_module('calu.harness.adapters.claude')"),
+        ("imports", "find_spec('claude_agent_sdk')"),
+        ("tool names", "step.tool_name == 'Ba' 'sh'"),
+        ("tool names", "step.tool_name in ('Bash', 'Edit')"),
+        ("tool names", "SHELL = frozenset({'Bash'})"),
+        ("tool names", "match name:\n    case 'Read':\n        pass"),
+        ("inputs", "step.tool_input.get('command')"),
+        ("inputs", "tool_input['edits']"),
+        ("inputs", "call.raw.get('prompt', '')"),
+        ("settings", "config.claude.model"),
+        ("settings", "getattr(config, 'claude')"),
+        ("harness", "harness_registry.get('claude').tools"),
+    ],
+)
+def test_the_scanners_find_what_they_are_for(rule: str, code: str) -> None:
+    """Each planted violation is found by the scanner of its rule."""
+    assert any(SCANNERS[rule](node) for node in ast.walk(ast.parse(code)))

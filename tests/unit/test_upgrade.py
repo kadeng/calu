@@ -459,24 +459,24 @@ def test_offer_harnesses_under_root_drops_to_sudo_user_or_skips(tmp_path: Path) 
     assert calls == ["https://antigravity.google/cli/install.sh alice"]
 
 
-def test_clear_stale_commands_covers_calu_hook(tmp_path: Path) -> None:
-    """`clear_stale_commands` removes stale symlinks into `ROOT_HOME` for `calu`,
-    `calu-claude`, and `calu-hook`, and refuses a foreign `calu-hook`."""
+def test_clear_stale_commands_removes_calus_links_only(tmp_path: Path) -> None:
+    """Links into `ROOT_HOME`, left by an installation that broke off, are removed for both of
+    calu's commands. A file of the same name that is not calu's stops the script and stays."""
     root_home = tmp_path / "root_home"
     root_bin = tmp_path / "root_bin"
     root_home.mkdir()
     root_bin.mkdir()
-    for name in ("calu", "calu-claude", "calu-hook"):
+    for name in ("calu", "calu-claude"):
         (root_bin / name).symlink_to(root_home / "calu" / "bin" / name)
     functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
     body = f'{functions}\nROOT_HOME="{root_home}"\nROOT_BIN="{root_bin}"\nclear_stale_commands\n'
     done = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
-    for name in ("calu", "calu-claude", "calu-hook"):
+    for name in ("calu", "calu-claude"):
         assert not (root_bin / name).exists() and not (root_bin / name).is_symlink()
 
-    foreign = root_bin / "calu-hook"
+    foreign = root_bin / "calu-claude"
     foreign.write_text("#!/bin/sh\n")
     refused = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False)
     assert refused.returncode != 0
-    assert "calu-hook" in refused.stderr and foreign.exists()
+    assert "calu-claude" in refused.stderr and foreign.exists()

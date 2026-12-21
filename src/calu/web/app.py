@@ -2588,13 +2588,10 @@ async def waiting_json(request: Request, state: _State) -> Response:
         if index == 0:
             context = await herd.escalation_context(state.db, row.id)
             entry["rendered"] = str(context.get("rendered") or row.rendered)
-            tool_input = context.get("tool_input")
-            tool_name = str(context.get("tool_name"))
-            if tool_name == "Bash" and isinstance(tool_input, dict):
-                entry["command"] = str(tool_input.get("command") or "")
-            if tool_name == "AskUserQuestion" and isinstance(tool_input, dict):
-                asked = tool_input.get("questions")
-                entry["questions"] = asked if isinstance(asked, list) else []
+            call = herd.escalated_call(context)
+            if call is not None:
+                entry["command"] = call.command_line
+                entry["questions"] = [question.for_clients() for question in call.questions]
         found.append(entry)
     return JSONResponse({"escalations": found})
 
@@ -2605,7 +2602,7 @@ async def resolve_json(request: Request, state: _State) -> Response:
     "Remember this command" adds an **exactly anchored** allow or deny rule for the command line
     that was escalated (`^...$` with every regular-expression character escaped), so it can
     never match more than the command a human just judged. The rule is added only when the
-    `remember` text of the request equals the escalated Bash command that is stored with the
+    `remember` text of the request equals the escalated shell command that is stored with the
     escalation; any other text is refused with a warning in the log, and the decision itself is
     still recorded. An answer to a question of the agent adds no rule; its `remember` text is
     ignored. A broader pattern is a deliberate act and belongs in `calu rules add`.
@@ -2632,9 +2629,8 @@ async def resolve_json(request: Request, state: _State) -> Response:
     escalated = ""
     if command:
         context = await herd.escalation_context(state.db, escalation_id)
-        tool_input = context.get("tool_input")
-        if context.get("tool_name") == "Bash" and isinstance(tool_input, dict):
-            escalated = str(tool_input.get("command") or "")
+        call = herd.escalated_call(context)
+        escalated = "" if call is None else call.command_line
     if not await herd.resolve(state.db, escalation_id, decision, note, actor=herd.caller()):
         return JSONResponse({"ok": False, "message": "it is not open any more"}, status_code=400)
     remembered = ""

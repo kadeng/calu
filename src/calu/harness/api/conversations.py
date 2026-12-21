@@ -140,17 +140,3 @@ class ConversationArchive(Protocol):
             Extracted `TurnText` items, oldest first.
         """
         ...
-
-    def normalize_id(self, session_id: str) -> str:
-        """Validate and normalize a conversation id for this harness.
-
-        Args:
-            session_id: Raw conversation id supplied by a user or client.
-
-        Returns:
-            Normalized id string.
-
-        Raises:
-            ValueError: If `session_id` is not a valid id for this harness.
-        """
-        ...

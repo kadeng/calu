@@ -10,14 +10,11 @@ from calu.harness.api.conversations import (
     unwitnessed_turn,
 )
 from calu.harness.api.harness import (
-    UNSET,
-    AgentSettings,
+    BriefingTerms,
     Capabilities,
-    Finding,
     Harness,
     Installation,
     SessionSpec,
-    SettingsBridge,
 )
 from calu.harness.api.runner import (
     NOT_FROM_USER,
@@ -38,6 +35,7 @@ from calu.harness.api.runner import (
     Verdict,
     joined_run,
 )
+from calu.harness.api.settings import UNSET, AgentSettings, SettingsBridge
 from calu.harness.api.tools import (
     AgentCall,
     Command,
@@ -59,13 +57,13 @@ __all__ = [
     "UNSET",
     "AgentCall",
     "AgentSettings",
+    "BriefingTerms",
     "Capabilities",
     "Command",
     "ConversationArchive",
     "EventSink",
     "FileChange",
     "FileRead",
-    "Finding",
     "Flag",
     "Fork",
     "ForkRefused",

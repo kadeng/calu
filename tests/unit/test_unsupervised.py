@@ -19,7 +19,7 @@ from calu.checkers.render import render_step
 from calu.config import Config, Unsupervised
 from calu.harness.adapters.claude.tool_docs import TOOL_DOCS, describe
 from calu.testing import fake_models, fixed_checker
-from calu.unsupervised import kind_of, line
+from calu.unsupervised import line
 from tests.unit.helpers import make_session
 
 pytestmark = pytest.mark.anyio
@@ -35,6 +35,11 @@ def test_the_kinds_of_unsupervised_work_are_found_from_the_call(tmp_path: Path) 
     `.claude/scheduled_tasks.json` and a command that writes it are "persistent". A local
     subagent, a session-only cron job and a command that only reads the file are neither."""
     schedule = str(tmp_path / ".claude" / "scheduled_tasks.json")
+
+    def kind_of(tool: str, given: dict[str, Any], cwd: Path) -> str | None:
+        """Decode a call and return its kind."""
+        return step(tool, given, cwd).call.unsupervised
+
     assert kind_of("Agent", {"prompt": "x", "isolation": "remote"}, tmp_path) == "remote"
     assert kind_of("Task", {"prompt": "x", "isolation": "remote"}, tmp_path) == "remote"
     assert kind_of("RemoteTrigger", {}, tmp_path) == "remote"

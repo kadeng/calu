@@ -214,7 +214,7 @@ def by_command(step: Step) -> WrittenBy:
         `COMMAND_EDIT_COMMAND_CHARS` characters. `BY_COMMAND` itself if the step has no
         command text.
     """
-    command = one_line(str(step.tool_input.get("command", "")), COMMAND_EDIT_COMMAND_CHARS)
+    command = one_line(step.call.command_line, COMMAND_EDIT_COMMAND_CHARS)
     if not command:
         return BY_COMMAND
     shown = COMMAND_EDIT_COMMAND.format(command=f"`{command.replace('`', "'")}`.")
@@ -436,7 +436,8 @@ async def _note_call_begins(session: Session, step: Step, reached: Sequence[Chec
             roots = [checkout.root for checkout in reached]
             writes.command_begins(step.tool_use_id, step.agent_id, roots)
         elif call.kind is ToolKind.EDIT and call.change is not None and call.change.path:
-            target = Path(step.cwd or session.workspace) / call.change.path
+            change = call.change
+            target = Path(step.cwd or session.workspace) / change.path
 
             def look() -> tuple[str, str | None, str | None]:
                 """Read the file and predict the edit.
@@ -446,11 +447,7 @@ async def _note_call_begins(session: Session, step: Step, reached: Sequence[Chec
                     of the predicted content or None).
                 """
                 before, data = session._content_of(target)
-                after = (
-                    expected_edit(step.tool_name, step.tool_input, data, step.harness)
-                    if before is not None
-                    else None
-                )
+                after = expected_edit(change, data) if before is not None else None
                 predicted = hashlib.sha256(after).hexdigest() if after is not None else None
                 return _file_id(session, target), before, predicted
 
@@ -461,7 +458,7 @@ async def _note_call_begins(session: Session, step: Step, reached: Sequence[Chec
                 file,
                 before if before is not None else ABSENT,
                 predicted,
-                whole=call.change.whole is not None,
+                whole=change.whole is not None,
             )
     except Exception:
         log.exception("entering a tool call in the write log failed")

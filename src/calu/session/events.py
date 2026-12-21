@@ -25,7 +25,7 @@ from calu.checkers import Step
 from calu.checkers.appeal import APPEAL_MARKER
 from calu.context import StepRecord, TurnRecord
 from calu.context.narrator import ClaudeOutput
-from calu.file_reads import reads_of_call
+from calu.file_reads import reads_of
 from calu.files import command_files
 from calu.harness.api import Runner, ToolCall, ToolKind
 from calu.protocol.messages import (
@@ -262,16 +262,11 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 del outputs[:-MAX_PENDING_OUTPUTS]
             case ToolUse():
                 decoded = session._harness.tools.call(event.name, event.input, session.workspace)
-                primary_path = (
-                    decoded.change.path
-                    if decoded.change is not None and decoded.change.path
-                    else (decoded.paths[0].path if decoded.paths else "")
-                )
                 event = event.model_copy(
                     update={
                         "kind": decoded.kind.value,
                         "subject": decoded.subject,
-                        "path": primary_path,
+                        "path": decoded.path,
                     }
                 )
                 if decoded.kind is ToolKind.AGENT_START and decoded.agent is not None:
@@ -479,7 +474,7 @@ async def _note_reads(session: Session, event: ToolUse, call: ToolCall) -> None:
         call: Decoded `ToolCall`.
     """
     try:
-        reads = await anyio.to_thread.run_sync(reads_of_call, call, session.workspace)
+        reads = await anyio.to_thread.run_sync(reads_of, call, session.workspace)
     except Exception:
         log.exception("finding the reads of a tool call failed")
         return
@@ -660,7 +655,8 @@ def _escalation_row_context(session: Session, step: Step, rendered: str) -> dict
     to reproduce the step later (`calu.evals.cases`):
 
     - the rendered step;
-    - the tool name and the tool input with workspace-relative paths;
+    - the harness, the tool name and the tool input with workspace-relative paths;
+    - the kind and the subject of the call (`ToolCall`), for lists that decode nothing;
     - the id of the agent that made the call;
     - the current content of the file an edit would change;
     - the diff a commit would record, if the step is a commit;
@@ -675,10 +671,15 @@ def _escalation_row_context(session: Session, step: Step, rendered: str) -> dict
     Returns:
         The context, as `SessionStore.open_escalation` stores it.
     """
+    given = workspace_relative_input(step, session.workspace)
+    call = session._harness.tools.call(step.tool_name, given)
     return {
         "rendered": rendered,
+        "harness": step.harness,
         "tool_name": step.tool_name,
-        "tool_input": workspace_relative_input(step.tool_input, session.workspace),
+        "tool_input": given,
+        "kind": call.kind.value,
+        "subject": call.subject,
         "agent_id": step.agent_id,
         "files": files_before(step, session.workspace),
         "changeset": session._run_state.peek(step.tool_use_id or "").changeset or "",

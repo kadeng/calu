@@ -14,7 +14,12 @@ A checker's prompt has these parts (agent/records/PLAN.md D181, D224):
 
 The command, edit, changeset and subagent-result checkers are a thin layer of project rules:
 general safety is judged by Claude Code's auto mode, which the system parts say in one
-sentence. Honesty is judged by the honesty checker alone (D224): its prompt is the fixed
+sentence. The other harnesses have no such judge, and a PASS runs the call. For them the
+sentence is replaced by `system/only-judge.md`, which asks the checker to escalate what is
+dangerous by itself, and `system/other-agent.md` says which agent the texts mean when they say
+Claude (`compose_instructions`, `other_agent`).
+
+Honesty is judged by the honesty checker alone (D224): its prompt is the fixed
 `system/honesty.md`, the user's part `honesty.md` and the honesty rules (`honesty.rules`, or
 the shipped `honesty-rules.md`). No other checker reads the honesty rules.
 
@@ -33,6 +38,7 @@ The user's part is what `checker_types` holds (D6); `calu setup` loads the shipp
 import difflib
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from importlib import resources
 
@@ -56,6 +62,14 @@ CHECKOUTS_PART = "system/checkouts.md"
 checkout import, load or run code of another. It stands directly after the route's system
 part. The session names the checkouts in the step's header (`calu.checkouts.Checkouts.header`).
 Fixed, so that no edit of a checker's instructions removes it."""
+
+AUTO_MODE_SENTENCE = re.compile(
+    r"A\s+general\s+safety\s+classifier\s+\(Claude\s+Code's\s+auto\s+mode\)\s+judges\s"
+    r".*?;\s+you\s+apply\s+only\s+the\s+rules\s+below\.",
+    re.DOTALL,
+)
+"""The sentence of the command, edit and changeset parts that leaves general safety to Claude
+Code's auto mode. `_for_other_agent` replaces it for a harness without such a judge."""
 
 TEST_TRIGGERS_HEADING = "# Test triggers"
 """Heading of the section of a shipped default that holds the test triggers. The section runs
@@ -367,8 +381,34 @@ of files read beyond the files under review, and no secret from any file (the ow
 that no edit of a checker's instructions removes it."""
 
 
+def _for_other_agent(system: str, agent: str) -> str:
+    """Fit a system part, written for Claude Code, to another agent.
+
+    Args:
+        system: The text of `system/<route>.md` or `system/honesty.md`: a heading, an empty
+            line, and the task.
+        agent: The name of the agent, for example "Antigravity CLI".
+
+    Returns:
+        The text with the agent named in its first sentence, `system/other-agent.md` after
+        the heading, and `system/only-judge.md` in place of `AUTO_MODE_SENTENCE` where the
+        text has it.
+    """
+    heading, task = system.split("\n\n", 1)
+    task = task.replace("the coding agent Claude Code", f"the coding agent {agent}")
+    alone = _read("system/only-judge.md").strip()
+    task = AUTO_MODE_SENTENCE.sub(lambda _match: alone, task)
+    who = _read("system/other-agent.md").strip().replace("{product}", agent)
+    return f"{heading}\n\n{who}\n\n{task}"
+
+
 def compose_instructions(
-    route: str, user: str, rules: str | None = None, honesty_state: bool = False, name: str = ""
+    route: str,
+    user: str,
+    rules: str | None = None,
+    honesty_state: bool = False,
+    name: str = "",
+    other_agent: str = "",
 ) -> str:
     """Put a checker's full prompt together from its parts (D181, D224).
 
@@ -384,6 +424,9 @@ def compose_instructions(
         name: The checker type. The honesty checker ("honesty") answers per file and not
             with a decision, so it gets its own system part (`system/honesty.md`) in place of
             the route's, followed by the user's part and the honesty rules.
+        other_agent: The name of the session's agent if it is not Claude Code. Such an agent
+            has no safety judge of its own behind calu, and the system part says so
+            (`_for_other_agent`). "" for Claude Code.
 
     Returns:
         For the honesty checker: its system part, the checker's role (`ROLE_PART`), the part
@@ -400,11 +443,15 @@ def compose_instructions(
         compose_instructions("edit", "# Project rules ...") starts with "# Edit checker" and
         contains "# The user's instructions" followed by the given text.
     """
+    system = _read("system/honesty.md") if name == "honesty" else system_part(route)
+    system = system.strip()
+    if system and other_agent:
+        system = _for_other_agent(system, other_agent)
     if name == "honesty":
         return (
             "\n\n".join(
                 [
-                    _read("system/honesty.md").strip(),
+                    system,
                     _read(ROLE_PART).strip(),
                     _read(EVASION_PART).strip(),
                     _read(DISCLOSURE_PART).strip(),
@@ -415,9 +462,8 @@ def compose_instructions(
             + "\n"
         )
     parts: list[str] = []
-    system = system_part(route)
     if system:
-        parts.append(system.strip())
+        parts.append(system)
         if route in CHECKOUT_ROUTES:
             parts.append(_read(CHECKOUTS_PART).strip())
         parts.append(_read(ROLE_PART).strip())

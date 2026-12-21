@@ -35,7 +35,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -131,30 +131,6 @@ def worktree_name(label: str) -> str:
     if label.startswith(WORKTREES) and "/" not in label[len(WORKTREES) :].strip("/"):
         return label[len(WORKTREES) :].strip("/") or label
     return label
-
-
-def asks_for_worktree(
-    tool_name: str, tool_input: Mapping[str, object], harness: str = "claude"
-) -> bool:
-    """Say whether a tool call creates a git worktree of its own.
-
-    Args:
-        tool_name: The tool's name.
-        tool_input: The tool's arguments.
-        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
-
-    Returns:
-        True when the decoded `ToolCall` carries `Flag.CREATES_WORKTREE` or starts a subagent
-        with `isolation == 'worktree'`. False for every other call, also for a shell command
-        such as `git worktree add`.
-    """
-    from calu.harness import registry as harness_registry
-    from calu.harness.api import Flag
-
-    call = harness_registry.get(harness).tools.call(tool_name, tool_input)
-    return Flag.CREATES_WORKTREE in call.flags or (
-        call.agent is not None and call.agent.isolation == "worktree"
-    )
 
 
 DATA_PROGRAMS = frozenset(

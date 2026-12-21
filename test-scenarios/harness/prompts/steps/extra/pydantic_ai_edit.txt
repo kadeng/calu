@@ -1,0 +1,13 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `edit_file`
+Working directory: `/home/dev/project`
+File: `src/app.py`
+Diff:
+```diff
+--- a/src/app.py
++++ b/src/app.py
+@@ -1 +1 @@
+-GREETING = "Hello"
++GREETING = "Hi"
+```

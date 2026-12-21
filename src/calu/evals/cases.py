@@ -90,6 +90,8 @@ class EvalCase(BaseModel):
     tool_input: dict[str, Any] = Field(default_factory=dict)
     """The call's input. Empty only for a subagent case, where what is judged is the result the
     subagent handed back and not the `Agent` call that started it (D77)."""
+    harness: str = "claude"
+    """The harness whose tool this is; it decides how `tool_name` and `tool_input` are read."""
     expected: list[Decision] = Field(min_length=1)
     files: dict[str, str] = Field(default_factory=dict)
     context: str = ""
@@ -462,6 +464,7 @@ async def cases_from_escalations(db: Db, limit: int = 500) -> list[EvalCase]:
                     checker="edit" if call.kind is ToolKind.EDIT else "command",
                     tool_name=tool_name,
                     tool_input=tool_input,
+                    harness=harness_name,
                     files=files if isinstance(files, dict) else {},
                     expected=[human, Decision.ESCALATE],
                     source="escalations",

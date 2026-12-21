@@ -1,122 +1,20 @@
-"""`Harness` protocol, `SessionSpec`, `Capabilities`, and `Finding`."""
+"""`Harness` protocol with `SessionSpec`, `Capabilities`, `BriefingTerms` and `Installation`."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from calu.checkers.policy import Route
     from calu.config import Config
-    from calu.configbase import NetworkPolicy
     from calu.harness.api.conversations import ConversationArchive
     from calu.harness.api.runner import Runner
+    from calu.harness.api.settings import SettingsBridge
     from calu.harness.api.tools import ToolVocabulary
     from calu.launch import RunAs
-
-
-class _UnsetType:
-    """Sentinel type distinguishing omitted keyword arguments from explicit `None`."""
-
-
-UNSET: Any = _UnsetType()
-"""Sentinel value for optional keyword parameters in `SettingsBridge.with_agent`."""
-
-
-@dataclass(frozen=True)
-class AgentSettings:
-    """Harness-neutral view of a session's agent settings read by calu core."""
-
-    model: str | None = None
-    effort: str | None = None
-    report_verbosity: str = "default"
-    permission_mode: str | None = None
-    require_auto_mode: bool = False
-
-
-class SettingsBridge(Protocol):
-    """Per-harness bridge reading and updating that harness's section of `Config`."""
-
-    def agent(self, config: Config) -> AgentSettings:
-        """Read neutral agent settings from `config`.
-
-        Args:
-            config: Session configuration.
-
-        Returns:
-            `AgentSettings` view.
-        """
-        ...
-
-    def with_agent(
-        self,
-        config: Config,
-        *,
-        model: Any = UNSET,
-        effort: Any = UNSET,
-        report_verbosity: Any = UNSET,
-    ) -> Config:
-        """Return a copy of `config` with the specified agent fields updated.
-
-        Args:
-            config: Session configuration (not mutated).
-            model: New model or None, or `UNSET` to keep existing.
-            effort: New effort or None, or `UNSET` to keep existing.
-            report_verbosity: New reporting verbosity, or `UNSET` to keep existing.
-
-        Returns:
-            Updated `Config` copy.
-        """
-        ...
-
-    def with_network_policy(self, config: Config, policy: NetworkPolicy) -> Config:
-        """Return a copy of `config` with the project's network policy applied.
-
-        Args:
-            config: Session configuration (not mutated).
-            policy: Project network policy.
-
-        Returns:
-            Updated `Config` copy.
-        """
-        ...
-
-    def with_mode(self, config: Config, mode: str) -> Config:
-        """Return a copy of `config` with the session's execution/permission mode stored.
-
-        Args:
-            config: Session configuration (not mutated).
-            mode: Accepted mode name.
-
-        Returns:
-            Updated `Config` copy.
-        """
-        ...
-
-    def apply_conversation_settings(self, config: Config, own: Mapping[str, str]) -> Config:
-        """Apply harness-specific conversation-owned keys from `own` onto `config`.
-
-        Args:
-            config: Configuration (not mutated).
-            own: Valid conversation-owned key/value pairs.
-
-        Returns:
-            Updated `Config` copy.
-        """
-        ...
-
-    def sandbox_enabled(self, config: Config) -> bool | None:
-        """Return whether the harness's built-in command sandbox is enabled, or None if N/A.
-
-        Args:
-            config: Session configuration.
-
-        Returns:
-            True/False for harnesses with a built-in sandbox, else None.
-        """
-        ...
 
 
 @dataclass(frozen=True)
@@ -138,6 +36,8 @@ class Capabilities:
     modes: tuple[str, ...] = ()
     refused_modes: Mapping[str, str] = field(default_factory=dict)
     own_approval: bool = False
+    """Whether the program judges a call itself after calu passed it, as Claude Code's auto
+    mode does. Without it a PASS runs the call, and the checkers are told so."""
     subagents: bool = False
     background_subagents: bool = False
     fork_at_turn: bool = False
@@ -152,11 +52,24 @@ class Capabilities:
 
 
 @dataclass(frozen=True)
-class Finding:
-    """One start-up diagnostic produced by a harness before starting a session."""
+class BriefingTerms:
+    """What calu's briefing says differently for each harness (`calu.briefing.briefing`)."""
 
-    level: Literal["warning", "blocker"]
-    message: str
+    edit_tools: str
+    """The names of the tools that change files, for example "Edit and Write"."""
+    refusal: str
+    """How the reason of a refused call reaches the agent; follows "is refused, "."""
+    remarks: str
+    """How calu's notes and remarks reach the agent; one phrase without a full stop."""
+    channel: str
+    """What calu's messages come through; follows "from calu itself, through "."""
+    worktrees_on: str = "Git worktrees are allowed."
+    """The settings note's sentence while the agent may make git worktrees."""
+    worktrees_off: str = (
+        "Git worktrees are switched off: a call that would make one is refused. Work in the "
+        "project's checkout."
+    )
+    """The same while it may not."""
 
 
 @dataclass(frozen=True)
@@ -165,8 +78,6 @@ class SessionSpec:
 
     workspace: Path
     config: Config
-    model: str | None = None
-    effort: str | None = None
     system_append: str = ""
     hidden_env: frozenset[str] = frozenset()
     run_as: RunAs | None = None
@@ -174,7 +85,7 @@ class SessionSpec:
 
 
 class Installation(Protocol):
-    """Host installation details for a coding harness (binary, user home, config env)."""
+    """Where a harness that is a program of its own lives, and what its files say."""
 
     def executable(self, configured: str | None = None) -> str:
         """Locate the harness executable on this machine without importing heavy SDKs.
@@ -184,18 +95,6 @@ class Installation(Protocol):
 
         Returns:
             Executable path.
-        """
-        ...
-
-    def user_home(self, state_root: Path, uid: int) -> Path:
-        """Return the home directory calu allocates for a bare numeric `uid`.
-
-        Args:
-            state_root: Root of calu's state directory.
-            uid: Numeric POSIX user id.
-
-        Returns:
-            Directory path for that user's harness state and login.
         """
         ...
 
@@ -267,6 +166,7 @@ class Harness(Protocol):
     name: str
     agent_name: str
     product_name: str
+    terms: BriefingTerms
     tools: ToolVocabulary
     settings: SettingsBridge
     conversations: ConversationArchive | None
@@ -288,7 +188,8 @@ class Harness(Protocol):
         """Create a fresh `Runner` for one session run.
 
         Args:
-            spec: Workspace, configuration, overrides, hidden env names, and run-as user.
+            spec: Workspace, configuration, hidden env names, and run-as user. Model, effort
+                and report level are those of the harness's section of the configuration.
 
         Returns:
             A runner ready for `Runner.run`.
@@ -319,13 +220,27 @@ class Harness(Protocol):
         """
         ...
 
+    def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
+        """Say what a session on this harness lacks on this machine.
+
+        May run the harness's program, for its version, and wait up to 10 s for it.
+
+        Args:
+            config: Session configuration.
+            environ: Environment mapping; None uses `os.environ`.
+
+        Returns:
+            One sentence per missing thing: the program, a login, a key, a sandbox. Empty if
+            a session can work.
+        """
+        ...
+
     def start_warnings(
         self,
         config: Config,
         *,
         environ: Mapping[str, str] | None = None,
         workspace: Path | None = None,
-        protection: Any = None,
     ) -> list[str]:
         """Return harness-specific start-up warnings for a session.
 
@@ -333,9 +248,9 @@ class Harness(Protocol):
             config: Session configuration.
             environ: Optional environment mapping; None uses `os.environ`.
             workspace: Optional project directory.
-            protection: Optional login protection facts.
 
         Returns:
-            Warning strings to show before a session starts.
+            What a user should know before a session starts, with what is `missing` where the
+            failing start would not say it well enough.
         """
         ...

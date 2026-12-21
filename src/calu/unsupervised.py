@@ -1,4 +1,4 @@
-"""This module finds the tool calls that start work calu does not supervise.
+"""What happens to the tool calls of Claude Code that start work calu does not supervise.
 
 The setting `unsupervised` says what happens to them. The two kinds are:
 
@@ -18,14 +18,11 @@ what the setting of the kind says (`calu.gate.StepGate._auto_escalate`):
     allow               ALLOW
     pass                PASS stays PASS: Claude Code's own permission mode decides
 
-`kind_of` reads only the call; `line` is calu's line for the checker that says what a PASS
-leads to.
+The kind of a call is `ToolCall.unsupervised`, which Claude Code's vocabulary sets. `line` is
+calu's line for the checker that says what a PASS leads to.
 """
 
-from pathlib import Path
-from typing import Any, Literal
-
-from calu.harness import registry as harness_registry
+from typing import Literal
 
 SCHEDULED_TASKS = ".claude/scheduled_tasks.json"
 """Default schedule file path named in the persistent-work explanation."""
@@ -59,25 +56,6 @@ REASONS: dict[Kind, str] = {
     ),
 }
 """What a person or Claude is told about a call of each kind."""
-
-
-def kind_of(
-    tool_name: str, tool_input: dict[str, Any], cwd: Path, harness: str = "claude"
-) -> Kind | None:
-    """Return the kind of unsupervised work a call sets in motion, if any.
-
-    Delegates classification to the harness's `ToolVocabulary.call`.
-
-    Args:
-        tool_name: The tool's name.
-        tool_input: The call's input.
-        cwd: The directory the call starts in, for relative paths.
-        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
-
-    Returns:
-        "remote", "persistent" or None for any other call.
-    """
-    return harness_registry.get(harness).tools.call(tool_name, tool_input, cwd).unsupervised
 
 
 def line(kind: Kind, outcome: Outcome) -> str:

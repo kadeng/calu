@@ -89,14 +89,18 @@ def _prompt(session: Session, route: str, name: str) -> str:
         configured honesty rules. For the other checkers of the command, edit and
         changeset routes it holds the part about other checkouts in every mode, and the
         part about unverified code while `honesty.mode` is on. The temporary rules that
-        apply follow it (`_rules_part`).
+        apply follow it (`_rules_part`). On a harness without a safety judge of its own
+        the prompt says that a PASS runs the call (`Capabilities.own_approval`).
     """
+    harness = session._harness
+    judged = harness.capabilities(session.config).own_approval
     prompt = compose_instructions(
         route,
         _instructions(session, name),
         session.config.honesty.rules,
         honesty_state=session.config.honesty.mode != "off",
         name=name,
+        other_agent="" if judged else harness.product_name,
     )
     if route in RULED_ROUTES and name != "honesty" and session._rules_part:
         prompt += "\n" + session._rules_part
@@ -446,13 +450,13 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
     Takes effect from the next tool call on: the checkers rebuild their agents when their
     instructions change, and the rules object is replaced as a whole. Changed `locking`
     settings apply to the calls whose check begins afterwards (`CallLocks.reconfigure`). The
-    settings of the running Claude session itself (model, effort, permission mode) are not
-    changed, because Claude Code reads them when the session starts; they apply to the next
-    `start`. The exception is `claude.report_verbosity`: a changed level is taken over,
-    and during a run Claude hears of it at once (`_tell_reporting`). A changed `traces`
-    section ends the running trace file and, if tracing is on, starts a new one
-    (`_follow_traces`). A changed `statusbar.lines` is sent to the
-    clients at once as `statusbar.update`, while a run is active.
+    whole section of the session's harness (model, effort, permission mode, sandbox) is not
+    changed, because the program read it when it started (`SettingsBridge.as_started`); new
+    values apply to the next session. The exception is `report_verbosity`: a changed level is
+    taken over, and during a run the agent hears of it at once (`_tell_reporting`). A changed
+    `traces` section ends the running trace file and, if tracing is on, starts a new one
+    (`_follow_traces`). A changed `statusbar.lines` is sent to the clients at once as
+    `statusbar.update`, while a run is active.
 
     The auto-escalation categories follow the stored ones only when the stored ones
     changed. A client may have chosen other categories for this session
@@ -469,11 +473,10 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
         session: The session.
         settings: The newly loaded settings.
     """
-    laid = conversation_settings.apply(settings.config, session._own_settings)
     bridge = session._harness.settings
-    current_agent = bridge.agent(session.config)
+    laid = conversation_settings.apply(settings.config, session._own_settings, bridge)
     reporting = bridge.agent(laid).report_verbosity
-    if reporting != current_agent.report_verbosity:
+    if reporting != bridge.agent(session.config).report_verbosity:
         events._spawn(session, partial(claude_notes._tell_reporting, session), reporting)
     traced = trace_files._trace_settings(session)
     auto = session.config.auto_escalate
@@ -486,15 +489,10 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
         session.config.honesty.judging,
         session.config.auto_escalate.unchecked,
     )
-    updated = bridge.with_agent(
-        laid.model_copy(update={"auto_escalate": auto}),
-        model=current_agent.model,
-        effort=current_agent.effort,
+    session.config = bridge.with_agent(
+        bridge.as_started(laid.model_copy(update={"auto_escalate": auto}), session.config),
         report_verbosity=reporting,
     )
-    if current_agent.permission_mode is not None:
-        updated = bridge.with_mode(updated, current_agent.permission_mode)
-    session.config = updated
     now = (
         session.config.honesty.mode,
         session.config.honesty.judging,

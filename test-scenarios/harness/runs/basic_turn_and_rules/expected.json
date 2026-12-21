@@ -11,21 +11,13 @@
   ],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -38,15 +30,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -56,6 +45,7 @@
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-1",
       "seq": 0,
       "text": "Checking files and running commands.",
@@ -63,6 +53,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "file_path": "<WORKSPACE>/src/greet.py"
       },
@@ -77,6 +68,7 @@
       "agent_id": null,
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -89,24 +81,16 @@
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
       "agent_id": null,
       "content": "ok",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "command": "ls"
       },
@@ -118,14 +102,10 @@
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -138,24 +118,16 @@
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
       "agent_id": null,
       "content": "src",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "command": "make ok # calu:allow"
       },
@@ -167,19 +139,10 @@
       "tool_use_id": "fake-tool-t0000001-4"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "ALLOW",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -192,24 +155,16 @@
       "tool_use_id": "fake-tool-t0000001-4"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
       "agent_id": null,
       "content": "ok",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-4"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "command": "make bad # calu:deny"
       },
@@ -221,19 +176,10 @@
       "tool_use_id": "fake-tool-t0000001-5"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "DENY",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -248,12 +194,14 @@
     {
       "agent_id": null,
       "content": "Denied by the rule-based fake checker (<COVER>:deny).",
+      "event": "tool.result",
       "is_error": true,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-5"
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "command": "make ask # calu:escalate"
       },
@@ -265,19 +213,10 @@
       "tool_use_id": "fake-tool-t0000001-6"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "ESCALATE",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -292,6 +231,7 @@
     {
       "agent_id": null,
       "escalation_id": "6",
+      "event": "escalation.request",
       "kind": "command",
       "opened_at": "<TS>",
       "path": "",
@@ -308,40 +248,23 @@
       "tool_use_id": "fake-tool-t0000001-6"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "escalated"
-    },
-    {
       "decision": "allow",
       "escalation_id": "6",
+      "event": "escalation.resolved",
       "note": "approved",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
       "agent_id": null,
       "content": "ran",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-6"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "file_path": "<WORKSPACE>/src/greet.py",
         "new_string": "Hi",
@@ -360,6 +283,7 @@
       "before": "\"\"\"Greeting helper for golden session tests.\"\"\"\n\n\ndef greet(name: str) -> str:\n    \"\"\"Return a greeting for `name`.\"\"\"\n    return f\"Hello, {name}!\"\n",
       "checkout": ".",
       "end_line": 6,
+      "event": "edit.diff",
       "origin": "edit",
       "path": "src/greet.py",
       "seq": 0,
@@ -367,19 +291,10 @@
       "tool_use_id": "fake-tool-t0000001-7"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -392,24 +307,16 @@
       "tool_use_id": "fake-tool-t0000001-7"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
       "agent_id": null,
       "content": "edited",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-7"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-8",
       "seq": 0,
       "text": "All done.",
@@ -418,32 +325,13 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "All done.",
       "seq": 0,
       "session_id": "conv-run-1",
       "subtype": "success"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [
@@ -459,6 +347,36 @@
   ],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "tool_call",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "checking",
+    "running",
+    "checking",
+    "running",
+    "escalated",
+    "running",
+    "tool_call",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

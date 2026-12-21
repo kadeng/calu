@@ -88,6 +88,7 @@ from calu.testing import (
     marking_checker,
 )
 from tests.unit import test_honesty_session
+from tests.unit.edit_oracles import claude_change
 from tests.unit.helpers import default_rules
 from tests.unit.test_honesty_scope import (
     EXTRA,
@@ -2526,7 +2527,7 @@ def test_a_verified_edit_settles_no_unit_its_note_did_not_show(repo: Path) -> No
         state.baseline = baseline
         (unit,) = state.add_recheck("src/parser.py:fields", "old", "new", [("src/user.py", "use")])
         content = {"file_path": "src/user.py", "content": USER + "# again\n"}
-        expected = state.expect_edit("src/user.py", "Write", content)
+        expected = state.expect_edit("src/user.py", claude_change("Write", content))
         (repo / "src" / "user.py").write_text(content["content"], encoding="utf-8")
         ids = (unit.id,) if shown else ()
         assert state.record_edit("src/user.py", expected, ids) is not None

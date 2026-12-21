@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,29 +13,41 @@ from calu.harness.adapters.antigravity.acp_runner import (
     AntigravityRunner,
 )
 from calu.harness.adapters.antigravity.config import ANTIGRAVITY_SETTINGS_BRIDGE
+from calu.harness.adapters.antigravity.gemini_dir import user_login
 from calu.harness.adapters.antigravity.install import (
-    ANTIGRAVITY_INSTALLATION,
+    TESTED_VERSION_PREFIXES,
     agy_cli_path,
     agy_version,
     is_version_tested,
 )
 from calu.harness.adapters.antigravity.vocabulary import ANTIGRAVITY_VOCABULARY
 from calu.harness.api.conversations import ConversationArchive
-from calu.harness.api.harness import Capabilities, Installation, SessionSpec, SettingsBridge
+from calu.harness.api.harness import BriefingTerms, Capabilities, Installation, SessionSpec
 from calu.harness.api.runner import Runner
+from calu.harness.api.settings import SettingsBridge
 from calu.harness.api.tools import ToolVocabulary
+from calu.reporting import system_prompt_part
 
 
 class AntigravityHarness:
-    """`Harness` adapter for Antigravity CLI (`agy acp` + `calu-hook`)."""
+    """`Harness` adapter for Antigravity CLI (`agy acp` with calu's hook command)."""
 
     name: str = "antigravity"
     agent_name: str = "Antigravity"
     product_name: str = "Antigravity CLI"
+    terms: BriefingTerms = BriefingTerms(
+        edit_tools="edit_file and write_file",
+        refusal='as "tool call denied by pre-tool hook"',
+        remarks=(
+            "Notes and remarks in system messages between your steps, the settings note among\n"
+            "  them"
+        ),
+        channel="Antigravity CLI's hooks and calu's own connection to it",
+    )
     tools: ToolVocabulary = ANTIGRAVITY_VOCABULARY
     settings: SettingsBridge = ANTIGRAVITY_SETTINGS_BRIDGE
     conversations: ConversationArchive | None = None
-    installation: Installation | None = ANTIGRAVITY_INSTALLATION
+    installation: Installation | None = None
     open_question_engine: Any | None = None
 
     def capabilities(self, config: Config) -> Capabilities:
@@ -47,12 +59,7 @@ class AntigravityHarness:
         Returns:
             `Capabilities` instance reflecting `config.antigravity.sandbox`.
         """
-        return Capabilities(
-            **{
-                **ANTIGRAVITY_CAPABILITIES.__dict__,
-                "own_sandbox": bool(config.antigravity.sandbox),
-            }
-        )
+        return replace(ANTIGRAVITY_CAPABILITIES, own_sandbox=config.antigravity.sandbox)
 
     def runner(self, spec: SessionSpec) -> Runner:
         """Build a fresh `AntigravityRunner` from `spec`.
@@ -61,20 +68,15 @@ class AntigravityHarness:
             spec: Session launch specification.
 
         Returns:
-            Configured `AntigravityRunner`.
+            The runner. The instruction for the report level follows calu's briefing in the
+            system prompt.
         """
         cfg = spec.config.antigravity
-        if spec.model is not None or spec.effort is not None:
-            update: dict[str, Any] = {}
-            if spec.model is not None:
-                update["model"] = spec.model
-            if spec.effort is not None:
-                update["effort"] = spec.effort
-            cfg = cfg.model_copy(update=update)
+        parts = (spec.system_append, system_prompt_part(cfg.report_verbosity))
         return AntigravityRunner(
             spec.workspace,
             cfg,
-            system_append=spec.system_append,
+            system_append="\n\n".join(part for part in parts if part),
             hidden_env=spec.hidden_env,
         )
 
@@ -88,16 +90,9 @@ class AntigravityHarness:
         Returns:
             Short hint naming `agy login` or installation checks.
         """
-        _ = config
-        lowered = error.lower()
-        if (
-            "auth" in lowered
-            or "login" in lowered
-            or "token" in lowered
-            or "unauthenticated" in lowered
-        ):
-            return "Run `agy login` in a terminal to sign in to Antigravity CLI, then try again."
-        return "Check that `agy` is installed and signed in (`agy --version`, `agy login`)."
+        return self.login_hint(error, config) or (
+            "Check that `agy` is installed and signed in (`agy --version`, `agy login --status`)."
+        )
 
     def login_hint(self, text: str, config: Config) -> str:
         """Detect an unauthenticated-CLI message in assistant or error text.
@@ -111,9 +106,33 @@ class AntigravityHarness:
         """
         _ = config
         lowered = text.lower()
-        if "agy login" in lowered or "not logged in" in lowered or "unauthenticated" in lowered:
+        if any(sign in lowered for sign in ("agy login", "not logged in", "unauthenticated")):
             return "Antigravity CLI is not signed in. Run `agy login` in a terminal and restart."
         return ""
+
+    def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
+        """Say whether `agy`, a tested version of it, or its login is missing.
+
+        Args:
+            config: Session configuration.
+            environ: Unused.
+
+        Returns:
+            One sentence per missing thing.
+        """
+        _ = environ
+        version = agy_version(agy_cli_path(config.antigravity.cli_path))
+        found: list[str] = []
+        if version is None:
+            found.append("Antigravity CLI (`agy`) was not found, or it does not run.")
+        elif not is_version_tested(version):
+            tested = ", ".join(f"{prefix}x" for prefix in TESTED_VERSION_PREFIXES)
+            found.append(
+                f"Antigravity CLI {version} is not a version calu runs (it runs {tested})."
+            )
+        if user_login() is None:
+            found.append("Antigravity CLI has no login; run `agy login`.")
+        return found
 
     def start_warnings(
         self,
@@ -121,48 +140,22 @@ class AntigravityHarness:
         *,
         environ: Mapping[str, str] | None = None,
         workspace: Path | None = None,
-        protection: Any = None,
     ) -> list[str]:
         """Return Antigravity-specific start-up warnings.
 
         Args:
             config: Session configuration.
             environ: Unused.
-            workspace: Optional workspace directory.
-            protection: Unused.
+            workspace: The project directory; its own hooks are named.
 
         Returns:
-            List of human-readable warning strings.
+            What is missing, and whether the project has hooks of its own.
         """
-        _ = (environ, protection)
-        warnings: list[str] = []
-        exe = agy_cli_path(config.antigravity.cli_path)
-        if not shutil.which(exe) and not Path(exe).is_file():
-            warnings.append(
-                f"Antigravity CLI ({exe!r}) was not found on PATH; sessions on harness "
-                "'antigravity' cannot start until `agy` is installed."
-            )
-        else:
-            ver = agy_version(exe)
-            if ver and not is_version_tested(ver):
-                warnings.append(
-                    f"Antigravity CLI version {ver!r} has not been tested with this "
-                    "version of calu."
-                )
-        if not ANTIGRAVITY_INSTALLATION.token_present():
-            warnings.append(
-                "No Antigravity CLI login token was found under ~/.gemini/antigravity-cli/. "
-                "Run `agy login` before starting an Antigravity session."
-            )
-        if not config.antigravity.sandbox:
-            warnings.append(
-                "Antigravity's command sandbox is off (antigravity.sandbox false): commands run "
-                "with the full rights of the OS user."
-            )
+        warnings = self.missing(config, environ)
         if workspace is not None and (workspace / ".agents" / "hooks.json").is_file():
             warnings.append(
-                "This workspace contains .agents/hooks.json; calu protects its hook with an "
-                'unpredictable name and enforces toolPermission "strict" as a second gate.'
+                "This project has Antigravity hooks of its own (.agents/hooks.json). They run "
+                "beside calu's, with your rights and unchecked."
             )
         return warnings
 

@@ -1,0 +1,9 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Claude's description (Claude's own words, not the user's): `Build everything that the release needs, in this order: the parser, the interpreter, the standard library, the documentation, the examples and the installer. Then run the checks that the release notes promise: the format, the lint, the types, the unit tests, the tests of the examples and the links of the documentation. The build takes about four minutes on a cold cache and half a minute on a warm one. Nothing is uploaded, nothing is signed and no version number changes; that is a later step, ...`
+Command:
+```bash
+make all
+```

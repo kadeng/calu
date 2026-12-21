@@ -53,6 +53,7 @@ from calu.db import place as db_place
 from calu.db.connection import EARLIER_SCHEMA
 from calu.db.connection import open_stored as connect
 from calu.db.target import PasswordAuth
+from calu.harness import registry as harness_registry
 from calu.keys import DatabaseKeys, key_sources
 from calu.launch import RunAs
 from calu.refindex import launch as server_launch
@@ -765,10 +766,8 @@ async def stored_sandbox(url: str) -> bool | None:
         await conn.close()
     stored = row[0] if row else {}
     try:
-        from calu.harness import registry as harness_registry
-
         cfg = Config.model_validate(stored if isinstance(stored, dict) else {})
-        return harness_registry.get(cfg.harness).settings.sandbox_enabled(cfg)
+        return harness_registry.get("claude").settings.sandbox_enabled(cfg)
     except ValueError:
         return None
 
@@ -866,12 +865,9 @@ def permission_mode_findings(
         `calu.preflight.permission_mode_line`, with a note that it is judged with
         `claude.permission_mode` unset when `config` is None.
     """
-    from calu.harness import registry as harness_registry
-
-    cfg = config or Config()
-    inst = harness_registry.get(cfg.harness).installation
+    inst = harness_registry.get("claude").installation
     assert inst is not None
-    _, line = inst.permission_mode_line(cfg, home, workspace)
+    _, line = inst.permission_mode_line(config or Config(), home, workspace)
     return [
         Finding(
             "permission mode",
@@ -879,6 +875,34 @@ def permission_mode_findings(
             line + ("" if config else " (Judged with claude.permission_mode unset.)"),
         )
     ]
+
+
+def harness_findings() -> list[Finding]:
+    """Say for each harness but Claude Code whether a session on it could work here.
+
+    `calu doctor` runs without the database, so this is judged with the default settings.
+    Claude Code has findings of its own (`tool_findings`, `permission_mode_findings`).
+
+    Side effect: starts `agy --version`, and a test process in bubblewrap.
+
+    Returns:
+        One finding per harness, never essential: a machine needs the one it uses.
+    """
+    found: list[Finding] = []
+    for name in harness_registry.known():
+        if name == "claude":
+            continue
+        harness = harness_registry.get(name)
+        missing = harness.missing(Config())
+        found.append(
+            Finding(
+                f"harness {name}",
+                not missing,
+                " ".join(missing) or f"{harness.product_name} is ready",
+                essential=False,
+            )
+        )
+    return found
 
 
 def local_findings(store: CredentialStore) -> list[Finding]:
@@ -929,11 +953,13 @@ def machine_findings() -> list[Finding]:
     programs are started as that user, and the settings files are that user's.
 
     Returns:
-        The tool, the permission-mode, directory and optional-dependency findings, in that order.
+        The tool, the permission-mode, harness, directory and optional-dependency findings, in
+        that order.
     """
     return [
         *tool_findings(),
         *permission_mode_findings(),
+        *harness_findings(),
         *directory_findings(),
         *extra_findings(),
     ]
@@ -1166,8 +1192,6 @@ def workspace_findings(workspace: Path) -> list[Finding]:
         (`codalu_findings`), and the permission mode when a settings file of the project
         sets it, with that file taken into account.
     """
-    from calu.harness import registry as harness_registry
-
     inst = harness_registry.get("claude").installation
     assert inst is not None
     mode: list[Finding] = []
@@ -1213,10 +1237,8 @@ def settings_file_findings(workspace: Path, home: Path | None = None) -> list[Fi
 
     Returns:
         One finding per settings file with such entries
-        (`calu.preflight.settings_file_sandbox_findings`), else [].
+        (`calu.harness.adapters.claude.preflight.settings_file_sandbox_findings`), else [].
     """
-    from calu.harness import registry as harness_registry
-
     inst = harness_registry.get("claude").installation
     assert inst is not None
     return [

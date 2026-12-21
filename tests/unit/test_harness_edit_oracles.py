@@ -12,8 +12,7 @@ import pytest
 
 from calu.checkers.model import Step
 from calu.checkers.render import _edited_contents
-from calu.honesty import expected_edit
-from tests.unit.edit_oracles import oracle_edited_contents, oracle_expected_edit
+from tests.unit.edit_oracles import expected_edit, oracle_edited_contents, oracle_expected_edit
 
 
 @pytest.mark.parametrize(

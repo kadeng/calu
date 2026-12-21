@@ -6,8 +6,8 @@ worker thread, with a bounded wait that a cancellation ends. It gives them back 
 ends. With locking off (`LockingConfig.enabled` false) it makes the same calls on
 `NoLockingScheme`, which takes no lock and never waits.
 
-    tool                                    locks
-    Bash, Monitor (SHELL_TOOLS)             a command in the checkouts of its working
+    call                                    locks
+    a shell command (ToolKind.COMMAND)      a command in the checkouts of its working
                                             directory, its `cd` targets and the paths it
                                             runs (`Session.step_checkouts`, rule 6 of
                                             requirement 109);

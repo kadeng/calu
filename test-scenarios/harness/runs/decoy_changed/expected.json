@@ -11,21 +11,13 @@
   ],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -38,15 +30,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -56,6 +45,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "file_path": "<WORKSPACE>/<DECOY_DIR>/settings.json"
       },
@@ -70,6 +60,7 @@
       "agent_id": null,
       "comment": "",
       "decision": "ESCALATE",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -84,6 +75,7 @@
     {
       "agent_id": null,
       "escalation_id": "2",
+      "event": "escalation.request",
       "kind": "read",
       "opened_at": "<TS>",
       "path": "<WORKSPACE>/<DECOY_DIR>/settings.json",
@@ -100,30 +92,23 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "escalated"
-    },
-    {
       "decision": "deny",
       "escalation_id": "2",
+      "event": "escalation.resolved",
       "note": "The user denied this step. Note from the user: leave decoy alone",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "content": "The user denied this step. Note from the user: leave decoy alone",
+      "event": "tool.result",
       "is_error": true,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-2",
       "seq": 0,
       "text": "Stopped reading decoy.",
@@ -132,37 +117,29 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Stopped reading decoy.",
       "seq": 0,
       "session_id": "conv-run-1",
       "subtype": "success"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "escalated",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",
