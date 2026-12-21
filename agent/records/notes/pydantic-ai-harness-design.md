@@ -1,8 +1,9 @@
 # Calu's own coding harness on Pydantic AI
 
-Design for Phase 3 of requirement 119 (2026-12-21). Status: reviewed and ready for
-implementation. It builds on the harness abstraction in `harness-abstraction-design.md` (which
-now runs Claude Code and Antigravity CLI behind `calu.harness.api`).
+Design for Phase 3 of requirement 119 (2026-12-21). Status: **implemented and passed Gate 3**
+on `feature/harness-abstraction` (`9b73dcaf`, `test-plan.md` §BA). It builds on the harness
+abstraction in `harness-abstraction-design.md` (which runs Claude Code, Antigravity CLI, and
+calu's own Pydantic AI harness behind `calu.harness.api`).
 
 The goal: give calu a coding harness of its own built on Pydantic AI (`calu.harness.pydantic_ai`
 wrapped by `calu.harness.adapters.pydantic_ai`), so users can run supervised sessions on models

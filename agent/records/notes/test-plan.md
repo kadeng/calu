@@ -2671,3 +2671,25 @@ metadata, VSCode/web pane updates, and mixed-harness ARC.
 | Live `agy` 1.6.1 `Session` end-to-end (`gemini-4-hydrogen-low`) | ok | Real `Session` + `AntigravityRunner` + `HookServer` + `calu-hook` + strict ACP: `read_file` PASS, `run_command` ALLOW (`42`), `run_command` DENY (blocked by `PreToolUse` hook with denial reason quoted by model); completed in 11 s, scratch `--gemini-dir` cleaned up |
 | Cua desktop (`calu-uitest-3`), freshly packaged Gate 2 `.vsix` (`scenario: tour`) | ok | Exercised end-to-end in VSCode with updated protocol (`HarnessCapabilities`, `kind`/`subject`/`path`, dual `conversation_id`); Allow + question answered cleanly. Screenshots: `~/.cache/calu-uitest-3/share/gate2/01.png`–`03.png` |
 | Live `agy` 1.6.1 (`gemini-helium-low`) inside `calu-uitest-3` VSCode (owner-authorized live UI test) | ok (fixed 5 findings & re-verified) | Exercised full VSCode flow with `harness=antigravity`, `antigravity.model=gemini-helium-low`, `Mode: strict`, Haiku checkers, and honesty enforcement. Caught and fixed 5 real issues: (1) container `agy` reads `antigravity-oauth-token` instead of `-unified` (`gemini_dir.py` now links both); (2) `AntigravityRunner.run` unwrapped single-exception `ExceptionGroup`; (3) `lifecycle.py` used `agent_name` instead of hardcoded `"Claude"`; (4) `AntigravityRunner` stopped emitting `UserInput(NOT_FROM_USER)` for silent `decision.context` / `answer.note`; (5) VSCode `chatModel.toolHead` & `itemMenu` now display `tool.subject` / `tool.path`. Rebuilt `.vsix` + pane bundle, redeployed, and verified clean `read_file` + `run_command` + clickable `edit_file` diff on screen (`~/.cache/calu-uitest-3/share/gate2-agy-live/01.png`–`08.png`). Removed `agy` token files and restored scripted backend afterwards |
+
+### BA. Pydantic AI coding harness Phase 3 / Gate 3 (2026-12-21, branch `feature/harness-abstraction`, commit `9b73dcaf`)
+
+Gate 3 verification of `calu.harness.pydantic_ai` (`CodingAgent`, 7 workspace-confined gated
+tools, bubblewrap `sandbox.py`, $O(N)$ delta JSONL `ConversationStore` with exact
+`fork_at_turn`, `prompts.py`) and `calu.harness.adapters.pydantic_ai` (`PydanticAiConfig`,
+`PydanticAiSettingsBridge`, `PydanticAiVocabulary`, `tool_docs`, `PydanticAiArchive`,
+`PydanticAiRunner`, `PydanticAiHarness`), plus the ARC wake race fix in
+`calu.session.events._refresh_state` and 3-way mixed-harness ARC.
+
+| Layer / Check | Result | Notes |
+|---|---|---|
+| Independent design review (`pydantic-ai-harness-design.md`) | ok | Reviewed by read-only `research` subagent; all 15 findings incorporated into `96bec312` before implementation |
+| Format, lint, types (`ruff format --check .`, `ruff check .`, `pyright`) | ok | 646 files formatted, 0 ruff errors, 0 pyright errors/warnings |
+| Unit tests (`uv run pytest -q -n 8 tests/unit/`) | ok | 4,524 / 4,524 passed (4,521 under sandbox + xdist; the 3 sandbox/xdist-path tests verified solo outside sandbox). Includes T4 contract suite passing across all three adapters (`fake`, `antigravity`, `pydantic_ai`), `test_pydantic_ai_harness.py` (13 deep unit tests on `FunctionModel`), 3-way mixed-harness ARC (`claude` + `antigravity` + `pydantic_ai`, 5/5 repeatability runs), `test_startup_imports.py` (zero `pydantic_ai` / `claude_agent_sdk` import at CLI startup or `registry.get`), `test_configdoc.py`, all 5 AST boundary rules enforced |
+| Database tests (`scripts/db-tests.sh -q`) | ok | 378 passed, 7 skipped (`root` marker only) |
+| Browser tests (`uv run pytest -q -m browser`) | ok | 53 / 53 passed |
+| VSCode extension (`npm run check-types`, `npm run test:unit`) | ok | 0 TS errors, 49 files / 597 unit tests passed (no protocol/UI client changes in Phase 3) |
+| Real `bwrap` sandbox verification (host outside standard sandbox) | ok | `probe_sandbox(ws, network=False)` returned `ok=True`; `run_shell_command` verified writable workspace under `/tmp`, read-only host root (`/etc`), and `--unshare-net` |
+| Latency check (`calu --version` and in-process `PydanticAiRunner` tool gate) | ok | `calu --version` median **1.50 s** (no `pydantic_ai` imported); `PydanticAiRunner` in-process tool-gate overhead **0.97 ms median** (1.16 ms p95, N=20) |
+| Real paid model run on `calu.harness.pydantic_ai` | deferred (owner decision Q36) | Per instructions, automated tests ran exclusively on `FunctionModel` (zero paid calls); live model test awaits owner guidance on model & budget (`PLAN.md` Q36) |
+
