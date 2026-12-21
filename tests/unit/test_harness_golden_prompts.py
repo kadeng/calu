@@ -231,8 +231,9 @@ def test_golden_extra_rendered_steps(entry: dict[str, Any], tmp_path: Path) -> N
     assert_matches_golden(STEPS_DIR / "extra" / f"{entry['name']}.txt", actual)
 
 
-def test_prompt_golden_catches_single_word_change() -> None:
+def test_prompt_golden_catches_single_word_change(monkeypatch: pytest.MonkeyPatch) -> None:
     """Prove T1's golden comparator fails with a diff when one word changes."""
+    monkeypatch.delenv("CALU_UPDATE_HARNESS_GOLDENS", raising=False)
     sample = STEPS_DIR / "extra" / "multi_edit_clean.txt"
     if not sample.is_file():
         pytest.skip("golden not yet generated")

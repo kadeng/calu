@@ -104,15 +104,6 @@
     },
     {
       "agent_id": null,
-      "checkout": ".",
-      "end_line": 2000,
-      "path": "src/greet.py",
-      "seq": 0,
-      "start_line": 1,
-      "tool_use_id": "fake-tool-t0000001-2"
-    },
-    {
-      "agent_id": null,
       "input": {
         "command": "ls"
       },
@@ -432,6 +423,17 @@
       "seq": 0,
       "session_id": "conv-run-1",
       "state": "stopped"
+    }
+  ],
+  "file_reads": [
+    {
+      "agent_id": null,
+      "checkout": ".",
+      "end_line": 2000,
+      "path": "src/greet.py",
+      "seq": 0,
+      "start_line": 1,
+      "tool_use_id": "fake-tool-t0000001-2"
     }
   ],
   "fork_origin": null,

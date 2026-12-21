@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from calu.checkers.policy import Route
     from calu.config import Config
+    from calu.harness.api.conversations import ConversationArchive
     from calu.harness.api.runner import Runner
     from calu.launch import RunAs
 
@@ -68,16 +69,58 @@ class SessionSpec:
     tool_routes: Mapping[str, Route] = field(default_factory=dict)
 
 
+class Installation(Protocol):
+    """Host installation details for a coding harness (binary, user home, config env)."""
+
+    def executable(self, configured: str | None = None) -> str:
+        """Locate the harness executable on this machine without importing heavy SDKs.
+
+        Args:
+            configured: Optional explicit path override.
+
+        Returns:
+            Executable path.
+        """
+        ...
+
+    def user_home(self, state_root: Path, uid: int) -> Path:
+        """Return the home directory calu allocates for a bare numeric `uid`.
+
+        Args:
+            state_root: Root of calu's state directory.
+            uid: Numeric POSIX user id.
+
+        Returns:
+            Directory path for that user's harness state and login.
+        """
+        ...
+
+    def config_env(self, home: Path) -> dict[str, str]:
+        """Return environment variables pointing the harness at `home`.
+
+        Args:
+            home: Target user's home directory.
+
+        Returns:
+            Mapping of environment variable name to value.
+        """
+        ...
+
+
 class Harness(Protocol):
     """One coding-harness adapter (Claude Code, Antigravity CLI, Pydantic AI, or fake).
 
-    A `Harness` object describes the adapter as a whole and creates `Runner` instances for
-    individual session runs.
+    A `Harness` object describes the adapter as a whole, creates `Runner` instances for
+    individual session runs, and exposes optional harness capabilities such as its
+    conversation archive, installation helpers, and read-only code-question engine.
     """
 
     name: str
     agent_name: str
     product_name: str
+    conversations: ConversationArchive | None
+    installation: Installation | None
+    open_question_engine: Any | None
 
     def capabilities(self, config: Config) -> Capabilities:
         """Return the baseline capabilities of this harness under `config`.
@@ -98,5 +141,29 @@ class Harness(Protocol):
 
         Returns:
             A runner ready for `Runner.run`.
+        """
+        ...
+
+    def failure_hint(self, error: str, config: Config) -> str:
+        """Return user-facing guidance appended when a session run fails.
+
+        Args:
+            error: Error text raised by the runner.
+            config: Active session configuration.
+
+        Returns:
+            Guidance text, or `""` when the harness has no extra hint.
+        """
+        ...
+
+    def login_hint(self, text: str, config: Config) -> str:
+        """Return a warning message if `text` indicates the harness is not signed in.
+
+        Args:
+            text: Assistant text or failed turn result text.
+            config: Active session configuration.
+
+        Returns:
+            Warning text to emit once per session, or `""` if `text` is not a login error.
         """
         ...

@@ -1,10 +1,17 @@
 """Scripted `FakeHarness` adapter for tests, `uitest/`, and front-end development."""
 
 from collections.abc import Callable
+from typing import Any
 
 from calu.config import Config
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
-from calu.harness.api import Capabilities, Runner, SessionSpec
+from calu.harness.api import (
+    Capabilities,
+    ConversationArchive,
+    Installation,
+    Runner,
+    SessionSpec,
+)
 
 FAKE_CAPABILITIES = Capabilities(
     side_questions=True,
@@ -37,6 +44,9 @@ class FakeHarness:
     name: str = "fake"
     agent_name: str = "Claude"
     product_name: str = "Fake"
+    conversations: ConversationArchive | None = None
+    installation: Installation | None = None
+    open_question_engine: Any | None = None
 
     def __init__(
         self,
@@ -87,3 +97,29 @@ class FakeHarness:
             Runner returned by the configured factory.
         """
         return self._factory(spec)
+
+    def failure_hint(self, error: str, config: Config) -> str:
+        """Return no extra guidance for scripted test runs.
+
+        Args:
+            error: Error text raised by the fake runner.
+            config: Session configuration.
+
+        Returns:
+            Empty string.
+        """
+        _ = (error, config)
+        return ""
+
+    def login_hint(self, text: str, config: Config) -> str:
+        """Return no login hint for scripted test runs.
+
+        Args:
+            text: Assistant or turn-result text.
+            config: Session configuration.
+
+        Returns:
+            Empty string.
+        """
+        _ = (text, config)
+        return ""

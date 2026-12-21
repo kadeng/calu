@@ -25,8 +25,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_ROOT = REPO_ROOT / "src" / "calu"
 
 # Flipped to True step-by-step as S1..S8 land:
-ENFORCE_SDK_ISOLATION = False  # S1 / S3
-ENFORCE_ADAPTER_IMPORTS = False  # S2
+ENFORCE_SDK_ISOLATION = True  # enforced since S3b
+ENFORCE_ADAPTER_IMPORTS = True  # enforced since S3a
 ENFORCE_QUOTED_TOOL_NAMES = False  # S5
 ENFORCE_TOOL_INPUT_FIELDS = False  # S5
 ENFORCE_CONFIG_CLAUDE = False  # S7

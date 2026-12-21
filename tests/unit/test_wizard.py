@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from calu import cli, plugins, wizard
+from calu import cli, plugins
 from calu.credentials import CredentialStore
 from calu.disguise import COVER
+from calu.harness.adapters.claude import wizard
 
 FRONTMATTER = re.compile(
     r"\A---\nname: (?P<name>[a-z0-9-]+)\ndescription: (?P<description>.+)\n---\n"

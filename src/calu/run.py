@@ -82,7 +82,6 @@ from calu.db import (
 )
 from calu.db.notify import ARC_CHANGED, ARC_MESSAGE
 from calu.harness import registry as harness_registry
-from calu.harness.adapters.claude.transcripts import turn_texts, user_inputs
 from calu.harness.api import Fork, Harness, SessionSpec
 from calu.launch import RunAs
 from calu.protocol.messages import (
@@ -1219,6 +1218,7 @@ async def _run(
     emit = both(bus.publish, both(console, idle))
     if on_event is not None:
         emit = both(emit, on_event)
+    archive = chosen_harness.conversations
     session = Session(
         options.workspace,
         settings,
@@ -1242,20 +1242,29 @@ async def _run(
             workspace=options.workspace,
             protection=options.login_protection,
         ),
-        # A conversation that was started with `claude` itself: the checkers are told what
-        # its transcript says the user asked for (D209).
-        transcript_inputs=functools.partial(user_inputs, directory=options.workspace),
-        # A client that rebuilds a resumed conversation also shows what Claude wrote and
+        # A conversation that was started outside calu: the checkers are told what its
+        # archive says the user asked for (D209).
+        transcript_inputs=(
+            functools.partial(archive.user_inputs, directory=options.workspace)
+            if archive is not None
+            else None
+        ),
+        # A client that rebuilds a resumed conversation also shows what the agent wrote and
         # thought between the tool calls, which calu's own record does not keep.
-        transcript_texts=functools.partial(turn_texts, directory=options.workspace),
+        transcript_texts=(
+            functools.partial(archive.turn_texts, directory=options.workspace)
+            if archive is not None
+            else None
+        ),
         # A session trace never holds the values of these variables (D232).
         secret_env=hidden,
         # Where a person can come back, a run that calu did not end itself (an escalation
-        # timeout, Claude Code ending or failing on its own) is resumed at once and waits for
+        # timeout, the harness ending or failing on its own) is resumed at once and waits for
         # the user (D282): a session of `calu serve`, or `calu run` that reads a terminal. An
         # unattended run ends as before.
         auto_resume=options.stay or (options.interactive and sys.stdin.isatty()),
         harness_name=chosen_harness.name,
+        harness=chosen_harness,
     )
     session.add_trace_secret(login_password, "password")
     if on_session is not None:

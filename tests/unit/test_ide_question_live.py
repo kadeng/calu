@@ -21,8 +21,8 @@ from typing import Any
 
 import pytest
 
+from calu.harness.adapters.claude.question_engine import open_session
 from calu.ide.question import first_prompt
-from calu.ide.question_engine import open_session
 
 pytestmark = [pytest.mark.anyio, pytest.mark.live]
 

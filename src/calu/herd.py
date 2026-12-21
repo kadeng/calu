@@ -35,7 +35,8 @@ from calu import machine
 from calu.context.foreign import own_words
 from calu.context.turns import TurnRecord
 from calu.db import Db
-from calu.harness.adapters.claude.transcripts import Transcript, transcripts, user_inputs
+from calu.harness import registry as harness_registry
+from calu.harness.api import Transcript
 from calu.store import lineage
 from calu.store.session import turn_record
 from calu.tokens import new_token, token_hash
@@ -760,6 +761,34 @@ async def known_conversations(db: Db, directory: str, hostname: str, os_user: st
         (directory, hostname, os_user),
     )
     return {row[0] for row in rows}
+
+
+def transcripts(directory: Path, limit: int | None = None) -> list[Transcript]:
+    """List foreign conversations kept by the default harness for `directory`.
+
+    Args:
+        directory: Project directory.
+        limit: Maximum number of conversations, or None for all.
+
+    Returns:
+        Stored transcripts, newest first, or empty list if the harness has no archive.
+    """
+    archive = harness_registry.get("claude").conversations
+    return archive.list_conversations(directory, limit=limit) if archive is not None else []
+
+
+def user_inputs(session_id: str, directory: Path) -> list[str]:
+    """Read typed user messages for `session_id` from the default harness archive.
+
+    Args:
+        session_id: Harness conversation id.
+        directory: Project directory.
+
+    Returns:
+        Typed user messages, oldest first, or empty list if unavailable.
+    """
+    archive = harness_registry.get("claude").conversations
+    return archive.user_inputs(session_id, directory) if archive is not None else []
 
 
 def with_transcripts(

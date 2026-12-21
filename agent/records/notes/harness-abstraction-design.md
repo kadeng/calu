@@ -141,8 +141,9 @@ class Harness(Protocol):
     def runner(self, spec: SessionSpec) -> Runner: ...
     def start_findings(self, spec: SessionSpec) -> list[Finding]: ...   # warnings and blockers
     def failure_hint(self, error: str, config: Config) -> str: ...      # what to do when a run fails
+    def login_hint(self, text: str, config: Config) -> str: ...         # missing-login warning
     settings: SettingsBridge                    # the adapter's section of the configuration
-    installation: Installation                  # program, version, login, doctor findings
+    installation: Installation | None           # executable, user home, config env
     conversations: ConversationArchive | None   # conversations the harness keeps itself
     open_question_engine: OpenEngine | None     # read-only code questions (requirement 89)
 ```
@@ -187,24 +188,17 @@ says where the harness keeps its login and conversations for a given user. `asus
 that to give a bare uid a home (`/var/lib/calu/claude/<uid>` today) and to point
 `CLAUDE_CONFIG_DIR` at it, and the sandbox uses it to hide the credentials file.
 
-**`ConversationArchive`** is `calu.claude.transcripts` behind an async interface, and it
-owns three decisions the core makes today with Claude Code's rules:
+**`ConversationArchive`** is `calu.harness.adapters.claude.transcripts` behind an interface
+(`list_conversations`, `user_inputs`, `turn_texts`, `normalize_id`; kept synchronous in Phase 1
+so `web/start.check_resume` and worker-thread callers keep their shape without restructuring;
+async database-backed archives arrive in Phase 3).
 
-- which stored conversations can be resumed (`herd.stored_conversations` drops every one
-  that isn't in Claude Code's transcript list);
-- where a fork before turn N cuts (`_fork_point` in `run.py` and `herd.py` builds Claude
-  Code's pair of transcript uuids);
-- what a valid conversation id looks like (`serve.py`, `cli.py` and `run.py` require a
-  UUID).
-
-Its other functions are the ones the transcripts module has: list for a directory, user
-inputs, turn texts, the unwitnessed turn of a resume.
-
-Two things the session does today by reading Claude Code's own words move into the adapter
-as typed signals: the login hint (`"please run /login"` in a text) becomes a `Log` event the
-adapter emits itself, and the refused fork (`"Resume rejected by --resume-drops-turn:"`)
-becomes an exception `ForkRefused`. The hint the session appends to every failed start
-(`CLAUDE_SETUP_HINT`, `BEDROCK_HINT`) comes from `failure_hint`.
+Two things the session does today by reading Claude Code's own words move into the adapter:
+the login hint (`"please run /login"` in a text) is checked by `Harness.login_hint`, and the
+refused fork (`"Resume rejected by --resume-drops-turn:"`) becomes `ForkRefused`. The hint the
+session appends to every failed start (`CLAUDE_SETUP_HINT`, `BEDROCK_HINT`) comes from
+`failure_hint`. `calu.plugins` stays a small shared package-data helper because both Claude Code
+and Antigravity load the `code-honesty` skill directory from it.
 
 ### 3.3 `Capabilities`: what a harness can't do
 

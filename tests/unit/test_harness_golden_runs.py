@@ -53,6 +53,7 @@ from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,
     EscalationRequest,
+    FileRead,
     StepHeld,
     TurnResult,
 )
@@ -213,7 +214,13 @@ def _snapshot(
     if extra_replacements:
         repls.extend(extra_replacements)
 
-    events = [e.model_dump(mode="json") for e in rec.events]
+    # `file.read` is emitted from a background worker thread and can interleave slightly
+    # earlier or later under parallel CPU load; keep its payloads pinned in a separate list.
+    events = [e.model_dump(mode="json") for e in rec.events if not isinstance(e, FileRead)]
+    file_reads = sorted(
+        (e.model_dump(mode="json") for e in rec.events if isinstance(e, FileRead)),
+        key=lambda item: (item.get("path", ""), item.get("start_line") or 0),
+    )
     steps = [
         {
             "id": sid,
@@ -263,6 +270,7 @@ def _snapshot(
         "claude_session_id": store.claude_session_id,
         "fork_origin": list(store.fork_origin) if store.fork_origin else None,
         "events": events,
+        "file_reads": file_reads,
         "steps": steps,
         "escalations": escalations,
         "turns": turns,
@@ -800,8 +808,9 @@ async def test_golden_run_resume_and_fork(tmp_path: Path) -> None:
     _assert_run_golden("resume_and_fork", _snapshot(rec, store, ws))
 
 
-def test_run_golden_catches_reordered_events() -> None:
+def test_run_golden_catches_reordered_events(monkeypatch: pytest.MonkeyPatch) -> None:
     """Prove T2's golden comparator rejects reordered events with a unified diff."""
+    monkeypatch.delenv("CALU_UPDATE_HARNESS_GOLDENS", raising=False)
     expected_file = RUNS_DIR / "basic_turn_and_rules" / "expected.json"
     if not expected_file.is_file():
         pytest.skip("golden not yet generated")

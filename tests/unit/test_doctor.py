@@ -525,13 +525,14 @@ def test_doctor_finds_the_claude_a_session_would_start(
     to read its version."""
     from importlib.machinery import ModuleSpec
 
-    from calu import doctor, launch
+    from calu import doctor
+    from calu.harness.adapters.claude import install as claude_install
 
     package = tmp_path / "claude_agent_sdk"
     (package / "_bundled").mkdir(parents=True)
-    # The SDK is located, not imported (`calu.launch.claude_path`).
+    # The SDK is located, not imported (`calu.harness.adapters.claude.install.claude_path`).
     spec = ModuleSpec("claude_agent_sdk", None, origin=str(package / "__init__.py"))
-    monkeypatch.setattr(launch.importlib.util, "find_spec", lambda name: spec)
+    monkeypatch.setattr(claude_install.importlib.util, "find_spec", lambda name: spec)
     monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
     assert doctor.claude_executable() is None
     answered, detail = doctor.claude_version()

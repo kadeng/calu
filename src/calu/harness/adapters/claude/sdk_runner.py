@@ -71,6 +71,7 @@ from calu.harness.api.runner import (
     NOT_FROM_USER,
     EventSink,
     Fork,
+    ForkRefused,
     ModelChangeFailed,
     PermissionModeChangeFailed,
     Priority,
@@ -528,14 +529,16 @@ class SdkRunner:
             sink: Receives the translated events.
             resume_id: Claude session id to resume, or None for a new session.
             fork: Where to branch off the resumed conversation (agent/records/PLAN.md D36).
-            session_id: The id a new or forked conversation gets (`ClaudeRunner.run`).
+            session_id: The id a new or forked conversation gets (`Runner.run`).
 
         Raises:
             StartRefused: If a loaded settings file holds sandbox entries beyond calu's
                 configuration, or `claude.pass_env` names a variable of `hidden_env`;
                 nothing was started.
-            claude_agent_sdk.ClaudeSDKError: If the CLI cannot be started or fails, including a
-                fork point the CLI refuses ("Resume rejected by --resume-drops-turn:").
+            ForkRefused: If the CLI refuses the fork point ("Resume rejected by
+                --resume-drops-turn:").
+            claude_agent_sdk.ClaudeSDKError: If the CLI cannot be started or fails for any
+                other reason.
 
         A fork that discards more than one turn is started a second time without
         `Fork.drops_turn` (`_without_guard`).
@@ -560,6 +563,8 @@ class SdkRunner:
             except ClaudeSDKError as exc:
                 unguarded = None if self._ready.is_set() else self._without_guard(fork, exc)
                 if unguarded is None:
+                    if "Resume rejected by --resume-drops-turn:" in str(exc):
+                        raise ForkRefused(str(exc)) from exc
                     raise
                 log.info("fork before turn %s: started again without the guard", fork_turn(fork))
                 await self._converse(self._options(gate, resume_id, unguarded, session_id), sink)
