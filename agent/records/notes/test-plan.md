@@ -2651,3 +2651,23 @@ AST boundary rules enforced in `tests/unit/test_harness_boundaries.py`).
 | Cua desktop (`calu-uitest-3`), scripted backend (`scenario: tour`) | ok | Exercised end-to-end in VSCode: migration 0015 applied, `calu ide` reloaded, preflight warnings from `ClaudeHarness.start_warnings`, Read/Edit/Bash PASS/ALLOW/DENY/ESCALATE, Allow decision, two subagents (one background), `AskUserQuestion` answered ("Good day"), turn completed. Screenshots: `~/.cache/calu-uitest-3/share/gate1/01.png`–`09.png` |
 | Cua desktop (`calu-uitest-3`), real Claude Code on Haiku (`setup-real.sh --no-deploy`) | ok | Exercised `calu doctor --keys` (all ok), real `calu serve`, real Claude Code 2.1.353 on Haiku + Haiku checkers/reviewer/appeal_model ($0.0045 total). Streamed thinking, unknown-tools warning from `ClaudeVocabulary`, `Read` PASS, `Edit` PASS (`# gate1`), `Bash pytest -q` PASS (failed inside bwrap `/newroot/proc` mount in nested Docker, Claude respected sandbox). Scripted backend restored afterwards. Screenshots: `~/.cache/calu-uitest-3/share/gate1/10.png`–`13.png` |
 | Root box (`uitest/rootbox`, T9 `--user` path) | n/a here | No `rootbox` image built on host; `--user` unit tests pass (`test_asuser.py`, `test_launch.py`, `test_preflight.py`) |
+
+### AZ. Antigravity CLI adapter Phase 2 / Gate 2 (2026-12-21, branch `feature/harness-abstraction`, commit `0d9e3c6e`)
+
+Gate 2 verification of `calu.harness.adapters.antigravity` (`calu-hook`, `HookServer`,
+`gemini_dir`, `AntigravityRunner`, `AntigravityVocabulary`, `tool_docs`, `AntigravityConfig`,
+`AntigravityInstallation`, `AntigravityHarness`), protocol capabilities & `kind`/`subject`/`path`
+metadata, VSCode/web pane updates, and mixed-harness ARC.
+
+| Layer / Check | Result | Notes |
+|---|---|---|
+| A0 open probes against `agy` 1.6.1 (`gemini-4-hydrogen-low`) | ok | Verified `PreInvocation` `systemMessage` delivery, single-Target `edit_file` replace-all semantics, 15 declared tools, subagent `<child_cid>:<call_id>` ACP `toolCallId` under `"toolPermission": "strict"`, `session/cancel` hook termination (~10 ms), colliding workspace `.agents/hooks.json` fail-closed ACP fallback |
+| Format, lint, types (`ruff format --check .`, `ruff check .`, `pyright`) | ok | 632 files formatted, 0 ruff errors, 0 pyright errors/warnings |
+| Unit tests (`uv run pytest -q -n 8 tests/unit/`) | ok | 4,503 / 4,503 passed (4,500 under sandbox + xdist; the 3 sandbox/xdist-path tests verified solo outside sandbox). Includes T4 contract suite passing on both `fake` and `antigravity`, `test_antigravity_hook.py`, `test_antigravity_vocabulary.py`, `test_antigravity_runner.py`, `test_mixed_harness_arc.py` (Claude + Antigravity conversing over ARC), all 5 boundary rules enforced |
+| Database tests (`scripts/db-tests.sh -q`) | ok | 378 passed, 7 skipped (`root` marker only) |
+| Browser tests (`uv run pytest -q -m browser`) | ok | 53 / 53 passed (including rebuilt web chat pane bundle) |
+| VSCode extension (`gen:protocol`, `build:pane`, `check-types`, `test:unit`, `package`) | ok | 0 TS errors, 49 files / 597 unit tests passed, `calu.vsix` packaged (235.2 KB) |
+| Latency check (`calu-hook` subprocess round-trip against `HookServer`) | ok | Median **68.3 ms** (min 65.9 ms) across 5 runs; stdlib-only imports verified by `test_calu_hook_imports_only_stdlib` |
+| Live `agy` 1.6.1 `Session` end-to-end (`gemini-4-hydrogen-low`) | ok | Real `Session` + `AntigravityRunner` + `HookServer` + `calu-hook` + strict ACP: `read_file` PASS, `run_command` ALLOW (`42`), `run_command` DENY (blocked by `PreToolUse` hook with denial reason quoted by model); completed in 11 s, scratch `--gemini-dir` cleaned up |
+| Cua desktop (`calu-uitest-3`), freshly packaged Gate 2 `.vsix` (`scenario: tour`) | ok | Exercised end-to-end in VSCode with updated protocol (`HarnessCapabilities`, `kind`/`subject`/`path`, dual `conversation_id`); Allow + question answered cleanly. Screenshots: `~/.cache/calu-uitest-3/share/gate2/01.png`–`03.png` |
+| Live `agy` inside `calu-uitest-3` container | n/a here | `agy` CLI is installed on the host only, not inside `calu-uitest-3` (and host `agy` credentials must not be copied into the container); live `agy` 1.6.1 end-to-end verified on host above |
