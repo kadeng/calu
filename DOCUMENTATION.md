@@ -110,18 +110,22 @@ client. Two ways to install it:
 
 | Install | Command | Use it when |
 |---|---|---|
-| **For the machine, as root** (recommended) | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| sudo bash` | Calu runs as root and Claude Code as you (`--sudo`): the operating system keeps the agent away from Calu's logins and checker keys ([Calu as root](#calu-as-root-claude-code-as-another-user)) |
-| For your own user | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| bash` | no root on the machine, or a container where you are the only user; the sandbox then keeps Claude's commands away from Calu's files |
+| **For the machine, as root** (recommended) | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| sudo bash` | Calu runs as root and the coding agent as you (`--sudo`): the operating system keeps the agent away from Calu's logins and checker keys ([Calu as root](#calu-as-root-claude-code-as-another-user)) |
+| For your own user | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| bash` | no root on the machine, or a container where you are the only user; the sandbox then keeps the agent's commands away from Calu's files |
 
 - **What the script does.** [install.sh](install.sh) lists its steps at the top, one function
   each: it installs curl and git if they are missing (as root), downloads uv at a pinned
   version and checks its SHA-256 against the value written in the script, then runs `uv tool
   install` of Calu from GitHub. As root everything goes into `/usr/local/lib/calu`, owned and
   writable by root only, the commands into `/usr/local/bin`; for a user, into uv's tool
-  directory and `~/.local/bin`. At its end it offers to run `calu setup` on the terminal,
-  with the rights the script has (as root after `sudo bash`); answering no, or setting
-  `CALU_INSTALL_NONINTERACTIVE=1`, leaves that to you. Apart from that it starts nothing and
-  changes no setting.
+  directory and `~/.local/bin`. On a terminal it then offers (default no, `[y/N]`) to
+  install standalone `claude` and `agy` for your user when they are not already installed —
+  skipping any that are already present, never running those vendor installers as root (under
+  `sudo` it drops to `$SUDO_USER`), and skipped on `calu upgrade`, with `--no-harnesses`, or
+  with `CALU_INSTALL_NONINTERACTIVE=1`. At its end it offers to run `calu setup` on the
+  terminal, with the rights the script has (as root after `sudo bash`); answering no, or
+  setting `CALU_INSTALL_NONINTERACTIVE=1`, leaves that to you. Apart from those opted-in
+  steps it starts nothing and changes no setting.
 - **Install exactly what you read.** Download the script of one commit, read it, and install
   that commit:
 
@@ -131,11 +135,11 @@ client. Two ways to install it:
   ```
 
 - **Options** (after `bash -s --` when piped): `--ref <branch, tag or commit>`, `--source <git
-  repository>`, `--with-sandbox` (root only: bubblewrap and socat for Claude Code's sandbox,
+  repository>`, `--with-sandbox` (root only: bubblewrap and socat for command sandboxing,
   and on Ubuntu 23.10 and later the AppArmor profile that lets bubblewrap create user
   namespaces), `--without-codalu` (does not build Codalu, the program behind
   `honesty.codalu.mode`), `--with-codalu` (stops with an error when Codalu cannot be
-  built).
+  built), `--no-harnesses` (skips the optional prompts to install `claude` and `agy`).
 - **Codalu is built by the script**, from the same repository at the same ref, and put
   into Calu's package. This takes a few minutes. It clones the source into a temporary
   directory and runs `cargo build --locked --release` in its `lib/codalu`, with the

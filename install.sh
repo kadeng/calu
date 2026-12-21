@@ -10,11 +10,12 @@
 #   --ref REF        install this branch, tag or commit of calu (default: main)
 #   --source URL     install from this git repository (default: the GitHub repository; run
 #                    from a checkout without --source and --ref, the script asks, step 1a)
-#   --with-sandbox   also install bubblewrap and socat for Claude Code's sandbox (root only)
+#   --with-sandbox   also install bubblewrap and socat for command sandboxing (root only)
 #   --without-codalu do not build codalu (lib/codalu, Rust), the program `honesty.codalu.mode`
 #                    needs. Without this option the script builds it (step 4b)
 #   --with-codalu    fail when codalu cannot be built. Without this option a build that fails
 #                    is a warning, because calu works without the program
+#   --no-harnesses   do not offer to install standalone coding-harness CLIs (`claude`, `agy`)
 #   --help           print this text
 #
 # What it does, in this order (each step is one function below):
@@ -85,6 +86,13 @@
 #                       installs gcc if it is missing, a user is told
 #   5. add_sandbox      only with --with-sandbox: bubblewrap and socat, and on Ubuntu 23.10 and
 #                       later an AppArmor profile that lets bubblewrap create user namespaces
+#   5a. offer_harnesses on a terminal, asks (default no, [y/N]) whether to install standalone
+#                       coding-harness CLIs (`claude` from claude.ai/install.sh, `agy` from
+#                       antigravity.google/cli/install.sh) that are not already installed for
+#                       the invoking user. Never runs an upstream CLI installer as root (under
+#                       sudo it checks and installs as SUDO_USER; bare root without SUDO_USER
+#                       skips). Skipped with --no-harnesses, CALU_INSTALL_SKIP_HARNESSES (set
+#                       by `calu upgrade`), CALU_INSTALL_NONINTERACTIVE, or no terminal
 #   6. say_next         prints the next commands
 #   7. offer_setup      asks whether to run `calu setup` now, with the rights this script has
 #                       (run through sudo: as root, as `sudo calu setup` would), on the terminal (/dev/tty, since the script itself arrives on
@@ -92,12 +100,13 @@
 #                       there is no terminal. `calu setup` asks its own questions and creates
 #                       or migrates the database
 #
-# Apart from that setup, the script starts nothing, creates no database, changes no calu
-# setting and writes nothing outside the places named above. The setup runs only when you
-# answer yes. Running the script again updates calu; `calu upgrade` does that for you. `calu uninstall` (or `sudo calu
-# uninstall`) removes calu, its logins and its local database, but none of the programs of
-# steps 2, 3 and 5. Every function is defined before the last line calls `main`, so a download
-# that breaks off runs nothing.
+# Apart from optional harness CLI installs (step 5a, opt-in and never as root) and setup
+# (step 7), the script starts nothing, creates no database, changes no calu setting and writes
+# nothing outside the places named above. Those run only when you answer yes. Running the
+# script again updates calu; `calu upgrade` does that for you (skipping step 5a). `calu
+# uninstall` (or `sudo calu uninstall`) removes calu, its logins and its local database, but
+# none of the programs of steps 2, 3, 5 and 5a. Every function is defined before the last line
+# calls `main`, so a download that breaks off runs nothing.
 #
 # To install exactly what you have read: download the script of one commit, read it, run it.
 #   curl -fsSLo install.sh https://raw.githubusercontent.com/kadeng/calu/<commit>/install.sh
@@ -128,6 +137,14 @@ RUSTUP_VERSION="1.29.4"
 RUSTUP_SHA256_X86_64="dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
 RUSTUP_SHA256_AARCH64="62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125"
 
+# Official upstream installers for optional standalone coding-harness CLIs (step 5a).
+# Unlike uv and rustup above, these are unpinned vendor scripts, so step 5a defaults to no
+# ([y/N]), names the URL before running, and never runs them as root.
+CLAUDE_INSTALLER_URL="https://claude.ai/install.sh"
+AGY_INSTALLER_URL="https://antigravity.google/cli/install.sh"
+TTY_IN="/dev/tty"
+TTY_OUT="/dev/tty"
+
 say() { printf 'calu install: %s\n' "$*" >&2; }
 fail() { say "error: $*"; exit 1; }
 is_root() { [ "$(id -u)" -eq 0 ]; }
@@ -135,7 +152,7 @@ is_root() { [ "$(id -u)" -eq 0 ]; }
 usage() {
     sed -n '2,/^$/p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
     cat >&2 <<'EOF'
-Usage: install.sh [--ref REF] [--source URL] [--with-sandbox] [--without-codalu | --with-codalu]
+Usage: install.sh [--ref REF] [--source URL] [--with-sandbox] [--without-codalu | --with-codalu] [--no-harnesses]
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash
   curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | bash
 EOF
@@ -156,13 +173,14 @@ install_packages() {
 }
 
 # Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX, GIVEN (1 when --source
-# or --ref was given, else 0) and CODALU: "try" (build codalu, a failure is a warning),
-# "must" (--with-codalu: a failure ends the script) or "no" (--without-codalu); of the two
-# options the later one counts. Prints the usage and exits on --help; fails on an unknown
-# option, a bad --ref, a --source that is empty, starts with "-" or holds white space, a
-# system that is not Linux, or --with-sandbox without root.
+# or --ref was given, else 0), SKIP_HARNESSES (1 when --no-harnesses was given, else 0) and
+# CODALU: "try" (build codalu, a failure is a warning), "must" (--with-codalu: a failure ends
+# the script) or "no" (--without-codalu); of the two options the later one counts. Prints the
+# usage and exits on --help; fails on an unknown option, a bad --ref, a --source that is empty,
+# starts with "-" or holds white space, a system that is not Linux, or --with-sandbox without
+# root.
 check_system() {
-    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 CODALU="try" GIVEN=0
+    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 CODALU="try" GIVEN=0 SKIP_HARNESSES=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --ref) [ $# -ge 2 ] || fail "--ref needs a value"; REF="$2"; GIVEN=1; shift 2 ;;
@@ -170,6 +188,7 @@ check_system() {
             --with-sandbox) SANDBOX=1; shift ;;
             --with-codalu) CODALU="must"; shift ;;
             --without-codalu) CODALU="no"; shift ;;
+            --no-harnesses) SKIP_HARNESSES=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) usage; fail "unknown option: $1" ;;
         esac
@@ -326,11 +345,11 @@ get_uv() {
 # Step 4, before the installation as root. uv refuses to replace a command in ROOT_BIN that
 # its receipt in ROOT_HOME/calu does not name ("Executable already exists"). A link into
 # ROOT_HOME is calu's own, left by a removal or an installation that broke off, so it is
-# deleted; uv writes it again. Any other file named `calu` or `calu-claude` there is not
-# calu's: the script fails and names it, and leaves it as it is.
+# deleted; uv writes it again. Any other file named `calu`, `calu-claude` or `calu-hook` there
+# is not calu's: the script fails and names it, and leaves it as it is.
 clear_stale_commands() {
     local name path
-    for name in calu calu-claude; do
+    for name in calu calu-claude calu-hook; do
         path="$ROOT_BIN/$name"
         if [ -L "$path" ]; then
             case "$(readlink "$path")" in
@@ -525,7 +544,7 @@ build_codalu() {
 # is missing.
 add_sandbox() {
     [ "$SANDBOX" -eq 1 ] || return 0
-    say "installing bubblewrap and socat for Claude Code's sandbox"
+    say "installing bubblewrap and socat for command sandboxing"
     install_packages bubblewrap socat
     # Ubuntu 23.10 and later let only programs with an AppArmor profile create user
     # namespaces; bubblewrap needs one for the sandbox (calu doctor reports the case).
@@ -546,6 +565,106 @@ EOF
     fi
 }
 
+# True when coding-harness CLI $1 is already installed for user $2 (home $3): either in
+# ~/.local/bin (where both upstream installers place it) or on that user's PATH.
+has_harness_cli() {
+    local cmd="$1" target_user="$2" target_home="$3"
+    if [ -x "$target_home/.local/bin/$cmd" ]; then
+        return 0
+    fi
+    if ! is_root; then
+        command -v "$cmd" >/dev/null 2>&1
+        return $?
+    fi
+    sudo -u "$target_user" -H bash -lc 'command -v "$1" >/dev/null 2>&1' _ "$cmd" >/dev/null 2>&1
+}
+
+# Run an upstream CLI installer script ($1: URL) as $2, never as root.
+run_harness_installer() {
+    local url="$1" target_user="$2"
+    if ! is_root; then
+        curl -fsSL "$url" | bash
+    else
+        sudo -u "$target_user" -H bash -c 'set -o pipefail; curl -fsSL "$1" | bash' _ "$url"
+    fi
+}
+
+# Step 5a. Offers to install standalone coding-harness CLIs (`claude` and `agy`) for the
+# invoking user when they are not already installed. Defaults to no ([y/N]) because each runs
+# an unpinned vendor installer script. Never runs an upstream installer as root: under sudo it
+# drops privileges to SUDO_USER, and as bare root without SUDO_USER it skips. Also skipped
+# with --no-harnesses, CALU_INSTALL_SKIP_HARNESSES (`calu upgrade`),
+# CALU_INSTALL_NONINTERACTIVE, or when there is no terminal.
+offer_harnesses() {
+    if [ "$SKIP_HARNESSES" -eq 1 ] || [ -n "${CALU_INSTALL_SKIP_HARNESSES:-}" ]; then
+        return 0
+    fi
+    if [ -n "${CALU_INSTALL_NONINTERACTIVE:-}" ] || ! { : <"$TTY_IN"; } 2>/dev/null; then
+        return 0
+    fi
+    local target_user target_home
+    if is_root; then
+        if [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = "root" ] || ! command -v sudo >/dev/null 2>&1; then
+            say "running as root without an invoking user: skipping optional CLI installs (claude, agy)"
+            return 0
+        fi
+        target_user="$SUDO_USER"
+        target_home="$(getent passwd "$target_user" 2>/dev/null | cut -d: -f6 || true)"
+        if [ -z "$target_home" ] || [ ! -d "$target_home" ]; then
+            say "could not find home directory for $target_user: skipping optional CLI installs (claude, agy)"
+            return 0
+        fi
+    else
+        target_user="$(id -un)"
+        target_home="$HOME"
+    fi
+
+    local need_claude=0 need_agy=0 answer
+    if ! has_harness_cli claude "$target_user" "$target_home"; then
+        need_claude=1
+    fi
+    if ! has_harness_cli agy "$target_user" "$target_home"; then
+        need_agy=1
+    fi
+    if [ "$need_claude" -eq 0 ] && [ "$need_agy" -eq 0 ]; then
+        return 0
+    fi
+
+    {
+        if [ "$need_claude" -eq 1 ]; then
+            printf '\nInstall standalone Claude Code CLI (`claude`) for %s from %s?\n' \
+                "$target_user" "$CLAUDE_INSTALLER_URL" >&4
+            printf '  (Calu already bundles Claude Code for its own use; standalone `claude` is handy for terminal login/trust.) [y/N] ' \
+                >&4
+            read -r answer <&3 || answer="n"
+            case "$answer" in
+                [Yy]|[Yy][Ee][Ss])
+                    say "installing Claude Code CLI for $target_user from $CLAUDE_INSTALLER_URL"
+                    if ! run_harness_installer "$CLAUDE_INSTALLER_URL" "$target_user" </dev/null 3<&- 4>&-; then
+                        say "warning: Claude Code CLI install did not finish (see above); continuing"
+                    fi
+                    ;;
+                *) say "skipping standalone Claude Code CLI" ;;
+            esac
+        fi
+
+        if [ "$need_agy" -eq 1 ]; then
+            printf '\nInstall Antigravity CLI (`agy`) for %s from %s? [y/N] ' \
+                "$target_user" "$AGY_INSTALLER_URL" >&4
+            read -r answer <&3 || answer="n"
+            case "$answer" in
+                [Yy]|[Yy][Ee][Ss])
+                    say "installing Antigravity CLI for $target_user from $AGY_INSTALLER_URL"
+                    if ! run_harness_installer "$AGY_INSTALLER_URL" "$target_user" </dev/null 3<&- 4>&-; then
+                        say "warning: Antigravity CLI install did not finish (see above); continuing"
+                    fi
+                    ;;
+                *) say "skipping Antigravity CLI" ;;
+            esac
+        fi
+    } 3<"$TTY_IN" 4>"$TTY_OUT"
+}
+
 # Step 6. Prints the installed version and the next steps. Fails when the installed calu is
 # missing.
 say_next() {
@@ -558,7 +677,7 @@ say_next() {
 
 Next steps (as your own user, not as root):
   sudo calu setup          the database and your calu user password (root's logins in /etc/calu)
-  calu serve --sudo --web  the server and the web interface: calu as root, Claude Code as you
+  calu serve --sudo --web  the server and the web interface: calu as root, coding agents as you
   calu doctor --sudo .     what is in place and what is missing
 `sudo calu upgrade` updates calu from the same repository and branch; `sudo calu uninstall` removes it.
 EOF
@@ -616,6 +735,7 @@ main() {
     record_source
     build_codalu
     add_sandbox
+    offer_harnesses
     say_next
     offer_setup
 }

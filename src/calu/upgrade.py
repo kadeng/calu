@@ -217,10 +217,16 @@ def run_installer(
 def run_command(args: list[str]) -> int:
     """Run a command with this process's terminal (the default runner of `run_installer`).
 
+    Sets `CALU_INSTALL_SKIP_HARNESSES=1` in the child environment so `calu upgrade` does
+    not re-prompt to install optional coding-harness CLIs (passed via the environment so
+    older `install.sh` commits ignore it safely).
+
     Args:
         args: The command line.
 
     Returns:
         Its exit code.
     """
-    return subprocess.run(args, check=False, env=dict(os.environ)).returncode
+    env = dict(os.environ)
+    env["CALU_INSTALL_SKIP_HARNESSES"] = "1"
+    return subprocess.run(args, check=False, env=env).returncode

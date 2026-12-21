@@ -255,3 +255,228 @@ def test_calu_upgrade_refuses_a_checkout_and_a_failed_script(
     monkeypatch.setattr(upgrade, "direct_url", lambda: {})
     with pytest.raises(cli.CliError, match="exit code 3"):
         cli.cmd_upgrade(args, None, lambda url: "#!/usr/bin/env bash\n", lambda a: 3)  # type: ignore[arg-type]
+
+
+def test_upgrade_run_command_sets_skip_harnesses_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`upgrade.run_command` sets `CALU_INSTALL_SKIP_HARNESSES=1` for the child process."""
+    seen_env: dict[str, str] = {}
+
+    class _Done:
+        returncode = 0
+
+    def fake_run(args: list[str], *, check: bool, env: dict[str, str]) -> _Done:
+        """Record the child environment without running a subprocess."""
+        assert check is False and args == ["bash", "install.sh"]
+        seen_env.update(env)
+        return _Done()
+
+    monkeypatch.setattr(upgrade.subprocess, "run", fake_run)
+    assert upgrade.run_command(["bash", "install.sh"]) == 0
+    assert seen_env.get("CALU_INSTALL_SKIP_HARNESSES") == "1"
+
+
+def offer_harnesses_with_install_sh(
+    tmp_path: Path,
+    answers: str,
+    *options: str,
+    installed_in_local_bin: tuple[str, ...] = (),
+    installed_in_path: tuple[str, ...] = (),
+    extra_env: dict[str, str] | None = None,
+    override_snippet: str = "",
+    installer_rc: int = 0,
+) -> tuple[subprocess.CompletedProcess[str], str, list[str]]:
+    """Run `check_system` and `offer_harnesses` of `install.sh` with fake TTY and installer.
+
+    Side effects: runs bash in an isolated `HOME` and minimal `PATH` below `tmp_path`
+    (containing standard `/bin`/`/usr/bin` utilities only, plus any fake CLIs named in
+    `installed_in_path`); stubs `run_harness_installer` to record `(url, target_user)` into
+    a log file below `tmp_path` instead of contacting the network.
+
+    Args:
+        tmp_path: Test directory.
+        answers: Lines fed via `TTY_IN` to answer the prompts.
+        *options: CLI options passed to `check_system`.
+        installed_in_local_bin: CLI names to pre-create in fake `$HOME/.local/bin`.
+        installed_in_path: CLI names to pre-create in a fake `PATH` directory.
+        extra_env: Extra environment variables for the bash subprocess.
+        override_snippet: Extra bash definitions evaluated before `offer_harnesses`
+            (e.g. simulating `is_root` and `getent`).
+        installer_rc: Exit code returned by the stubbed `run_harness_installer`.
+
+    Returns:
+        `(completed_process, tty_prompts_text, recorded_installer_calls)`.
+    """
+    fake_home = tmp_path / "home"
+    local_bin = fake_home / ".local" / "bin"
+    local_bin.mkdir(parents=True)
+    path_bin = tmp_path / "path_bin"
+    path_bin.mkdir()
+    for name in installed_in_local_bin:
+        exe = local_bin / name
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        exe.chmod(0o755)
+    for name in installed_in_path:
+        exe = path_bin / name
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        exe.chmod(0o755)
+    tty_in = tmp_path / "tty_in"
+    tty_out = tmp_path / "tty_out"
+    calls_log = tmp_path / "calls.log"
+    tty_in.write_text(answers)
+    tty_out.write_text("")
+    calls_log.write_text("")
+
+    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
+    body = (
+        f"{functions}\n"
+        f'TTY_IN="{tty_in}"\n'
+        f'TTY_OUT="{tty_out}"\n'
+        "run_harness_installer() {\n"
+        f'    printf "%s %s\\n" "$1" "$2" >>"{calls_log}"\n'
+        f"    return {installer_rc}\n"
+        "}\n"
+        f"{override_snippet}\n"
+        'check_system "$@"\n'
+        "offer_harnesses\n"
+    )
+    env = {
+        "HOME": str(fake_home),
+        "PATH": f"{path_bin}:/usr/bin:/bin",
+        "USER": os.environ.get("USER", "tester"),
+    }
+    if extra_env:
+        env.update(extra_env)
+    done = subprocess.run(
+        ["bash", "-c", body, "install.sh", *options],
+        capture_output=True,
+        text=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        env=env,
+    )
+    calls = [line for line in calls_log.read_text().splitlines() if line.strip()]
+    return done, tty_out.read_text(), calls
+
+
+def test_offer_harnesses_defaults_no_and_installs_only_opted_in(tmp_path: Path) -> None:
+    """Empty answers default to no; answering yes runs only the chosen vendor URL."""
+    done, prompts, calls = offer_harnesses_with_install_sh(tmp_path / "default", "\n\n")
+    assert done.returncode == 0, done.stderr
+    assert "https://claude.ai/install.sh" in prompts
+    assert "https://antigravity.google/cli/install.sh" in prompts
+    assert calls == []
+
+    done, prompts, calls = offer_harnesses_with_install_sh(tmp_path / "agy_only", "n\ny\n")
+    assert done.returncode == 0, done.stderr
+    assert len(calls) == 1
+    assert calls[0].startswith("https://antigravity.google/cli/install.sh ")
+
+    done, prompts, calls = offer_harnesses_with_install_sh(tmp_path / "both", "yes\ny\n")
+    assert done.returncode == 0, done.stderr
+    assert [line.split()[0] for line in calls] == [
+        "https://claude.ai/install.sh",
+        "https://antigravity.google/cli/install.sh",
+    ]
+
+
+def test_offer_harnesses_skips_already_installed_clis(tmp_path: Path) -> None:
+    """CLIs already present in `~/.local/bin` or `PATH` are not prompted for."""
+    done, prompts, calls = offer_harnesses_with_install_sh(
+        tmp_path / "has_claude",
+        "y\n",
+        installed_in_local_bin=("claude",),
+    )
+    assert done.returncode == 0, done.stderr
+    assert "claude.ai/install.sh" not in prompts
+    assert "antigravity.google/cli/install.sh" in prompts
+    assert [line.split()[0] for line in calls] == ["https://antigravity.google/cli/install.sh"]
+
+    done, prompts, calls = offer_harnesses_with_install_sh(
+        tmp_path / "has_both",
+        "y\ny\n",
+        installed_in_local_bin=("claude",),
+        installed_in_path=("agy",),
+    )
+    assert done.returncode == 0, done.stderr
+    assert prompts == ""
+    assert calls == []
+
+
+def test_offer_harnesses_skips_on_flag_env_and_failure_continues(tmp_path: Path) -> None:
+    """`--no-harnesses`, `CALU_INSTALL_SKIP_HARNESSES`, `CALU_INSTALL_NONINTERACTIVE` skip;
+    a failing upstream installer warns without failing `install.sh`."""
+    for label, opts, env in (
+        ("flag", ("--no-harnesses",), None),
+        ("skip_env", (), {"CALU_INSTALL_SKIP_HARNESSES": "1"}),
+        ("noninteractive", (), {"CALU_INSTALL_NONINTERACTIVE": "1"}),
+    ):
+        done, prompts, calls = offer_harnesses_with_install_sh(
+            tmp_path / label, "y\ny\n", *opts, extra_env=env
+        )
+        assert done.returncode == 0, done.stderr
+        assert prompts == "" and calls == []
+
+    done, _, calls = offer_harnesses_with_install_sh(tmp_path / "fail_ok", "y\ny\n", installer_rc=1)
+    assert done.returncode == 0, done.stderr
+    assert len(calls) == 2
+    assert "warning: Claude Code CLI install did not finish" in done.stderr
+    assert "warning: Antigravity CLI install did not finish" in done.stderr
+
+
+def test_offer_harnesses_under_root_drops_to_sudo_user_or_skips(tmp_path: Path) -> None:
+    """Simulated root without `SUDO_USER` skips; with `SUDO_USER` checks and installs as
+    that user, never as root."""
+    done, prompts, calls = offer_harnesses_with_install_sh(
+        tmp_path / "bare_root",
+        "y\ny\n",
+        override_snippet="is_root() { return 0; }",
+    )
+    assert done.returncode == 0, done.stderr
+    assert prompts == "" and calls == []
+    assert "without an invoking user" in done.stderr
+
+    alice_home = tmp_path / "alice_home"
+    (alice_home / ".local" / "bin").mkdir(parents=True)
+    # Pre-install `claude` for alice so only `agy` is offered.
+    alice_claude = alice_home / ".local" / "bin" / "claude"
+    alice_claude.write_text("#!/bin/sh\nexit 0\n")
+    alice_claude.chmod(0o755)
+    override = (
+        "is_root() { return 0; }\n"
+        f'getent() {{ printf "alice:x:1001:1001::%s:/bin/bash\\n" "{alice_home}"; }}\n'
+        "sudo() { return 1; }\n"
+    )
+    done, prompts, calls = offer_harnesses_with_install_sh(
+        tmp_path / "sudo_alice",
+        "y\n",
+        extra_env={"SUDO_USER": "alice"},
+        override_snippet=override,
+        installed_in_path=("sudo",),
+    )
+    assert done.returncode == 0, done.stderr
+    assert "claude.ai/install.sh" not in prompts
+    assert "for alice from https://antigravity.google/cli/install.sh" in prompts
+    assert calls == ["https://antigravity.google/cli/install.sh alice"]
+
+
+def test_clear_stale_commands_covers_calu_hook(tmp_path: Path) -> None:
+    """`clear_stale_commands` removes stale symlinks into `ROOT_HOME` for `calu`,
+    `calu-claude`, and `calu-hook`, and refuses a foreign `calu-hook`."""
+    root_home = tmp_path / "root_home"
+    root_bin = tmp_path / "root_bin"
+    root_home.mkdir()
+    root_bin.mkdir()
+    for name in ("calu", "calu-claude", "calu-hook"):
+        (root_bin / name).symlink_to(root_home / "calu" / "bin" / name)
+    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
+    body = f'{functions}\nROOT_HOME="{root_home}"\nROOT_BIN="{root_bin}"\nclear_stale_commands\n'
+    done = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    for name in ("calu", "calu-claude", "calu-hook"):
+        assert not (root_bin / name).exists() and not (root_bin / name).is_symlink()
+
+    foreign = root_bin / "calu-hook"
+    foreign.write_text("#!/bin/sh\n")
+    refused = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False)
+    assert refused.returncode != 0
+    assert "calu-hook" in refused.stderr and foreign.exists()
