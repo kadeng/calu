@@ -1,11 +1,11 @@
 # Coding harnesses: one interface, Claude Code as the first adapter
 
-Design for requirement 119 (2026-12-20). Status: Phase 1 (abstraction + Claude Code adapter)
-and Phase 2 (Antigravity CLI adapter + protocol capabilities + mixed-harness ARC) are
-implemented and passed Gates 1 and 2 on `feature/harness-abstraction`; Phase 3 (Pydantic AI
-harness) follows. It builds on the spike in `agy-codex-spike.md` and on two inventories of
-the code at `26c7285d`. A read-only review by Gemini Neon is worked in; the appendix says
-what it found.
+Design for requirement 119 (2026-12-20). Status: **Phases 1, 2, and 3 are all implemented
+and passed Gates 1, 2, and 3** on `feature/harness-abstraction` (Claude Code adapter,
+Antigravity CLI adapter, calu's Pydantic AI coding harness, and 3-way mixed-harness ARC; see
+`pydantic-ai-harness-design.md` and `test-plan.md` §§AY–BA). It builds on the spike in
+`agy-codex-spike.md` and on two inventories of the code at `26c7285d`. A read-only review by
+Gemini Neon is worked in; the appendix says what it found.
 
 The goal in one paragraph: calu should supervise a **coding harness**, and Claude Code
 should be one implementation of it. Two more follow, in this order: Antigravity CLI (`agy`),

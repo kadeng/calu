@@ -26,28 +26,28 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-21): Phase 1 & Phase 2 passed Gates 1 & 2; starting Phase 3 (Pydantic AI harness)
+## NOW (2026-12-21): All three phases of the coding-harness abstraction passed Gates 1, 2, and 3
 
-Requirement 119, PLAN D353. On branch `feature/harness-abstraction` (local commits only — do
-not push or merge).
+Requirement 119, PLAN D353. On branch `feature/harness-abstraction` (local commits only — not
+pushed or merged).
 
 **Completed:**
-- **Phase 1 / Gate 1 passed** (S0–S8, `7934fa25`; `test-plan.md` §AY): `calu.harness.api`, lazy `calu.harness.registry`, `calu.harness.adapters.claude`, `calu.harness.adapters.fake`, `calu.configbase`, migration 0015 (`sessions.harness`), all 5 AST boundary rules enforced.
-- **Phase 2 / Gate 2 passed** (A0–A5, `0d9e3c6e`; `test-plan.md` §AZ):
-  - A0 probes on `agy` 1.6.1 documented in `harness-abstraction-design.md` §10.3.
-  - A1–A3 (`05aab27c`, `493276ff`): `calu.harness.adapters.antigravity` (`hook.py` stdlib-only `calu-hook`, `hook_server.py` authenticated Unix socket server with EOF cancellation, `gemini_dir.py` per-OS-user `--gemini-dir`, `acp_runner.py` dual-gate `AntigravityRunner`, `vocabulary.py`, `tool_docs.py`, `config.py`, `install.py`, `harness.py`), registered in `calu.harness.registry`, `Config.antigravity` + `docs/CONFIGURATION.md`, T4 contract suite passing on both `fake` and `antigravity`.
-  - A4 (`0d9e3c6e`): `HarnessCapabilities`, `harness`, `agent_name`, dual `conversation_id` on `SessionSnapshot`; `kind`/`subject`/`path` on `ToolUse`/`EscalationRequest`; TUI/VSCode/web pane updates; `run_as_user` capability guard; `agent_name` in `render.py`/`arc_link.py`; mixed-harness Claude+Antigravity ARC test (`test_mixed_harness_arc.py`).
-  - Gate 2 verified: 632 files ruff + pyright clean, 4,503/4,503 unit tests, 378/378 DB tests, 53/53 browser tests, 597/597 VSCode tests, `calu-hook` latency 68.3 ms median, live `agy` 1.6.1 `Session` ALLOW+DENY end-to-end, and Cua desktop VSCode UI test with freshly packaged `.vsix`.
+- **Phase 1 / Gate 1 passed** (S0–S8, `7934fa25`; `test-plan.md` §AY): `calu.harness.api`, lazy `calu.harness.registry`, `calu.harness.adapters.claude`, `calu.harness.adapters.fake`, `calu.configbase`, migration 0015 (`sessions.harness`), all 5 AST boundary rules enforced, Cua desktop scripted + live Haiku UI tests.
+- **Phase 2 / Gate 2 passed** (A0–A5b, `e8d640f3`; `test-plan.md` §AZ): `calu.harness.adapters.antigravity` (`calu-hook`, `HookServer`, `gemini_dir`, dual-gate `AntigravityRunner`, `AntigravityVocabulary`, `tool_docs`, `AntigravityConfig`, `AntigravityInstallation`, `AntigravityHarness`), protocol capabilities & `kind`/`subject`/`path` metadata, TUI/VSCode/web pane updates, live `agy` 1.6.1 `gemini-helium-low` VSCode UI test in `calu-uitest-3`.
+- **Phase 3 / Gate 3 passed** (P0–P3, `9b73dcaf`; `test-plan.md` §BA):
+  - P0 (`96bec312`): Peer RFC design `agent/records/notes/pydantic-ai-harness-design.md`, independently reviewed by a read-only subagent with all 15 findings incorporated.
+  - P1+P2 (`9b73dcaf`): `calu.harness.pydantic_ai` (`CodingAgent`, 7 workspace-confined gated tools, bubblewrap `sandbox.py`, $O(N)$ delta JSONL `ConversationStore` with exact `fork_at_turn`, `prompts.py`) and `calu.harness.adapters.pydantic_ai` (`PydanticAiConfig`, `PydanticAiSettingsBridge`, `PydanticAiVocabulary`, `tool_docs`, `PydanticAiArchive`, `PydanticAiRunner`, `PydanticAiHarness`); registered `"pydantic_ai"` in `calu.harness.registry` and `Config.pydantic_ai`; regenerated `docs/CONFIGURATION.md`; fixed ARC wake race in `calu.session.events._refresh_state`; T4 contract suite passing across all three adapters (`fake`, `antigravity`, `pydantic_ai`) and 3-way mixed-harness ARC (`claude` + `antigravity` + `pydantic_ai`).
+  - Gate 3 verified: 646 files ruff + pyright clean, 4,524/4,524 unit tests, 378/378 DB tests, 53/53 browser tests, 597/597 VSCode tests, real `bwrap` sandbox probe & isolation, 0.97 ms median in-process tool-gate latency.
 
-**Next (Phase 3 — Pydantic AI coding harness, `calu.harness.pydantic_ai` & `calu.harness.adapters.pydantic_ai`):**
-- Write Peer RFC design doc `agent/records/notes/pydantic-ai-harness-design.md` (with `human-docs`), review it (independent read-only subagent review), record any owner-only decisions in `agent/records/PLAN.md` §11.
-- Implement `calu.harness.pydantic_ai` (in-process coding agent loop, workspace tools with in-process `ToolGate`, bubblewrap sandboxed shell, conversation history/resume/fork, compaction) and `calu.harness.adapters.pydantic_ai` (`PydanticAiHarness`, `PydanticAiRunner`, `PydanticAiVocabulary`, `PydanticAiConfig`), tested on Pydantic AI's `TestModel` / `FunctionModel` (do NOT run real paid models without owner approval on model & budget!).
-- Pass T4 contract suite on all three adapters (`fake`, `antigravity`, `pydantic_ai`) + three-way mixed-harness ARC test (Claude + Antigravity + Pydantic AI) + Gate 3 verification & report.
+**Open for the owner (`agent/records/PLAN.md` §11):**
+- **Q36:** Model choice and spend cap for an optional live real-model smoke/UI run on `calu.harness.pydantic_ai` (all automated tests ran offline on `FunctionModel`).
+- **Q37:** Storage & refresh design if `openai-chatgpt:` OAuth credentials should be wired into `calu.harness.pydantic_ai` (Pydantic AI 2.66 has no process-global token cache for `OpenAIChatGPTProvider`).
+- **Merge/push decision:** Branch `feature/harness-abstraction` is ready for owner review before any merge or push to `main`.
 
 To remember:
 
-- `calu-uitest-3` has `~/.config/calu/.env` and `~/.claude/settings.json` in place from earlier runs; keep it on the scripted backend when idle (`setup-demo.sh --no-vscode`).
-- Do not push, merge, or touch `main`. Never touch `calu-db-postgres-1`, `calu-uitest`, `calu-uitest-2`, host `/etc/calu`, `/var/lib/calu`, `~/.config/calu`, or the owner's own Claude Code / `agy` configs.
+- `calu-uitest-3` is clean and back on scripted `calu-fake` (`harness=claude`, temporary `agy` tokens removed).
+- Do not push, merge, or touch `main` without owner approval. Never touch `calu-db-postgres-1`, `calu-uitest`, `calu-uitest-2`, host `/etc/calu`, `/var/lib/calu`, `~/.config/calu`, or the owner's own Claude Code / `agy` configs.
 
 ## NOW (2026-12-18): codalu is wired into calu; the branch `feature/codalu-integration` is on `main`
 
