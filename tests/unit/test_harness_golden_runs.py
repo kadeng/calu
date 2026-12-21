@@ -54,6 +54,7 @@ from calu.protocol.messages import (
     CheckResult,
     EscalationRequest,
     FileRead,
+    SessionState,
     StepHeld,
     TurnResult,
 )
@@ -214,9 +215,15 @@ def _snapshot(
     if extra_replacements:
         repls.extend(extra_replacements)
 
-    # `file.read` is emitted from a background worker thread and can interleave slightly
-    # earlier or later under parallel CPU load; keep its payloads pinned in a separate list.
-    events = [e.model_dump(mode="json") for e in rec.events if not isinstance(e, FileRead)]
+    # Two kinds of events come from tasks of their own, so their place among the others
+    # depends on the load of the machine. `file.read` is sorted into a list of its own; the
+    # states keep their own order in another.
+    events = [
+        {"event": e.method, **e.model_dump(mode="json")}
+        for e in rec.events
+        if not isinstance(e, FileRead | SessionState)
+    ]
+    state_events = [e.state for e in rec.events if isinstance(e, SessionState)]
     file_reads = sorted(
         (e.model_dump(mode="json") for e in rec.events if isinstance(e, FileRead)),
         key=lambda item: (item.get("path", ""), item.get("start_line") or 0),
@@ -270,6 +277,7 @@ def _snapshot(
         "claude_session_id": store.claude_session_id,
         "fork_origin": list(store.fork_origin) if store.fork_origin else None,
         "events": events,
+        "state_events": state_events,
         "file_reads": file_reads,
         "steps": steps,
         "escalations": escalations,

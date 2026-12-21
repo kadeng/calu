@@ -148,7 +148,6 @@ class Session:
         transcript_texts: TranscriptTexts | None = None,
         secret_env: Collection[str] = (),
         auto_resume: bool = False,
-        harness_name: str = "claude",
         harness: Harness | None = None,
     ) -> None:
         """Set up the checkers, the context builder and the rules from `settings`.
@@ -193,20 +192,11 @@ class Session:
                 message (D282). At most `AUTO_RESUME_LIMIT` times within
                 `AUTO_RESUME_WINDOW_S`. For a session a person can come back to (`calu
                 serve`, interactive `calu run`); False (an unattended run) leaves it stopped.
-            harness_name: Name of the coding harness adapter running this session (recorded
-                in `sessions.harness`, default `"claude"`).
-            harness: Optional `Harness` instance; None resolves `harness_name` through
-                `calu.harness.registry` (falling back to `"claude"` for unregistered test
-                names such as `"fake"`).
+            harness: The harness the session runs on; None is Claude Code. Its name is
+                recorded in `sessions.harness`.
         """
-        self.harness_name = harness_name
-        if harness is not None:
-            self._harness = harness
-        else:
-            try:
-                self._harness = harness_registry.get(harness_name)
-            except harness_registry.UnknownHarness:
-                self._harness = harness_registry.get("claude")
+        self._harness = harness or harness_registry.get("claude")
+        self.harness_name = self._harness.name
         self.auto_resume = auto_resume
         self._auto_resumed: list[float] = []
         """`anyio.current_time()` of the automatic resumes within the last
@@ -1423,9 +1413,8 @@ class Session:
         `_written_checkouts`).
 
         Returns:
-            The checkout of its working directory first. Then, for a shell command
-            (`SHELL_TOOLS`), the checkout of each `cd`/`pushd` target and of each path it
-            runs. Each checkout once.
+            The checkout of its working directory first. Then, for a shell command, the
+            checkout of each `cd`/`pushd` target and of each path it runs. Each checkout once.
 
         Raises:
             UnicodeEncodeError: The command holds a lone surrogate (from `parse_command`).

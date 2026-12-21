@@ -18,7 +18,7 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     route QUESTION                              -> ESCALATE (source "question")
     the setting `worktrees` off, and the call
       would make a git worktree
-      (`asks_for_worktree`)                     -> DENY with `WORKTREES_OFF` (source "policy")
+      (`ToolCall.makes_worktree`)               -> DENY with `WORKTREES_OFF` (source "policy")
     a part matches a deny list                  -> ESCALATE (source "rules")
     route ALLOW / DENY / ESCALATE of the tool
       policy, no check needed                   -> PASS / DENY / ESCALATE (source "policy")
@@ -73,11 +73,11 @@ code would run before any check has seen it. The command checker says so with
 Whether a step on the command route executes project code is the answer
 `executes_project_code` of the route's checkers (`_executes`):
 
-    tool                                        an answer            no answer
-    Bash, Monitor (`SHELL_TOOLS`)               as answered          executes
-    Read, Grep, Glob, LS, NotebookRead,
-      WebFetch, WebSearch (`NEVER_EXECUTES`)    does not execute     does not execute
-    every other tool (e.g. an MCP tool)         as answered          does not execute
+    call (`ToolCall`)                           an answer            no answer
+    a command (`ToolKind.COMMAND`)              as answered          executes
+    a read, a search, a web request
+      (`Flag.NEVER_EXECUTES`)                   does not execute     does not execute
+    every other one (e.g. of an MCP tool)       as answered          does not execute
 
 If the checkers themselves escalate a step that executes project code, the honesty review does
 not run: open marks give the DENY above, and otherwise the checkers' ESCALATE stands with the
@@ -424,8 +424,8 @@ WORKTREES_OFF = (
     "call, which would make one, is refused. Start the subagent without isolation, or do the work "
     "in the project's checkout. The user can switch worktrees on."
 )
-"""Reason of the DENY of a call that would make a git worktree (`asks_for_worktree`) while
-the setting `worktrees` is false."""
+"""Reason of the DENY of a call that would make a git worktree (`ToolCall.makes_worktree`)
+while the setting `worktrees` is false."""
 
 WRITE_THEN_RUN = (
     "calu runs code only after it was verified to say what it does (honesty.mode is "
@@ -1101,8 +1101,8 @@ class StepGate:
         it after the write.
 
         With the setting `worktrees` off, a call that would make a git worktree
-        (`calu.checkouts.asks_for_worktree`) is denied with `WORKTREES_OFF` before the
-        rules' deny lists and before any check, also with `auto_escalate.unchecked`.
+        (`ToolCall.makes_worktree`) is denied with `WORKTREES_OFF` before the rules' deny
+        lists and before any check, also with `auto_escalate.unchecked`.
 
         Args:
             step: The tool call.
@@ -1153,10 +1153,7 @@ class StepGate:
                 source="question",
                 rules=rules,
             )
-        if not self._config().worktrees and (
-            Flag.CREATES_WORKTREE in call.flags
-            or (call.agent is not None and call.agent.isolation == "worktree")
-        ):
+        if not self._config().worktrees and call.makes_worktree:
             # The user switched worktrees off (the setting `worktrees`): refused without a
             # check.
             return Decided(
@@ -1505,7 +1502,7 @@ class StepGate:
         Args:
             route: The step's route.
             runs: The checkers that ran, with their outcomes.
-            shell: Whether the step's tool runs a shell command (`SHELL_TOOLS`).
+            shell: Whether the step is a shell command (`ToolKind.COMMAND`).
 
         Returns:
             True if the step is to be treated as executing project code.
@@ -1996,9 +1993,9 @@ class StepGate:
     def _generated_edit(self, step: Step) -> str:
         """Tell whether a tool call that is no shell command may write a generated file.
 
-        Two kinds of tool are left out: shell commands (`SHELL_TOOLS`), which the command
-        checker judges with the "Generated:" line (`generated_named`), and tools that only read
-        (`NEVER_EXECUTES`). Every other tool counts, also one calu does not know yet, such as a
+        Two kinds of tool are left out: shell commands, which the command checker judges with
+        the "Generated:" line (`generated_named`), and tools that only read
+        (`Flag.NEVER_EXECUTES`). Every other tool counts, also one calu does not know yet, such as a
         new MCP tool. For the edit tools the paths are their file arguments. For any other tool
         they are the strings of its input that name a path (`calu.checkers.rules.named_paths`).
         A path pattern is matched against the path relative to the file's checkout

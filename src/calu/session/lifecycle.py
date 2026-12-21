@@ -173,9 +173,10 @@ async def start(
             conversation's settings is logged; the configured values stay then.
 
     Raises:
-        SessionError: If a session is already running, if the runner ended before it was
-            ready (the message names the runner's error), or if it was not ready within
-            `START_TIMEOUT_S` seconds (the runner is stopped then).
+        SessionError: If a session is already running, if the conversation to resume runs on
+            another harness, if the runner ended before it was ready (the message names the
+            runner's error), or if it was not ready within `START_TIMEOUT_S` seconds (the
+            runner is stopped then).
     """
     if session.state not in ("stopped", "failed") or not session._run_state.run_done.is_set():
         # Nothing of the running session is touched: a rejected start once cleared its
@@ -184,13 +185,21 @@ async def start(
     # A new conversation starts with the stored settings; a resume and a fork inherit
     # what the conversation chose for itself.
     own: dict[str, str] = {}
+    bridge = session._harness.settings
     if resume_id is not None:
+        ran_on = None
         try:
+            ran_on = await session.store.last_run_harness(resume_id)
             own = conversation_settings.parse(await session.store.conversation_settings(resume_id))
         except Exception:
             log.warning("reading the conversation's own settings failed", exc_info=True)
+        if ran_on not in (None, session.harness_name):
+            raise SessionError(
+                f"this conversation runs on the harness {ran_on!r} and this session on "
+                f"{session.harness_name!r}; continue it with a session of its own"
+            )
     if effort is None:
-        effort = conversation_settings.effort_of(own)
+        effort = conversation_settings.effort_of(own, bridge)
     if resume_id is not None and (model is None or effort is None):
         # A resume and a fork run as the conversation ran last, unless the caller named
         # a model or an effort: a new process knows only the configured ones.
@@ -212,8 +221,7 @@ async def start(
             f"{session._harness.product_name} does not support forking before a specific turn."
         )
     session._own_settings = own
-    laid = conversation_settings.apply(session.settings.config, own)
-    bridge = session._harness.settings
+    laid = conversation_settings.apply(session.settings.config, own, bridge)
     session.config = bridge.with_agent(
         session.config,
         model=UNSET if model is None else model,

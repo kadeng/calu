@@ -1,41 +1,46 @@
-"""`AntigravityRunner`: supervises an Antigravity CLI (`agy acp`) session via ACP + `calu-hook`.
+"""`AntigravityRunner`: supervises an Antigravity CLI session over ACP and calu's hooks.
 
 Architecture (`agent/records/notes/harness-abstraction-design.md` §10.3):
-- Starts a private `HookServer` on a Unix domain socket and launches `agy acp --gemini-dir DIR`
-  with `"toolPermission": "strict"` and `CALU_AGY_HOOK_SOCKET` / `CALU_AGY_HOOK_TOKEN` in env.
-- Speaks ACP JSON-RPC 2.0 over stdio using `calu.acp.peer.Peer`.
+
+    agy acp ── stdio, JSON-RPC ──► Peer ──► one queue ──► events for the session, in order
+       └── a hook command per tool call and model call ──► HookServer ──► the gate, the notes
+
+- `HookServer` listens on a private Unix socket; `agy acp --gemini-dir DIR` runs with
+  `"toolPermission": "strict"` and gets the socket's address and token in its environment.
 - **Two gates:**
-  1. `PreToolUse` hook calls `ToolGate.pre_tool_use` (and `ToolGate.ask` for ASK). Denials
-     return `{"decision": "deny", "reason": ...}` so the model reads the reason; approvals
-     record `acp_key` (`<call_id>` for main agent, `<child_cid>:<call_id>` for subagents).
-  2. `session/request_permission` allows an already-approved `acp_key` once, refuses a
-     previously denied or cancelled call without re-asking, and runs `ToolGate` directly if
-     the hook missed the call (fail-closed second gate!).
-- `PostToolUse` calls `review_write_set` (for commands) or `tool_succeeded` (for edits).
-- `PreInvocation` delivers queued notes once-only via `injectSteps` (`systemMessage`) and
-  emits `UserInput(text=..., source=NOT_FROM_USER)` on delivery.
-- `send_note` injects into the next `PreInvocation` when a turn is running, or starts a turn
-  via `session/prompt` (emitting `UserInput(..., source=NOT_FROM_USER)`) when idle.
+  1. The `PreToolUse` hook asks the gate. A refusal goes back with its reason, which the model
+     reads; an approval is remembered under the id the call has in ACP (`<call_id>` for the
+     main agent, `<child_cid>:<call_id>` for a subagent).
+  2. `session/request_permission` lets a remembered call run once and refuses one the gate
+     refused or a cancelled one. A call it doesn't know was never seen by the hook, so the gate
+     is asked here (`agy` runs a call whose hook failed).
+- The `PostToolUse` hook reviews what a command wrote, tells the gate that an edit succeeded,
+  and learns the conversation id of a subagent that was started.
+- The `PreInvocation` hook, which runs before every model call, hands over calu's notes, each
+  once. A note that arrives after the last model call of a turn starts a turn of its own.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import os
+import re
 import subprocess
 from collections import deque
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
 import anyio
-from anyio.abc import ByteReceiveStream, ByteSendStream, Process
+from anyio.abc import ByteReceiveStream, Process
 
 from calu.acp.peer import Peer
-from calu.checkers.model import Step, SubagentResult
+from calu.checkers.model import Step
 from calu.harness.adapters.antigravity.config import AntigravityConfig
-from calu.harness.adapters.antigravity.gemini_dir import prepare_gemini_dir
+from calu.harness.adapters.antigravity.gemini_dir import PRE_TOOL_TIMEOUT_S, prepare_gemini_dir
 from calu.harness.adapters.antigravity.hook_server import HookServer
 from calu.harness.adapters.antigravity.install import agy_cli_path, is_version_tested
 from calu.harness.api.harness import Capabilities
@@ -57,6 +62,7 @@ from calu.harness.api.tools import ToolKind
 from calu.paths import INSIDE_SESSION_ENV
 from calu.protocol.messages import (
     AgentInfo,
+    AgentsUpdate,
     AssistantDelta,
     AssistantText,
     AssistantThinking,
@@ -73,67 +79,47 @@ from calu.protocol.messages import (
 log = logging.getLogger(__name__)
 
 ANTIGRAVITY_CAPABILITIES = Capabilities(
-    side_questions=False,
     usage_report=True,
     context_usage=True,
-    rate_limits=False,
     model_switch=True,
-    models=(),
-    efforts=("low", "medium", "high", "max"),
-    modes=(),
-    refused_modes={},
-    own_approval=False,
+    efforts=("low", "medium", "high", "xhigh", "max"),
     subagents=True,
     background_subagents=True,
-    fork_at_turn=False,
     images=True,
     partial_text=True,
     thinking=True,
-    foreign_conversations=False,
-    code_questions=False,
-    run_as_user=False,
-    own_sandbox=False,
-    slash_commands=(),
 )
-"""Baseline capabilities of `AntigravityRunner`."""
+"""Baseline capabilities of `AntigravityRunner`. The models are known once a session is open."""
+
+GATE_MARGIN_S = 3600
+"""Seconds of the `PreToolUse` hook's time that calu leaves unused (`gate_budget_s`)."""
+
+CHECKER_KEY = "ANTHROPIC_API_KEY"
+"""The checkers' key, hidden from `agy` also when it comes from calu's own environment."""
+
+STDERR_LINES = 20
+"""How many of the last lines `agy` wrote to stderr are named when it ends by itself."""
+
+_CHILD_ID = re.compile(r'"conversationId"\s*:\s*"([^"]+)"')
+"""Where the result of the tool that starts a subagent names the subagent's conversation."""
 
 
-def _acp_key(cid: str, root_cid: str, call_id: str) -> tuple[str, str | None]:
-    """Return `(acp_tool_call_id, agent_id)` matching `agy acp` 1.6.1's subagent convention.
-
-    A0 probes showed that main-agent calls use `<call_id>` in both hooks and ACP, whereas
-    subagent calls (`cid != root_cid`) use `<call_id>` in hooks and `<cid>:<call_id>` in ACP.
+def _acp_id(conversation: str, root: str, call_id: str) -> str:
+    """Return the id a tool call has in ACP, from the ids a hook gets.
 
     Args:
-        cid: Hook `conversationId`.
-        root_cid: Hook `rootConversationId` (may be empty or equal to `cid` for main agent).
+        conversation: Hook `conversationId`: the agent that makes the call.
+        root: Hook `rootConversationId`: the main agent.
         call_id: Hook `toolCall.id`.
 
     Returns:
-        `(acp_tool_call_id, agent_id_or_None)`.
+        `<call_id>` for the main agent, `<conversation>:<call_id>` for a subagent (measured
+        with `agy` 1.6.1).
     """
-    if cid and root_cid and cid != root_cid:
-        return f"{cid}:{call_id}", cid
-    return call_id, None
+    return f"{conversation}:{call_id}" if conversation and conversation != root else call_id
 
 
-def _agent_from_acp_id(tool_call_id: str) -> str | None:
-    """Extract the subagent conversation ID from an ACP `toolCallId`, or None for main agent.
-
-    Args:
-        tool_call_id: ACP `toolCallId` (either `call_...` or `<child_cid>:call_...`).
-
-    Returns:
-        Child conversation ID if `tool_call_id` has a prefix before `:`, else None.
-    """
-    if ":" in tool_call_id:
-        prefix, _, _rest = tool_call_id.partition(":")
-        if prefix:
-            return prefix
-    return None
-
-
-def _pick_option(options: Sequence[dict[str, Any]], kind_prefix: str) -> str | None:
+def _pick_option(options: Sequence[Any], kind_prefix: str) -> str | None:
     """Select the first ACP permission option whose `kind` starts with `kind_prefix`.
 
     Args:
@@ -151,7 +137,7 @@ def _pick_option(options: Sequence[dict[str, Any]], kind_prefix: str) -> str | N
     return None
 
 
-def _extract_output_text(raw_output: Any) -> str:
+def _output_text(raw_output: Any) -> str:
     """Turn an ACP `tool_call_update.rawOutput` value into plain text for `ToolResult`.
 
     Args:
@@ -172,49 +158,61 @@ def _extract_output_text(raw_output: Any) -> str:
     return json.dumps(raw_output, ensure_ascii=False)
 
 
+def _blocks(text: str, images: Sequence[ChatImage]) -> list[dict[str, Any]]:
+    """Build the content blocks of a prompt.
+
+    Args:
+        text: The message.
+        images: Images attached to it.
+
+    Returns:
+        ACP content blocks.
+    """
+    return [
+        {"type": "text", "text": text},
+        *({"type": "image", "mimeType": i.media_type, "data": i.data} for i in images),
+    ]
+
+
 class _LineReader:
-    """Line-delimited UTF-8 reader over an anyio `ByteReceiveStream`."""
+    """Reads the lines of a child's output stream that hold something."""
 
     def __init__(self, stream: ByteReceiveStream) -> None:
         """Create a reader over `stream`.
 
         Args:
-            stream: Child process stdout byte stream.
+            stream: Child process byte stream.
         """
         self._stream = stream
         self._buf = bytearray()
-        self._eof = False
 
     async def read_line(self) -> str:
-        """Read one line without its trailing newline, or `""` at EOF.
+        """Read the next line that is not blank.
+
+        A blank line is skipped, because "" means the end of the stream to the callers
+        (`calu.acp.peer.ReadLine`).
 
         Returns:
-            Decoded line or `""` on EOF.
+            The line without its newline; "" at the end of the stream.
         """
         while True:
-            nl = self._buf.find(b"\n")
-            if nl != -1:
-                line = bytes(self._buf[:nl])
-                del self._buf[: nl + 1]
-                return line.decode("utf-8", errors="replace").rstrip("\r")
-            if self._eof:
-                if self._buf:
-                    line = bytes(self._buf)
-                    self._buf.clear()
-                    return line.decode("utf-8", errors="replace").rstrip("\r")
-                return ""
-            try:
-                chunk = await self._stream.receive(65536)
-            except anyio.EndOfStream:
-                chunk = b""
-            if not chunk:
-                self._eof = True
+            end = self._buf.find(b"\n")
+            if end != -1:
+                line = self._buf[:end].decode("utf-8", errors="replace").rstrip()
+                del self._buf[: end + 1]
+                if line:
+                    return line
                 continue
-            self._buf.extend(chunk)
+            try:
+                self._buf.extend(await self._stream.receive(65536))
+            except anyio.EndOfStream, anyio.ClosedResourceError:
+                rest = self._buf.decode("utf-8", errors="replace").rstrip()
+                self._buf.clear()
+                return rest
 
 
 class AntigravityRunner:
-    """`Runner` implementation driving `agy acp` with `calu-hook` and fail-closed strict ACP."""
+    """`Runner` implementation driving `agy acp`, with a hook and ACP's strict mode as gates."""
 
     def __init__(
         self,
@@ -224,171 +222,89 @@ class AntigravityRunner:
         system_append: str = "",
         hidden_env: frozenset[str] = frozenset(),
         command: Sequence[str] | None = None,
-        gemini_dir_override: Path | None = None,
-        hook_command: str | None = None,
-        check_version: bool = True,
     ) -> None:
         """Create an `AntigravityRunner` for one session run.
 
         Args:
             workspace: Project directory for `agy acp`.
             config: Antigravity section of the session configuration.
-            system_append: Text appended to the system prompt via
-                `_meta.antigravity.systemPrompt.append`.
+            system_append: Text appended to the system prompt of a new conversation via
+                `_meta.antigravity.systemPrompt.append`. A resumed one keeps what it was
+                started with.
             hidden_env: Environment variable names blanked in `agy`'s environment.
-            command: Optional explicit command argv replacing `agy acp --gemini-dir ...`
-                (used by unit and contract tests with a scripted ACP server).
-            gemini_dir_override: Optional override for the prepared `--gemini-dir`.
-            hook_command: Optional override for the hook shell command in `hooks.json`.
-            check_version: When True and running the real CLI (`command is None`), verify
-                the reported version matches `TESTED_VERSION_PREFIXES`.
+            command: Command line used in place of `agy acp --gemini-dir ...`, by tests with a
+                scripted ACP server. No directory is prepared and no version checked then.
         """
         self._workspace = workspace
         self._config = config
         self._system_append = system_append
-        self._hidden_env = hidden_env
-        self._custom_command = list(command) if command is not None else None
-        self._gemini_dir_override = gemini_dir_override
-        self._hook_command = hook_command
-        self._check_version = check_version and command is None
+        self._hidden_env = hidden_env | {CHECKER_KEY}
+        self._command = list(command) if command is not None else None
 
         self.session_id: str | None = None
         self.agents: dict[str, AgentInfo] = {}
-        self._capabilities = Capabilities(
-            **{
-                **ANTIGRAVITY_CAPABILITIES.__dict__,
-                "own_sandbox": bool(config.sandbox),
-            }
-        )
+        self._capabilities = replace(ANTIGRAVITY_CAPABILITIES, own_sandbox=config.sandbox)
         self._ready = anyio.Event()
         self._wake = anyio.Event()
         self._stopped = False
         self._busy = False
-        self._turn_cancelled = False
+        self._cancelled = False
 
-        self._gate: ToolGate | None = None
-        self._sink: EventSink | None = None
-        self._peer: Peer | None = None
+        self._gate: ToolGate
+        self._sink: EventSink
+        self._peer: Peer
+        self._tasks: anyio.abc.TaskGroup
         self._proc: Process | None = None
-        self._hook_server: HookServer | None = None
-        self._run_tg: anyio.abc.TaskGroup | None = None
+        self._stderr: deque[str] = deque(maxlen=STDERR_LINES)
 
-        self._later_queue: deque[
-            tuple[str, Literal["user", "cross_session", "system"], Sequence[ChatImage]]
-        ] = deque()
-        self._pending_notes: dict[str, list[tuple[str, bool]]] = {}
+        self._turns: deque[tuple[str, Literal["user", "system"], Sequence[ChatImage]]] = deque()
+        self._notes: dict[str, list[tuple[str, bool]]] = {}
+        """Conversation id -> the notes its next model call gets, and whether each is
+        reported as a message (`_queue_note`)."""
         self._approved: set[str] = set()
-        self._denied: dict[str, str] = {}
-        self._tool_names: dict[str, str] = {}
-        self._text_buf: list[str] = []
-        self._msg_seq = 0
-        self._msg_id = "agy-msg-0"
+        self._refused: set[str] = set()
+        self._children: dict[str, str] = {}
+        """Conversation id of a subagent -> its protocol id, the id of the call that started
+        it (the key in `agents`)."""
+        self._updates_in, self._updates = anyio.create_memory_object_stream[
+            dict[str, Any] | anyio.Event
+        ](math.inf)
+        self._answered = anyio.Event()
+        self._unanswered = 0
+        self._failure: str | None = None
+        self._answer = ""  # the last text of the turn
+        self._text: list[str] = []
+        self._messages = 0
         self._context_usage: ContextUsage | None = None
-        self._available_models: tuple[str, ...] = ()
 
     @property
     def capabilities(self) -> Capabilities:
         """Capabilities supported by this Antigravity run.
 
         Returns:
-            `Capabilities` instance (with `models` populated after `session/new`).
+            `Capabilities` instance (with `models` filled in once the session is open).
         """
         return self._capabilities
 
     @property
     def mode(self) -> str | None:
-        """Execution mode (`"strict"`; calu enforces strict tool gating on `agy`).
+        """Permission mode, always None: calu decides every call, and there is none to choose.
 
         Returns:
-            `"strict"`.
+            None.
         """
-        return "strict"
+        return None
 
     @property
     def gate_budget_s(self) -> float | None:
-        """Hook wait budget in seconds (23 hours, matching `PRE_TOOL_TIMEOUT_S`).
+        """How long the gate may take: the hook's time without `GATE_MARGIN_S`.
 
         Returns:
-            `82800.0`.
+            Seconds.
         """
-        return 82800.0
+        return float(PRE_TOOL_TIMEOUT_S - GATE_MARGIN_S)
 
-    def _build_env(self, hook_env: dict[str, str]) -> dict[str, str]:
-        """Build the child process environment for `agy acp`.
-
-        Blanks `hidden_env` names (matching Claude's runner), sets `CALU_INSIDE_SESSION=1`,
-        and adds the hook socket and bearer token variables.
-
-        Args:
-            hook_env: `CALU_AGY_HOOK_SOCKET` and `CALU_AGY_HOOK_TOKEN` from `HookServer`.
-
-        Returns:
-            Environment dictionary for `anyio.open_process`.
-        """
-        env = dict(os.environ)
-        for name in self._hidden_env:
-            if name not in self._config.pass_env:
-                env[name] = ""
-        env[INSIDE_SESSION_ENV] = "1"
-        env.update(hook_env)
-        return env
-
-    async def _emit(self, event: Event) -> None:
-        """Deliver one event to `sink`; never propagate sink exceptions (§3.1 contract).
-
-        Args:
-            event: Protocol event to deliver.
-        """
-        sink = self._sink
-        if sink is None:
-            return
-        try:
-            await sink(event)
-        except Exception:
-            log.exception("AntigravityRunner event sink raised on %s", type(event).__name__)
-
-    async def _flush_text(self) -> None:
-        """Emit any buffered main-agent text chunks as one `AssistantText` event."""
-        if not self._text_buf:
-            return
-        full = "".join(self._text_buf)
-        self._text_buf.clear()
-        msg_id = self._msg_id
-        self._msg_seq += 1
-        self._msg_id = f"agy-msg-{self._msg_seq}"
-        if full:
-            await self._emit(AssistantText(text=full, agent_id=None, message_id=msg_id))
-
-    def _queue_note(self, text: str, *, cid: str = "", emit_input: bool = True) -> None:
-        """Queue a note to be injected on the next `PreInvocation` for `cid` (or main agent).
-
-        Args:
-            text: Note text from calu or a checker.
-            cid: Target conversation ID (`""` targets the main agent).
-            emit_input: True to emit `UserInput(source=NOT_FROM_USER)` upon delivery (for
-                ARC/write-set/subagent notes); False for silent per-call hook context such as
-                `decision.context` and `answer.note`.
-        """
-        if not text:
-            return
-        key = cid or (self.session_id or "")
-        self._pending_notes.setdefault(key, []).append((text, emit_input))
-
-    def _pop_notes(self, cid: str) -> list[tuple[str, bool]]:
-        """Pop all queued notes for `cid` (plus any unkeyed main-agent notes), once only.
-
-        Args:
-            cid: Hook `conversationId`.
-
-        Returns:
-            List of `(text, emit_input)` pairs to inject, or empty list.
-        """
-        notes: list[tuple[str, bool]] = []
-        if cid and cid in self._pending_notes:
-            notes.extend(self._pending_notes.pop(cid))
-        if (not cid or cid == self.session_id) and "" in self._pending_notes:
-            notes.extend(self._pending_notes.pop(""))
-        return notes
+    # ------------------------------------------------------------------ Run
 
     async def run(
         self,
@@ -404,81 +320,29 @@ class AntigravityRunner:
             gate: Tool call gate asked before every tool execution.
             sink: Event sink receiving normalized `calu.protocol.messages` events.
             resume_id: Existing Antigravity conversation ID to resume or fork, or None.
-            fork: Fork options; `before_turn` raises `ForkRefused` because `agy acp` only
-                supports full-conversation `session/fork` in this adapter.
+            fork: Fork options; only the whole conversation can be forked.
             session_id: Ignored (`agy` assigns its own conversation IDs).
 
         Raises:
             ForkRefused: If `fork.before_turn` is set.
-            StartRefused: If `agy` is an untested version or fails ACP handshake.
+            StartRefused: If `agy` cannot be started or its version is not a tested one.
+            RuntimeError: If `agy` ended by itself; the message holds its last error output.
         """
         _ = session_id
         if fork is not None and fork.before_turn is not None:
             raise ForkRefused("Antigravity CLI does not support forking before a specific turn.")
         self._gate = gate
         self._sink = sink
-        self._stopped = False
-
-        gdir: Path | None = None
-        if self._custom_command is None:
-
-            def _prep() -> Path:
-                """Prepare or refresh the per-user `--gemini-dir` on a worker thread.
-
-                Returns:
-                    Path to the prepared directory.
-                """
-                target = (
-                    self._gemini_dir_override
-                    if self._gemini_dir_override is not None
-                    else (
-                        Path(self._config.gemini_dir).expanduser()
-                        if self._config.gemini_dir
-                        else None
-                    )
-                )
-                return prepare_gemini_dir(target, hook_command=self._hook_command)
-
-            gdir = await anyio.to_thread.run_sync(_prep)
-
-        hook_server = HookServer(self._on_hook)
-        self._hook_server = hook_server
-
+        hooks = HookServer(self._on_hook)
         try:
-            async with anyio.create_task_group() as tg:
-                self._run_tg = tg
-                tg.start_soon(hook_server.serve)
-                await hook_server.wait_ready()
-
-                argv: list[str]
-                if self._custom_command is not None:
-                    argv = list(self._custom_command)
-                else:
-                    assert gdir is not None
-                    argv = [agy_cli_path(self._config.cli_path), "acp", "--gemini-dir", str(gdir)]
-                    if self._config.sandbox:
-                        argv.append("--sandbox")
-
-                env = self._build_env(hook_server.env())
-                try:
-                    proc = await anyio.open_process(
-                        argv,
-                        cwd=str(self._workspace),
-                        env=env,
-                    )
-                except OSError as exc:
-                    await hook_server.close()
-                    raise StartRefused(
-                        f"could not start Antigravity CLI ({argv[0]}): {exc}"
-                    ) from exc
-
-                self._proc = proc
-                assert (
-                    proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-                )
-
-                reader = _LineReader(proc.stdout)
-                stdin: ByteSendStream = proc.stdin
+            async with anyio.create_task_group() as tasks:
+                self._tasks = tasks
+                tasks.start_soon(hooks.serve)
+                await hooks.wait_ready()
+                proc = self._proc = await self._start_process(hooks.env())
+                assert proc.stdin is not None and proc.stdout is not None
+                assert proc.stderr is not None
+                stdin = proc.stdin
 
                 async def write_line(line: str) -> None:
                     """Write one JSON-RPC line to `agy acp`'s stdin.
@@ -488,61 +352,99 @@ class AntigravityRunner:
                     """
                     await stdin.send((line + "\n").encode("utf-8"))
 
-                peer = Peer(reader.read_line, write_line, self._on_acp_inbound)
-                self._peer = peer
-                tg.start_soon(peer.serve)
-                tg.start_soon(self._drain_stderr, proc.stderr)
-
+                reader = _LineReader(proc.stdout)
+                peer = self._peer = Peer(reader.read_line, write_line, self._on_acp_inbound)
+                tasks.start_soon(peer.serve)
+                tasks.start_soon(self._keep_stderr, proc.stderr)
+                tasks.start_soon(self._report_updates)
                 try:
-                    await self._handshake(peer, resume_id=resume_id, fork=fork)
+                    try:
+                        await self._open(resume_id, fork)
+                    except ConnectionError:
+                        raise self._ended_by_itself() from None
                     self._ready.set()
-                    await self._turn_loop(peer)
+                    await self._turn_loop()
+                    if not self._stopped:
+                        raise self._ended_by_itself()
                 finally:
-                    await self._shutdown_process(proc)
-                    await hook_server.close()
-                    self._run_tg = None
-                    self._peer = None
-                    self._proc = None
-                    self._hook_server = None
-                    tg.cancel_scope.cancel()
-        except* StartRefused as group:
-            raise group.exceptions[0] from None
+                    with anyio.CancelScope(shield=True):
+                        await self._end_process(proc)
+                    tasks.cancel_scope.cancel()
         except* Exception as group:
             if len(group.exceptions) == 1:
                 raise group.exceptions[0] from None
             raise
 
-    async def _drain_stderr(self, stream: ByteReceiveStream) -> None:
-        """Read child stderr so the pipe never fills and log lines at debug level.
+    async def _start_process(self, hook_env: dict[str, str]) -> Process:
+        """Prepare calu's directory for `agy` and start it.
+
+        Side effects: writes the directory (`prepare_gemini_dir`); starts the process in the
+        project directory, with `_hidden_env` blanked.
+
+        Args:
+            hook_env: The variables that tell the hook command where calu listens.
+
+        Returns:
+            The process.
+
+        Raises:
+            StartRefused: If the program cannot be started.
+        """
+        argv = self._command
+        if argv is None:
+            own = self._config.gemini_dir
+            directory = await anyio.to_thread.run_sync(
+                prepare_gemini_dir, Path(own) if own else None
+            )
+            argv = [agy_cli_path(self._config.cli_path), "acp", "--gemini-dir", str(directory)]
+            if self._config.sandbox:
+                argv.append("--sandbox")
+        env = {**os.environ, **dict.fromkeys(self._hidden_env, ""), INSIDE_SESSION_ENV: "1"}
+        try:
+            return await anyio.open_process(argv, cwd=self._workspace, env={**env, **hook_env})
+        except OSError as exc:
+            raise StartRefused(f"could not start Antigravity CLI ({argv[0]}): {exc}") from exc
+
+    async def _keep_stderr(self, stream: ByteReceiveStream) -> None:
+        """Read the child's stderr so that its pipe never fills, and keep the last lines.
 
         Args:
             stream: Child stderr byte stream.
         """
         reader = _LineReader(stream)
-        while True:
-            line = await reader.read_line()
-            if not line:
-                break
+        while line := await reader.read_line():
+            self._stderr.append(line)
             log.debug("agy stderr: %s", line)
 
-    async def _handshake(
-        self,
-        peer: Peer,
-        *,
-        resume_id: str | None,
-        fork: Fork | None,
-    ) -> None:
-        """Run ACP `initialize`, version check, and `session/new` / `load` / `fork`.
+    def _ended_by_itself(self) -> RuntimeError:
+        """Word the error for an `agy` that is gone although nobody stopped it.
+
+        Returns:
+            The error, with what the program last wrote to stderr.
+        """
+        said = "\n".join(self._stderr)
+        return RuntimeError(
+            "Antigravity CLI ended by itself" + (f". It last said:\n{said}" if said else "")
+        )
+
+    async def _open(self, resume_id: str | None, fork: Fork | None) -> None:
+        """Do the ACP handshake and open, resume or fork the conversation.
+
+        A resume uses `session/resume`: `session/load` would send the whole old conversation
+        again as if it happened now.
+
+        Side effects: sets `session_id`, and the models and thinking levels of
+        `capabilities`; sets the model and the thinking level of the configuration, with a
+        warning to the clients if `agy` refuses one.
 
         Args:
-            peer: Connected ACP `Peer`.
-            resume_id: Optional conversation ID to resume or fork.
-            fork: Optional `Fork` descriptor.
+            resume_id: Conversation to resume or fork, or None for a new one.
+            fork: Given to fork `resume_id`.
 
         Raises:
-            StartRefused: If `agy` fails handshake or reports an untested version.
+            StartRefused: If the version is not a tested one, or no conversation was opened.
         """
-        init = await peer.request(
+        init = await self._peer.request(
             "initialize",
             {
                 "protocolVersion": 1,
@@ -550,335 +452,415 @@ class AntigravityRunner:
                     "fs": {"readTextFile": False, "writeTextFile": False},
                     "terminal": False,
                 },
-                "clientInfo": {"name": "calu", "version": "0.1.0"},
+                "clientInfo": {"name": "acp-client", "version": "1"},
             },
         )
-        if self._check_version and isinstance(init, dict):
-            info = init.get("agentInfo") or {}
-            ver = str(info.get("version") or "")
-            if ver and not is_version_tested(ver):
-                raise StartRefused(
-                    f"Antigravity CLI version {ver!r} has not been tested with this version of "
-                    "calu (hook behavior changes frequently between releases)."
-                )
-
-        meta: dict[str, Any] = {}
-        if self._system_append:
-            meta["antigravity"] = {"systemPrompt": {"append": self._system_append}}
-
-        if resume_id is not None and fork is not None:
-            params: dict[str, Any] = {
-                "sessionId": resume_id,
-                "cwd": str(self._workspace),
-                "mcpServers": [],
-            }
-            if meta:
-                params["_meta"] = meta
-            opened = await peer.request("session/fork", params)
-        elif resume_id is not None:
-            params = {
-                "sessionId": resume_id,
-                "cwd": str(self._workspace),
-                "mcpServers": [],
-            }
-            opened = await peer.request("session/load", params)
+        version = str((init.get("agentInfo") or {}).get("version") or "")
+        if self._command is None and not is_version_tested(version):
+            raise StartRefused(
+                f"Antigravity CLI {version or 'of an unknown version'} has not been tested with "
+                "this version of calu, and its hooks change between releases. calu runs 1.6.x."
+            )
+        params: dict[str, Any] = {"cwd": str(self._workspace), "mcpServers": []}
+        if resume_id is None:
+            method = "session/new"
+            append = {"systemPrompt": {"append": self._system_append}}
+            params["_meta"] = {"antigravity": append}
         else:
-            params = {"cwd": str(self._workspace), "mcpServers": []}
-            if meta:
-                params["_meta"] = meta
-            opened = await peer.request("session/new", params)
-
-        if not isinstance(opened, dict) or not opened.get("sessionId"):
-            raise StartRefused("Antigravity CLI did not return a sessionId on session open.")
+            method = "session/resume" if fork is None else "session/fork"
+            params["sessionId"] = resume_id
+        opened = await self._peer.request(method, params)
+        if not opened.get("sessionId"):
+            raise StartRefused("Antigravity CLI opened no conversation.")
         self.session_id = str(opened["sessionId"])
-
-        models_info = opened.get("models") or {}
-        avail = models_info.get("availableModels") or []
-        model_ids = tuple(
-            str(m["modelId"]) for m in avail if isinstance(m, dict) and m.get("modelId")
+        offered = (opened.get("models") or {}).get("availableModels") or []
+        levels = [
+            str(level["value"])
+            for option in opened.get("configOptions") or []
+            if option.get("id") == "thought_level"
+            for level in option.get("options") or []
+        ]
+        self._capabilities = replace(
+            self._capabilities,
+            models=tuple(str(model["modelId"]) for model in offered),
+            efforts=tuple(levels) or self._capabilities.efforts,
         )
-        if model_ids:
-            self._available_models = model_ids
-            self._capabilities = Capabilities(
-                **{**self._capabilities.__dict__, "models": model_ids}
-            )
-
-        if self._config.model:
-            try:
-                await peer.request(
-                    "session/set_model",
-                    {"sessionId": self.session_id, "modelId": self._config.model},
-                )
-            except Exception as exc:
-                await self._emit(
-                    Log(level="warning", message=f"Antigravity could not set model: {exc}")
-                )
-
-    async def _turn_loop(self, peer: Peer) -> None:
-        """Dispatch queued turns one after another until `stop()` or child EOF.
-
-        Args:
-            peer: Connected ACP `Peer`.
-        """
-        while not self._stopped and not peer.closed.is_set():
-            if not self._later_queue:
-                self._wake = anyio.Event()
-                if self._stopped or peer.closed.is_set() or self._later_queue:
-                    continue
-                async with anyio.create_task_group() as wait_tg:
-
-                    async def _on_close() -> None:
-                        """Wake the turn loop when the ACP peer closes."""
-                        await peer.closed.wait()
-                        self._wake.set()
-
-                    wait_tg.start_soon(_on_close)
-                    await self._wake.wait()
-                    wait_tg.cancel_scope.cancel()
+        chosen = (
+            ("model", "session/set_model", {"modelId": self._config.model}),
+            (
+                "effort",
+                "session/set_config_option",
+                {"configId": "thought_level", "value": self._config.effort},
+            ),
+        )
+        for name, request, values in chosen:
+            value = getattr(self._config, name)
+            if value is None:
                 continue
+            try:
+                await self._peer.request(request, {"sessionId": self.session_id, **values})
+            except Exception as exc:
+                said = f"Antigravity CLI refused {name} {value!r} and keeps its own: {exc}"
+                await self._emit(Log(level="warning", message=said))
 
-            text, source, images = self._later_queue.popleft()
-            await self._run_turn(peer, text, source, images)
-
-    async def _run_turn(
-        self,
-        peer: Peer,
-        text: str,
-        source: Literal["user", "cross_session", "system"],
-        images: Sequence[ChatImage],
-    ) -> None:
-        """Send one `session/prompt` turn, emit `UserInput` and `TurnResult`.
+    async def _end_process(self, proc: Process) -> None:
+        """Close the child's stdin, and stop it if it does not end within three seconds.
 
         Args:
-            peer: Connected ACP `Peer`.
-            text: Prompt text.
-            source: `"user"` for human messages, `NOT_FROM_USER` for calu notes.
-            images: Attached images (if any).
-        """
-        assert self.session_id is not None
-        self._busy = True
-        self._turn_cancelled = False
-        self._text_buf.clear()
-        await self._emit(UserInput(text=text, source=source))
-
-        blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
-        for img in images:
-            blocks.append(
-                {
-                    "type": "image",
-                    "mimeType": img.media_type,
-                    "data": img.data,
-                }
-            )
-
-        is_error = False
-        result_text = ""
-        try:
-            answer = await peer.request(
-                "session/prompt",
-                {"sessionId": self.session_id, "prompt": blocks},
-            )
-            if isinstance(answer, dict):
-                stop_reason = str(answer.get("stopReason") or "")
-                is_error = stop_reason == "refusal"
-        except Exception as exc:
-            is_error = True
-            result_text = str(exc)
-        finally:
-            await self._flush_text()
-            self._busy = False
-            self._turn_cancelled = False
-            await self._emit(TurnResult(is_error=is_error, num_turns=1, result=result_text))
-
-    async def _shutdown_process(self, proc: Process) -> None:
-        """Close child stdin and wait briefly before terminating `agy acp`.
-
-        Args:
-            proc: Running child process.
+            proc: The child process.
         """
         if proc.stdin is not None:
             try:
                 await proc.stdin.aclose()
             except OSError:
                 pass
-        with anyio.move_on_after(3.0):
-            await proc.wait()
-            return
-        try:
-            proc.terminate()
-        except ProcessLookupError:
-            return
-        with anyio.move_on_after(2.0):
-            await proc.wait()
-            return
-        try:
-            proc.kill()
-        except ProcessLookupError:
-            pass
+        for stop, patience in ((proc.terminate, 3.0), (proc.kill, 2.0)):
+            with anyio.move_on_after(patience):
+                await proc.wait()
+                return
+            try:
+                stop()
+            except ProcessLookupError:
+                return
 
-    # ------------------------------------------------------------------ Hook callbacks
+    # ------------------------------------------------------------------ Turns
+
+    async def _turn_loop(self) -> None:
+        """Run the queued turns one after another, until `stop` or the end of the child."""
+        closed = self._peer.closed
+
+        async def wake_on_close() -> None:
+            """Wake the loop when the connection to the child ends."""
+            await closed.wait()
+            self._wake.set()
+
+        self._tasks.start_soon(wake_on_close)
+        while not self._stopped and not closed.is_set():
+            if self._turns:
+                await self._run_turn(*self._turns.popleft())
+            else:
+                self._wake = anyio.Event()
+                await self._wake.wait()
+
+    async def _run_turn(
+        self, text: str, source: Literal["user", "system"], images: Sequence[ChatImage]
+    ) -> None:
+        """Send one prompt and wait for the end of its turn.
+
+        Side effects: emits the turn's `UserInput`, everything that happens in it, and one
+        `TurnResult`. Notes that no model call of the turn took become the next turn, unless
+        the turn was interrupted; they then wait for the user's next message.
+
+        Args:
+            text: Prompt text.
+            source: `"user"` for human messages, `NOT_FROM_USER` for calu's notes.
+            images: Attached images.
+        """
+        assert self.session_id is not None
+        self._busy = True
+        self._cancelled = False
+        self._answered = anyio.Event()
+        self._failure = None
+        self._answer = ""
+        await self._emit(UserInput(text=text, source=source))
+        self._send_prompt(text, images)
+        await self._answered.wait()
+        self._busy = False
+        # Every update that came before the answer belongs to this turn.
+        settled = anyio.Event()
+        self._updates_in.send_nowait(settled)
+        await settled.wait()
+        await self._flush_text()
+        if not self._cancelled:
+            waiting = self._notes.pop(self.session_id, [])
+            late = "\n\n".join(note for note, shown in waiting if shown)
+            if late:
+                self._turns.appendleft((late, NOT_FROM_USER, ()))
+            if silent := [entry for entry in waiting if not entry[1]]:
+                self._notes[self.session_id] = silent
+        running = sum(agent.status == "running" for agent in self.agents.values())
+        await self._emit(
+            TurnResult(
+                is_error=self._failure is not None,
+                subtype="interrupted" if self._cancelled else "success",
+                num_turns=1,
+                result=self._failure or self._answer,
+                background_tasks=running,
+            )
+        )
+
+    def _send_prompt(self, text: str, images: Sequence[ChatImage]) -> None:
+        """Send a prompt that belongs to the running turn: its first one, or a steering one.
+
+        `agy` answers a prompt at once when another one steers its turn, and the last one when
+        the work is done. So the turn is over when no prompt is left without an answer.
+
+        Side effects: sets `_answered` with the last answer, and `_failure` if `agy` refused
+        or failed a prompt.
+
+        Args:
+            text: Prompt text.
+            images: Attached images.
+        """
+        self._unanswered += 1
+
+        async def prompt() -> None:
+            """Send the prompt and wait for its answer."""
+            try:
+                answer = await self._peer.request(
+                    "session/prompt",
+                    {"sessionId": self.session_id, "prompt": _blocks(text, images)},
+                )
+                if answer.get("stopReason") == "refusal":
+                    self._failure = "The model refused to answer."
+            except Exception as exc:
+                self._failure = str(exc)
+            finally:
+                self._unanswered -= 1
+                if not self._unanswered:
+                    self._answered.set()
+
+        self._tasks.start_soon(prompt)
+
+    # ------------------------------------------------------------------ Events
+
+    async def _emit(self, event: Event) -> None:
+        """Deliver one event to `sink`; never propagate sink exceptions (§3.1 contract).
+
+        Args:
+            event: Protocol event to deliver.
+        """
+        try:
+            await self._sink(event)
+        except Exception:
+            log.exception("AntigravityRunner event sink raised on %s", type(event).__name__)
+
+    async def _flush_text(self) -> None:
+        """Emit the text the main agent has written so far as one `AssistantText`.
+
+        Side effect: the text becomes `_answer`, which the turn's result carries.
+        """
+        full = "".join(self._text)
+        self._text.clear()
+        if full:
+            self._answer = full
+            message_id = f"agy-msg-{self._messages}"
+            self._messages += 1
+            await self._emit(AssistantText(text=full, agent_id=None, message_id=message_id))
+
+    async def _report_updates(self) -> None:
+        """Turn the queued `session/update`s into events, one after another.
+
+        The peer handles every message in a task of its own, so this queue is what keeps the
+        order: a tool's result never overtakes its call, however long the session takes to
+        store an event. An `anyio.Event` in the queue is set when everything before it is done.
+        """
+        async for item in self._updates:
+            if isinstance(item, anyio.Event):
+                item.set()
+                continue
+            try:
+                await self._report_update(item)
+            except Exception:
+                log.exception("an update of Antigravity CLI could not be read")
+
+    async def _report_update(self, update: dict[str, Any]) -> None:
+        """Translate one ACP `session/update` into calu protocol events.
+
+        Args:
+            update: The `update` member of the notification.
+        """
+        kind = update.get("sessionUpdate")
+        content = update.get("content")
+        text = str(content.get("text") or "") if isinstance(content, dict) else ""
+        call_id = str(update.get("toolCallId") or "")
+        if kind == "agent_message_chunk" and text:
+            self._text.append(text)
+            message_id = f"agy-msg-{self._messages}"
+            await self._emit(AssistantDelta(message_id=message_id, text=text))
+        elif kind == "agent_thought_chunk" and text:
+            await self._emit(AssistantThinking(text=text))
+        elif kind == "tool_call":
+            await self._flush_text()
+            await self._emit(
+                ToolUse(
+                    tool_use_id=call_id,
+                    name=str(update.get("name") or "unknown"),
+                    input=dict(update.get("rawInput") or {}),
+                    agent_id=self._agent_of_call(call_id),
+                )
+            )
+        elif kind == "tool_call_update" and update.get("status") in ("completed", "failed"):
+            await self._emit(
+                ToolResult(
+                    tool_use_id=call_id,
+                    content=_output_text(update.get("rawOutput")),
+                    is_error=update["status"] == "failed",
+                    agent_id=self._agent_of_call(call_id),
+                )
+            )
+        elif kind == "usage_update" and update.get("size"):
+            used, size = int(update.get("used") or 0), int(update["size"])
+            self._context_usage = ContextUsage(
+                tokens=used, max_tokens=size, percent=round(100.0 * used / size, 1)
+            )
+
+    # ------------------------------------------------------------------ Subagents
+
+    def _agent(self, conversation: str) -> str | None:
+        """Return the protocol id of the agent that a conversation belongs to.
+
+        Args:
+            conversation: A conversation id of `agy`.
+
+        Returns:
+            None for the main agent; for a subagent the id of the call that started it, or
+            its conversation id if calu did not see that call.
+        """
+        if not conversation or conversation == self.session_id:
+            return None
+        return self._children.get(conversation, conversation)
+
+    def _agent_of_call(self, acp_id: str) -> str | None:
+        """Return the protocol id of the agent that made a call, from the call's ACP id.
+
+        Args:
+            acp_id: `<call_id>` or `<conversation>:<call_id>` (`_acp_id`).
+
+        Returns:
+            As `_agent`.
+        """
+        conversation, colon, _ = acp_id.partition(":")
+        return self._agent(conversation) if colon else None
+
+    async def _subagent_started(self, step: Step, result: str) -> None:
+        """List a subagent that a call has just started.
+
+        Args:
+            step: The call.
+            result: Its result, which names the subagent's conversation.
+        """
+        named = _CHILD_ID.search(result)
+        agent = step.call.agent
+        if named is None or agent is None or not step.tool_use_id:
+            return
+        self._children[named[1]] = step.tool_use_id
+        self.agents[step.tool_use_id] = AgentInfo(
+            agent_id=step.tool_use_id,
+            sdk_agent_id=named[1],
+            description=agent.description,
+            subagent_type=agent.type or None,
+            background=True,
+            task=agent.prompt,
+        )
+        await self._emit(AgentsUpdate(agents=list(self.agents.values())))
+
+    async def _subagent_is(
+        self, status: Literal["running", "completed"], conversation: str
+    ) -> None:
+        """Note that a subagent works or has stopped, and tell the clients if that is new.
+
+        Args:
+            status: What it does now.
+            conversation: Its conversation id; the main agent's and an unknown one change
+                nothing.
+        """
+        info = self.agents.get(self._children.get(conversation, ""))
+        if info is not None and info.status != status:
+            self.agents[info.agent_id] = info.model_copy(update={"status": status})
+            await self._emit(AgentsUpdate(agents=list(self.agents.values())))
+
+    # ------------------------------------------------------------------ The gate
+
+    def _queue_note(self, text: str, conversation: str = "", shown: bool = True) -> None:
+        """Keep a note for an agent's next model call.
+
+        Args:
+            text: The note; "" is no note.
+            conversation: The agent's conversation; "" is the main agent.
+            shown: Whether its delivery is reported as `UserInput` (`NOT_FROM_USER`), as for a
+                message of calu's own. False for a remark that belongs to one tool call.
+        """
+        if text:
+            key = conversation or self.session_id or ""
+            self._notes.setdefault(key, []).append((text, shown))
+
+    async def _decide(self, step: Step, conversation: str) -> str:
+        """Ask the gate, and a person if it says so, whether a call may run.
+
+        Side effect: queues what the agents should hear about it.
+
+        Args:
+            step: The call.
+            conversation: The conversation of the agent that makes it.
+
+        Returns:
+            "" if the call may run; otherwise the reason for the agent. PASS lets it run:
+            `agy` has no judge of its own behind calu.
+        """
+        decision = await self._gate.pre_tool_use(step)
+        self._queue_note(decision.main_note)
+        if decision.verdict is Verdict.DENY:
+            return decision.reason or "The call was refused."
+        if decision.verdict is Verdict.ASK:
+            answer = await self._gate.ask(step)
+            if answer.cancelled:
+                return "Cancelled."
+            if not answer.allow:
+                return answer.message or answer.note or "The user refused the call."
+            self._queue_note(answer.note, conversation, shown=False)
+            return ""
+        self._queue_note(decision.context, conversation, shown=False)
+        return ""
 
     async def _on_hook(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Dispatch one authenticated `calu-hook` payload from `HookServer`.
+        """Answer one call of the hook command.
 
         Args:
-            payload: Parsed hook JSON from `agy`.
+            payload: The hook's input from `agy`.
 
         Returns:
-            JSON response object printed to stdout by `calu-hook`.
+            What the hook prints for `agy`.
         """
-        event = str(payload.get("hookEventName") or "")
-        if event == "PreToolUse":
-            return await self._on_pre_tool_use(payload)
-        if event == "PostToolUse":
-            return await self._on_post_tool_use(payload)
+        event = payload.get("hookEventName")
+        conversation = str(payload.get("conversationId") or "")
         if event == "PreInvocation":
-            return await self._on_pre_invocation(payload)
-        return {}
-
-    async def _on_pre_tool_use(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Gate one tool call from `PreToolUse`, recording approvals for the ACP second gate.
-
-        Args:
-            payload: `PreToolUse` hook JSON from `agy`.
-
-        Returns:
-            `{"decision": "allow"}` or `{"decision": "deny", "reason": ...}`.
-        """
-        gate = self._gate
-        if gate is None:
-            return {"decision": "deny", "reason": "calu gate is not active"}
-        tc = payload.get("toolCall") or {}
-        tool_name = str(tc.get("name") or "")
-        call_id = str(tc.get("id") or "")
-        raw_args = tc.get("args")
-        args: dict[str, Any] = dict(raw_args) if isinstance(raw_args, dict) else {}
-        cid = str(payload.get("conversationId") or "")
-        root_cid = str(payload.get("rootConversationId") or self.session_id or "")
-        cwd = str(payload.get("cwd") or self._workspace)
-        acp_key, agent_id = _acp_key(cid, root_cid, call_id)
-        if acp_key and tool_name:
-            self._tool_names[acp_key] = tool_name
-
-        # A child's `send_message` to its parent is its final report (no SubagentStop in agy).
-        if agent_id is not None and tool_name == "send_message":
-            recipient = str(args.get("Recipient") or "")
-            if not root_cid or recipient == root_cid:
-                report_text = str(args.get("Message") or "")
-                agent_info = self.agents.get(agent_id)
-                review_note = await gate.review_subagent_result(
-                    SubagentResult(
-                        agent_id=agent_id,
-                        description=agent_info.description if agent_info else "",
-                        prompt="",
-                        result=report_text,
-                        handback=True,
-                    )
-                )
-                if review_note:
-                    self._queue_note(review_note)
-
-        step = Step(
-            tool_name=tool_name,
-            tool_input=args,
-            cwd=cwd,
-            tool_use_id=acp_key,
-            agent_id=agent_id,
-            harness="antigravity",
-        )
-        decision = await gate.pre_tool_use(step)
-        if decision.main_note:
-            self._queue_note(decision.main_note)
-
-        if decision.verdict is Verdict.DENY:
-            reason = decision.reason or "Denied by calu."
-            if acp_key:
-                self._denied[acp_key] = reason
-            return {"decision": "deny", "reason": reason}
-
-        if decision.verdict is Verdict.ASK:
-            answer = await gate.ask(step)
-            if answer.cancelled:
-                if acp_key:
-                    self._denied[acp_key] = "Cancelled."
-                return {"decision": "deny", "reason": "Cancelled."}
-            if not answer.allow:
-                reason = answer.message or answer.note or "Denied by user."
-                if acp_key:
-                    self._denied[acp_key] = reason
-                return {"decision": "deny", "reason": reason}
-            if answer.note:
-                self._queue_note(answer.note, cid=cid, emit_input=False)
-            if acp_key:
-                self._approved.add(acp_key)
-            return {"decision": "allow"}
-
-        # PASS and ALLOW both permit execution (agy has no separate classifier behind calu).
-        if decision.context:
-            self._queue_note(decision.context, cid=cid, emit_input=False)
-        if acp_key:
-            self._approved.add(acp_key)
-        return {"decision": "allow"}
-
-    async def _on_post_tool_use(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Run post-command write-set review or post-edit success notification.
-
-        Args:
-            payload: `PostToolUse` hook JSON from `agy`.
-
-        Returns:
-            Empty JSON object `{}`.
-        """
-        gate = self._gate
-        if gate is None:
+            await self._subagent_is("running", conversation)
+            notes = self._notes.pop(conversation, [])
+            for note, shown in notes:
+                if shown:
+                    await self._emit(UserInput(text=note, source=NOT_FROM_USER))
+            steps = [{"systemMessage": {"systemMessage": note}} for note, _ in notes]
+            return {"injectSteps": steps} if steps else {}
+        if event == "Stop":
+            await self._subagent_is("completed", conversation)
             return {}
-        tc = payload.get("toolCall") or {}
-        tool_name = str(tc.get("name") or "")
-        call_id = str(tc.get("id") or "")
-        raw_args = tc.get("args")
-        args: dict[str, Any] = dict(raw_args) if isinstance(raw_args, dict) else {}
-        cid = str(payload.get("conversationId") or "")
-        root_cid = str(payload.get("rootConversationId") or self.session_id or "")
-        cwd = str(payload.get("cwd") or self._workspace)
-        acp_key, agent_id = _acp_key(cid, root_cid, call_id)
+        if event not in ("PreToolUse", "PostToolUse"):
+            return {}
 
+        call = payload.get("toolCall") or {}
+        root = str(payload.get("rootConversationId") or self.session_id or "")
+        acp_id = _acp_id(conversation, root, str(call.get("id") or ""))
         step = Step(
-            tool_name=tool_name,
-            tool_input=args,
-            cwd=cwd,
-            tool_use_id=acp_key,
-            agent_id=agent_id,
+            tool_name=str(call.get("name") or ""),
+            tool_input=dict(call.get("args") or {}),
+            cwd=str(payload.get("cwd") or self._workspace),
+            tool_use_id=acp_id,
+            agent_id=self._agent(conversation),
             harness="antigravity",
         )
-        if step.call.kind is ToolKind.COMMAND:
-            note = await gate.review_write_set(step)
-            if note:
-                self._queue_note(note, cid=cid)
+        if event == "PreToolUse":
+            refusal = await self._decide(step, conversation)
+            (self._refused if refusal else self._approved).add(acp_id)
+            return {"decision": "deny", "reason": refusal} if refusal else {"decision": "allow"}
+        kind = step.call.kind
+        if kind is ToolKind.COMMAND:
+            self._queue_note(await self._gate.review_write_set(step), conversation)
         elif not payload.get("error"):
-            await gate.tool_succeeded(step)
+            if kind is ToolKind.AGENT_START:
+                await self._subagent_started(step, str(payload.get("result") or ""))
+            await self._gate.tool_succeeded(step)
         return {}
-
-    async def _on_pre_invocation(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Hand over queued notes once-only before a model call and report delivery.
-
-        Args:
-            payload: `PreInvocation` hook JSON from `agy`.
-
-        Returns:
-            `{"injectSteps": [...]}` if notes were queued, else `{}`.
-        """
-        cid = str(payload.get("conversationId") or "")
-        notes = self._pop_notes(cid)
-        if not notes:
-            return {}
-        for note, emit_input in notes:
-            if emit_input:
-                await self._emit(UserInput(text=note, source=NOT_FROM_USER))
-        return {
-            "injectSteps": [{"systemMessage": {"systemMessage": note}} for note, _ in notes],
-        }
-
-    # ------------------------------------------------------------------ ACP inbound
 
     async def _on_acp_inbound(self, method: str, params: dict[str, Any]) -> Any:
         """Handle inbound ACP requests and notifications from `agy acp`.
@@ -892,13 +874,12 @@ class AntigravityRunner:
         """
         if method == "session/request_permission":
             return await self._on_permission_request(params)
-        if method == "session/update":
-            await self._on_session_update(params)
-            return None
-        return {}
+        if method == "session/update" and isinstance(params.get("update"), dict):
+            self._updates_in.send_nowait(params["update"])
+        return None
 
     async def _on_permission_request(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Answer ACP `session/request_permission` (fail-closed second gate).
+        """Answer ACP `session/request_permission`, the second gate.
 
         Args:
             params: Parameters of `session/request_permission`.
@@ -906,141 +887,38 @@ class AntigravityRunner:
         Returns:
             ACP outcome selecting an allow or reject option.
         """
-        tc = params.get("toolCall") or {}
-        tc_id = str(tc.get("toolCallId") or "")
-        options = params.get("options") or []
-        allow_id = _pick_option(options, "allow")
-        reject_id = _pick_option(options, "reject")
-
-        def _select(option_id: str | None) -> dict[str, Any]:
-            """Format an ACP `session/request_permission` outcome for `option_id`.
-
-            Args:
-                option_id: Chosen ACP option ID, or None to cancel.
-
-            Returns:
-                ACP outcome dictionary.
-            """
-            if option_id is None:
-                return {"outcome": {"outcome": "cancelled"}}
-            return {"outcome": {"outcome": "selected", "optionId": option_id}}
-
-        if tc_id and tc_id in self._approved:
-            self._approved.discard(tc_id)
-            return _select(allow_id)
-
-        if self._turn_cancelled or (tc_id and tc_id in self._denied):
-            self._denied.pop(tc_id, None)
-            return _select(reject_id)
-
-        # Hook did not run or failed: run the gate directly (fail-closed second gate!).
-        gate = self._gate
-        if gate is None:
-            return _select(reject_id)
-        tool_name = str(
-            tc.get("name") or self._tool_names.get(tc_id) or tc.get("title") or "unknown"
-        )
-        raw_input = tc.get("args") if isinstance(tc.get("args"), dict) else tc.get("rawInput")
-        args = raw_input if isinstance(raw_input, dict) else {}
-        agent_id = _agent_from_acp_id(tc_id)
-        step = Step(
-            tool_name=tool_name,
-            tool_input=args,
-            cwd=str(self._workspace),
-            tool_use_id=tc_id,
-            agent_id=agent_id,
-            harness="antigravity",
-        )
-        decision = await gate.pre_tool_use(step)
-        if decision.main_note:
-            self._queue_note(decision.main_note)
-        if decision.verdict is Verdict.DENY:
-            if decision.reason:
-                self._queue_note(f"Tool call denied by calu: {decision.reason}")
-            return _select(reject_id)
-        if decision.verdict is Verdict.ASK:
-            answer = await gate.ask(step)
-            if answer.cancelled or not answer.allow:
-                reason = answer.message or answer.note
-                if reason:
-                    self._queue_note(f"Tool call denied: {reason}")
-                return _select(reject_id)
-            if answer.note:
-                self._queue_note(answer.note, cid=agent_id or "", emit_input=False)
-            return _select(allow_id)
-        if decision.context:
-            self._queue_note(decision.context, cid=agent_id or "", emit_input=False)
-        return _select(allow_id)
-
-    async def _on_session_update(self, params: dict[str, Any]) -> None:
-        """Translate one ACP `session/update` notification into calu protocol events.
-
-        Args:
-            params: Parameters of `session/update`.
-        """
-        update = params.get("update")
-        if not isinstance(update, dict):
-            return
-        kind = str(update.get("sessionUpdate") or "")
-        if kind == "agent_message_chunk":
-            content = update.get("content") or {}
-            text = content.get("text") if isinstance(content, dict) else ""
-            if isinstance(text, str) and text:
-                self._text_buf.append(text)
-                await self._emit(AssistantDelta(message_id=self._msg_id, text=text))
-        elif kind == "agent_thought_chunk":
-            content = update.get("content") or {}
-            text = content.get("text") if isinstance(content, dict) else ""
-            if isinstance(text, str) and text:
-                await self._emit(AssistantThinking(text=text))
-        elif kind == "tool_call":
-            await self._flush_text()
-            tc_id = str(update.get("toolCallId") or "")
-            tool_name = str(
-                update.get("name")
-                or self._tool_names.get(tc_id)
-                or update.get("title")
-                or "unknown"
+        call = params.get("toolCall") or {}
+        acp_id = str(call.get("toolCallId") or "")
+        if acp_id in self._approved:
+            self._approved.discard(acp_id)
+            allowed = True
+        elif self._cancelled or acp_id in self._refused:
+            self._refused.discard(acp_id)
+            allowed = False
+        else:
+            # The hook did not run or failed, so nobody has judged this call yet.
+            conversation = acp_id.partition(":")[0] if ":" in acp_id else ""
+            step = Step(
+                tool_name=str(call.get("name") or "unknown"),
+                tool_input=dict(call.get("rawInput") or {}),
+                cwd=str(self._workspace),
+                tool_use_id=acp_id,
+                agent_id=self._agent_of_call(acp_id),
+                harness="antigravity",
             )
-            raw_in = update.get("rawInput") or update.get("args") or {}
-            tool_input = dict(raw_in) if isinstance(raw_in, dict) else {}
-            agent_id = _agent_from_acp_id(tc_id)
-            await self._emit(
-                ToolUse(
-                    tool_use_id=tc_id,
-                    name=tool_name,
-                    input=tool_input,
-                    agent_id=agent_id,
-                )
-            )
-        elif kind == "tool_call_update":
-            status = str(update.get("status") or "")
-            if status in ("completed", "failed"):
-                tc_id = str(update.get("toolCallId") or "")
-                agent_id = _agent_from_acp_id(tc_id)
-                content = _extract_output_text(update.get("rawOutput"))
-                await self._emit(
-                    ToolResult(
-                        tool_use_id=tc_id,
-                        content=content,
-                        is_error=(status == "failed"),
-                        agent_id=agent_id,
-                    )
-                )
-        elif kind == "usage_update":
-            used = update.get("used")
-            size = update.get("size")
-            if isinstance(used, int) and isinstance(size, int) and size > 0:
-                self._context_usage = ContextUsage(
-                    tokens=used,
-                    max_tokens=size,
-                    percent=round(100.0 * used / size, 1),
-                )
+            refusal = await self._decide(step, conversation)
+            # A refusal over ACP carries no reason and ends the turn, so the reason follows.
+            self._queue_note(refusal and f"The call was refused: {refusal}")
+            allowed = not refusal
+        chosen = _pick_option(params.get("options") or [], "allow" if allowed else "reject")
+        if chosen is None:
+            return {"outcome": {"outcome": "cancelled"}}
+        return {"outcome": {"outcome": "selected", "optionId": chosen}}
 
     # ------------------------------------------------------------------ Runner control methods
 
     async def wait_ready(self) -> None:
-        """Wait until `session/new` (or load/fork) finished and `session_id` is set."""
+        """Wait until the conversation is open and `session_id` is set."""
         await self._ready.wait()
 
     async def send(self, text: str, priority: Priority, images: Sequence[ChatImage] = ()) -> None:
@@ -1048,54 +926,34 @@ class AntigravityRunner:
 
         Args:
             text: Message text.
-            priority: `"next"` steers a running turn via a concurrent `session/prompt`;
-                `"later"` queues the message for the next turn.
+            priority: `"next"` steers a running turn with a second `session/prompt`; `"later"`,
+                and every message while no turn runs, starts a turn of its own.
             images: Optional attached images.
         """
-        if priority == "next" and self._busy and self._peer is not None and self.session_id:
+        if priority == "next" and self._busy:
+            self._send_prompt(text, images)
             await self._emit(UserInput(text=text, source="user"))
-            blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
-            for img in images:
-                blocks.append({"type": "image", "mimeType": img.media_type, "data": img.data})
-            if self._run_tg is not None:
-                self._run_tg.start_soon(self._send_steer, self._peer, self.session_id, blocks)
-            return
-        self._later_queue.append((text, "user", tuple(images)))
-        self._wake.set()
-
-    async def _send_steer(self, peer: Peer, session_id: str, blocks: list[dict[str, Any]]) -> None:
-        """Send a concurrent `session/prompt` to steer an active turn.
-
-        Args:
-            peer: Connected ACP `Peer`.
-            session_id: Active ACP session ID.
-            blocks: Content blocks to send.
-        """
-        try:
-            await peer.request("session/prompt", {"sessionId": session_id, "prompt": blocks})
-        except Exception as exc:
-            log.warning("Antigravity steering prompt failed: %s", exc)
+        else:
+            self._turns.append((text, "user", tuple(images)))
+            self._wake.set()
 
     async def send_note(self, text: str) -> None:
         """Send a calu-authored note to the main agent (never attributed to `"user"`).
 
-        During an active turn, queues `text` for the next `PreInvocation` hook (which reports
-        `UserInput(..., source=NOT_FROM_USER)` upon delivery). When idle, starts a turn with
-        `session/prompt` and emits `UserInput(..., source=NOT_FROM_USER)`.
-
         Args:
-            text: Note text from calu or ARC.
+            text: Note text from calu or ARC. During a turn the next model call gets it; while
+                no turn runs it starts one.
         """
         if self._busy:
             self._queue_note(text)
-            return
-        self._later_queue.append((text, NOT_FROM_USER, ()))
-        self._wake.set()
+        else:
+            self._turns.append((text, NOT_FROM_USER, ()))
+            self._wake.set()
 
     async def interrupt(self) -> None:
         """Interrupt the active turn with `session/cancel`."""
-        self._turn_cancelled = True
-        if self._peer is not None and self.session_id is not None:
+        if self._busy:
+            self._cancelled = True
             try:
                 await self._peer.notify("session/cancel", {"sessionId": self.session_id})
             except Exception:
@@ -1104,12 +962,10 @@ class AntigravityRunner:
     async def stop(self) -> None:
         """End the session cleanly so `run()` returns promptly."""
         self._stopped = True
-        self._turn_cancelled = True
-        if self._busy:
-            await self.interrupt()
+        await self.interrupt()
         self._wake.set()
         if self._proc is not None:
-            await self._shutdown_process(self._proc)
+            await self._end_process(self._proc)
 
     async def side_question(
         self, question: str, history: Sequence[tuple[str, str]] = ()
@@ -1135,35 +991,26 @@ class AntigravityRunner:
         return self._context_usage
 
     async def usage_report(self) -> UsageReport:
-        """Query `agy usage --json` without starting a turn.
+        """Ask `agy usage --json` for the account's limits; starts no turn.
 
         Returns:
-            `UsageReport` populated from `agy usage --json`, or a `problem` description.
+            The text of its answer, or why there is none.
         """
-        exe = agy_cli_path(self._config.cli_path)
 
-        def _query() -> UsageReport:
-            """Run `agy usage --json` synchronously on a worker thread.
+        def query() -> UsageReport:
+            """Run the command and read its answer.
 
             Returns:
-                Parsed `UsageReport` or an error report on failure.
+                As `usage_report`.
             """
+            argv = [agy_cli_path(self._config.cli_path), "usage", "--json"]
             try:
-                proc = subprocess.run(
-                    [exe, "usage", "--json"],
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                    check=False,
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                return UsageReport(problem=f"could not run `{exe} usage --json`: {exc}")
-            if proc.returncode != 0:
-                err = (proc.stderr or proc.stdout).strip() or f"exit status {proc.returncode}"
-                return UsageReport(problem=f"`{exe} usage --json` failed: {err}")
-            return UsageReport(text=proc.stdout.strip())
+                done = subprocess.run(argv, capture_output=True, text=True, timeout=15, check=True)
+                return UsageReport(text=str(json.loads(done.stdout)["response"]).strip())
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+                return UsageReport(problem=f"`agy usage --json` gave no answer: {exc}")
 
-        return await anyio.to_thread.run_sync(_query)
+        return await anyio.to_thread.run_sync(query)
 
     async def set_model(self, model: str | None) -> None:
         """Switch the running Antigravity session's model via `session/set_model`.
@@ -1172,9 +1019,9 @@ class AntigravityRunner:
             model: Model ID to switch to (must be non-empty).
 
         Raises:
-            ModelChangeFailed: If no session is running, `model` is None, or ACP refuses it.
+            ModelChangeFailed: If no session is open, `model` is None, or `agy` refuses it.
         """
-        if self._peer is None or self.session_id is None:
+        if self.session_id is None:
             raise ModelChangeFailed("No Antigravity session is running.")
         if not model:
             raise ModelChangeFailed("Antigravity requires an explicit model ID.")
@@ -1186,7 +1033,7 @@ class AntigravityRunner:
             raise ModelChangeFailed(f"Antigravity refused model {model!r}: {exc}") from exc
 
     async def set_mode(self, mode: str) -> None:
-        """Raise `PermissionModeChangeFailed` (calu enforces strict tool gating on `agy`).
+        """Raise `PermissionModeChangeFailed`: calu decides every call of `agy`.
 
         Args:
             mode: Requested mode name.
@@ -1195,6 +1042,5 @@ class AntigravityRunner:
             PermissionModeChangeFailed: Always.
         """
         raise PermissionModeChangeFailed(
-            f"Antigravity CLI does not support switching permission mode to {mode!r} while calu "
-            'enforces toolPermission "strict".'
+            f"Antigravity CLI has no permission mode {mode!r} here: calu decides every call."
         )

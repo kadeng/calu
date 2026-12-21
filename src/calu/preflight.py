@@ -27,6 +27,7 @@ from calu.config import (
     use_bedrock_default,
     user_env_file,
 )
+from calu.configbase import NetworkPolicy
 from calu.credentials import CredentialError, CredentialStore
 from calu.harness import registry as harness_registry
 
@@ -519,6 +520,14 @@ SANDBOX_OFF_ADVICE = (
 """The recommendation of requirement 42, the same at setup, at a session's start and in
 `calu doctor`."""
 
+OTHER_SANDBOX_OFF_ADVICE = (
+    "With the command sandbox of {product} off ({section}.sandbox false), the agent's "
+    "commands run with your full rights. It is strongly recommended to protect calu's logins "
+    "with a user password (`calu setup --set-password`), so that a command cannot use them."
+)
+"""The same recommendation for a harness that runs as calu's own user, where `--sudo` is no
+way out."""
+
 
 def sandbox_off_warnings(config: Config, protection: LoginProtection | None) -> list[str]:
     """Return the recommendation for a session without the sandbox (requirement 42).
@@ -529,19 +538,24 @@ def sandbox_off_warnings(config: Config, protection: LoginProtection | None) -> 
 
     Returns:
         [] when the sandbox is on or the recommendation is known to be met
-        (`LoginProtection.met`); otherwise `SANDBOX_OFF_ADVICE`, followed by what was found
-        against it: the entries without a password, a published user login.
+        (`LoginProtection.met`); otherwise `SANDBOX_OFF_ADVICE` (`OTHER_SANDBOX_OFF_ADVICE`
+        for a harness that cannot run as another user), followed by what was found against
+        it: the entries without a password, a published user login.
     """
-    if harness_registry.get(config.harness).settings.sandbox_enabled(config) or (
-        protection is not None and protection.met()
-    ):
+    harness = harness_registry.get(config.harness)
+    if harness.settings.sandbox_enabled(config) or (protection is not None and protection.met()):
         return []
+    advice = SANDBOX_OFF_ADVICE
+    if not harness.capabilities(config).run_as_user:
+        advice = OTHER_SANDBOX_OFF_ADVICE.format(
+            product=harness.product_name, section=harness.settings.section
+        )
     found: list[str] = []
     if protection is not None and protection.unprotected and not protection.privileged:
         found.append(f"stored without a password: {', '.join(protection.unprotected)}")
     if protection is not None and protection.published:
         found.append("a user other than root can read the user login (calu_admin)")
-    return [SANDBOX_OFF_ADVICE + (f" Found: {'; '.join(found)}." if found else "")]
+    return [advice + (f" Found: {'; '.join(found)}." if found else "")]
 
 
 def warnings(
@@ -550,11 +564,12 @@ def warnings(
     checkers: Collection[str] | Mapping[str, object] = (),
     workspace: Path | None = None,
     protection: LoginProtection | None = None,
+    network_policy: NetworkPolicy | None = None,
 ) -> list[str]:
     """Return all start-up warnings (harness checks, API keys, write sets, honesty, models).
 
-    Delegates harness-specific checks (sandbox, network policy, settings files, self-approval)
-    to `Harness.start_warnings`, and appends harness-neutral checks.
+    `config.harness` names the harness the session runs on. What only that harness can check
+    (its program, login, sandbox, settings files) comes from `Harness.start_warnings`.
 
     Args:
         config: The session configuration.
@@ -562,14 +577,17 @@ def warnings(
         checkers: Names of the enabled checker definitions.
         workspace: The project directory; None skips project-local files.
         protection: Login protection facts; None if unknown.
+        network_policy: What the project's commands may reach; None without a project.
 
     Returns:
         Combined start-up warnings.
     """
+    harness = harness_registry.get(config.harness)
+    gap = harness.settings.network_gap(config, network_policy) if network_policy else ""
     return (
-        harness_registry.get(config.harness).start_warnings(
-            config, environ=environ, workspace=workspace, protection=protection
-        )
+        harness.start_warnings(config, environ=environ, workspace=workspace)
+        + sandbox_off_warnings(config, protection)
+        + ([gap] if gap else [])
         + key_warnings(config, environ)
         + unknown_provider_warnings(config, environ=environ)
         + change_warnings(config)

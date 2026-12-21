@@ -23,9 +23,6 @@ from calu.harness.api.tools import (
 if TYPE_CHECKING:
     from calu.config import Config
 
-DEFAULT_READ_LINES = 400
-"""Default line window returned by `read_file` when no explicit limit is passed."""
-
 PYDANTIC_AI_KNOWN_TOOLS: frozenset[str] = frozenset(
     {
         "shell",
@@ -123,8 +120,6 @@ class PydanticAiVocabulary:
 
         if name == "read_file":
             path = _str(raw.get("path"))
-            offset = _int(raw.get("offset")) or 1
-            limit = _int(raw.get("limit")) or DEFAULT_READ_LINES
             paths = (PathUse(path, write=False),) if path else ()
             return ToolCall(
                 kind=ToolKind.READ,
@@ -133,8 +128,8 @@ class PydanticAiVocabulary:
                 subject=path,
                 read=FileRead(
                     paths=(path,) if path else (),
-                    first_line=offset,
-                    line_count=limit,
+                    first_line=_int(raw.get("offset")) or 1,
+                    line_count=_int(raw.get("limit")),
                     reads_contents=True,
                 ),
                 paths=paths,
@@ -343,24 +338,19 @@ class PydanticAiVocabulary:
         return f"Message for {name!r} ({to}):\n\n{text}"
 
     def isolation_note(self, call: ToolCall, config: Config) -> str:
-        """Return the checker 'Sandbox:' note for a Pydantic AI `shell` call.
+        """Say for the checker that a command runs without a sandbox.
 
         Args:
             call: Decoded `ToolCall`.
             config: Active session configuration.
 
         Returns:
-            One-sentence sandbox note when unsandboxed, or `""`.
+            The sentence for the "Sandbox:" line of a command while `pydantic_ai.sandbox` is
+            off; else "".
         """
-        if call.kind is not ToolKind.COMMAND or call.command is None:
+        if call.kind is not ToolKind.COMMAND or config.pydantic_ai.sandbox:
             return ""
-        pai_cfg = getattr(config, "pydantic_ai", None)
-        if pai_cfg is not None and getattr(pai_cfg, "sandbox", True):
-            return ""
-        return (
-            "Sandbox: Pydantic AI's bubblewrap sandbox is off for this session; commands run "
-            "with the full rights of the OS user."
-        )
+        return "there is none; this command runs with the session user's full rights."
 
 
 PYDANTIC_AI_VOCABULARY = PydanticAiVocabulary()

@@ -1,12 +1,15 @@
-"""Append-only JSONL conversation storage for `calu.harness.pydantic_ai`.
+"""Where calu's own coding agent keeps its conversations: one JSONL file each.
 
-Design (`agent/records/notes/pydantic-ai-harness-design.md` §6):
-- One file per conversation at `<root>/<uuid>.jsonl` (mode `0600`).
-- Conversation IDs are validated as UUIDs (`normalize_id`) to prevent path traversal.
-- Stores per-turn `new_messages` deltas ($O(N)$ storage, decoupled from in-memory compaction),
-  each tagged with `prompt_uuid` and `source` (`"user"` vs `"system"`).
-- Read-only archive queries (`list_conversations`, `user_inputs`, `turn_texts`) use stdlib
-  `json` only and never import `pydantic_ai`.
+    <root>/<uuid>.jsonl      mode 0600; every line is a JSON object
+        {"type": "header", "workspace": ..., "created_at": ...}
+        {"type": "turn", "prompt_uuid": ..., "source": ..., "user_text": ..., "messages": [...]}
+
+A turn's `messages` are what the turn added to the conversation, in Pydantic AI's own form.
+A turn is found by `prompt_uuid`, the id calu's database keeps for it as well, so a fork before
+a turn cuts at the turn a person picked, however the two sides count.
+
+Pydantic AI is imported only where messages are built from the file or written to it. Listing
+conversations and reading their texts needs the standard library alone.
 """
 
 from __future__ import annotations
@@ -14,381 +17,279 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from calu.harness.api.conversations import (
-    MAX_TEXT_CHARS,
-    MAX_TEXTS,
-    Transcript,
-    TurnText,
-)
-from calu.harness.api.runner import ForkRefused
+from calu.harness.api.conversations import MAX_TEXT_CHARS, MAX_TEXTS, Transcript, TurnText
+from calu.harness.api.runner import NOT_FROM_USER, ForkRefused
 
 
-def default_storage_root(environ: dict[str, str] | None = None) -> Path:
-    """Return the default directory storing Pydantic AI conversation JSONL files.
-
-    Args:
-        environ: Optional environment override for `XDG_STATE_HOME`.
+def default_storage_root() -> Path:
+    """Return the directory of the conversations below the user's state directory.
 
     Returns:
-        `$XDG_STATE_HOME/calu/pydantic_ai/conversations` (default under `~/.local/state`).
+        `$XDG_STATE_HOME/calu/pydantic_ai/conversations`, by default below `~/.local/state`.
     """
-    env = os.environ if environ is None else environ
-    state = env.get("XDG_STATE_HOME")
+    state = os.environ.get("XDG_STATE_HOME")
     base = Path(state).expanduser() if state else Path.home() / ".local" / "state"
     return base / "calu" / "pydantic_ai" / "conversations"
 
 
-def normalize_id(raw: str) -> str:
-    """Validate and canonicalize a conversation UUID string (rejecting path traversal).
-
-    Args:
-        raw: Candidate conversation identifier.
-
-    Returns:
-        Canonical lowercase UUID string.
-
-    Raises:
-        ValueError: If `raw` is not a valid UUID.
-    """
-    return str(uuid.UUID(raw.strip()))
-
-
 class ConversationStore:
-    """JSONL-backed store for `calu.harness.pydantic_ai` conversation histories."""
+    """Reads and writes the conversations below one directory."""
 
     def __init__(self, root: Path | None = None) -> None:
-        """Create a store rooted at `root`.
+        """Remember the directory; it is created with the first conversation.
 
         Args:
-            root: Directory holding `<uuid>.jsonl` files; defaults to `default_storage_root()`.
+            root: The directory; None uses `default_storage_root()`.
         """
         self.root = default_storage_root() if root is None else root
 
-    def _path(self, conversation_id: str) -> Path:
-        """Return the validated JSONL file path for `conversation_id`.
+    def _path(self, conversation: str) -> Path:
+        """Return the file of a conversation.
 
         Args:
-            conversation_id: UUID string.
+            conversation: Its id.
 
         Returns:
-            `<self.root>/<canonical_uuid>.jsonl`.
-        """
-        return self.root / f"{normalize_id(conversation_id)}.jsonl"
+            The path; the file need not exist.
 
-    def _append_line(self, path: Path, record: dict[str, Any]) -> None:
-        """Append one UTF-8 JSON line to `path` with mode `0600`.
+        Raises:
+            ValueError: If the id is no UUID, so that no id names a file elsewhere.
+        """
+        return self.root / f"{uuid.UUID(conversation)}.jsonl"
+
+    def _append(self, conversation: str, record: dict[str, Any]) -> None:
+        """Add one line to a conversation's file, creating it if needed.
 
         Args:
-            path: Target JSONL file path.
-            record: JSON-serialisable dict.
+            conversation: Its id.
+            record: What the line says.
         """
-        self.root.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.root, 0o700)
-        line = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(line)
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        with os.fdopen(os.open(self._path(conversation), flags, 0o600), "ab") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False).encode("utf-8") + b"\n")
 
-    def create(self, workspace: Path, conversation_id: str | None = None) -> str:
-        """Create a new conversation JSONL file and write its header record.
+    def _records(self, conversation: str) -> Iterator[dict[str, Any]]:
+        """Read a conversation's file line by line.
 
         Args:
-            workspace: Project directory for the conversation.
-            conversation_id: Optional UUID string; generated if None.
+            conversation: Its id.
+
+        Yields:
+            Each line's object. A line that was not written to its end is left out.
+
+        Raises:
+            FileNotFoundError: If there is no such conversation.
+        """
+        with self._path(conversation).open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+
+    def _turns(self, conversation: str) -> list[dict[str, Any]]:
+        """Read the turns of a conversation, oldest first.
+
+        Args:
+            conversation: Its id.
 
         Returns:
-            Canonical UUID of the created conversation.
+            The "turn" lines.
+
+        Raises:
+            FileNotFoundError: If there is no such conversation.
         """
-        cid = normalize_id(conversation_id) if conversation_id else str(uuid.uuid4())
-        path = self._path(cid)
-        if not path.exists():
-            self._append_line(
-                path,
-                {
-                    "type": "header",
-                    "conversation_id": cid,
-                    "workspace": str(workspace),
-                    "created_at": datetime.now(UTC).isoformat(),
-                },
-            )
-        return cid
+        return [record for record in self._records(conversation) if record["type"] == "turn"]
+
+    def create(self, workspace: Path, conversation: str | None = None) -> str:
+        """Start a conversation.
+
+        Args:
+            workspace: The project directory it belongs to.
+            conversation: The id it gets, a UUID; None makes one up.
+
+        Returns:
+            The id.
+        """
+        chosen = conversation or str(uuid.uuid4())
+        now = datetime.now(UTC).isoformat()
+        header = {"type": "header", "workspace": str(workspace.resolve()), "created_at": now}
+        self._append(chosen, header)
+        return chosen
 
     def append_turn(
         self,
-        conversation_id: str,
+        conversation: str,
         *,
-        turn: int,
         prompt_uuid: str,
         source: str,
         user_text: str,
-        assistant_text: str,
-        thinking: Sequence[str] = (),
-        new_messages: Sequence[Any] = (),
+        messages: Sequence[Any],
     ) -> None:
-        """Append one completed turn's metadata and `new_messages` delta to the JSONL file.
-
-        Imports `pydantic_ai.messages.ModelMessagesTypeAdapter` lazily so read-only archive
-        queries never pull in `pydantic_ai`.
+        """Add a turn to a conversation.
 
         Args:
-            conversation_id: Conversation UUID.
-            turn: 1-based turn index.
-            prompt_uuid: UUID attached to the `UserInput` event for this turn.
-            source: `"user"` for human input or `"system"` for note-started turns.
-            user_text: Input text that triggered this turn.
-            assistant_text: Final assistant reply text for this turn.
-            thinking: Optional thinking blocks produced during this turn.
-            new_messages: `result.new_messages()` from Pydantic AI for this turn.
+            conversation: Its id.
+            prompt_uuid: The id of the message that started the turn.
+            source: "user", or `NOT_FROM_USER` for a turn that a note of calu's started.
+            user_text: That message.
+            messages: The Pydantic AI messages the turn added.
         """
-        serialized: list[Any] = []
-        if new_messages:
-            from pydantic_ai.messages import ModelMessagesTypeAdapter
+        from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-            serialized = ModelMessagesTypeAdapter.dump_python(list(new_messages), mode="json")
-        self._append_line(
-            self._path(conversation_id),
+        self._append(
+            conversation,
             {
                 "type": "turn",
-                "turn": turn,
                 "prompt_uuid": prompt_uuid,
                 "source": source,
                 "user_text": user_text,
-                "assistant_text": assistant_text,
-                "thinking": list(thinking),
-                "new_messages": serialized,
-                "timestamp": datetime.now(UTC).isoformat(),
+                "messages": ModelMessagesTypeAdapter.dump_python(list(messages), mode="json"),
             },
         )
 
-    def _read_records(self, conversation_id: str) -> list[dict[str, Any]]:
-        """Read all valid JSON objects from `conversation_id`'s file.
+    def load(self, conversation: str) -> list[list[Any]]:
+        """Read all messages of a conversation.
 
         Args:
-            conversation_id: Conversation UUID.
+            conversation: Its id.
 
         Returns:
-            List of parsed dicts, or empty list if the file is absent or invalid.
-        """
-        try:
-            path = self._path(conversation_id)
-        except ValueError:
-            return []
-        if not path.is_file():
-            return []
-        out: list[dict[str, Any]] = []
-        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(obj, dict):
-                out.append(obj)
-        return out
-
-    def load_messages(
-        self,
-        conversation_id: str,
-        *,
-        before_turn: int | None = None,
-    ) -> tuple[list[Any], int]:
-        """Load deserialized Pydantic AI `ModelMessage` history for `conversation_id`.
-
-        Args:
-            conversation_id: Conversation UUID.
-            before_turn: When set, load only turns `< before_turn` (1-based) for exact forking.
-
-        Returns:
-            `(messages, kept_turn_count)`.
+            The Pydantic AI messages of each turn, oldest turn first.
 
         Raises:
-            FileNotFoundError: If no conversation file exists for `conversation_id`.
-            ForkRefused: If `before_turn` is out of range for the stored turns.
+            FileNotFoundError: If there is no such conversation.
         """
-        try:
-            path = self._path(conversation_id)
-        except ValueError as exc:
-            raise FileNotFoundError(f"invalid conversation id {conversation_id!r}") from exc
-        if not path.is_file():
-            raise FileNotFoundError(f"no stored Pydantic AI conversation {conversation_id!r}")
-
-        records = self._read_records(conversation_id)
-        turns = [r for r in records if r.get("type") == "turn"]
-        if before_turn is not None:
-            if before_turn < 1 or before_turn > len(turns):
-                raise ForkRefused(
-                    f"cannot fork before turn {before_turn}: conversation has {len(turns)} turn(s)"
-                )
-            turns = turns[: before_turn - 1]
-
-        raw_messages: list[Any] = []
-        for rec in turns:
-            delta = rec.get("new_messages")
-            if isinstance(delta, list):
-                raw_messages.extend(delta)
-
-        if not raw_messages:
-            return [], len(turns)
         from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-        messages = list(ModelMessagesTypeAdapter.validate_python(raw_messages))
-        return messages, len(turns)
+        return [
+            ModelMessagesTypeAdapter.validate_python(turn["messages"])
+            for turn in self._turns(conversation)
+        ]
 
     def fork(
         self,
-        source_id: str,
+        conversation: str,
         workspace: Path,
         *,
-        before_turn: int | None = None,
-        new_id: str | None = None,
-    ) -> tuple[str, list[Any], int]:
-        """Fork `source_id` (optionally before 1-based `before_turn`) into a new conversation.
+        before: str | None = None,
+        new: str | None = None,
+    ) -> str:
+        """Copy a conversation, whole or up to a turn.
 
         Args:
-            source_id: Existing conversation UUID.
-            workspace: Workspace path written to the forked header.
-            before_turn: Optional 1-based first discarded turn; None keeps all turns.
-            new_id: Optional target UUID; generated if None.
+            conversation: The one to copy; it stays as it is.
+            workspace: The project directory of the copy.
+            before: `prompt_uuid` of the first turn to leave out; None keeps all of them.
+            new: The id of the copy; None makes one up.
 
         Returns:
-            `(new_conversation_id, messages, kept_turn_count)`.
+            The id of the copy.
 
         Raises:
-            FileNotFoundError: If `source_id` does not exist.
-            ForkRefused: If `before_turn` is out of range.
+            FileNotFoundError: If there is no such conversation.
+            ForkRefused: If it has no turn `before`.
         """
-        messages, kept = self.load_messages(source_id, before_turn=before_turn)
-        records = self._read_records(source_id)
-        turns = [r for r in records if r.get("type") == "turn"][:kept]
-        cid = self.create(workspace, conversation_id=new_id)
-        path = self._path(cid)
-        for idx, rec in enumerate(turns, start=1):
-            copied = dict(rec)
-            copied["turn"] = idx
-            self._append_line(path, copied)
-        return cid, messages, kept
+        turns = self._turns(conversation)
+        if before is not None:
+            known = [turn["prompt_uuid"] for turn in turns]
+            if before not in known:
+                raise ForkRefused(
+                    "the conversation has no turn that starts there; a message sent while a "
+                    "turn ran belongs to that turn"
+                )
+            turns = turns[: known.index(before)]
+        copy = self.create(workspace, new)
+        for turn in turns:
+            self._append(copy, turn)
+        return copy
 
-    # ---------------------------------------------------------------- Archive queries (stdlib only)
+    # ---------------------------------------------------------------- Queries of the archive
 
     def list_conversations(self, directory: Path, limit: int | None = None) -> list[Transcript]:
-        """List stored conversations belonging to `directory`, newest first.
+        """List the conversations of a project, the last used one first.
 
         Args:
-            directory: Project directory to filter by.
-            limit: Maximum number of conversations to return, or None for all.
+            directory: The project directory.
+            limit: The most to return; None for all.
 
         Returns:
-            List of `Transcript` summaries, newest first.
+            Their ids, when each was used last, and its first message of the user.
         """
-        if not self.root.is_dir():
-            return []
-        target_ws = str(directory.resolve())
-        results: list[Transcript] = []
-        for path in sorted(
-            self.root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True
-        ):
-            cid = path.stem
-            records = self._read_records(cid)
-            if not records:
-                continue
-            header = next((r for r in records if r.get("type") == "header"), None)
-            if header is None:
-                continue
-            ws = str(header.get("workspace") or "")
-            try:
-                if str(Path(ws).resolve()) != target_ws and ws != str(directory):
-                    continue
-            except OSError:
-                if ws != str(directory):
-                    continue
-            turns = [r for r in records if r.get("type") == "turn"]
-            first_user = next(
-                (str(t.get("user_text") or "") for t in turns if t.get("source") == "user"), ""
-            )
-            results.append(
-                Transcript(
-                    session_id=cid,
-                    last_activity=datetime.fromtimestamp(path.stat().st_mtime, tz=UTC),
-                    first_input=first_user[:160],
-                )
-            )
-            if limit is not None and len(results) >= limit:
+        project = str(directory.resolve())
+        found: list[Transcript] = []
+        files = sorted(self.root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in files:
+            if limit is not None and len(found) >= limit:
                 break
-        return results
+            records = list(self._records(path.stem))
+            if not records or records[0].get("workspace") != project:
+                continue
+            asked = [r["user_text"] for r in records[1:] if r["source"] != NOT_FROM_USER]
+            used = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+            found.append(Transcript(path.stem, used, asked[0] if asked else ""))
+        return found
 
-    def user_inputs(self, session_id: str, directory: Path) -> list[str]:
-        """Return human user input texts recorded in `session_id` (excluding system notes).
+    def user_inputs(self, conversation: str) -> list[str]:
+        """Return what the user wrote to start the turns of a conversation.
 
         Args:
-            session_id: Conversation UUID.
-            directory: Project directory (unused beyond interface symmetry).
+            conversation: Its id.
 
         Returns:
-            List of human user prompt texts, oldest first.
+            The messages, oldest first; [] if there is no such conversation.
         """
-        _ = directory
-        records = self._read_records(session_id)
-        return [
-            str(r.get("user_text") or "")
-            for r in records
-            if r.get("type") == "turn" and r.get("source") == "user" and r.get("user_text")
-        ]
+        try:
+            turns = self._turns(conversation)
+        except OSError, ValueError:
+            return []
+        return [turn["user_text"] for turn in turns if turn["source"] != NOT_FROM_USER]
 
-    def turn_texts(
-        self,
-        session_id: str,
-        prompt_uuids: list[str],
-        directory: Path,
-        last_entries: Mapping[str, str] | None = None,
-    ) -> list[TurnText]:
-        """Return recorded assistant texts and thinking blocks for `prompt_uuids`.
+    def turn_texts(self, conversation: str, prompt_uuids: Collection[str]) -> list[TurnText]:
+        """Return what the agent wrote and thought in some turns.
 
         Args:
-            session_id: Conversation UUID.
-            prompt_uuids: Prompt ids of the turns to extract.
-            directory: Project directory (unused beyond interface symmetry).
-            last_entries: Unused optional mapping.
+            conversation: Its id.
+            prompt_uuids: The turns.
 
         Returns:
-            Extracted `TurnText` items, oldest first, bounded by `MAX_TEXTS`.
+            Each text with the call it stood before, oldest first, at most `MAX_TEXTS`; [] if
+            there is no such conversation.
         """
-        _ = (directory, last_entries)
-        wanted = set(prompt_uuids)
-        records = self._read_records(session_id)
-        out: list[TurnText] = []
-        for rec in records:
-            if rec.get("type") != "turn":
+        try:
+            turns = self._turns(conversation)
+        except OSError, ValueError:
+            return []
+        found: list[TurnText] = []
+        for turn in turns:
+            if turn["prompt_uuid"] not in prompt_uuids:
                 continue
-            puuid = str(rec.get("prompt_uuid") or "")
-            if not puuid or (wanted and puuid not in wanted):
-                continue
-            thinking_raw = rec.get("thinking")
-            if isinstance(thinking_raw, list):
-                for block in thinking_raw:
-                    if isinstance(block, str) and block:
-                        out.append(
-                            TurnText(
-                                prompt_uuid=puuid,
-                                kind="thinking",
-                                text=block[:MAX_TEXT_CHARS],
-                                before_tool_use_id=None,
-                            )
-                        )
-            text = str(rec.get("assistant_text") or "")
-            if text:
-                out.append(
-                    TurnText(
-                        prompt_uuid=puuid,
-                        kind="text",
-                        text=text[:MAX_TEXT_CHARS],
-                        before_tool_use_id=None,
-                    )
-                )
-        return out[-MAX_TEXTS:]
+            waiting: list[tuple[str, str]] = []
+
+            def settle(
+                call: str | None, prompt: str = turn["prompt_uuid"], texts: list = waiting
+            ) -> None:
+                """Record the texts since the last call as standing before `call`.
+
+                Args:
+                    call: The id of the call; None at the end of the turn.
+                    prompt: The turn.
+                    texts: The texts, emptied by this.
+                """
+                found.extend(TurnText(prompt, kind, text, call) for kind, text in texts)
+                texts.clear()
+
+            for part in (p for message in turn["messages"] for p in message["parts"]):
+                kind = part["part_kind"]
+                if kind in ("text", "thinking") and part["content"]:
+                    waiting.append((kind, part["content"][:MAX_TEXT_CHARS]))
+                elif kind == "tool-call":
+                    settle(part["tool_call_id"])
+            settle(None)
+        return found[-MAX_TEXTS:]

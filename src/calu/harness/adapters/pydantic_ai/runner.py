@@ -1,21 +1,21 @@
-"""`PydanticAiRunner`: `Runner` adapter wrapping `calu.harness.pydantic_ai.loop.CodingAgent`.
+"""`Runner` over calu's own coding agent (`calu.harness.pydantic_ai.loop.CodingAgent`).
 
-Imports `CodingAgent` (and transitively `pydantic_ai`) lazily when `run()` executes so
-importing this module never pays Pydantic AI's import cost.
+This module imports neither Pydantic AI nor the agent; making a `PydanticAiRunner` does.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, NoReturn, get_args
 
+from calu.configbase import Effort
 from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
 from calu.harness.api.harness import Capabilities
 from calu.harness.api.runner import (
     EventSink,
     Fork,
-    ModelChangeFailed,
     PermissionModeChangeFailed,
     Priority,
     SideQuestionFailed,
@@ -25,90 +25,83 @@ from calu.harness.api.runner import (
 from calu.protocol.messages import AgentInfo, ChatImage, ContextUsage
 
 if TYPE_CHECKING:
-    from calu.harness.pydantic_ai.loop import CodingAgent
+    from pydantic_ai.models import Model
 
 PYDANTIC_AI_CAPABILITIES = Capabilities(
-    side_questions=False,
-    usage_report=False,
-    context_usage=False,
-    rate_limits=False,
     model_switch=True,
-    models=(),
-    efforts=(),
-    modes=(),
-    refused_modes={},
-    own_approval=False,
-    subagents=False,
-    background_subagents=False,
+    efforts=get_args(Effort),
     fork_at_turn=True,
     images=True,
-    partial_text=False,
     thinking=True,
-    foreign_conversations=False,
-    code_questions=False,
-    run_as_user=False,
-    own_sandbox=True,
-    slash_commands=(),
 )
-"""Baseline capabilities of calu's Pydantic AI coding harness (v1)."""
+"""What a session on this harness can do; `own_sandbox` depends on the settings."""
 
 
 class PydanticAiRunner:
-    """`Runner` implementation driving `calu.harness.pydantic_ai.loop.CodingAgent`."""
+    """One session of calu's own coding agent."""
 
     def __init__(
         self,
         workspace: Path,
         config: PydanticAiConfig,
+        model: str | Model,
         *,
-        effective_model: str,
         system_append: str = "",
         hidden_env: frozenset[str] = frozenset(),
         storage_root: Path | None = None,
-        model_override: Any = None,
     ) -> None:
-        """Create a runner for one Pydantic AI coding session.
+        """Prepare a session; `run` starts it.
 
         Args:
-            workspace: Project workspace directory.
-            config: Pydantic AI harness settings.
-            effective_model: Resolved Pydantic AI model string (never blank unless
-                `model_override` is provided).
-            system_append: Extra instructions appended by calu (e.g. ARC briefing, check mode).
-            hidden_env: Environment variable names stripped from `shell` commands.
-            storage_root: Optional conversation store directory override (primarily for tests).
-            model_override: Optional `pydantic_ai.models.Model` object (e.g. `FunctionModel` /
-                `TestModel`) used instead of `effective_model`.
+            workspace: The project directory.
+            config: The harness's settings; `model` is used in place of the one in them.
+            model: The model, by name or as an object of Pydantic AI.
+            system_append: What calu adds to the system prompt.
+            hidden_env: Names of variables the shell commands don't get.
+            storage_root: Where conversations are kept; None uses the default directory.
         """
-        self.workspace = workspace
-        self.config = config
-        self._effective_model = effective_model
-        self._system_append = system_append
-        self._hidden_env = hidden_env
-        self._storage_root = storage_root
-        self._model_override = model_override
+        from calu.harness.pydantic_ai.loop import CodingAgent, LoopSettings
+        from calu.harness.pydantic_ai.storage import ConversationStore
 
-        self.session_id: str | None = None
         self.agents: dict[str, AgentInfo] = {}
-        self._agent: CodingAgent | None = None
-
-    @property
-    def capabilities(self) -> Capabilities:
-        """Capabilities of this runner, reflecting `config.sandbox`.
-
-        Returns:
-            `Capabilities` instance for this session.
-        """
-        return Capabilities(
-            **{
-                **PYDANTIC_AI_CAPABILITIES.__dict__,
-                "own_sandbox": bool(self.config.sandbox),
-            }
+        self._sandbox = config.sandbox
+        self._first_model = model
+        self._agent = CodingAgent(
+            workspace,
+            LoopSettings(
+                model=model,
+                effort=config.effort,
+                sandbox=config.sandbox,
+                sandbox_network=config.sandbox_network,
+                max_requests_per_turn=config.max_requests_per_turn,
+                compact_after_messages=config.compact_after_messages,
+            ),
+            ConversationStore(storage_root),
+            system_append=system_append,
+            hidden_env=hidden_env,
         )
 
     @property
-    def mode(self) -> str | None:
-        """Approval mode, always None (calu's Pydantic AI harness has no separate approval mode).
+    def session_id(self) -> str | None:
+        """The conversation's id.
+
+        Returns:
+            The id; None before the session has started.
+        """
+        return self._agent.session_id
+
+    @property
+    def capabilities(self) -> Capabilities:
+        """What this session can do.
+
+        Returns:
+            `PYDANTIC_AI_CAPABILITIES`, and whether commands run in the sandbox.
+        """
+        return replace(PYDANTIC_AI_CAPABILITIES, own_sandbox=self._sandbox)
+
+    @property
+    def mode(self) -> None:
+        """This harness has no approval modes.
 
         Returns:
             None.
@@ -116,47 +109,13 @@ class PydanticAiRunner:
         return None
 
     @property
-    def gate_budget_s(self) -> float | None:
-        """Pre-tool hook timeout budget, always None (in-process `ToolGate` calls have no timeout).
+    def gate_budget_s(self) -> None:
+        """Nothing limits how long the gate may take: it runs in the same process.
 
         Returns:
             None.
         """
         return None
-
-    def _ensure_agent(self) -> CodingAgent:
-        """Lazily construct and return the underlying `CodingAgent`.
-
-        Returns:
-            `CodingAgent` instance.
-        """
-        if self._agent is None:
-            from calu.harness.pydantic_ai.loop import CodingAgent, LoopSettings
-            from calu.harness.pydantic_ai.storage import ConversationStore, default_storage_root
-
-            root = self._storage_root if self._storage_root is not None else default_storage_root()
-            model_arg: Any = (
-                self._model_override if self._model_override is not None else self._effective_model
-            )
-            settings = LoopSettings(
-                model=model_arg,
-                effort=self.config.effort,
-                report_verbosity=self.config.report_verbosity,
-                sandbox=self.config.sandbox,
-                sandbox_fail_if_unavailable=self.config.sandbox_fail_if_unavailable,
-                sandbox_network=self.config.sandbox_network,
-                max_requests_per_turn=self.config.max_requests_per_turn,
-                compact_after_messages=self.config.compact_after_messages,
-                pass_env=tuple(self.config.pass_env),
-            )
-            self._agent = CodingAgent(
-                self.workspace,
-                settings,
-                system_append=self._system_append,
-                hidden_env=self._hidden_env,
-                store=ConversationStore(root),
-            )
-        return self._agent
 
     async def run(
         self,
@@ -166,82 +125,68 @@ class PydanticAiRunner:
         fork: Fork | None = None,
         session_id: str | None = None,
     ) -> None:
-        """Run the coding agent event loop until `stop()` is called.
+        """Run the session until `stop` (`CodingAgent.run`).
 
         Args:
-            gate: `ToolGate` asked before every tool call.
-            sink: `EventSink` receiving normalized session events.
-            resume_id: Optional conversation UUID to resume.
-            fork: Optional fork point (requires `resume_id`).
-            session_id: Optional requested UUID for a new or forked conversation.
+            gate: Asked before every tool call.
+            sink: Gets the session's events.
+            resume_id: The conversation to go on with; None starts one.
+            fork: Go on with a copy of it, whole or up to a turn.
+            session_id: The id of a new conversation or copy.
 
         Raises:
-            StartRefused: If required sandbox protection is unavailable.
-            ForkRefused: If `fork` references a missing conversation or invalid turn.
+            FileNotFoundError: If there is no conversation `resume_id`.
+            ForkRefused: If it does not have the turn to fork before.
         """
-        agent = self._ensure_agent()
-        try:
-            await agent.run(
-                gate,
-                sink,
-                resume_id=resume_id,
-                fork=fork,
-                session_id=session_id,
-            )
-        finally:
-            self.session_id = agent.session_id
+        await self._agent.run(gate, sink, resume_id, fork, session_id)
 
     async def wait_ready(self) -> None:
-        """Wait until the coding agent is accepting `send()` calls and `session_id` is set."""
-        agent = self._ensure_agent()
-        await agent.wait_ready()
-        self.session_id = agent.session_id
+        """Return once the session takes messages and `session_id` is set."""
+        await self._agent.ready.wait()
 
     async def send(self, text: str, priority: Priority, images: Sequence[ChatImage] = ()) -> None:
-        """Queue a human user message for the coding agent.
+        """Send a message of the user.
 
         Args:
-            text: Message text.
-            priority: `"next"` (front of queue) or `"later"` (back of queue).
-            images: Optional attached images.
+            text: The text.
+            priority: "next" reaches the running turn, "later" gets a turn of its own.
+            images: Images the user attached.
         """
-        await self._ensure_agent().send(text, priority, images)
+        await self._agent.send(text, priority, images)
 
     async def send_note(self, text: str) -> None:
-        """Queue an automatic calu/ARC note, starting a turn when idle.
+        """Send a message of calu's own; it starts a turn if none runs.
 
         Args:
-            text: Automatic note text.
+            text: The text.
         """
-        await self._ensure_agent().send_note(text)
+        await self._agent.send_note(text)
 
     async def interrupt(self) -> None:
-        """Cancel the active turn while keeping the session alive."""
-        if self._agent is not None:
-            await self._agent.interrupt()
+        """End the running turn; the session goes on."""
+        self._agent.interrupt()
 
     async def stop(self) -> None:
-        """Stop the coding agent cleanly."""
-        if self._agent is not None:
-            await self._agent.stop()
+        """End the session."""
+        self._agent.stop()
 
     async def side_question(
         self, question: str, history: Sequence[tuple[str, str]] = ()
     ) -> NoReturn:
-        """Refuse side questions (unsupported in v1 of the Pydantic AI harness).
+        """Refuse a side question.
 
         Args:
-            question: Ignored question text.
-            history: Ignored prior Q&A history.
+            question: Unused.
+            history: Unused.
 
         Raises:
             SideQuestionFailed: Always.
         """
         _ = (question, history)
-        raise SideQuestionFailed("Pydantic AI harness does not support side questions.")
+        raise SideQuestionFailed("The Pydantic AI harness has no side questions.")
 
     async def context_usage(self) -> ContextUsage | None:
-        """Return None (context-window reporting is unsupported in v1).
+        """Report nothing: this harness does not measure its context window.
 
         Returns:
             None.
@@ -249,38 +194,33 @@ class PydanticAiRunner:
         return None
 
     async def usage_report(self) -> UsageReport:
-        """Return an empty usage report noting that usage reporting is unsupported in v1.
+        """Say that there is no usage report.
 
         Returns:
-            `UsageReport` with explanatory `problem`.
+            A report with only a `problem`.
         """
-        return UsageReport(problem="Usage reporting is not available for the Pydantic AI harness.")
+        return UsageReport(problem="The Pydantic AI harness has no usage report.")
 
     async def set_model(self, model: str | None) -> None:
-        """Switch the active model string for subsequent turns.
+        """Use another model from the next turn on.
 
         Args:
-            model: New Pydantic AI model string, or None to revert to the startup default.
+            model: A Pydantic AI model string; None for the one the session started with.
 
         Raises:
-            ModelChangeFailed: If no session is running or no non-empty model string is available.
+            ModelChangeFailed: If the model cannot be used, for example without its key.
         """
-        if self._agent is None:
-            raise ModelChangeFailed("Pydantic AI session is not running.")
-        target = self._effective_model if model is None else model.strip()
-        if not target:
-            raise ModelChangeFailed("Model string may not be empty.")
-        await self._agent.set_model(target)
+        self._agent.set_model(model or self._first_model)
 
     async def set_mode(self, mode: str) -> NoReturn:
-        """Refuse permission-mode changes (the Pydantic AI harness has no separate modes).
+        """Refuse a change of the approval mode.
 
         Args:
-            mode: Requested mode name.
+            mode: The mode.
 
         Raises:
             PermissionModeChangeFailed: Always.
         """
         raise PermissionModeChangeFailed(
-            f"Pydantic AI harness has no execution mode {mode!r}; every tool call is gated by calu."
+            f"The Pydantic AI harness has no approval modes, so it cannot switch to {mode!r}."
         )

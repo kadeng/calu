@@ -1,16 +1,16 @@
-r"""The `calu-hook` bridge command started by Antigravity CLI (`agy`) for every lifecycle hook.
+r"""The hook command that Antigravity CLI (`agy`) starts for every tool call and model call.
 
-`agy` spawns this program on every `PreToolUse`, `PostToolUse`, `PreInvocation`, and `Stop`
-event. It imports only the Python standard library so startup stays near ~15 ms.
+`agy` writes the hook's input to stdin and reads the answer from stdout. This program passes
+both through to the calu session over a Unix socket. It imports only the standard library,
+because it starts for every event: a round trip takes about 70 ms, most of it Python's start.
 
-Protocol over the Unix stream socket (`CALU_AGY_HOOK_SOCKET`):
-- Client sends one UTF-8 JSON line: `{"token": "<CALU_AGY_HOOK_TOKEN>", "payload": <stdin>}\n`.
-- Client keeps the write half open while reading one JSON response line from the server, so
-  that if `agy` kills `calu-hook` on `session/cancel`, the server immediately observes EOF
-  and cancels any waiting gate escalation.
-- If the socket is unset, unreachable, or returns invalid JSON, a `PreToolUse` event answers
-  `{"decision": "force_ask", "reason": ...}` so `agy` hands the call to the fail-closed ACP
-  permission prompt instead of running fail-open. Other events answer `{}`.
+Protocol over the socket (`CALU_AGY_HOOK_SOCKET`):
+
+- One line each way: `{"token": "<CALU_AGY_HOOK_TOKEN>", "payload": <stdin>}\n`, then the answer.
+- The connection stays open while the answer is awaited. When `agy` kills this program, for
+  example on an interrupt, calu sees it close and drops the question to the person.
+- Without an answer (no socket, a closed one, no valid JSON) a `PreToolUse` event is answered
+  with `force_ask`: `agy` then asks calu over ACP. Without it `agy` would run the call.
 """
 
 from __future__ import annotations
@@ -29,86 +29,56 @@ TOKEN_ENV = "CALU_AGY_HOOK_TOKEN"
 """Environment variable carrying the per-session bearer token for the hook socket."""
 
 
-def _fallback_answer(payload: Any, reason: str) -> dict[str, Any]:
-    """Return the safe fallback response when the session socket cannot be reached.
+def _ask(payload: dict[str, Any], environ: Mapping[str, str]) -> dict[str, Any]:
+    """Send a payload to the session and wait for its answer, as long as that takes.
 
     Args:
-        payload: Parsed hook stdin JSON, if available.
-        reason: Short explanation for `PreToolUse` force-ask answers.
+        payload: The hook's input.
+        environ: Environment with `SOCKET_ENV` and `TOKEN_ENV`.
 
     Returns:
-        `{"decision": "force_ask", "reason": reason}` for `PreToolUse` events, else `{}`.
+        The answer.
+
+    Raises:
+        OSError: If the session cannot be reached.
+        ValueError: If it closed the connection or answered something else than an object.
     """
-    if isinstance(payload, dict) and payload.get("hookEventName") == "PreToolUse":
-        return {"decision": "force_ask", "reason": reason}
-    return {}
-
-
-def dispatch(raw_stdin: str, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """Forward one hook stdin payload to the session's Unix socket and return its JSON answer.
-
-    Args:
-        raw_stdin: Raw JSON string received on standard input from `agy`.
-        environ: Environment mapping containing `SOCKET_ENV` and `TOKEN_ENV`; defaults to
-            `os.environ`.
-
-    Returns:
-        JSON-serialisable dictionary to print on standard output for `agy`.
-    """
-    env = os.environ if environ is None else environ
-    try:
-        payload: Any = json.loads(raw_stdin) if raw_stdin.strip() else {}
-    except ValueError:
-        return {}
-    socket_path = env.get(SOCKET_ENV, "").strip()
-    token = env.get(TOKEN_ENV, "")
-    if not socket_path or not token:
-        return _fallback_answer(payload, "calu hook bridge environment is not configured")
-    request = (json.dumps({"token": token, "payload": payload}, ensure_ascii=False) + "\n").encode(
-        "utf-8"
-    )
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(None)
-            sock.connect(socket_path)
-            sock.sendall(request)
-            reader = sock.makefile("rb")
-            try:
-                line = reader.readline()
-            finally:
-                reader.close()
-    except OSError:
-        return _fallback_answer(payload, "calu hook socket is unreachable")
-    if not line:
-        return _fallback_answer(payload, "calu hook socket closed without answering")
-    try:
-        answer = json.loads(line.decode("utf-8"))
-    except ValueError:
-        return _fallback_answer(payload, "calu hook socket returned invalid JSON")
+    request = json.dumps({"token": environ.get(TOKEN_ENV, ""), "payload": payload})
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(environ.get(SOCKET_ENV, ""))
+        sock.sendall(request.encode("utf-8") + b"\n")
+        with sock.makefile("rb") as reader:
+            answer = json.loads(reader.readline())
     if not isinstance(answer, dict):
-        return _fallback_answer(payload, "calu hook socket returned a non-object answer")
+        raise ValueError("not an object")
     return answer
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Entry point for the `calu-hook` console script.
-
-    Reads one JSON payload from stdin, forwards it to the session socket, and writes the JSON
-    answer line to stdout.
+def dispatch(raw_stdin: str, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Answer one hook event.
 
     Args:
-        argv: Optional CLI argument list (unused; kept for console-script compatibility).
+        raw_stdin: What `agy` wrote to stdin.
+        environ: Environment mapping; None uses `os.environ`.
 
     Returns:
-        Process exit code (0).
+        The session's answer. Without one, `force_ask` for a tool call and `{}` for every
+        other event.
     """
-    _ = argv
-    raw = sys.stdin.read()
-    answer = dispatch(raw)
-    sys.stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
-    return 0
+    payload: Any = None
+    try:
+        payload = json.loads(raw_stdin)
+        return _ask(payload, os.environ if environ is None else environ)
+    except (OSError, ValueError) as exc:
+        if isinstance(payload, dict) and payload.get("hookEventName") != "PreToolUse":
+            return {}
+        return {"decision": "force_ask", "reason": f"the session did not answer the hook ({exc})"}
+
+
+def main() -> None:
+    """Read the event from stdin and print the answer."""
+    print(json.dumps(dispatch(sys.stdin.read())))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

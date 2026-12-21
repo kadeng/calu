@@ -345,11 +345,11 @@ get_uv() {
 # Step 4, before the installation as root. uv refuses to replace a command in ROOT_BIN that
 # its receipt in ROOT_HOME/calu does not name ("Executable already exists"). A link into
 # ROOT_HOME is calu's own, left by a removal or an installation that broke off, so it is
-# deleted; uv writes it again. Any other file named `calu`, `calu-claude` or `calu-hook` there
-# is not calu's: the script fails and names it, and leaves it as it is.
+# deleted; uv writes it again. Any other file named `calu` or `calu-claude` there is not
+# calu's: the script fails and names it, and leaves it as it is.
 clear_stale_commands() {
     local name path
-    for name in calu calu-claude calu-hook; do
+    for name in calu calu-claude; do
         path="$ROOT_BIN/$name"
         if [ -L "$path" ]; then
             case "$(readlink "$path")" in

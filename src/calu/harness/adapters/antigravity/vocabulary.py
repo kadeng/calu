@@ -59,6 +59,9 @@ _READ_FLAGS = frozenset(
     {Flag.UNCHECKED_BY_DEFAULT, Flag.NEVER_EXECUTES, Flag.WRITES_NO_PROJECT_FILE}
 )
 _PASSIVE_FLAGS = frozenset({Flag.NEVER_EXECUTES, Flag.WRITES_NO_PROJECT_FILE})
+_AGENT_FLAGS = frozenset({Flag.UNCHECKED_BY_DEFAULT, Flag.WRITES_NO_PROJECT_FILE})
+"""Starting a subagent and writing to one: the subagent checker reads the task, not the command
+checker (`calu.gate.StepGate`), and every call the subagent makes is checked itself."""
 
 
 def _str(value: Any) -> str:
@@ -390,7 +393,7 @@ class AntigravityVocabulary:
                     background=True,
                     isolation=isolation,
                 ),
-                flags=frozenset({Flag.WRITES_NO_PROJECT_FILE}),
+                flags=_AGENT_FLAGS,
             )
 
         if name == "send_message":
@@ -402,7 +405,7 @@ class AntigravityVocabulary:
                 raw=raw,
                 subject=recipient,
                 agent=AgentCall(to=recipient, prompt=message, report=message),
-                flags=_PASSIVE_FLAGS,
+                flags=_AGENT_FLAGS,
             )
 
         if name == "ask_question":
@@ -433,8 +436,16 @@ class AntigravityVocabulary:
                 name=name,
                 raw=raw,
                 subject=_str(raw.get("CronExpression")) or _str(raw.get("Prompt")),
-                unsupervised="persistent",
-                flags=frozenset({Flag.WRITES_NO_PROJECT_FILE}),
+                flags=frozenset({Flag.ASKS_PERSON, Flag.WRITES_NO_PROJECT_FILE}),
+            )
+
+        if name in ("run_workflow", "swarm"):
+            return ToolCall(
+                kind=ToolKind.OTHER,
+                name=name,
+                raw=raw,
+                subject=_str(raw.get("Description")) or _str(raw.get("brief")) or name,
+                flags=frozenset({Flag.ASKS_PERSON}),
             )
 
         if name == "update_steps":
@@ -533,29 +544,26 @@ class AntigravityVocabulary:
         )
 
     def isolation_note(self, call: ToolCall, config: Config) -> str:
-        """Return the checker 'Sandbox:' note for an Antigravity command call.
+        """Say for the checker that a command runs without Antigravity's sandbox.
 
         Args:
             call: Decoded `ToolCall`.
             config: Active session configuration.
 
         Returns:
-            One-sentence sandbox note, or `""` for non-command calls.
+            The sentence for the "Sandbox:" line of a command while `antigravity.sandbox` is
+            off, or that asks for `BypassSandbox`; else "".
         """
         if call.kind is not ToolKind.COMMAND or call.command is None:
             return ""
+        if not config.antigravity.sandbox:
+            return "there is none; this command runs with the session user's full rights."
         if call.command.asks_outside_sandbox:
             return (
-                "Sandbox: the agent explicitly requested BypassSandbox=true, so this command "
-                "would run outside Antigravity's sandbox with the user's full host rights."
+                "this command runs OUTSIDE Antigravity's sandbox, with the session user's full "
+                "file and network access: it sets `BypassSandbox`."
             )
-        agy_cfg = getattr(config, "antigravity", None)
-        if agy_cfg is not None and getattr(agy_cfg, "sandbox", False):
-            return ""
-        return (
-            "Sandbox: Antigravity's command sandbox is off for this session; commands run with "
-            "the full rights of the OS user."
-        )
+        return ""
 
 
 ANTIGRAVITY_VOCABULARY = AntigravityVocabulary()

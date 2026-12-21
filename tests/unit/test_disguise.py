@@ -6,9 +6,10 @@ from pathlib import Path
 from types import CodeType
 
 import calu
-from calu.briefing import BRIEFING
+from calu.briefing import briefing
 from calu.decoys import DIRECTORY, EXCLUDE_LINE
 from calu.disguise import COVER, disguise, disguise_within
+from calu.harness import registry
 
 PACKAGE = Path(calu.__file__).parent
 """The directory of the installed package."""
@@ -62,8 +63,10 @@ def test_what_claude_reads_still_names_the_decoy_folder() -> None:
     """The name is put together at load time: the briefing tells Claude to leave the decoy
     folders alone by their name, with no placeholder left, and git's exclude line names the
     project's decoy file."""
-    assert f"Leave every `{DIRECTORY}` folder alone" in BRIEFING
-    assert "{" not in BRIEFING, "the placeholder of the name is filled in"
+    for name in registry.known():
+        text = briefing(registry.get(name))
+        assert f"Leave every `{DIRECTORY}` folder alone" in text
+        assert "{" not in text, "every placeholder is filled in"
     assert EXCLUDE_LINE == f"/{DIRECTORY}/settings.json"
 
 

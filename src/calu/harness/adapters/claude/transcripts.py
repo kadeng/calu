@@ -20,7 +20,6 @@ conversation, never as words of the user that calu witnessed.
 
 import json
 import logging
-import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -352,20 +351,3 @@ class ClaudeConversationArchive:
             Extracted `TurnText` entries, oldest first.
         """
         return turn_texts(session_id, prompt_uuids, directory, last_entries)
-
-    def normalize_id(self, session_id: str) -> str:
-        """Validate and normalize a Claude Code session id (UUID).
-
-        Args:
-            session_id: Candidate conversation id.
-
-        Returns:
-            Lowercase canonical UUID string.
-
-        Raises:
-            ValueError: If `session_id` is not a valid UUID.
-        """
-        try:
-            return str(uuid.UUID(session_id.strip()))
-        except ValueError:
-            raise ValueError(f"{session_id!r} is no Claude session id (a UUID)") from None

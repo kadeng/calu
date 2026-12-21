@@ -27,7 +27,6 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 from calu.acp.peer import RpcError
-from calu.harness import registry as harness_registry
 from calu.harness.api import ToolKind
 from calu.paths import calu_private_dirs
 
@@ -121,9 +120,6 @@ MAX_SEGMENT_BYTES = 255
 
 ACTIVE_STATES = frozenset({"running", "checking", "tool_call", "escalated"})
 """The values of `session.state` during which the turn's files are held."""
-
-COMMAND_TOOLS = frozenset({"Bash"})
-"""Tools that may write any file: a change found while one runs is attributed to the agent."""
 
 CAPABILITIES = (
     "cwd",
@@ -782,6 +778,7 @@ class TurnFiles:
         self.state = "stopped"
         self._files: set[str] = set()
         self._calls: dict[str, tuple[str, set[str]]] = {}
+        """Tool call id -> the call's kind (`ToolKind`) and the files it names."""
         self._hints = Hints()
 
     def attach(self, session_id: str, state: object, events: Iterable[Mapping[str, Any]]) -> None:
@@ -859,22 +856,19 @@ class TurnFiles:
         if method == "edit.diff":
             self._touch(call_id, [params.get("path")])
         elif method == "tool.use":
-            name = str(params.get("name") or "")
-            call = self._calls.setdefault(call_id, (name, set()))
-            self._calls[call_id] = (name, call[1])
-            tool_input = params.get("input")
-            if isinstance(tool_input, dict):
-                decoded = harness_registry.get("claude").tools.call(name, tool_input)
-                if decoded.kind is ToolKind.EDIT and decoded.change is not None:
-                    self._touch(call_id, [decoded.change.path])
+            kind = str(params.get("kind") or "")
+            call = self._calls.setdefault(call_id, (kind, set()))
+            self._calls[call_id] = (kind, call[1])
+            if kind == ToolKind.EDIT:
+                self._touch(call_id, [params.get("path")])
         elif method == "tool.files":
             files = params.get("files")
             if isinstance(files, list):
                 self._touch(call_id, [f.get("path") for f in files if isinstance(f, dict)])
         elif method == "tool.result":
-            name, paths = self._calls.pop(call_id, ("", set()))
+            kind, paths = self._calls.pop(call_id, ("", set()))
             self._hints.paths |= paths
-            self._hints.command = self._hints.command or name in COMMAND_TOOLS
+            self._hints.command = self._hints.command or kind == ToolKind.COMMAND
             return True
         return False
 
@@ -914,8 +908,9 @@ class TurnFiles:
             since or runs now.
         """
         hints, self._hints = self._hints, Hints()
+        # A command may write any file: what changes while one runs is the agent's.
         hints.command = hints.command or any(
-            name in COMMAND_TOOLS for name, _paths in self._calls.values()
+            kind == ToolKind.COMMAND for kind, _paths in self._calls.values()
         )
         return hints
 

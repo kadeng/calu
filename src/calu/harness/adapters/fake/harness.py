@@ -6,10 +6,12 @@ from typing import Any
 
 from calu.config import Config
 from calu.harness.adapters.claude.config import CLAUDE_SETTINGS_BRIDGE
+from calu.harness.adapters.claude.harness import CLAUDE_TERMS
 from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
 from calu.harness.adapters.fake.runner import FAKE_CAPABILITIES as FAKE_CAPABILITIES
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.harness.api import (
+    BriefingTerms,
     Capabilities,
     ConversationArchive,
     Installation,
@@ -21,11 +23,16 @@ from calu.harness.api import (
 
 
 class FakeHarness:
-    """`Harness` adapter backed by a scripted runner builder."""
+    """Claude Code played by a scripted runner.
 
-    name: str = "fake"
+    Its scripts use Claude Code's tools, so it carries Claude Code's name as well: the steps
+    of a session, its stored row and its settings are read as Claude Code's.
+    """
+
+    name: str = "claude"
     agent_name: str = "Claude"
     product_name: str = "Fake"
+    terms: BriefingTerms = CLAUDE_TERMS
     tools: ToolVocabulary = CLAUDE_VOCABULARY
     settings: SettingsBridge = CLAUDE_SETTINGS_BRIDGE
     conversations: ConversationArchive | None = None
@@ -37,7 +44,6 @@ class FakeHarness:
         factory: Callable[[SessionSpec], Runner],
         *,
         capabilities: Capabilities = FAKE_CAPABILITIES,
-        tools: ToolVocabulary = CLAUDE_VOCABULARY,
         product_name: str = "Fake",
     ) -> None:
         """Create a fake harness delegating `runner(spec)` to `factory`.
@@ -45,12 +51,10 @@ class FakeHarness:
         Args:
             factory: Callable taking a `SessionSpec` and returning a `Runner`.
             capabilities: Capabilities reported by `capabilities(config)`.
-            tools: Tool vocabulary used to decode calls; defaults to `CLAUDE_VOCABULARY`.
             product_name: Human-facing product name used in capability error messages.
         """
         self._factory = factory
         self._capabilities = capabilities
-        self.tools = tools
         self.product_name = product_name
 
     @classmethod
@@ -126,24 +130,35 @@ class FakeHarness:
         _ = (text, config)
         return ""
 
+    def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
+        """Return nothing: a scripted run needs no program and no login.
+
+        Args:
+            config: Unused.
+            environ: Unused.
+
+        Returns:
+            Empty list.
+        """
+        _ = (config, environ)
+        return []
+
     def start_warnings(
         self,
         config: Config,
         *,
         environ: Mapping[str, str] | None = None,
         workspace: Path | None = None,
-        protection: Any = None,
     ) -> list[str]:
         """Return no harness-specific start-up warnings for scripted fake runs.
 
         Args:
-            config: Session configuration.
+            config: Unused.
             environ: Unused.
             workspace: Unused.
-            protection: Unused.
 
         Returns:
             Empty list.
         """
-        _ = (config, environ, workspace, protection)
+        _ = (config, environ, workspace)
         return []

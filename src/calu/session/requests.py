@@ -719,14 +719,13 @@ async def set_conversation_setting(
     - all of the conversation's own settings in the run's row, if the run has one yet (a
       failed write is reported like the recorder's other writes);
     - the settings laid over the stored ones (`apply_settings`): a changed reporting
-      level is told to Claude at once, a changed honesty mode or way of judging applies
+      level is told to the agent at once, a changed honesty mode or way of judging applies
       from the next tool call;
     - the honesty state sent again (`announce_honesty`);
     - `conversation_settings.changed` and a `log` line emitted.
 
-    An effort applies from the next start of the conversation, not to the running Claude
-    Code process. A value equal to the conversation's own one changes nothing and is not
-    recorded.
+    An effort applies from the next start of the conversation, not to the running program.
+    A value equal to the conversation's own one changes nothing and is not recorded.
 
     Args:
         session: The session.
@@ -739,13 +738,20 @@ async def set_conversation_setting(
         The settings after the change.
 
     Raises:
-        SessionError: If `key` or `value` is not valid.
+        SessionError: If `key` or `value` is not valid, or `key` belongs to another harness
+            than the conversation's.
         psycopg.Error: If the audit entry cannot be written; nothing is changed then.
     """
     try:
         checked = None if value is None else conversation_settings.validate(key, value)
     except ValueError as exc:
         raise SessionError(str(exc)) from exc
+    agent = session._harness.settings
+    if key in conversation_settings.KEYS and not conversation_settings.belongs(key, agent):
+        raise SessionError(
+            f"{key} is a setting of another harness; this conversation runs on "
+            f"{session._harness.product_name} ({agent.section}.{key.partition('.')[2]})"
+        )
     before = session._own_settings.get(key)
     if before == checked:
         return session.conversation_settings_info()
@@ -768,7 +774,7 @@ async def set_conversation_setting(
     info = session.conversation_settings_info()
     await events._emit_safely(session, ConversationSettingsChanged(settings=info, client=client))
     shown = checked if checked is not None else "the stored value"
-    later = " from the next start of this conversation" if key == "claude.effort" else ""
+    later = " from the next start of this conversation" if key.endswith(".effort") else ""
     await events._emit_safely(
         session, Log(message=f"{key} of this conversation set to {shown}{later} by {client}")
     )

@@ -59,8 +59,8 @@ from tests.unit.edit_oracles import oracle_edited_contents, oracle_expected_edit
         (
             "Monitor",
             {"ws": {"url": "wss://example.com/events"}},
-            ToolKind.OTHER,
-            frozenset({Flag.ROUTE_COMMAND}),
+            ToolKind.COMMAND,
+            frozenset(),
             None,
         ),
         (
@@ -335,6 +335,36 @@ def test_claude_vocabulary_table(
     assert call.raw is raw
     assert call.flags == expected_flags
     assert call.unsupervised == expected_unsupervised
+
+
+@pytest.mark.parametrize(
+    ("name", "raw", "subject", "paths"),
+    [
+        ("Bash", {"command": "ls", "description": "List files"}, "ls", []),
+        ("Edit", {"file_path": "a.py"}, "a.py", [("a.py", True)]),
+        ("Write", {"file_path": "a.py"}, "a.py", [("a.py", True)]),
+        ("MultiEdit", {"file_path": "a.py"}, "a.py", [("a.py", True)]),
+        ("NotebookEdit", {"notebook_path": "a.ipynb"}, "a.ipynb", [("a.ipynb", True)]),
+        ("Read", {"file_path": "a.py"}, "a.py", [("a.py", False)]),
+        ("Grep", {"path": "src", "pattern": "x"}, "src", [("src", False)]),
+    ],
+)
+def test_the_subject_and_the_paths_the_rules_go_by(
+    name: str, raw: dict[str, Any], subject: str, paths: list[tuple[str, bool]]
+) -> None:
+    """The clients show the subject: a command is its command line and not Claude's words
+    about it. The deny list for writing holds for a path that is written."""
+    call = CLAUDE_VOCABULARY.call(name, raw)
+    assert call.subject == subject
+    assert [(used.path, used.write) for used in call.paths] == paths
+
+
+def test_a_command_the_parser_gives_up_on_can_still_be_decoded() -> None:
+    """A call is decoded in places that are not prepared for an error (R33). A command that
+    names the schedule file and cannot be read counts as one that writes it."""
+    nested = "(" * 2000 + "cat .claude/scheduled_tasks.json" + ")" * 2000
+    assert CLAUDE_VOCABULARY.call("Bash", {"command": nested}).unsupervised == "persistent"
+    assert CLAUDE_VOCABULARY.call("Bash", {"command": "(" * 2000}).unsupervised is None
 
 
 def test_every_known_and_documented_tool_has_consistent_flags() -> None:

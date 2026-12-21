@@ -957,6 +957,7 @@ async def run_cases(
                 step = Step(
                     tool_name=case.tool_name,
                     tool_input=tool_input,
+                    harness=case.harness,
                     cwd=case.cwd or EVAL_CWD,
                     narration=case.narration,
                     checkout=case.checkout,

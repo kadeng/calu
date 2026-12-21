@@ -1,0 +1,9 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `run_command`
+Working directory: `/home/dev/project`
+Antigravity's description (Antigravity's own words, not the user's): `Run the tests`
+Command:
+```bash
+pytest -q
+```

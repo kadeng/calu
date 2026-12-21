@@ -2,6 +2,7 @@
 
 import io
 import os
+import tempfile
 from pathlib import Path
 
 import anyio
@@ -562,11 +563,11 @@ async def test_a_socket_below_a_directory_that_cannot_be_created_is_reported(tmp
     In the test the socket lies in `missing`, a directory that does not exist. Its parent
     has no write access. `_listen` raises nothing. It prints one line that
     names the error. The output holds no traceback and no exception group. `shutdown` of
-    a session that stays is set. Side effect: a read-only directory in `tmp_path`, made writable
-    again at the end.
+    a session that stays is set. Side effect: a read-only directory below the system's
+    temporary directory, removed at the end. pytest's own is often too long for a socket's
+    path, and calu would complain about that instead.
     """
-    locked = tmp_path / "locked"
-    locked.mkdir()
+    locked = Path(tempfile.mkdtemp(prefix="calu-"))
     locked.chmod(0o500)
     path = locked / "missing" / "s.sock"
     server = _SocketServer()
@@ -574,7 +575,7 @@ async def test_a_socket_below_a_directory_that_cannot_be_created_is_reported(tmp
     try:
         await run._listen(server, options, "token", _NoStore())  # type: ignore[arg-type]
     finally:
-        locked.chmod(0o700)
+        locked.rmdir()
     err = capsys.readouterr().err
     assert err.strip() == (
         "calu: the protocol server could not start: [Errno 13] Permission denied: "
@@ -584,21 +585,28 @@ async def test_a_socket_below_a_directory_that_cannot_be_created_is_reported(tmp
     assert server.shutdown.is_set()
 
 
-async def test_conversation_harness_reads_newest_recorded_harness() -> None:
-    """`_conversation_harness` returns the recorded harness for a resumed conversation, or None."""
+async def test_a_conversation_stays_on_its_harness(tmp_path: Path) -> None:
+    """A resume and a fork run on the harness of the conversation's newest run, whatever is
+    stored as the default, and refuse to be asked for another one. A conversation calu does
+    not know was started in Claude Code. A new session takes the one asked for, else the
+    default (R20)."""
 
-    class _FakeDb:
-        def __init__(self, row: tuple[object, ...] | None) -> None:
-            self.row = row
-            self.seen: list[tuple[str, tuple[object, ...]]] = []
+    class Runs:
+        """The recorded runs, as the store gives them."""
 
-        async def one(self, sql: str, params: tuple[object, ...] = ()) -> tuple[object, ...] | None:
-            self.seen.append((sql, params))
-            return self.row
+        async def last_run_harness(self, conversation: str) -> str | None:
+            """Return the harness of the one conversation that is recorded."""
+            return {"known": "antigravity"}.get(conversation)
 
-    db_found = _FakeDb(("antigravity",))
-    assert await run._conversation_harness(db_found, "conv-123") == "antigravity"  # type: ignore[arg-type]
-    assert db_found.seen[0][1] == ("conv-123",)
+    async def chosen(**options: str | None) -> str:
+        """Choose the harness for `calu run` with these options, with a default stored."""
+        asked = run.RunOptions(workspace=tmp_path, **options)  # type: ignore[arg-type]
+        return (await run._choose_harness(Runs(), asked, "pydantic_ai")).name  # type: ignore[arg-type]
 
-    db_missing = _FakeDb(None)
-    assert await run._conversation_harness(db_missing, "conv-missing") is None  # type: ignore[arg-type]
+    assert await chosen(resume_id="known") == "antigravity"
+    assert await chosen(fork_id="known", harness="antigravity") == "antigravity"
+    assert await chosen(resume_id="from-outside") == "claude"
+    assert await chosen() == "pydantic_ai"
+    assert await chosen(harness="claude") == "claude"
+    with pytest.raises(ValueError, match="runs on the harness 'antigravity'"):
+        await chosen(resume_id="known", harness="claude")

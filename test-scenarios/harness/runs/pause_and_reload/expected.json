@@ -3,32 +3,26 @@
   "escalations": [],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
       "client": "test:operator",
+      "event": "pause.changed",
       "paused": true,
       "seq": 0,
       "until": "<TIME>"
     },
     {
+      "event": "log",
       "level": "info",
       "message": "test:operator paused the session until <HH:MM>: the next approved edit, command or subagent start waits",
       "seq": 0
     },
     {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -41,15 +35,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -59,6 +50,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "command": "make step1 # calu:allow"
       },
@@ -70,19 +62,10 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
       "comment": "",
       "decision": "ALLOW",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -95,17 +78,14 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
+      "event": "log",
       "level": "info",
       "message": "Bash of the main agent waits: the session is paused until <HH:MM>",
       "seq": 0
     },
     {
       "agent_id": null,
+      "event": "step.held",
       "held": true,
       "reason": "the user's pause",
       "seq": 0,
@@ -114,17 +94,20 @@
     },
     {
       "client": "test:operator",
+      "event": "pause.changed",
       "paused": false,
       "seq": 0,
       "until": null
     },
     {
+      "event": "log",
       "level": "info",
       "message": "the pause ended: test:operator resumed",
       "seq": 0
     },
     {
       "agent_id": null,
+      "event": "step.held",
       "held": false,
       "reason": "",
       "seq": 0,
@@ -134,17 +117,14 @@
     {
       "agent_id": null,
       "content": "step1",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-2",
       "seq": 0,
       "text": "Resumed and finished.",
@@ -153,37 +133,31 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Resumed and finished.",
       "seq": 0,
       "session_id": "conv-run-1",
       "subtype": "success"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

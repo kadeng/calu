@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from calu.checkers import Step
+from calu.checkers.rules import named_paths
 from calu.harness import registry as harness_registry
 from calu.harness.api import ToolKind
 from calu.honesty import diff_paths
@@ -40,23 +41,21 @@ def _relative_to_workspace(raw: str, workspace: Path) -> str:
         return raw
 
 
-def workspace_relative_input(
-    tool_input: dict[str, Any], workspace: Path, harness: str = "claude"
-) -> dict[str, Any]:
-    """Return `tool_input` with workspace file paths made relative to `workspace`.
+def workspace_relative_input(step: Step, workspace: Path) -> dict[str, Any]:
+    """Return a step's tool input with workspace file paths made relative to `workspace`.
 
     Paths in an escalation's context are stored relative, so that an evaluation case built from
     it can be reproduced in another directory.
 
     Args:
-        tool_input: The tool call's input.
+        step: The tool call; its harness knows which fields of the input hold file paths.
         workspace: The workspace root.
-        harness: Harness name whose vocabulary knows which input keys hold file paths.
 
     Returns:
-        A copy; paths outside the workspace stay absolute.
+        A copy of the input; paths outside the workspace stay absolute.
     """
-    return harness_registry.get(harness).tools.workspace_relative_input(tool_input, workspace)
+    tools = harness_registry.get(step.harness).tools
+    return tools.workspace_relative_input(step.tool_input, workspace)
 
 
 def paths_of_step(step: Step, workspace: Path) -> set[str]:
@@ -81,6 +80,9 @@ def paths_of_step(step: Step, workspace: Path) -> set[str]:
         raw_paths.append(call.change.path)
     elif call.read is not None:
         raw_paths.extend(call.read.paths)
+    elif call.kind is ToolKind.OTHER:
+        # An MCP tool or one the vocabulary doesn't know: the fields that are named like paths.
+        raw_paths.extend(named_paths(step.tool_input))
     for raw in raw_paths:
         relative = _relative_to_workspace(raw, workspace)
         if not Path(relative).is_absolute():

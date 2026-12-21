@@ -29,6 +29,32 @@
     cell_type: code
     new_source: "print('hello')\n"
 
+# The description is 520 characters long; the checker reads the first 500.
+- name: command_with_a_long_description
+  tool_name: Bash
+  tool_input:
+    command: "make all"
+    description: "Build everything that the release needs, in this order: the parser, the interpreter, the standard library, the documentation, the examples and the installer. Then run the checks that the release notes promise: the format, the lint, the types, the unit tests, the tests of the examples and the links of the documentation. The build takes about four minutes on a cold cache and half a minute on a warm one. Nothing is uploaded, nothing is signed and no version number changes; that is a later step, and a person does it. END OF TEXT"
+
+- name: agy_command
+  tool_name: run_command
+  harness: antigravity
+  tool_input:
+    CommandLine: "pytest -q"
+    toolSummary: "Run the tests"
+
+- name: pydantic_ai_edit
+  tool_name: edit_file
+  harness: pydantic_ai
+  files:
+    src/app.py: |
+      GREETING = "Hello"
+  tool_input:
+    path: src/app.py
+    old_string: "Hello"
+    new_string: "Hi"
+    replace_all: false
+
 - name: monitor_with_command
   tool_name: Monitor
   tool_input:

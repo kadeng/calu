@@ -3,21 +3,13 @@
   "escalations": [],
   "events": [
     {
-      "seq": 0,
-      "session_id": null,
-      "state": "starting"
-    },
-    {
       "client": null,
+      "event": "permission_mode.changed",
       "mode": "auto",
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "chat.queue",
       "messages": [
         {
           "delivery": "queued",
@@ -30,15 +22,12 @@
       "seq": 0
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
+      "event": "chat.queue",
       "messages": [],
       "seq": 0
     },
     {
+      "event": "user.input",
       "images": [],
       "seq": 0,
       "source": "user",
@@ -48,6 +37,7 @@
     },
     {
       "agent_id": null,
+      "event": "tool.use",
       "input": {
         "file_path": "<WORKSPACE>/src/greet.py",
         "new_string": "Yo",
@@ -66,6 +56,7 @@
       "before": "\"\"\"Greeting helper for golden session tests.\"\"\"\n\n\ndef greet(name: str) -> str:\n    \"\"\"Return a greeting for `name`.\"\"\"\n    return f\"Hello, {name}!\"\n",
       "checkout": ".",
       "end_line": 6,
+      "event": "edit.diff",
       "origin": "edit",
       "path": "src/greet.py",
       "seq": 0,
@@ -76,6 +67,7 @@
       "agent_id": null,
       "comment": "",
       "decision": "PASS",
+      "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
@@ -88,24 +80,16 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "tool_call"
-    },
-    {
       "agent_id": null,
       "content": "ok",
+      "event": "tool.result",
       "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "running"
-    },
-    {
       "agent_id": null,
+      "event": "assistant.text",
       "message_id": "fake-msg-t0000001-2",
       "seq": 0,
       "text": "Edited after-mode.",
@@ -114,6 +98,7 @@
     {
       "background_tasks": 0,
       "cost_usd": null,
+      "event": "turn.result",
       "is_error": false,
       "num_turns": 1,
       "result": "Edited after-mode.",
@@ -122,34 +107,26 @@
       "subtype": "success"
     },
     {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "checking"
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "idle"
-    },
-    {
+      "event": "log",
       "level": "info",
       "message": "src/greet.py, written by an edit tool, was checked after the write: no objection",
       "seq": 0
-    },
-    {
-      "seq": 0,
-      "session_id": "conv-run-1",
-      "state": "stopped"
     }
   ],
   "file_reads": [],
   "fork_origin": null,
   "setting_changes_count": 0,
+  "state_events": [
+    "starting",
+    "idle",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
   "states": [
     "starting",
     "idle",

@@ -74,7 +74,7 @@ async def test_a_held_call_goes_on_before_the_hook_times_out(
 ):
     """The wait runs inside the PreToolUse hook: it never outlasts the hook's time."""
     hook = tool_gate.LOCK_HOOK_MARGIN_S + PAUSE_HOOK_MARGIN_S + 0.5
-    monkeypatch.setattr(tool_gate, "_gate_budget_s", lambda _session: hook)
+    monkeypatch.setattr("calu.harness.adapters.fake.runner.FakeRunner.gate_budget_s", hook)
     session, _rec, _store = make_session(tmp_path, [])
     async with anyio.create_task_group() as tg:
         await session.start(tg)

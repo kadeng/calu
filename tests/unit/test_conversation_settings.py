@@ -13,8 +13,9 @@ import pytest
 from calu import conversation_settings
 from calu.config import ClaudeConfig, CodaluConfig, Config, HonestyConfig
 from calu.context.turns import TurnRecord
+from calu.harness import registry
 from calu.harness.api import Fork
-from calu.protocol.messages import ConversationSettingsChanged
+from calu.protocol.messages import ConversationSettingsChanged, ConversationSettingSetParams
 from calu.session import SessionError
 from tests.unit.helpers import default_settings, make_session
 
@@ -63,13 +64,38 @@ def test_apply_lays_the_values_over_and_leaves_the_effort_alone() -> None:
         "claude.report_verbosity": "detailed",
         "claude.effort": "low",
     }
-    laid = conversation_settings.apply(STORED, own)
+    claude = registry.get("claude").settings
+    laid = conversation_settings.apply(STORED, own, claude)
     assert (laid.honesty.mode, laid.honesty.judging) == ("off", "edits")
     assert laid.claude.report_verbosity == "detailed"
     assert laid.claude.effort == "high"
     assert STORED.honesty.mode == "enforce", "the stored configuration is not changed"
-    assert conversation_settings.effort_of(own) == "low"
-    assert conversation_settings.effort_of({}) is None
+    assert conversation_settings.effort_of(own, claude) == "low"
+    assert conversation_settings.effort_of({}, claude) is None
+
+
+@pytest.mark.parametrize("name", registry.known())
+def test_the_level_and_the_effort_belong_to_the_conversations_harness(name: str) -> None:
+    """Each harness has keys of its own; those of another one change nothing (R21)."""
+    agent = registry.get(name).settings
+    other = next(one for one in registry.known() if one != name)
+    own = {f"{name}.report_verbosity": "detailed", f"{name}.effort": "low"}
+    for key, value in own.items():
+        assert conversation_settings.validate(key, value) == value
+        assert conversation_settings.belongs(key, agent)
+    laid = conversation_settings.apply(Config(), own, agent)
+    assert agent.agent(laid).report_verbosity == "detailed"
+    assert conversation_settings.effort_of(own, agent) == "low"
+    foreign = {key.replace(name, other): value for key, value in own.items()}
+    assert conversation_settings.apply(Config(), foreign, agent) == Config()
+    assert conversation_settings.effort_of(foreign, agent) is None
+    assert not any(conversation_settings.belongs(key, agent) for key in foreign)
+
+
+def test_the_protocol_lists_the_same_keys() -> None:
+    """A client that validates its request against the schema can send every key."""
+    listed = ConversationSettingSetParams.model_fields["key"].annotation
+    assert set(get_args(listed)) == set(conversation_settings.KEYS)
 
 
 async def test_a_change_applies_to_the_session_alone_and_is_audited(tmp_path: Path) -> None:

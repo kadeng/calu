@@ -1,20 +1,22 @@
-"""Unit tests for calu's Pydantic AI coding harness and adapter (Phase 3).
+"""calu's own coding agent on Pydantic AI: its tools, its sandbox, its turns and its files.
 
-Runs entirely offline on `pydantic_ai.models.function.FunctionModel` (zero paid API calls)
-and writes only inside `tmp_path`.
+The model is a scripted `FunctionModel`, so nothing is sent anywhere. The tests write below
+`tmp_path`, run git and small shell commands there, and two of them start bubblewrap.
 """
 
 from __future__ import annotations
 
-import json
 import os
+import re
+import subprocess
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import anyio
 import pytest
-from pydantic import ValidationError
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -29,17 +31,17 @@ from pydantic_ai.models.function import AgentInfo as PaiAgentInfo
 from pydantic_ai.models.function import FunctionModel
 
 from calu.checkers.model import Step, SubagentResult
+from calu.checkers.search import searched_files
 from calu.config import Config
+from calu.disguise import NAME
 from calu.harness.adapters.pydantic_ai.archive import PydanticAiArchive
-from calu.harness.adapters.pydantic_ai.config import (
-    PYDANTIC_AI_SETTINGS_BRIDGE,
-    PydanticAiConfig,
-)
+from calu.harness.adapters.pydantic_ai.config import PYDANTIC_AI_SETTINGS_BRIDGE, PydanticAiConfig
 from calu.harness.adapters.pydantic_ai.harness import PYDANTIC_AI_HARNESS
 from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
 from calu.harness.adapters.pydantic_ai.vocabulary import PYDANTIC_AI_VOCABULARY
 from calu.harness.api import (
     NOT_FROM_USER,
+    FileChange,
     Flag,
     Fork,
     ForkRefused,
@@ -51,15 +53,22 @@ from calu.harness.api import (
     ToolKind,
     Verdict,
 )
-from calu.harness.pydantic_ai.loop import compact_history
-from calu.harness.pydantic_ai.prompts import build_system_prompt
+from calu.harness.pydantic_ai import loop, tools
+from calu.harness.pydantic_ai.loop import recent_history
 from calu.harness.pydantic_ai.sandbox import (
     clean_shell_env,
     run_shell_command,
     sandbox_prefix,
+    sandbox_problem,
 )
-from calu.harness.pydantic_ai.storage import ConversationStore, normalize_id
-from calu.harness.pydantic_ai.tools import confine_path
+from calu.harness.pydantic_ai.storage import ConversationStore
+from calu.harness.pydantic_ai.tools import (
+    change_file,
+    confine_path,
+    find_files,
+    find_lines,
+    read_lines,
+)
 from calu.protocol.messages import (
     AssistantText,
     AssistantThinking,
@@ -73,631 +82,959 @@ from calu.protocol.messages import (
 pytestmark = pytest.mark.anyio
 
 
-# ---------------------------------------------------------------------------- Sandbox & env
+def git(repo: Path, *arguments: str) -> None:
+    """Run git in a test repository.
+
+    Args:
+        repo: The repository.
+        *arguments: The command.
+    """
+    subprocess.run(["git", "-C", str(repo), *arguments], check=True, capture_output=True)
 
 
-def test_clean_shell_env_strips_secrets_and_bash_env() -> None:
-    """`clean_shell_env` strips API keys, `BASH_ENV`, `hidden_env`, and sets session marker."""
-    source = {
-        "PATH": "/usr/bin:/bin",
-        "HOME": "/home/tester",
-        "ANTHROPIC_API_KEY": "sk-ant-secret",
-        "OPENAI_API_KEY": "sk-openai-secret",
-        "MISTRAL_API_KEY": "sk-mistral-secret",
-        "BASH_ENV": "/tmp/evil.sh",
-        "MY_CUSTOM_SECRET": "hidden-value",
-        "SAFE_BUILD_FLAG": "1",
-    }
-    cleaned = clean_shell_env(
-        base_env=source,
-        hidden_env=frozenset({"MY_CUSTOM_SECRET"}),
-        pass_env=("SAFE_BUILD_FLAG", "ANTHROPIC_API_KEY", "BASH_ENV", "MY_CUSTOM_SECRET"),
+# ---------------------------------------------------------------------------- Sandbox
+
+
+def test_commands_get_no_key_and_no_start_file() -> None:
+    """The providers' keys, `BASH_ENV` and the names in `hidden_env` are left out; the rest of
+    the environment stays."""
+    env = clean_shell_env(
+        frozenset({"MY_SECRET"}),
+        {
+            "PATH": "/usr/bin:/bin",
+            "ANTHROPIC_API_KEY": "a",
+            "OPENAI_API_KEY": "b",
+            "MISTRAL_API_KEY": "c",
+            "BASH_ENV": "/tmp/evil.sh",
+            "MY_SECRET": "d",
+        },
     )
-    assert cleaned["PATH"] == "/usr/bin:/bin"
-    assert cleaned["SAFE_BUILD_FLAG"] == "1"
-    assert cleaned["CALU_INSIDE_SESSION"] == "1"
-    assert "ANTHROPIC_API_KEY" not in cleaned
-    assert "OPENAI_API_KEY" not in cleaned
-    assert "MISTRAL_API_KEY" not in cleaned
-    assert "BASH_ENV" not in cleaned
-    assert "MY_CUSTOM_SECRET" not in cleaned
+    assert env == {"PATH": "/usr/bin:/bin", "CALU_INSIDE_SESSION": "1"}
 
 
-def test_sandbox_prefix_mount_order_and_network_toggle(tmp_path: Path) -> None:
-    """`sandbox_prefix` binds workspace after `--tmpfs /tmp` and hides sensitive paths after it."""
-    fake_home = tmp_path / "home"
-    ssh_dir = fake_home / ".ssh"
-    ssh_dir.mkdir(parents=True)
-    netrc_file = fake_home / ".netrc"
-    netrc_file.write_text("machine example password secret", encoding="utf-8")
-    ws = tmp_path / "ws"
-    ws.mkdir()
+def test_the_project_is_mounted_after_tmp_and_the_hidden_places_last(tmp_path: Path) -> None:
+    """bubblewrap applies its mounts in order. The empty /tmp comes first, so a project below
+    /tmp stays; a hidden place comes last, so nothing uncovers it."""
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".netrc").write_text("password", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
 
-    args_offline = sandbox_prefix(ws, network=False, home=fake_home)
-    args_online = sandbox_prefix(ws, network=True, home=fake_home)
+    argv = sandbox_prefix(project, network=False, home=home)
+    text = " ".join(argv)
+    places = [
+        text.index(part)
+        for part in (
+            "--tmpfs /tmp ",
+            f"--bind {project} {project}",
+            f"--tmpfs {home / '.ssh'}",
+        )
+    ]
+    assert places == sorted(places)
+    assert text.index(f"--ro-bind /dev/null {home / '.netrc'}") > places[1]
+    assert "--unshare-net" in argv
+    assert "--unshare-net" not in sandbox_prefix(project, network=True, home=home)
 
-    assert "--unshare-net" in args_offline
-    assert "--unshare-net" not in args_online
-    assert "--die-with-parent" in args_offline
 
-    # Verify mount ordering: --tmpfs /tmp -> --bind <workspace> -> hide mounts
-    tmpfs_tmp_idx = next(
-        i
-        for i in range(len(args_offline) - 1)
-        if args_offline[i] == "--tmpfs" and args_offline[i + 1] == "/tmp"
+async def test_a_sandboxed_command_writes_only_in_the_project(tmp_path: Path) -> None:
+    """Runs bubblewrap for real; skipped where it cannot start. The project is writable, the
+    directory beside it is not, a private key cannot be read, and there is no network."""
+    project = tmp_path / "project"
+    project.mkdir()
+    if problem := sandbox_problem(project, network=False):
+        pytest.skip(problem)
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "id_ed25519").write_text("private", encoding="utf-8")
+    command = (
+        f"echo in > made.txt; echo out > {tmp_path}/made.txt; "
+        f"cat {home}/.ssh/id_ed25519; ls /sys/class/net"
     )
-    ws_str = str(ws.resolve())
-    bind_ws_idx = next(
-        i
-        for i in range(len(args_offline) - 2)
-        if args_offline[i] == "--bind" and args_offline[i + 1] == ws_str
+    status, output = await run_shell_command(
+        command,
+        project,
+        env=clean_shell_env(),
+        prefix=sandbox_prefix(project, network=False, home=home),
+        timeout_s=20,
     )
-    hide_dir_idx = next(
-        i
-        for i in range(len(args_offline) - 1)
-        if args_offline[i] == "--tmpfs" and args_offline[i + 1] == str(ssh_dir.resolve())
-    )
-    hide_file_idx = next(
-        i
-        for i in range(len(args_offline) - 2)
-        if args_offline[i] == "--ro-bind"
-        and args_offline[i + 1] == "/dev/null"
-        and args_offline[i + 2] == str(netrc_file.resolve())
-    )
-    assert tmpfs_tmp_idx < bind_ws_idx < hide_dir_idx
-    assert bind_ws_idx < hide_file_idx
+    assert status == 0
+    assert (project / "made.txt").read_text(encoding="utf-8") == "in\n"
+    assert not (tmp_path / "made.txt").exists()
+    assert "private" not in output
 
 
-async def test_run_shell_command_refuses_when_sandbox_required_and_unavailable(
-    tmp_path: Path,
+async def test_a_long_output_keeps_its_beginning_and_its_end(tmp_path: Path) -> None:
+    """10 MB of output are not collected: the first and the last part stay, and a line between
+    them says how much is missing. A character of several bytes is never cut in two pieces."""
+    command = "echo first; yes ä | head -c 10000000; echo; echo last"
+    status, output = await run_shell_command(
+        command, tmp_path, env=clean_shell_env(), prefix=[], timeout_s=30
+    )
+    assert status == 0
+    assert output.startswith("first\n") and output.endswith("last\n")
+    assert len(output.encode()) < 40_000
+    assert re.search(r"\[\d+ bytes of output left out\]", output)
+
+    # Written in two pieces, with the character split between them.
+    split = r"printf '\303'; sleep 0.3; printf '\244\n'"
+    _, output = await run_shell_command(
+        split, tmp_path, env=clean_shell_env(), prefix=[], timeout_s=30
+    )
+    assert output == "ä\n"
+
+
+async def test_a_command_is_stopped_with_everything_it_started(tmp_path: Path) -> None:
+    """When the time is up, the command's children end too, also one in the background."""
+    command = "(sleep 1.5; touch late.txt) & echo begun; sleep 30"
+    status, output = await run_shell_command(
+        command, tmp_path, env=clean_shell_env(), prefix=[], timeout_s=0.5
+    )
+    assert status == 124
+    assert "begun" in output and "stopped after 0.5 s" in output
+    await anyio.sleep(1.5)
+    assert not (tmp_path / "late.txt").exists()
+
+
+# ---------------------------------------------------------------------------- Files
+
+
+def test_a_path_that_leaves_the_project_is_refused(tmp_path: Path) -> None:
+    """By "..", by an absolute path, and through a link, to a file or a directory."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (tmp_path / "secret.txt").write_text("secret", encoding="utf-8")
+    (project / "ok.txt").write_text("fine", encoding="utf-8")
+    (project / "file-link").symlink_to(tmp_path / "secret.txt")
+    (project / "directory-link").symlink_to(tmp_path)
+
+    assert confine_path(project, "ok.txt") == project / "ok.txt"
+    assert confine_path(project, str(project / "new" / "file.py")) == project / "new" / "file.py"
+    for path in (
+        "../secret.txt",
+        str(tmp_path / "secret.txt"),
+        "file-link",
+        "directory-link/secret.txt",
+    ):
+        with pytest.raises(ValueError, match="outside the project"):
+            confine_path(project, path)
+    with pytest.raises(ValueError, match="empty"):
+        confine_path(project, " ")
+
+
+def test_read_lines_numbers_them_and_never_returns_more_than_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`sandbox_fail_if_unavailable=True` refuses execution rather than falling back."""
-    code, out = await run_shell_command(
-        "echo hi",
-        tmp_path,
-        sandbox_available=False,
-        sandbox_requested=True,
-        sandbox_fail_if_unavailable=True,
-        sandbox_reason="bwrap missing",
-        network=False,
-        env=clean_shell_env(),
+    """A window of lines; the cut of a long read and of one huge line; a binary file."""
+    (tmp_path / "a.txt").write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")
+    assert read_lines(tmp_path, "a.txt", 2, 2) == (True, "2: two\n3: three")
+    assert read_lines(tmp_path, "a.txt", 9, 2) == (True, "(no lines there)")
+
+    monkeypatch.setattr(tools, "MAX_READ_CHARS", 10)
+    assert read_lines(tmp_path, "a.txt", 1, 9) == (
+        True,
+        "1: one\n2: two\n... [cut here; read on from line 3]",
     )
-    assert code == 126
-    assert "bwrap missing" in out
-
-
-async def test_run_shell_command_runs_and_enforces_timeout(tmp_path: Path) -> None:
-    """`run_shell_command` runs unsandboxed when sandbox is off and terminates timed-out jobs."""
-    code, out = await run_shell_command(
-        "echo hello-from-shell",
-        tmp_path,
-        sandbox_available=False,
-        sandbox_requested=False,
-        sandbox_fail_if_unavailable=False,
-        sandbox_reason="",
-        network=True,
-        env=clean_shell_env(),
+    (tmp_path / "huge.txt").write_text("x" * 1000, encoding="utf-8")
+    assert read_lines(tmp_path, "huge.txt", 1, 9) == (
+        True,
+        "... [cut here; line 1 is too long]",
     )
-    assert code == 0
-    assert "hello-from-shell" in out
+    (tmp_path / "b.bin").write_bytes(b"\0\1\2")
+    assert read_lines(tmp_path, "b.bin", 1, 9) == (False, "b.bin is a binary file")
+    assert read_lines(tmp_path, "none", 1, 9) == (False, "there is no file none")
 
-    code_timeout, timed_out = await run_shell_command(
-        "sleep 30",
-        tmp_path,
-        sandbox_available=False,
-        sandbox_requested=False,
-        sandbox_fail_if_unavailable=False,
-        sandbox_reason="",
-        network=True,
-        env=clean_shell_env(),
-        timeout_s=1,
+
+def test_an_edit_keeps_the_line_ends_of_the_file(tmp_path: Path) -> None:
+    """Only the replaced text changes in a file with Windows line ends. Text that is not there
+    changes nothing and is an error."""
+    (tmp_path / "dos.txt").write_bytes(b"a = 1\r\nb = 1\r\n")
+    edit = PYDANTIC_AI_VOCABULARY.call(
+        "edit_file", {"path": "dos.txt", "old_string": "a = 1", "new_string": "a = 2"}
     )
-    assert code_timeout != 0
-    assert "timed out" in timed_out.lower()
+    assert edit.change is not None
+    assert change_file(tmp_path, edit.change)[0]
+    assert (tmp_path / "dos.txt").read_bytes() == b"a = 2\r\nb = 1\r\n"
+    done, said = change_file(tmp_path, edit.change)
+    assert not done and "does not occur" in said
+    assert change_file(tmp_path, FileChange("new/x.py", whole="x = 1\n"))[0]
+    assert (tmp_path / "new" / "x.py").read_text(encoding="utf-8") == "x = 1\n"
 
 
-# ---------------------------------------------------------------------------- Path confinement
+@pytest.fixture
+def searched(tmp_path: Path) -> Path:
+    """Make a repository with a git-ignored `.env`, a link that leaves it, and code.
+
+    Args:
+        tmp_path: Where it is made, in `project`.
+
+    Returns:
+        The repository.
+    """
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    git(tmp_path, "init", "-q", str(project))
+    (tmp_path / "outside.py").write_text("TOKEN = 'outside'\n", encoding="utf-8")
+    (project / ".gitignore").write_text(".env\n", encoding="utf-8")
+    (project / ".env").write_text("TOKEN=ignored\n", encoding="utf-8")
+    (project / "src" / "a.py").write_text("x = 1\nTOKEN = 'mine'\n", encoding="utf-8")
+    (project / "src" / "b.txt").write_text("TOKEN in text\n", encoding="utf-8")
+    (project / "src" / "link.py").symlink_to(tmp_path / "outside.py")
+    return project
 
 
-def test_confine_path_blocks_traversal_and_escaping_symlinks(tmp_path: Path) -> None:
-    """`confine_path` allows in-workspace files and rejects traversal/symlinks escaping root."""
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    outside = tmp_path / "secret.txt"
-    outside.write_text("top-secret", encoding="utf-8")
+def test_a_search_reads_only_what_the_rules_were_shown(searched: Path) -> None:
+    """Neither the ignored `.env` nor the file behind the link. Everything read is in the
+    listing that the rules check the deny list against."""
+    done, found = find_lines(searched, ".", "", "TOKEN")
+    assert done
+    assert found.splitlines() == ["src/a.py:2:TOKEN = 'mine'", "src/b.txt:1:TOKEN in text"]
+    assert find_lines(searched, "src", "*.py", "TOKEN") == (True, "src/a.py:2:TOKEN = 'mine'")
+    assert find_lines(searched, "src/b.txt", "", "TOKEN") == (True, "src/b.txt:1:TOKEN in text")
+    assert find_files(searched, ".", "*.py") == (True, "src/a.py")
+    shown = {path.relative_to(searched).as_posix() for path in searched_files(searched).files}
+    assert set(find_files(searched, ".", "")[1].splitlines()) <= shown
 
-    inside = ws / "ok.txt"
-    inside.write_text("safe", encoding="utf-8")
-    assert confine_path(ws, "ok.txt") == inside.resolve()
-
-    escape_link = ws / "link.txt"
-    os.symlink(outside, escape_link)
-
-    with pytest.raises(ValueError, match="resolves outside workspace"):
-        confine_path(ws, "../secret.txt")
-    with pytest.raises(ValueError, match="resolves outside workspace"):
-        confine_path(ws, str(outside))
-    with pytest.raises(ValueError, match="resolves outside workspace"):
-        confine_path(ws, "link.txt")
+    done, said = find_lines(searched, ".", "", "(")
+    assert not done and "not a regular expression" in said
 
 
-# ---------------------------------------------------------------------------- Config & vocabulary
+def test_a_search_says_when_it_left_something_out(
+    searched: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More matches than are shown, and a listing that stopped early."""
+    monkeypatch.setattr(tools, "MAX_FOUND_LINES", 1)
+    assert find_lines(searched, ".", "", "TOKEN")[1].splitlines() == [
+        "src/a.py:2:TOKEN = 'mine'",
+        "... [cut after 1; narrow the search down]",
+    ]
+    monkeypatch.setattr("calu.checkers.search.LIMIT", 1)
+    assert "not every file was looked at" in find_files(searched, ".", "")[1]
 
 
-def test_pydantic_ai_config_validates_pass_env_and_network_policy() -> None:
-    """`pass_env` rejects secrets and `BASH_ENV`; `with_network_policy('none')` disables net."""
-    with pytest.raises(ValidationError, match="may not expose"):
-        PydanticAiConfig(pass_env=["ANTHROPIC_API_KEY"])
-    with pytest.raises(ValidationError, match="may not expose"):
-        PydanticAiConfig(pass_env=["BASH_ENV"])
-    with pytest.raises(ValidationError, match="not valid"):
-        PydanticAiConfig(pass_env=["FOO=BAR"])
-
-    cfg = Config(harness="pydantic_ai")
-    assert cfg.pydantic_ai.sandbox_network is True
-    offline = PYDANTIC_AI_SETTINGS_BRIDGE.with_network_policy(cfg, "none")
-    assert offline.pydantic_ai.sandbox_network is False
-    assert PYDANTIC_AI_SETTINGS_BRIDGE.sandbox_enabled(cfg) is True
+def test_a_regular_expression_without_an_end_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pattern that backtracks for ever costs `GREP_TIMEOUT_S` and is an error."""
+    (tmp_path / "a.txt").write_text("a" * 60 + "!\n", encoding="utf-8")
+    monkeypatch.setattr(tools, "GREP_TIMEOUT_S", 1.0)
+    done, said = find_lines(tmp_path, ".", "", "(a+)+$")
+    assert not done and "longer than 1 s" in said
 
 
-def test_vocabulary_decodes_all_seven_tools_and_flags(tmp_path: Path) -> None:
-    """All 7 built-in tools decode to the expected `ToolKind`, `Flag`s, and payloads."""
+# ---------------------------------------------------------------------------- Adapter
+
+
+def test_the_network_follows_the_projects_policy() -> None:
+    """Off by default. "full" opens it; "proxy" is not possible and is said to be "none"."""
+    bridge = PYDANTIC_AI_SETTINGS_BRIDGE
+    config = Config(harness="pydantic_ai")
+    assert config.pydantic_ai.sandbox_network is False
+    full = bridge.with_network_policy(config, "full")
+    assert full.pydantic_ai.sandbox_network is True and bridge.network_gap(full, "full") == ""
+    for policy in ("none", "proxy"):
+        assert bridge.with_network_policy(full, policy).pydantic_ai.sandbox_network is False
+    assert bridge.network_gap(config, "none") == ""
+    assert "no filtering proxy" in bridge.network_gap(config, "proxy")
+    open_wide = Config(pydantic_ai=PydanticAiConfig(sandbox=False))
+    assert "reach the whole network" in bridge.network_gap(open_wide, "none")
+
+
+def test_the_seven_tools_are_decoded(tmp_path: Path) -> None:
+    """Each tool's kind, flags and payload, and the sandbox line of a command."""
     v = PYDANTIC_AI_VOCABULARY
 
     sh = v.call("shell", {"command": "pytest -q", "description": "Run tests", "timeout_s": 30})
     assert sh.kind is ToolKind.COMMAND
     assert sh.command is not None and sh.command.line == "pytest -q"
     assert sh.command.timeout_ms == 30_000
+    assert v.isolation_note(sh, Config()) == ""
+    bare = Config(pydantic_ai=PydanticAiConfig(sandbox=False))
+    assert v.isolation_note(sh, bare).startswith("there is none")
 
     rd = v.call("read_file", {"path": "a.py", "offset": 5, "limit": 20})
     assert rd.kind is ToolKind.READ
-    assert rd.flags == frozenset(
-        {Flag.UNCHECKED_BY_DEFAULT, Flag.NEVER_EXECUTES, Flag.WRITES_NO_PROJECT_FILE}
-    )
-    assert rd.read is not None and rd.read.first_line == 5 and rd.read.line_count == 20
-    assert rd.paths[0].path == "a.py" and rd.paths[0].write is False
+    assert Flag.UNCHECKED_BY_DEFAULT in rd.flags
+    assert rd.read is not None and (rd.read.first_line, rd.read.line_count) == (5, 20)
+    assert (rd.paths[0].path, rd.paths[0].write) == ("a.py", False)
+    assert v.isolation_note(rd, bare) == ""
 
     ed = v.call(
         "edit_file",
         {"path": "a.py", "old_string": "foo", "new_string": "bar", "replace_all": True},
     )
-    assert ed.kind is ToolKind.EDIT
+    assert ed.kind is ToolKind.EDIT and ed.paths[0].write is True
     assert ed.change is not None and ed.change.result("foo and foo") == "bar and bar"
-    assert ed.paths[0].write is True
 
     wr = v.call("write_file", {"path": "b.py", "content": "x = 1\n"})
-    assert wr.kind is ToolKind.EDIT
     assert wr.change is not None and wr.change.result("old") == "x = 1\n"
+    assert v.whole_file("c.py", "pass\n") == ("write_file", {"path": "c.py", "content": "pass\n"})
 
     gl = v.call("glob_files", {"pattern": "*.py", "path": "src"})
-    assert gl.kind is ToolKind.SEARCH
-    assert Flag.UNCHECKED_BY_DEFAULT in gl.flags
-    assert gl.read is not None and gl.read.pattern_is_glob is True
-
+    assert gl.kind is ToolKind.SEARCH and gl.read is not None and gl.read.pattern_is_glob
     gr = v.call("grep_files", {"pattern": "def main", "path": "src", "glob": "*.py"})
-    assert gr.kind is ToolKind.SEARCH
-    assert Flag.UNCHECKED_BY_DEFAULT in gr.flags
-    assert gr.read is not None and gr.read.only_files == "*.py"
+    assert gr.kind is ToolKind.SEARCH and gr.read is not None and gr.read.only_files == "*.py"
 
-    aq = v.call(
-        "ask_user",
-        {"questions": [{"question": "Pick one?", "options": ["A", "B"]}]},
-    )
+    asked = {"questions": [{"question": "Pick one?", "options": ["A", "B"]}]}
+    aq = v.call("ask_user", asked)
     assert aq.kind is ToolKind.QUESTION
-    assert aq.flags == frozenset({Flag.NEVER_EXECUTES, Flag.WRITES_NO_PROJECT_FILE})
-    assert len(aq.questions) == 1 and [o.label for o in aq.questions[0].options] == ["A", "B"]
-
-    assert v.whole_file("c.py", "pass\n") == ("write_file", {"path": "c.py", "content": "pass\n"})
-    assert v.isolation_note(sh, Config()) == ""
-    unsandboxed = Config(pydantic_ai=PydanticAiConfig(sandbox=False))
-    assert "bubblewrap sandbox is off" in v.isolation_note(sh, unsandboxed)
+    assert [option.label for option in aq.questions[0].options] == ["A", "B"]
 
 
-def test_harness_start_warnings_cover_keys_oauth_and_sandbox(tmp_path: Path) -> None:
-    """`start_warnings` flags missing provider API keys, `openai-chatgpt:`, and disabled sandbox."""
-    cfg_openai = Config(
-        harness="pydantic_ai",
-        pydantic_ai=PydanticAiConfig(model="openai:gpt-4.1", sandbox=False),
+def test_a_session_that_cannot_work_is_announced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing key, a model that Pydantic AI does not know, and a sandbox that does not
+    start are each named before the session starts. With all three in order nothing is said."""
+    monkeypatch.setattr(
+        "calu.harness.adapters.pydantic_ai.harness.sandbox_problem", lambda *_, **__: "no bwrap"
     )
-    warnings = PYDANTIC_AI_HARNESS.start_warnings(cfg_openai, environ={}, workspace=tmp_path)
-    assert any("OPENAI_API_KEY" in w for w in warnings)
-    assert any("sandbox is off" in w for w in warnings)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    cfg_oauth = Config(
-        harness="pydantic_ai",
-        pydantic_ai=PydanticAiConfig(model="openai-chatgpt:gpt-5", sandbox=False),
-    )
-    oauth_warnings = PYDANTIC_AI_HARNESS.start_warnings(cfg_oauth, environ={}, workspace=tmp_path)
-    assert any("openai-chatgpt" in w for w in oauth_warnings)
+    def warnings(model: str, sandbox: bool) -> list[str]:
+        """Ask the harness what a session with these settings lacks."""
+        config = Config(pydantic_ai=PydanticAiConfig(model=model, sandbox=sandbox))
+        return PYDANTIC_AI_HARNESS.start_warnings(config, workspace=tmp_path)
+
+    (key,) = warnings("openai:gpt-4.1", False)
+    assert "OPENAI_API_KEY" in key
+    (unknown,) = warnings("google-gla:gemini", False)
+    assert "Unknown model" in unknown
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-key")
+    (sandbox,) = warnings("openai:gpt-4.1", True)
+    assert "no bwrap" in sandbox and "will be refused" in sandbox
+    assert warnings("openai:gpt-4.1", False) == []
 
 
-# ---------------------------------------------------------------------------- Storage & Archive
+# ---------------------------------------------------------------------------- Conversations
 
 
-def test_storage_deltas_fork_at_turn_and_archive_queries(tmp_path: Path) -> None:
-    """`ConversationStore` stores $O(N)$ deltas, forks at exact turns, and queries via stdlib."""
-    store = ConversationStore(tmp_path / "conv")
-    archive = PydanticAiArchive(tmp_path / "conv")
+def turn(prompt: str, answer: str) -> list[ModelMessage]:
+    """Make the messages of a turn without tools.
 
-    with pytest.raises(ValueError, match="UUID"):
-        normalize_id("../escape")
+    Args:
+        prompt: What the user wrote.
+        answer: What the model answered.
 
-    ws = tmp_path / "repo"
-    ws.mkdir()
-    cid = store.create(ws)
-
-    turn1_msgs = [
-        ModelRequest(parts=[UserPromptPart("first prompt")]),
-        ModelResponse(parts=[ThinkingPart("thought 1"), TextPart("reply 1")]),
-    ]
-    turn2_msgs = [
-        ModelRequest(parts=[UserPromptPart("second prompt")]),
-        ModelResponse(parts=[TextPart("reply 2")]),
-    ]
-    turn3_msgs = [
-        ModelRequest(parts=[UserPromptPart("[Automatic message from calu]\nnote")]),
-        ModelResponse(parts=[TextPart("reply 3")]),
-    ]
-    store.append_turn(
-        cid,
-        turn=1,
-        prompt_uuid="p-1",
-        source="user",
-        user_text="first prompt",
-        assistant_text="reply 1",
-        thinking=["thought 1"],
-        new_messages=turn1_msgs,
-    )
-    store.append_turn(
-        cid,
-        turn=2,
-        prompt_uuid="p-2",
-        source="user",
-        user_text="second prompt",
-        assistant_text="reply 2",
-        thinking=[],
-        new_messages=turn2_msgs,
-    )
-    store.append_turn(
-        cid,
-        turn=3,
-        prompt_uuid="p-3",
-        source=NOT_FROM_USER,
-        user_text="note",
-        assistant_text="reply 3",
-        thinking=[],
-        new_messages=turn3_msgs,
-    )
-
-    # Verify delta storage: each JSONL turn record contains only its own 2 messages, not 4 or 6.
-    lines = [
-        json.loads(line)
-        for line in (tmp_path / "conv" / f"{cid}.jsonl").read_text(encoding="utf-8").splitlines()
-    ]
-    turn_lines = [rec for rec in lines if rec["type"] == "turn"]
-    assert [len(rec["new_messages"]) for rec in turn_lines] == [2, 2, 2]
-
-    loaded, count = store.load_messages(cid)
-    assert count == 3 and len(loaded) == 6
-
-    # Archive queries (stdlib only): list, user_inputs (excludes NOT_FROM_USER), turn_texts.
-    listed = archive.list_conversations(ws)
-    assert [t.session_id for t in listed] == [cid]
-    assert listed[0].first_input == "first prompt"
-    assert archive.user_inputs(cid, ws) == ["first prompt", "second prompt"]
-
-    texts = archive.turn_texts(cid, ["p-1"], ws)
-    assert [(t.prompt_uuid, t.kind, t.text) for t in texts] == [
-        ("p-1", "thinking", "thought 1"),
-        ("p-1", "text", "reply 1"),
+    Returns:
+        A request and a response.
+    """
+    return [
+        ModelRequest(parts=[UserPromptPart(prompt)]),
+        ModelResponse(parts=[TextPart(answer)]),
     ]
 
-    # Fork before turn 2 keeps only turn 1.
-    fork_id, forked_msgs, kept = store.fork(cid, ws, before_turn=2)
-    assert fork_id != cid
-    assert kept == 1 and len(forked_msgs) == 2
-    assert archive.user_inputs(fork_id, ws) == ["first prompt"]
 
+def test_a_conversation_is_stored_copied_and_listed(tmp_path: Path) -> None:
+    """What is appended is loaded turn by turn, for the right project and with mode 0600. A
+    fork cuts before the turn with the given id, leaves the original alone, and refuses an id
+    that starts no turn. A line that was cut off by a crash is left out. An id cannot name a
+    file elsewhere."""
+    store = ConversationStore(tmp_path / "store")
+    archive = PydanticAiArchive(tmp_path / "store")
+    project = tmp_path / "project"
+    project.mkdir()
+    cid = store.create(project)
+    call = ToolCallPart("shell", {"command": "ls"}, tool_call_id="c1")
+    worked: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("two")]),
+        ModelResponse(parts=[ThinkingPart("hm"), TextPart("Looking."), call]),
+        ModelRequest(parts=[ToolReturnPart("shell", "a.py", tool_call_id="c1")]),
+        ModelResponse(parts=[TextPart("One file.")]),
+    ]
+    for uuid, source, text, messages in (
+        ("u1", "user", "one", turn("one", "1")),
+        ("u2", "user", "two", worked),
+        ("u3", NOT_FROM_USER, "a note", turn("a note", "3")),
+    ):
+        store.append_turn(cid, prompt_uuid=uuid, source=source, user_text=text, messages=messages)
+
+    assert [len(one) for one in store.load(cid)] == [2, 4, 2]
+    assert store.load(cid)[1][1].parts[2].tool_name == "shell"
+    assert archive.user_inputs(cid, project) == ["one", "two"]
+    texts = archive.turn_texts(cid, ["u2"], project)
+    assert [(t.kind, t.text, t.before_tool_use_id) for t in texts] == [
+        ("thinking", "hm", "c1"),
+        ("text", "Looking.", "c1"),
+        ("text", "One file.", None),
+    ]
+    (listed,) = archive.list_conversations(project)
+    assert (listed.session_id, listed.first_input) == (cid, "one")
+    assert archive.list_conversations(tmp_path) == []
+    path = tmp_path / "store" / f"{cid}.jsonl"
+    assert path.stat().st_mode & 0o777 == 0o600
+
+    copy = store.fork(cid, project, before="u2")
+    assert archive.user_inputs(copy, project) == ["one"]
+    assert archive.user_inputs(store.fork(cid, project), project) == ["one", "two"]
+    assert len(store.load(cid)) == 3
     with pytest.raises(ForkRefused):
-        store.fork(cid, ws, before_turn=99)
+        store.fork(cid, project, before="unknown")
+
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"type": "turn", "prompt_uu')
+    assert len(store.load(cid)) == 3
+    with pytest.raises(ValueError):
+        store.load("../escape")
 
 
-# ---------------------------------------------------------------------------- Compaction & prompts
+def test_the_model_is_sent_the_first_and_the_newest_turns() -> None:
+    """Whole turns are left out, from the middle, once the conversation is longer than the
+    limit; the first and the newest stay even if they alone exceed it."""
+    turns = [turn(str(n), str(n)) for n in range(6)]
 
-
-def test_compact_history_keeps_turn_one_and_recent_complete_turns() -> None:
-    """`compact_history` preserves Turn 1 and recent complete turns with intact tool pairs."""
-    messages: list[ModelMessage] = []
-    # Turn 1 (4 messages: prompt -> tool call -> tool return -> final text)
-    messages.extend(
-        [
-            ModelRequest(parts=[UserPromptPart("turn 1")]),
-            ModelResponse(parts=[ToolCallPart("read_file", {"path": "a.py"}, tool_call_id="c1")]),
-            ModelRequest(parts=[ToolReturnPart("read_file", "ok", tool_call_id="c1")]),
-            ModelResponse(parts=[TextPart("turn 1 done")]),
+    def sent(limit: int) -> list[str]:
+        """Return the prompts among the messages chosen for `limit`."""
+        return [
+            str(message.parts[0].content)
+            for message in recent_history(turns, limit)
+            if isinstance(message, ModelRequest) and isinstance(message.parts[0], UserPromptPart)
         ]
-    )
-    # Turns 2..6 (2 messages each)
-    for i in range(2, 7):
-        messages.extend(
-            [
-                ModelRequest(parts=[UserPromptPart(f"turn {i}")]),
-                ModelResponse(parts=[TextPart(f"reply {i}")]),
-            ]
-        )
 
-    compacted = compact_history(messages, max_messages=8)
-    assert len(compacted) == 8  # Turn 1 (4) + Turn 5 (2) + Turn 6 (2)
-    first_prompt = compacted[0].parts[0]
-    assert isinstance(first_prompt, UserPromptPart) and first_prompt.content == "turn 1"
-    fifth_prompt = compacted[4].parts[0]
-    assert isinstance(fifth_prompt, UserPromptPart) and fifth_prompt.content == "turn 5"
-    last_reply = compacted[-1].parts[0]
-    assert isinstance(last_reply, TextPart) and last_reply.content == "reply 6"
+    assert sent(12) == ["0", "1", "2", "3", "4", "5"]
+    assert sent(11) == ["0", "2", "3", "4", "5"]
+    assert sent(6) == ["0", "4", "5"]
+    assert sent(1) == ["0", "5"]
 
 
-def test_build_system_prompt_includes_agents_md_honesty_and_append(tmp_path: Path) -> None:
-    """`build_system_prompt` loads workspace `AGENTS.md`, honest-code rules, and `system_append`."""
-    (tmp_path / "AGENTS.md").write_text("Project rule: keep functions small.\n", encoding="utf-8")
-    prompt = build_system_prompt(tmp_path, system_append="ARC briefing here.")
-    assert "Project rule: keep functions small." in prompt
-    assert "## Honest code guide" in prompt
-    assert "ARC briefing here." in prompt
+# ---------------------------------------------------------------------------- Turns
 
 
-# ---------------------------------------------------------------------------- End-to-end tool loop
+Model = Callable[[list[ModelMessage], PaiAgentInfo], ModelResponse | Awaitable[ModelResponse]]
 
 
 @dataclass
-class OrderingGate:
-    """`ToolGate` that records exact call/event order and supports custom answers & notes."""
+class Gate:
+    """A `ToolGate` that records its calls and answers as told."""
 
-    events: list[str] = field(default_factory=list)
+    seen: list[str] = field(default_factory=list)
     context: str = ""
+    denied: set[str] = field(default_factory=set)
+    asked: set[str] = field(default_factory=set)
+    answer: HumanAnswer = field(default_factory=lambda: HumanAnswer(allow=True))
     write_set_note: str = ""
-    ask_answer: HumanAnswer = field(default_factory=lambda: HumanAnswer(allow=True))
-    ask_tools: set[str] = field(default_factory=set)
+    during: Callable[[Step], Awaitable[None]] | None = None
+    """Runs inside `pre_tool_use`, while the turn waits."""
 
     async def pre_tool_use(self, step: Step) -> GateResult:
-        """Record `pre_tool_use` and return ASK or ALLOW."""
-        self.events.append(f"pre:{step.tool_name}")
-        if step.tool_name in self.ask_tools:
+        """Record the call and decide it."""
+        self.seen.append(f"pre:{step.tool_name}")
+        if self.during is not None:
+            await self.during(step)
+        if step.tool_name in self.denied:
+            return GateResult(Verdict.DENY, reason="not this one")
+        if step.tool_name in self.asked:
             return GateResult(Verdict.ASK)
-        return GateResult(Verdict.ALLOW, context=self.context)
+        return GateResult(Verdict.PASS, context=self.context)
 
     async def ask(self, step: Step) -> HumanAnswer:
-        """Record `ask` and return `ask_answer`."""
-        self.events.append(f"ask:{step.tool_name}")
-        return self.ask_answer
+        """Record the question and return `answer`."""
+        self.seen.append(f"ask:{step.tool_name}")
+        return self.answer
 
     async def review_write_set(self, step: Step) -> str:
-        """Record `review_write_set` and return `write_set_note`."""
-        self.events.append(f"review_write_set:{step.tool_name}")
+        """Record the review and return `write_set_note`."""
+        self.seen.append(f"review:{step.tool_name}")
         return self.write_set_note
 
     async def tool_succeeded(self, step: Step) -> None:
-        """Record `tool_succeeded`."""
-        self.events.append(f"tool_succeeded:{step.tool_name}")
+        """Record the success."""
+        self.seen.append(f"succeeded:{step.tool_name}")
 
     async def review_subagent_result(self, result: SubagentResult) -> str:
-        """Unused in v1."""
-        _ = result
-        return ""
+        """Fail: this harness has no subagents."""
+        raise AssertionError(result)
 
 
-async def _wait_turns(events: list[Event], count: int, timeout: float = 5.0) -> None:
-    """Wait until `events` holds at least `count` `TurnResult` events."""
-    with anyio.fail_after(timeout):
-        while sum(1 for e in events if isinstance(e, TurnResult)) < count:
-            await anyio.sleep(0.01)
+@dataclass
+class Running:
+    """A started runner and what it reported."""
+
+    runner: PydanticAiRunner
+    events: list[Event]
+
+    async def turns(self, count: int) -> None:
+        """Wait until so many turns have ended.
+
+        Args:
+            count: How many, since the start.
+        """
+        with anyio.fail_after(10):
+            while len(self.of(TurnResult)) < count:
+                await anyio.sleep(0.005)
+
+    def of[T: Event](self, kind: type[T]) -> list[T]:
+        """Return the events of one kind.
+
+        Args:
+            kind: The class.
+
+        Returns:
+            Them, in order.
+        """
+        return [event for event in self.events if isinstance(event, kind)]
 
 
-async def test_all_seven_tools_hook_ordering_ask_user_and_silent_context(tmp_path: Path) -> None:
-    """Exercises write, edit, read, glob, grep, shell, ask_user, hook order, and silent notes."""
-    tool_returns: list[tuple[str, str]] = []
-    step_idx = 0
-    sequence = [
-        ("write_file", {"path": "src/demo.py", "content": "alpha = 1\nbeta = 2\n"}),
-        (
-            "edit_file",
-            {"path": "src/demo.py", "old_string": "alpha = 1", "new_string": "alpha = 42"},
-        ),
-        ("read_file", {"path": "src/demo.py", "offset": 1, "limit": 10}),
-        ("glob_files", {"pattern": "*.py", "path": "src"}),
-        ("grep_files", {"pattern": "alpha = 42", "path": "src", "glob": "*.py"}),
-        ("ask_user", {"questions": [{"question": "Which colour?", "options": ["Blue", "Green"]}]}),
-        ("shell", {"command": "echo shell-done"}),
+@asynccontextmanager
+async def running(
+    project: Path,
+    model: Model,
+    gate: Gate | None = None,
+    *,
+    resume_id: str | None = None,
+    fork: Fork | None = None,
+    on_event: Callable[[Event, PydanticAiRunner], Awaitable[None]] | None = None,
+    **settings: Any,
+) -> AsyncGenerator[Running]:
+    """Run the agent with a scripted model, and stop it at the end.
+
+    Args:
+        project: The project directory; the conversations are in `.store` below it.
+        model: Answers each request.
+        gate: The gate; by default one that lets everything pass.
+        resume_id: As for `Runner.run`.
+        fork: As for `Runner.run`.
+        on_event: Called with each event after it was recorded.
+        **settings: Fields of `PydanticAiConfig`; the sandbox is off unless given.
+
+    Yields:
+        The running agent.
+    """
+    runner = PydanticAiRunner(
+        project,
+        PydanticAiConfig(**{"sandbox": False, **settings}),
+        FunctionModel(model),
+        storage_root=project / ".store",
+    )
+    events: list[Event] = []
+
+    async def sink(event: Event) -> None:
+        """Record an event."""
+        events.append(event)
+        if on_event is not None:
+            await on_event(event, runner)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(runner.run, gate or Gate(), sink, resume_id, fork)
+        await runner.wait_ready()
+        try:
+            yield Running(runner, events)
+        finally:
+            await runner.stop()
+
+
+def call(name: str, call_id: str, **arguments: Any) -> ToolCallPart:
+    """Make a tool call of the model.
+
+    Args:
+        name: The tool.
+        call_id: Its id.
+        **arguments: Its arguments.
+
+    Returns:
+        The part of a response.
+    """
+    return ToolCallPart(name, arguments, tool_call_id=call_id)
+
+
+def parts_of(messages: list[ModelMessage], kind: type[Any]) -> list[Any]:
+    """Return the parts of one kind in a history.
+
+    Args:
+        messages: The history.
+        kind: The class of the parts.
+
+    Returns:
+        Them, in order.
+    """
+    return [part for message in messages for part in message.parts if isinstance(part, kind)]
+
+
+async def test_every_tool_works_behind_the_gate(tmp_path: Path) -> None:
+    """The seven tools in a row. The gate is asked before each, hears of each result before
+    the session does, and its remark reaches the model below the output. What the model
+    thought before a call is reported before the call, and the turn's result is its answer."""
+    script = [
+        call("write_file", "1", path="src/demo.py", content="alpha = 1\nbeta = 2\n"),
+        call("edit_file", "2", path="src/demo.py", old_string="alpha = 1", new_string="alpha = 3"),
+        call("read_file", "3", path="src/demo.py"),
+        call("glob_files", "4", pattern="*.py"),
+        call("grep_files", "5", pattern="alpha", glob="*.py"),
+        call("ask_user", "6", questions=[{"question": "Colour?", "options": ["Blue"]}]),
+        call("shell", "7", command="echo from the shell"),
+    ]
+    returned: dict[str, str] = {}
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Make one scripted call after another, then answer."""
+        for part in parts_of(messages, ToolReturnPart):
+            returned[part.tool_name] = str(part.content)
+        if len(returned) < len(script):
+            thought = ThinkingPart(f"Now {script[len(returned)].tool_name}.")
+            return ModelResponse(parts=[thought, script[len(returned)]])
+        return ModelResponse(parts=[TextPart("All done.")])
+
+    gate = Gate(
+        context="a remark",
+        asked={"ask_user"},
+        answer=HumanAnswer(allow=False, answer="Blue"),
+        write_set_note="a note on the files",
+    )
+
+    async def note_result(event: Event, _runner: PydanticAiRunner) -> None:
+        """Record in the gate's list when the session hears of a result."""
+        if isinstance(event, ToolResult):
+            gate.seen.append(f"result:{event.tool_use_id}")
+
+    async with running(tmp_path, model, gate, on_event=note_result) as session:
+        await session.runner.send("go", "later")
+        await session.turns(1)
+
+    assert (tmp_path / "src/demo.py").read_text(encoding="utf-8") == "alpha = 3\nbeta = 2\n"
+    assert returned["read_file"].startswith("1: alpha = 3\n2: beta = 2")
+    assert returned["read_file"].endswith(f"{tools.NOTE_HEAD}a remark")
+    assert returned["glob_files"].startswith("src/demo.py\n")
+    assert returned["grep_files"].startswith("src/demo.py:1:alpha = 3")
+    assert returned["ask_user"] == "Blue"
+    assert returned["shell"] == (
+        f"from the shell\n\n\n{tools.NOTE_HEAD}a remark\n\na note on the files"
+    )
+    assert gate.seen[:3] == ["pre:write_file", "succeeded:write_file", "result:1"]
+    assert gate.seen[-3:] == ["pre:shell", "review:shell", "result:7"]
+    order = [
+        event.text if isinstance(event, AssistantThinking) else event.name
+        for event in session.events
+        if isinstance(event, AssistantThinking | ToolUse)
+    ]
+    assert order[:4] == ["Now write_file.", "write_file", "Now edit_file.", "edit_file"]
+    (result,) = session.of(TurnResult)
+    assert (result.is_error, result.result) == (False, "All done.")
+    assert session.of(AssistantText)[-1].uuid, "a fork needs an entry to keep"
+
+
+async def test_a_refused_call_does_not_run_and_the_model_reads_why(tmp_path: Path) -> None:
+    """A refusal by the checkers and one by the user; neither file is written."""
+    read: list[str] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Try two writes, then answer."""
+        returns = parts_of(messages, ToolReturnPart)
+        if returns:
+            read.extend(str(part.content) for part in returns)
+            return ModelResponse(parts=[TextPart("ok")])
+        return ModelResponse(
+            parts=[
+                call("shell", "1", command="touch one.txt"),
+                call("write_file", "2", path="two.txt", content="x"),
+            ]
+        )
+
+    gate = Gate(
+        denied={"shell"},
+        asked={"write_file"},
+        answer=HumanAnswer(allow=False, message="please not"),
+    )
+    async with running(tmp_path, model, gate) as session:
+        await session.runner.send("go", "later")
+        await session.turns(1)
+    assert read == [
+        "The call was refused: not this one",
+        "The user refused the call: please not",
+    ]
+    assert not (tmp_path / "one.txt").exists() and not (tmp_path / "two.txt").exists()
+    assert all(result.is_error for result in session.of(ToolResult))
+
+
+async def test_no_command_runs_where_the_sandbox_does_not_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The settings ask for a sandbox and there is none: the command is refused with the
+    reason, and not run with the user's full rights."""
+    monkeypatch.setattr(loop, "sandbox_problem", lambda *_, **__: "bwrap is not installed")
+    read: list[str] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Run a command, then answer."""
+        if returns := parts_of(messages, ToolReturnPart):
+            read.append(str(returns[0].content))
+            return ModelResponse(parts=[TextPart("ok")])
+        return ModelResponse(parts=[call("shell", "1", command="touch ran.txt")])
+
+    async with running(tmp_path, model, sandbox=True) as session:
+        await session.runner.send("go", "later")
+        await session.turns(1)
+    assert "bwrap is not installed" in read[0]
+    assert not (tmp_path / "ran.txt").exists()
+
+
+async def test_two_edits_of_one_file_in_one_answer_both_stay(tmp_path: Path) -> None:
+    """The model may make several calls at once; edits run one after the other."""
+    names = [f"v{n}" for n in range(8)]
+    (tmp_path / "a.py").write_text("".join(f"{n} = 0\n" for n in names), encoding="utf-8")
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Edit every line in one answer."""
+        if parts_of(messages, ToolReturnPart):
+            return ModelResponse(parts=[TextPart("ok")])
+        edits = [
+            call("edit_file", n, path="a.py", old_string=f"{n} = 0", new_string=f"{n} = 1")
+            for n in names
+        ]
+        return ModelResponse(parts=edits)
+
+    async with running(tmp_path, model) as session:
+        await session.runner.send("go", "later")
+        await session.turns(1)
+    assert "= 0" not in (tmp_path / "a.py").read_text(encoding="utf-8")
+
+
+async def test_what_an_interrupted_turn_did_stays_in_the_conversation(tmp_path: Path) -> None:
+    """The user interrupts while the second command waits for the gate. The next turn's model
+    sees the first command with its output and the second one as not finished, and so does the
+    model of a session that resumes the conversation."""
+    histories: list[list[ModelMessage]] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Run two commands in the first turn; answer at once in every other."""
+        histories.append(messages)
+        prompts = parts_of(messages, UserPromptPart)
+        if len(prompts) > 1:
+            return ModelResponse(parts=[TextPart("I see.")])
+        done = len(parts_of(messages, ToolReturnPart))
+        return ModelResponse(parts=[call("shell", f"c{done}", command=f"echo output {done}")])
+
+    waiting = anyio.Event()
+
+    async def hold_the_second(step: Step) -> None:
+        """Let the first command pass and never decide the second."""
+        if step.tool_use_id == "c1":
+            waiting.set()
+            await anyio.sleep_forever()
+
+    async with running(tmp_path, model, Gate(during=hold_the_second)) as session:
+        await session.runner.send("work", "later")
+        with anyio.fail_after(10):
+            await waiting.wait()
+        await session.runner.interrupt()
+        await session.turns(1)
+        assert session.of(TurnResult)[0].subtype == "interrupted"
+        assert not session.of(TurnResult)[0].is_error
+        assert [r.tool_use_id for r in session.of(ToolResult)] == ["c0", "c1"]
+        await session.runner.send("what did you do?", "later")
+        await session.turns(2)
+        conversation = session.runner.session_id
+    returns = {p.tool_call_id: str(p.content) for p in parts_of(histories[-1], ToolReturnPart)}
+    assert returns["c0"] == "output 0\n"
+    assert set(returns) == {"c0", "c1"}
+
+    async with running(tmp_path, model, resume_id=conversation) as session:
+        await session.runner.send("and now?", "later")
+        await session.turns(1)
+    assert str(parts_of(histories[-1], ToolReturnPart)[0].content) == "output 0\n"
+    assert len(parts_of(histories[-1], UserPromptPart)) == 3
+
+
+@pytest.mark.parametrize("failure", ["error", "limit"])
+async def test_a_failed_turn_is_an_error_and_stays_too(tmp_path: Path, failure: str) -> None:
+    """The provider fails, or the turn needs more requests than allowed: the turn ends with
+    the error, and the next one knows the command that ran."""
+    histories: list[list[ModelMessage]] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Run a command; then fail, or go on with commands for ever."""
+        histories.append(messages)
+        if len(parts_of(messages, UserPromptPart)) > 1:
+            return ModelResponse(parts=[TextPart("ok")])
+        done = len(parts_of(messages, ToolReturnPart))
+        if done and failure == "error":
+            raise RuntimeError("the provider is down")
+        return ModelResponse(parts=[call("shell", f"c{done}", command=f"echo output {done}")])
+
+    async with running(tmp_path, model, max_requests_per_turn=2) as session:
+        await session.runner.send("work", "later")
+        await session.turns(1)
+        await session.runner.send("go on", "later")
+        await session.turns(2)
+    first, second = session.of(TurnResult)
+    assert first.is_error and not second.is_error
+    assert ("the provider is down" if failure == "error" else "request_limit") in first.result
+    assert str(parts_of(histories[-1], ToolReturnPart)[0].content) == "output 0\n"
+
+
+async def test_a_message_sent_now_reaches_the_running_turn(tmp_path: Path) -> None:
+    """While a command waits, the user sends two messages for now and one for later, and calu
+    sends a note. The model's next request has the two messages and the note in the order they
+    were sent; the later one starts the next turn. Each is reported once, when it arrives."""
+    prompts_seen: list[list[str]] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Run one command, then answer."""
+        prompts: list[str] = []
+        for part in parts_of(messages, UserPromptPart):
+            prompts.extend(part.content if isinstance(part.content, list) else [part.content])
+        prompts_seen.append(prompts)
+        if parts_of(messages, ToolReturnPart):
+            return ModelResponse(parts=[TextPart(f"answer {len(prompts_seen)}")])
+        return ModelResponse(parts=[call("shell", "c", command="true")])
+
+    sent = anyio.Event()
+
+    async def write_meanwhile(_step: Step) -> None:
+        """Send the messages while the call is being decided."""
+        runner = session.runner
+        await runner.send("first", "next")
+        await runner.send("much later", "later")
+        await runner.send_note("a note")
+        await runner.send("second", "next")
+        sent.set()
+
+    async with running(tmp_path, model, Gate(during=write_meanwhile)) as session:
+        await session.runner.send("work", "later")
+        await session.turns(2)
+    assert sent.is_set()
+    assert prompts_seen == [
+        ["work"],
+        ["work", "first", "a note", "second"],
+        ["work", "first", "a note", "second", "much later"],
+    ]
+    shown = [
+        event.text if isinstance(event, UserInput | AssistantText) else "-- end --"
+        for event in session.events
+        if isinstance(event, UserInput | AssistantText | TurnResult)
+    ]
+    assert shown == [
+        *("work", "first", "a note", "second", "answer 2", "-- end --"),
+        *("much later", "answer 3", "-- end --"),
+    ]
+    sources = {event.text: event.source for event in session.of(UserInput)}
+    assert sources["first"] == "user" and sources["a note"] == NOT_FROM_USER
+
+
+async def test_a_message_the_interrupted_turn_did_not_take_starts_the_next(tmp_path: Path) -> None:
+    """The message for now waits for a request that never comes, because the turn is
+    interrupted. It is not lost: it opens the next turn, before a queued message."""
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Run a command in the first turn, answer in the others."""
+        if len(parts_of(messages, UserPromptPart)) > 1:
+            return ModelResponse(parts=[TextPart("ok")])
+        return ModelResponse(parts=[call("shell", "c", command="true")])
+
+    async def interrupt_meanwhile(_step: Step) -> None:
+        """Send two messages and interrupt the turn."""
+        await session.runner.send("queued", "later")
+        await session.runner.send("instead", "next")
+        await session.runner.interrupt()
+        await anyio.sleep_forever()
+
+    async with running(tmp_path, model, Gate(during=interrupt_meanwhile)) as session:
+        await session.runner.send("work", "later")
+        await session.turns(3)
+    assert [event.text for event in session.of(UserInput)] == ["work", "instead", "queued"]
+    assert [event.subtype for event in session.of(TurnResult)] == [
+        *("interrupted", "success", "success")
     ]
 
-    def _model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
-        nonlocal step_idx
-        _ = info
-        for part in messages[-1].parts:
-            if isinstance(part, ToolReturnPart):
-                tool_returns.append((part.tool_name, str(part.content)))
-        if step_idx < len(sequence):
-            name, args = sequence[step_idx]
-            step_idx += 1
-            parts: list[Any] = [ToolCallPart(name, args, tool_call_id=f"c-{step_idx}")]
-            if step_idx == 1:
-                parts.insert(0, ThinkingPart("Planning write_file."))
-            return ModelResponse(parts=parts)
-        return ModelResponse(
-            parts=[ThinkingPart("Checked everything."), TextPart("All 7 tools succeeded.")]
-        )
 
-    gate = OrderingGate(
-        context="silent checker note",
-        ask_tools={"ask_user"},
-        # EscalationDesk returns allow=False + answer=<text> for answered questions!
-        ask_answer=HumanAnswer(allow=False, answer="Blue", note="silent user note"),
-    )
-    events: list[Event] = []
+async def test_an_interrupt_right_after_the_message_is_not_lost(tmp_path: Path) -> None:
+    """The user interrupts while the session still stores the message: the model is not asked."""
+    asked: list[int] = []
 
-    async def sink(event: Event) -> None:
-        events.append(event)
-        if isinstance(event, ToolResult):
-            gate.events.append(f"ToolResult:{event.tool_use_id}")
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Record the request."""
+        asked.append(len(messages))
+        return ModelResponse(parts=[TextPart("ok")])
 
-    runner = PydanticAiRunner(
-        tmp_path,
-        PydanticAiConfig(sandbox=False),
-        effective_model="test",
-        storage_root=tmp_path / ".store",
-        model_override=FunctionModel(_model),
-    )
+    async def interrupt_first(event: Event, runner: PydanticAiRunner) -> None:
+        """Interrupt while the first message is being taken in."""
+        if isinstance(event, UserInput) and event.text == "stop me":
+            await runner.interrupt()
 
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(runner.run, gate, sink)
-        await runner.wait_ready()
-        await runner.send("exercise every tool", "later")
-        await _wait_turns(events, 1)
-        await runner.stop()
-
-    # File was written and edited accurately.
-    assert (tmp_path / "src/demo.py").read_text(encoding="utf-8") == "alpha = 42\nbeta = 2\n"
-
-    # All 7 tools returned expected content, including ask_user returning "Blue" (not a denial!).
-    by_name = dict(tool_returns)
-    assert "alpha = 42" in by_name["read_file"]
-    assert "src/demo.py" in by_name["glob_files"]
-    assert "demo.py:1:alpha = 42" in by_name["grep_files"]
-    assert by_name["ask_user"] == "Blue"
-    assert "shell-done" in by_name["shell"]
-    assert "silent checker note" in by_name["write_file"]
-
-    # Silent context/note did NOT emit noisy UserInput(NOT_FROM_USER) rows.
-    user_inputs = [e for e in events if isinstance(e, UserInput)]
-    assert len(user_inputs) == 1 and user_inputs[0].source == "user"
-
-    # Post-tool hooks fired strictly BEFORE ToolResult was emitted!
-    assert gate.events.index("tool_succeeded:write_file") < gate.events.index(
-        "ToolResult:pai-tool-1"
-    )
-    assert gate.events.index("tool_succeeded:edit_file") < gate.events.index(
-        "ToolResult:pai-tool-2"
-    )
-    assert gate.events.index("review_write_set:shell") < gate.events.index("ToolResult:pai-tool-7")
-
-    # Pre-step thinking arrives strictly BEFORE the tool call it precedes (for checker narration).
-    think_idx = next(
-        i
-        for i, e in enumerate(events)
-        if isinstance(e, AssistantThinking) and "Planning write_file." in e.text
-    )
-    first_tool_idx = next(
-        i for i, e in enumerate(events) if isinstance(e, ToolUse) and e.name == "write_file"
-    )
-    assert think_idx < first_tool_idx
-
-    # Thinking and final text emitted cleanly.
-    assert any(isinstance(e, AssistantThinking) and "Checked everything." in e.text for e in events)
-    assert any(isinstance(e, AssistantText) and "All 7 tools succeeded." in e.text for e in events)
-    assert len([e for e in events if isinstance(e, ToolUse)]) == 7
+    async with running(tmp_path, model, on_event=interrupt_first) as session:
+        await session.runner.send("stop me", "later")
+        await session.turns(1)
+        assert asked == []
+        assert session.of(TurnResult)[0].subtype == "interrupted"
+        await session.runner.send("go on", "later")
+        await session.turns(2)
+    assert len(asked) == 1
 
 
-async def test_interrupt_rollback_resume_fork_and_unsupported_ops(tmp_path: Path) -> None:
-    """`interrupt()` rolls back partial history; `resume`/`fork` and capability errors work."""
-    started_slow = anyio.Event()
-    turn_calls = 0
+async def test_a_fork_starts_before_the_chosen_turn(tmp_path: Path) -> None:
+    """calu's database knows a turn by the id its `UserInput` had. A fork that drops the
+    second turn sends the model the first one and the new message, under a new id."""
+    seen: list[list[str]] = []
 
-    async def _slow_then_fast(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
-        nonlocal turn_calls
-        _ = info
-        turn_calls += 1
-        last_part = messages[-1].parts[0]
-        prompt = str(getattr(last_part, "content", ""))
-        if "slow" in prompt:
-            started_slow.set()
-            await anyio.sleep(10)
-            return ModelResponse(parts=[TextPart("never reached")])
-        return ModelResponse(parts=[TextPart(f"answered:{prompt}")])
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Record the prompts and answer."""
+        prompts = [part.content for part in parts_of(messages, UserPromptPart)]
+        seen.append([p[0] if isinstance(p, list) else p for p in prompts])
+        return ModelResponse(parts=[TextPart("ok")])
 
-    store_dir = tmp_path / ".store"
-    runner = PydanticAiRunner(
-        tmp_path,
-        PydanticAiConfig(sandbox=False),
-        effective_model="test",
-        storage_root=store_dir,
-        model_override=FunctionModel(_slow_then_fast),
-    )
-    events: list[Event] = []
+    async with running(tmp_path, model) as session:
+        for count, text in enumerate(("one", "two", "three"), 1):
+            await session.runner.send(text, "later")
+            await session.turns(count)
+        conversation = session.runner.session_id
+    second = session.of(UserInput)[1].uuid
 
-    async def sink(event: Event) -> None:
-        events.append(event)
+    fork = Fork(resume_at="ignored", drops_turn=second, before_turn=7)
+    async with running(tmp_path, model, resume_id=conversation, fork=fork) as copy:
+        assert copy.runner.session_id != conversation
+        await copy.runner.send("instead", "later")
+        await copy.turns(1)
+    assert seen[-1] == ["one", "instead"]
 
-    cid: str | None = None
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(runner.run, OrderingGate(), sink)
-        await runner.wait_ready()
-        cid = runner.session_id
-        assert cid is not None
 
-        # Unsupported operations raise typed exceptions / return problem report.
+async def test_the_model_can_be_changed_to_one_that_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model without its key is refused, and the session keeps the one it has. None goes
+    back to the first model."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Answer."""
+        return ModelResponse(parts=[TextPart("from the first")])
+
+    async with running(tmp_path, model) as session:
+        with pytest.raises(ModelChangeFailed, match="OPENAI_API_KEY"):
+            await session.runner.set_model("openai:gpt-4.1")
+        with pytest.raises(ModelChangeFailed, match="Unknown model"):
+            await session.runner.set_model("nonsense")
+        await session.runner.set_model("test")
+        await session.runner.set_model(None)
+        await session.runner.send("hello", "later")
+        await session.turns(1)
+        assert session.of(TurnResult)[0].result == "from the first"
+
         with pytest.raises(SideQuestionFailed):
-            await runner.side_question("status?")
+            await session.runner.side_question("status?")
         with pytest.raises(PermissionModeChangeFailed):
-            await runner.set_mode("auto")
-        assert (await runner.usage_report()).problem
-        assert await runner.context_usage() is None
-        with pytest.raises(ModelChangeFailed):
-            await runner.set_model("   ")
-        await runner.set_model("openai:gpt-4.1")
-        # Restore FunctionModel for the rest of the test via internal attribute.
-        assert runner._agent is not None
-        runner._agent._model = FunctionModel(_slow_then_fast)
+            await session.runner.set_mode("auto")
+        assert (await session.runner.usage_report()).problem
 
-        # Turn 1 succeeds, Turn 2 is interrupted and rolled back, Turn 3 still works cleanly!
-        await runner.send("first", "later")
-        await _wait_turns(events, 1)
 
-        await runner.send("slow", "later")
-        await started_slow.wait()
-        await runner.interrupt()
-        await _wait_turns(events, 2)
+async def test_the_agent_reads_the_projects_rules_and_never_calus_name(tmp_path: Path) -> None:
+    """The system prompt has the project's `AGENTS.md`, cut if it is long, the guide to honest
+    code and what the session adds. Neither it nor a tool's description names calu
+    (requirement 82)."""
+    (tmp_path / "AGENTS.md").write_text("Keep functions small.\n" + "x" * 50_000, encoding="utf-8")
+    prompts: list[str] = []
 
-        await runner.send("second", "later")
-        await _wait_turns(events, 3)
-        await runner.stop()
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Record what the model is told."""
+        prompts.append(info.instructions or "")
+        for tool in info.function_tools:
+            prompts.append(f"{tool.description} {tool.parameters_json_schema}")
+        return ModelResponse(parts=[TextPart("ok")])
 
-    assert cid is not None
-    # Only the 2 completed turns were persisted; interrupted turn was rolled back.
-    archive = PydanticAiArchive(store_dir)
-    assert archive.user_inputs(cid, tmp_path) == ["first", "second"]
-
-    # Fork before turn 2 on a fresh runner keeps only Turn 1!
-    seen_history_lengths: list[int] = []
-
-    def _inspect_model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
-        _ = info
-        seen_history_lengths.append(len(messages))
-        return ModelResponse(parts=[TextPart("forked-reply")])
-
-    fork_runner = PydanticAiRunner(
-        tmp_path,
-        PydanticAiConfig(sandbox=False),
-        effective_model="test",
-        storage_root=store_dir,
-        model_override=FunctionModel(_inspect_model),
-    )
-    fork_events: list[Event] = []
-
-    async def fork_sink(event: Event) -> None:
-        fork_events.append(event)
-
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(
-            fork_runner.run,
-            OrderingGate(),
-            fork_sink,
-            cid,
-            Fork(before_turn=2),
-        )
-        await fork_runner.wait_ready()
-        assert fork_runner.session_id != cid
-        await fork_runner.send("branch-prompt", "later")
-        await _wait_turns(fork_events, 1)
-        await fork_runner.stop()
-
-    # Turn 1 (2 messages) + new branch prompt (1 message) = 3 messages seen by the model.
-    assert seen_history_lengths == [3]
+    async with running(tmp_path, model) as session:
+        await session.runner.send("hello", "later")
+        await session.turns(1)
+    assert "Keep functions small." in prompts[0]
+    assert "[cut here; read the rest in AGENTS.md]" in prompts[0]
+    assert "# Honest code" in prompts[0] and "name: honest-code" not in prompts[0]
+    assert len(prompts) == 8
+    assert not any(NAME.search(prompt) for prompt in prompts)
+    assert os.sep + "calu" not in prompts[0]

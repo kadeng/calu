@@ -24,10 +24,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 from calu.checkers.shell import parse_command
-from calu.harness import registry as harness_registry
 from calu.harness.api import FileRead, ToolCall, ToolKind
 
 MAX_READS = 8
@@ -36,9 +34,6 @@ MAX_READS = 8
 TAIL_COUNT_LIMIT = 50_000_000
 """Largest file in bytes whose lines `tail` reads are counted for; a larger one is shown
 from its start."""
-
-READ_TOOL_LIMIT = 2000
-"""Lines the `Read` tool reads when its call names no `limit`."""
 
 WHOLE_FILE = frozenset({"cat", "nl", "less", "more", "bat", "batcat"})
 """Commands that print every line of the files they name."""
@@ -61,9 +56,7 @@ class ReadRange:
     """Last line read, inclusive; None for "to the end of the file"."""
 
 
-def reads_of(
-    tool_name: str, tool_input: dict[str, Any], cwd: Path, harness: str = "claude"
-) -> list[ReadRange]:
+def reads_of(call: ToolCall, cwd: Path) -> list[ReadRange]:
     """Say which files and lines a tool call reads.
 
     Side effects: looks at the file system (whether a path is a file; for `tail`, the
@@ -71,28 +64,13 @@ def reads_of(
     entry.
 
     Args:
-        tool_name: The tool, e.g. "Read" or "Bash".
-        tool_input: The call's input as the agent sent it.
+        call: The call.
         cwd: The directory a relative path resolves against, where the command starts.
-        harness: Harness name whose vocabulary decodes the call (defaults to `'claude'`).
 
     Returns:
         At most `MAX_READS` reads, in the order of the command line, without repeats; empty
         for another tool, a call that reads no existing file, or a command line that cannot
         be parsed.
-    """
-    return reads_of_call(harness_registry.get(harness).tools.call(tool_name, tool_input, cwd), cwd)
-
-
-def reads_of_call(call: ToolCall, cwd: Path) -> list[ReadRange]:
-    """Say which files and lines a decoded `ToolCall` reads.
-
-    Args:
-        call: Decoded tool call.
-        cwd: The directory relative paths resolve against.
-
-    Returns:
-        At most `MAX_READS` reads, in order, without repeats.
     """
     if call.kind is ToolKind.READ and call.read is not None and call.read.line_count is not None:
         return _read_tool(call.read, cwd)

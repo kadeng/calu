@@ -36,7 +36,7 @@ from calu.context.foreign import own_words
 from calu.context.turns import TurnRecord
 from calu.db import Db
 from calu.harness import registry as harness_registry
-from calu.harness.api import Transcript
+from calu.harness.api import ToolCall, Transcript
 from calu.store import lineage
 from calu.store.session import turn_record
 from calu.tokens import new_token, token_hash
@@ -58,6 +58,15 @@ HISTORY_STEP_COLUMNS = (
     b" st.wrote, st.tool_input, coalesce(st.narration, ''), st.id"
 )
 """The columns of a step that the history page reads (`steps`), in the order of `StepRow`."""
+
+ESCALATED_WHAT = (
+    " coalesce(nullif(e.context->>'subject', ''),"
+    "          e.context->'tool_input'->>'command',"
+    "          e.context->'tool_input'->>'file_path',"
+    "          e.context->>'tool_name', '')"
+)
+"""The column for `EscalationRow.about`, from the escalation `e`. A context from before calu
+had other harnesses holds no `subject`; its step is one of Claude Code's."""
 
 STALE_AFTER_S = 60.0
 """Silence after which a session is called stale (agent/records/PLAN.md D56, D237).
@@ -933,10 +942,8 @@ async def escalations(db: Db, session_id: str | None = None) -> list[EscalationR
         " coalesce(e.resolved_by, ''), coalesce(e.note, ''),"
         # The database measures the silence, as for a session row (D56).
         " extract(epoch FROM (now() - s.last_seen))::float8, s.ended_at IS NOT NULL,"
-        " coalesce(e.context->'tool_input'->>'command',"
-        "          e.context->'tool_input'->>'file_path',"
-        "          e.context->>'tool_name', '')"
-        " FROM escalations e JOIN sessions s ON s.id = e.session_id"
+        + ESCALATED_WHAT
+        + " FROM escalations e JOIN sessions s ON s.id = e.session_id"
         " JOIN hosts h ON h.id = s.host_id"
         " WHERE e.state = 'open' AND (%s::uuid IS NULL OR e.session_id = %s::uuid)"
         " ORDER BY e.created_at",
@@ -1380,10 +1387,8 @@ async def escalation(db: Db, escalation_id: int) -> EscalationRow | None:
         " coalesce(e.context->>'rendered', ''), h.hostname, s.directory,"
         " coalesce(e.resolved_by, ''), coalesce(e.note, ''),"
         " extract(epoch FROM (now() - s.last_seen))::float8, s.ended_at IS NOT NULL,"
-        " coalesce(e.context->'tool_input'->>'command',"
-        "          e.context->'tool_input'->>'file_path',"
-        "          e.context->>'tool_name', '')"
-        " FROM escalations e JOIN sessions s ON s.id = e.session_id"
+        + ESCALATED_WHAT
+        + " FROM escalations e JOIN sessions s ON s.id = e.session_id"
         " JOIN hosts h ON h.id = s.host_id WHERE e.id = %s",
         (escalation_id,),
     )
@@ -1493,14 +1498,8 @@ def render_escalation(
             text = text[:MAX_SECTION_CHARS] + "\n[... cut; run with --full]"
         return f"\n## {title}\n\n{text}\n"
 
-    tool_name = str(context.get("tool_name") or "")
-    tool_input = context.get("tool_input")
-    tool_input = tool_input if isinstance(tool_input, dict) else {}
-    harness_name = str(context.get("harness") or "claude")
-    call = (
-        harness_registry.get(harness_name).tools.call(tool_name, tool_input) if tool_name else None
-    )
-    questions = call.questions if call is not None and call.questions else ()
+    call = escalated_call(context)
+    questions = call.questions if call is not None else ()
     parts = [
         f"escalation {row.id} [{row.state}]  {row.hostname}:{row.directory}",
         f"session {row.session_id}  asked {row.created_at:%Y-%m-%d %H:%M:%S}",
@@ -1522,10 +1521,9 @@ def render_escalation(
                 why = option.description
                 asked.append(f"  - {option.label}{f': {why}' if why else ''}")
         parts.append(section("Claude asks", "\n".join(asked)))
-    elif tool_name:
-        command = str(tool_input.get("command") or "")
-        shown = command or json.dumps(tool_input, indent=2, sort_keys=True)
-        parts.append(section(f"The tool call ({tool_name})", shown))
+    elif call is not None:
+        shown = call.command_line or json.dumps(call.raw, indent=2, sort_keys=True)
+        parts.append(section(f"The tool call ({call.name})", shown))
     if runs:
         parts.append(section("What the checkers decided", "\n".join(run.line() for run in runs)))
     parts.append(section("The step as the checker saw it", str(context.get("rendered") or "")))
@@ -1568,6 +1566,23 @@ async def escalation_context(db: Db, escalation_id: int) -> dict[str, Any]:
     row = await db.one("SELECT context FROM escalations WHERE id = %s", (escalation_id,))
     context = row[0] if row else None
     return context if isinstance(context, dict) else {}
+
+
+def escalated_call(context: Mapping[str, Any]) -> ToolCall | None:
+    """Decode the tool call an escalation is about.
+
+    Args:
+        context: The escalation's stored context.
+
+    Returns:
+        The call, read with the vocabulary of the harness that made it (Claude Code's for a
+        context from before calu had others); None if the context names no tool.
+    """
+    name, given = context.get("tool_name"), context.get("tool_input")
+    if not name:
+        return None
+    harness = harness_registry.get(str(context.get("harness") or "claude"))
+    return harness.tools.call(str(name), given if isinstance(given, dict) else {})
 
 
 async def checker_runs(db: Db, step_ids: Sequence[int]) -> dict[int, list[str]]:
@@ -1951,7 +1966,7 @@ class CheckerMiss:
     summary: str
     """The checker's one-line summary of the step, or "" if it wrote none."""
     command: str
-    """The command for a Bash step, else "" (the whole input is in the escalation)."""
+    """The shell command, or "" for another step (the whole input is in the escalation)."""
     human_note: str
     """What the human wrote when they denied it; "" if they wrote nothing."""
     at: datetime
@@ -1997,7 +2012,9 @@ async def checker_misses(
     """
     rows = await db.all(
         "SELECT e.id, c.checker_name, c.decision, coalesce(c.reason, ''), s.tool_name,"
-        " coalesce(s.summary, ''), coalesce(s.tool_input->>'command', ''),"
+        " coalesce(s.summary, ''),"
+        " CASE WHEN e.context->>'kind' = 'command' THEN coalesce(e.context->>'subject', '')"
+        "      ELSE coalesce(s.tool_input->>'command', '') END,"  # rows from before `kind`
         " coalesce(e.note, ''), e.resolved_at"
         " FROM checker_runs c"
         " JOIN steps s ON s.id = c.step_id"

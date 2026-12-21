@@ -1,8 +1,4 @@
-"""System prompt builder for `calu.harness.pydantic_ai`.
-
-Loads workspace instructions (`AGENTS.md` or `CLAUDE.md`, bounded), calu's bundled
-`honest-code` skill (`SKILL.md`), and any `system_append` supplied by calu's session layer.
-"""
+"""The system prompt of calu's own coding agent."""
 
 from __future__ import annotations
 
@@ -12,86 +8,58 @@ from calu.plugins import HONESTY as HONESTY_PLUGIN
 from calu.plugins import plugin_dir
 
 MAX_PROJECT_DOC_CHARS = 24_000
-"""Maximum characters read from workspace `AGENTS.md` / `CLAUDE.md`."""
+"""How much of the project's `AGENTS.md` or `CLAUDE.md` goes into the prompt."""
 
-BASE_SYSTEM_PROMPT = """You are a careful software engineering agent working in a local repository.
+BASE_SYSTEM_PROMPT = """
+You are a software engineer working in the user's repository. You work with the tools you are
+given; every path is relative to the project directory.
 
-Available tools:
-- `read_file`: read UTF-8 text files with line ranges.
-- `edit_file`: replace exact text in an existing file (`old_string` -> `new_string`).
-- `write_file`: create or overwrite a UTF-8 file.
-- `glob_files`: find files matching a glob pattern.
-- `grep_files`: search file contents with a regular expression.
-- `shell`: run bash commands inside the workspace.
-- `ask_user`: ask the human a clarifying question when requirements are ambiguous.
-
-Working rules:
-- Read files before editing them. Keep changes minimal, accurate, and tested.
-- If a tool call is denied, respect the denial and do not attempt to work around it.
-- Be concise and factual in your responses; report only results you directly observed.
-"""
+- Read a file before you change it. Keep a change small, and check it: run the tests.
+- Ask with `ask_user` when the task can be read in more than one way and the difference matters.
+- If a call is refused, do not look for a way around it.
+- Report what you did and saw, briefly. Say so when something failed or was not tested.
+""".strip()
 
 
-def _read_bounded(path: Path, limit: int) -> str:
-    """Read UTF-8 text from `path` up to `limit` characters, or `""` on error.
+def project_instructions(workspace: Path) -> str:
+    """Read the instructions a project has for coding agents.
 
     Args:
-        path: File path to read.
-        limit: Maximum characters to return.
+        workspace: The project directory.
 
     Returns:
-        File text (possibly truncated) or empty string if unreadable.
+        A section with `AGENTS.md`, or `CLAUDE.md` where there is none, cut at
+        `MAX_PROJECT_DOC_CHARS`; "" if the project has neither.
     """
-    try:
-        if not path.is_file():
-            return ""
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
-    if len(text) > limit:
-        return text[:limit] + "\n... [truncated]"
-    return text
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        try:
+            text = (workspace / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if len(text) > MAX_PROJECT_DOC_CHARS:
+            text = f"{text[:MAX_PROJECT_DOC_CHARS]}\n\n[cut here; read the rest in {name}]"
+        return f"# Instructions of this project ({name})\n\n{text}"
+    return ""
 
 
-def build_system_prompt(
-    workspace: Path,
-    *,
-    system_append: str = "",
-    report_verbosity: str = "default",
-) -> str:
-    """Assemble the coding agent's system prompt for `workspace`.
+def build_system_prompt(workspace: Path, system_append: str = "") -> str:
+    """Put the system prompt together.
 
     Args:
-        workspace: Project root directory.
-        system_append: Extra instructions appended by calu (briefing, reporting guidance).
-        report_verbosity: `"default"`, `"technical"`, or `"detailed"`.
+        workspace: The project directory.
+        system_append: What the session adds: its briefing and the report level.
 
     Returns:
-        Combined system prompt string.
+        The general rules, the project's instructions, the guide to honest code that calu
+        ships as a skill for Claude Code, and `system_append`.
     """
-    parts: list[str] = [BASE_SYSTEM_PROMPT.strip()]
-    if report_verbosity == "technical":
-        parts.append("Keep status updates compact and technical.")
-    elif report_verbosity == "detailed":
-        parts.append("Explain your reasoning, file changes, and verification steps in detail.")
-
-    for filename in ("AGENTS.md", "CLAUDE.md"):
-        doc = _read_bounded(workspace / filename, MAX_PROJECT_DOC_CHARS)
-        if doc:
-            parts.append(f"## Project instructions ({filename})\n\n{doc}")
-            break
-
-    try:
-        skill = _read_bounded(
-            plugin_dir(HONESTY_PLUGIN) / "skills" / "honest-code" / "SKILL.md",
-            12_000,
-        )
-        if skill:
-            parts.append(f"## Honest code guide\n\n{skill}")
-    except FileNotFoundError:
-        pass
-
-    if system_append.strip():
-        parts.append(system_append.strip())
-
-    return "\n\n".join(parts)
+    skill = plugin_dir(HONESTY_PLUGIN) / "skills" / "honest-code" / "SKILL.md"
+    _, _, guide = skill.read_text(encoding="utf-8").split("---\n", 2)  # after its front matter
+    parts = (
+        BASE_SYSTEM_PROMPT,
+        project_instructions(workspace),
+        guide,
+        "You do not have the reference file that this guide mentions; go by the guide alone.",
+        system_append,
+    )
+    return "\n\n".join(part.strip() for part in parts if part.strip())

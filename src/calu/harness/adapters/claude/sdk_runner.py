@@ -1101,7 +1101,7 @@ class SdkRunner:
             decides as well (agent/records/PLAN.md D5, D21); where there is no auto mode to defer
             to, PASS becomes "allow". With `claude.require_auto_mode` it becomes "ask", so that a
             human decides in the classifier's place. ALLOW answers "allow". One case overrides
-            both PASS and ALLOW. A shell command (`SHELL_TOOLS`) is answered "ask" while a
+            both PASS and ALLOW. A shell command is answered "ask" while a
             settings file holds a sandbox entry beyond calu's configuration. `_sandbox_blockers`
             reads the files again for every command. A human then decides whether the command
             runs.

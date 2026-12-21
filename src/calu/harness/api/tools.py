@@ -40,6 +40,9 @@ class Flag(StrEnum):
 
     UNCHECKED_BY_DEFAULT = "unchecked_by_default"
     """Routed to `Route.ALLOW` by default when no policy override or rule denies it."""
+    ASKS_PERSON = "asks_person"
+    """Routed to `Route.ESCALATE` by default: it starts work that calu cannot follow call by
+    call, so a person decides."""
     NEVER_EXECUTES = "never_executes"
     """Never executes project code and is skipped by the non-shell generated-file edit check."""
     WRITES_NO_PROJECT_FILE = "writes_no_project_file"
@@ -50,9 +53,6 @@ class Flag(StrEnum):
     """Deletes a worktree together with uncommitted work and unmerged commits."""
     SPECIAL_RULES = "special_rules"
     """Non-read/edit/command tool with dedicated rules in `Rules.evaluate`, never auto-allowed."""
-    ROUTE_COMMAND = "route_command"
-    """Non-command call that still routes to `Route.COMMAND` even when `ToolPolicy.default`
-    differs (for example a watched monitor without a shell command)."""
 
 
 @dataclass(frozen=True)
@@ -209,6 +209,19 @@ class Question:
     multi_select: bool = False
     """True when the user may choose more than one option."""
 
+    def for_clients(self) -> dict[str, Any]:
+        """Give the question as calu's clients get it (`EscalationRequest.questions`).
+
+        Returns:
+            `header`, `question`, `options` (each `label` and `description`), `multiSelect`.
+        """
+        return {
+            "header": self.header,
+            "question": self.question,
+            "options": [{"label": o.label, "description": o.description} for o in self.options],
+            "multiSelect": self.multi_select,
+        }
+
 
 @dataclass(frozen=True)
 class PathUse:
@@ -254,6 +267,37 @@ class ToolCall:
     """Kind of unsupervised work this call starts, if any."""
     flags: frozenset[Flag] = frozenset()
     """Boolean properties declared for this tool or call."""
+
+    @property
+    def command_line(self) -> str:
+        """The shell command of the call.
+
+        Returns:
+            The command line; "" for a call that is no command.
+        """
+        return "" if self.command is None else self.command.line
+
+    @property
+    def path(self) -> str:
+        """The file or directory the call is about.
+
+        Returns:
+            The file an edit changes, else the first path the call names; "" if there is none.
+        """
+        if self.change is not None and self.change.path:
+            return self.change.path
+        return self.paths[0].path if self.paths else ""
+
+    @property
+    def makes_worktree(self) -> bool:
+        """Whether the tool itself creates a git worktree.
+
+        Returns:
+            True for a tool that does nothing else and for the start of a subagent in a
+            worktree of its own; False for a shell command such as `git worktree add`.
+        """
+        isolated = self.agent is not None and self.agent.isolation == "worktree"
+        return isolated or Flag.CREATES_WORKTREE in self.flags
 
 
 class ToolVocabulary(Protocol):

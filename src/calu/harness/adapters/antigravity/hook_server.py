@@ -1,10 +1,11 @@
-"""Async Unix-socket server that receives `calu-hook` calls for one Antigravity session.
+"""Async Unix-socket server that the hook command of one Antigravity session calls.
 
-Binds a private mode-0600 Unix stream socket inside a mode-0700 directory (short path under
-`/tmp` or a caller-chosen directory to stay well within Linux's 108-byte `sun_path` limit).
-Authenticates every connection with a per-session random bearer token, dispatches each
-parsed hook payload to an async handler, and cancels an in-flight handler immediately if
-`agy` kills `calu-hook` (closing the socket before the answer is written).
+The command is `calu.harness.adapters.antigravity.hook`. This server binds a private mode-0600
+Unix stream socket inside a mode-0700 directory (short path under `/tmp` or a caller-chosen
+directory to stay well within Linux's 108-byte `sun_path` limit). It authenticates every
+connection with a per-session random bearer token, dispatches each parsed hook payload to an
+async handler, and cancels an in-flight handler immediately if `agy` kills the command (closing
+the socket before the answer is written).
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ async def _read_json_line(stream: ByteStream) -> tuple[bytes | None, bytes]:
 
 
 class HookServer:
-    """Unix-socket server serving `calu-hook` requests for one session."""
+    """Unix-socket server for the hook commands of one session."""
 
     def __init__(
         self,
@@ -161,7 +162,7 @@ class HookServer:
         """Read one hook request, run the handler (cancelling on EOF), and write the answer.
 
         Args:
-            stream: Accepted client stream from `calu-hook`.
+            stream: Accepted client stream of a hook command.
         """
         async with stream:
             raw_line, _trailing = await _read_json_line(stream)
@@ -170,13 +171,13 @@ class HookServer:
             try:
                 envelope = json.loads(raw_line.decode("utf-8"))
             except ValueError:
-                log.warning("calu-hook sent malformed JSON")
+                log.warning("a hook command sent malformed JSON")
                 return
             if not isinstance(envelope, dict):
                 return
             token = envelope.get("token")
             if not isinstance(token, str) or not hmac.compare_digest(token, self.token):
-                log.warning("calu-hook connection rejected: invalid token")
+                log.warning("a connection to the hook socket was rejected: invalid token")
                 return
             payload = envelope.get("payload")
             if not isinstance(payload, dict):
@@ -187,7 +188,7 @@ class HookServer:
             async with anyio.create_task_group() as tg:
 
                 async def watch_eof() -> None:
-                    """Cancel the handler if `agy` kills `calu-hook` before the answer is sent."""
+                    """Cancel the handler if `agy` kills the command before the answer is sent."""
                     try:
                         while True:
                             chunk = await stream.receive(1)

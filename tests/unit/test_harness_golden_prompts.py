@@ -109,6 +109,14 @@ def _instruction_specs() -> list[tuple[str, str]]:
                 compose_instructions(route, user_text, honesty_state=True, name=checker_name),
             )
         )
+        specs.append(
+            (
+                f"{checker_name}_other_agent",
+                compose_instructions(
+                    route, user_text, name=checker_name, other_agent="Antigravity CLI"
+                ),
+            )
+        )
     specs.extend(
         [
             ("narrator", default_instructions("narrator")),
@@ -224,6 +232,7 @@ def test_golden_extra_rendered_steps(entry: dict[str, Any], tmp_path: Path) -> N
         narration=entry.get("narration", ""),
         narration_cut=int(entry.get("narration_cut") or 0),
         asked_about=entry.get("asked_about", ""),
+        harness=entry.get("harness", "claude"),
     )
     rendered = render_step_cut(step, workspace)
     body = rendered.text.replace(str(workspace), "<WORKSPACE>")

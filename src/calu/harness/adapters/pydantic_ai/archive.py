@@ -1,8 +1,4 @@
-"""`ConversationArchive` implementation for calu's Pydantic AI coding harness.
-
-Uses `ConversationStore`'s stdlib-only query methods so inspecting transcripts never imports
-`pydantic_ai`.
-"""
+"""`ConversationArchive` over the files of calu's Pydantic AI coding harness."""
 
 from __future__ import annotations
 
@@ -10,51 +6,45 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from calu.harness.api.conversations import Transcript, TurnText
-from calu.harness.pydantic_ai.storage import ConversationStore, default_storage_root, normalize_id
+from calu.harness.pydantic_ai.storage import ConversationStore
 
 
 class PydanticAiArchive:
-    """`ConversationArchive` backed by `ConversationStore`'s JSONL files."""
+    """Reads `ConversationStore`; never imports `pydantic_ai`."""
 
     def __init__(self, root: Path | None = None) -> None:
-        """Create an archive pointing at `root` (or the default XDG state directory).
+        """Create an archive.
 
         Args:
-            root: Optional directory override for tests.
+            root: Directory of the conversations; None uses the default one, looked up at
+                every call.
         """
         self._root = root
 
-    def _store(self) -> ConversationStore:
-        """Return a `ConversationStore` rooted at the configured or default path.
-
-        Returns:
-            `ConversationStore` instance.
-        """
-        return ConversationStore(self._root if self._root is not None else default_storage_root())
-
     def list_conversations(self, directory: Path, limit: int | None = None) -> list[Transcript]:
-        """List stored Pydantic AI conversations for `directory`, newest first.
+        """List stored conversations for `directory`, newest first.
 
         Args:
             directory: Project directory.
             limit: Maximum number of conversations to return, or None for all.
 
         Returns:
-            Matching `Transcript` entries, newest first.
+            Matching conversations, newest first.
         """
-        return self._store().list_conversations(directory, limit=limit)
+        return ConversationStore(self._root).list_conversations(directory, limit)
 
     def user_inputs(self, session_id: str, directory: Path) -> list[str]:
-        """Return human user messages stored in `session_id`, oldest first.
+        """Return what the user wrote to start the turns of a conversation.
 
         Args:
-            session_id: Conversation UUID.
-            directory: Project directory.
+            session_id: Conversation id.
+            directory: Unused; the id alone names the conversation.
 
         Returns:
-            List of human user message texts.
+            The messages, oldest first, or [] if there is no such conversation.
         """
-        return self._store().user_inputs(session_id, directory)
+        _ = directory
+        return ConversationStore(self._root).user_inputs(session_id)
 
     def turn_texts(
         self,
@@ -63,29 +53,16 @@ class PydanticAiArchive:
         directory: Path,
         last_entries: Mapping[str, str] | None = None,
     ) -> list[TurnText]:
-        """Return recorded assistant text and thinking blocks for `prompt_uuids`.
+        """Return assistant text and thinking blocks for the requested turns.
 
         Args:
-            session_id: Conversation UUID.
-            prompt_uuids: Prompt ids of turns to extract.
-            directory: Project directory.
-            last_entries: Optional unused mapping.
+            session_id: Conversation id.
+            prompt_uuids: Prompt ids of the turns to extract.
+            directory: Unused.
+            last_entries: Unused.
 
         Returns:
-            List of `TurnText` records, oldest first.
+            Extracted `TurnText` items, oldest first.
         """
-        return self._store().turn_texts(session_id, prompt_uuids, directory, last_entries)
-
-    def normalize_id(self, session_id: str) -> str:
-        """Validate and canonicalize a Pydantic AI conversation UUID.
-
-        Args:
-            session_id: Raw conversation id string.
-
-        Returns:
-            Canonical lowercase UUID string.
-
-        Raises:
-            ValueError: If `session_id` is not a valid UUID.
-        """
-        return normalize_id(session_id)
+        _ = (directory, last_entries)
+        return ConversationStore(self._root).turn_texts(session_id, prompt_uuids)

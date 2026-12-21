@@ -622,6 +622,19 @@ class SessionStore(Protocol):
         """
         ...
 
+    async def last_run_harness(self, claude_session_id: str) -> str | None:
+        """Return the harness a conversation ran on last.
+
+        Needs no `start`, like `last_run_settings`.
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            `sessions.harness` of its newest row; None when the conversation has no row.
+        """
+        ...
+
     async def open_escalation(
         self, reason: str, context: dict[str, Any], step_id: int | None = None
     ) -> int:
@@ -1794,6 +1807,25 @@ class DatabaseSessionStore:
             )
             row = await cur.fetchone()
         return (row[0], row[1]) if row else (None, None)
+
+    async def last_run_harness(self, claude_session_id: str) -> str | None:
+        """Read the harness of a conversation's newest row (see `SessionStore`).
+
+        Args:
+            claude_session_id: The conversation.
+
+        Returns:
+            The harness's name; None if the conversation has no row.
+
+        Raises:
+            psycopg.Error: On database errors.
+        """
+        row = await self._db.one(
+            "SELECT harness FROM sessions WHERE claude_session_id = %s"
+            " ORDER BY started_at DESC LIMIT 1",
+            (claude_session_id,),
+        )
+        return row[0] if row else None
 
     async def add_client_token(self, token_sha256: str, address: str) -> int:
         """Record a client token's hash (see `SessionStore.add_client_token`).

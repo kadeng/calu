@@ -349,9 +349,8 @@ def step_checkouts(session: Session, step: Step) -> list[Checkout]:
     `_written_checkouts`).
 
     Returns:
-        The checkout of its working directory first. Then, for a shell command
-        (`SHELL_TOOLS`), the checkout of each `cd`/`pushd` target and of each path it
-        runs. Each checkout once.
+        The checkout of its working directory first. Then, for a shell command, the checkout
+        of each `cd`/`pushd` target and of each path it runs. Each checkout once.
 
     Raises:
         UnicodeEncodeError: The command holds a lone surrogate (from `parse_command`).
@@ -421,9 +420,9 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     The call's write scope is what `_apply_honesty` reviews in the background after
     the call succeeded. It depends on what the tool can write:
 
-        edit tool (`EDIT_TOOLS`)             the checkout of the edited file; the main
+        an edit (`ToolKind.EDIT`)            the checkout of the edited file; the main
                                              checkout for a file outside every checkout
-        shell tool (`SHELL_TOOLS`)           its own checkouts and those of the paths
+        a command (`ToolKind.COMMAND`)       its own checkouts and those of the paths
                                              the parser says it writes; after it ran,
                                              only those where bytes changed
         tool that writes no project file     none
@@ -486,6 +485,28 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     return reached
 
 
+def _is_report(session: Session, step: Step) -> bool:
+    """Tell whether a call hands a subagent's report to the main agent.
+
+    Claude Code has a tool of its own for that. On Antigravity CLI a subagent reports with
+    the tool every message goes through, addressed to the main conversation.
+
+    Args:
+        session: The session.
+        step: The tool call.
+
+    Returns:
+        True for a report; False for every call of the main agent.
+    """
+    if step.agent_id is None:
+        return False
+    call = step.call
+    if call.kind is ToolKind.AGENT_REPORT:
+        return True
+    to = call.agent.to if call.kind is ToolKind.AGENT_MESSAGE and call.agent is not None else ""
+    return bool(to) and to == session.session_id
+
+
 async def pre_tool_use(session: Session, step: Step) -> GateResult:
     """Decide about a tool call before it runs (ToolGate).
 
@@ -521,8 +542,8 @@ async def pre_tool_use(session: Session, step: Step) -> GateResult:
                                       the second check fails or    ASK
                                       runs out of time
 
-    A subagent's `SubagentHandback` call is not routed: its report is reviewed by the
-    subagent-result checker instead (`_handback`, D252).
+    A subagent's report (`_is_report`) is not routed: the subagent-result checker reviews it
+    instead (`_handback`, D252).
 
     Each stage in the table turns its own failure into the verdict it names. An exception
     that escapes the stages anyway becomes ASK as well, with the exception named in the
@@ -542,7 +563,7 @@ async def pre_tool_use(session: Session, step: Step) -> GateResult:
         BaseException: The cancellation of the hook, or another exception that is no
             `Exception` (a keyboard interrupt, the end of the process).
     """
-    if step.call.kind is ToolKind.AGENT_REPORT and step.agent_id is not None:
+    if _is_report(session, step):
         return await subagents._handback(session, step)
     started = time.monotonic()
     session.locks.issue(step)  # its place in its agent's order, before its check (D276)

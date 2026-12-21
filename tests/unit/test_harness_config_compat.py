@@ -9,11 +9,13 @@ Verifies that:
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
-from calu.config import Config, build_config, use_bedrock_default
+import pytest
+
+from calu.config import Config, HarnessName, build_config, use_bedrock_default
 from calu.configdoc import configuration_markdown
-from calu.harness import registry as harness_registry
+from calu.harness import registry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -118,7 +120,7 @@ def test_configuration_markdown_matches_generated_reference() -> None:
 
 
 def test_claude_settings_bridge_round_trips_without_mutation() -> None:
-    bridge = harness_registry.get("claude").settings
+    bridge = registry.get("claude").settings
     base = Config()
     assert bridge.agent(base).model == "opus"
     assert bridge.agent(base).effort is None
@@ -144,8 +146,23 @@ def test_claude_settings_bridge_round_trips_without_mutation() -> None:
     with_none = bridge.with_network_policy(with_policy, "none")
     assert with_none.claude.sandbox.allowed_domains == []
 
-    with_conv = bridge.apply_conversation_settings(
-        base, {"claude.report_verbosity": "technical", "claude.effort": "max"}
+
+@pytest.mark.parametrize("name", get_args(HarnessName))
+def test_a_reload_keeps_what_the_running_program_was_started_with(name: HarnessName) -> None:
+    """Every harness: after a reload the session still has the harness and the whole section
+    it was started with, whatever was stored meanwhile; the other sections are the new ones.
+    With another harness stored meanwhile, the session does not take on that harness."""
+    bridge = registry.get(name).settings
+    running = bridge.with_agent(Config(harness=name), model="started", effort="low")
+    other: HarnessName = "claude" if name != "claude" else "antigravity"
+    stored = bridge.with_agent(Config(harness=other), model="stored", effort="high")
+    stored = stored.model_copy(update={"hidden_env": ["NEW"]})
+
+    kept = bridge.as_started(stored, running)
+    assert kept.harness == name
+    assert (bridge.agent(kept).model, bridge.agent(kept).effort) == ("started", "low")
+    assert getattr(kept, bridge.section) == getattr(running, bridge.section)
+    assert getattr(kept, registry.get(other).settings.section) == getattr(
+        stored, registry.get(other).settings.section
     )
-    assert bridge.agent(with_conv).report_verbosity == "technical"
-    assert bridge.agent(with_conv).effort is None
+    assert kept.hidden_env == ["NEW"]

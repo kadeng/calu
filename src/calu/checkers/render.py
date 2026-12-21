@@ -370,7 +370,7 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
     (`_contracts`).
     If the file cannot be read or the edit does not apply, the raw tool input is shown as JSON.
     Every other tool's call is shown as JSON too, after calu's description of the tool and its
-    parameters (`calu.checkers.tool_docs.describe`).
+    parameters (`ToolVocabulary.describe`).
 
     Everything the agent chose is shown as data (module docstring, rule 1): names through
     `safe_name`, the working directory, the path and Claude's description as one-line code spans,
@@ -465,8 +465,8 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
                 + code(description, 500)
             )
 
-    if call.kind is ToolKind.COMMAND and call.command is not None:
-        cmd = call.command
+    # A monitor without a command line watches something else, which its raw input shows.
+    if (cmd := call.command) is not None and (cmd.line or not cmd.watch):
         described(cmd.description)
         if cmd.watch:
             lines.append(

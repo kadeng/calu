@@ -10,11 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from calu.config import Config
-from calu.harness.adapters.claude.config import CLAUDE_SETTINGS_BRIDGE
+from calu.harness.adapters.claude.config import CLAUDE_SETTINGS_BRIDGE, claude_cli_path
 from calu.harness.adapters.claude.install import ClaudeInstallation
 from calu.harness.adapters.claude.transcripts import ClaudeConversationArchive
 from calu.harness.adapters.claude.vocabulary import CLAUDE_VOCABULARY
 from calu.harness.api import (
+    BriefingTerms,
     Capabilities,
     ConversationArchive,
     Installation,
@@ -23,6 +24,7 @@ from calu.harness.api import (
     SettingsBridge,
     ToolVocabulary,
 )
+from calu.launch import LaunchError, claude_path
 from calu.protocol.messages import REFUSED_PERMISSION_MODES, SWITCHABLE_PERMISSION_MODES
 
 CLAUDE_SETUP_HINT = (
@@ -76,6 +78,22 @@ CLAUDE_CAPABILITIES = Capabilities(
 )
 """Baseline capabilities of Claude Code."""
 
+CLAUDE_TERMS = BriefingTerms(
+    edit_tools="Edit and Write",
+    refusal="from a PreToolUse hook",
+    remarks=(
+        "Notes and remarks that Claude Code adds to a tool call or its result as hook context,\n"
+        "  the settings note among them"
+    ),
+    channel="Claude Code's hooks and calu's own connection to\nClaude Code",
+    worktrees_on='Git worktrees are allowed: a subagent may be started with isolation "worktree".',
+    worktrees_off=(
+        'Git worktrees are switched off: a subagent started with isolation "worktree" and '
+        "the EnterWorktree tool are refused. Work in the project's checkout."
+    ),
+)
+"""How the briefing names Claude Code's tools and the way calu's messages reach Claude."""
+
 
 def _open_question_engine(
     project: Path, model: str, effort: str | None, lookup: Any
@@ -102,6 +120,7 @@ class ClaudeHarness:
     name: str = "claude"
     agent_name: str = "Claude"
     product_name: str = "Claude Code"
+    terms: BriefingTerms = CLAUDE_TERMS
     tools: ToolVocabulary = CLAUDE_VOCABULARY
     settings: SettingsBridge = CLAUDE_SETTINGS_BRIDGE
     conversations: ConversationArchive | None = ClaudeConversationArchive()
@@ -134,17 +153,9 @@ class ClaudeHarness:
         """
         from calu.harness.adapters.claude.sdk_runner import SdkRunner
 
-        claude_cfg = spec.config.claude
-        updates: dict[str, str] = {}
-        if spec.model is not None:
-            updates["model"] = spec.model
-        if spec.effort is not None:
-            updates["effort"] = spec.effort
-        if updates:
-            claude_cfg = claude_cfg.model_copy(update=updates)
         return SdkRunner(
             spec.workspace,
-            claude_cfg,
+            spec.config.claude,
             set(spec.hidden_env),
             tool_routes=dict(spec.tool_routes),
             run_as=spec.run_as,
@@ -188,13 +199,29 @@ class ClaudeHarness:
         )
         return f"Claude Code is not signed in. {CLAUDE_SETUP_HINT} {bedrock}"
 
+    def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
+        """Say if the `claude` program is not found; its login shows only in a run.
+
+        Args:
+            config: Unused.
+            environ: Unused; `CALU_CLAUDE_PATH` is read from `os.environ`.
+
+        Returns:
+            Why no program was found, or [].
+        """
+        _ = (config, environ)
+        try:
+            claude_path(claude_cli_path())
+        except LaunchError as exc:
+            return [str(exc)]
+        return []
+
     def start_warnings(
         self,
         config: Config,
         *,
         environ: Mapping[str, str] | None = None,
         workspace: Path | None = None,
-        protection: Any = None,
     ) -> list[str]:
         """Return Claude-specific start-up warnings (sandbox, network, settings files).
 
@@ -202,16 +229,13 @@ class ClaudeHarness:
             config: Session configuration.
             environ: Environment mapping; None uses `os.environ`.
             workspace: Optional project directory.
-            protection: Optional `LoginProtection` facts.
 
         Returns:
             Warning strings.
         """
         from calu.harness.adapters.claude import preflight as claude_preflight
 
-        return claude_preflight.start_warnings(
-            config, environ=environ, workspace=workspace, protection=protection
-        )
+        return claude_preflight.start_warnings(config, environ=environ, workspace=workspace)
 
 
 CLAUDE_HARNESS = ClaudeHarness()

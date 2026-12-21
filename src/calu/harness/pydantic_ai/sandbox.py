@@ -1,14 +1,10 @@
-"""Bubblewrap shell sandboxing and clean environment construction for `calu.harness.pydantic_ai`.
+"""How the agent's shell commands run: their environment, their sandbox, their output.
 
-Design (`agent/records/notes/pydantic-ai-harness-design.md` §4):
-- Strips `PROVIDER_KEYS`, `CALU_SECRET_ENV`, `ANTHROPIC_API_KEY`, `BASH_ENV`, and `hidden_env`
-  from every shell subprocess, refuses to let `pass_env` pass secret variables, and sets
-  `CALU_INSIDE_SESSION=1`.
-- Runs `/bin/bash --noprofile --norc -c <command>` so login profiles cannot re-export keys.
-- When `sandbox=True`, mounts `/` read-only, `/tmp` tmpfs, binds `workspace` read-write AFTER
-  `/tmp`, then hides `calu_private_paths()`, `DEFAULT_DENY_READ`, `~/.gemini/antigravity-cli`,
-  and `/etc/calu` (`--tmpfs` for existing directories, `--ro-bind /dev/null` for existing files).
-- Kills the entire process group on timeout or cancellation when running unsandboxed.
+A command runs as `/bin/bash --noprofile --norc -c <command>`, so that no login profile puts a
+key back that calu took out. With the sandbox on, bubblewrap makes the project directory the
+only writable place and hides credentials (`sandbox_prefix`). Where bubblewrap cannot start, the
+command is refused: whoever wants commands without a sandbox switches it off, and then the
+checkers are told so.
 """
 
 from __future__ import annotations
@@ -17,7 +13,7 @@ import os
 import shutil
 import signal
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 import anyio
@@ -28,272 +24,192 @@ from calu.paths import INSIDE_SESSION_ENV, calu_private_dirs
 SECRET_ENV_NAMES: frozenset[str] = frozenset(
     {*PROVIDER_KEYS, *CALU_SECRET_ENV, "ANTHROPIC_API_KEY", "BASH_ENV"}
 )
-"""Environment variable names never passed into a supervised shell command."""
+"""Variables no command gets: the providers' keys, calu's own secrets, and the file bash would
+run first."""
 
-MAX_OUTPUT_CHARS = 32_000
-"""Maximum combined stdout/stderr characters returned from one `shell` call."""
+OUTPUT_HEAD_BYTES = 8_000
+"""How much of a long output is kept from its beginning."""
+
+OUTPUT_TAIL_BYTES = 24_000
+"""How much of a long output is kept from its end, where errors usually are."""
 
 
 def clean_shell_env(
-    *,
-    hidden_env: frozenset[str] = frozenset(),
-    pass_env: Sequence[str] = (),
-    base_env: Mapping[str, str] | None = None,
+    hidden_env: frozenset[str] = frozenset(), base_env: Mapping[str, str] | None = None
 ) -> dict[str, str]:
-    """Build a sanitized environment for a supervised shell command.
-
-    Secret keys and `hidden_env` are stripped even if listed in `pass_env`. `CALU_INSIDE_SESSION`
-    is always set to `"1"`.
+    """Build the environment of the agent's commands.
 
     Args:
-        hidden_env: Additional variable names configured in `Config.hidden_env`.
-        pass_env: Non-secret variable names explicitly kept if present in `base_env`.
-        base_env: Source environment mapping; defaults to `os.environ`.
+        hidden_env: Names to leave out besides `SECRET_ENV_NAMES` (`SessionSpec.hidden_env`).
+        base_env: Where the variables come from; None uses `os.environ`.
 
     Returns:
-        Sanitized environment dictionary for subprocess execution.
+        The variables that are not hidden, with `CALU_INSIDE_SESSION` set to "1".
     """
-    src = os.environ if base_env is None else base_env
-    blocked = SECRET_ENV_NAMES | hidden_env
-    env = {k: v for k, v in src.items() if k not in blocked}
-    for name in pass_env:
-        if name not in blocked and name in src:
-            env[name] = src[name]
-    env[INSIDE_SESSION_ENV] = "1"
-    return env
+    source = os.environ if base_env is None else base_env
+    hidden = SECRET_ENV_NAMES | hidden_env
+    return {k: v for k, v in source.items() if k not in hidden} | {INSIDE_SESSION_ENV: "1"}
 
 
-def _hidden_host_paths(home: Path) -> list[Path]:
-    """Collect existing sensitive host paths to mask inside the bubblewrap sandbox.
+def _hidden_paths(home: Path) -> list[Path]:
+    """List the places on this machine that a sandboxed command must not see.
 
     Args:
-        home: User home directory for expanding `~` entries.
+        home: The user's home directory.
 
     Returns:
-        Deduplicated list of existing paths to hide (`--tmpfs` for dirs, `/dev/null` for files).
+        calu's own directories, `DEFAULT_DENY_READ`, the login of Antigravity CLI and
+        `/etc/calu`, as far as they exist, and what they link to.
     """
-    candidates: list[Path] = list(calu_private_dirs())
-    for raw in DEFAULT_DENY_READ:
-        expanded = Path(home / raw[2:]) if raw.startswith("~/") else Path(raw)
-        candidates.append(expanded)
-    candidates.append(home / ".gemini" / "antigravity-cli")
-    candidates.append(Path("/etc/calu"))
-
-    seen: set[Path] = set()
-    existing: list[Path] = []
-    for path in candidates:
-        try:
-            if not path.exists() and not path.is_symlink():
-                continue
-            resolved = path.resolve()
-        except OSError:
-            continue
-        for item in (path, resolved):
-            if item not in seen and item.exists():
-                seen.add(item)
-                existing.append(item)
-    return existing
-
-
-def sandbox_prefix(
-    workspace: Path,
-    *,
-    network: bool = False,
-    home: Path | None = None,
-) -> list[str]:
-    """Build the bubblewrap (`bwrap`) argv prefix for running a shell command in `workspace`.
-
-    Mount order is deliberate:
-    1. `--ro-bind / /`, `--dev /dev`, `--proc /proc`, `--tmpfs /tmp`
-    2. `--bind <ws> <ws>` after `--tmpfs /tmp` so workspaces under `/tmp` remain writable
-    3. Sensitive paths hidden after `--bind <ws> <ws>` (`--tmpfs` for dirs, `/dev/null` for files)
-
-    Args:
-        workspace: Project workspace directory (bound read-write and set as `--chdir`).
-        network: When False (default), passes `--unshare-net` to block outgoing network access.
-        home: Override for user home directory; defaults to `Path.home()`.
-
-    Returns:
-        Command list starting with `"bwrap"` and ending with `"--"`.
-    """
-    ws = workspace.resolve()
-    user_home = Path.home() if home is None else home
-    cmd: list[str] = [
-        "bwrap",
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-        "--bind",
-        str(ws),
-        str(ws),
+    named = [
+        *calu_private_dirs(),
+        *(home / entry.removeprefix("~/") for entry in DEFAULT_DENY_READ),
+        home / ".gemini" / "antigravity-cli",
+        Path("/etc/calu"),
     ]
-    for target in _hidden_host_paths(user_home):
-        if target == ws:
-            continue
-        if target.is_dir():
-            cmd.extend(["--tmpfs", str(target)])
-        elif target.is_file():
-            cmd.extend(["--ro-bind", "/dev/null", str(target)])
-    cmd.extend(["--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session"])
-    if not network:
-        cmd.append("--unshare-net")
-    cmd.extend(["--chdir", str(ws), "--"])
-    return cmd
+    found: dict[Path, None] = {}
+    for path in named:
+        try:
+            if path.exists():
+                found |= {path: None, path.resolve(): None}
+        except OSError:
+            continue  # below a directory this user cannot enter; a command cannot either
+    return list(found)
 
 
-def probe_sandbox(workspace: Path, *, network: bool = False) -> tuple[bool, str]:
-    """Check whether `bwrap` can start the exact workspace sandbox on this machine.
+def sandbox_prefix(workspace: Path, *, network: bool, home: Path | None = None) -> list[str]:
+    """Build the bubblewrap command line that a command is put behind.
+
+    The order of the mounts matters: the project comes after the empty `/tmp`, so that a
+    project below `/tmp` stays writable, and the hidden places come last.
 
     Args:
-        workspace: Workspace directory to bind in the probe.
-        network: Whether `--unshare-net` is omitted.
+        workspace: The project directory, writable and the working directory.
+        network: Whether the command reaches the network.
+        home: The user's home directory; None uses `Path.home()`.
 
     Returns:
-        `(True, "")` if the sandbox starts and exits 0, else `(False, reason)`.
+        The arguments up to and including "--".
+    """
+    project = str(workspace.resolve())
+    argv = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    argv += ["--bind", project, project]
+    for path in _hidden_paths(home or Path.home()):
+        if str(path) == project:
+            continue
+        hide = ["--tmpfs"] if path.is_dir() else ["--ro-bind", "/dev/null"]
+        argv += [*hide, str(path)]
+    argv += ["--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session"]
+    if not network:
+        argv.append("--unshare-net")
+    return [*argv, "--chdir", project, "--"]
+
+
+def sandbox_problem(workspace: Path, *, network: bool) -> str:
+    """Say why bubblewrap cannot start the sandbox of a project on this machine.
+
+    Side effect: starts `true` in that sandbox, for at most ten seconds.
+
+    Args:
+        workspace: The project directory.
+        network: As for `sandbox_prefix`.
+
+    Returns:
+        The reason; "" if the sandbox works.
     """
     if shutil.which("bwrap") is None:
-        return False, "bubblewrap (`bwrap`) is not installed"
-    prefix = sandbox_prefix(workspace, network=network)
+        return "bubblewrap (`bwrap`) is not installed"
+    argv = [*sandbox_prefix(workspace, network=network), "/bin/true"]
     try:
-        proc = subprocess.run(
-            [*prefix, "/bin/true"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=10, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
-    if proc.returncode == 0:
-        return True, ""
-    detail = (proc.stderr or proc.stdout).strip() or f"exit status {proc.returncode}"
-    return False, f"bubblewrap could not start a sandbox ({detail})"
+        return str(exc)
+    return "" if done.returncode == 0 else f"bubblewrap failed: {done.stderr.strip()}"
 
 
-def _truncate(text: str) -> str:
-    """Truncate command output to `MAX_OUTPUT_CHARS` with a clear suffix.
+class _Output:
+    """The beginning and the end of a command's output; the middle of a long one is dropped."""
 
-    Args:
-        text: Combined stdout/stderr text.
+    def __init__(self) -> None:
+        """Start empty."""
+        self._head = bytearray()
+        self._tail = bytearray()
+        self._size = 0
 
-    Returns:
-        Original or truncated text.
-    """
-    if len(text) <= MAX_OUTPUT_CHARS:
-        return text
-    omitted = len(text) - MAX_OUTPUT_CHARS
-    return text[:MAX_OUTPUT_CHARS] + f"\n... [output truncated: {omitted} characters omitted]"
+    def add(self, chunk: bytes) -> None:
+        """Take the next piece of the output.
 
+        Args:
+            chunk: The bytes.
+        """
+        self._size += len(chunk)
+        room = OUTPUT_HEAD_BYTES - len(self._head)
+        self._head += chunk[:room]
+        self._tail += chunk[room:]
+        del self._tail[:-OUTPUT_TAIL_BYTES]
 
-def _kill_process_group(pid: int) -> None:
-    """Terminate a child process group cleanly (SIGTERM then SIGKILL fallback).
+    def text(self) -> str:
+        """Give the output as text.
 
-    Args:
-        pid: Process group leader PID.
-    """
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    except PermissionError:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-        return
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except OSError:
-        pass
+        Returns:
+            All of it, or its beginning and end with a line between them that says how many
+            bytes are missing.
+        """
+        missing = self._size - len(self._head) - len(self._tail)
+        gap = f"\n... [{missing} bytes of output left out] ...\n" if missing else ""
+        head, tail = (part.decode("utf-8", errors="replace") for part in (self._head, self._tail))
+        return f"{head}{gap}{tail}"
 
 
 async def run_shell_command(
     command: str,
     workspace: Path,
     *,
-    sandbox_available: bool,
-    sandbox_requested: bool,
-    sandbox_fail_if_unavailable: bool,
-    sandbox_reason: str = "",
-    network: bool = False,
-    env: Mapping[str, str] | None = None,
-    timeout_s: float = 120.0,
+    env: Mapping[str, str],
+    prefix: list[str],
+    timeout_s: float,
 ) -> tuple[int, str]:
-    """Execute one shell command asynchronously with sandboxing, timeout, and cancel cleanup.
+    """Run one command of the agent and wait for its end.
+
+    The command has a process group of its own. The whole group is killed when the time is up
+    or this call is cancelled.
 
     Args:
-        command: Bash command string.
-        workspace: Working directory (and read-write bind mount when sandboxed).
-        sandbox_available: Result of `probe_sandbox`.
-        sandbox_requested: Whether `pydantic_ai.sandbox` is enabled.
-        sandbox_fail_if_unavailable: Whether to refuse execution when sandbox cannot start.
-        sandbox_reason: Diagnostic from `probe_sandbox` when unavailable.
-        network: Allow network inside `bwrap` when True.
-        env: Sanitized environment from `clean_shell_env`.
-        timeout_s: Maximum execution duration in seconds.
+        command: The command line for bash.
+        workspace: The working directory.
+        env: The environment (`clean_shell_env`).
+        prefix: What to put in front (`sandbox_prefix`); [] runs the command directly.
+        timeout_s: The longest it may take, in seconds.
 
     Returns:
-        `(exit_code, combined_output)`.
+        The exit status (124 when the time was up) and what it wrote to stdout and stderr
+        (`_Output`).
     """
-    if sandbox_requested and not sandbox_available and sandbox_fail_if_unavailable:
-        why = sandbox_reason or "bubblewrap sandbox is unavailable"
-        return 126, f"Refused to run command: {why} (pydantic_ai.sandbox_fail_if_unavailable=true)."
-
-    bash_argv = ["/bin/bash", "--noprofile", "--norc", "-c", command]
-    argv = (
-        [*sandbox_prefix(workspace, network=network), *bash_argv]
-        if (sandbox_requested and sandbox_available)
-        else bash_argv
-    )
-    proc_env = dict(env) if env is not None else clean_shell_env()
-
     proc = await anyio.open_process(
-        argv,
-        cwd=str(workspace),
-        env=proc_env,
+        [*prefix, "/bin/bash", "--noprofile", "--norc", "-c", command],
+        cwd=workspace,
+        env=env,
         stderr=subprocess.STDOUT,
         start_new_session=True,
     )
-    chunks: list[bytes] = []
-
-    async def _collect() -> int:
-        """Read combined output until EOF and wait for the process exit code.
-
-        Returns:
-            Process exit code.
-        """
-        assert proc.stdout is not None
-        async for chunk in proc.stdout:
-            chunks.append(chunk)
-        return await proc.wait()
-
-    timed_out = False
-    exit_code = 1
+    assert proc.stdout is not None
+    output = _Output()
+    status: int | None = None
     try:
-        with anyio.move_on_after(max(1.0, float(timeout_s))) as scope:
-            exit_code = await _collect()
-        if scope.cancelled_caught:
-            timed_out = True
-            _kill_process_group(proc.pid)
-            with anyio.move_on_after(2.0):
-                await proc.wait()
-    except anyio.get_cancelled_exc_class():
-        with anyio.CancelScope(shield=True):
-            _kill_process_group(proc.pid)
-            with anyio.move_on_after(2.0):
-                await proc.wait()
-        raise
+        with anyio.move_on_after(timeout_s):
+            async for chunk in proc.stdout:
+                output.add(chunk)
+            status = await proc.wait()
     finally:
-        await proc.aclose()
-
-    output = b"".join(chunks).decode("utf-8", errors="replace")
-    if timed_out:
-        output = (output + f"\n[command timed out after {timeout_s:g}s]").strip()
-        return 124, _truncate(output)
-    return exit_code, _truncate(output)
+        if status is None:
+            with anyio.CancelScope(shield=True):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+        with anyio.CancelScope(shield=True):
+            await proc.aclose()
+    if status is None:
+        return 124, f"{output.text()}\n[stopped after {timeout_s:g} s]".strip()
+    return status, output.text()

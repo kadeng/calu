@@ -1,4 +1,8 @@
-"""Unit tests for `AntigravityRunner` and `AntigravityHarness` against the scripted ACP server."""
+"""The Antigravity runner against `agy acp` played from a script, with calu's real hook command.
+
+`test-scenarios/harness/antigravity/fake_acp_server.py` says what the played program does and
+how that was measured. The tests start it and the hook as processes and write below `tmp_path`.
+"""
 
 from __future__ import annotations
 
@@ -10,306 +14,453 @@ from typing import Any
 import anyio
 import pytest
 
-from calu.checkers.model import Step, SubagentResult
+from calu.checkers.model import Step
 from calu.config import Config
 from calu.harness import registry as harness_registry
+from calu.harness.adapters.antigravity import acp_runner
 from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
 from calu.harness.adapters.antigravity.config import AntigravityConfig
 from calu.harness.api import (
     NOT_FROM_USER,
     Fork,
     ForkRefused,
-    GateResult,
     HumanAnswer,
     ModelChangeFailed,
     PermissionModeChangeFailed,
     SideQuestionFailed,
     StartRefused,
-    Verdict,
 )
 from calu.protocol.messages import (
+    AgentsUpdate,
     AssistantText,
     Event,
+    Log,
     ToolResult,
     ToolUse,
     TurnResult,
     UserInput,
 )
+from tests.unit.harness_running import Gate, Running, started
 
 pytestmark = pytest.mark.anyio
 
-_FAKE_ACP_SERVER = (
-    Path(__file__).resolve().parents[2]
-    / "test-scenarios"
-    / "harness"
-    / "antigravity"
-    / "fake_acp_server.py"
+SERVER = (
+    Path(__file__).resolve().parents[2] / "test-scenarios/harness/antigravity/fake_acp_server.py"
 )
 
 
-class _RecordingGate:
-    """`ToolGate` test double recording every hook and second-gate invocation."""
+def play(project: Path, *turns: list[dict[str, Any]], **script: Any) -> AntigravityRunner:
+    """Make a runner whose `agy` plays a script.
 
-    def __init__(
-        self,
-        *,
-        verdict: Verdict = Verdict.ALLOW,
-        reason: str = "blocked",
-        context: str = "",
-        write_set_note: str = "",
-        subagent_note: str = "",
-    ) -> None:
-        self.verdict = verdict
-        self.reason = reason
-        self.context = context
-        self.write_set_note = write_set_note
-        self.subagent_note = subagent_note
-        self.pre: list[Step] = []
-        self.asked: list[Step] = []
-        self.write_sets: list[Step] = []
-        self.succeeded: list[Step] = []
-        self.subagent_results: list[SubagentResult] = []
+    Args:
+        project: The project directory; the script is written into it.
+        *turns: The actions of each turn.
+        **script: Other fields of the script; `config` is the runner's configuration and
+            `system_append` its addition to the system prompt.
 
-    async def pre_tool_use(self, step: Step) -> GateResult:
-        self.pre.append(step)
-        return GateResult(self.verdict, reason=self.reason, context=self.context)
-
-    async def ask(self, step: Step) -> HumanAnswer:
-        self.asked.append(step)
-        return HumanAnswer(allow=True)
-
-    async def review_write_set(self, step: Step) -> str:
-        self.write_sets.append(step)
-        return self.write_set_note
-
-    async def tool_succeeded(self, step: Step) -> None:
-        self.succeeded.append(step)
-
-    async def review_subagent_result(self, result: SubagentResult) -> str:
-        self.subagent_results.append(result)
-        return self.subagent_note
+    Returns:
+        The runner.
+    """
+    config = script.pop("config", AntigravityConfig())
+    path = project / "script.json"
+    path.write_text(json.dumps({"turns": turns, **script}), encoding="utf-8")
+    return AntigravityRunner(project, config, command=[sys.executable, str(SERVER), str(path)])
 
 
-def _runner_for_script(workspace: Path, script: dict[str, Any]) -> AntigravityRunner:
-    path = workspace / "script.json"
-    path.write_text(json.dumps(script), encoding="utf-8")
-    return AntigravityRunner(
-        workspace,
-        AntigravityConfig(),
-        command=[sys.executable, str(_FAKE_ACP_SERVER), str(path)],
-    )
+def shell(command: str = "true", **more: Any) -> dict[str, Any]:
+    """Script a shell command.
+
+    Args:
+        command: The command line.
+        **more: Other fields of the action.
+
+    Returns:
+        The action.
+    """
+    return {"tool": "run_command", "input": {"CommandLine": command}, **more}
 
 
-async def _wait_turns(events: list[Event], count: int) -> None:
-    with anyio.fail_after(10.0):
-        while sum(1 for e in events if isinstance(e, TurnResult)) < count:
-            await anyio.sleep(0.01)
+def said(session: Running[AntigravityRunner]) -> list[str]:
+    """Return what the agent wrote, one entry per finished text.
+
+    Args:
+        session: The session.
+
+    Returns:
+        The texts, in order.
+    """
+    return [event.text for event in session.of(AssistantText)]
 
 
-async def test_second_gate_fails_closed_when_hook_is_skipped(tmp_path: Path) -> None:
-    """When `PreToolUse` does not run (e.g. crash/disabled hook), ACP permission runs `ToolGate`."""
-    runner = _runner_for_script(
+async def test_a_turn_is_reported_in_order_however_slow_the_session_is(tmp_path: Path) -> None:
+    """The session takes 50 ms for every event, longer than the program between two of them.
+    Text, call, result and text still arrive in the order they happened, and the turn's result
+    is the last text (R8, R35)."""
+    runner = play(
         tmp_path,
-        {
-            "turns": [
-                [
-                    {
-                        "tool": "run_command",
-                        "input": {"CommandLine": "rm -rf /tmp/x"},
-                        "writes": {"ran.txt": "bad"},
-                        "skip_hook": True,
-                    },
-                    {"text": "done"},
-                ]
-            ]
-        },
+        [{"text": "Looking"}, {"text": " now."}, shell(result="a.py"), {"text": "One file."}],
     )
-    gate = _RecordingGate(verdict=Verdict.DENY, reason="blocked by second gate")
-    events: list[Event] = []
 
-    async def sink(event: Event) -> None:
-        events.append(event)
+    async def slowly(_event: Event, _runner: AntigravityRunner) -> None:
+        """Take as long as a database write on a busy machine."""
+        await anyio.sleep(0.05)
 
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(runner.run, gate, sink)
-        await runner.wait_ready()
+    async with started(runner, on_event=slowly) as session:
         await runner.send("go", "later")
-        await _wait_turns(events, 1)
-        await runner.stop()
+        await session.turns(1)
+    kinds = [
+        type(event).__name__
+        for event in session.events
+        if isinstance(event, UserInput | AssistantText | ToolUse | ToolResult | TurnResult)
+    ]
+    assert kinds == [
+        *("UserInput", "AssistantText", "ToolUse", "ToolResult", "AssistantText", "TurnResult")
+    ]
+    assert said(session) == ["Looking now.", "One file."]
+    assert session.of(TurnResult)[0].result == "One file."
 
-    assert len(gate.pre) == 1
-    assert gate.pre[0].harness == "antigravity"
+
+async def test_a_command_is_reviewed_and_an_edit_reported_before_the_result(
+    tmp_path: Path,
+) -> None:
+    """The session measures what a call wrote, and gives its locks back, when it hears of the
+    result, so the gate has to come first. The remark on the command reaches the model with
+    its next call."""
+    edit = {"Path": "a.py", "Target": "a", "Replacement": "b"}
+    runner = play(tmp_path, [shell(), {"tool": "edit_file", "input": edit}, {"text": "$NOTES"}])
+    gate = Gate(write_set_note="about the files")
+
+    async def note_result(event: Event, _runner: AntigravityRunner) -> None:
+        """Record in the gate's list when the session hears of a result."""
+        if isinstance(event, ToolResult):
+            gate.seen.append("result")
+
+    async with started(runner, gate, on_event=note_result) as session:
+        await runner.send("go", "later")
+        await session.turns(1)
+    assert gate.seen == [
+        *("pre:run_command", "review:run_command", "result"),
+        *("pre:edit_file", "succeeded:edit_file", "result"),
+    ]
+    assert said(session) == ["about the files"]
+    assert [event.text for event in session.of(UserInput)] == ["go", "about the files"]
+
+
+@pytest.mark.parametrize("skip_hook", [False, True])
+@pytest.mark.parametrize("by", ["checker", "person"])
+async def test_a_refused_call_does_not_run(tmp_path: Path, by: str, skip_hook: bool) -> None:
+    """Refused by the checkers or by a person, in the hook or, when the hook did not run, over
+    ACP. Either way the file is not written, the gate was asked once, and the model reads why."""
+    runner = play(
+        tmp_path,
+        [shell(writes={"ran.txt": "x"}, skip_hook=skip_hook), {"text": "$NOTES"}],
+    )
+    gate = Gate(
+        denied={"run_command"} if by == "checker" else set(),
+        asked={"run_command"},
+        answer=HumanAnswer(allow=False, message="please not"),
+    )
+    reason = "not this one" if by == "checker" else "please not"
+    async with started(runner, gate) as session:
+        await runner.send("go", "later")
+        await session.turns(1)
+    assert len(gate.steps) == 1 and gate.steps[0].harness == "antigravity"
     assert not (tmp_path / "ran.txt").exists()
-    results = [e for e in events if isinstance(e, ToolResult)]
-    assert len(results) == 1 and results[0].is_error
+    (result,) = session.of(ToolResult)
+    assert result.is_error
+    told = said(session)[0] if skip_hook else result.content
+    assert reason in told
 
 
-async def test_subagent_tool_call_correlates_without_double_gating_and_reviews_report(
-    tmp_path: Path,
-) -> None:
-    """Subagent `<cid>:<call_id>` matches hook approval once; child report is reviewed."""
-    runner = _runner_for_script(
+async def test_an_approval_lets_a_call_run_once(tmp_path: Path) -> None:
+    """Two calls with the same id, the second without its hook: the first approval is used
+    up, so the gate judges the second call too, and refuses it."""
+    runner = play(
         tmp_path,
-        {
-            "session_id": "root-1",
-            "turns": [
-                [
-                    {
-                        "tool": "read_file",
-                        "input": {"Path": str(tmp_path / "a.py")},
-                        "child_cid": "child-9",
-                        "call_id": "c_read",
-                        "result": "x = 1",
-                    },
-                    {
-                        "tool": "send_message",
-                        "input": {"Recipient": "root-1", "Message": "Subagent findings."},
-                        "child_cid": "child-9",
-                        "call_id": "c_msg",
-                        "ask_permission": False,
-                    },
-                    {"text": "$INJECTED"},
-                ]
-            ],
-        },
+        [
+            shell("one", call_id="c", writes={"one.txt": "x"}),
+            shell("two", call_id="c", writes={"two.txt": "x"}, skip_hook=True),
+        ],
     )
-    gate = _RecordingGate(verdict=Verdict.ALLOW, subagent_note="Checker note on report")
-    events: list[Event] = []
+    gate = Gate()
 
-    async def sink(event: Event) -> None:
-        events.append(event)
+    async def refuse_the_second(step: Step) -> None:
+        """Deny every call after the first."""
+        if len(gate.steps) > 1:
+            gate.denied = {step.tool_name}
 
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(runner.run, gate, sink)
-        await runner.wait_ready()
-        await runner.send("investigate", "later")
-        await _wait_turns(events, 1)
-        await runner.stop()
+    gate.during = refuse_the_second
+    async with started(runner, gate) as session:
+        await runner.send("go", "later")
+        await session.turns(1)
+    assert [step.tool_input["CommandLine"] for step in gate.steps] == ["one", "two"]
+    assert (tmp_path / "one.txt").exists() and not (tmp_path / "two.txt").exists()
 
-    # Hook approved read_file once, ACP strict permission consumed it without calling gate twice!
-    assert [s.tool_name for s in gate.pre] == ["read_file", "send_message"]
-    assert all(s.agent_id == "child-9" for s in gate.pre)
-    assert len(gate.subagent_results) == 1
-    assert gate.subagent_results[0].result == "Subagent findings."
-    assert any(isinstance(e, ToolUse) and e.agent_id == "child-9" for e in events)
-    # The review note was delivered via PreInvocation and emitted as NOT_FROM_USER!
-    assert any(
-        isinstance(e, UserInput)
-        and e.source == NOT_FROM_USER
-        and "Checker note on report" in e.text
-        for e in events
+
+async def test_a_persons_note_and_a_checkers_remark_reach_the_agent(tmp_path: Path) -> None:
+    """A remark on an approved call, the note of the person who approved one, and a note for
+    the main agent all come with the next model call. Only the last is a message of its own."""
+    runner = play(tmp_path, [shell(), {"tool": "write_file", "input": {}}, {"text": "$NOTES"}])
+    gate = Gate(
+        context="a remark",
+        main_note="for the main agent",
+        asked={"write_file"},
+        answer=HumanAnswer(allow=True, note="only this once"),
     )
-    texts = [e.text for e in events if isinstance(e, AssistantText)]
-    assert any("Checker note on report" in t for t in texts)
+    async with started(runner, gate) as session:
+        await runner.send("go", "later")
+        await session.turns(1)
+    assert said(session) == ["for the main agent|a remark|only this once"]
+    sources = [(event.text, event.source) for event in session.of(UserInput)]
+    assert sources == [("go", "user"), ("for the main agent", NOT_FROM_USER)]
 
 
-async def test_post_tool_use_routes_command_to_write_set_and_edit_to_succeeded(
-    tmp_path: Path,
-) -> None:
-    """`PostToolUse` routes `run_command` to write-sets and `edit_file` to `tool_succeeded`."""
-    runner = _runner_for_script(
+async def test_a_message_sent_now_steers_the_turn_without_ending_it(tmp_path: Path) -> None:
+    """`agy` answers the first prompt at once when a second one comes. The turn goes on, so
+    the session must not hear that it ended before the work is done. A note sent meanwhile
+    comes with the next model call, a message for later has a turn of its own."""
+    runner = play(
         tmp_path,
-        {
-            "turns": [
-                [
-                    {"tool": "run_command", "input": {"CommandLine": "echo hi"}, "result": "hi"},
-                    {
-                        "tool": "edit_file",
-                        "input": {
-                            "Path": str(tmp_path / "a.py"),
-                            "Target": "a",
-                            "Replacement": "b",
-                        },
-                        "result": "ok",
-                    },
-                    {"text": "$INJECTED"},
-                ]
-            ]
-        },
+        [{"until": "sent"}, shell(), {"text": "$PROMPTS / $NOTES"}, {"text": "$NOTES"}],
+        [{"text": "second turn"}],
     )
-    gate = _RecordingGate(verdict=Verdict.PASS, write_set_note="Write-set remark")
-    events: list[Event] = []
+    async with started(runner) as session:
+        await runner.send("work", "later")
+        await runner.send("queued", "later")
+        while not session.of(UserInput):
+            await anyio.sleep(0.005)
+        await runner.send("also this", "next")
+        await runner.send_note("a note")
+        (tmp_path / "sent").touch()
+        await session.turns(2)
+    shown = [
+        "-- end --" if isinstance(event, TurnResult) else event.text
+        for event in session.events
+        if isinstance(event, UserInput | AssistantText | TurnResult)
+    ]
+    assert shown == [
+        *("work", "also this", "a note", "$PROMPTS / $NOTESa note", "-- end --"),
+        *("queued", "second turn", "-- end --"),
+    ]
 
-    async def sink(event: Event) -> None:
-        events.append(event)
 
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(runner.run, gate, sink)
-        await runner.wait_ready()
-        await runner.send("do work", "later")
-        await _wait_turns(events, 1)
-        await runner.stop()
+async def test_a_note_after_the_last_model_call_starts_a_turn(tmp_path: Path) -> None:
+    """A review can finish when the model has already answered. Its note is not left lying
+    until the user writes again (R9)."""
+    runner = play(tmp_path, [{"text": "done"}, {"until": "sent"}], [{"text": "I see."}])
+    async with started(runner) as session:
+        await runner.send("work", "later")
+        while not session.of(UserInput):
+            await anyio.sleep(0.005)
+        await anyio.sleep(0.3)  # past the model call's hook
+        await runner.send_note("a late note")
+        (tmp_path / "sent").touch()
+        await session.turns(2)
+    assert [event.text for event in session.of(UserInput)] == ["work", "a late note"]
+    assert session.of(UserInput)[1].source == NOT_FROM_USER
 
-    assert [s.tool_name for s in gate.write_sets] == ["run_command"]
-    assert [s.tool_name for s in gate.succeeded] == ["edit_file"]
-    texts = [e.text for e in events if isinstance(e, AssistantText)]
-    assert any("Write-set remark" in t for t in texts)
+
+async def test_an_interrupt_ends_the_wait_for_a_person(tmp_path: Path) -> None:
+    """The user interrupts while a call waits for a decision. The question is dropped, the
+    call does not run, and the next message starts a turn."""
+    runner = play(tmp_path, [shell(writes={"ran.txt": "x"})], [{"text": "after"}])
+    waiting, dropped = anyio.Event(), anyio.Event()
+
+    async def wait_for_ever(_step: Step) -> None:
+        """Play a person who does not answer."""
+        waiting.set()
+        try:
+            await anyio.sleep_forever()
+        finally:
+            dropped.set()
+
+    async with started(runner, Gate(during=wait_for_ever)) as session:
+        await runner.send("work", "later")
+        with anyio.fail_after(10):
+            await waiting.wait()
+            await runner.interrupt()
+            await dropped.wait()
+        await session.turns(1)
+        assert session.of(TurnResult)[0].subtype == "interrupted"
+        await runner.send("go on", "later")
+        await session.turns(2)
+    assert not (tmp_path / "ran.txt").exists()
+    assert said(session) == ["after"]
 
 
-async def test_control_methods_interrupt_set_model_and_unsupported_capabilities(
-    tmp_path: Path,
-) -> None:
-    """Interrupt cancels a turn; `set_model` switches or fails; unsupported ops raise cleanly."""
-    runner = _runner_for_script(
+async def test_a_subagent_is_listed_with_its_task_and_its_calls(tmp_path: Path) -> None:
+    """The subagent is known by the id of the call that started it, as with Claude Code, and
+    its calls carry that id. It is running until its Stop hook, and the gate judges each of
+    its calls once (R10)."""
+    task = {"Role": "Reader", "TypeName": "research", "Prompt": "Read a.py"}
+    runner = play(
         tmp_path,
-        {
-            "models": ["gemini-4-hydrogen-low", "gemini-4-neon-low"],
-            "turns": [[{"sleep": 10}, {"text": "never"}], [{"text": "after"}]],
-        },
+        [
+            {
+                "tool": "invoke_subagent",
+                "input": task,
+                "call_id": "start",
+                "result": 'started: {"conversationId": "child"}',
+            },
+            {
+                "tool": "read_file",
+                "input": {"Path": "a.py"},
+                "agent": "child",
+                "call_id": "read",
+            },
+            {
+                "tool": "send_message",
+                "input": {"Recipient": "root", "Message": "Nothing odd."},
+                "agent": "child",
+                "call_id": "report",
+            },
+            {"stop": "child"},
+        ],
+        session_id="root",
     )
-    events: list[Event] = []
+    gate = Gate()
+    async with started(runner, gate) as session:
+        await runner.send("look", "later")
+        await session.turns(1)
+    assert [(step.tool_name, step.agent_id) for step in gate.steps] == [
+        ("invoke_subagent", None),
+        ("read_file", "start"),
+        ("send_message", "start"),
+    ]
+    assert {event.name: event.agent_id for event in session.of(ToolUse)} == {
+        "invoke_subagent": None,
+        "read_file": "start",
+        "send_message": "start",
+    }
+    updates = [event.agents[0] for event in session.of(AgentsUpdate)]
+    assert [agent.status for agent in updates] == ["running", "completed"]
+    assert (updates[0].agent_id, updates[0].description) == ("start", "Reader")
+    assert updates[0].task == "Read a.py"
+    assert session.of(TurnResult)[0].background_tasks == 0
 
-    async def sink(event: Event) -> None:
-        events.append(event)
 
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(runner.run, _RecordingGate(), sink)
-        await runner.wait_ready()
-        assert runner.capabilities.models == ("gemini-4-hydrogen-low", "gemini-4-neon-low")
+async def test_a_resume_shows_no_old_text_as_new(tmp_path: Path) -> None:
+    """`session/load` would send the old conversation again, and the session would record it
+    as happening now (R6). A fork gets an id of its own; one before a turn is refused."""
+    runner = play(tmp_path, [{"text": "new text"}])
+    async with started(runner, resume_id="earlier") as session:
+        assert runner.session_id == "earlier"
+        await runner.send("go on", "later")
+        await session.turns(1)
+    assert said(session) == ["new text"]
 
-        await runner.set_model("gemini-4-neon-low")
-        with pytest.raises(ModelChangeFailed):
-            await runner.set_model("nonexistent-model")
+    copy = play(tmp_path, [{"text": "copy"}])
+    async with started(copy, resume_id="earlier", fork=Fork()):
+        assert copy.session_id == "earlier-fork"
+    with pytest.raises(ForkRefused):
+        await play(tmp_path).run(Gate(), _ignore, "earlier", Fork(before_turn=2))
+
+
+async def test_the_settings_reach_the_program(tmp_path: Path) -> None:
+    """The model and the thinking level are set. One that `agy` refuses is a warning and not
+    the end of the session. What the model offers is what the clients can choose from."""
+    config = AntigravityConfig(model="neon", effort="max")
+    runner = play(
+        tmp_path, [{"text": "ok"}], config=config, models=["low", "neon"], levels=["low", "high"]
+    )
+    async with started(runner) as session:
+        assert runner.capabilities.models == ("low", "neon")
+        assert runner.capabilities.efforts == ("low", "high")
+        (warning,) = session.of(Log)
+        assert "refused effort 'max'" in warning.message
+        await runner.set_model("low")
+        with pytest.raises(ModelChangeFailed, match="unknown model"):
+            await runner.set_model("other")
         with pytest.raises(SideQuestionFailed):
-            await runner.side_question("hi")
+            await runner.side_question("status?")
         with pytest.raises(PermissionModeChangeFailed):
             await runner.set_mode("auto")
 
-        await runner.send("slow", "later")
-        await anyio.sleep(0.1)
-        await runner.interrupt()
-        await _wait_turns(events, 1)
-        await runner.stop()
+
+async def test_a_blank_line_on_stderr_does_not_stop_the_reading(tmp_path: Path) -> None:
+    """After a blank line calu read no more, and the program stood still once the pipe was
+    full (R7)."""
+    noise = "\n" + "x" * 99 + "\n"
+    runner = play(tmp_path, [{"stderr": noise * 3000}, {"text": "still here"}])
+    async with started(runner) as session:
+        await runner.send("go", "later")
+        await session.turns(1)
+    assert said(session) == ["still here"]
 
 
-async def test_fork_at_turn_is_refused_and_untested_version_rejected(tmp_path: Path) -> None:
-    """`fork.before_turn` raises `ForkRefused`; untested CLI versions raise `StartRefused`."""
-    runner = _runner_for_script(tmp_path, {"version": "9.9.0", "turns": []})
-    with pytest.raises(ForkRefused):
-        await runner.run(
-            _RecordingGate(),
-            lambda e: anyio.lowlevel.checkpoint(),  # type: ignore[arg-type,return-value]
-            resume_id="prev-1",
-            fork=Fork(before_turn=2),
-        )
+async def test_a_program_that_ends_by_itself_says_why(tmp_path: Path) -> None:
+    """The error names the last lines it wrote."""
+    runner = play(tmp_path, exit_after_open=True)
+    with pytest.raises(RuntimeError, match=r"ended by itself.*said:\nlicence expired"):
+        await runner.run(Gate(), _ignore)
 
-    runner._check_version = True
+
+async def test_an_untested_version_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hooks of `agy` change between releases, so another version could run unchecked."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    script = tmp_path / "script.json"
+    script.write_text(json.dumps({"version": "9.9.0"}), encoding="utf-8")
+    program = tmp_path / "agy"
+    program.write_text(f"#!/bin/sh\nexec {sys.executable} {SERVER} {script}\n", encoding="utf-8")
+    program.chmod(0o755)
+    runner = AntigravityRunner(tmp_path, AntigravityConfig(cli_path=str(program)))
     with pytest.raises(StartRefused, match=r"9\.9\.0"):
-        await runner.run(
-            _RecordingGate(),
-            lambda e: anyio.lowlevel.checkpoint(),  # type: ignore[arg-type,return-value]
-        )
+        await runner.run(Gate(), _ignore)
+    gone = AntigravityRunner(tmp_path, AntigravityConfig(cli_path=str(tmp_path / "none")))
+    with pytest.raises(StartRefused, match="could not start"):
+        await gone.run(Gate(), _ignore)
 
 
-def test_antigravity_harness_is_registered_in_registry() -> None:
-    """`calu.harness.registry` exposes `antigravity` lazily with accurate metadata."""
-    assert "antigravity" in harness_registry.known()
+async def _ignore(_event: Event) -> None:
+    """Take an event and do nothing with it."""
+
+
+async def test_the_environment_and_the_prompt_the_program_gets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checkers' key and the hidden names are blank; the briefing goes into the prompt of
+    a new conversation."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret")
+    monkeypatch.setenv("MY_SECRET", "secret")
+    seen: dict[str, Any] = {}
+    real = acp_runner.Peer.request
+
+    async def record(self: Any, method: str, params: dict[str, Any]) -> Any:
+        """Remember a request's parameters."""
+        seen[method] = params
+        return await real(self, method, params)
+
+    monkeypatch.setattr(acp_runner.Peer, "request", record)
+    log = tmp_path / "env.json"
+    program = f"import json, os; json.dump(dict(os.environ), open({str(log)!r}, 'w'))"
+    runner = AntigravityRunner(
+        tmp_path,
+        AntigravityConfig(),
+        system_append="the briefing",
+        hidden_env=frozenset({"MY_SECRET"}),
+        command=[
+            sys.executable,
+            "-c",
+            f"{program}; exec(open({str(SERVER)!r}).read())",
+            "/dev/null",
+        ],
+    )
+    (tmp_path / "script.json").write_text("{}", encoding="utf-8")
+    runner._command = [*(runner._command or [])[:-1], str(tmp_path / "script.json")]
+    async with started(runner):
+        pass
+    env = json.loads(log.read_text(encoding="utf-8"))
+    assert (env["ANTHROPIC_API_KEY"], env["MY_SECRET"]) == ("", "")
+    append = {"systemPrompt": {"append": "the briefing"}}
+    assert seen["session/new"]["_meta"] == {"antigravity": append}
+
+
+def test_the_harness_is_registered(tmp_path: Path) -> None:
+    """Its names, its section of the settings, and the report level in the system prompt."""
     harness = harness_registry.get("antigravity")
-    assert harness.name == "antigravity"
-    assert harness.agent_name == "Antigravity"
-    assert harness.product_name == "Antigravity CLI"
-    cfg = Config(harness="antigravity")
-    assert harness.settings.agent(cfg).report_verbosity == "default"
-    updated = harness.settings.with_agent(cfg, model="gemini-4-hydrogen-low", effort="low")
-    assert updated.antigravity.model == "gemini-4-hydrogen-low"
-    assert updated.antigravity.effort == "low"
+    assert (harness.name, harness.product_name) == ("antigravity", "Antigravity CLI")
+    config = harness.settings.with_agent(Config(), model="neon", effort="low")
+    assert (config.antigravity.model, config.antigravity.effort) == ("neon", "low")
+    assert harness.settings.agent(config).report_verbosity == "default"

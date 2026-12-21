@@ -1,11 +1,17 @@
 """What Claude is told about calu (`calu.briefing`): the fixed briefing, and the note with
 the settings in force."""
 
-from calu.briefing import BRIEFING, settings_note
+import pytest
+
+from calu.briefing import briefing, settings_note
 from calu.config import AutoEscalate, ChangesConfig, Config, HonestyConfig
 from calu.decoys import DIRECTORY
 from calu.disguise import COVER, NAME
+from calu.harness import registry
 from calu.session.found_changes import LATE_NOTE
+from tests.unit.test_harness_golden_prompts import PROMPTS_DIR, assert_matches_golden
+
+CLAUDE = registry.get("claude")
 
 
 def flat(text: str) -> str:
@@ -26,8 +32,9 @@ def test_the_briefing_prepares_claude_for_every_setting_and_names_none() -> None
     user changes them during a session. It points to the settings note instead. It names calu
     by its cover name throughout and never by "calu" (requirement 82). It names the decoy
     folders."""
-    assert "\\\n" not in BRIEFING and "  \n" not in BRIEFING, "no line continuation"
-    text = flat(BRIEFING)
+    whole = briefing(CLAUDE)
+    assert "\\\n" not in whole and "  \n" not in whole, "no line continuation"
+    text = flat(whole)
     # Requirement 82: Claude reads the cover name for calu in the briefing (`calu.disguise`).
     assert text.startswith(f"# Supervision by {COVER}") and not NAME.search(text)
     assert "switch the checkers on and off, change their instructions" in text
@@ -56,11 +63,30 @@ def test_the_briefing_prepares_claude_for_every_setting_and_names_none() -> None
         assert claim not in text
 
 
+@pytest.mark.parametrize("name", registry.known())
+def test_the_briefing_of_each_harness_stays_as_it_is(name: str) -> None:
+    """The whole text, as the agent reads it but with a placeholder for the cover name, which
+    no file spells out. Claude's was the same before calu had other harnesses."""
+    text = briefing(registry.get(name)).replace(COVER, "{COVER}")
+    assert_matches_golden(PROMPTS_DIR / "briefing" / f"{name}.txt", text + "\n")
+
+
+@pytest.mark.parametrize("name", ["antigravity", "pydantic_ai"])
+def test_another_agent_is_not_told_it_were_claude_code(name: str) -> None:
+    """The briefing and the settings note name its own program and its own tools (R19)."""
+    harness = registry.get(name)
+    note = settings_note(Config(worktrees=False), harness)
+    for text in (briefing(harness), note):
+        assert not any(word in text for word in ("Claude", "Edit and Write", "EnterWorktree"))
+    assert harness.product_name in briefing(harness)
+    assert "edit_file and write_file" in note and "worktrees are switched off" in note
+
+
 def test_the_settings_note_says_what_holds_now() -> None:
     """One sentence per setting: the checkers, the timing of edit checks while they run,
     the honesty mode, the appeal only while it is offered, and whether git worktrees are
     allowed."""
-    default = settings_note(Config())
+    default = settings_note(Config(), CLAUDE)
     assert default.startswith(f"[{COVER}'s settings now]")
     assert "The checkers of tool calls run." in default
     assert "checked before it is written" in default
@@ -69,15 +95,16 @@ def test_the_settings_note_says_what_holds_now() -> None:
         Config(
             changes=ChangesConfig(check_edits="after"),
             honesty=HonestyConfig(mode="enforce"),
-        )
+        ),
+        CLAUDE,
     )
     assert "written at once and checked right afterwards" in after
     assert "every command that runs the project's code" in after
     assert "An appeal of honesty marks is offered" in after
-    no_appeal = settings_note(Config(honesty=HonestyConfig(mode="enforce", appeals_per_session=0)))
-    assert "appeal" not in no_appeal
-    unchecked = settings_note(Config(auto_escalate=AutoEscalate(unchecked=True)))
+    without = HonestyConfig(mode="enforce", appeals_per_session=0)
+    assert "appeal" not in settings_note(Config(honesty=without), CLAUDE)
+    unchecked = settings_note(Config(auto_escalate=AutoEscalate(unchecked=True)), CLAUDE)
     assert "No checker of tool calls runs" in unchecked and "Edit and Write" not in unchecked
     assert "Git worktrees are allowed" in default
-    off = settings_note(Config(worktrees=False))
+    off = settings_note(Config(worktrees=False), CLAUDE)
     assert "Git worktrees are switched off" in off and "allowed" not in off

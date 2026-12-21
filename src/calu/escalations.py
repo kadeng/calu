@@ -455,21 +455,16 @@ class EscalationDesk:
             escalation_id = str(db_id)
             esc = Escalation(step=step, reason=reason, source=source, db_id=db_id)
             decoded = step.call
-            primary_path = (
-                decoded.change.path
-                if decoded.change is not None and decoded.change.path
-                else (decoded.paths[0].path if decoded.paths else "")
-            )
             esc.request = EscalationRequest(
                 escalation_id=escalation_id,
-                questions=_questions(step),
+                questions=[question.for_clients() for question in decoded.questions],
                 tool_use_id=step.tool_use_id,
                 agent_id=step.agent_id,
                 tool_name=step.tool_name,
                 tool_input=step.tool_input,
                 kind=decoded.kind.value,
                 subject=decoded.subject,
-                path=primary_path,
+                path=decoded.path,
                 reason=reason,
                 rendered=rendered,
                 opened_at=datetime.now(UTC),
@@ -895,29 +890,3 @@ def _render_safely(step: Step, workspace: Path) -> str:
     except Exception:
         log.exception("rendering a step failed")
         return f"`{step.tool_name}` {step.tool_input!r}"
-
-
-def _questions(step: Step) -> list[dict[str, Any]]:
-    """Return the questions of a `ToolKind.QUESTION` call, for the client that shows them.
-
-    Args:
-        step: The tool call.
-
-    Returns:
-        List of question dicts in calu's neutral protocol shape (`header`, `question`,
-        `options`, `multiSelect`), or an empty list for any other tool.
-    """
-    from calu.harness.api import ToolKind
-
-    call = step.call
-    if call.kind is not ToolKind.QUESTION:
-        return []
-    return [
-        {
-            "header": q.header,
-            "question": q.question,
-            "options": [{"label": o.label, "description": o.description} for o in q.options],
-            "multiSelect": q.multi_select,
-        }
-        for q in call.questions
-    ]

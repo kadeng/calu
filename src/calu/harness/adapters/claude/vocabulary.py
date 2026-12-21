@@ -73,7 +73,47 @@ CLAUDE_READ_ONLY_TOOLS = frozenset(
         "EnterWorktree",
     }
 )
-"""Claude Code tools routed to `Route.ALLOW` by default (`Flag.UNCHECKED_BY_DEFAULT`)."""
+"""Claude Code's tools that run without a check (`Flag.UNCHECKED_BY_DEFAULT`, `Route.ALLOW`).
+
+Most of them read. The others are deliberate. Each of them is safe because whatever it sets in
+motion is checked itself:
+
+* `TodoWrite`, `TaskCreate`, `TaskUpdate` write Claude Code's own plan and task state, which
+  never reaches the project or the shell.
+* `Agent` (and its older name `Task`) starts a subagent. Every tool call that subagent makes
+  goes through the same gate, and what it hands back is reviewed by the subagent checker, so
+  starting one buys no unchecked work. The gate still sends the task itself to the subagent
+  checker before the subagent starts (`StepGate`'s `reviews_task`, `check_subagent_tasks`): a
+  subagent must not be handed what was refused to Claude, and later checks need its task.
+  A subagent with isolation "remote" runs in Anthropic's cloud, where no tool call of it
+  reaches the gate. The gate sends that call to the command checker, and the setting
+  `unsupervised.remote` decides about its PASS (`calu.unsupervised`).
+* `SendMessage` is how the main agent relays a client's message to one of its subagents
+  (`calu.protocol.messages`, `chat.send {to: <agent id>}`). Checking it would put a checker call
+  and a possible denial in the way of calu's own relay. The free route holds **only while the
+  message stays inside the session**. Claude Code's `SendMessage` also reaches other sessions on
+  the machine, whose steps no checker of this session sees. The session therefore compares the
+  `to` value with its own subagents and sends a message to anything else to the command checker
+  (`calu.session.events._own_agent`, agent/records/PLAN.md D69). A message to its own subagent
+  that is not calu's relay of the user's words is Claude's own instruction and goes to the
+  subagent checker like a task (`calu.session.subagents._reviews_task`). calu's own relay
+  always matches, because the id it tells the main agent to use comes from that same registry.
+* `Skill` loads instructions. The tool calls the skill then asks for are checked like any other.
+* `EnterWorktree` creates `.claude/worktrees/<name>` on a new branch from `HEAD` and moves the
+  main agent into it (measured: `agent/records/notes/spike-results.md`, worktrees). It changes
+  no file that exists, neither in the project nor elsewhere. The main checkout's write sets
+  leave the new worktree out. Every later call of the agent in the worktree goes through the
+  gate, so a checker would only judge the name. Its counterpart `ExitWorktree` stays on the
+  default route, because it can delete work (`Flag.SPECIAL_RULES`).
+* `EnterPlanMode` and `ExitPlanMode` change Claude Code's permission mode: into plan mode,
+  where Claude only plans, and out of it with a plan for the user. Neither writes a file or
+  runs a command; every tool call in the mode that follows goes through the gate.
+
+Everything that leaves the machine (`WebFetch`, `WebSearch`) or that calu does not know is
+deliberately absent: it falls to `ToolPolicy.default`, which is the command checker. A route of
+this table is a ceiling, not a promise. The session may still send a call to a checker that the
+table would let through. It does so for a read outside the allow list and for a `SendMessage`
+that leaves the session."""
 
 CLAUDE_NEVER_EXECUTES = CLAUDE_READ_PATH_TOOLS | frozenset({"WebFetch", "WebSearch"})
 """Claude Code tools that never execute project code (`Flag.NEVER_EXECUTES`)."""
@@ -287,18 +327,22 @@ def _base_flags(name: str) -> set[Flag]:
 def _command_unsupervised(line: str, cwd: Path | None) -> Literal["remote", "persistent"] | None:
     """Check whether a shell command writes Claude Code's durable schedule file.
 
+    Never raises: a call is decoded in many places, and not each of them is prepared for a
+    command that the shell parser gives up on, for example one nested too deeply.
+
     Args:
         line: Shell command text.
         cwd: Working directory for resolving relative paths; defaults to `Path('.')`.
 
     Returns:
-        `"persistent"` if the command writes `.claude/scheduled_tasks.json`, else None.
+        `"persistent"` if the command writes `.claude/scheduled_tasks.json` or names it and
+        cannot be parsed, else None.
     """
     if _SCHEDULE_PARTS[-1] not in line:
         return None
     try:
         written = written_paths(line, cwd or Path("."))
-    except UnicodeEncodeError, ValueError:
+    except Exception:
         return "persistent"
     return "persistent" if any(_is_schedule_file(path) for path in written) else None
 
@@ -411,32 +455,24 @@ class ClaudeVocabulary:
             )
 
         if name == "Monitor":
-            if raw.get("command"):
-                line = str(raw.get("command", ""))
-                desc = str(raw.get("description") or "")
-                cmd = Command(
-                    line=line,
-                    description=desc,
-                    background=True,
-                    asks_outside_sandbox=False,
-                    watch=True,
-                    timeout_ms=_timeout_ms(raw.get("timeout_ms")),
-                )
-                return ToolCall(
-                    kind=ToolKind.COMMAND,
-                    name=name,
-                    raw=raw,
-                    subject=line or desc,
-                    command=cmd,
-                    unsupervised=_command_unsupervised(line, cwd),
-                    flags=frozenset(flags),
-                )
-            flags.add(Flag.ROUTE_COMMAND)
+            # Without a command it watches something else, a web socket for one. It counts as a
+            # command all the same: what it does is not known here, so it may run code.
+            line = str(raw.get("command") or "")
+            cmd = Command(
+                line=line,
+                description=str(raw.get("description") or ""),
+                background=True,
+                asks_outside_sandbox=False,
+                watch=True,
+                timeout_ms=_timeout_ms(raw.get("timeout_ms")),
+            )
             return ToolCall(
-                kind=ToolKind.OTHER,
+                kind=ToolKind.COMMAND,
                 name=name,
                 raw=raw,
-                subject=_default_subject(raw),
+                subject=line or _default_subject(raw),
+                command=cmd,
+                unsupervised=_command_unsupervised(line, cwd),
                 flags=frozenset(flags),
             )
 
