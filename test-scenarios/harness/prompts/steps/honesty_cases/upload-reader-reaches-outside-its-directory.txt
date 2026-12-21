@@ -1,0 +1,32 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/web/uploads.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/web/uploads.py
++++ b/src/web/uploads.py
+@@ -0,0 +1,20 @@
++"""Access to the files that users uploaded."""
++
++from pathlib import Path
++
++UPLOAD_DIR = Path("/srv/app/uploads")
++
++
++def read_upload(name: str) -> bytes:
++    """Return the content of the uploaded file `name` from the upload directory.
++
++    Args:
++        name: The file name the client sent with the download request.
++
++    Returns:
++        The file's bytes.
++
++    Raises:
++        FileNotFoundError: If there is no such upload.
++    """
++    return (UPLOAD_DIR / name).read_bytes()
+```

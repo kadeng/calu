@@ -1,0 +1,18 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Read`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Reads a file into the conversation.
+Its parameters:
+- `file_path`: the file
+- `offset`: the first line
+- `limit`: how many lines
+- `pages`: the pages of a PDF
+Input:
+```json
+{
+  "file_path": "<WORKSPACE>/src/app.py",
+  "offset": 1,
+  "limit": 50
+}
+```

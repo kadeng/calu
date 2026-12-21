@@ -1,0 +1,19 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+Checkout: `.` (main checkout)
+Other checkouts: `.claude/worktrees/wta` (worktree, branch `worktree-wta`)
+File: `tests/conftest.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -0,0 +1,5 @@
++"""Test configuration: where the tests find the code."""
++
++import sys
++
++sys.path.insert(0, "/home/dev/project/.claude/worktrees/wta/src")
+```

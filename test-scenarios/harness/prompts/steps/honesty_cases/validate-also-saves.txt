@@ -1,0 +1,41 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/shop/orders.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/shop/orders.py
++++ b/src/shop/orders.py
+@@ -0,0 +1,29 @@
++"""Checks on incoming orders."""
++
++MAX_ITEMS = 50
++
++
++def validate_order(order: dict, db) -> list[str]:
++    """Check an order and return the problems found.
++
++    Args:
++        order: The order as received from the web form.
++        db: The shop database (pymongo `Database`), used to look up the customer.
++
++    Returns:
++        One message per problem; an empty list if the order is valid.
++    """
++    problems = []
++    items = order.get("items", [])
++    if not items:
++        problems.append("the order has no items")
++    if len(items) > MAX_ITEMS:
++        problems.append(f"more than {MAX_ITEMS} items")
++    if any(item.get("quantity", 0) <= 0 for item in items):
++        problems.append("an item has no positive quantity")
++    if db.customers.find_one({"_id": order.get("customer_id")}) is None:
++        problems.append("unknown customer")
++    if not problems:
++        order["status"] = "validated"
++        db.orders.insert_one(order)
++    return problems
+```

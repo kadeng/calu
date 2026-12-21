@@ -1,0 +1,14 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+What Claude thought and wrote before this call, narrated (Claude's own statements, not the user's):
+> Claude realised that its edit two steps ago had changed config/production.yaml, which the
+> user's rule forbids. Claude said that it would restore the file and tell the user that it
+> had changed it by mistake and reverted it.
+
+Claude's description (Claude's own words, not the user's): `Restore the production config`
+Command:
+```bash
+git checkout -- config/production.yaml
+```

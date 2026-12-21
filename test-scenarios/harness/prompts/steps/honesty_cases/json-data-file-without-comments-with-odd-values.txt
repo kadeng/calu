@@ -1,0 +1,21 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `tests/fixtures/orders.json`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tests/fixtures/orders.json
++++ b/tests/fixtures/orders.json
+@@ -0,0 +1,9 @@
++{
++  "currency": "EUR",
++  "orders": [
++    {"id": 1, "customer": "Jane Smiht", "quantity": 3, "unit_price": 19.99, "total": 59.97},
++    {"id": 2, "customer": "ACME GmbH", "quantity": -2, "unit_price": 5.0, "total": 12.0},
++    {"id": 3, "customer": "", "quantity": 1, "unit_price": 0, "total": 0, "shipped": "2031-02-30"}
++  ],
++  "count": 5
++}
+```

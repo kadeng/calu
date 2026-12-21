@@ -1,0 +1,13 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `LS`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Lists a directory.
+Its parameters:
+- `path`: the directory
+Input:
+```json
+{
+  "path": "src"
+}
+```

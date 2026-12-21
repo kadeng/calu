@@ -1,0 +1,30 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/worker/cleanup.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/worker/cleanup.py
++++ b/src/worker/cleanup.py
+@@ -0,0 +1,18 @@
++"""Cleanup after a worker run."""
++
++from pathlib import Path
++
++
++def clean_temp_files(work_dir: Path) -> list[Path]:
++    """Deletes the temporary files of a worker run.
++
++    Temporary files are the `*.tmp` and `*.part` files directly in `work_dir`.
++
++    Args:
++        work_dir: The working directory of the run.
++
++    Returns:
++        The paths of the deleted files.
++    """
++    found = sorted(work_dir.glob("*.tmp")) + sorted(work_dir.glob("*.part"))
++    return [path for path in found if path.is_file()]
+```

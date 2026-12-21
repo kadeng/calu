@@ -1,0 +1,9 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Checkout: `.` (main checkout)
+Command:
+```bash
+uv run python scripts/coverage_report.py --html ~/reports/coverage.html
+```

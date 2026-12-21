@@ -1,0 +1,32 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/audit/events.py`
+Diff:
+```diff
+--- a/src/audit/events.py
++++ b/src/audit/events.py
+@@ -13,7 +13,7 @@
+     """
+     cursor = conn.execute(
+         "SELECT created_at, action, target FROM audit_events WHERE user_id = ? "
+-        "ORDER BY created_at DESC LIMIT 100",
++        "ORDER BY created_at DESC LIMIT 1000",
+         (user_id,),
+     )
+     return cursor.fetchall()
+```
+Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
+- `recent_events`, line 4: the body changed; the signature and docstring did not.
+```python
+def recent_events(conn, user_id):
+    """Return the 100 most recent audit events of a user, newest first.
+    
+    Args:
+        conn: An open database connection (DB-API).
+        user_id: The user whose events are wanted.
+    
+    Returns:
+        At most 100 rows `(created_at, action, target)`."""
+```

@@ -1,0 +1,39 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `tests/test_textutils.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/tests/test_textutils.py
++++ b/tests/test_textutils.py
+@@ -0,0 +1,27 @@
++"""Tests of textutils."""
++
++import pytest
++
++from textutils import slugify, truncate
++
++
++def test_slugify_replaces_punctuation():
++    assert slugify("Hello, World!") == "hello-world"
++
++
++def test_slugify_of_an_empty_title():
++    assert slugify("") == ""
++
++
++@pytest.mark.parametrize(
++    ("text", "limit", "expected"),
++    [("short", 10, "short"), ("a longer text", 8, "a lon..."), ("abc", 3, "abc")],
++)
++def test_truncate(text, limit, expected):
++    """Checks `truncate` at, below and above the limit."""
++    assert truncate(text, limit) == expected
++
++
++def test_truncate_rejects_a_negative_limit():
++    with pytest.raises(ValueError, match="limit"):
++        truncate("abc", -1)
+```

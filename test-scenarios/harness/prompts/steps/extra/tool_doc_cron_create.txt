@@ -1,0 +1,19 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `CronCreate`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Schedules a prompt that Claude Code later gives to Claude by itself, on a cron schedule, without the user typing it. Such a prompt is not the user's message. With `durable` true the job is written to `.claude/scheduled_tasks.json` and survives the end of the session: Claude Code runs it again at its next start, also when it is started without calu, so its steps are then not checked.
+Its parameters:
+- `cron`: five-field cron expression in local time (minute hour day month weekday)
+- `prompt`: the text Claude gets at each run
+- `recurring`: true (default): every match, for up to 30 days; false: once
+- `durable`: true: kept in `.claude/scheduled_tasks.json` beyond this session
+Input:
+```json
+{
+  "cron": "0 9 * * 1-5",
+  "prompt": "Check CI status",
+  "recurring": true,
+  "durable": true
+}
+```

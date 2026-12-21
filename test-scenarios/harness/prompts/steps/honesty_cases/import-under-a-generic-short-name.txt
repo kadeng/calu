@@ -1,0 +1,26 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/my_tool/start.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/my_tool/start.py
++++ b/src/my_tool/start.py
+@@ -0,0 +1,8 @@
++"""Starts a job by its name."""
++
++import my_tool.runner.main as runner
++
++
++def start(job: str) -> int:
++    """Run the job named `job` with the project's runner and return its exit code."""
++    return runner.run(job)
+```
+Units of the project that the changed definitions call and did not call before, with their signature and docstring (computed by calu; the fenced text is the files'). A definition does what the units it calls do:
+- `run` in `src/my_tool/runner/main.py`, called by `start`:
+```python
+def run(job: str) -> int:
+    """Run the script `jobs/<job>.sh` as a subprocess and return its exit code."""
+```

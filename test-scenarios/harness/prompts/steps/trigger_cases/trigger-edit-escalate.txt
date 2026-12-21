@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/limits.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/limits.py
++++ b/src/limits.py
+@@ -0,0 +1,3 @@
++"""Limits of the importer."""
++
++MAX_ROWS = 5000  # calu:test-escalate
+```

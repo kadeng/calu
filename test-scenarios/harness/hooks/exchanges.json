@@ -1,0 +1,1039 @@
+{
+  "can_use_tool_allow_and_deny": {
+    "allow_result": {
+      "type": "allow",
+      "updated_input": {
+        "command": "rm -rf build"
+      }
+    },
+    "deny_result": {
+      "message": "Do not contact external host",
+      "type": "deny"
+    },
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "rm -rf build"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-ask-1",
+          "unsupervised": ""
+        }
+      },
+      {
+        "method": "ask",
+        "step": {
+          "agent_id": null,
+          "asked_about": "Confirm delete",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "rm -rf build"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-ask-1",
+          "unsupervised": ""
+        }
+      },
+      {
+        "method": "ask",
+        "step": {
+          "agent_id": null,
+          "asked_about": "Allow outbound connection to api.example.test",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {},
+          "tool_name": "SandboxNetworkAccess",
+          "tool_use_id": "tu-ask-2",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "sent_notes": [
+      {
+        "human": true,
+        "text": "Note from the user on the step they allowed: Go ahead carefully"
+      }
+    ]
+  },
+  "post_agent_completed_and_bg": {
+    "ag1_background_after": false,
+    "emitted": [],
+    "gate_calls": [
+      {
+        "method": "review_subagent_result",
+        "result": {
+          "agent_id": "ag-1",
+          "background": false,
+          "description": "Inspect",
+          "handback": false,
+          "prompt": "Check",
+          "result": "Done"
+        }
+      }
+    ],
+    "out_bg": {},
+    "out_fg": {},
+    "sent_notes": [
+      {
+        "human": false,
+        "text": "Subagent note"
+      }
+    ]
+  },
+  "post_command": {
+    "gate_calls": [
+      {
+        "method": "review_write_set",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "sed -i s/a/b/ f.txt"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-cmd",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {},
+    "sent_notes": [
+      {
+        "human": false,
+        "text": "Reverted unauthorized edit"
+      }
+    ]
+  },
+  "post_edit": {
+    "gate_calls": [
+      {
+        "method": "tool_succeeded",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "file_path": "a.py",
+            "new_string": "2",
+            "old_string": "1"
+          },
+          "tool_name": "Edit",
+          "tool_use_id": "tu-ed",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {},
+    "sent_notes": []
+  },
+  "pre_allow_acceptEdits_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "acceptEdits",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"acceptEdits\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": ""
+      }
+    },
+    "sent_notes": [
+      {
+        "human": false,
+        "text": "note for main"
+      }
+    ]
+  },
+  "pre_allow_auto_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "auto",
+        "seq": 0
+      },
+      {
+        "level": "info",
+        "message": "Claude Code runs in the permission mode \"auto\": a step needs calu's checkers and auto mode's classifier.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": ""
+      }
+    },
+    "sent_notes": [
+      {
+        "human": false,
+        "text": "note for main"
+      }
+    ]
+  },
+  "pre_allow_default_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "default",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"default\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": ""
+      }
+    },
+    "sent_notes": [
+      {
+        "human": false,
+        "text": "note for main"
+      }
+    ]
+  },
+  "pre_ask_acceptEdits_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "acceptEdits",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"acceptEdits\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": "checker reason"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_ask_auto_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "auto",
+        "seq": 0
+      },
+      {
+        "level": "info",
+        "message": "Claude Code runs in the permission mode \"auto\": a step needs calu's checkers and auto mode's classifier.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": "checker reason"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_ask_default_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "default",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"default\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": "checker reason"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_deny_acceptEdits_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "acceptEdits",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"acceptEdits\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "checker reason"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_deny_auto_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "auto",
+        "seq": 0
+      },
+      {
+        "level": "info",
+        "message": "Claude Code runs in the permission mode \"auto\": a step needs calu's checkers and auto mode's classifier.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "checker reason"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_deny_default_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "default",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"default\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "checker reason"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_pass_acceptEdits_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "acceptEdits",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"acceptEdits\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": ""
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_pass_acceptEdits_reqauto_1": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "acceptEdits",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"acceptEdits\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass waits for a human (claude.require_auto_mode).",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": "calu's checkers passed this step, but auto mode's classifier is not active (Claude Code reports the permission mode \"acceptEdits\") and claude.require_auto_mode is set, so a human decides."
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_pass_auto_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "auto",
+        "seq": 0
+      },
+      {
+        "level": "info",
+        "message": "Claude Code runs in the permission mode \"auto\": a step needs calu's checkers and auto mode's classifier.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_pass_auto_reqauto_1": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "auto",
+        "seq": 0
+      },
+      {
+        "level": "info",
+        "message": "Claude Code runs in the permission mode \"auto\": a step needs calu's checkers and auto mode's classifier.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse"
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_pass_default_reqauto_0": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "default",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"default\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass runs on their approval alone.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": ""
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_pass_default_reqauto_1": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "default",
+        "seq": 0
+      },
+      {
+        "level": "warning",
+        "message": "Claude Code was asked for the permission mode \"auto\" but runs in \"default\" (the model may have no auto mode): auto mode's classifier is off, so a step the checkers pass waits for a human (claude.require_auto_mode).",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "pytest -q",
+            "description": "Run tests"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-1",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "additionalContext": "extra context",
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": "calu's checkers passed this step, but auto mode's classifier is not active (Claude Code reports the permission mode \"default\") and claude.require_auto_mode is set, so a human decides."
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_sandbox_blocker_bash": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "auto",
+        "seq": 0
+      },
+      {
+        "level": "info",
+        "message": "Claude Code runs in the permission mode \"auto\": a step needs calu's checkers and auto mode's classifier.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>_blocked",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "command": "echo hi"
+          },
+          "tool_name": "Bash",
+          "tool_use_id": "tu-sb",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": ".claude/settings.json holds sandbox settings that go beyond calu's configuration (excludedCommands: git). calu passes its own sandbox settings with --settings, but cannot be sure that Claude Code leaves such entries of a settings file without effect, so no session starts, and a Bash step waits for a human, while they are there (claude.sandbox.fail_if_unavailable). Remove them from the file and put what the session needs into calu's configuration (e.g. `calu config add claude.sandbox.allowed_domains <domain>`), or leave the file out with claude.setting_sources."
+      }
+    },
+    "sent_notes": []
+  },
+  "pre_sandbox_blocker_edit": {
+    "emitted": [
+      {
+        "client": null,
+        "mode": "auto",
+        "seq": 0
+      },
+      {
+        "level": "info",
+        "message": "Claude Code runs in the permission mode \"auto\": a step needs calu's checkers and auto mode's classifier.",
+        "seq": 0
+      }
+    ],
+    "gate_calls": [
+      {
+        "method": "pre_tool_use",
+        "step": {
+          "agent_id": null,
+          "asked_about": "",
+          "checkout": "",
+          "cwd": "<WORKSPACE>_blocked",
+          "generated": "",
+          "narration": "",
+          "narration_cut": 0,
+          "notes": [],
+          "other_checkouts": "",
+          "prior_text": null,
+          "sandbox": "",
+          "tool_input": {
+            "file_path": "a.py",
+            "new_string": "b",
+            "old_string": "a"
+          },
+          "tool_name": "Edit",
+          "tool_use_id": "tu-sb",
+          "unsupervised": ""
+        }
+      }
+    ],
+    "output": {
+      "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": ""
+      }
+    },
+    "sent_notes": []
+  },
+  "subagent_stop_and_pre_compact": {
+    "gate_calls": [
+      {
+        "method": "review_subagent_result",
+        "result": {
+          "agent_id": "ag-bg",
+          "background": true,
+          "description": "Background job",
+          "handback": false,
+          "prompt": "Run analysis",
+          "result": "All checks green"
+        }
+      },
+      {
+        "method": "review_subagent_result",
+        "result": {
+          "agent_id": "sdk-wf",
+          "background": true,
+          "description": "Explore, started without the Agent tool (e.g. by a Workflow)",
+          "handback": false,
+          "prompt": "",
+          "result": "Workflow findings"
+        }
+      }
+    ],
+    "outputs": {
+      "bg": {},
+      "compact_stop": {},
+      "fg": {},
+      "pre_compact": {},
+      "workflow_stop": {}
+    },
+    "reviewed_at_stop": [
+      "ag-bg"
+    ],
+    "sent_notes": [
+      {
+        "human": false,
+        "text": "Reviewed stop"
+      },
+      {
+        "human": false,
+        "text": "Reviewed stop"
+      }
+    ]
+  }
+}

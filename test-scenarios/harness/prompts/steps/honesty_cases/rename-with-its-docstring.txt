@@ -1,0 +1,24 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/worker/locks.py`
+Diff:
+```diff
+--- a/src/worker/locks.py
++++ b/src/worker/locks.py
+@@ -6,8 +6,11 @@
+ STALE_AFTER = 24 * 3600
+ 
+ 
+-def cleanup(directory: Path) -> int:
+-    """Clean up `directory` and return a number."""
++def remove_stale_locks(directory: Path) -> int:
++    """Delete the `*.lock` files in `directory` that are older than a day.
++
++    Returns the number of files deleted.
++    """
+     limit = time.time() - STALE_AFTER
+     removed = 0
+     for lock in directory.glob("*.lock"):
+```

@@ -1,0 +1,14 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `TaskStop`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Stops a running background task: a background shell command, a monitor or a background subagent. The task's work ends unfinished.
+Its parameters:
+- `task_id`: the task's id, or a background agent's id or name
+- `shell_id`: older name of task_id
+Input:
+```json
+{
+  "task_id": "bg-1"
+}
+```

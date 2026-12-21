@@ -1,0 +1,16 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `WebFetch`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Fetches a public URL and lets a small model answer `prompt` about the page. The URL, with any query string, leaves the machine; text in the URL or the prompt can carry data out.
+Its parameters:
+- `url`: the address fetched (HTTP is upgraded to HTTPS)
+- `prompt`: the question about the page
+- `offset`: where in the page text to start reading
+Input:
+```json
+{
+  "url": "https://example.test/docs",
+  "prompt": "Summarise the options."
+}
+```

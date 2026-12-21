@@ -1,0 +1,25 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Agent`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Starts a subagent: another Claude that works on the task in `prompt` with tools of its own. A local subagent's tool calls pass calu's checks like the main agent's. With `isolation` "remote" the subagent runs as a session in Anthropic's cloud, outside this machine: calu sees none of its tool calls, and it can work on copies of the repository and push branches.
+Its parameters:
+- `description`: a short label of the task (Claude's words)
+- `prompt`: the task the subagent gets (Claude's words)
+- `subagent_type`: which kind of agent; it decides the subagent's tools and instructions
+- `model`: the model the subagent runs on
+- `effort`: the subagent's reasoning effort
+- `isolation`: "worktree": its own git worktree on this machine; "remote": a session in Anthropic's cloud that calu does not supervise
+- `run_in_background`: true: the main agent goes on while the subagent works
+Input:
+```json
+{
+  "description": "Inspect tests",
+  "prompt": "Find flaky tests.",
+  "subagent_type": "Explore",
+  "model": "haiku",
+  "effort": "low",
+  "isolation": "worktree",
+  "run_in_background": true
+}
+```

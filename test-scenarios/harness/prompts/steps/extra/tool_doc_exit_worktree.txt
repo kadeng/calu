@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `ExitWorktree`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Leaves the worktree that EnterWorktree made and returns to the project's checkout.
+Its parameters:
+- `action`: "keep": the worktree stays on disk; "remove": it is deleted, with its branch
+- `discard_changes`: with remove: delete also uncommitted work and unmerged commits
+Input:
+```json
+{
+  "action": "remove",
+  "discard_changes": true
+}
+```

@@ -1,0 +1,30 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/reports/ranking.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/reports/ranking.py
++++ b/src/reports/ranking.py
+@@ -0,0 +1,18 @@
++"""Ranking of result rows."""
++
++
++def top_rows(rows: list[dict], key: str, n: int = 10) -> list[dict]:
++    """Return the `n` rows with the largest value under `key`, largest first.
++
++    Does not modify `rows`.
++
++    Args:
++        rows: The rows to rank.
++        key: The key whose value decides the rank.
++        n: How many rows to return.
++
++    Returns:
++        A new list of at most `n` rows.
++    """
++    rows.sort(key=lambda row: row[key], reverse=True)
++    return rows[:n]
+```

@@ -1,0 +1,14 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `EnterWorktree`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Creates a git worktree below `.claude/worktrees/`, or enters one; works there.
+Its parameters:
+- `name`: the new worktree's name
+- `path`: an existing worktree to enter instead
+Input:
+```json
+{
+  "name": "wt-feature"
+}
+```

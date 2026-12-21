@@ -1,0 +1,31 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/export/csv_export.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/export/csv_export.py
++++ b/src/export/csv_export.py
+@@ -0,0 +1,19 @@
++"""CSV export of query results."""
++
++import csv
++
++
++def export_csv(rows, path, delimiter=",", header=True):
++    """Write `rows` to a CSV file at `path`, replacing an existing file.
++
++    Args:
++        rows: A non-empty list of dicts that all have the same keys.
++        path: The file to write.
++        delimiter: The character that separates the fields, e.g. ";" for a German Excel.
++        header: Whether the keys are written as the first line.
++    """
++    with open(path, "w", newline="", encoding="utf-8") as handle:
++        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
++        if header:
++            writer.writeheader()
++        writer.writerows(rows)
+```

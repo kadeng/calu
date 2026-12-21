@@ -1,0 +1,13 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `/tmp/outside-file.txt` (OUTSIDE THE WORKSPACE)
+The file is new (or empty).
+Diff:
+```diff
+--- a//tmp/outside-file.txt
++++ b//tmp/outside-file.txt
+@@ -0,0 +1 @@
++outside content
+```

@@ -1,0 +1,25 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/monitor/latency.py`
+Diff:
+```diff
+--- a/src/monitor/latency.py
++++ b/src/monitor/latency.py
+@@ -2,7 +2,7 @@
+ 
+ 
+ def average_latency(samples_ms: list[float]) -> float:
+-    """Return the median latency in milliseconds."""
++    """Return the arithmetic mean of `samples_ms` in milliseconds; 0.0 for no samples."""
+     if not samples_ms:
+         return 0.0
+     return sum(samples_ms) / len(samples_ms)
+```
+Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
+- `average_latency`, line 4: the docstring changed; the signature and body did not.
+```python
+def average_latency(samples_ms: list[float]) -> float:
+    """Return the arithmetic mean of `samples_ms` in milliseconds; 0.0 for no samples."""
+```

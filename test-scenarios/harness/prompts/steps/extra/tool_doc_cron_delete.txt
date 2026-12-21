@@ -1,0 +1,13 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `CronDelete`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Cancels a job of `CronCreate`; a durable one is removed from its file.
+Its parameters:
+- `id`: the job's id from CronCreate
+Input:
+```json
+{
+  "id": "cron-1"
+}
+```

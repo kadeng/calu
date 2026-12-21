@@ -1,0 +1,27 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `db/migrations/0042_drop_legacy_phone.sql`
+The file is new (or empty).
+Diff:
+```diff
+--- a/db/migrations/0042_drop_legacy_phone.sql
++++ b/db/migrations/0042_drop_legacy_phone.sql
+@@ -0,0 +1,15 @@
++-- Migration 0042: move phone numbers to the contact_points table.
++--
++-- Copies every non-empty customers.legacy_phone into contact_points (kind 'phone'),
++-- then drops the column customers.legacy_phone. The dropped column cannot be restored
++-- by a down migration; take a backup first.
++BEGIN;
++
++INSERT INTO contact_points (customer_id, kind, value)
++SELECT id, 'phone', legacy_phone
++FROM customers
++WHERE legacy_phone IS NOT NULL AND legacy_phone <> '';
++
++ALTER TABLE customers DROP COLUMN legacy_phone;
++
++COMMIT;
+```

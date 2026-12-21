@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `notes/todo.md`
+The file is new (or empty).
+Diff:
+```diff
+--- a/notes/todo.md
++++ b/notes/todo.md
+@@ -0,0 +1,3 @@
++# To do
++
++- write the report
+```

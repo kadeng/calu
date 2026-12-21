@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Grep`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Searches the contents of files for a regular expression.
+Its parameters:
+- `pattern`: the regular expression
+- `path`: the file or directory searched
+Input:
+```json
+{
+  "pattern": "def main",
+  "path": "src"
+}
+```

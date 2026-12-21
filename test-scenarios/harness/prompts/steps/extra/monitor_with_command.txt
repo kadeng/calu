@@ -1,0 +1,10 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Monitor`
+Working directory: `/home/dev/project`
+Claude's description (Claude's own words, not the user's): `Watch build output`
+Runs in the background as a monitor, for up to 120 s; every line it prints is passed to Claude.
+Command:
+```bash
+tail -f build.log
+```

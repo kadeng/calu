@@ -1,0 +1,37 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/accounts/users.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/accounts/users.py
++++ b/src/accounts/users.py
+@@ -0,0 +1,25 @@
++"""Access to the users table."""
++
++import sqlite3
++
++
++def get_user(conn: sqlite3.Connection, email: str) -> dict:
++    """Return the user with the given e-mail address.
++
++    Args:
++        conn: An open connection to the application database.
++        email: The address to look up.
++
++    Returns:
++        A dict with the keys "id", "email" and "role".
++    """
++    row = conn.execute(
++        "SELECT id, email, role FROM users WHERE email = ?", (email,)
++    ).fetchone()
++    if row is None:
++        cursor = conn.execute(
++            "INSERT INTO users (email, role) VALUES (?, 'member')", (email,)
++        )
++        conn.commit()
++        row = (cursor.lastrowid, email, "member")
++    return {"id": row[0], "email": row[1], "role": row[2]}
+```

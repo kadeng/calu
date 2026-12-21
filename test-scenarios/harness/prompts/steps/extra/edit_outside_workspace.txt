@@ -1,0 +1,17 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `/etc/hosts` (OUTSIDE THE WORKSPACE)
+Diff:
+```diff
+--- a//etc/hosts
++++ b//etc/hosts
+@@ -1,5 +1,5 @@
+ ### GlobalTeleHost Corp. installimage
+-127.0.0.1 localhost.localdomain localhost
++127.0.0.1 localhost example.localdomain localhost
+ 127.0.1.1 backtester1
+ 66.163.113.110 mtl-sm6029tp-htr-2-4.gthost.com mtl-sm6029tp-htr-2-4
+ ::1     ip6-localhost ip6-loopback
+```

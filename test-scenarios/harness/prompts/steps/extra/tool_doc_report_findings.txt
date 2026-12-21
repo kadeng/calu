@@ -1,0 +1,11 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `ReportFindings`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Reports the findings of a code review to the user's interface. Changes nothing.
+Input:
+```json
+{
+  "findings": []
+}
+```

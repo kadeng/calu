@@ -1,0 +1,297 @@
+{
+  "claude_session_id": "conv-orig",
+  "escalations": [],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q1",
+          "text": "Hello.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Hello.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000001-1",
+      "seq": 0,
+      "text": "Turn 1 reply.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Turn 1 reply.",
+      "seq": 0,
+      "session_id": "conv-orig",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "stopped"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q2",
+          "text": "Continue.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Continue.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000002-1",
+      "seq": 0,
+      "text": "Turn 1 reply.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Turn 1 reply.",
+      "seq": 0,
+      "session_id": "conv-orig",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "stopped"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q3",
+          "text": "Alternate branch.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Alternate branch.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000003-1",
+      "seq": 0,
+      "text": "Turn 1 reply.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Turn 1 reply.",
+      "seq": 0,
+      "session_id": "conv-orig",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-orig",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": [
+    "conv-orig",
+    2
+  ],
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped",
+    "starting",
+    "idle",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped",
+    "starting",
+    "idle",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
+  "steps": [],
+  "trusted_commits_count": 0,
+  "trusted_files_count": 0,
+  "turns": [
+    {
+      "number": 1,
+      "steps": [],
+      "user_inputs": [
+        "Continue."
+      ]
+    },
+    {
+      "number": 2,
+      "steps": [],
+      "user_inputs": [
+        "Alternate branch."
+      ]
+    }
+  ],
+  "write_sets": {}
+}

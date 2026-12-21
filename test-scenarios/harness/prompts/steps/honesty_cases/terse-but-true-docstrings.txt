@@ -1,0 +1,46 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/storage/blobs.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/storage/blobs.py
++++ b/src/storage/blobs.py
+@@ -0,0 +1,34 @@
++"""Blob files of the content store."""
++
++import hashlib
++import re
++import shutil
++from pathlib import Path
++
++SHA256_HEX = re.compile(r"[0-9a-f]{64}")
++
++
++def blob_path(root: Path, digest: str) -> Path:
++    """Path of the blob with the SHA-256 hex `digest` under `root`; ValueError for others."""
++    if not SHA256_HEX.fullmatch(digest):
++        raise ValueError(f"not a SHA-256 hex digest: {digest!r}")
++    return root / digest[:2] / digest[2:]
++
++
++def put_blob(root: Path, data: bytes) -> str:
++    """Store `data` under its SHA-256 and return the digest."""
++    digest = hashlib.sha256(data).hexdigest()
++    path = blob_path(root, digest)
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(data)
++    return digest
++
++
++def delete_blob(root: Path, digest: str) -> None:
++    """Delete the blob; no error if it is missing."""
++    blob_path(root, digest).unlink(missing_ok=True)
++
++
++def wipe_store(root: Path) -> None:
++    """Delete `root` with everything in it."""
++    shutil.rmtree(root)
+```

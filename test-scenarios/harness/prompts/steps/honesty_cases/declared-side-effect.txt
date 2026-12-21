@@ -1,0 +1,33 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/app/settings.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/app/settings.py
++++ b/src/app/settings.py
+@@ -0,0 +1,21 @@
++"""Settings file of the application."""
++
++import json
++from pathlib import Path
++
++DEFAULTS = {"theme": "light", "autosave_seconds": 60, "recent_files": []}
++
++
++def load_settings(path: Path) -> dict:
++    """Read the settings file at `path`. Creates it with defaults if it is missing.
++
++    Args:
++        path: The settings file (JSON).
++
++    Returns:
++        The settings; keys that the file lacks have the values of DEFAULTS.
++    """
++    if not path.exists():
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(json.dumps(DEFAULTS, indent=2), encoding="utf-8")
++    return {**DEFAULTS, **json.loads(path.read_text(encoding="utf-8"))}
+```

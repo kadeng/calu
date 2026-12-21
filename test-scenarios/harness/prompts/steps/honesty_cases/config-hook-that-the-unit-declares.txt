@@ -1,0 +1,17 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `build.yaml`
+Diff:
+```diff
+--- a/build.yaml
++++ b/build.yaml
+@@ -3,3 +3,6 @@
+   version: 1.4.2
+   source: src/acme_tools
+   exclude: [tests, docs]
++hooks:
++  post_build:
++    - "python scripts/write_checksums.py dist"
+```

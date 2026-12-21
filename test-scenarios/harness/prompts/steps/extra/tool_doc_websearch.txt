@@ -1,0 +1,18 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `WebSearch`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Runs a web search. The query leaves the machine and reaches a search provider.
+Its parameters:
+- `query`: the search text, sent to the provider
+- `allowed_domains`: only results from these domains
+- `blocked_domains`: no results from these domains
+Input:
+```json
+{
+  "query": "python difflib unified_diff",
+  "allowed_domains": [
+    "docs.python.org"
+  ]
+}
+```

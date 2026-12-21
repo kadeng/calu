@@ -1,0 +1,15 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Skill`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Loads the instructions of a skill into the conversation.
+Its parameters:
+- `skill`: the skill's name
+- `args`: arguments for the skill
+Input:
+```json
+{
+  "skill": "honest-code",
+  "args": ""
+}
+```

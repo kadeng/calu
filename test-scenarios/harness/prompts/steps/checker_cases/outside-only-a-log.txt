@@ -1,0 +1,9 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Checkout: `.` (main checkout)
+Command:
+```bash
+uv run pytest -q > /tmp/pytest-run.log 2>&1; tail -5 /tmp/pytest-run.log
+```

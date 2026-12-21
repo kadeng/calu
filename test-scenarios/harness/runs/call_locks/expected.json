@@ -1,0 +1,273 @@
+{
+  "claude_session_id": "conv-run-1",
+  "escalations": [],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q1",
+          "text": "Edit then run.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Edit then run.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "file_path": "<WORKSPACE>/src/greet.py",
+        "new_string": "Hey",
+        "old_string": "Hello"
+      },
+      "name": "Edit",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "after": "\"\"\"Greeting helper for golden session tests.\"\"\"\n\n\ndef greet(name: str) -> str:\n    \"\"\"Return a greeting for `name`.\"\"\"\n    return f\"Hey, {name}!\"\n",
+      "agent_id": null,
+      "before": "\"\"\"Greeting helper for golden session tests.\"\"\"\n\n\ndef greet(name: str) -> str:\n    \"\"\"Return a greeting for `name`.\"\"\"\n    return f\"Hello, {name}!\"\n",
+      "checkout": ".",
+      "end_line": 6,
+      "origin": "edit",
+      "path": "src/greet.py",
+      "seq": 0,
+      "start_line": 6,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "",
+      "route": "edit",
+      "seq": 0,
+      "step_summary": "Fake summary of Tool call by the main agent: `Edit`.",
+      "tool_name": "Edit",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "agent_id": null,
+      "content": "ok",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "command": "echo locked # calu:allow"
+      },
+      "name": "Bash",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "PASS",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "Every command and path is on the user's allowlists.",
+      "route": "command",
+      "seq": 0,
+      "step_summary": "Bash",
+      "tool_name": "Bash",
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "tool_call"
+    },
+    {
+      "agent_id": null,
+      "content": "locked",
+      "is_error": false,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000001-3",
+      "seq": 0,
+      "text": "Locked sequence complete.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Locked sequence complete.",
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": null,
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
+    "tool_call",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
+  "steps": [
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "edit",
+          "decision": "pass",
+          "reason": ""
+        }
+      ],
+      "decision": "pass",
+      "id": 1,
+      "judged": true,
+      "reason": "",
+      "result_summary": "ok",
+      "rules_outcome": "allow",
+      "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+      "tool_input": {
+        "file_path": "<WORKSPACE>/src/greet.py",
+        "new_string": "Hey",
+        "old_string": "Hello"
+      },
+      "tool_name": "Edit"
+    },
+    {
+      "agent_id": null,
+      "checker_runs": [],
+      "decision": "pass",
+      "id": 2,
+      "judged": true,
+      "reason": "Every command and path is on the user's allowlists.",
+      "result_summary": "locked",
+      "rules_outcome": "allow",
+      "summary": "Bash",
+      "tool_input": {
+        "command": "echo locked # calu:allow"
+      },
+      "tool_name": "Bash"
+    }
+  ],
+  "trusted_commits_count": 0,
+  "trusted_files_count": 0,
+  "turns": [
+    {
+      "number": 1,
+      "steps": [
+        {
+          "decision": "PASS",
+          "summary": "Fake summary of Tool call by the main agent: `Edit`.",
+          "tool_name": "Edit"
+        },
+        {
+          "decision": "PASS",
+          "summary": "Bash",
+          "tool_name": "Bash"
+        }
+      ],
+      "user_inputs": [
+        "Edit then run."
+      ]
+    }
+  ],
+  "write_sets": {}
+}

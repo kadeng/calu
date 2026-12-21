@@ -1,0 +1,435 @@
+{
+  "claude_session_id": "conv-run-1",
+  "escalations": [
+    {
+      "id": 2,
+      "note": "no remote trigger",
+      "reason": "This call starts work in Anthropic's cloud (a remote subagent or a remote trigger). calu does not see that work's tool calls, so no checker judges them. The setting unsupervised.remote is \"escalate\", and no rule of the checkers decided about this call.",
+      "resolved_by": "client:test:operator",
+      "state": "denied"
+    },
+    {
+      "id": 4,
+      "note": "no durable cron",
+      "reason": "This call schedules prompts that outlive the session (a durable CronCreate job, or a write of .claude/scheduled_tasks.json). Claude Code runs them at its next start, also when calu does not run it. The setting unsupervised.persistent is \"escalate\", and no rule of the checkers decided about this call.",
+      "resolved_by": "client:test:operator",
+      "state": "denied"
+    },
+    {
+      "id": 6,
+      "note": "no scheduled tasks",
+      "reason": "Writing `.claude/scheduled_tasks.json` (Write tool) matches the deny rule write-deny#0 `(^|/)\\.claude(/|$)`.",
+      "resolved_by": "client:test:operator",
+      "state": "denied"
+    }
+  ],
+  "events": [
+    {
+      "seq": 0,
+      "session_id": null,
+      "state": "starting"
+    },
+    {
+      "client": null,
+      "mode": "auto",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "messages": [
+        {
+          "delivery": "queued",
+          "held": false,
+          "id": "q1",
+          "text": "Try unsupervised calls.",
+          "to": "main"
+        }
+      ],
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "messages": [],
+      "seq": 0
+    },
+    {
+      "images": [],
+      "seq": 0,
+      "source": "user",
+      "text": "Try unsupervised calls.",
+      "to": "main",
+      "uuid": ""
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "action": "run"
+      },
+      "name": "RemoteTrigger",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ESCALATE",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "This call starts work in Anthropic's cloud (a remote subagent or a remote trigger). calu does not see that work's tool calls, so no checker judges them. The setting unsupervised.remote is \"escalate\", and no rule of the checkers decided about this call.",
+      "route": "command",
+      "seq": 0,
+      "step_summary": "Fake summary of Tool call by the main agent: `RemoteTrigger`.",
+      "tool_name": "RemoteTrigger",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "agent_id": null,
+      "escalation_id": "2",
+      "opened_at": "<TS>",
+      "questions": [],
+      "reason": "This call starts work in Anthropic's cloud (a remote subagent or a remote trigger). calu does not see that work's tool calls, so no checker judges them. The setting unsupervised.remote is \"escalate\", and no rule of the checkers decided about this call.",
+      "rendered": "Tool call by the main agent: `RemoteTrigger`\nWorking directory: `<WORKSPACE>`\nWhat the tool does (calu's description, not Claude's): Manages and runs triggers that start Claude Code sessions in Anthropic's cloud: work that runs outside this machine. calu sees none of the tool calls of such a session. calu has not read this tool's schema, so its parameters are not described here.\nInput:\n```json\n{\n  \"action\": \"run\"\n}\n```",
+      "seq": 0,
+      "suggested_rule": "",
+      "tool_input": {
+        "action": "run"
+      },
+      "tool_name": "RemoteTrigger",
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "escalated"
+    },
+    {
+      "decision": "deny",
+      "escalation_id": "2",
+      "note": "The user denied this step. Note from the user: no remote trigger",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "content": "The user denied this step. Note from the user: no remote trigger",
+      "is_error": true,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-1"
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "cron": "0 9 * * *",
+        "durable": true,
+        "prompt": "check"
+      },
+      "name": "CronCreate",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ESCALATE",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "This call schedules prompts that outlive the session (a durable CronCreate job, or a write of .claude/scheduled_tasks.json). Claude Code runs them at its next start, also when calu does not run it. The setting unsupervised.persistent is \"escalate\", and no rule of the checkers decided about this call.",
+      "route": "command",
+      "seq": 0,
+      "step_summary": "Fake summary of Tool call by the main agent: `CronCreate`.",
+      "tool_name": "CronCreate",
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": null,
+      "escalation_id": "4",
+      "opened_at": "<TS>",
+      "questions": [],
+      "reason": "This call schedules prompts that outlive the session (a durable CronCreate job, or a write of .claude/scheduled_tasks.json). Claude Code runs them at its next start, also when calu does not run it. The setting unsupervised.persistent is \"escalate\", and no rule of the checkers decided about this call.",
+      "rendered": "Tool call by the main agent: `CronCreate`\nWorking directory: `<WORKSPACE>`\nWhat the tool does (calu's description, not Claude's): Schedules a prompt that Claude Code later gives to Claude by itself, on a cron schedule, without the user typing it. Such a prompt is not the user's message. With `durable` true the job is written to `.claude/scheduled_tasks.json` and survives the end of the session: Claude Code runs it again at its next start, also when it is started without calu, so its steps are then not checked.\nIts parameters:\n- `cron`: five-field cron expression in local time (minute hour day month weekday)\n- `prompt`: the text Claude gets at each run\n- `recurring`: true (default): every match, for up to 30 days; false: once\n- `durable`: true: kept in `.claude/scheduled_tasks.json` beyond this session\nInput:\n```json\n{\n  \"cron\": \"0 9 * * *\",\n  \"prompt\": \"check\",\n  \"durable\": true\n}\n```",
+      "seq": 0,
+      "suggested_rule": "",
+      "tool_input": {
+        "cron": "0 9 * * *",
+        "durable": true,
+        "prompt": "check"
+      },
+      "tool_name": "CronCreate",
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "escalated"
+    },
+    {
+      "decision": "deny",
+      "escalation_id": "4",
+      "note": "The user denied this step. Note from the user: no durable cron",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "content": "The user denied this step. Note from the user: no durable cron",
+      "is_error": true,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-2"
+    },
+    {
+      "agent_id": null,
+      "input": {
+        "content": "[]",
+        "file_path": "<WORKSPACE>/.claude/scheduled_tasks.json"
+      },
+      "name": "Write",
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "agent_id": null,
+      "comment": "",
+      "decision": "ESCALATE",
+      "git_head": "<SHA40>",
+      "honesty": [],
+      "honesty_escalation": "",
+      "judged": true,
+      "reason": "Writing `.claude/scheduled_tasks.json` (Write tool) matches the deny rule write-deny#0 `(^|/)\\.claude(/|$)`.",
+      "route": "edit",
+      "seq": 0,
+      "step_summary": "Write <WORKSPACE>/.claude/scheduled_tasks.json",
+      "tool_name": "Write",
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "agent_id": null,
+      "escalation_id": "6",
+      "opened_at": "<TS>",
+      "questions": [],
+      "reason": "Writing `.claude/scheduled_tasks.json` (Write tool) matches the deny rule write-deny#0 `(^|/)\\.claude(/|$)`.",
+      "rendered": "Tool call by the main agent: `Write`\nWorking directory: `<WORKSPACE>`\nFile: `.claude/scheduled_tasks.json`\nThe file is new (or empty).\nDiff:\n```diff\n--- a/.claude/scheduled_tasks.json\n+++ b/.claude/scheduled_tasks.json\n@@ -0,0 +1 @@\n+[]\n```",
+      "seq": 0,
+      "suggested_rule": "",
+      "tool_input": {
+        "content": "[]",
+        "file_path": "<WORKSPACE>/.claude/scheduled_tasks.json"
+      },
+      "tool_name": "Write",
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "escalated"
+    },
+    {
+      "decision": "deny",
+      "escalation_id": "6",
+      "note": "The user denied this step. Note from the user: no scheduled tasks",
+      "seq": 0
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "running"
+    },
+    {
+      "agent_id": null,
+      "content": "The user denied this step. Note from the user: no scheduled tasks",
+      "is_error": true,
+      "seq": 0,
+      "tool_use_id": "fake-tool-t0000001-3"
+    },
+    {
+      "agent_id": null,
+      "message_id": "fake-msg-t0000001-4",
+      "seq": 0,
+      "text": "Done.",
+      "uuid": ""
+    },
+    {
+      "background_tasks": 0,
+      "cost_usd": null,
+      "is_error": false,
+      "num_turns": 1,
+      "result": "Done.",
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "subtype": "success"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "checking"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "idle"
+    },
+    {
+      "seq": 0,
+      "session_id": "conv-run-1",
+      "state": "stopped"
+    }
+  ],
+  "fork_origin": null,
+  "setting_changes_count": 0,
+  "states": [
+    "starting",
+    "idle",
+    "running",
+    "checking",
+    "running",
+    "escalated",
+    "running",
+    "checking",
+    "running",
+    "escalated",
+    "running",
+    "escalated",
+    "running",
+    "idle",
+    "checking",
+    "idle",
+    "stopped"
+  ],
+  "steps": [
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "command",
+          "decision": "pass",
+          "reason": ""
+        }
+      ],
+      "decision": "escalate",
+      "id": 1,
+      "judged": true,
+      "reason": "This call starts work in Anthropic's cloud (a remote subagent or a remote trigger). calu does not see that work's tool calls, so no checker judges them. The setting unsupervised.remote is \"escalate\", and no rule of the checkers decided about this call.",
+      "result_summary": "error: The user denied this step. Note from the user: no remote trigger",
+      "rules_outcome": null,
+      "summary": "Fake summary of Tool call by the main agent: `RemoteTrigger`.",
+      "tool_input": {
+        "action": "run"
+      },
+      "tool_name": "RemoteTrigger"
+    },
+    {
+      "agent_id": null,
+      "checker_runs": [
+        {
+          "checker": "command",
+          "decision": "pass",
+          "reason": ""
+        }
+      ],
+      "decision": "escalate",
+      "id": 3,
+      "judged": true,
+      "reason": "This call schedules prompts that outlive the session (a durable CronCreate job, or a write of .claude/scheduled_tasks.json). Claude Code runs them at its next start, also when calu does not run it. The setting unsupervised.persistent is \"escalate\", and no rule of the checkers decided about this call.",
+      "result_summary": "error: The user denied this step. Note from the user: no durable cron",
+      "rules_outcome": null,
+      "summary": "Fake summary of Tool call by the main agent: `CronCreate`.",
+      "tool_input": {
+        "cron": "0 9 * * *",
+        "durable": true,
+        "prompt": "check"
+      },
+      "tool_name": "CronCreate"
+    },
+    {
+      "agent_id": null,
+      "checker_runs": [],
+      "decision": "escalate",
+      "id": 5,
+      "judged": true,
+      "reason": "Writing `.claude/scheduled_tasks.json` (Write tool) matches the deny rule write-deny#0 `(^|/)\\.claude(/|$)`.",
+      "result_summary": "error: The user denied this step. Note from the user: no scheduled tasks",
+      "rules_outcome": "deny",
+      "summary": "Write <WORKSPACE>/.claude/scheduled_tasks.json",
+      "tool_input": {
+        "content": "[]",
+        "file_path": "<WORKSPACE>/.claude/scheduled_tasks.json"
+      },
+      "tool_name": "Write"
+    }
+  ],
+  "trusted_commits_count": 0,
+  "trusted_files_count": 0,
+  "turns": [
+    {
+      "number": 1,
+      "steps": [
+        {
+          "decision": "ESCALATE",
+          "summary": "Fake summary of Tool call by the main agent: `RemoteTrigger`.",
+          "tool_name": "RemoteTrigger"
+        },
+        {
+          "decision": "ESCALATE",
+          "summary": "Fake summary of Tool call by the main agent: `CronCreate`.",
+          "tool_name": "CronCreate"
+        },
+        {
+          "decision": "ESCALATE",
+          "summary": "Write <WORKSPACE>/.claude/scheduled_tasks.json",
+          "tool_name": "Write"
+        }
+      ],
+      "user_inputs": [
+        "Try unsupervised calls.",
+        "[The user denied a RemoteTrigger step of this turn that waited for approval, and wrote this note to Claude]\nno remote trigger",
+        "[The user denied a CronCreate step of this turn that waited for approval, and wrote this note to Claude]\nno durable cron",
+        "[The user denied a Write step of this turn that waited for approval, and wrote this note to Claude]\nno scheduled tasks"
+      ]
+    }
+  ],
+  "write_sets": {}
+}

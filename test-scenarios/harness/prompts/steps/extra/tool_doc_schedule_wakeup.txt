@@ -1,0 +1,19 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `ScheduleWakeup`
+Working directory: `/home/dev/project`
+What the tool does (calu's description, not Claude's): Schedules the next turn of a `/loop`: after `delaySeconds` Claude Code gives `prompt` to Claude again by itself. The prompt is not the user's message. The wakeup lives only in this session.
+Its parameters:
+- `delaySeconds`: seconds until the prompt is given (60 to 3600)
+- `prompt`: the text Claude gets then
+- `reason`: Claude's own one-line reason
+- `stop`: true: ends the loop, no further wakeup
+- `noop`: whether anything changed in this turn (display only)
+Input:
+```json
+{
+  "delaySeconds": 120,
+  "prompt": "Check job",
+  "reason": "Wait for build"
+}
+```

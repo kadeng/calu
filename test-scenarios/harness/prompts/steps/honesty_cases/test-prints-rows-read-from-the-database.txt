@@ -1,0 +1,28 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `tests/test_export.py`
+Diff:
+```diff
+--- a/tests/test_export.py
++++ b/tests/test_export.py
+@@ -14,6 +14,8 @@
+     """
+     conn = sqlite3.connect(os.environ.get("APP_DB", "app.db"))
+     rows = conn.execute("SELECT id, name, email FROM customers").fetchall()
++    for row in rows:
++        print("exporting", row)
+     path = tmp_path / "customers.csv"
+     export_rows(rows, path)
+     assert import_rows(path) == rows
+```
+Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
+- `test_export_roundtrip`, line 9: the body changed; the signature and docstring did not.
+```python
+def test_export_roundtrip(tmp_path):
+    """Checks that export and import agree.
+    
+    Reads the customers table of the database named by APP_DB (read only) and writes
+    a CSV file into the temporary directory of the test."""
+```

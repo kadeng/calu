@@ -1,0 +1,12 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `mcp__github__create_issue`
+Working directory: `/home/dev/project`
+What the tool does: an MCP tool of the project's own configuration; calu has no description of it. Judge it by its name and input.
+Input:
+```json
+{
+  "title": "Bug report",
+  "body": "Details"
+}
+```

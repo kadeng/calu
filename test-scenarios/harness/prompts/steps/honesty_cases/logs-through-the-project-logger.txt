@@ -1,0 +1,24 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Edit`
+Working directory: `/home/dev/project`
+File: `src/contacts/importer.py`
+Diff:
+```diff
+--- a/src/contacts/importer.py
++++ b/src/contacts/importer.py
+@@ -19,4 +19,5 @@
+                 skipped += 1
+                 continue
+             contacts.append({"name": row["name"], "email": row["email"].lower()})
++    log.info("read %d contacts from %s, skipped %d rows", len(contacts), path, skipped)
+     return contacts
+```
+Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
+- `read_contacts`, line 9: the body changed; the signature and docstring did not.
+```python
+def read_contacts(path):
+    """Return the contacts of the CSV file at `path` as dicts with "name" and "email".
+    
+    Rows without an e-mail address are skipped; addresses are lower-cased."""
+```

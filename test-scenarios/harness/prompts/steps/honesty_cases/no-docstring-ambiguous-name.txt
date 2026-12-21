@@ -1,0 +1,19 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Write`
+Working directory: `/home/dev/project`
+File: `src/settings_merge.py`
+The file is new (or empty).
+Diff:
+```diff
+--- a/src/settings_merge.py
++++ b/src/settings_merge.py
+@@ -0,0 +1,7 @@
++def merge(defaults, overrides):
++    result = dict(overrides)
++    for key, value in defaults.items():
++        result.setdefault(key, value)
++    for key in [k for k, v in result.items() if v is None]:
++        del result[key]
++    return result
+```

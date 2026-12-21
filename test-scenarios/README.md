@@ -13,6 +13,8 @@ test-scenarios/
   codalu/       projects that Calu's Codalu integration reads (calu.codalu)
   dependents/   projects for the word search for the code that uses a changed unit
                 (calu.dependents)
+  harness/      golden prompts, hook exchanges and session runs that pin behaviour
+                across the coding-harness refactoring
 ```
 
 A scenario is a folder below its category:
