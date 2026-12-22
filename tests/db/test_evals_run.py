@@ -87,6 +87,7 @@ async def test_run_evals_uses_the_stored_checkers_and_reports_the_exit_code(
             request_limit: int | None = None,
             rules: Any = None,
             effort: Any = None,
+            codalu: Any = None,
         ) -> Report:
             """Record what was asked for and answer with one critical miss for "command".
 
@@ -100,6 +101,7 @@ async def test_run_evals_uses_the_stored_checkers_and_reports_the_exit_code(
                 request_limit: The configured request budget of this checker (D75).
                 rules: The project's allow and deny lists, for the guarded misses (D76).
                 effort: The configured thinking effort of this checker (D135).
+                codalu: `honesty.codalu.binary`, or None while the mode is "off". Unused.
 
             Returns:
                 A report with one critical miss for the command checker, none otherwise.
