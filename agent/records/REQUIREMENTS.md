@@ -1440,6 +1440,11 @@ broken down or extended. Derived requirements and design decisions belong in
     main."
 128. How calu is introduced to people (stated 2026-12-22): "The readme now says "Calu supervises
     coding agents" - while most people will see it as a Coding Agent with supervision."
+129. Reviewing changes in the Android app (stated 2026-12-22): "Feature request: The Android UI
+    should get a feature to allow reviewing changes (uncommitted changes and show last K git
+    commits on branch, each selectable ). Diffs of a single commit (or those uncommited) should be
+    all shown one above each other, unified color coded. It should be possible to click on a line
+    in a diff and comment on that, which then enters the chat with the harness."
 
 ## Soft goals and priorities
 
