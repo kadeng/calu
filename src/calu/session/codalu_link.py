@@ -682,34 +682,57 @@ class Rebound:
     """(file relative to the checkout's root, unit) of the code to judge again, sorted."""
 
 
+Places = dict[tuple[str, int, int], str]
+"""(file, line, column) -> the unit around the place."""
+
+
 async def _counting(
-    ledger: ViewLedger, view: str, target: str
-) -> tuple[dict[tuple[str, int, int], str], list[str] | None]:
-    """Find the places of a view that count as uses of a unit.
+    ledger: ViewLedger, before: str, now: str, target: str
+) -> tuple[Places, Places, list[str] | None]:
+    """Find the places of two views that count as uses of a unit.
+
+    A unit that only one of the views has is new or was removed. The review looks up its
+    users for that reason alone (`UnitLedger.to_follow`), with the filters of
+    `_enforced`. Here only the places that surely use it count. A new field `path`
+    otherwise sent every unit to review that reads `path` on an object codalu does not
+    know the class of.
 
     Args:
         ledger: The checkout's ledger.
-        view: A view of the ledger.
+        before: The view with the judged texts.
+        now: The view with the present texts.
         target: codalu's id of the unit; "" for none.
 
     Returns:
-        (file, line, column) -> the unit around the place, for every site codalu did not
-        rule out; and the files codalu could not read fully for this answer
-        (`Impact.unread`), None if its answer is incomplete without naming a file. Both
-        are empty for no unit and for a unit the view does not have.
+        The places in `before` and those in `now`: every site codalu did not rule out,
+        without the undecided ones in another language (`_within_language`), and for a unit
+        that one view lacks only the "reaches" and "covered" ones. Then the files codalu
+        could not read fully for `now` (`Impact.unread`), None if its answer is incomplete
+        without naming a file, and [] for a unit that one view lacks.
 
     Raises:
         CodaluLost: No reply came.
     """
-    impact = await lookups.impact_of(ledger, view, target) if target else None
-    if impact is None:
-        return {}, []
-    places = {
-        (site.path, site.line, site.column): site.unit
-        for site in impact.sites
-        if site.answer != "ruled_out"
-    }
-    return places, impact.unread()
+    was = await lookups.impact_of(ledger, before, target) if target else None
+    is_now = await lookups.impact_of(ledger, now, target) if target else None
+    both = was is not None and is_now is not None
+
+    def places(impact: Impact | None) -> Places:
+        """Name the counting places of one answer.
+
+        Args:
+            impact: codalu's answer; None for a view without the unit.
+
+        Returns:
+            The places.
+        """
+        return {
+            (site.path, site.line, site.column): site.unit
+            for site in (_within_language(impact).sites if impact else ())
+            if site.answer in ("reaches", "covered") or (both and site.answer == "unknown")
+        }
+
+    return places(was), places(is_now), is_now.unread() if both and is_now else []
 
 
 def _as_read(file: ReviewFile) -> str:
@@ -748,6 +771,9 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
         in a file codalu could not       calu's word search reads the file for the name,
         read fully (a coverage gap)      and every hit counts (`_searched`); for a gap
                                          that names no file it reads every file
+
+    An undecided place counts as a use, except for a unit that only one of the views has
+    (`_counting`): the review looks up the users of a new and of a removed unit anyway.
 
     A file of the review can hold such code without having changed the name itself: it
     is in the review for another edit, and its unit that uses the name has the text it
@@ -814,8 +840,7 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
                         units: set[tuple[str, str]] = set()
                         unread: set[str] | None = set()
                         for target in (old, new):
-                            was, _gaps = await _counting(ledger, before, target)
-                            is_now, gaps = await _counting(ledger, now, target)
+                            was, is_now, gaps = await _counting(ledger, before, now, target)
                             units |= {
                                 (place[0], was.get(place, is_now.get(place, "")))
                                 for place in was.keys() ^ is_now.keys()

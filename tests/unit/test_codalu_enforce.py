@@ -440,6 +440,29 @@ async def test_code_whose_names_mean_another_unit_is_found(
     await codalu_link._close(shadow)
 
 
+async def test_a_new_member_sends_only_the_code_that_surely_uses_it_to_review(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario `new_member`: a new interface has the field `path`, and `Page` inherits
+    `render` from a new class. `shown` calls `render` on a `Page`, so it runs other code
+    now. The four units that use one of the two names on an object of an unknown class do
+    not count here."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    scenario = "codalu/new_member"
+    copy_scenario(f"{scenario}/after", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    session, _rec = await enforcing(repo)
+    files = changed_files(scenario)
+    assert [file.path for file in files] == ["src/shapes/pages.py", "web/entry.ts"]
+    found, failed = await codalu_link._rebound(session, files)
+    assert failed == set()
+    assert [(r.path, r.name, r.units) for r in found] == [
+        ("src/shapes/pages.py", "Page.render", (("src/shapes/use.py", "shown"),))
+    ]
+    await codalu_link._close(session)
+
+
 async def test_a_rebound_name_is_followed_into_the_reviews_files_and_into_unread_ones(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
