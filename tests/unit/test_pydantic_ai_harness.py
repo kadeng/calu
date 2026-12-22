@@ -34,6 +34,7 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from calu.checkers.model import Step, SubagentResult
+from calu.checkers.policy import Route, ToolPolicy
 from calu.checkers.search import searched_files
 from calu.config import Config
 from calu.disguise import NAME
@@ -672,7 +673,7 @@ def parts_of(messages: list[ModelMessage], kind: type[Any]) -> list[Any]:
 
 
 async def test_every_tool_works_behind_the_gate(tmp_path: Path) -> None:
-    """The seven tools in a row. The gate is asked before each, hears of each result before
+    """The eight tools in a row. The gate is asked before each, hears of each result before
     the session does, and its remark reaches the model below the output. What the model
     thought before a call is reported before the call, and the turn's result is its answer."""
     script = [
@@ -682,6 +683,7 @@ async def test_every_tool_works_behind_the_gate(tmp_path: Path) -> None:
         call("glob_files", "4", pattern="*.py"),
         call("grep_files", "5", pattern="alpha", glob="*.py"),
         call("ask_user", "6", questions=[{"question": "Colour?", "options": ["Blue"]}]),
+        call("write_todos", "8", todos=[{"content": "Look"}]),
         call("shell", "7", command="echo from the shell"),
     ]
     returned: dict[str, str] = {}
@@ -717,6 +719,7 @@ async def test_every_tool_works_behind_the_gate(tmp_path: Path) -> None:
     assert returned["glob_files"].startswith("src/demo.py\n")
     assert returned["grep_files"].startswith("src/demo.py:1:alpha = 3")
     assert returned["ask_user"] == "Blue"
+    assert returned["write_todos"].startswith("<todo_list>\n1. [ ] Look\n</todo_list>")
     assert returned["shell"] == (
         f"from the shell\n\n\n{tools.NOTE_HEAD}a remark\n\na note on the files"
     )
@@ -1063,11 +1066,135 @@ async def test_the_model_can_be_changed_to_one_that_works(
         await session.turns(1)
         assert session.of(TurnResult)[0].result == "from the first"
 
-        with pytest.raises(SideQuestionFailed):
-            await session.runner.side_question("status?")
         with pytest.raises(PermissionModeChangeFailed):
             await session.runner.set_mode("auto")
         assert (await session.runner.usage_report()).problem
+
+
+# ---------------------------------------------------------------------------- Side questions
+
+
+async def test_a_side_question_is_answered_beside_a_running_tool_call(tmp_path: Path) -> None:
+    """It is asked while a call runs, on the prompt and the tools of the turn, so the provider can
+    read them from its cache. The turn and the stored conversation never see it."""
+    requests: list[tuple[list[ModelMessage], PaiAgentInfo]] = []
+    answers: list[str] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Read a file and finish; answer whatever is asked beside that."""
+        requests.append((list(messages), info))
+        if loop.SIDE_QUESTION in str(messages[-1].parts[-1]):
+            return ModelResponse(parts=[ThinkingPart("A question."), TextPart("I am reading.")])
+        if parts_of(messages, ToolReturnPart):
+            return ModelResponse(parts=[TextPart("Done.")])
+        return ModelResponse(parts=[call("read_file", "1", path="a.txt")])
+
+    async def ask(event: Event, runner: PydanticAiRunner) -> None:
+        """Ask as soon as the call has begun."""
+        if isinstance(event, ToolUse):
+            answers.append(await runner.side_question("And now?", [("What is it?", "A test.")]))
+
+    (tmp_path / "a.txt").write_text("alpha", encoding="utf-8")
+    async with running(tmp_path, model, on_event=ask) as session:
+        await session.runner.send("Read it.", "later")
+        await session.turns(1)
+        assert answers == ["I am reading."]
+        assert session.of(TurnResult)[0].result == "Done."
+        assert "I am reading." not in str(session.events)
+        cid = session.runner.session_id or ""
+
+    (first, first_info), (side, side_info), (last, _) = requests
+    assert side[: len(first)] == first
+    assert side_info.function_tools == first_info.function_tools
+    assert side_info.instructions == first_info.instructions
+    asked = str(side[-1].parts[-1])
+    (unfinished,) = parts_of(side, ToolReturnPart)
+    assert unfinished.content == "This call is still running."
+    assert asked.index("What is it?") < asked.index("A test.") < asked.index("And now?")
+    assert "And now?" not in str(last)
+    assert "And now?" not in (tmp_path / ".store" / f"{cid}.jsonl").read_text(encoding="utf-8")
+
+
+async def test_a_side_question_never_runs_a_tool(tmp_path: Path) -> None:
+    """A model that calls one all the same gets no result: the gate is not even asked."""
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Try to write a file."""
+        return ModelResponse(parts=[call("write_file", "1", path="a.txt", content="x")])
+
+    gate = Gate()
+    async with running(tmp_path, model, gate) as session:
+        with pytest.raises(SideQuestionFailed, match="gave no answer"):
+            await session.runner.side_question("Will you write?")
+        assert session.events == []
+    assert gate.seen == [] and not (tmp_path / "a.txt").exists()
+
+
+async def test_a_side_question_that_fails_says_why(tmp_path: Path) -> None:
+    """The provider refuses the request; the session goes on."""
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Fail."""
+        raise ModelHTTPError(529, "scripted", "overloaded")
+
+    async with running(tmp_path, model) as session:
+        with pytest.raises(SideQuestionFailed, match="overloaded"):
+            await session.runner.side_question("status?")
+
+
+# ---------------------------------------------------------------------------- The todo list
+
+
+STEPS = [
+    {"content": "Read the files", "status": "completed"},
+    {"content": "Write  the\nreport", "status": "in_progress"},
+    {"content": "Check it"},
+]
+SHOWN = "<todo_list>\n1. [x] Read the files\n2. [>] Write the report\n3. [ ] Check it\n</todo_list>"
+
+
+@pytest.mark.parametrize("record", ["THE RECORD", ""])
+async def test_the_todo_list_survives_a_compaction(tmp_path: Path, record: str) -> None:
+    """Behind a summary, and where only old results are emptied. A second compaction, long after
+    the list was written, still has it, and so has the conversation when it is resumed."""
+    write_files(tmp_path, 40, 6_000)
+    model = Reader(reads=40, record=record, summary="A SUMMARY")
+    model.first = [call("write_todos", "t", todos=STEPS)]
+    async with running(tmp_path, model, compact_at_tokens=20_000) as session:
+        await session.runner.send("Read them all.", "later")
+        await session.turns(1)
+        told = [event for event in session.of(Log) if event.message == loop.COMPACTED]
+        assert len(told) >= 2
+        assert str(model.seen[-1]).count(repr(SHOWN)[1:-1]) == 1
+        cid = session.runner.session_id or ""
+    again = Reader(reads=0)
+    async with running(tmp_path, again, compact_at_tokens=20_000, resume_id=cid) as session:
+        await session.runner.send("Go on.", "later")
+        await session.turns(1)
+    assert repr(SHOWN)[1:-1] in str(again.seen[0])
+
+
+async def test_only_the_newest_todo_list_counts_and_a_finished_one_goes(tmp_path: Path) -> None:
+    """Once every step is done, a compaction leaves the list out, also an older unfinished one."""
+    write_files(tmp_path, 12, 12_000)
+    model = Reader(reads=12)
+    done = [{"content": step["content"], "status": "completed"} for step in STEPS]
+    model.first = [call("write_todos", "1", todos=STEPS), call("write_todos", "2", todos=done)]
+    async with running(tmp_path, model, compact_at_tokens=20_000) as session:
+        await session.runner.send("Read them all.", "later")
+        await session.turns(1)
+    assert model.records >= 1 and "<todo_list>" not in str(model.seen[-1])
+
+
+def test_the_todo_list_is_judged_by_nobody(tmp_path: Path) -> None:
+    """It is the agent's own plan, so a checker would only cost time. A project can still route
+    it to one, as every tool."""
+    todos = PYDANTIC_AI_VOCABULARY.call("write_todos", {"todos": STEPS})
+    assert todos.subject == "1 of 3 steps done"
+    assert ToolPolicy().route_call(todos) is Route.ALLOW
+    assert ToolPolicy(overrides={"write_todos": Route.COMMAND}).route_call(todos) is Route.COMMAND
+    broken = PYDANTIC_AI_VOCABULARY.call("write_todos", {"todos": "nonsense"})
+    assert broken.subject == "0 of 0 steps done"
 
 
 # ---------------------------------------------------------------------------- Long conversations
@@ -1274,6 +1401,6 @@ async def test_the_agent_reads_the_projects_rules_and_never_calus_name(tmp_path:
     assert "Keep functions small." in prompts[0]
     assert "[cut here; read the rest in AGENTS.md]" in prompts[0]
     assert "# Honest code" in prompts[0] and "name: honest-code" not in prompts[0]
-    assert len(prompts) == 8
+    assert len(prompts) == 9, "the system prompt and the eight tools"
     assert not any(NAME.search(prompt) for prompt in prompts)
     assert os.sep + "calu" not in prompts[0]

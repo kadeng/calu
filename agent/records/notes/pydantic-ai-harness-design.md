@@ -213,6 +213,16 @@ no filtering proxy, and closing is the safe reading of it.
   the request for a summary; otherwise Haiku often refused to write one in the middle of a task.
 - **The stored conversation keeps everything.** A turn's line gets a field `compacted` with the
   messages the model goes on from, and a resume starts from the last one of these.
+- **The todo list** (`todos.py`, tool `write_todos`) is kept in the conversation and nowhere
+  else: the newest list the model wrote is the one that counts. So a resume has it, and a fork
+  before a turn has the list of that moment. A compaction repeats an unfinished list behind the
+  summary. The package's `Planning` keeps the plan in a store beside the conversation, and
+  that store would be empty after a resume and wrong after a fork. No checker judges the tool,
+  because nothing outside the conversation changes.
+- **A side question** (`CodingAgent.side_question`, `/btw`) is one more request on the
+  conversation as it stands, with the same system prompt and the same tools, so the provider
+  reads it from its cache. We leave the run as soon as the model has answered, which is before
+  any tool could run. If the model wanted a tool instead of answering, the question fails.
 
 ## 6. Conversation storage, resume, and exact `fork_at_turn` (`storage.py`, `archive.py`)
 
@@ -253,10 +263,10 @@ New `Config.pydantic_ai` section (`PydanticAiConfig`), added alongside `claude` 
 | `context_window` | `int \| None` | `None` | The size of the model's context window, where Pydantic AI doesn't know it; without it we assume 128,000 tokens |
 | `use_claude_settings` | `bool` | `False` | Take over Claude Code's MCP servers, `deny` and `ask` rules, and compaction limit (section 7.1) |
 
-The harness switches models live, takes images, shows thinking, forks at any turn and says how
-full the context window is. It has no modes, no approval of its own (`own_approval=False`, so
-the checkers get `only-judge.md`), no subagents, no side questions, no usage report, and it
-can't run as another user.
+The harness switches models live, takes images, shows thinking, forks at any turn, answers side
+questions and says how full the context window is. It has no modes, no approval of its own
+(`own_approval=False`, so the checkers get `only-judge.md`), no subagents, no usage report, and
+it can't run as another user.
 
 ### 7.1 Claude Code's settings (`claude_settings.py`, `claude_rules.py`, `mcp_servers.py`)
 
@@ -293,8 +303,7 @@ a session starts.
   no process-global token cache and requires an application-supplied `credential_source`. Until
   Q37 decides where calu persists refreshed OAuth tokens, v1 supports API-key, Bedrock, Ollama,
   and Test/Function models.
-- **A todo list, goals and side questions**: wanted by the owner (requirement 122), as are
-  subagents, and the next step after requirement 121.
+- **Goals**: wanted by the owner (requirement 122), as are subagents, and the next step.
 
 ## 9. Open question (`PLAN.md` §11, Q37)
 

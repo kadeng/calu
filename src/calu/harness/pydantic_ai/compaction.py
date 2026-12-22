@@ -41,6 +41,9 @@ from pydantic_ai_harness.compaction import (
     TieredCompaction,
 )
 
+from calu.harness.pydantic_ai.todos import TOOL as TODO_TOOL
+from calu.harness.pydantic_ai.todos import unfinished_list
+
 if TYPE_CHECKING:
     from pydantic_ai import AgentRun
 
@@ -93,7 +96,7 @@ class Compaction(FallbackCompaction[Any]):
 
     What a summary leaves of a turn is the summary and the newest tool result. A model that sees
     only these reports on that result and stops. So the message that started the turn stays, word
-    for word, behind the summary.
+    for word, behind the summary, and an unfinished todo list stays with it.
     """
 
     async def compact_history(
@@ -106,11 +109,16 @@ class Compaction(FallbackCompaction[Any]):
             request: The conversation, and why it is to be compacted.
 
         Returns:
-            The compacted conversation, in which `GO_ON` and the turn's own message follow the
-            summary; None if no way worked.
+            The compacted conversation, in which the todo list, `GO_ON` and the turn's own
+            message follow the summary, unless they are still in it; None if no way worked.
         """
         result = await super().compact_history(ctx, request)
-        if result is None or not result.part.content or ctx.prompt is None:
+        if result is None or not result.part.content:
+            return result
+        todos = unfinished_list(request.messages)
+        if todos and not unfinished_list(result.messages):
+            result.part.content += f"\n\nYour todo list:\n{todos}"
+        if ctx.prompt is None:
             return result
         parts = [part for message in result.messages for part in message.parts]
         if any(isinstance(p, UserPromptPart) and p.content == ctx.prompt for p in parts):
@@ -142,8 +150,11 @@ def compaction_at(limit: int, *, by_itself: bool = True) -> list[Any]:
         InContextCompaction(instruction=RECORD_REQUEST),
         TieredCompaction(
             tiers=[
-                # What the user answered can't be read again, so it stays.
-                ClearToolResults(keep_pairs=KEPT_RESULTS, exclude_tools=frozenset({"ask_user"})),
+                # What the user answered can't be read again, and the todo list is kept nowhere
+                # else, so both stay.
+                ClearToolResults(
+                    keep_pairs=KEPT_RESULTS, exclude_tools=frozenset({"ask_user", TODO_TOOL})
+                ),
                 SummarizingCompaction(keep_tokens=kept, keep_user_messages=True),
                 SlidingWindowCompaction(keep_tokens=kept),
             ],

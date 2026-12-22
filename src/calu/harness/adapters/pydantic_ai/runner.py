@@ -18,7 +18,6 @@ from calu.harness.api.runner import (
     Fork,
     PermissionModeChangeFailed,
     Priority,
-    SideQuestionFailed,
     ToolGate,
     UsageReport,
 )
@@ -28,6 +27,7 @@ if TYPE_CHECKING:
     from pydantic_ai.models import Model
 
 PYDANTIC_AI_CAPABILITIES = Capabilities(
+    side_questions=True,
     context_usage=True,
     model_switch=True,
     efforts=get_args(Effort),
@@ -173,20 +173,20 @@ class PydanticAiRunner:
         """End the session."""
         self._agent.stop()
 
-    async def side_question(
-        self, question: str, history: Sequence[tuple[str, str]] = ()
-    ) -> NoReturn:
-        """Refuse a side question.
+    async def side_question(self, question: str, history: Sequence[tuple[str, str]] = ()) -> str:
+        """Ask the model a question beside the work (`CodingAgent.side_question`).
 
         Args:
-            question: Unused.
-            history: Unused.
+            question: The question.
+            history: Earlier side questions with their answers, oldest first.
+
+        Returns:
+            The answer.
 
         Raises:
-            SideQuestionFailed: Always.
+            SideQuestionFailed: If there was none.
         """
-        _ = (question, history)
-        raise SideQuestionFailed("The Pydantic AI harness has no side questions.")
+        return await self._agent.side_question(question, history)
 
     async def context_usage(self) -> ContextUsage | None:
         """Report how full the model's context window is.

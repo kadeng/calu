@@ -29,9 +29,11 @@ from pydantic_ai.capabilities import Caching, Thinking
 from pydantic_ai.exceptions import RunCancelled, UserError
 from pydantic_ai.messages import (
     ModelMessage,
+    ModelRequest,
     ModelResponse,
     TextPart,
     ThinkingPart,
+    ToolReturnPart,
     UserContent,
     repair_messages,
 )
@@ -45,6 +47,7 @@ from calu.harness.api.runner import (
     Fork,
     ModelChangeFailed,
     Priority,
+    SideQuestionFailed,
     ToolGate,
 )
 from calu.harness.pydantic_ai.claude_rules import ClaudeRules
@@ -105,6 +108,16 @@ COMPACTED = (
     "part, or old tool results were emptied. calu's record of the session keeps everything."
 )
 """What the user is told after a compaction."""
+
+SIDE_QUESTION_TIMEOUT_S = 120.0
+"""How long a side question may take."""
+
+SIDE_QUESTION = (
+    "The user asks you something beside your work. Answer from this conversation, in this one "
+    "reply. No tool will run, so do not call one. Neither the question nor your answer stays in "
+    "the conversation, and your work goes on as if nobody had asked."
+)
+"""What stands before a side question."""
 
 
 @dataclass(frozen=True)
@@ -188,6 +201,8 @@ class CodingAgent:
         self._wake = anyio.Event()
         self._stopped = False
         self._interrupted = False
+        self._agent: Agent[None, str] | None = None
+        """The Pydantic AI agent; None before `run`."""
         self._run: AgentRun[None, str] | None = None
         """The running turn."""
         self._steering: dict[str, _Message] = {}
@@ -221,7 +236,7 @@ class CodingAgent:
             ForkRefused: If it does not have the turn to fork before.
         """
         self.session_id = await anyio.to_thread.run_sync(self._open, resume_id, fork, session_id)
-        agent = await anyio.to_thread.run_sync(self._build_agent, gate)
+        self._agent = agent = await anyio.to_thread.run_sync(self._build_agent, gate)
         over = anyio.Event()
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(self._deliver_events, sink)
@@ -559,6 +574,57 @@ class CodingAgent:
             text: The text.
         """
         self._take(_Message(text, NOT_FROM_USER), steer=True)
+
+    async def side_question(self, question: str, history: Sequence[tuple[str, str]] = ()) -> str:
+        """Answer a question of the user beside the work, also while a turn runs.
+
+        This is one more request on the conversation as it stands, with the same prompt and the
+        same tools, so that the provider reads it from its cache. No tool runs, and neither the
+        question nor the answer becomes a part of the conversation.
+
+        Args:
+            question: The question.
+            history: Earlier side questions with their answers, oldest first.
+
+        Returns:
+            The answer.
+
+        Raises:
+            SideQuestionFailed: If the session has not started, the request fails or takes
+                longer than `SIDE_QUESTION_TIMEOUT_S`, or the model answers without text.
+        """
+        if self._agent is None:
+            raise SideQuestionFailed("The session has not started yet.")
+        earlier = "".join(f"Asked before: {q}\nYour answer: {a}\n\n" for q, a in history)
+        messages = self._history if self._run is None else self._run.all_messages()
+        if messages and isinstance(messages[-1], ModelResponse):
+            # Every call needs a result, and Pydantic AI's own would say that it was interrupted.
+            running = [
+                ToolReturnPart(call.tool_name, "This call is still running.", call.tool_call_id)
+                for call in messages[-1].tool_calls
+            ]
+            messages = [*messages, ModelRequest(parts=running)] if running else messages
+        text = ""
+        try:
+            with anyio.fail_after(SIDE_QUESTION_TIMEOUT_S):
+                async with self._agent.iter(
+                    f"{SIDE_QUESTION}\n\n{earlier}{question}",
+                    model=infer_model(resolve_model(self._model)),
+                    message_history=messages,
+                    toolsets=await self._toolsets(),
+                ) as run:
+                    async for node in run:
+                        if Agent.is_call_tools_node(node):
+                            # Leaving before this step runs is what keeps tools from running.
+                            text = (node.model_response.text or "").strip()
+                            break
+        except TimeoutError as exc:
+            raise SideQuestionFailed("The model did not answer in time.") from exc
+        except Exception as exc:
+            raise SideQuestionFailed(str(exc)) from exc
+        if not text:
+            raise SideQuestionFailed("The model gave no answer. It may have wanted to use a tool.")
+        return text
 
     def interrupt(self) -> None:
         """End the running turn, if there is one."""

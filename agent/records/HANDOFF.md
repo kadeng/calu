@@ -33,9 +33,9 @@ on `main`. The work goes on in the branch `feature/pydantic-ai-capabilities`, an
 given the go to merge it once it is done.
 
 - **Built there:** compaction, prompt caching and Claude Code's settings in our own agent
-  (requirement 121, D355).
-- **Next:** a todo list, side questions (`/btw`), goals and subagents, in this order
-  (requirement 122). `pydantic-ai-harness` has `Planning`, `Goal` and `SubAgents`. Its `Goal`
+  (requirement 121, D355); a todo list and side questions (requirement 122, D356).
+- **Next:** goals, then subagents (requirement 122). `pydantic-ai-harness` has `Goal` and
+  `SubAgents`. Its `Goal`
   puts the goal into the system prompt, which invalidates the prompt cache. Its `SubAgents` can
   start a copy of our agent (`include_self`), but what we pass per run doesn't get there: the
   compaction and the MCP servers.

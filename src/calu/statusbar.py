@@ -1,7 +1,7 @@
 """The status bar of a session: a side question asked on a schedule (the owner, 2026-12-01).
 
 A client switches it on with `statusbar.set`, the text after `/statusbar` (`parse`). While it is
-on, the session asks Claude Code a side question (its `/btw`, `ClaudeRunner.side_question`)
+on, the session asks the agent a side question (`/btw`, `Runner.side_question`)
 every N interactions or every N seconds. The question is a fixed basic instruction followed by
 the user's own instructions (`status_prompt`). Each answer goes to every client as
 `statusbar.update`.
@@ -249,7 +249,7 @@ class Statusbar:
         """Create a session's status bar, switched off.
 
         Args:
-            ask: Asks Claude Code a side question and returns the answer; raises on failure.
+            ask: Asks the agent a side question and returns the answer; raises on failure.
             emit: Sends an event to every client of the session; must not raise.
             state: Returns the session's state now.
             lines: Returns how many lines the status bar shows now (`statusbar.lines`). Each

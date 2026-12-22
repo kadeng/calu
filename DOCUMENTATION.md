@@ -300,8 +300,9 @@ the other's file.
 #### Calu's built-in Pydantic AI harness (`--harness pydantic_ai`)
 
 1. **No extra agent CLI required.** The agent is a loop inside Calu, built on Pydantic AI.
-   It has seven tools: `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
-   `grep_files` and `ask_user`. The file tools reach only files inside the project.
+   It has eight tools: `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
+   `grep_files`, `ask_user` and `write_todos`, its todo list for longer work. The file tools
+   reach only files inside the project.
 2. **Add your provider credentials.** Put the API key for your chosen model provider in
    `~/.config/calu/.env` (or in the environment, or encrypted in PostgreSQL with
    `calu keys set <VAR>`):
@@ -499,7 +500,7 @@ can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
 |---|---|---|---|---|
 | `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `--user`/`--sudo`, `/btw` side questions, IDE code questions, foreign transcript import. |
 | `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `--user`/`--sudo`, `/btw`, or code questions yet. |
-| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). No subagents, `/btw`, or `--user`/`--sudo` yet. |
+| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). Keeps a todo list and answers `/btw` side questions. No subagents or `--user`/`--sudo` yet. |
 
 **Which harnesses and models there are to choose from**
 
@@ -1338,7 +1339,7 @@ subsection of the client you use.
 |---|---|
 | `Fix the failing test in tests/test_cart.py. Do not change the test.` | an ordinary turn; the checkers read the second sentence verbatim and can hold Claude to it |
 | (into the running turn) `Stop refactoring cart.py, only fix the rounding.` | reaches Claude after its running tool calls |
-| `/btw which file defines the tax rate?` | a side question: Claude answers it while its work continues; the question and the answer do not become part of the conversation, and the checkers do not see them |
+| `/btw which file defines the tax rate?` | a side question: Claude, or Calu's own agent, answers it while its work continues; the question and the answer do not become part of the conversation, and the checkers do not see them. Antigravity CLI has no side questions |
 | `/compact keep the decisions about the API` | Claude Code's own command; Calu passes it on |
 | a comment on selected lines of a diff: `This loop reads the file twice.` | reaches Claude at once with the path, the lines, the text before and after the change and what the diff shows (one of Claude's edits, or a git reference) |
 

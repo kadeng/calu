@@ -31,6 +31,7 @@ TOOL_NAMES: Mapping[str, tuple[str, ...]] = {
     "grep_files": ("Grep", "Read"),
     "edit_file": ("Edit",),
     "write_file": ("Write", "Edit"),
+    "write_todos": ("TodoWrite",),
 }
 """The agent's tools and the names under which Claude Code's rules mean them."""
 

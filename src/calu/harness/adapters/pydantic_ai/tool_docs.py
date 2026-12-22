@@ -36,6 +36,11 @@ _TOOL_DOCS: dict[str, list[str]] = {
         "Tool description (Pydantic AI harness): asks the human user one or more questions.",
         "Parameters: questions (list of {question, header?, options?, multi_select?}).",
     ],
+    "write_todos": [
+        "Tool description (Pydantic AI harness): replaces the agent's own todo list. The list is "
+        "only text in its conversation; no file changes and nothing runs.",
+        "Parameters: todos (list of {content, status: pending, in_progress or completed}).",
+    ],
 }
 
 

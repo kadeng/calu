@@ -1,8 +1,8 @@
-"""The seven tools of calu's own coding agent, each behind the session's gate.
+"""The eight tools of calu's own coding agent, each behind the session's gate.
 
-`shell`, `read_file`, `edit_file`, `write_file`, `glob_files`, `grep_files`, `ask_user`. The
-docstrings of the functions in `register_tools` are what the model reads about its tools, so
-they are written for it and don't name calu (requirement 82).
+`shell`, `read_file`, `edit_file`, `write_file`, `glob_files`, `grep_files`, `ask_user`,
+`write_todos`. The docstrings of the functions in `register_tools` are what the model reads about
+its tools, so they are written for it and don't name calu (requirement 82).
 
 The file tools run inside calu's process, not in the sandbox. So each of them checks that the
 file lies in the project, links followed (`confine_path`). A search reads exactly the files the
@@ -32,6 +32,7 @@ from calu.harness.api.tools import FileChange, Replacement
 from calu.harness.pydantic_ai import grep_child
 from calu.harness.pydantic_ai.claude_rules import ClaudeRules
 from calu.harness.pydantic_ai.sandbox import run_shell_command, sandbox_prefix
+from calu.harness.pydantic_ai.todos import Todo, render
 from calu.paths import calu_private_dir_of
 from calu.protocol.messages import Event, ToolResult, ToolUse, UserInput
 
@@ -537,6 +538,33 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
         given = {"pattern": pattern, "path": path, "glob": glob}
         work = in_thread(find_lines, rt.workspace, path, glob, pattern, rt.rules.hides)
         return await gated(rt, ctx, "grep_files", given, work)
+
+    @agent.tool(sequential=True)
+    async def write_todos(ctx: RunContext[None], todos: list[Todo]) -> str:
+        """Write your todo list; it replaces the one you wrote before.
+
+        Use it for work with three or more steps, and not for a small task. Write the list before
+        you start. Have one step in progress at a time, and write the list again as soon as a
+        step is completed or you find another one. The user sees the list.
+
+        Args:
+            ctx: The call.
+            todos: All steps in order, also those that are completed.
+
+        Returns:
+            The list.
+        """
+
+        async def write() -> Outcome:
+            """Show the list; the conversation is where it is kept.
+
+            Returns:
+                The list.
+            """
+            return True, render(todos)
+
+        given = {"todos": [todo.model_dump() for todo in todos]}
+        return await gated(rt, ctx, "write_todos", given, write)
 
     @agent.tool
     async def ask_user(ctx: RunContext[None], questions: list[UserQuestion]) -> str:
