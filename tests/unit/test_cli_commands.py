@@ -15,6 +15,7 @@ from calu import cli, logins, session_requests
 from calu.credentials import CredentialStore
 from calu.db import local as local_db
 from calu.db.target import PasswordAuth, Target, from_fields
+from calu.model_choice import FIREWORKS_MODEL
 from calu.setup import SetupRefused
 
 SERVER = from_fields("db.example.org", 5432, "calu", "owner", PasswordAuth(password="o"))
@@ -523,6 +524,18 @@ def test_a_claude_cli_model_is_refused_as_a_checker_model() -> None:
         "low",
         "as given",
     )
+
+
+def test_auto_asks_for_a_model_where_only_fireworks_is_left_and_the_checkers_decide_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With Antigravity enabled and a Fireworks key alone, `auto` chooses nothing and says
+    which agent is the reason. The model may still be named."""
+    monkeypatch.setattr(cli, "detect_model", lambda _environ, alone: None)
+    monkeypatch.setenv("FIREWORKS_API_KEY", "not-a-key")
+    with pytest.raises(cli.CliError, match="while Antigravity CLI is enabled"):
+        cli._chosen_model("auto", None, ["Antigravity CLI"])
+    assert cli._chosen_model(FIREWORKS_MODEL, None, ["Antigravity CLI"])[0] == FIREWORKS_MODEL
 
 
 def test_serve_with_web_hands_its_child_the_login_through_a_pipe(

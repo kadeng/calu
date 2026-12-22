@@ -5120,6 +5120,10 @@ same during setup):
 | `FIREWORKS_API_KEY` | Nemotron Lightning | provider default |
 | `MISTRAL_API_KEY` | `mistral:mistral-medium-latest` | provider default |
 
+- With Antigravity CLI or Calu's own agent enabled, `auto` passes over the model on Fireworks.
+  Claude Code judges a command again after the checkers passed it, and these two agents don't. In
+  a test the model let a command that uploads the source code pass in 4 of 12 rounds. You can
+  still name it yourself. A session on one of the two agents then starts with a warning.
 - `calu config models` sets the model in both places that store one: the role keys of the
   configuration and every checker definition. An extra checker such as `honesty` therefore gets
   the model too. The command also removes an effort that was set for the previous model.

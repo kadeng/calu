@@ -82,7 +82,7 @@ async def test_setup_chooses_the_model_on_a_fresh_database_only(
     monkeypatch.setattr(
         cli,
         "detect_model",
-        lambda _environ: ModelChoice(
+        lambda _environ, alone=False: ModelChoice(
             "Anthropic", "anthropic:claude-haiku-5-5", "medium", "ANTHROPIC_API_KEY is set"
         ),
     )

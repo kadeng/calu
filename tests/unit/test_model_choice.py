@@ -37,6 +37,11 @@ def test_the_owners_order_of_providers_is_kept() -> None:
     mistral = detect_model({"MISTRAL_API_KEY": "m"}, bedrock=no_aws)
     assert mistral is not None and mistral.model == MISTRAL_MODEL
 
+    # Where the checkers decide alone, the model on Fireworks is passed over.
+    alone = detect_model(without_anthropic, bedrock=no_aws, alone=True)
+    assert alone is not None and alone.model == MISTRAL_MODEL
+    assert detect_model({"FIREWORKS_API_KEY": "f"}, bedrock=no_aws, alone=True) is None
+
     # A key that is set but blank is not a key.
     assert detect_model({"ANTHROPIC_API_KEY": "  "}, bedrock=no_aws) is None
     assert detect_model({}, bedrock=no_aws) is None

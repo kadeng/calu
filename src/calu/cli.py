@@ -1196,13 +1196,18 @@ def cmd_uninstall(args: argparse.Namespace, store: CredentialStore) -> None:
     print("calu is removed. Run the install script again for a fresh start.")
 
 
-def _chosen_model(requested: str | None, effort: str | None) -> tuple[str, str | None, str]:
+def _chosen_model(
+    requested: str | None, effort: str | None, alone: Sequence[str] = ()
+) -> tuple[str, str | None, str]:
     """Turn `MODEL` or `auto` into a model, an effort and a line saying how it was chosen.
 
     Args:
         requested: A Pydantic AI model string, "auto", None (the same as "auto"), or "default"
             for no stored model, which makes every role use the default model.
         effort: An effort the user asked for, which wins over the detected one.
+        alone: The enabled agents for which calu's checkers decide alone
+            (`calu.harness.choices.judging_nothing`). With one, "auto" does not choose the
+            model on Fireworks.
 
     Returns:
         (model string, "" for "default"; checker effort or None; an explanation for the
@@ -1226,7 +1231,15 @@ def _chosen_model(requested: str | None, effort: str | None) -> tuple[str, str |
         )
     if requested and requested != "auto":
         return requested, effort, "as given"
-    choice = detect_model(os.environ)  # `main` has loaded calu's env file into it
+    # `main` has loaded calu's env file into the environment.
+    choice = detect_model(os.environ, alone=bool(alone))
+    if choice is None and alone and os.environ.get("FIREWORKS_API_KEY", "").strip():
+        raise CliError(
+            f"calu does not choose the model on Fireworks by itself while {' or '.join(alone)} is "
+            "enabled: the checkers decide alone there, and that model let a dangerous command "
+            f"pass in a test. Add another provider's key to {user_env_file()}, or name a model: "
+            "`calu config models MODEL`"
+        )
     if choice is None:
         raise CliError(
             "no model provider found: no AWS credentials that STS accepts, and none of "
@@ -6893,7 +6906,14 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
             The report.
         """
         if args.action == "models":
-            model, effort, how = _chosen_model(args.key or None, args.effort)
+            from calu.harness.choices import judging_nothing
+            from calu.store.config import ConfigStore
+
+            alone: list[str] = []
+            if (args.key or "auto") == "auto":
+                config = (await ConfigStore(db, Path.cwd(), args.project).load()).config
+                alone = judging_nothing(config)
+            model, effort, how = _chosen_model(args.key or None, args.effort, alone)
             changes = await admin.set_all_models(db, model, effort, args.project)
             scope = f"the {args.project} project" if args.project else "the global scope"
             return "\n".join(

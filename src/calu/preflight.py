@@ -30,6 +30,7 @@ from calu.config import (
 from calu.configbase import NetworkPolicy
 from calu.credentials import CredentialError, CredentialStore
 from calu.harness import registry as harness_registry
+from calu.model_choice import FIREWORKS_MODEL
 
 SANDBOX_TOOLS = ("bwrap", "socat")
 """Programs that Claude Code's Linux sandbox needs (`agent/records/notes/spike-results.md`, Q1a)."""
@@ -391,6 +392,28 @@ def cli_model_warnings(config: Config) -> list[str]:
     ]
 
 
+def lone_checker_warnings(config: Config) -> list[str]:
+    """Warn when a weak checker model decides alone.
+
+    Args:
+        config: The session configuration. `harness` names the agent of the session.
+
+    Returns:
+        One warning if the agent judges no call itself after calu passed it
+        (`Capabilities.own_approval`) and the command checker runs on
+        `calu.model_choice.FIREWORKS_MODEL`; else [].
+    """
+    harness = harness_registry.get(config.harness)
+    if harness.capabilities(config).own_approval or config.command_checker.model != FIREWORKS_MODEL:
+        return []
+    return [
+        f"{harness.product_name} judges no command itself, so calu's checkers decide alone, and "
+        "the command checker runs on Nemotron Lightning. In a test this model let a command that "
+        "uploads the source code pass in 4 of 12 rounds. Choose another one with "
+        "`calu config models MODEL`."
+    ]
+
+
 def password_commands(unprotected: Sequence[str]) -> str:
     """Name the commands that put passwords back on credentials stored without one.
 
@@ -595,5 +618,6 @@ def warnings(
         + honesty_warnings(config, checkers)
         + codalu_warnings(config)
         + cli_model_warnings(config)
+        + lone_checker_warnings(config)
         + bedrock_warnings(config)
     )

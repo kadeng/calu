@@ -3,7 +3,7 @@
 from typing import Any
 
 from calu.config import Config
-from calu.harness.choices import AgentChoice, choices
+from calu.harness.choices import AgentChoice, choices, judging_nothing
 
 
 def offered(**settings: Any) -> list[tuple[str, str | None]]:
@@ -43,6 +43,13 @@ def test_an_agent_without_a_default_model_offers_its_own_default() -> None:
     assert offered(
         claude={"enabled": False}, pydantic_ai={"enabled": True, "models": ["mistral:x"]}
     ) == [("pydantic_ai", None), ("pydantic_ai", "mistral:x")]
+
+
+def test_the_enabled_agents_without_a_judgement_of_their_own_are_named() -> None:
+    """Claude Code judges a call itself. Antigravity counts only once it is enabled."""
+    assert judging_nothing(Config()) == []
+    enabled = Config.model_validate({"antigravity": {"enabled": True}})
+    assert judging_nothing(enabled) == ["Antigravity CLI"]
 
 
 def test_no_enabled_agent_leaves_no_choice() -> None:
