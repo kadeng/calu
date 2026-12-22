@@ -10,7 +10,7 @@ import pytest
 
 from calu import run
 from calu.checkers import Decision, Route
-from calu.config import AutoEscalate
+from calu.config import AutoEscalate, Config
 from calu.protocol import server as server_module
 from calu.protocol.messages import (
     AssistantDelta,
@@ -598,10 +598,15 @@ async def test_a_conversation_stays_on_its_harness(tmp_path: Path) -> None:
             """Return the harness of the one conversation that is recorded."""
             return {"known": "antigravity"}.get(conversation)
 
+    every = {"enabled": True}
+    config = Config.model_validate(
+        {"harness": "pydantic_ai", "antigravity": every, "pydantic_ai": every}
+    )
+
     async def chosen(**options: str | None) -> str:
         """Choose the harness for `calu run` with these options, with a default stored."""
         asked = run.RunOptions(workspace=tmp_path, **options)  # type: ignore[arg-type]
-        return (await run._choose_harness(Runs(), asked, "pydantic_ai")).name  # type: ignore[arg-type]
+        return (await run._choose_harness(Runs(), asked, config)).name  # type: ignore[arg-type]
 
     assert await chosen(resume_id="known") == "antigravity"
     assert await chosen(fork_id="known", harness="antigravity") == "antigravity"
@@ -610,3 +615,38 @@ async def test_a_conversation_stays_on_its_harness(tmp_path: Path) -> None:
     assert await chosen(harness="claude") == "claude"
     with pytest.raises(ValueError, match="runs on the harness 'antigravity'"):
         await chosen(resume_id="known", harness="claude")
+
+
+async def test_nothing_starts_on_a_harness_that_is_not_enabled(tmp_path: Path) -> None:
+    """Whether it was asked for, is the stored default, or is the one the conversation runs
+    on: continuing would send the whole conversation to a provider the user switched off."""
+
+    class Runs:
+        """The recorded runs, as the store gives them."""
+
+        async def last_run_harness(self, conversation: str) -> str | None:
+            """Return Antigravity for every conversation."""
+            _ = conversation
+            return "antigravity"
+
+    async def start(config: Config, **options: str) -> str:
+        """Choose the harness for `calu run` with these options and settings."""
+        asked = run.RunOptions(workspace=tmp_path, **options)  # type: ignore[arg-type]
+        return (await run._choose_harness(Runs(), asked, config)).name  # type: ignore[arg-type]
+
+    refused = "Antigravity CLI is not enabled; `calu config set antigravity.enabled true` enables"
+    with pytest.raises(ValueError, match=refused):
+        await start(Config(), harness="antigravity")
+    two = {"harness": "antigravity", "pydantic_ai": {"enabled": True}}
+    with pytest.raises(ValueError, match=refused):
+        await start(Config.model_validate(two))
+    with pytest.raises(ValueError, match=refused):
+        await start(Config(), resume_id="known")
+    with pytest.raises(ValueError, match=refused):
+        await start(Config(), fork_id="known")
+    assert await start(Config()) == "claude"
+    with pytest.raises(ValueError, match="Claude Code is not enabled"):
+        await start(Config.model_validate({"claude": {"enabled": False}}))
+    # The only enabled one needs no second setting that names it.
+    only = {"claude": {"enabled": False}, "pydantic_ai": {"enabled": True}}
+    assert await start(Config.model_validate(only)) == "pydantic_ai"

@@ -1,0 +1,10 @@
+{# The choice of coding agent and model for a new session (`calu.harness.choices`); nothing if
+   there is no choice. `picked` is the key of the chosen entry; without one the first counts. #}
+{% macro agent_select(agents, picked="") %}
+{% if agents | length > 1 %}
+<select name="agent" aria-label="Coding agent">
+  {% for choice in agents %}<option value="{{ choice.key }}"{% if choice.key == picked %} selected{% endif %}>{{ choice.name }} · {{ choice.model or 'default model' }}</option>
+  {% endfor %}
+</select>
+{% endif %}
+{% endmacro %}

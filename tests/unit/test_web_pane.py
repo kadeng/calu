@@ -6,6 +6,7 @@ may ask its bridge, and one bridge over the pane's WebSocket. No database: the b
 import base64
 import functools
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from calu.acp.peer import RpcError
 from calu.credentials import CredentialStore
 from calu.web.app import WEB_HOST_NAME, SecurityHeaders, TokenGate
 from calu.web.pane import (
+    PANE_METHODS,
     PANE_RPC_PATH,
     Panes,
     checked_handler,
@@ -282,6 +284,21 @@ async def test_the_pane_may_add_list_and_remove_temporary_rules() -> None:
     for method in ("ide.rules.add", "ide.rules.list", "ide.rules.remove"):
         await handle(method, {})
     assert asked == ["ide.rules.add", "ide.rules.list", "ide.rules.remove"]
+
+
+def test_the_pane_may_ask_everything_its_own_code_asks() -> None:
+    """The pane runs the chat code of the VSCode extension, whose bridge refuses nothing. When
+    `ide.agents` was new there, the pane was refused it and started sessions without the
+    question which agent they run on."""
+    extension = Path(__file__).parents[2] / "extensions" / "vscode"
+    sources = [*(extension / "src" / "host").glob("*.ts"), *(extension / "pane").glob("*.ts")]
+    asked = {
+        method
+        for source in sources
+        for method in re.findall(r"request\(\s*'(ide\.[a-z_.]+)'", source.read_text("utf-8"))
+    }
+    assert {"ide.agents", "ide.start", "ide.fs.read"} <= asked
+    assert asked - PANE_METHODS == set()
 
 
 def test_one_bridge_answers_over_the_pane_websocket(tmp_path: Path) -> None:

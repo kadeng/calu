@@ -499,7 +499,9 @@ async def test_conversations_of_every_harness_can_be_continued(
 ) -> None:
     """The "New session" dialog left out every conversation Claude Code has no transcript of,
     and with it all of the other harnesses (R20). One of Claude Code's whose transcript is gone
-    still is left out. A conversation is on the harness of its newest run."""
+    still is left out. A conversation is on the harness of its newest run, and the list names
+    that agent. One that another version of calu recorded under a name this one does not know
+    is listed with that name; it made the dialog fail."""
     owner = await connect(db_url)
     db = Db(owner)
     try:
@@ -520,7 +522,17 @@ async def test_conversations_of_every_harness_can_be_continued(
 
         monkeypatch.setattr(herd, "transcripts", lambda *_: [])
         found = await herd.stored_conversations(db, Path("/w"), "box", "u", 5, resumable=True)
-        assert [row.claude_session_id for row in found] == ["a-kept"]
+        assert [(row.claude_session_id, row.agent) for row in found] == [
+            ("a-kept", "Antigravity CLI")
+        ]
+        every = await herd.stored_conversations(db, Path("/w"), "box", "u", 5)
+        assert {row.claude_session_id: row.agent for row in every} == {
+            "a-kept": "Antigravity CLI",
+            "c-gone": "Claude Code",
+        }
+        await db.execute("UPDATE sessions SET harness = 'newer' WHERE harness = 'antigravity'")
+        found = await herd.stored_conversations(db, Path("/w"), "box", "u", 5, resumable=True)
+        assert [(row.claude_session_id, row.agent) for row in found] == [("a-kept", "newer")]
     finally:
         await owner.close()
 

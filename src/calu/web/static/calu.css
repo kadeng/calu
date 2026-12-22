@@ -359,7 +359,9 @@ textarea {
   background: var(--surface-2);
 }
 input[type=checkbox] { accent-color: var(--accent); width: 1rem; height: 1rem; }
-form.inline { display: inline-flex; gap: .45rem; align-items: center; }
+.row[hidden] { display: none; }
+form.inline { display: inline-flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+form.inline button { white-space: nowrap; }
 
 /* ---------------------------------------------------------------- misc */
 
@@ -1020,7 +1022,6 @@ button.agent[aria-pressed="true"] { border-color: var(--accent); box-shadow: var
 @media (max-width: 720px) {
   #stream { max-height: 70vh; font-size: .78rem; }
   button.agent { max-width: 100%; }
-  form.inline { flex-wrap: wrap; }
   h1 .path { display: block; }
 }
 #escalations.many .escalation pre { max-height: 7.5rem; }

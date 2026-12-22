@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_agents.html" import agent_select %}
 {% block title %}{{ session.name or session.directory.rstrip('/').rsplit('/', 1)[-1] or 'Session' }} · session · calu{% endblock %}
 {% block body %}
 <h1>
@@ -203,7 +204,8 @@ session shows the real thinking as it streams.</p>
 <h2>Start a session from here</h2>
 <div class="card">
   <form class="inline" method="post" action="{{ url_for('request_session', session_id=session.id) }}">
-    <input type="text" name="prompt" placeholder="first message for Claude (optional)">
+    <input type="text" name="prompt" placeholder="first message for the agent (optional)">
+    {{ agent_select(choices) }}
     <button name="kind" value="new">New session in this directory</button>
     {% if session.claude_session_id %}
     <button name="kind" value="fork">Fork this conversation</button>

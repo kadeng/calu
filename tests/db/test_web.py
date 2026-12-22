@@ -1,5 +1,6 @@
 """The web interface against a real database: the pages, resolving, minting, editing."""
 
+import dataclasses
 import re
 import socket
 from datetime import UTC, datetime
@@ -1854,6 +1855,89 @@ async def test_the_new_session_dialog_makes_a_folder_and_starts_a_session_there(
 
             refused = await client.post("/start", data={"at": "", "name": "../escape"})
             assert refused.status_code == 200 and "is no folder name calu makes" in refused.text
+    finally:
+        await conn.close()
+
+
+async def test_the_web_forms_ask_which_agent_a_session_runs_on_if_there_is_a_choice(
+    db_url: str, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The "new session" dialog and the page of a session: neither asks anything while Claude
+    Code with one model is all there is. With two agents both offer the choices of the folder's
+    settings, and the request names the chosen agent and model. A choice that is not on offer
+    is refused before a folder is made or a request is filed.
+
+    Makes folders below `tmp_path`; records a `servers` row for this host and user. A stand-in
+    for the server answers the requests."""
+    from calu import servers, session_requests
+    from calu.web import start
+
+    projects = (tmp_path / "projects").resolve()
+    (projects / "shop").mkdir(parents=True)
+    filed: list[tuple[str | None, str | None]] = []
+
+    async def answered(db_: Db, request_id: int, *_a: object) -> session_requests.SessionRequest:
+        """Note what was asked for, and answer as a server that started a session."""
+        row = await session_requests.read(db_, request_id)
+        assert row is not None
+        filed.append((row.harness, row.model))
+        return dataclasses.replace(row, state="started", session_id=started_id)
+
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        await servers.record_start(db, socket.gethostname(), start.web_user(), "", str(projects))
+        identity = dataclasses.replace(
+            IDENTITY,
+            hostname=socket.gethostname(),
+            os_user=start.web_user(),
+            directory=str(projects / "shop"),
+        )
+        started_id = await DatabaseSessionStore(db).start(identity)
+        await db.execute("UPDATE sessions SET claude_session_id = gen_random_uuid()")
+        monkeypatch.setattr(session_requests, "wait_for", answered)
+        dialog = "/start?at=shop"
+        page = f"/sessions/{started_id}"
+        async with await client_for(db) as client:
+            assert 'name="agent"' not in (await client.get(dialog)).text
+            assert 'name="agent"' not in (await client.get(page)).text
+            await client.post("/start", data={"at": "shop", "start": "on"})
+            assert filed == [(None, None)]
+
+            await admin.set_setting(db, "pydantic_ai.enabled", True)
+            await admin.set_setting(db, "pydantic_ai.models", ["mistral:mistral-5-flash"])
+            for shown in (dialog, page):
+                text = (await client.get(shown)).text
+                values = re.findall(r'<option value="([^"]*)"( selected)?>([^<]*)', text)
+                assert values == [
+                    ("claude opus", "", "Claude Code · opus"),
+                    ("pydantic_ai", "", "Pydantic AI · default model"),
+                    (
+                        "pydantic_ai mistral:mistral-5-flash",
+                        "",
+                        "Pydantic AI · mistral:mistral-5-flash",
+                    ),
+                ]
+
+            wanted = {"agent": "pydantic_ai mistral:mistral-5-flash"}
+            await client.post("/start", data={"at": "shop", "start": "on", **wanted})
+            await client.post(f"{page}/request", data={"kind": "new", **wanted})
+            await client.post(f"{page}/request", data={"kind": "new", "agent": "pydantic_ai"})
+            # A fork stays on the agent of its conversation, whatever the form says.
+            await client.post(f"{page}/request", data={"kind": "fork", **wanted})
+            asked = ("pydantic_ai", "mistral:mistral-5-flash")
+            assert filed[1:] == [asked, asked, ("pydantic_ai", None), (None, None)]
+
+            off = {"agent": "antigravity"}
+            refused = await client.post(
+                "/start", data={"at": "shop", "name": "new", "start": "on", **off}
+            )
+            assert "no coding agent" in refused.text and "antigravity" in refused.text
+            assert not (projects / "shop" / "new").exists()
+            bad = await client.post(f"{page}/request", data={"kind": "new", **off})
+            assert bad.status_code == 400
+            assert len(filed) == 5
     finally:
         await conn.close()
 

@@ -14,6 +14,7 @@ from calu.configbase import (
     CALU_SECRET_ENV,
     DEFAULT_DENY_READ,
     PROVIDER_KEYS,
+    AgentConfig,
     ConfigModel,
     Effort,
     NetworkPolicy,
@@ -258,7 +259,7 @@ PermissionMode = Literal["default", "auto", "acceptEdits", "plan", "dontAsk", "b
 """Claude Code's permission modes, as `claude.permission_mode` and `--permission-mode` take them."""
 
 
-class ClaudeConfig(ConfigModel):
+class ClaudeConfig(AgentConfig):
     """Settings for the Claude Code session.
 
     `model`: a Claude Code model alias ("fable", "opus", "sonnet", "haiku": always the latest
@@ -298,6 +299,10 @@ class ClaudeConfig(ConfigModel):
     with `--settings`, which has precedence over the settings files in the project.
     """
 
+    enabled: bool = True
+    """Whether sessions may run on Claude Code, the only agent that is enabled by default. A
+    start on an agent that is not enabled is refused, and so is continuing one of its
+    conversations. `calu wizard` and the editor's code questions use Claude Code either way."""
     use_bedrock: bool = False
     """Set `CLAUDE_CODE_USE_BEDROCK=1` for Claude Code, so that it runs on AWS Bedrock with
     the environment's AWS credentials. False leaves the variable as it is; calu does not

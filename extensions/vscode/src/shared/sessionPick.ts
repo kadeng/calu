@@ -88,14 +88,14 @@ function runningPick(s: RunningSession, attachedId: string | null): SessionPick 
  * Build the row of a stored conversation.
  *
  * @param c The conversation.
- * @returns The row: label = its last user input (one line); description = turns and age;
- *   detail = the Claude session id and whether it was started without calu.
+ * @returns The row: label = its last user input (one line); description = its coding agent,
+ *   turns and age; detail = the conversation's id and whether it was started without calu.
  */
 function storedPick(c: StoredConversation): SessionPick {
   return {
     separator: false,
     label: oneLine(c.last_input) || '(no user input)',
-    description: `${c.turns} turn${c.turns === 1 ? '' : 's'} · ${formatAge(c.age_s)}`,
+    description: `${c.agent ? `${c.agent} · ` : ''}${c.turns} turn${c.turns === 1 ? '' : 's'} · ${formatAge(c.age_s)}`,
     detail: `${c.claude_session_id}${c.outside ? ' · started without calu' : ''}`,
     choice: { kind: 'stored', claudeSessionId: c.claude_session_id },
     current: false,

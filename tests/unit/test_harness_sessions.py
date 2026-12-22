@@ -313,6 +313,25 @@ async def test_code_written_into_an_ignored_file_is_watched(name: str, project: 
 
 
 @pytest.mark.parametrize("name", HARNESSES)
+def test_the_model_selector_offers_the_models_of_the_settings(name: str, project: Path) -> None:
+    """The default model stays on offer in a session that was started on another one. Without
+    a list in the settings the selector has what the agent itself offers."""
+    harness = registry.get(name)
+    section = harness.settings.section
+    stored = Config.model_validate({section: {"model": "standard", "models": ["other"]}})
+    started = harness.settings.with_agent(stored, model="other")
+    session, _recorder, _store = session_on(name, project, [], started)
+    snapshot = session.snapshot()
+    assert snapshot.capabilities is not None
+    assert (snapshot.model, snapshot.capabilities.models) == ("other", ["standard", "other"])
+
+    plain, _recorder, _store = session_on(name, project, [])
+    own = plain.snapshot().capabilities
+    assert own is not None
+    assert own.models == list(harness.capabilities(Config()).models)
+
+
+@pytest.mark.parametrize("name", HARNESSES)
 async def test_a_reload_leaves_the_running_session_as_it_was_started(
     name: str, project: Path
 ) -> None:

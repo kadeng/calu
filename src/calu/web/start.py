@@ -32,6 +32,7 @@ from pathlib import Path
 from calu import asuser
 from calu.harness import registry as harness_registry
 from calu.harness.api import Transcript
+from calu.harness.choices import AgentChoice
 from calu.projects_dir import NotServed, served_path
 
 CLONE_TIMEOUT_S = 300.0
@@ -48,7 +49,27 @@ _SCP = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/+-]+$")
 
 
 class StartRefused(Exception):
-    """The folder cannot be used or made; the message is for the person in the dialog."""
+    """The folder or the agent cannot be used; the message is for the person in the dialog."""
+
+
+def agent_of(offered: Sequence[AgentChoice], key: str) -> AgentChoice:
+    """Find the coding agent and model a form names.
+
+    Args:
+        offered: What a session in the folder can run on (`calu.harness.choices.choices_in`).
+        key: The value of the form's field `agent` (`AgentChoice.key`).
+
+    Returns:
+        The choice.
+
+    Raises:
+        StartRefused: If it is not on offer, for example because the settings changed after
+            the form was shown.
+    """
+    for choice in offered:
+        if choice.key == key:
+            return choice
+    raise StartRefused(f"no coding agent {key!r} is enabled here")
 
 
 def web_user() -> str:

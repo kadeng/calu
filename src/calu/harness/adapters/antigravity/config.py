@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from calu.configbase import ConfigModel, Effort, NetworkPolicy, ReportVerbosity
+from calu.configbase import AgentConfig, Effort, NetworkPolicy, ReportVerbosity
 from calu.harness.api.settings import SettingsBridge
 
 if TYPE_CHECKING:
     from calu.config import Config
 
 
-class AntigravityConfig(ConfigModel):
+class AntigravityConfig(AgentConfig):
     """Settings for the Antigravity CLI (`agy`) harness."""
 
     model: str | None = None

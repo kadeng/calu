@@ -109,8 +109,9 @@ folder.
   is not cancelled; a late answer is still handled. Restoring the conversation alone disables
   no control and has no time limit. If the
   earlier turns cannot be read, the chat says so.
-- **New session** shows at once that the calu server is asked, with **Cancel**; after three
-  seconds without an answer it says that no server may be running and offers **Start calu
+- **New session** asks which coding agent and model to use if calu's settings enable more than
+  one (the **Coding agents** card in the settings). It shows at once that the calu server is
+  asked, with **Cancel**; after three seconds without an answer it says that no server may be running and offers **Start calu
   server** while the request keeps waiting.
 - **If the bridge (`calu ide`) stops**, open approval cards stay open and say "connection lost"
   (nothing was decided). **Restart bridge** attaches to the same session again and continues

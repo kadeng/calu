@@ -50,6 +50,7 @@ from calu.defaults.instructions import (
     shipped_status,
     system_part,
 )
+from calu.harness import registry as harness_registry
 
 Kind = Literal[
     "bool",
@@ -116,6 +117,10 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 model string, label), ...)). A suggestion list, not a limit: the field takes any model string.
 The Bedrock entries are model ids; an account that reaches a model only through a regional
 inference profile needs that profile's id instead (`calu config models auto` finds one)."""
+
+OTHER_MODEL_NAMES = frozenset({"claude.model", "antigravity.model"})
+"""The model settings that take a name of the agent's own instead of a Pydantic AI model
+string, so `MODEL_OPTIONS` is no help there."""
 
 MODELS_DOC = ("https://pydantic.dev/docs/ai/models/overview/", "Any model Pydantic AI supports")
 """The page that documents the model strings, as (address, link text)."""
@@ -436,15 +441,15 @@ def panes(src: Sources) -> list[Pane]:
         src: What `load` read.
 
     Returns:
-        The panes in sidebar order: the checkers, the rule lists, Claude Code, then calu's own
-        sections. Groups without fields are left out, and so are panes with nothing to show
-        (no groups, facts, links or temporary rules).
+        The panes in sidebar order: the checkers, the rule lists, the coding agents, then
+        calu's own sections. Groups without fields are left out, and so are panes with
+        nothing to show (no groups, facts, links or temporary rules).
     """
     used: set[str] = set()
     found = [
         *_checker_panes(src, used),
         *_rule_panes(src),
-        *_claude_panes(src, used),
+        *_agent_panes(src, used),
         *_session_panes(src, used),
     ]
     for pane in found:
@@ -948,39 +953,73 @@ def _rule_panes(src: Sources) -> list[Pane]:
     return found
 
 
-def _claude_panes(src: Sources, used: set[str]) -> list[Pane]:
-    """Build the panes of the Claude Code session and of its sandbox.
+def _agent_panes(src: Sources, used: set[str]) -> list[Pane]:
+    """Build the pane that says which agents and models there are, and one pane per agent.
 
     Args:
         src: The sources.
-        used: Collects the configuration sections these panes show.
+        used: Collects the configuration sections and fields these panes show.
 
     Returns:
-        The panes of the "Claude Code" sidebar section.
+        The panes of the "Coding agents" sidebar section. Claude Code's sandbox has a pane of
+        its own.
     """
-    sandbox = _section_fields(src, "claude.sandbox", used)
-    return [
+    agents = {
+        harness.settings.section: harness.product_name
+        for harness in map(harness_registry.get, harness_registry.known())
+    }
+    found = [
         Pane(
-            id="claude",
-            section="Claude Code",
-            title="Session",
+            id="agents",
+            section="Coding agents",
+            title="Agents and models",
             description=(
-                "How calu starts Claude Code. Read when a session starts, so a change applies"
-                " to the next session, not to a running one."
+                "What a session can run on. With more than one agent or model to choose from,"
+                " VSCode and the web interface ask when you start a session."
             ),
-            groups=[Group("Claude Code", _section_fields(src, "claude", used))],
-        ),
-        Pane(
-            id="sandbox",
-            section="Claude Code",
-            title="Sandbox",
-            description=(
-                "What the commands Claude runs may read, write and reach. Read when a session"
-                " starts."
-            ),
-            groups=[Group("Sandbox", sandbox)],
-        ),
+            groups=[
+                Group("New sessions", _config_fields(src, ["harness"], used)),
+                *(
+                    Group(
+                        name,
+                        _config_fields(
+                            src,
+                            [f"{section}.{field}" for field in ("enabled", "model", "models")],
+                            used,
+                        ),
+                    )
+                    for section, name in agents.items()
+                ),
+            ],
+        )
     ]
+    for section, name in agents.items():
+        found.append(
+            Pane(
+                id=section.replace("_", "-"),
+                section="Coding agents",
+                title=name,
+                description=(
+                    f"How calu starts {name}. Read when a session starts, so a change applies"
+                    " to the next session, not to a running one."
+                ),
+                groups=[Group(name, _section_fields(src, section, used))],
+            )
+        )
+        if section == "claude":
+            found.append(
+                Pane(
+                    id="sandbox",
+                    section="Coding agents",
+                    title="Claude Code sandbox",
+                    description=(
+                        "What the commands Claude runs may read, write and reach. Read when a"
+                        " session starts."
+                    ),
+                    groups=[Group("Sandbox", _section_fields(src, "claude.sandbox", used))],
+                )
+            )
+    return found
 
 
 SECTION_PANES = {
@@ -1007,7 +1046,7 @@ SECTION_PANES = {
 """Configuration section -> (pane title, description); a section not named here gets a pane
 titled after its field name."""
 
-SIDEBAR_ORDER = ("Checkers", "Rules", "Claude Code", "Session")
+SIDEBAR_ORDER = ("Checkers", "Rules", "Coding agents", "Session")
 """The sidebar's sections in the order the page lists them: `panes` sorts its result by the
 index of each pane's section in this tuple, so it must name every section a pane has."""
 
@@ -1272,8 +1311,8 @@ def _config_field(src: Sources, path: str) -> Field | None:
     if path in MARKDOWN:
         kind = "markdown"
         fixed = MARKDOWN_FIXED[path]() if path in MARKDOWN_FIXED else ""
-    # A Pydantic AI model string: every `model` field but Claude Code's own (`claude.model`).
-    is_model = kind == "text" and name.endswith("model") and path != "claude.model"
+    # A Pydantic AI model string: every `model` field but those of the agents with own names.
+    is_model = kind == "text" and name.endswith("model") and path not in OTHER_MODEL_NAMES
     if is_model:
         kind = "model"
     default = _default(info)

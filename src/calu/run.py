@@ -68,7 +68,7 @@ from calu.arc import sessions as arc_sessions
 from calu.arc.store import DatabaseArcStore
 from calu.bus import Bus
 from calu.clock import ClockWatch
-from calu.config import AutoEscalate
+from calu.config import AutoEscalate, Config
 from calu.credentials import wipe
 from calu.db import (
     CONFIG_CHANGED,
@@ -83,6 +83,7 @@ from calu.db import (
 from calu.db.notify import ARC_CHANGED, ARC_MESSAGE
 from calu.harness import registry as harness_registry
 from calu.harness.api import Fork, Harness, SessionSpec
+from calu.harness.choices import choices
 from calu.launch import RunAs
 from calu.protocol.messages import (
     ArcMessage,
@@ -1137,36 +1138,47 @@ async def _project(db: Db, options: RunOptions) -> RunOptions | None:
     return dataclasses.replace(options, project=found)
 
 
-async def _choose_harness(store: DatabaseSessionStore, options: RunOptions, stored: str) -> Harness:
+async def _choose_harness(
+    store: DatabaseSessionStore, options: RunOptions, config: Config
+) -> Harness:
     """Pick the harness of a session: the conversation's own, the one asked for, the stored one.
 
     A conversation stays on the harness it was started on, because no other program can read
     it. One that calu has no row of was started outside calu, and only Claude Code's
-    conversations can be continued then.
+    conversations can be continued then. A new session for which nobody asked for a harness
+    gets the only enabled one, or the stored default if there are several.
 
     Args:
         store: The store of the session; it needs no session row yet.
         options: What to run.
-        stored: The default harness of the stored settings.
+        config: The stored settings: the default harness, and which ones are enabled.
 
     Returns:
         The harness.
 
     Raises:
         UnknownHarness: If the name is no harness of this calu.
-        ValueError: If another harness was asked for than the one the conversation runs on.
+        ValueError: If another harness was asked for than the one the conversation runs on, or
+            if the harness is not enabled.
         psycopg.Error: On database errors.
     """
     conversation = options.resume_id or options.fork_id
-    if conversation is None:
-        return harness_registry.get(options.harness or stored)
-    own = await store.last_run_harness(conversation) or "claude"
-    if options.harness not in (None, own):
+    enabled = {choice.harness for choice in choices(config)}
+    name = options.harness or (enabled.pop() if len(enabled) == 1 else config.harness)
+    if conversation is not None:
+        name = await store.last_run_harness(conversation) or "claude"
+        if options.harness not in (None, name):
+            raise ValueError(
+                f"conversation {conversation} runs on the harness {name!r} and cannot be "
+                f"continued on {options.harness!r}; leave out --harness"
+            )
+    harness = harness_registry.get(name)
+    if not harness.settings.agent(config).enabled:
         raise ValueError(
-            f"conversation {conversation} runs on the harness {own!r} and cannot be continued "
-            f"on {options.harness!r}; leave out --harness"
+            f"{harness.product_name} is not enabled; "
+            f"`calu config set {harness.settings.section}.enabled true` enables it"
         )
-    return harness_registry.get(own)
+    return harness
 
 
 async def _run(
@@ -1238,7 +1250,7 @@ async def _run(
         options = continued
     store = DatabaseSessionStore(db)
     try:
-        chosen_harness = harness or await _choose_harness(store, options, settings.config.harness)
+        chosen_harness = harness or await _choose_harness(store, options, settings.config)
     except ValueError as exc:
         say(f"calu: {exc}; nothing was started", error=True)
         return 1

@@ -43,14 +43,14 @@
 <div class="card" id="controls">
   <div class="row">
     <button id="start" disabled title="Start a session here (possible when none runs)">Start</button>
-    <select id="model" title="model for a new session" aria-label="model for a new session" disabled>
+    <select id="model" title="the session's model; a change applies from its next request" aria-label="the session's model" disabled>
       <option value="">(configured model)</option>
     </select>
     <select id="effort" title="reasoning effort for a new session" aria-label="reasoning effort for a new session" disabled>
       <option value="">(configured effort)</option>
     </select>
     <button id="interrupt" disabled title="End the running turn; the session stays">Interrupt the turn</button>
-    <button id="stop" class="danger" disabled title="End the Claude session; it can be continued later">Stop the session</button>
+    <button id="stop" class="danger" disabled title="End the session; it can be continued later">Stop the session</button>
   </div>
   <div class="row" id="supervision">
     <span class="muted">Always ask me, whatever the checker says, about:</span>
@@ -93,15 +93,15 @@
     <select id="to" title="who reads it" aria-label="who reads the message" disabled><option value="main">the main agent</option></select>
   </div>
   <div id="queue"></div>
-  <textarea id="text" rows="3" placeholder="a message for Claude (an image can be pasted)" aria-label="a message for Claude" disabled></textarea>
+  <textarea id="text" rows="3" placeholder="a message for the agent (an image can be pasted)" aria-label="a message for the agent" disabled></textarea>
   <p class="row">
     <input type="file" id="images" accept="image/png,image/jpeg,image/gif,image/webp" multiple aria-label="attach images (up to 4, 5 MB each)" disabled>
     <span id="attached"></span>
     <span id="attach-problem" class="problem" role="alert"></span>
   </p>
   <p class="row">
-    <button class="primary" id="send" disabled title="Claude reads it when the running turn has ended">Send (queued)</button>
-    <button id="steer" disabled title="Claude reads it inside the running turn, after the running tool calls">Steer (read after the running tool calls)</button>
+    <button class="primary" id="send" disabled title="The agent reads it when the running turn has ended">Send (queued)</button>
+    <button id="steer" disabled title="The agent reads it inside the running turn, after the running tool calls">Steer (read after the running tool calls)</button>
     <span class="muted">Ctrl+Enter sends, Ctrl+Shift+Enter steers</span>
   </p>
 </div>

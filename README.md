@@ -75,7 +75,11 @@ echo 'MISTRAL_API_KEY=...' >> ~/.config/calu/.env
 # 3. Start the server and the web interface.
 cd ~/projects && calu serve --web
 
-# 4. In a second terminal, start a session with the agent you want.
+# 4. In a second terminal, enable the agents you want besides Claude Code.
+calu config set antigravity.enabled true
+calu config set pydantic_ai.enabled true
+
+# 5. Start a session with one of them.
 calu start ~/projects/api
 calu start ~/projects/web --harness antigravity
 calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
@@ -94,8 +98,9 @@ sandbox works.
 ### Then
 
 Open <http://calu.localhost:8800/> and sign in with the password you chose, or get the
-[VSCode extension](#more-about-calu) (see "Clients" below). `calu config set harness <name>`
-changes which agent a session gets when you don't name one.
+[VSCode extension](#more-about-calu) (see "Clients" below). Once more than one agent is
+enabled, both ask which one a new session should run on. In a terminal, `calu start` without
+`--harness` takes the default, which `calu config set harness <name>` changes.
 
 [Installation](DOCUMENTATION.md#installation) describes each step and the other ways to
 install, and [Coding harnesses](DOCUMENTATION.md#coding-harnesses) compares the three.
@@ -232,9 +237,10 @@ Calu ships three coding harnesses behind one abstract interface (`calu.harness.a
 | **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp`. A hook asks Calu before each tool call, and `agy`'s own permission request asks a second time, so a hook that fails lets nothing through. | Uses your `agy` login, but settings of its own, so your `~/.gemini` stays as it is. You can switch models live and watch subagents. Runs `agy` 1.6.x only. No `--user`/`--sudo` and no `/btw` side questions yet. |
 | **Calu's own agent** | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | Works with models of `anthropic:`, `openai:`, `mistral:`, `bedrock:`, `fireworks:`, and a local `ollama:`. Its shell commands run in a bubblewrap sandbox without network, and you can fork a conversation at any turn. No subagents, MCP servers, or `--user`/`--sudo` yet. |
 
-You choose the harness per session — via `calu start --harness ...`, `calu run --harness ...`,
-the `calu web` "New session" dialog, or `calu config set harness <name>` for a project or
-global default. One `calu serve` that runs as your own user hosts all three side by side
+Only Claude Code is enabled at first; `calu config set antigravity.enabled true` and
+`calu config set pydantic_ai.enabled true` add the other two. You choose the harness per
+session, when VSCode or the web interface asks, or with `--harness` on the command line. One
+`calu serve` that runs as your own user hosts all three side by side
 (under `--sudo` only Claude Code), and resumed or forked conversations always stay on the
 harness they started on.
 

@@ -258,7 +258,7 @@ def snapshot(session: Session) -> SessionSnapshot:
         context_usage=caps.context_usage,
         rate_limits=caps.rate_limits,
         model_switch=caps.model_switch,
-        models=list(caps.models),
+        models=list(agent.models or caps.models),
         efforts=list(caps.efforts),
         modes=list(caps.modes),
         own_approval=caps.own_approval,

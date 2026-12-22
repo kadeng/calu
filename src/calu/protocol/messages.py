@@ -1114,6 +1114,8 @@ class HarnessCapabilities(BaseModel):
     rate_limits: bool = False
     model_switch: bool = False
     models: list[str] = Field(default_factory=list)
+    """The models to choose from: those of the setting `<harness>.models`, or what the agent
+    itself offers while that is empty."""
     efforts: list[str] = Field(default_factory=list)
     modes: list[str] = Field(default_factory=list)
     own_approval: bool = False
