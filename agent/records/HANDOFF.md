@@ -28,9 +28,9 @@ channel `#calu`.
 
 ## NOW (2026-12-22): code keeps its verdict when a unit it uses only moves
 
-Branch `feature/moved-units`, local only, on top of the local `main`. Requirement 126, PLAN D360,
-tests in `test-plan.md`, section BF. It waits for the owner's go to merge. The fixes after the
-honesty review (requirements 123 to 125, D358, D359, section BE) are merged.
+Merged to the local `main`, which the owner pushes. Requirement 126, PLAN D360, tests in
+`test-plan.md`, section BF. The fixes after the honesty review (requirements 123 to 125, D358,
+D359, section BE) are merged too. CI has not run on the new history yet: look at it after the push.
 
 - **`main` has new commit hashes since 2026-12-22.** The owner pushes the new history with force;
   don't do it for them. Before anyone pushes from another clone, that clone has to be reset to the
