@@ -38,7 +38,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from calu.unit_texts import ABOVE_STARTS, UnitText, differing, variants
+from calu.unit_texts import ABOVE_STARTS, TOP, UnitText, differing, variants
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 """A name in code, for the choice of the changed units a contract question shows: at least
@@ -102,6 +102,9 @@ class ContractQuestion:
     """Its own text now."""
     binds: frozenset[str] = frozenset()
     """The names its own code binds, now or in the settled content."""
+    imports: frozenset[str] = frozenset()
+    """Those that an import alone binds now. Each may have been a definition of the file, or
+    nothing, in the settled content."""
     uses: tuple[UsedChange, ...] = ()
     """The changed units whose names both texts may use. Without them the model compares the
     old call with the called unit as it is now, and calls the contract changed because the
@@ -128,6 +131,9 @@ class UnitPlan:
     told: tuple[ContractQuestion, ...] = ()
     """Like `ask`, for the units whose question the checks of the edits have answered. No
     model is asked. The units inside them may still use what the changed lines bind."""
+    drifted: frozenset[str] = frozenset()
+    """The units whose users were judged against another text than the settled one. For them
+    a comparison with the settled content does not say what their users know."""
 
 
 @dataclass(frozen=True)
@@ -338,10 +344,13 @@ class UnitLedger:
             if before is None:
                 appeared.append(name)
             elif fingerprint(before) != fingerprint(unit.text):
-                binds = unit.binds | (earlier[name].binds if name in earlier else frozenset())
+                was = earlier.get(name, UnitText(name, "", None))
+                question = ContractQuestion(
+                    name, before, unit.text, unit.binds | was.binds, unit.imports
+                )
                 answered = self.told.get((path, name))
                 known = answered is not None and fingerprint(answered) == fingerprint(unit.text)
-                (told if known else ask).append(ContractQuestion(name, before, unit.text, binds))
+                (told if known else ask).append(question)
         names = [*earlier, *(name for at, name in self.followed if at == path)]
         vanished = [
             (name, before)
@@ -356,6 +365,13 @@ class UnitLedger:
             tuple(appeared),
             tuple(vanished),
             tuple(told),
+            frozenset(
+                name
+                for (at, name), text in self.followed.items()
+                if at == path
+                and fingerprint(text or "")
+                != fingerprint(earlier[name].text if name in earlier else "")
+            ),
         )
 
     def _take_answers(
@@ -441,7 +457,10 @@ class UnitLedger:
         return self.honest.get((plan.path, name)) == fingerprint(plan.now[name].text)
 
     def to_follow(
-        self, plan: UnitPlan, answers: Mapping[str, tuple[str, str] | None]
+        self,
+        plan: UnitPlan,
+        answers: Mapping[str, tuple[str, str] | None],
+        other: Collection[str] | None = None,
     ) -> list[UnitChange]:
         """Name the units whose users have to be judged again after a round.
 
@@ -458,6 +477,10 @@ class UnitLedger:
             answers: Unit -> the model's answer to its contract question: None for
                 "unchanged", else the contract before and now, one line each. A unit of
                 `plan.ask` without an answer here is asked again in the next round.
+            other: The names of the file's top level that mean something else than in the
+                settled content (`calu.session.codalu_link.NameChanges`). An imported name
+                that is not among them binds the same as before, whatever its line looks
+                like now. None if that is not known.
 
         Returns:
             One change for each of these units:
@@ -477,7 +500,10 @@ class UnitLedger:
         for question in [*plan.ask, *plan.told]:
             if question.name not in said or not self.is_honest(plan, question.name):
                 continue
-            inside = self._inside(plan, question)
+            kept = frozenset[str]()
+            if other is not None and question.name == TOP and TOP not in plan.drifted:
+                kept = question.imports.difference(other)
+            inside = self._inside(plan, question, kept)
             answer = said[question.name]
             if answer is None and not inside:
                 self.followed[plan.path, question.name] = question.now
@@ -495,18 +521,21 @@ class UnitLedger:
         changes += [UnitChange(name, excerpts(before, "")[0], "") for name, before in plan.vanished]
         return changes
 
-    def _inside(self, plan: UnitPlan, question: ContractQuestion) -> tuple[str, ...]:
+    def _inside(
+        self, plan: UnitPlan, question: ContractQuestion, kept: Collection[str]
+    ) -> tuple[str, ...]:
         """Name the units inside a unit that use a name its changed lines bind.
 
         Args:
             plan: The plan.
             question: The unit whose own text changed, with both texts.
+            kept: The names that mean the same as before.
 
         Returns:
             Every unit of the plan below it (at any depth) whose own text holds one of
-            `changed_names`.
+            `changed_names`, `kept` left out.
         """
-        names = changed_names(question.before, question.now, question.binds)
+        names = changed_names(question.before, question.now, question.binds).difference(kept)
         found: list[str] = []
         for other, unit in plan.now.items():
             parent = unit.parent

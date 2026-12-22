@@ -28,7 +28,7 @@ from calu.protocol.messages import Log
 from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
-from calu.session import codalu_link, events, honesty_states
+from calu.session import codalu_link, events, honesty_states, review_runs
 from calu.session.shared import log
 from calu.unit_texts import NUMBERED, TOP, TOP_LABEL, EditedUnits
 
@@ -301,6 +301,10 @@ def _contract_answers(
 
     A unit the checker names as changed and as unchanged counts as changed.
 
+    Where the next review compares the files' units with codalu, a unit that is gone is
+    unanswered too: the review can tell a unit that only moved from one that was removed or
+    renamed (`codalu_link._name_changes`), which one edit does not show.
+
     Args:
         session: The session.
         edit: What the edit changes.
@@ -333,6 +337,13 @@ def _contract_answers(
     kept = {NUMBERED.sub("", name) for name in unchanged}
     follows = cfg.mode != "off" and cfg.dependents
     changed = _changed_promises(edit.path, edit.units) if follows else []
+    later = set[str]()
+    if review_runs._judges_units(session) and cfg.codalu.mode == "enforce":
+        # The next review sees whether the unit only moved. Until then the file is not settled.
+        later = {change.qualname for change in changed if not change.after}
+        changed = [change for change in changed if change.after]
+        named = [change for change in named if change.qualname not in later]
+        touched |= later
     same = [change for change in changed if change.qualname in kept and change.after]
     followed = [change for change in changed if change not in same]
     worded = {change.qualname for change in followed}

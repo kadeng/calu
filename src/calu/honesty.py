@@ -251,6 +251,10 @@ JUDGED_KEPT = 4096
 """For how many units to judge again a state remembers that they were judged honest
 (`HonestyState._note_judged`); the oldest goes first."""
 
+DELETED_FILES = 200
+"""With more deleted files than this, a review does not compare them with the new files
+(`HonestyState.deleted_texts`)."""
+
 NOTE_CONTRACT_CHARS = 700
 """The longest contract text (signature and doc comment) that the note shows for a unit to
 judge again."""
@@ -3637,9 +3641,10 @@ class HonestyState:
                                                                against the baseline's content
 
         The diffs have `context_lines` lines of context around each change. The text of each
-        content read here is kept in `HonestyShared.texts`, unless the content is skipped, left
-        out as reviewed, or generated. This way the next review of the file, once this content
-        is verified, shows only the change since it. A diff carries the whole present content too
+        content read here is kept in `HonestyShared.texts`, unless the content is no text, left
+        out as reviewed, or generated. A file that is skipped for its size is kept too. This way
+        the next review of the file, once this content is verified, shows only the change since
+        it. A diff carries the whole present content too
         (`ReviewFile.content`), for a second round in which the reviewer reads the whole file
         (`calu.checkers.honesty_review`). A file whose text for
         the reviewer (the diff with its excerpts, or the whole file) is larger than
@@ -3951,6 +3956,43 @@ class HonestyState:
             return self._baseline_text(self._repository(), self._tree(base.commit_id), key)
         except GitError:
             return None
+
+    @_locked
+    def deleted_texts(self, suffixes: Collection[str]) -> dict[str, str]:
+        """Return the judged texts of files that no longer exist, to find what moved.
+
+        Side effects: looks at every file of the baseline and asks git for the deleted ones.
+
+        Args:
+            suffixes: The endings of the files that are wanted, such as ".py".
+
+        Returns:
+            File, as `key` names it -> its settled text, or the baseline's if this session
+            settled and verified nothing for it. Empty without a baseline, when git failed,
+            and for more than `DELETED_FILES` files: then nothing counts as moved.
+        """
+        base = self._base()
+        if base is None:
+            return {}
+        found: dict[str, str] = {}
+        try:
+            top, tree = self._repository(), self._tree(base.commit_id)
+            gone = [
+                key
+                for inside in tree
+                if os.path.splitext(inside)[1] in suffixes
+                and not os.path.lexists(top / inside)
+                and not self.left_out(key := self.key(top / inside))
+            ]
+            for key in gone if len(gone) <= DELETED_FILES else ():
+                text = self._settled_text.get(key)
+                if text is None and key not in self.settled and key not in self.verified:
+                    text = self._baseline_text(top, tree, key)
+                if text is not None:
+                    found[key] = text
+        except GitError:
+            return {}
+        return found
 
     def _baseline_text(
         self, top: Path, tree: Mapping[str, tuple[str, str]], key: str

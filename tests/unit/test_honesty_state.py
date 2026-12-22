@@ -836,6 +836,26 @@ def test_a_commit_that_only_deletes_may_be_certified(repo: Path) -> None:
     assert state.uncertified(new.commit_id) == ""
 
 
+def test_the_judged_texts_of_deleted_files_are_known(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A renamed file is a deleted and a new one, and the deleted one's text is needed to see
+    that everything in it only moved. Files that exist, other endings, a file that was
+    changed and verified before its deletion and more files than the limit give nothing."""
+    for name in ("a.py", "b.py", "c.py", "d.txt"):
+        (repo / name).write_text(f"# {name}\n")
+    commit(repo, "four files")
+    state = trusted_state(repo)
+    assert state.deleted_texts({".py"}) == {}
+    assert checked_write(state, "b.py", "# another text\n")
+    for name in ("a.py", "b.py", "d.txt"):
+        (repo / name).unlink()
+    assert state.deleted_texts({".py"}) == {"a.py": "# a.py\n"}
+    assert state.deleted_texts({".ts"}) == {}
+    monkeypatch.setattr("calu.honesty.DELETED_FILES", 1)
+    assert state.deleted_texts({".py"}) == {}
+
+
 # ---------------------------------------------------------------- settings and the test store
 
 

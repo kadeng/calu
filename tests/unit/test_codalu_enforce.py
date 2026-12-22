@@ -415,9 +415,13 @@ async def test_code_whose_names_mean_another_unit_is_found(
     copy_scenario(f"{REBOUND}/after", repo)
     monkeypatch.setattr(codalu_link, "confined", plain)
     session, _rec = await enforcing(repo)
-    found, failed = await codalu_link._rebound(session, changed_files(REBOUND))
-    assert failed == set()
-    assert [(r.path, r.name, r.before, r.after, r.units) for r in found] == [
+    names = await codalu_link._name_changes(session, changed_files(REBOUND))
+    assert names.held == names.moved == frozenset()
+    assert names.other == {
+        "src/pkg/__init__.py": frozenset({"fetch"}),
+        "src/pkg/shapes.py": frozenset({"Coin"}),
+    }
+    assert [(r.path, r.name, r.before, r.after, r.units) for r in names.rebound] == [
         (
             "src/pkg/__init__.py",
             "fetch",
@@ -436,7 +440,8 @@ async def test_code_whose_names_mean_another_unit_is_found(
     await codalu_link._close(session)
 
     outline, _rec = await enforcing(repo, mode="outline")
-    assert await codalu_link._rebound(outline, changed_files(REBOUND)) == ([], set())
+    nothing = codalu_link.NameChanges()
+    assert await codalu_link._name_changes(outline, changed_files(REBOUND)) == nothing
     await codalu_link._close(outline)
 
 
@@ -475,9 +480,9 @@ async def test_a_new_member_sends_only_the_code_that_surely_uses_it_to_review(
     session, _rec = await enforcing(repo)
     files = changed_files(scenario)
     assert [file.path for file in files] == ["src/shapes/pages.py", "web/entry.ts"]
-    found, failed = await codalu_link._rebound(session, files)
-    assert failed == set()
-    assert [(r.path, r.name, r.units) for r in found] == [
+    names = await codalu_link._name_changes(session, files)
+    assert names.held == names.moved == frozenset()
+    assert [(r.path, r.name, r.units) for r in names.rebound] == [
         ("src/shapes/pages.py", "Page.render", (("src/shapes/use.py", "shown"),))
     ]
     await codalu_link._close(session)
@@ -506,9 +511,9 @@ async def test_a_rebound_name_is_followed_into_the_reviews_files_and_into_unread
     session, _rec = await enforcing(repo)
     files = changed_files(scenario)
     assert [file.path for file in files] == ["src/app/use.py", "src/pkg/__init__.py"]
-    found, failed = await codalu_link._rebound(session, files)
-    assert failed == set()
-    assert [(r.path, r.name, r.units) for r in found] == [
+    names = await codalu_link._name_changes(session, files)
+    assert names.held == names.moved == frozenset()
+    assert [(r.path, r.name, r.units) for r in names.rebound] == [
         (
             "src/pkg/__init__.py",
             "fetch",
@@ -564,7 +569,8 @@ async def test_a_failed_lookup_of_names_holds_the_files_back(
     monkeypatch.setattr(codalu_link, "confined", scripted(control))
     session, _rec = await enforcing(repo, FAKE)
     file = ReviewFile("src/parser.py", "0" * 64, "x = 1\n", whole=True, earlier="x = 0\n")
-    assert await codalu_link._rebound(session, [file]) == ([], {"src/parser.py"})
+    held = codalu_link.NameChanges(held=frozenset({"src/parser.py"}))
+    assert await codalu_link._name_changes(session, [file]) == held
     await codalu_link._close(session)
 
 
@@ -587,17 +593,16 @@ async def test_files_at_their_settled_text_are_not_asked_about(
     as_diff = ReviewFile(
         "src/tool.py", "0" * 64, "@@ a diff @@\n", whole=False, content="y = 1\n", earlier="y = 1\n"
     )
-    assert await codalu_link._rebound(session, [same, as_diff]) == ([], set())
+    names = await codalu_link._name_changes(session, [same, as_diff])
+    assert names == codalu_link.NameChanges()
     changed = ReviewFile("src/other.py", "0" * 64, "z = 2\n", whole=True, earlier="z = 1\n")
-    assert await codalu_link._rebound(session, [same, changed]) == (
-        [],
-        {"src/parser.py", "src/other.py"},
-    )
+    names = await codalu_link._name_changes(session, [same, changed])
+    assert names.held == {"src/parser.py", "src/other.py"}
     await codalu_link._close(session)
 
     session, _rec = await enforcing(repo, FAKE)
     new = ReviewFile("src/new.py", "0" * 64, "x = 1\n", whole=True, earlier=None)
-    assert await codalu_link._rebound(session, [new]) == ([], {"src/new.py"})
+    assert (await codalu_link._name_changes(session, [new])).held == {"src/new.py"}
     await codalu_link._close(session)
 
     # A diff that reads like the settled text is not the file's text: `content` is.
@@ -605,5 +610,5 @@ async def test_files_at_their_settled_text_are_not_asked_about(
         "src/tool.py", "0" * 64, "y = 1\n", whole=False, content="y = 2\n", earlier="y = 1\n"
     )
     session, _rec = await enforcing(repo, FAKE)
-    assert await codalu_link._rebound(session, [moved]) == ([], {"src/tool.py"})
+    assert (await codalu_link._name_changes(session, [moved])).held == {"src/tool.py"}
     await codalu_link._close(session)

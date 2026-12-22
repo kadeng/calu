@@ -82,6 +82,9 @@ class OutlineUnit:
     binds: frozenset[str] = frozenset()
     """The names its own code binds, such as an import, a constant, an attribute or a
     parameter (codalu's `binds`). The units inside it can use them."""
+    imports: frozenset[str] = frozenset()
+    """Those of `binds` that an import alone binds (codalu's `imports`). codalu knows what they
+    mean, in this content and in another one."""
 
     @property
     def promise(self) -> str:
@@ -118,6 +121,8 @@ class UnitText:
     the top level itself."""
     binds: frozenset[str] = frozenset()
     """The names its own code binds (`OutlineUnit.binds`)."""
+    imports: frozenset[str] = frozenset()
+    """Those of them that an import alone binds (`OutlineUnit.imports`)."""
 
 
 def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
@@ -141,13 +146,13 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
     lines = text.splitlines()
     spans: list[tuple[str, int, int]] = []
     counts: dict[str, int] = {}
-    binds = {TOP: frozenset[str]()}
+    units = {TOP: OutlineUnit(TOP, 0, 0)}
     ordered = sorted(
         enumerate(outline), key=lambda item: (item[1].first_line, -item[1].last_line, item[0])
     )
     for _index, unit in ordered:
         if unit.name == TOP:
-            binds[TOP] = unit.binds
+            units[TOP] = unit
             continue
         first, last = max(unit.first_line, 1), min(unit.last_line, len(lines))
         if first > last:
@@ -156,7 +161,7 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
         number = counts[unit.name]
         name = unit.name if number == 1 else f"{unit.name}#{number}"
         spans.append((name, first, last))
-        binds[name] = unit.binds
+        units[name] = unit
     owner = [TOP] * len(lines)
     parents: dict[str, str] = {}
     for name, first, last in spans:
@@ -181,7 +186,13 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
             parts[parents[name]].append(f"[unit {name}]")
         parts[owner[number - 1]].append(line)
     return {
-        name: UnitText(name, "\n".join(own), None if name == TOP else parents[name], binds[name])
+        name: UnitText(
+            name,
+            "\n".join(own),
+            None if name == TOP else parents[name],
+            units[name].binds,
+            units[name].imports,
+        )
         for name, own in parts.items()
     }
 

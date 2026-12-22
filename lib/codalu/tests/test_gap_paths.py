@@ -264,6 +264,30 @@ class ParsedTexts(unittest.TestCase):
             },
         )
 
+    def test_names_that_an_import_alone_binds(self):
+        """A name that something else binds as well is not in ``imports``.
+
+        That other thing can be an assignment before or after the import, a second import, a
+        loop, a ``global`` in a function, or a definition.
+        """
+        line = "from a import f, g as h\n"
+        for path, text, expected in (
+            ("m.py", line, ["f", "h"]),
+            ("m.py", line + "x: f = h()\n", ["f", "h"]),
+            ("m.py", line + "f = 1\n", ["h"]),
+            ("m.py", "f = 1\n" + line, ["h"]),
+            ("m.py", line + "for f in x: pass\n", ["h"]),
+            ("m.py", line + "def k():\n    global f\n    f = 2\n", ["h"]),
+            ("m.py", line + "def f(): pass\n", ["h"]),
+            ("m.py", "try:\n    from a import f\nexcept E:\n    f = None\n", []),
+            ("m.py", "if x:\n    from a import f\nelse:\n    from b import f\n", []),
+            ("m.ts", 'import d, { f, g as h } from "./a";\nconst z = f;\n', ["d", "f", "h"]),
+            ("m.rs", "use a::{f, g as h};\nconst Z: u32 = 1;\n", ["f", "h"]),
+        ):
+            with self.subTest(text=text):
+                units = self.worker.call("parse", path=path, text=text)["units"]
+                self.assertEqual(units[0]["imports"], expected)
+
     def test_syntax_error_and_unknown_language(self):
         """A syntax error is a gap. A file without units of any language is refused."""
         reply = self.worker.call("parse", path="a.py", text="def f(:\n")

@@ -4,6 +4,8 @@ The sequences are those of `agent/records/notes/units-review-soundness.md`, sect
 reduced to the units of one file.
 """
 
+from dataclasses import replace
+
 from calu.unit_ledger import UnitLedger, excerpts
 from calu.unit_texts import TOP, OutlineUnit, UnitText, own_texts
 
@@ -167,6 +169,56 @@ def test_a_changed_top_level_line_names_the_units_that_use_what_it_binds() -> No
     ledger.record_verdicts(plan, {TOP: True})
     (change,) = ledger.to_follow(plan, {TOP: None})
     assert (change.name, change.inside, change.promise_changed) == (TOP, ("main",), False)
+
+
+def test_an_import_from_elsewhere_that_means_the_same_reaches_nobody() -> None:
+    """`show` and `LIMIT` stand in changed import lines. codalu says that `show` means the
+    same as before (requirement 126), so `main` keeps its verdict; `LIMIT` means something
+    else, so `bound` does not. A constant is no import, whatever codalu says about it."""
+    before = (
+        "from lib import print_it as show\nfrom lib import LIMIT\nSIZE = 1\n\n\n"
+        "def main():\n    show()\n\n\ndef bound():\n    return LIMIT\n\n\n"
+        "def size():\n    return SIZE\n"
+    )
+    after = before.replace("from lib", "from text").replace("SIZE = 1", "SIZE = 2")
+
+    def cut(text: str) -> dict[str, UnitText]:
+        """Cut a text, with the names its top level binds and imports.
+
+        Args:
+            text: The text.
+
+        Returns:
+            Its units.
+        """
+        found = units(text, "show", "LIMIT", "SIZE")
+        return found | {TOP: replace(found[TOP], imports=frozenset({"show", "LIMIT"}))}
+
+    def reached(other: set[str] | None, drifted: bool = False) -> tuple[str, ...]:
+        """Follow the changed top level.
+
+        Args:
+            other: The names that mean something else now; None if that is not known.
+            drifted: Whether the users of the top level know another text of it than the
+                settled one.
+
+        Returns:
+            The units that are to be judged again.
+        """
+        ledger = UnitLedger()
+        if drifted:
+            ledger.plan(PATH, "s0", cut(before), cut(before))
+            ledger.followed[PATH, TOP] = "from old import print_it as show\n"
+        plan = ledger.plan(PATH, "s0", cut(before), cut(after))
+        assert plan.drifted == ({TOP} if drifted else set())
+        ledger.record_verdicts(plan, {TOP: True})
+        (change,) = ledger.to_follow(plan, {TOP: None}, other)
+        return change.inside
+
+    assert reached({"LIMIT"}) == ("bound", "size")
+    assert reached(set()) == ("size",)
+    assert reached(None) == ("main", "bound", "size")
+    assert reached(set(), drifted=True) == ("main", "bound", "size")
 
 
 def test_a_content_that_is_honest_as_a_whole_needs_only_contract_questions() -> None:

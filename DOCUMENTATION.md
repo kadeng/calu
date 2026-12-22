@@ -2917,6 +2917,19 @@ judged again. The log line reads "… means another unit than before". The searc
 followed such a change. If Codalu fails at this step, the reviewed files do not settle and
 the next review asks again.
 
+The same comparison tells a move from a change. When a function, a class or a whole file only
+moves and its text stays the same, the code that uses it keeps its verdict, because nothing it
+relied on has changed. The log line reads "only moved, so the code that uses them keeps its
+verdict". These cases don't count as a move, so the users are judged again:
+
+- The function was renamed or changed on the way. A changed comment counts too.
+- A method went to another class. A method moves only with its whole class.
+- A class has other base classes at its new place.
+- The unchanged code doesn't reach the function any more, or reaches it only now. After a local
+  `open` has moved to another file, `open(path)` means the builtin.
+- The code uses a constant from a file that didn't move as a whole, or a module under a name
+  that means another file now. Calu compares functions and classes, not constants.
+
 Limits:
 
 - In a language Codalu does not read, and without Codalu, a contract change made by a shell

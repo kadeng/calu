@@ -58,7 +58,27 @@ documentation stands there and a server may leave it out of the range.
 | `v` is inside `u` and its text has a name that a changed line of `u` binds | codalu names what `u` binds; a word comparison (`calu.unit_ledger.changed_names`) | the own text of `u` changed (an import, a constant, a class attribute) |
 
 The third edge needs no model: a function relies on the names its file binds at the top,
-and a changed line there can bind a name to something else.
+and a changed line there can bind a name to something else. An imported name doesn't count
+when codalu says that it means the same unit as before.
+
+**A unit that only moved** (requirement 126, 2026-12-22) needs no edges of the first two kinds,
+because the code that uses it was judged against exactly this text.
+`codalu_link._name_changes` compares the settled contents with the present ones; the text of a
+deleted file comes from the baseline. A unit has moved when all of this holds:
+
+| Condition | What goes wrong without it | Where |
+|---|---|---|
+| Its outermost unit stands elsewhere with the same text, inner units and comments included | A method that went to another class looks moved, while `receipt.text()` silently runs the base class's method | `moves.Comparison.moved` |
+| Every class in it has the same base classes, or moved ones | The same text inherits another `title` in the new file | the same |
+| Its users were judged against the settled text | They know an older text than the one compared | `UnitPlan.drifted` |
+
+An unchanged unit is still judged again if it used the moved unit and doesn't reach it now, or
+the reverse (`codalu_link._strays`). A use counts by how sure codalu is of it: `open(path)` was
+certain to call the function above it, and is undecided once that function is in another file.
+The scenarios are `test-scenarios/honesty/moved_functions` and `moved_away`.
+
+One edit doesn't show a move, so a unit that an edit removes is looked up by the next review
+and not while the edit waits.
 
 **Two questions per unit, two pointers.** For a unit `u` with the own text `t`:
 

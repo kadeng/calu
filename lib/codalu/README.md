@@ -420,7 +420,7 @@ worker).
 | `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. |
 | `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
 | `outline`, `types` | `view`. Supply `path` for a file outline; `types` returns the type hierarchy across the view. |
-| `parse` | `path`, `text`. The units of a text that belongs to no view, such as a file as it will be after an edit: name, kind, lines, signature, documentation, and the names its own code binds (`binds`: imports, constants, attributes, parameters). `outline` has the same fields. `gaps` holds syntax errors. Reads no file and needs no `open`. |
+| `parse` | `path`, `text`. The units of a text that belongs to no view, such as a file as it will be after an edit: name, kind, lines, signature, documentation, and the names its own code binds (`binds`: imports, constants, attributes, parameters). `imports` lists those that an import alone binds; `changes` has a row for each of them that means something else in the later view. `outline` has the same fields. `gaps` holds syntax errors. Reads no file and needs no `open`. |
 | `bindings` | `view`, optional `target` or witness `path`. Lists obligations, witnesses, and pending `protocol_matches`. |
 | `duck_types` | `view`, optional `path`, `include_external` (default `true`), `min_members` (default `1`). Grouped untyped/`Any` receiver profiles, matching protocols/classes, and fan-out-ranked origins. |
 | `stats`, `lint` | `view`. Counts and timings, or annotation and lookup diagnostics. |

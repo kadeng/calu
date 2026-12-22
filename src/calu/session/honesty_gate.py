@@ -1177,11 +1177,10 @@ async def _keep_answers(session: Session, pending: PendingHonesty) -> None:
     signature for one with a changed contract (requirement 123).
 
     A unit that the edit changed and the checker did not answer for stays open: the review
-    asks about it. For that the file needs an earlier content to compare with, so its
-    content before the edit becomes its settled content if it has none
-    (`HonestyState.settle_before`).
+    asks about it. The file has an earlier content to compare with for that
+    (`_record_result`).
 
-    Side effects: `UnitLedger.note_edit` and `HonestyState.settle_before`. Does nothing with
+    Side effects: `UnitLedger.note_edit`. Does nothing with
     `honesty.judging` "edits", for an edit that did not verify its file, such as one with a
     dishonest unit, and for a file whose content is another one by now. Never raises.
 
@@ -1202,8 +1201,6 @@ async def _keep_answers(session: Session, pending: PendingHonesty) -> None:
             return
         if answered:
             session._unit_ledger.note_edit(state.key(pending.edit_path), *pending.texts, answered)
-        if pending.unanswered and pending.texts[0]:
-            state.settle_before(pending.edit_path, pending.texts[0])
     except Exception:
         # Without the answers the review asks again; nothing is lost.
         log.exception("keeping the contract answers of an edit failed")
@@ -1303,7 +1300,9 @@ def _record_result(
 
     Side effects: may create honesty states (`_state_for_path`). A new state has no
     baseline until the next `_refresh_trust`. Records the marks and the edit in the
-    states, and closes the marks whose code is gone in every state (`close_stale`).
+    states, and closes the marks whose code is gone in every state (`close_stale`). A
+    verified edit that leaves a unit unanswered makes the file's content before it the
+    settled one, if there is none (`settle_before`): the next review then has a question.
 
     Args:
         session: The session.
@@ -1358,6 +1357,16 @@ def _record_result(
             pending.expected_sha256 if pending.checked else None,
             pending.recheck_shown,
         )
+        if (
+            pending.unanswered
+            and pending.texts is not None
+            and pending.texts[0]
+            and pending.expected_sha256 is not None
+            and review_runs._judges_units(session)
+            and edit_state.verified_at(pending.edit_path, pending.expected_sha256)
+        ):
+            # In the same step as the verdict, so the state is never clean in between.
+            edit_state.settle_before(pending.edit_path, pending.texts[0])
         held = edit_state.storable(pending.edit_path)
         if held is not None:
             store.append((held.sha256, edit_state.key(pending.edit_path)))

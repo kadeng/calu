@@ -606,7 +606,9 @@ fn python_builtin(ty: &str) -> bool {
 /// One JSON object per unit in source order, the module first: the fields of [`Unit`],
 /// `line` and `end_line` (1-based, inclusive), and `binds`, the sorted names the unit's own
 /// code binds: imports, assigned names, parameters, attributes and type aliases. Not among
-/// them are the units inside it, macros, and names from a wildcard import.
+/// them are the units inside it, macros, and names from a wildcard import. `imports` lists
+/// those of `binds` that an import alone binds; [`View::changes`] reports each one that
+/// means something else in a later view.
 pub fn unit_rows(facts: &Facts) -> Vec<Value> {
     let line_of = |offset: u32| facts.newlines.partition_point(|n| *n < offset) + 1;
     let mut binds: Map<&str, Set<&str>> = Map::new();
@@ -630,12 +632,26 @@ pub fn unit_rows(facts: &Facts) -> Vec<Value> {
             binds.entry(parent(name)).or_default().insert(last(name));
         }
     }
+    let mut imports: Map<&str, Set<&str>> = Map::new();
+    for (name, destination) in &facts.imports {
+        // Several imports, an assignment or a definition can bind the same name: an empty
+        // destination, an entry in one of the tables of values, or a unit. Then the import
+        // alone does not say what the name means.
+        let bound_twice = destination.is_empty()
+            || facts.types.contains_key(name)
+            || facts.value_aliases.contains_key(name)
+            || facts.units.iter().any(|u| u.name == *name);
+        if is_name(last(name)) && !bound_twice {
+            imports.entry(parent(name)).or_default().insert(last(name));
+        }
+    }
     facts
         .units
         .iter()
         .map(|u| {
             let mut row = json!(u);
             row["binds"] = json!(binds.get(u.name.as_str()).cloned().unwrap_or_default());
+            row["imports"] = json!(imports.get(u.name.as_str()).cloned().unwrap_or_default());
             row["line"] = json!(line_of(u.start));
             row["end_line"] = json!(line_of(u.end.saturating_sub(1)));
             row

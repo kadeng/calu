@@ -1340,6 +1340,8 @@ broken down or extended. Derived requirements and design decisions belong in
     folded into one mode based on heuristics of which has lower judgement effort. Many
     units, few files? Prefer edits mode etc." And shortly after: "Let's defer folding edits
     and units mode, we can plan it but lets simplify and test first."
+126. The code that calls a function keeps its verdict when the function only moves and its
+    text stays the same (2026-12-22: "Yes", to Claude's question whether it should).
 
 ## Soft goals and priorities
 

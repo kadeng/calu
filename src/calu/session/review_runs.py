@@ -976,13 +976,17 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     # looked up keeps its result back: it stays unreviewed and the next review asks.
     with dlog.timed("honesty: review: users of changed contracts (file verdicts)"):
         by_file, waiting = await _follow_unit_contracts(session, outcome)
+    with dlog.timed("honesty: review: what names mean now (codalu)"):
+        drifted = {(path, name) for path, one in unit_plans.items() for name in one.drifted}
+        names = codalu_link.NameChanges()
+        if _judges_units(session):
+            names = await codalu_link._name_changes(session, plan.files, drifted)
     with dlog.timed("honesty: review: users of changed units (unit verdicts)"):
         by_unit, more, of_units, unfinished = await _follow_units(
-            session, unit_plans, plan.files, outcome
+            session, unit_plans, plan.files, outcome, names
         )
-    with dlog.timed("honesty: review: users of names that mean another unit (codalu)"):
-        by_name, held = await _follow_names(session, plan.files)
-    waiting |= more | held
+    by_name = await _follow_names(session, names)
+    waiting |= more | names.held
     problem = outcome.problem or unfollowed
     if waiting and not problem:
         problem = (
@@ -1319,6 +1323,7 @@ async def _follow_units(
     unit_plans: Mapping[str, UnitPlan],
     files: Sequence[ReviewFile],
     outcome: ReviewOutcome,
+    names: codalu_link.NameChanges,
 ) -> tuple[bool, set[str], dict[str, FileReview], dict[str, tuple[str, tuple[int, ...]]]]:
     """Bring a round's answers about single units into the ledger and record their users.
 
@@ -1327,15 +1332,18 @@ async def _follow_units(
     removed unit, all honest now), the units that use it are recorded as to judge again
     (`_follow_unit`), and then the unit counts as followed. A new or removed unit has no
     units inside it, so only its own users are searched. With `honesty.dependents` off
-    nothing is looked up and every such unit counts as followed.
+    nothing is looked up and every such unit counts as followed. The same holds for a unit
+    that only moved: the code that uses it keeps its verdict (requirement 126).
 
-    Side effects: as `_judge_dependents`; changes the ledger.
+    Side effects: as `_judge_dependents`; changes the ledger; one `log` event names the moved
+    units.
 
     Args:
         session: The session.
         unit_plans: The plans of the round (`_unit_plans`).
         files: The files of the round.
         outcome: The round's outcome, before its results are applied.
+        names: What the names of the files mean now (`codalu_link._name_changes`).
 
     Returns:
         (True if units to judge again were newly recorded (`_follow_unit_contracts`
@@ -1358,6 +1366,7 @@ async def _follow_units(
     waiting: set[str] = set()
     results: dict[str, FileReview] = {}
     unfinished: dict[str, tuple[str, tuple[int, ...]]] = {}
+    moved: list[str] = []
     by_path = {file.path: file for file in files}
     for path, plan in unit_plans.items():
         review = outcome.results.get(path)
@@ -1370,9 +1379,14 @@ async def _follow_units(
             for key, honest in outcome.verdicts.items()
             if honest and outcome.batch_of.get(key[0]) == outcome.batch_of.get(path)
         }
-        for change in ledger.to_follow(plan, answers):
-            if not session.config.honesty.dependents or await _follow_unit(
-                session, plan, change, seen_with, by_path[path].sha256
+        for change in ledger.to_follow(plan, answers, names.other.get(path)):
+            only_moved = (path, change.name) in names.moved and not (change.before and change.now)
+            if only_moved:
+                moved.append(f"{path}:{change.name}")
+            if (
+                only_moved
+                or not session.config.honesty.dependents
+                or await _follow_unit(session, plan, change, seen_with, by_path[path].sha256)
             ):
                 ledger.mark_followed(plan, change.name)
         honest = {unit for unit, said in verdicts.items() if said}
@@ -1389,34 +1403,30 @@ async def _follow_units(
                 waiting.add(path)
             continue
         results[path] = replace(review, recheck=done)
+    if moved:
+        text = f"honesty: only moved, so the code that uses them keeps its verdict: {_some(moved)}"
+        await events._emit_safely(session, Log(level="info", message=text))
     return bool(_recheck_ids(session) - before), waiting, results, unfinished
 
 
-async def _follow_names(session: Session, files: Sequence[ReviewFile]) -> tuple[bool, set[str]]:
+async def _follow_names(session: Session, names: codalu_link.NameChanges) -> bool:
     """Record the unchanged code whose names mean another unit since the files were judged.
 
-    Only with `honesty.codalu.mode` "enforce" and the per-unit review (`_judges_units`),
-    whose plan knows each file's settled text. `codalu_link._rebound` finds the code. A
-    changed import or base class changes no contract, so nothing else in the review asks
+    A changed import or base class changes no contract, so nothing else in the review asks
     for its users.
 
-    Side effects: those of `codalu_link._rebound`; changes the honesty state
-    (`HonestyState.add_recheck`), emits a `log` event per name and `honesty.update`.
+    Side effects: changes the honesty state (`HonestyState.add_recheck`), emits a `log`
+    event per name and `honesty.update`.
 
     Args:
         session: The session.
-        files: The files of the round.
+        names: What the names of the round's files mean now (`codalu_link._name_changes`).
 
     Returns:
-        (True if units to judge again were newly recorded; the files whose names could
-        not be looked up: the caller must not apply their results, so they do not settle
-        and the next review asks again).
+        True if units to judge again were newly recorded.
     """
-    if not _judges_units(session):
-        return False, set()
-    rebound, held = await codalu_link._rebound(session, files)
     before = _recheck_ids(session)
-    for found in rebound:
+    for found in names.rebound:
         root = found.checkout.root
         async with session._honesty_lock:
             state = await anyio.to_thread.run_sync(
@@ -1438,9 +1448,9 @@ async def _follow_names(session: Session, files: Sequence[ReviewFile]) -> tuple[
                 ),
             ),
         )
-    if rebound:
+    if names.rebound:
         await session.announce_honesty()
-    return bool(_recheck_ids(session) - before), held
+    return bool(_recheck_ids(session) - before)
 
 
 async def _follow_unit(

@@ -264,6 +264,7 @@ def outline_units(reply: Mapping[str, Any]) -> list[OutlineUnit]:
             str(entry.get("signature", "")),
             str(entry.get("doc", "")),
             frozenset(entry.get("binds", ())),
+            frozenset(entry.get("imports", ())),
         )
         for entry in reply["units"]
         if entry["kind"] != MODULE
@@ -298,7 +299,10 @@ async def parse(ledger: ViewLedger, path: str, text: str) -> list[OutlineUnit] |
         return None
     modules = [entry for entry in reply["units"] if entry["kind"] == MODULE]
     binds = frozenset(name for entry in modules for name in entry["binds"])
-    return [OutlineUnit(TOP, 0, 0, binds=binds), *outline_units(reply)]
+    imports = frozenset(
+        name for entry in modules if entry["name"] == TOP for name in entry["imports"]
+    )
+    return [OutlineUnit(TOP, 0, 0, binds=binds, imports=imports), *outline_units(reply)]
 
 
 async def callees(ledger: ViewLedger, view: str, target: str) -> dict[tuple[str, str], OutlineUnit]:
@@ -401,7 +405,7 @@ async def units_around(
     return found
 
 
-class _Outlines:
+class Outlines:
     """The outline replies of one view, each file asked for once."""
 
     def __init__(self, ledger: ViewLedger, view: str) -> None:
@@ -480,7 +484,7 @@ class _Outlines:
         return ""
 
 
-async def target_of(outlines: _Outlines, unit: Unit) -> str | None:
+async def target_of(outlines: Outlines, unit: Unit) -> str | None:
     """Find codalu's id of a unit that calu names by file, dotted name and line.
 
     Args:
@@ -529,7 +533,7 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
     Raises:
         CodaluLost: No reply came.
     """
-    target = await target_of(_Outlines(ledger, view), unit)
+    target = await target_of(Outlines(ledger, view), unit)
     return None if target is None else await impact_of(ledger, view, target)
 
 
@@ -548,7 +552,7 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
     Raises:
         CodaluLost: No reply came.
     """
-    outlines = _Outlines(ledger, view)
+    outlines = Outlines(ledger, view)
     try:
         reply = await ledger.ask("impact", view=view, targets=[target])
     except CodaluRefused:
@@ -632,46 +636,6 @@ async def lineage(ledger: ViewLedger, view: str, target: str) -> Lineage | None:
     return Lineage(owner, tuple(ancestors), tuple(a for a in ancestors if a not in bases))
 
 
-@dataclass(frozen=True)
-class Rebinding:
-    """A name that meant one unit in an earlier view and means another in a later one.
-
-    `from a import f` that became `from b import f` rebinds the name `f` of its module. A
-    class that got another base class rebinds every method it inherits.
-    """
-
-    name: str
-    """codalu's id of the name: its module and its dotted name there."""
-    old: str
-    """codalu's id of the unit the name meant; "" if it meant none."""
-    new: str
-    """codalu's id of the unit it means now; "" if it means none."""
-
-
-async def rebindings(ledger: ViewLedger, old: str, new: str) -> list[Rebinding]:
-    """Ask codalu which names mean another unit in a later view than in an earlier one.
-
-    Args:
-        ledger: The checkout's ledger.
-        old: The earlier view.
-        new: The later view.
-
-    Returns:
-        One entry per name codalu's `changes` reports with two different destinations, in
-        codalu's order.
-
-    Raises:
-        CodaluLost: No reply came.
-        CodaluRefused: codalu refused the request.
-    """
-    reply = await ledger.ask("changes", old=old, new=new)
-    found = [
-        Rebinding(str(row["name"]), str(row.get("old") or ""), str(row.get("new") or ""))
-        for row in reply["bindings"]
-    ]
-    return [row for row in found if row.old != row.new]
-
-
 async def contract_of(ledger: ViewLedger, view: str, target: str) -> str:
     """Ask codalu for the contract of a unit: its signature and its doc comment.
 
@@ -714,5 +678,5 @@ async def module_of(ledger: ViewLedger, view: str, path: str) -> str:
     Raises:
         CodaluLost: No reply came.
     """
-    reply = await _Outlines(ledger, view).reply(path)
+    reply = await Outlines(ledger, view).reply(path)
     return "" if reply is None else str(reply["module"])

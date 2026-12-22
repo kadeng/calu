@@ -1342,7 +1342,8 @@ Enforce mode has two parts. `codalu_link._enforced` answers for a changed contra
 `_judge_dependents` asks it first for every changed function, method or class, and searches
 as before when it returns nothing. `codalu_link._rebound` answers for a name that means
 another unit although no contract changed; the review asks it before a file settles
-(the second diagram).
+(the second diagram). Since 2026-12-22 it is called `_name_changes` and also finds the units
+that only moved (`agent/records/notes/unit-graph-design.md`, section 2).
 
 ```
   a contract change Calu holds (from the gate, the edit checker or the review)
