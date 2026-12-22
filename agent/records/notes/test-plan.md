@@ -2793,3 +2793,17 @@ table with times and tokens, and what the refactoring showed, is in
 
 Not run: the UI scenarios for the three modes (`agent/ui-test/scenarios/12-codalu-mode-switch.md`),
 and the PyCharm plugin's and the Android app's tests, whose code is unchanged.
+
+### BF. Units that only move (2026-12-22, branch `feature/moved-units`, requirement 126, D360)
+
+| What | Result |
+|---|---|
+| Unit tests | 4,761 passed, 1 skipped, 6 expected failures. New: `test_moved_units.py` with the real codalu, on the scenarios `honesty/moved_functions` and `honesty/moved_away` |
+| Database layer | 379 passed, 7 skipped (they need root) |
+| codalu | the scenario tests passed, 1 skipped; clippy and cargo test ok. New: `test_changed_imports.py`, every form of a changed import in three languages |
+| `replay_signature_change.py`, 2 runs | ok: a test command waited 3.3 and 2.1 s at most; 29 requests per run, none about another file |
+| Real Claude Code, moving two functions and renaming one, in a clone of calu, 2 runs | the moved functions sent nobody to review; 498 and 483 s (before 791 s). Still 63 units judged again for other reasons (`honesty-review-2026-12-22.md`, section 5) |
+
+The first version of the rule passed its tests and was wrong: it took a method for moved whose text
+stood in another class, and kept the verdict of code that called the builtin `open` after the move.
+`moved_away` holds these cases. Not run: browser, VSCode, desktop (no change there).

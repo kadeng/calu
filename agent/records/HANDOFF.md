@@ -26,18 +26,18 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-22): the fixes after the honesty review, on `feature/honesty-review-fixes`
+## NOW (2026-12-22): code keeps its verdict when a unit it uses only moves
 
-Requirements 123 to 125, PLAN D358 and D359. The branch starts at `origin/main` `35699d54`, is
-local only, and waits for the owner's go to push and merge. Built: six of the seven findings
-(`agent/records/notes/honesty-review-2026-12-22.md`, whose tables say what became of each), the
-fast signature change, codalu instead of Python's parser for edits and reviews, shadow mode
-removed with "enforce" as the default, and no automatic Nemotron where the checkers decide alone.
-Tests: `test-plan.md`, section BE.
+Branch `feature/moved-units`, local only, on top of the local `main`. Requirement 126, PLAN D360,
+tests in `test-plan.md`, section BF. It waits for the owner's go to merge. The fixes after the
+honesty review (requirements 123 to 125, D358, D359, section BE) are merged.
 
-- **Next, once the owner says so:** make refactorings fast (section 5 of the review note has three
-  proposals; the first changes when callers keep their verdict, so it's the owner's decision). Then
-  the folding of `honesty.judging` "edits" and "units" (D359), which the owner deferred.
+- **`main` has new commit hashes since 2026-12-22.** The owner pushes the new history with force;
+  don't do it for them. Before anyone pushes from another clone, that clone has to be reset to the
+  new `origin/main`. Commit hashes that the records name from before are the old ones.
+- **Refactorings are still slow** for two reasons that have nothing to do with the move
+  (`honesty-review-2026-12-22.md`, section 5, last table). Both proposals there are codalu work.
+- The folding of `honesty.judging` "edits" and "units" (D359) is planned; the owner deferred it.
 - **The other branch**, `feature/pydantic-ai-capabilities`, goes on afterwards: subagents, the UI
   test, a rebase onto `main`, and the push, for which the go is given. Both branches changed
   `REQUIREMENTS.md`, `PLAN.md` and `test-plan.md`; D355 to D357 and section BD are taken there.

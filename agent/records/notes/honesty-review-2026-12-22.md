@@ -130,10 +130,27 @@ three times:
 Another 28 units came from a function `kept` inside a function. No other code can reach it, but
 codalu calls every `x.kept` in the project undecided.
 
-Proposed, not built: (1) a unit that is gone and one that is new with the same own text is a move,
-and its callers keep their verdict; (2) the callers of a removed unit are looked up by the next
-review, not while the edit waits, so a move is seen as a whole; (3) codalu rules out `x.kept` for a
-function inside a function whose name is only ever called there.
+**Built on `feature/moved-units`** (requirement 126, PLAN D360): the callers of a unit that only
+moved keep their verdict, and the users of a removed unit are looked up by the next review, not
+while the edit waits. The same task again, one run each, so take the times as rough:
+
+| Run | Wall time | Wait for honesty | Units judged again | Reference-judge requests |
+|---|---|---|---|---|
+| Before | 791 s | 286 s | 130 | 121 |
+| First version of the rule | 498 s | 119 s | 63 | 32 |
+| The rule as committed | 483 s | 204 s | 63 | 89 |
+
+The agent works differently in every run, so the last two rows don't compare the two versions. In
+both, the two moved functions sent nobody to review. What still costs time comes from other places:
+
+| What | Cost in the last run | Proposal, not built |
+|---|---|---|
+| The background review starts 2 s after a write, and an agent takes 5 to 8 s from one edit to the next. So calu reviewed a state in which `shown` was gone from the old file and not yet imported from the new one | 89 requests, 15 units | codalu answers from the judged state who used a removed unit, instead of the word search with one request per hit |
+| `kept`, a function inside a function, got another place in a renamed function. codalu calls every `x.kept` in the project undecided | 29 units, one sweep of 28 s | codalu rules out `x.kept` for a local function whose name is only ever called inside its parent |
+
+The reviews of these runs also found a docstring of `HonestyState.review_plan` that was wrong before
+(corrected). One mark on the new code of this branch was a false alarm, which the next review closed
+by itself.
 
 The session also found that a recursive `grep` waited 24 s for the read deny list in a project with
 a `.venv`, with honesty on or off. That's fixed: about 4 s for the same files.
