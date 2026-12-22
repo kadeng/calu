@@ -294,6 +294,8 @@ class PydanticAiVocabulary:
     ) -> list[str]:
         """Return offered tools that have neither a known route nor a configured override.
 
+        MCP tools are left out: the default route is the right one for them.
+
         Args:
             offered: Tool names offered by the runner.
             configured: Configured per-tool route overrides.
@@ -301,10 +303,8 @@ class PydanticAiVocabulary:
         Returns:
             Sorted list of unknown tool names.
         """
-        extra = set(configured or ())
-        return sorted(
-            {name for name in offered if name not in PYDANTIC_AI_KNOWN_TOOLS and name not in extra}
-        )
+        known = PYDANTIC_AI_KNOWN_TOOLS | set(configured or ())
+        return sorted({n for n in offered if n not in known and not n.startswith("mcp__")})
 
     def workspace_relative_input(
         self, tool_input: Mapping[str, Any], workspace: Path

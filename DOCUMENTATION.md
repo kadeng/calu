@@ -341,6 +341,52 @@ the other's file.
    calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
    ```
 
+**Long conversations and what they cost.** Every request sends the whole conversation again, so
+the agent relies on the provider's prompt cache. Calu sets that up for you. On Anthropic's API
+and on Bedrock it asks for a cache that lasts an hour. Writing to it costs more than to the
+usual 5-minute cache, but an answer you give after ten minutes doesn't make you pay for the
+whole conversation again, and in our own sessions that was the cheaper choice. In our tests with
+Claude Haiku 5.5 and Mistral 5 Flash, about 90% of the input came from the cache.
+
+Once a conversation reaches 600,000 tokens, the model writes a summary and goes on from there.
+A model with a smaller context window gets there earlier, at 85% of its window. Calu's own
+record of the session keeps everything.
+
+```bash
+calu config set pydantic_ai.compact_at_tokens 200000    # cheaper, but forgets details sooner
+calu config set pydantic_ai.context_window 1048576      # if a session says it doesn't know the size
+```
+
+You need the second setting for `mistral:mistral-5-flash`, for example. Pydantic AI doesn't know
+how large its window is, and Calu then assumes 128,000 tokens.
+
+Check whether your model charges more for long prompts. Claude Haiku 5.5 costs five times as much
+once a prompt is longer than 100,000 tokens, so set `compact_at_tokens` to 100,000 for it.
+
+**Using what you've set up for Claude Code.** If you already have MCP servers and permission
+rules in Claude Code, the agent can use them, so you don't need a second configuration:
+
+```bash
+calu config set pydantic_ai.use_claude_settings true
+```
+
+| From Claude Code | What the agent does with it |
+|---|---|
+| MCP servers of your user or of the project | Connects to them when the session starts. Their tools are called `mcp__<server>__<tool>`, as in Claude Code, and the checkers judge each call. |
+| MCP servers in the project's `.mcp.json` | Connects only to those you've approved in Claude Code, because a cloned repository can bring this file along. |
+| `permissions.deny` | Refuses the call without asking a checker. Files under a `Read` rule don't show up in its searches either. |
+| `permissions.ask` | Asks you, even if the checkers passed the call. |
+| `permissions.allow` | Nothing. The checkers judge every call. |
+| `autoCompactEnabled`, `autoCompactWindow`, and the environment variables for them | The lowest limit counts: Claude Code's, `compact_at_tokens`, or 85% of the window. If you've switched automatic compaction off there, the agent compacts only when the provider refuses a request as too long. |
+
+Calu reads the files when a session starts: `settings.json` and `settings.local.json` in the
+project's `.claude` directory, `~/.claude/settings.json`, `~/.claude.json`, and an
+administrator's managed settings. The session tells you what it took over and what it couldn't.
+Hooks, the permission mode and the sandbox settings have no effect here.
+
+An MCP server runs with your rights and outside the agent's sandbox, just as it does in Claude
+Code.
+
 ### Step 4: start the server and a client
 
 ```bash
@@ -453,7 +499,7 @@ can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
 |---|---|---|---|---|
 | `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `--user`/`--sudo`, `/btw` side questions, IDE code questions, foreign transcript import. |
 | `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `--user`/`--sudo`, `/btw`, or code questions yet. |
-| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. No subagents, MCP servers, `/btw`, or `--user`/`--sudo` yet. |
+| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). No subagents, `/btw`, or `--user`/`--sudo` yet. |
 
 **Which harnesses and models there are to choose from**
 

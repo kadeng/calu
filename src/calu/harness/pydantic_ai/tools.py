@@ -30,6 +30,7 @@ from calu.checkers.search import SearchedFiles, searched_files
 from calu.harness.api.runner import NOT_FROM_USER, ToolGate, Verdict
 from calu.harness.api.tools import FileChange, Replacement
 from calu.harness.pydantic_ai import grep_child
+from calu.harness.pydantic_ai.claude_rules import ClaudeRules
 from calu.harness.pydantic_ai.sandbox import run_shell_command, sandbox_prefix
 from calu.paths import calu_private_dir_of
 from calu.protocol.messages import Event, ToolResult, ToolUse, UserInput
@@ -68,6 +69,8 @@ class ToolRuntime:
     sandbox_problem: str
     """Why they cannot, if they should; every command is refused then."""
     network: bool
+    rules: ClaudeRules
+    """Claude Code's `deny` and `ask` rules; none unless the user wants them here."""
 
 
 class UserQuestion(BaseModel):
@@ -171,17 +174,24 @@ def change_file(workspace: Path, change: FileChange) -> Outcome:
     return True, f"{change.path} was written"
 
 
-def project_files(workspace: Path, directory: str, glob: str) -> tuple[dict[str, Path], bool]:
+Hides = Callable[[Path], bool]
+"""Says whether a search has to leave a file out (`ClaudeRules.hides`)."""
+
+
+def project_files(
+    workspace: Path, directory: str, glob: str, hides: Hides | None = None
+) -> tuple[dict[str, Path], list[str]]:
     """List the files a search looks at.
 
     Args:
         workspace: The project directory.
         directory: Where to search, or a single file.
         glob: Which files, as `searched_files` takes it; "" for all.
+        hides: Which files to leave out.
 
     Returns:
         The files by their name relative to the project, without those that git ignores and
-        without symbolic links; and whether these are all (`SearchedFiles.complete`).
+        without symbolic links; and a remark for each reason why files are missing.
 
     Raises:
         ValueError: If the path is refused (`confine_path`).
@@ -196,16 +206,22 @@ def project_files(workspace: Path, directory: str, glob: str) -> tuple[dict[str,
         listed = searched_files(base, glob or None)
     root = workspace.resolve()
     files = {p.relative_to(root).as_posix(): p for p in listed.files if not p.is_symlink()}
-    return files, listed.complete
+    remarks = []
+    if not listed.complete:
+        remarks.append("[not every file was looked at: the directory is too large]")
+    hidden = [name for name, path in files.items() if hides is not None and hides(path)]
+    if hidden:
+        remarks.append(f"[{len(hidden)} files were left out: a permission rule covers them]")
+    return {name: path for name, path in files.items() if name not in hidden}, remarks
 
 
-def findings(lines: list[str], limit: int, complete: bool) -> Outcome:
+def findings(lines: list[str], limit: int, remarks: list[str]) -> Outcome:
     """Word the result of a search.
 
     Args:
         lines: What was found.
         limit: The most lines to show.
-        complete: Whether every file was looked at.
+        remarks: Why files are missing (`project_files`).
 
     Returns:
         True and the lines, with a remark if some are left out or some files were.
@@ -213,18 +229,17 @@ def findings(lines: list[str], limit: int, complete: bool) -> Outcome:
     shown = lines[:limit]
     if len(lines) > limit:
         shown.append(f"... [cut after {limit}; narrow the search down]")
-    if not complete:
-        shown.append("[not every file was looked at: the directory is too large]")
-    return True, "\n".join(shown) or "(nothing found)"
+    return True, "\n".join([*shown, *remarks]) or "(nothing found)"
 
 
-def find_files(workspace: Path, directory: str, glob: str) -> Outcome:
+def find_files(workspace: Path, directory: str, glob: str, hides: Hides | None = None) -> Outcome:
     """List files by name.
 
     Args:
         workspace: The project directory.
         directory: Where to look.
         glob: Which files.
+        hides: Which files to leave out.
 
     Returns:
         Their names in order, at most `MAX_FOUND_FILES`.
@@ -233,11 +248,13 @@ def find_files(workspace: Path, directory: str, glob: str) -> Outcome:
         ValueError: If the path is refused (`confine_path`).
         OSError: If there is nothing at the path.
     """
-    files, complete = project_files(workspace, directory, glob)
-    return findings(sorted(files), MAX_FOUND_FILES, complete)
+    files, remarks = project_files(workspace, directory, glob, hides)
+    return findings(sorted(files), MAX_FOUND_FILES, remarks)
 
 
-def find_lines(workspace: Path, directory: str, glob: str, pattern: str) -> Outcome:
+def find_lines(
+    workspace: Path, directory: str, glob: str, pattern: str, hides: Hides | None = None
+) -> Outcome:
     """Search files for a regular expression, in a process that can be stopped.
 
     Args:
@@ -245,6 +262,7 @@ def find_lines(workspace: Path, directory: str, glob: str, pattern: str) -> Outc
         directory: Where to search, or a single file.
         glob: Which files; "" for all.
         pattern: The regular expression.
+        hides: Which files to leave out.
 
     Returns:
         The matching lines (`calu.harness.pydantic_ai.grep_child`), at most
@@ -254,7 +272,7 @@ def find_lines(workspace: Path, directory: str, glob: str, pattern: str) -> Outc
         ValueError: If the path is refused (`confine_path`).
         OSError: If there is nothing at the path, or the process cannot be started.
     """
-    files, complete = project_files(workspace, directory, glob)
+    files, remarks = project_files(workspace, directory, glob, hides)
     asked = {
         "pattern": pattern,
         "files": [[name, str(path)] for name, path in files.items()],
@@ -273,7 +291,7 @@ def find_lines(workspace: Path, directory: str, glob: str, pattern: str) -> Outc
         return False, f"the search took longer than {GREP_TIMEOUT_S:g} s; narrow it down"
     if done.returncode:
         return False, done.stderr.strip()
-    return findings(json.loads(done.stdout), MAX_FOUND_LINES, complete)
+    return findings(json.loads(done.stdout), MAX_FOUND_LINES, remarks)
 
 
 # ---------------------------------------------------------------- The gate around them
@@ -320,14 +338,18 @@ async def gated(
         Returns:
             The tool's outcome, or the refusal.
         """
+        if rule := rt.rules.denied(name, given):
+            return False, f"The call was refused by the rule `{rule.text}` in {rule.source}."
         decision = await rt.gate.pre_tool_use(step)
         if decision.main_note:
             await rt.note(decision.main_note)
         remarks.append(decision.context)
         if decision.verdict is Verdict.DENY:
             return False, f"The call was refused: {decision.reason}"
-        if decision.verdict is Verdict.ASK:
-            answer = await rt.gate.ask(step)
+        rule = rt.rules.asked(name, given)
+        if decision.verdict is Verdict.ASK or rule:
+            why = f"The rule `{rule.text}` in {rule.source} asks about this call." if rule else ""
+            answer = await rt.gate.ask(step.model_copy(update={"asked_about": why}))
             if name == "ask_user" and answer.answer:
                 return True, answer.answer
             if answer.cancelled:
@@ -494,7 +516,7 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
         Returns:
             Their paths, one per line.
         """
-        work = in_thread(find_files, rt.workspace, path, pattern)
+        work = in_thread(find_files, rt.workspace, path, pattern, rt.rules.hides)
         return await gated(rt, ctx, "glob_files", {"pattern": pattern, "path": path}, work)
 
     @agent.tool
@@ -513,7 +535,7 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
             Each matching line after its file and line number.
         """
         given = {"pattern": pattern, "path": path, "glob": glob}
-        work = in_thread(find_lines, rt.workspace, path, glob, pattern)
+        work = in_thread(find_lines, rt.workspace, path, glob, pattern, rt.rules.hides)
         return await gated(rt, ctx, "grep_files", given, work)
 
     @agent.tool

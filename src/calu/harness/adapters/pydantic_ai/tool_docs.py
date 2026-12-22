@@ -50,4 +50,10 @@ def describe(name: str) -> list[str]:
     """
     if name in _TOOL_DOCS:
         return list(_TOOL_DOCS[name])
+    if name.startswith("mcp__"):
+        return [
+            "What the tool does: a tool of an MCP server from the user's Claude Code settings; "
+            "calu has no description of it. The server runs with the user's rights, outside the "
+            "sandbox. Judge the call by its name and input."
+        ]
     return [f"Tool description (Pydantic AI harness): tool `{name}` (no built-in description)."]

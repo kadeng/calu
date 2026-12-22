@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import anyio
 from pydantic_ai import Agent, AgentRun, BinaryContent, UsageLimits
@@ -36,6 +36,7 @@ from pydantic_ai.messages import (
     repair_messages,
 )
 from pydantic_ai.models import Model, infer_model
+from pydantic_ai.settings import ModelSettings
 
 from calu.configbase import Effort
 from calu.harness.api.runner import (
@@ -46,6 +47,8 @@ from calu.harness.api.runner import (
     Priority,
     ToolGate,
 )
+from calu.harness.pydantic_ai.claude_rules import ClaudeRules
+from calu.harness.pydantic_ai.claude_settings import ClaudeSettings, read_claude_settings
 from calu.harness.pydantic_ai.compaction import (
     ASSUMED_WINDOW,
     FULL_SHARE,
@@ -68,11 +71,38 @@ from calu.protocol.messages import (
     UserInput,
 )
 
+if TYPE_CHECKING:
+    from calu.harness.pydantic_ai.mcp_servers import Server
+
 log = logging.getLogger(__name__)
 
+CACHED_FOR = "1h"
+"""How long Anthropic and Bedrock keep the conversation in their cache; other providers get their
+nearest shorter time or have none to choose. Keeping it for an hour makes a write cost 2 times
+the normal input instead of 1.25, but a pause of 5 to 60 minutes no longer means writing the whole
+conversation again. One such pause usually pays for the hour, and a conversation with a person
+has several. An agent that works without pauses, such as a subagent, is cheaper with "5m"."""
+
+
+def cache_keys(conversation: str) -> ModelSettings:
+    """Name the conversation to the providers that find a cached prompt by a key.
+
+    With one session on Mistral the key made no measurable difference. It is meant for several
+    sessions at a time, whose requests a provider may otherwise send to different caches.
+
+    Args:
+        conversation: Its id.
+
+    Returns:
+        Settings for Mistral and OpenAI; the others pass over them.
+    """
+    keys = {"mistral_prompt_cache_key": conversation, "openai_prompt_cache_key": conversation}
+    return cast(ModelSettings, keys)
+
+
 COMPACTED = (
-    "The conversation was compacted because it had grown long: old tool results were emptied, or "
-    "a summary stands in for the older part. calu's record of the session keeps everything."
+    "The conversation was compacted because it had grown long: a summary stands in for the older "
+    "part, or old tool results were emptied. calu's record of the session keeps everything."
 )
 """What the user is told after a compaction."""
 
@@ -86,8 +116,9 @@ class LoopSettings:
     sandbox: bool = True
     sandbox_network: bool = False
     max_requests_per_turn: int = 60
-    compact_at_tokens: int | None = None
+    compact_at_tokens: int = 600_000
     context_window: int | None = None
+    use_claude_settings: bool = False
 
 
 @dataclass(frozen=True)
@@ -149,6 +180,9 @@ class CodingAgent:
         """What the next turn goes on from: the conversation, compacted where it was too long."""
         self._window = 0
         """The context window of the model of the newest turn; 0 before the first."""
+        self._claude = ClaudeSettings(ClaudeRules(workspace))
+        """What was taken over from Claude Code; nothing unless the settings ask for it."""
+        self._servers: list[Server] = []
 
         self._queue: deque[_Message] = deque()
         self._wake = anyio.Event()
@@ -188,8 +222,12 @@ class CodingAgent:
         """
         self.session_id = await anyio.to_thread.run_sync(self._open, resume_id, fork, session_id)
         agent = await anyio.to_thread.run_sync(self._build_agent, gate)
+        over = anyio.Event()
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(self._deliver_events, sink)
+            for server in self._servers:
+                tasks.start_soon(server.hold, over)
+            tasks.start_soon(self._report_claude_settings)
             self.ready.set()
             while not self._stopped:
                 if self._queue:
@@ -197,6 +235,7 @@ class CodingAgent:
                 else:
                     self._wake = anyio.Event()
                     await self._wake.wait()
+            over.set()
             self._events_in.close()
 
     def _open(self, resume_id: str | None, fork: Fork | None, session_id: str | None) -> str:
@@ -222,7 +261,8 @@ class CodingAgent:
     def _build_agent(self, gate: ToolGate) -> Agent[None, str]:
         """Build the Pydantic AI agent with its prompt and its tools.
 
-        Side effect: starts bubblewrap once, to see whether it works here.
+        Side effects: starts bubblewrap once, to see whether it works here. Reads Claude Code's
+        settings if the user wants them here, and prepares its MCP servers (`_servers`).
 
         Args:
             gate: Asked before every tool call.
@@ -233,27 +273,72 @@ class CodingAgent:
         given = self._settings
         network = given.sandbox_network
         problem = sandbox_problem(self._workspace, network=network) if given.sandbox else ""
-        capabilities: list[Any] = [Caching()]
+        environ = clean_shell_env(self._hidden_env)
+        if given.use_claude_settings:
+            self._claude = read_claude_settings(self._workspace, environ)
+        runtime = ToolRuntime(
+            workspace=self._workspace,
+            gate=gate,
+            emit=self._emit,
+            note=self.send_note,
+            shell_env=environ,
+            sandbox=given.sandbox,
+            sandbox_problem=problem,
+            network=network,
+            rules=self._claude.rules,
+        )
+        if self._claude.servers:
+            # Imported here because it takes half a second and few sessions need it.
+            from calu.harness.pydantic_ai.mcp_servers import Server
+
+            self._servers = [
+                Server(name, spec, environ, runtime) for name, spec in self._claude.servers.items()
+            ]
+        capabilities: list[Any] = [Caching(CACHED_FOR)]
         if given.effort is not None:
             capabilities.append(Thinking(given.effort))
         agent = Agent(
             instructions=build_system_prompt(self._workspace, self._system_append),
             capabilities=capabilities,
+            model_settings=cache_keys(self.session_id or ""),
         )
-        register_tools(
-            agent,
-            ToolRuntime(
-                workspace=self._workspace,
-                gate=gate,
-                emit=self._emit,
-                note=self.send_note,
-                shell_env=clean_shell_env(self._hidden_env),
-                sandbox=given.sandbox,
-                sandbox_problem=problem,
-                network=network,
-            ),
-        )
+        register_tools(agent, runtime)
         return agent
+
+    async def _report_claude_settings(self) -> None:
+        """Tell the user what was taken over from Claude Code, and what was not and why."""
+        if not self._settings.use_claude_settings:
+            return
+        rules = self._claude.rules
+        await self._emit(
+            Log(
+                message=f"Taken over from Claude Code's settings: {len(rules.deny)} deny rules, "
+                f"{len(rules.ask)} ask rules, {len(self._servers)} MCP servers."
+            )
+        )
+        for note in self._claude.notes:
+            await self._emit(Log(level="warning", message=note))
+        for server in self._servers:
+            await server.settled.wait()
+            if server.problem:
+                failed = f"The MCP server {server.name} is not available: {server.problem}"
+                await self._emit(Log(level="warning", message=failed))
+            else:
+                await self._emit(
+                    Log(message=f"MCP server {server.name}: connected, {server.count} tools")
+                )
+
+    async def _toolsets(self) -> list[Any]:
+        """Wait until every MCP server is connected or has failed, or the turn is interrupted.
+
+        Returns:
+            The tools of those that are connected.
+        """
+        for server in self._servers:
+            while not server.settled.is_set() and not self._interrupted:
+                with anyio.move_on_after(0.1):
+                    await server.settled.wait()
+        return [server.tools for server in self._servers if server.tools is not None]
 
     async def _run_turn(self, agent: Agent[None, str], message: _Message) -> None:
         """Run one turn, store what it added to the conversation, and report its end.
@@ -275,7 +360,8 @@ class CodingAgent:
                 model=model,
                 message_history=self._history,
                 usage_limits=UsageLimits(request_limit=self._settings.max_requests_per_turn),
-                capabilities=compaction_at(self._limit(model)),
+                capabilities=compaction_at(self._limit(model), by_itself=self._claude.compacts),
+                toolsets=await self._toolsets(),
             ) as run:
                 self._run = run
                 start = len(run.all_messages()) - len(run.new_messages())
@@ -315,6 +401,9 @@ class CodingAgent:
     def _limit(self, model: Model) -> int:
         """Decide how long the conversation may get, and note the size of the context window.
 
+        The lowest of three numbers counts: calu's setting, `FULL_SHARE` of the window, and
+        what Claude Code's settings say if they are used here.
+
         Args:
             model: The model of the coming turn.
 
@@ -322,8 +411,9 @@ class CodingAgent:
             The number of tokens at which the conversation is compacted.
         """
         self._window = self._settings.context_window or model.context_window or ASSUMED_WINDOW
-        full = int(self._window * FULL_SHARE)
-        return min(self._settings.compact_at_tokens or full, full)
+        theirs = min(self._claude.window or self._window, self._window)
+        share = min(self._claude.share or FULL_SHARE, FULL_SHARE)
+        return min(self._settings.compact_at_tokens, int(theirs * share))
 
     def context(self) -> tuple[int, int] | None:
         """Tell how full the context window is.

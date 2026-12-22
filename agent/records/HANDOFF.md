@@ -26,11 +26,21 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-22): calu runs three coding agents; the branch is reviewed and fixed, not merged
+## NOW (2026-12-22): calu runs three coding agents; our own agent gets what it lacks
 
-Requirement 119, PLAN D353, branch `feature/harness-abstraction`. `origin` has it up to
-`058fb006`; the review and its fixes are local commits after that, and pushing them needs the
-owner's go, as does the merge to `main`.
+The three agents and the choice between them (requirements 119 and 120, PLAN D353 and D354) are
+on `main`. The work goes on in the branch `feature/pydantic-ai-capabilities`, and the owner has
+given the go to merge it once it is done.
+
+- **Built there:** compaction, prompt caching and Claude Code's settings in our own agent
+  (requirement 121, D355).
+- **Next:** a todo list, side questions (`/btw`), goals and subagents, in this order
+  (requirement 122). `pydantic-ai-harness` has `Planning`, `Goal` and `SubAgents`. Its `Goal`
+  puts the goal into the system prompt, which invalidates the prompt cache. Its `SubAgents` can
+  start a copy of our agent (`include_self`), but what we pass per run doesn't get there: the
+  compaction and the MCP servers.
+- **A review of code honesty** ("units" with codalu in "enforce") is running or done, as the owner
+  asked. Its findings are to be discussed with the owner, not fixed.
 
 Gemini Neon built the three phases. The review found 38 defects
 (`agent/records/notes/harness-review-2026-12-21.md`), and all but half of R33 are fixed. Section 6 of that note
@@ -41,19 +51,12 @@ Since 2026-12-22 the settings say which agents and models there are, and VSCode,
 and the web interface ask at the start of a session (requirement 120, D354; `test-plan.md`,
 section BC).
 
-**Under discussion:** requirement 121, Claude's settings (permissions, MCP servers, compaction
-limits) in our own agent. What was found out for it: Pydantic AI's `load_mcp_toolsets` reads
-Claude's `mcpServers` format, already in the installed 2.66; `CompactionThreshold` and the
-provider-side compaction came later (seen in 2.83); `pydantic-ai-harness` 0.83 has
-model-independent compaction, pins `pydantic-ai-slim` exactly, and its "Permissions" has a rule
-format of its own, not Claude's.
+**Waiting for the owner:** Q37 (where a ChatGPT login is kept) and Q38 (when
+`claude_session_id` is renamed) in `PLAN.md` §11. The branch
+`feature/review-context-and-diagnostics` (requirements 114 to 117) waits for its merge. The
+harness work changed the same session code, so that merge needs care.
 
-**Waiting for the owner:** the push and the merge; requirement 121; Q37 (where a ChatGPT login is kept) and Q38
-(when `claude_session_id` is renamed) in `PLAN.md` §11. The branch
-`feature/review-context-and-diagnostics` (requirements 114 to 117) waits for its merge too, and
-both branches change the session code, so the second merge needs care.
-
-**Next steps, once merged:** the labels in the web interface's session page, PyCharm, Android and
+**Next steps after that:** the labels in the web interface's session page, PyCharm, Android and
 the session traces that still say "Claude" (PyCharm is dormant, the owner, 2026-12-22); a long
 real session on each of the two new agents, which nobody has done yet.
 

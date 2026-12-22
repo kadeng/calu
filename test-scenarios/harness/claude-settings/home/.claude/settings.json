@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": ["Bash(ls *)"],
+    "ask": ["Bash(git push *)", "mcp__notes__write_file"],
+    "deny": ["Read(~/.ssh/**)", "Read(/drafts/**)", "Read(.env)", "Read(!example.env)"]
+  },
+  "enabledMcpjsonServers": ["shared"],
+  "autoCompactWindow": "400k",
+  "env": { "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50" }
+}

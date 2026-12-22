@@ -19,6 +19,7 @@ import anyio
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
+    CompactionPart,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -56,6 +57,7 @@ from calu.harness.api import (
     Verdict,
 )
 from calu.harness.pydantic_ai import loop, tools
+from calu.harness.pydantic_ai.compaction import GO_ON
 from calu.harness.pydantic_ai.sandbox import (
     clean_shell_env,
     run_shell_command,
@@ -1075,13 +1077,17 @@ class Reader:
     """A model that reads files until it has done so often enough, then says "Done."; it also
     writes the summary when it is asked for one."""
 
-    def __init__(self, reads: int, summary: str = "THE SUMMARY") -> None:
+    def __init__(self, reads: int, record: str = "THE RECORD", summary: str = "") -> None:
         """Prepare the model.
 
         Args:
             reads: How many files it reads in the first turn: `0.txt`, `1.txt` and so on.
-            summary: Its summary of a conversation; "" makes the request for one fail.
+            record: Its summary when it is asked for one within the conversation; "" makes it
+                go on with its work instead, as a small model may do.
+            summary: Its summary when it is asked in a request of its own; "" makes that fail.
         """
+        self.record = record
+        self.records = 0
         self.first: list[ToolCallPart] = []
         """Calls it makes before it reads, one per request."""
         self.left = list(range(reads))
@@ -1106,6 +1112,11 @@ class Reader:
             if not self.summary:
                 raise ModelHTTPError(500, "scripted", "no summary today")
             return ModelResponse(parts=[TextPart(self.summary)], usage=usage)
+        if "<compaction>" in str(messages[-1].parts[-1]):
+            self.records += 1
+            text = f"<compaction><summary>{self.record}</summary></compaction>"
+            said = TextPart(text if self.record else "I would rather go on.")
+            return ModelResponse(parts=[said], usage=usage)
         self.seen.append(messages)
         if self.first:
             return ModelResponse(parts=[self.first.pop(0)], usage=usage)
@@ -1122,69 +1133,101 @@ def size(messages: list[ModelMessage]) -> int:
     return sum(len(str(getattr(part, "content", ""))) for part in parts)
 
 
+def write_files(project: Path, count: int, length: int) -> None:
+    """Write `0.txt`, `1.txt` and so on, each with its number and so many characters."""
+    for number in range(count):
+        text = f"file {number} " + "x" * length
+        (project / f"{number}.txt").write_text(text, encoding="utf-8")
+
+
 async def test_a_turn_that_grows_too_long_is_summed_up_while_it_runs(tmp_path: Path) -> None:
     """Our own trimming left out whole turns between two turns, so one long turn could fill the
     context window. The summary replaces what is old for the model only: the file keeps every
-    call, the next turn and a resumed conversation go on from the summary, and the user's own
-    words stay."""
-    for number in range(6):
-        (tmp_path / f"{number}.txt").write_text(f"file {number} " + "x" * 12_000, encoding="utf-8")
+    call, and the next turn and a resumed conversation go on from the summary. Behind it stands
+    the message that started the turn, or the model takes its work for done."""
+    write_files(tmp_path, 6, 12_000)
     model = Reader(reads=6)
     async with running(tmp_path, model, compact_at_tokens=10_000) as session:
         await session.runner.send("Read them all.", "later")
         await session.turns(1)
         assert session.of(TurnResult)[0].result == "Done."
-        assert model.summaries >= 1
+        assert model.records >= 1 and model.summaries == 0
         assert max(map(size, model.seen)) < 45_000 < 6 * 12_000
-        last = str(model.seen[-1])
-        assert "THE SUMMARY" in last and "Read them all." in last
-        assert "file 0" not in last and "file 5" in last
+        last = model.seen[-1]
+        assert "file 0" not in str(last) and "file 5" in str(last)
+        summary, task = last[0].parts
+        assert isinstance(summary, CompactionPart) and "THE RECORD" in (summary.content or "")
+        assert (summary.content or "").endswith(GO_ON)
+        assert isinstance(task, UserPromptPart) and task.content == ["Read them all."]
         told = [event for event in session.of(Log) if event.message == loop.COMPACTED]
-        assert len(told) == model.summaries
+        assert len(told) == model.records
 
         await session.runner.send("And now?", "later")
         await session.turns(2)
-        assert "THE SUMMARY" in str(model.seen[-1]) and "file 0" not in str(model.seen[-1])
+        assert "THE RECORD" in str(model.seen[-1]) and "file 0" not in str(model.seen[-1])
         cid = session.runner.session_id or ""
 
-    record = ConversationStore(tmp_path / ".store")._turns(cid)
-    calls = [p["tool_call_id"] for m in record[0]["messages"] for p in m["parts"] if "args" in p]
+    stored = ConversationStore(tmp_path / ".store")._turns(cid)
+    calls = [p["tool_call_id"] for m in stored[0]["messages"] for p in m["parts"] if "args" in p]
     assert calls == [f"r{number}" for number in range(6)]
-    assert "file 0" in str(record[0]["messages"]) and "THE SUMMARY" not in str(
-        record[0]["messages"]
-    )
-    assert "compacted" in record[0] and "compacted" not in record[1]
+    whole = str(stored[0]["messages"])
+    assert "file 0" in whole and "THE RECORD" not in whole
+    assert "compacted" in stored[0] and "compacted" not in stored[1]
 
     again = Reader(reads=0)
     async with running(tmp_path, again, compact_at_tokens=10_000, resume_id=cid) as session:
         await session.runner.send("Go on.", "later")
         await session.turns(1)
-    assert "THE SUMMARY" in str(again.seen[0]) and "file 0" not in str(again.seen[0])
+    assert "THE RECORD" in str(again.seen[0]) and "file 0" not in str(again.seen[0])
     assert "And now?" in str(again.seen[0])
 
 
-async def test_old_results_are_emptied_before_anything_is_summed_up(tmp_path: Path) -> None:
-    """Many small results: emptying the older ones is enough, and costs no request. The newest
-    ones stay, and so does what the user answered."""
-    for number in range(40):
-        (tmp_path / f"{number}.txt").write_text(f"file {number} " + "y" * 2_400, encoding="utf-8")
-    model = Reader(reads=40)
+async def test_the_summary_reads_the_conversation_from_the_cache(tmp_path: Path) -> None:
+    """The request for it is the last request with one part more at its end: a change before
+    that would make the provider read, and bill, the whole conversation anew."""
+    write_files(tmp_path, 4, 12_000)
+    requests: list[tuple[list[ModelMessage], list[str], str | None]] = []
+    reader = Reader(reads=4)
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Note the request and pass it on."""
+        tools = [str(tool) for tool in info.function_tools]
+        requests.append((list(messages), tools, info.instructions))
+        return reader(messages, info)
+
+    async with running(tmp_path, model, compact_at_tokens=10_000) as session:
+        await session.runner.send("Read them all.", "later")
+        await session.turns(1)
+    asked = next(n for n, one in enumerate(requests) if "<compaction>" in str(one[0][-1].parts[-1]))
+    before, tools, instructions = requests[asked - 1]
+    record, record_tools, record_instructions = requests[asked]
+    assert (record_tools, record_instructions) == (tools, instructions)
+    assert record[:-1] == before[:-1]
+    assert record[-1].parts[:-1] == before[-1].parts
+
+
+async def test_old_results_are_emptied_when_the_model_writes_no_summary(tmp_path: Path) -> None:
+    """Many small results: emptying the older ones is enough then, and costs no request. The
+    newest ones stay, and so does what the user answered."""
+    write_files(tmp_path, 40, 2_400)
+    model = Reader(reads=40, record="")
     model.first = [call("ask_user", "q", questions=[{"question": "Tabs or spaces?"}])]
     gate = Gate(asked={"ask_user"}, answer=HumanAnswer(allow=True, answer="Tabs, please."))
     async with running(tmp_path, model, gate, compact_at_tokens=20_000) as session:
         await session.runner.send("Read them all.", "later")
         await session.turns(1)
         assert session.of(TurnResult)[0].result == "Done."
-    assert model.summaries == 0
+    assert model.records >= 1 and model.summaries == 0
     last = str(model.seen[-1])
     assert "file 1 " not in last and "file 39 " in last and "Tabs, please." in last
 
 
-async def test_without_a_summary_the_oldest_messages_are_left_out(tmp_path: Path) -> None:
-    """The model that should write it fails; the turn goes on."""
-    for number in range(6):
-        (tmp_path / f"{number}.txt").write_text(f"file {number} " + "x" * 12_000, encoding="utf-8")
-    model = Reader(reads=6, summary="")
+@pytest.mark.parametrize("summary", ["THE SUMMARY", ""])
+async def test_a_turn_survives_a_model_that_writes_no_summary(tmp_path: Path, summary: str) -> None:
+    """It is asked once more, in a request of its own. If that fails too, the oldest messages
+    are left out. The turn goes on either way, and the user's message stays."""
+    write_files(tmp_path, 6, 12_000)
+    model = Reader(reads=6, record="", summary=summary)
     async with running(tmp_path, model, compact_at_tokens=10_000) as session:
         await session.runner.send("Read them all.", "later")
         await session.turns(1)
@@ -1192,6 +1235,7 @@ async def test_without_a_summary_the_oldest_messages_are_left_out(tmp_path: Path
     assert model.summaries >= 1
     last = str(model.seen[-1])
     assert "Read them all." in last and "file 0" not in last and "file 5" in last
+    assert (summary in last) if summary else ("THE SUMMARY" not in last)
 
 
 async def test_the_session_knows_how_full_the_context_window_is(tmp_path: Path) -> None:

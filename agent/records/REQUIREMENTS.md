@@ -1304,8 +1304,7 @@ broken down or extended. Derived requirements and design decisions belong in
     model in VSCode, in the config we need to be able to select which ones are enabled at
     all, and then (if more than one is enabled ) to choose among model providers on session
     start. PyCharm plugin is dormant, VSCode and web UI must be working."
-121. Claude's settings in calu's own agent (stated 2026-12-22, as a question; not decided):
-    "Can we optionally suppor Claude settings format in the pydantic AI harness, for those
+121. Claude's settings in calu's own agent (stated 2026-12-22, decided the same day): "Can we optionally suppor Claude settings format in the pydantic AI harness, for those
     settings where this makes sense, specifically permission settings regarding
     allowed/disallowed/ask for read/write/edit and other tools, as well as claude's format
     for loading MCP servers and setting compaction limits. The idea would be that if we have
@@ -1313,7 +1312,18 @@ broken down or extended. Derived requirements and design decisions belong in
     separate one for the pydantic AI harness. Picking it up should be optional, e.g. there
     should be an option whether to pick it up in the pydantic AI harness." And: "PydanticAI
     has a rich set of predefined tool sets (Capabilities), I think compaction is among them.
-    Please look it up before reinventing the wheel".
+    Please look it up before reinventing the wheel". The decision: "implement this on a new
+    branch. Once it's done, ot should also go into main, yes.  The dependency is fine.  The
+    build order is your choice." About the compaction limit and the prompt cache: "For pydantic
+    AI, we should also have some compaction limit setting that can be set as part of the calu
+    config for the pydantic harness. I think a default compaction limit at 600k tokens is a
+    good default. We also need to ensure that pydantic AI is pre-configured to use efficient
+    prompt caching, otherwise it would be a pretty expensive option to take." And: "A cache
+    time of 1 hour is potentially pretty expensive, we need to figure out which prompt cache
+    durations are most cost-effective under typical usage."
+122. A todo list, subagents, goals and side questions in calu's own agent (stated 2026-12-22):
+    "Does the pydantic harness have a TODO list, subagent support, goals, side-questions
+    (/btw ) ? If not, these are also important features."
 
 ## Soft goals and priorities
 

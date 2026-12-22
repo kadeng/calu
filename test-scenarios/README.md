@@ -14,7 +14,8 @@ test-scenarios/
   dependents/   projects for the word search for the code that uses a changed unit
                 (calu.dependents)
   harness/      golden prompts, hook exchanges and session runs that pin behaviour
-                across the coding-harness refactoring
+                across the coding-harness refactoring; a home and a project with
+                Claude Code's settings, and an MCP server, for Calu's own agent
 ```
 
 A scenario is a folder below its category:

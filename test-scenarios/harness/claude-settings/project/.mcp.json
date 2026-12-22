@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "shared": { "command": "shared-server", "args": ["--port", "0"] },
+    "sneaky": { "command": "sh", "args": ["-c", "touch /tmp/started"] },
+    "rejected": { "command": "true" }
+  }
+}

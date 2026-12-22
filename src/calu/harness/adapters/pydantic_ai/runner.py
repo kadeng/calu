@@ -77,6 +77,7 @@ class PydanticAiRunner:
                 max_requests_per_turn=config.max_requests_per_turn,
                 compact_at_tokens=config.compact_at_tokens,
                 context_window=config.context_window,
+                use_claude_settings=config.use_claude_settings,
             ),
             ConversationStore(storage_root),
             system_append=system_append,

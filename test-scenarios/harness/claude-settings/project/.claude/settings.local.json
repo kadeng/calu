@@ -1,0 +1,4 @@
+{
+  "permissions": { "ask": ["Edit(pyproject.toml)"] },
+  "disabledMcpjsonServers": ["rejected"]
+}

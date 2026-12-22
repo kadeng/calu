@@ -181,9 +181,38 @@ no filtering proxy, and closing is the safe reading of it.
   because the session holds its locks until it hears one.
 - **Events.** Each text is an `AssistantText` with an id, which a fork needs. Each turn ends with
   one `TurnResult`, whose `result` is the agent's last text: that's the answer the checkers read.
-- **Long conversations.** Once there are more than `compact_after_messages` messages, the model
-  gets the first turn and as many of the newest as fit (`recent_history`). Only whole turns are
-  left out, so calls and results stay together. The stored conversation keeps everything.
+- **Prompt cache.** Every request sends the whole conversation, so its price depends on how much
+  of it the provider has cached. The agent asks Anthropic and Bedrock for a cache of one hour
+  (`CACHED_FOR`, appendix A), and gives Mistral and OpenAI the conversation's id as the cache
+  key. The system prompt and the tools never change within a session, because either change
+  would invalidate everything after it. `scripts/manual/measure_prompt_cache.py` measures the
+  result.
+- **Long conversations** are compacted, also in the middle of a turn (`compaction.py`). The
+  limit is the lowest of `compact_at_tokens`, 85% of the context window, and Claude Code's own
+  limit if we take over its settings.
+
+      over the limit ──► 1. the model sums up, asked at the end of the conversation
+                              │ no usable summary, or the request was already too long
+                              ▼
+                         2. old tool results are emptied ──► at most half the limit? done
+                              │ no
+                              ▼
+                         3. the model sums up the older part, in a request of its own
+                              │ no summary
+                              ▼
+                         4. the oldest messages are left out
+
+  Why ask at the end first? Emptying old results looks cheaper, but it changes the beginning of
+  the conversation, so the provider has nothing cached, and at 600,000 tokens that's the most
+  expensive request of the session. Way 1 reads the conversation from the cache and pays only
+  for the summary. It isn't a tier of the package's `TieredCompaction`, because that class
+  judges a tier by an estimate, and when the estimate was too high it summed up again.
+
+  Behind a summary stands the message that started the turn, word for word. Without it Claude
+  Haiku 5.5 reported on the newest tool result and ended the turn. The system prompt announces
+  the request for a summary; otherwise Haiku often refused to write one in the middle of a task.
+- **The stored conversation keeps everything.** A turn's line gets a field `compacted` with the
+  messages the model goes on from, and a resume starts from the last one of these.
 
 ## 6. Conversation storage, resume, and exact `fork_at_turn` (`storage.py`, `archive.py`)
 
@@ -192,11 +221,13 @@ Each conversation writes an append-only JSONL file at
 validated as UUIDs via `normalize_id` to prevent path traversal):
 
 - Line 1 (header): `{"type": "header", "workspace": ..., "created_at": ...}`
-- Per turn: `{"type": "turn", "prompt_uuid": ..., "source": "user"|"system", "user_text": ..., "messages": [...]}`
+- Per turn: `{"type": "turn", "prompt_uuid": ..., "source": "user"|"system", "user_text": ..., "messages": [...]}`,
+  and `"compacted": [...]` if the conversation was compacted during the turn
 
 Each turn stores only the messages it added, so the file grows with the conversation and not
-with its square, and leaving turns out of a request doesn't touch it:
-- **Resume**: the messages of all turns.
+with its square, and a compaction takes nothing out of it:
+- **Resume**: the newest `compacted` and the messages of the turns after it, or the messages of
+  all turns.
 - **Fork**: a copy of all turns in a new conversation.
 - **Fork before a turn**: the turns before the one whose `prompt_uuid` calu names. We don't count
   turns, because calu and this file count differently as soon as one of them skips one. An
@@ -218,11 +249,41 @@ New `Config.pydantic_ai` section (`PydanticAiConfig`), added alongside `claude` 
 | `sandbox` | `bool` | `True` | Run `shell` commands inside bubblewrap; refuse them where it can't start |
 | `sandbox_network` | `bool` | `False` | Let sandboxed commands reach the network, unless the project has a network policy |
 | `max_requests_per_turn` | `int` | `60` | The most requests to the model in one turn |
-| `compact_after_messages` | `int` | `80` | From how many messages on older turns are left out of a request |
+| `compact_at_tokens` | `int` | `600_000` | From how many tokens on the conversation is compacted |
+| `context_window` | `int \| None` | `None` | The size of the model's context window, where Pydantic AI doesn't know it; without it we assume 128,000 tokens |
+| `use_claude_settings` | `bool` | `False` | Take over Claude Code's MCP servers, `deny` and `ask` rules, and compaction limit (section 7.1) |
 
-The harness switches models live, takes images, shows thinking and forks at any turn. It has no
-modes, no approval of its own (`own_approval=False`, so the checkers get `only-judge.md`), no
-subagents, no side questions, no usage or context figures, and it can't run as another user.
+The harness switches models live, takes images, shows thinking, forks at any turn and says how
+full the context window is. It has no modes, no approval of its own (`own_approval=False`, so
+the checkers get `only-judge.md`), no subagents, no side questions, no usage report, and it
+can't run as another user.
+
+### 7.1 Claude Code's settings (`claude_settings.py`, `claude_rules.py`, `mcp_servers.py`)
+
+Someone who has set up Claude Code has MCP servers and permission rules already, and shouldn't
+have to write them down a second time. With `use_claude_settings` the agent reads them once, when
+a session starts.
+
+    a call ──► a deny rule matches? ──► refused, no checker runs
+                 │ no
+                 ▼
+               the gate, as for every call ──► refused, or a person decided ──► done
+                 │ passed by the checkers
+                 ▼
+               an ask rule matches? ──► a person is asked
+                 │ no
+                 ▼
+               the call runs
+
+| Rule | Why |
+|---|---|
+| `allow` has no effect. | The checkers are the reason to run calu, and a repository can bring an `allow` rule along in its `.claude/settings.json`. |
+| Where Claude Code's documentation leaves something open, a `deny` or `ask` rule matches. | A match only ever stops a call or asks about it. |
+| A `deny` rule for `Read` also hides the file from `glob_files` and `grep_files`. | Otherwise a search would show what the rule hides. |
+| A server of `.mcp.json` counts only if the user approved it in Claude Code. An approval in the project's own `.claude/settings.json` doesn't count. | A server is a program with the user's rights, outside the sandbox, and the repository brings both files. |
+| `${NAME}` in a server's configuration comes from the environment of the agent's commands. | calu's own keys aren't in there. |
+| MCP tools run one at a time. | calu can't know which of them writes. |
+| A server that doesn't connect within 30 seconds is reported, and the session goes on without it. | One broken server shouldn't stop the work. |
 
 ## 8. What v1 deliberately leaves out
 
@@ -232,15 +293,52 @@ subagents, no side questions, no usage or context figures, and it can't run as a
   no process-global token cache and requires an application-supplied `credential_source`. Until
   Q37 decides where calu persists refreshed OAuth tokens, v1 supports API-key, Bedrock, Ollama,
   and Test/Function models.
-- **MCP servers inside the agent** and **context window max-token guessing**: kept out for a
-  small trusted tool surface and honest capability reporting.
+- **A todo list, goals and side questions**: wanted by the owner (requirement 122), as are
+  subagents, and the next step after requirement 121.
 
 ## 9. Open question (`PLAN.md` §11, Q37)
 
 Where does calu keep and renew the login of `openai-chatgpt`: in its encrypted database store
 (handed over in `SessionSpec`), or in a mode-0600 file under `$XDG_CONFIG_HOME/calu/`?
 
-## Appendix: Design review findings applied
+## Appendix A: how long to cache (2026-12-22)
+
+An hour costs more on every write, so it has to earn that back. What the providers charge,
+relative to normal input:
+
+| Provider | Lifetimes to choose from | Write | Read | What we get |
+|---|---|---|---|---|
+| Anthropic | 5 min, 1 h | 1.25, 2 | 0.1; 0.05 on Opus 5.5 and Sonnet 5.5; 0.025 on Fable 5.x | 1 h |
+| Claude on Bedrock (4.5 and later) | 5 min, 1 h | 1.25, 2 | as above | 1 h |
+| OpenAI, GPT-5.6 and later | 30 min, 12 h | 1.25, 2.5 | 0.1, on some models 0.05 | 30 min |
+| OpenAI before that | none in the request | 1 | depends on the model | the provider's default |
+| Mistral | none stated | no charge stated | 0.1 | the provider's default |
+
+EU regional endpoints on Bedrock cost 10% more than global ones, on every line, so the relation
+stays the same. On every provider with a choice, a read restarts the clock for free. So only
+pauses between two requests matter, and only those of 5 to 60 minutes.
+
+We replayed the requests of this project's own Claude Code sessions against these factors: when
+each request began, and how long its prompt was.
+
+| | Main conversations (26) | Subagents (1,001) |
+|---|---|---|
+| Pauses of 5 to 60 minutes | 2.5% of the requests, with prompts of 470,000 tokens on average | 0.4% |
+| An hour against 5 minutes, reads at 0.1 | 15% cheaper | 17% more expensive |
+| An hour against 5 minutes, reads at 0.05 | 24% cheaper | 24% more expensive |
+
+Few requests come after a pause, but each of them writes the whole conversation again at 1.25.
+One pause pays for the hour if the prompt is then at least 65% of everything written so far. The
+hour also wins in the shortest third of the conversations, by 9% to 13%. In a single
+conversation it can lose: the worst case was 52% to 56% more expensive.
+
+Keeping a 5-minute cache alive with empty requests during a pause cost between 1% less and 5%
+more than the hour, for reads at 0.1 and 0.05. That isn't worth the extra code.
+
+The sample is one person's work with Claude Code, not with our agent. Subagents should use
+5 minutes once we have them.
+
+## Appendix B: Design review findings applied
 
 Reviewed read-only on 2026-12-21 against `harness-abstraction-design.md`, `calu.harness.api`,
 `calu.refindex.launch`, `session/`, `gate.py`, and `test_harness_boundaries.py`. All 15
