@@ -2737,3 +2737,31 @@ Setup: `setup-real.sh` with a key file that also holds `MISTRAL_API_KEY`, and th
 `setup-real.sh --remove-key`, and both that file and the copy that `agy` makes in calu's state
 directory deleted. Screenshots: `agent/records/notes/screenshots/harness-*.png`; all 34 are in
 `~/.cache/calu-uitest-3/share/run-20261221-harness/`.
+
+### BC. Choosing the agent and the model of a session (2026-12-22, requirement 120, D354)
+
+Real sessions in the test desktop `calu-uitest-3`, set up as in BB: Claude Code and the checkers
+on Haiku, `agy` on `gemini-helium-low`, our own agent on `mistral-5-flash` and on Haiku.
+
+| Case | VSCode | Web interface |
+|---|---|---|
+| One agent with one model: a new session starts without a question | ok | the dialog has no select (database test) |
+| Enable agents and list models in the settings | ok, the card "Coding agents" | the page "Agents and models" was looked at; saving is covered by its tests |
+| New session with four choices | ok; Escape starts nothing | the dialog, ok; the chat pane, fixed: it started Claude Code without asking, because `ide.agents` was not on the list of what a pane may ask; a session's page, ok |
+| A turn on the chosen agent | ok with Mistral and `agy` | ok with Mistral |
+| Change from Mistral to Haiku and back within a conversation, with tool calls on both sides | ok, both remember the earlier turns | not run |
+| Start on an agent that is switched off, new or continued | fixed: it was refused, but VSCode cut the message before the reason | refused before a folder is made (database test) |
+| Only one agent enabled, and it isn't the default one | fixed: it was refused, now that agent runs | same code |
+| The list of stored conversations names their agent | ok | fixed: a conversation recorded under an unknown agent name made the dialog fail |
+| The live view | n/a | fixed: it showed "Claude" and a permission mode for every agent, and the model could only be chosen for an ended session |
+
+Automated, after the last change: 4,700 unit tests (1 skipped, 6 expected failures), 613 of the
+extension, 383 of the database layer (7 skipped, they need root), 54 in the browser. Two tests
+failed in the full run and were changed, because what they described is no longer meant: that the
+live view may not send `model.set`, and the title "Session" of Claude Code's settings page. Their
+files passed when run again. The PyCharm plugin and the Android app are unchanged; their tests
+were not run.
+
+Screenshots: `agent/records/notes/screenshots/agents-*.png`; all 46 are in
+`~/.cache/calu-uitest-3/share/run-20261222-agents/`. The credentials were removed from the
+container afterwards, and the scripted server runs in it again.

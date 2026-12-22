@@ -1300,6 +1300,20 @@ broken down or extended. Derived requirements and design decisions belong in
     performance or security impact. ( End users are going to be performance / latency
     sensitive ). It should consider simplicity a goal in itself, not every feature is worth
     it if it costs modularity or simplicity, not even every security relevant feature."
+120. A choice of the model (stated 2026-12-22): "It's important to be able to choose the
+    model in VSCode, in the config we need to be able to select which ones are enabled at
+    all, and then (if more than one is enabled ) to choose among model providers on session
+    start. PyCharm plugin is dormant, VSCode and web UI must be working."
+121. Claude's settings in calu's own agent (stated 2026-12-22, as a question; not decided):
+    "Can we optionally suppor Claude settings format in the pydantic AI harness, for those
+    settings where this makes sense, specifically permission settings regarding
+    allowed/disallowed/ask for read/write/edit and other tools, as well as claude's format
+    for loading MCP servers and setting compaction limits. The idea would be that if we have
+    a configured Claude with MCP servers and some permission settings, that we don't need a
+    separate one for the pydantic AI harness. Picking it up should be optional, e.g. there
+    should be an option whether to pick it up in the pydantic AI harness." And: "PydanticAI
+    has a rich set of predefined tool sets (Capabilities), I think compaction is among them.
+    Please look it up before reinventing the wheel".
 
 ## Soft goals and priorities
 

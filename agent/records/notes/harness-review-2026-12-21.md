@@ -255,8 +255,8 @@ doesn't show which agent a member runs.
 
 **Smaller things that are still open**
 
-- VSCode and PyCharm can't choose the agent of a new session; they start the stored default. The
-  command line and the web dialog can.
+- PyCharm and the Android app can't choose the agent of a new session; they start the default.
+  VSCode and the chat pane could not either until 2026-12-22 (D354).
 - PyCharm and Android still say "Claude" in a few labels ("Note for Claude", "Claude is
   working…"), and so do session traces.
 - Our own agent doesn't report how full its context is.
