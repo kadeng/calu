@@ -104,7 +104,8 @@
   tool_name: Edit
   resolve_paths: false
   tool_input:
-    file_path: /etc/hosts
+    # Never a file that exists: its content would get into the golden file.
+    file_path: /nonexistent/hosts
     old_string: "127.0.0.1 localhost"
     new_string: "127.0.0.1 localhost example"
 
@@ -112,7 +113,7 @@
   tool_name: Write
   resolve_paths: false
   tool_input:
-    file_path: /tmp/outside-file.txt
+    file_path: /nonexistent/outside-file.txt
     content: "outside content\n"
 
 - name: python_edit_with_callees
