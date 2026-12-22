@@ -267,7 +267,7 @@ class AntigravityRunner:
         """Conversation id of a subagent -> its protocol id, the id of the call that started
         it (the key in `agents`)."""
         self._updates_in, self._updates = anyio.create_memory_object_stream[
-            dict[str, Any] | anyio.Event
+            dict[str, Any] | UserInput | anyio.Event
         ](math.inf)
         self._answered = anyio.Event()
         self._unanswered = 0
@@ -562,7 +562,7 @@ class AntigravityRunner:
         self._answered = anyio.Event()
         self._failure = None
         self._answer = ""
-        await self._emit(UserInput(text=text, source=source))
+        await self._emit(UserInput(text=text, source=source, images=list(images)))
         self._send_prompt(text, images)
         await self._answered.wait()
         self._busy = False
@@ -654,13 +654,18 @@ class AntigravityRunner:
         The peer handles every message in a task of its own, so this queue is what keeps the
         order: a tool's result never overtakes its call, however long the session takes to
         store an event. An `anyio.Event` in the queue is set when everything before it is done.
+        A message that steers the turn is in the queue too, so that it is reported after `send`
+        has returned.
         """
         async for item in self._updates:
             if isinstance(item, anyio.Event):
                 item.set()
                 continue
             try:
-                await self._report_update(item)
+                if isinstance(item, UserInput):
+                    await self._emit(item)
+                else:
+                    await self._report_update(item)
             except Exception:
                 log.exception("an update of Antigravity CLI could not be read")
 
@@ -932,7 +937,7 @@ class AntigravityRunner:
         """
         if priority == "next" and self._busy:
             self._send_prompt(text, images)
-            await self._emit(UserInput(text=text, source="user"))
+            self._updates_in.send_nowait(UserInput(text=text, images=list(images)))
         else:
             self._turns.append((text, "user", tuple(images)))
             self._wake.set()

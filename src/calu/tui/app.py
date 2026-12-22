@@ -3628,7 +3628,7 @@ class CaluApp(App[None]):
     def _cmd_model(self, rest: str) -> None:
         """Change the model, or list the models to choose from (`/model [name]`).
 
-            session runs, it can change the model   the model changes from Claude's next step
+            session runs, it can change the model   the model changes from the agent's next step
             session runs, it cannot                 stop and resume with it, after a yes
             session stopped                         the model is set for the start (Enter)
 
@@ -3639,7 +3639,7 @@ class CaluApp(App[None]):
         live = self.capabilities.has("live_model_change")
         if not rest:
             how = (
-                "applies from Claude's next step"
+                "applies from the agent's next step"
                 if running and live
                 else "stops and resumes the session with it, after a confirmation"
                 if running

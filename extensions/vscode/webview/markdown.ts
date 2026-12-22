@@ -6,16 +6,18 @@
  *                                                        + file links for known paths in `code`
  *                                                        + links for source references
  *                                                          (`src/app.py:12`, `sourceRefs.ts`)
+ *                                                        + file links for `file://` links to
+ *                                                          known paths, plain text for others
  *
  * markdown-it runs with `html: false`, so raw HTML in the source is escaped; its link validator
- * rejects `javascript:`, `vbscript:`, `file:` and non-image `data:` URLs. Images are rendered as
+ * rejects `javascript:`, `vbscript:` and non-image `data:` URLs. Images are rendered as
  * plain links: loading remote images would let text from Claude or a checker send data to any
  * server (the webview's Content Security Policy blocks them as well). Links never navigate: the
  * click handler of `main.ts` turns a click into an `openLink` / `openFile` message.
  */
 
 import MarkdownIt from 'markdown-it';
-import { findSourceRefs, sourceRefHref } from '../src/shared/sourceRefs';
+import { fileUrlPath, findSourceRefs, sourceRefHref } from '../src/shared/sourceRefs';
 import { actionButton, el, icon, shown } from './dom';
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
@@ -23,6 +25,20 @@ const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
 // names such as "README.md", "lib.rs" or "hello.py" for web addresses (.md, .rs and .py are
 // country domains). Such names become source references instead (`linkSourceRefs`).
 md.linkify.set({ fuzzyLink: false });
+// Antigravity writes every file it names as a link to "file:///...". The validator lets such a
+// link through, and the rule below puts its path into `data-file`, so no `file:` address gets
+// into the HTML. `markdown` then makes a file link or plain text of it (`linkFileUrls`).
+const validLink = md.validateLink;
+md.validateLink = (url) => validLink(url) || fileUrlPath(url) !== undefined;
+md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
+  const token = tokens[idx];
+  const path = fileUrlPath(String(token.attrGet('href') ?? ''));
+  if (path !== undefined) {
+    token.attrSet('href', '#');
+    token.attrSet('data-file', path);
+  }
+  return self.renderToken(tokens, idx, options);
+};
 
 /**
  * Render a Markdown image token as a link (markdown-it renderer rule).
@@ -59,7 +75,8 @@ export type FileResolver = (text: string) => { path: string; line?: number } | u
  * (`data-action="copyCode"`); every link gets its target as tooltip; with `resolveFile`, an
  * inline `code` span that names a known file becomes a link with `data-action="openFile"`,
  * `data-path` and `data-line`. Source references (`src/app.py:12`) become file links
- * (`linkSourceRefs`).
+ * (`linkSourceRefs`). A `file://` link becomes such a link for a known file, else plain text
+ * (`linkFileUrls`).
  *
  * @param text Markdown source (untrusted).
  * @param cls Class attribute of the div.
@@ -82,9 +99,45 @@ export function markdown(text: string, cls: string, resolveFile?: FileResolver):
   for (const a of [...div.querySelectorAll('a')]) {
     a.title = a.getAttribute('href') ?? '';
   }
+  linkFileUrls(div, resolveFile);
   if (resolveFile) linkFiles(div, resolveFile);
   linkSourceRefs(div);
   return div;
+}
+
+/**
+ * Replace every link to a local file (`data-file`), in place: by a link that opens the file if
+ * it is a known one, else by the link's content, with the path as tooltip.
+ *
+ * @param root The rendered Markdown.
+ * @param resolveFile Lookup of known files; without it no file is known.
+ * @returns Nothing.
+ */
+function linkFileUrls(root: HTMLElement, resolveFile?: FileResolver): void {
+  for (const a of [...root.querySelectorAll<HTMLElement>('a[data-file]')]) {
+    const path = a.dataset.file ?? '';
+    const file = resolveFile?.(path);
+    const shownAs = file ? openFileLink(file) : el('span', '', undefined, { title: path });
+    shownAs.append(...a.childNodes);
+    a.replaceWith(shownAs);
+  }
+}
+
+/**
+ * Create the link element that opens a known file.
+ *
+ * @param file The absolute path and an optional 1-based line.
+ * @returns An empty `<a>` with `data-action="openFile"`, `data-path` and `data-line`.
+ */
+function openFileLink(file: { path: string; line?: number }): HTMLElement {
+  const link = el('a', 'link file-link', undefined, {
+    href: '#',
+    'data-action': 'openFile',
+    'data-path': file.path,
+    title: file.line ? `Open file at line ${file.line}` : 'Open file',
+  });
+  if (file.line) link.dataset.line = String(file.line);
+  return link;
 }
 
 /**
@@ -155,13 +208,7 @@ function linkFiles(root: HTMLElement, resolveFile: FileResolver): void {
     if (text.length > 300 || /\s/.test(text)) continue;
     const file = resolveFile(text);
     if (!file) continue;
-    const link = el('a', 'link file-link', undefined, {
-      href: '#',
-      'data-action': 'openFile',
-      'data-path': file.path,
-      title: file.line ? `Open file at line ${file.line}` : 'Open file',
-    });
-    if (file.line) link.dataset.line = String(file.line);
+    const link = openFileLink(file);
     code.replaceWith(link);
     link.append(code);
   }

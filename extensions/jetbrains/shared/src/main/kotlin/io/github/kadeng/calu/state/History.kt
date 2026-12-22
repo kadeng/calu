@@ -73,6 +73,9 @@ sealed interface HistoryEntry {
      * @property subagent True if a subagent made the call.
      * @property judged False only if the record says that no checker judged the step (`judged`
      *   false: the session ran without checkers); true otherwise, also for a record without it.
+     * @property callKind What kind of call it is, as in `ToolView`; `null` if the record has none.
+     * @property subject What the call is about, as in `ToolView`; `null` if the record has none.
+     * @property path The file or directory it is about; `null` if there is none.
      */
     data class Step(
         val toolUseId: String?,
@@ -84,6 +87,9 @@ sealed interface HistoryEntry {
         val result: String?,
         val subagent: Boolean,
         val judged: Boolean = true,
+        val callKind: String? = null,
+        val subject: String? = null,
+        val path: String? = null,
     ) : HistoryEntry {
         override val kind: String get() = "step"
     }
@@ -164,6 +170,9 @@ private fun stepEntry(step: JsonObject): HistoryEntry.Step? {
         result = step.str("result_summary")?.takeIf { it.isNotEmpty() },
         subagent = text(step, "agent_id").isNotEmpty(),
         judged = judgedOf(step),
+        callKind = text(step, "kind").ifEmpty { null },
+        subject = text(step, "subject").ifEmpty { null },
+        path = text(step, "path").ifEmpty { null },
     )
 }
 

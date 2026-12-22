@@ -170,6 +170,7 @@ from calu.checkouts import checkout_name, worktree_name
 from calu.config import COMMIT_ENFORCING, CheckerConfig, Config
 from calu.context import label_for_unchecked
 from calu.context.narrator import ClaudeOutput, unread_chars
+from calu.harness import registry as harness_registry
 from calu.harness.api import Flag, ToolCall, ToolKind
 from calu.honesty import (
     NOTE_PATH_CHARS,
@@ -1143,11 +1144,12 @@ class StepGate:
         if route is Route.QUESTION:
             # Only the human knows the answer, so no checker runs: the step is held and the
             # answer travels back as the message of the refusal (agent/records/PLAN.md D35).
+            agent = harness_registry.get(step.harness).agent_name
             return Decided(
                 route=route,
                 decision=CheckDecision(
                     decision=Decision.ESCALATE,
-                    reason=_question_reason(call),
+                    reason=_question_reason(call, agent),
                     step_summary=label,
                 ),
                 source="question",
@@ -1875,8 +1877,6 @@ class StepGate:
         """
         if step.cwd:
             return step.call.unsupervised
-        from calu.harness import registry as harness_registry
-
         return (
             harness_registry.get(step.harness)
             .tools.call(step.tool_name, step.tool_input, self._workspace)
@@ -2327,11 +2327,12 @@ def _changeset_block(change: Changeset) -> str:
     return f"# Changeset of this commit\n\n{CHANGESET_NOTE}\n\n{fence(change.text, 'diff')}"
 
 
-def _question_reason(call: ToolCall) -> str:
+def _question_reason(call: ToolCall, agent: str) -> str:
     """Render the reason of a question escalation: what the agent wants to know.
 
     Args:
         call: The decoded `ToolKind.QUESTION` call.
+        agent: What the agent is called (`Harness.agent_name`), such as "Claude".
 
     Returns:
         "Claude asks: " and the questions, each with its options (if any) in parentheses, joined by
@@ -2342,4 +2343,4 @@ def _question_reason(call: ToolCall) -> str:
         labels = [option.label for option in question.options]
         text = question.question or question.header or "a question"
         lines.append(f"{text} ({', '.join(labels)})" if labels else text)
-    return "Claude asks: " + "; ".join(lines) if lines else "Claude asks a question."
+    return f"{agent} asks: " + "; ".join(lines) if lines else f"{agent} asks a question."

@@ -373,7 +373,9 @@ class Runner(Protocol):
 
         Only text that a human client sent belongs here: the runner reports its delivery as
         `UserInput` with source `"user"`, and every other non-user message with
-        `NOT_FROM_USER`.
+        `NOT_FROM_USER`. The report comes after this method has returned, never during it:
+        the session lists the message as waiting once it is sent and takes it off the list
+        when the report arrives.
 
         Args:
             text: The message text.

@@ -205,6 +205,9 @@ fun applyHistory(state: ViewState, p: JsonObject): ViewState {
                 agentKey = MAIN,
                 name = entry.name,
                 input = boundInput(entry.input),
+                callKind = entry.callKind,
+                subject = entry.subject,
+                path = entry.path,
                 check = if (!entry.decision.isNullOrEmpty()) {
                     ToolCheck(
                         route = "stored",
