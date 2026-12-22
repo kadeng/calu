@@ -603,15 +603,39 @@ fn python_builtin(ty: &str) -> bool {
 /// - `facts`: Facts of the file.
 ///
 /// Returns:
-/// One JSON object per unit in source order, the module first: the fields of [`Unit`] and
-/// `line` and `end_line` (1-based, inclusive).
+/// One JSON object per unit in source order, the module first: the fields of [`Unit`],
+/// `line` and `end_line` (1-based, inclusive), and `binds`, the sorted names the unit's own
+/// code binds: imports, assigned names, parameters, attributes and type aliases. Not among
+/// them are the units inside it, macros, and names from a wildcard import.
 pub fn unit_rows(facts: &Facts) -> Vec<Value> {
     let line_of = |offset: u32| facts.newlines.partition_point(|n| *n < offset) + 1;
+    let mut binds: Map<&str, Set<&str>> = Map::new();
+    let bound = facts
+        .types
+        .keys()
+        .chain(facts.imports.keys())
+        .chain(facts.specifiers.keys())
+        .chain(facts.value_aliases.keys())
+        .chain(facts.type_aliases.keys())
+        .chain(facts.callback_tables.keys());
+    // The tables also hold keys that no code binds: `*` for a wildcard import, the resolver's
+    // own keys for the parts of a pattern, and JavaScript's `this`.
+    let is_name = |s: &str| {
+        !matches!(s, "" | "this")
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+    };
+    for name in bound {
+        if is_name(last(name)) {
+            binds.entry(parent(name)).or_default().insert(last(name));
+        }
+    }
     facts
         .units
         .iter()
         .map(|u| {
             let mut row = json!(u);
+            row["binds"] = json!(binds.get(u.name.as_str()).cloned().unwrap_or_default());
             row["line"] = json!(line_of(u.start));
             row["end_line"] = json!(line_of(u.end.saturating_sub(1)));
             row

@@ -55,7 +55,7 @@ documentation stands there and a server may leave it out of the range.
 |---|---|---|
 | `v` references `u` | `calu.refindex`: search, language server, judge | the contract of `u` changed, or `u` is new or removed |
 | `v` encloses `u` | the outline | the same |
-| `v` is inside `u` and its text has a word of the lines of `u` that changed | a word comparison | the own text of `u` changed (an import, a constant, a class attribute) |
+| `v` is inside `u` and its text has a name that a changed line of `u` binds | codalu names what `u` binds; a word comparison (`calu.unit_ledger.changed_names`) | the own text of `u` changed (an import, a constant, a class attribute) |
 
 The third edge needs no model: a function relies on the names its file binds at the top,
 and a changed line there can bind a name to something else.
@@ -170,6 +170,7 @@ What this argument relies on, and where it can therefore fail:
 | the model's answer to one contract task | "no" for a changed promise; several small changes of the documentation, each answered "no" | inherent. The task is narrower than today's (one unit, both texts, yes or no) and no longer depends on which of two saves carried the change |
 | the judge of `v` reading the contracts of what `v` uses | a judge that does not look up a callee the batch does not show | inherent to judging a unit alone; the judge has the tools to read it. For a unit left out as "judged honest in the same batch" not measured yet (step 3) |
 | the word comparison of the third edge | a changed base class, whose methods use what they inherit without naming it | accepted: the class itself is judged again |
+| the same | a changed line that begins like a comment (`#`, `*`) but is part of a text over several lines, such as a heading in a prompt | accepted: otherwise every reworded comment would send the users of a constant to review |
 | a doc comment above a definition, for a server that leaves it out of the unit's range | a blank line separates the comment from the definition, or the comment starts with a marker that `calu.unit_texts.ABOVE_STARTS` does not list | the lines directly above a unit are attached to it; what is not attached counts as the enclosing unit's |
 | the search for users | dynamic calls, configuration, other languages | the search, the language server and the judge, as built; the width is a setting (step 3) |
 | the outline | a server that leaves lines of a unit outside its range | the lines go to the enclosing unit and are still judged; only the attribution is off |

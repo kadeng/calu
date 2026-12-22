@@ -263,6 +263,7 @@ def outline_units(reply: Mapping[str, Any]) -> list[OutlineUnit]:
             int(entry["end_line"]),
             str(entry.get("signature", "")),
             str(entry.get("doc", "")),
+            frozenset(entry.get("binds", ())),
         )
         for entry in reply["units"]
         if entry["kind"] != MODULE
@@ -281,8 +282,10 @@ async def parse(ledger: ViewLedger, path: str, text: str) -> list[OutlineUnit] |
         text: The text.
 
     Returns:
-        The units (`outline_units`). None if codalu has no units for the text: the file
-        is in no language it reads, or the text has a syntax error.
+        The units (`outline_units`), and first an entry `TOP` that has only the names the
+        top level binds. The code of a namespace or an inline module counts as top level,
+        because calu has no unit for it. None if codalu has no units for the text: the
+        file is in no language it reads, or the text has a syntax error.
 
     Raises:
         CodaluLost: No reply came.
@@ -291,7 +294,11 @@ async def parse(ledger: ViewLedger, path: str, text: str) -> list[OutlineUnit] |
         reply = await ledger.parse(path, text)
     except CodaluRefused:
         return None
-    return None if reply["gaps"] else outline_units(reply)
+    if reply["gaps"]:
+        return None
+    modules = [entry for entry in reply["units"] if entry["kind"] == MODULE]
+    binds = frozenset(name for entry in modules for name in entry["binds"])
+    return [OutlineUnit(TOP, 0, 0, binds=binds), *outline_units(reply)]
 
 
 async def callees(ledger: ViewLedger, view: str, target: str) -> dict[tuple[str, str], OutlineUnit]:

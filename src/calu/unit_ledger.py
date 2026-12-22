@@ -38,15 +38,17 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from calu.unit_texts import UnitText, differing, variants
+from calu.unit_texts import ABOVE_STARTS, UnitText, differing, variants
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
-"""A name in code, for the comparison of changed lines with the units inside a unit: at
-least three characters, so that `i` and `x` connect nothing."""
+"""A name in code, for the choice of the changed units a contract question shows: at least
+three characters, so that `i` and `x` connect nothing."""
+
+NAME = re.compile(r"[\w$]+")
+"""A name in code, for the comparison with the names a unit binds."""
 
 HEAD_LINES = 12
-"""How many lines of a unit's own text stand for its contract where no model worded one: a
-new or a removed unit."""
+"""How many lines of a unit's own text stand for its contract where no model worded one."""
 
 
 EDITS_KEPT = 50
@@ -98,6 +100,8 @@ class ContractQuestion:
     """The own text against which the users of the unit were judged."""
     now: str
     """Its own text now."""
+    binds: frozenset[str] = frozenset()
+    """The names its own code binds, now or in the settled content."""
     uses: tuple[UsedChange, ...] = ()
     """The changed units whose names both texts may use. Without them the model compares the
     old call with the called unit as it is now, and calls the contract changed because the
@@ -121,6 +125,9 @@ class UnitPlan:
     """The new units. Their users, if any, know them as absent."""
     vanished: tuple[tuple[str, str], ...]
     """(name, the own text its users were judged against) of each unit that is gone."""
+    told: tuple[ContractQuestion, ...] = ()
+    """Like `ask`, for the units whose question the checks of the edits have answered. No
+    model is asked. The units inside them may still use what the changed lines bind."""
 
 
 @dataclass(frozen=True)
@@ -133,8 +140,8 @@ class UnitChange:
     now: str
     """Its contract now; "" for a removed unit."""
     inside: tuple[str, ...] = ()
-    """The units inside it whose own text has a word of its lines that changed. They rely
-    on what those lines bind, such as an import, a constant or a class attribute."""
+    """The units inside it that use a name its changed lines bind, such as an import, a
+    constant or a class attribute."""
     promise_changed: bool = True
     """False if the model called the unit's contract unchanged: then only the units of
     `inside` are to judge again, and the code that references the unit is not."""
@@ -150,6 +157,9 @@ class UnitLedger:
         default_factory=dict[tuple[str, str], str | None]
     )
     """(path, unit) -> the own text its users were judged against; None for absent."""
+    told: dict[tuple[str, str], str] = field(default_factory=dict[tuple[str, str], str])
+    """(path, unit) -> the own text up to which the checks of the edits have answered whether
+    its contract changed."""
     base: dict[str, str] = field(default_factory=dict[str, str])
     """Path -> the SHA-256 of the settled content the entries of the path belong to."""
     edits: dict[str, list[JudgedEdit]] = field(default_factory=dict[str, list[JudgedEdit]])
@@ -288,8 +298,7 @@ class UnitLedger:
 
         Side effects: forgets the entries of the path if they belong to another settled
         content. With `known_honest`, records every present unit as honest. For `edits`,
-        records each answered unit as followed at its own text after the edit
-        (`_follow_edit`).
+        records up to which text each answered unit needs no question (`_take_answers`).
 
         Args:
             path: The file.
@@ -310,7 +319,7 @@ class UnitLedger:
             self.forget(path)
             self.base[path] = settled_sha256
         for was, became, answered in edits:
-            self._follow_edit(path, earlier, was, became, answered)
+            self._take_answers(path, earlier, was, became, answered)
         if known_honest:
             for name, unit in now.items():
                 self.honest[path, name] = fingerprint(unit.text)
@@ -322,22 +331,34 @@ class UnitLedger:
             or (name in differs and self.honest.get((path, name)) != fingerprint(unit.text))
         ]
         ask: list[ContractQuestion] = []
+        told: list[ContractQuestion] = []
         appeared: list[str] = []
         for name, unit in now.items():
             before = self._followed(path, name, earlier)
             if before is None:
                 appeared.append(name)
             elif fingerprint(before) != fingerprint(unit.text):
-                ask.append(ContractQuestion(name, before, unit.text))
-        known = [*earlier, *(name for at, name in self.followed if at == path)]
+                binds = unit.binds | (earlier[name].binds if name in earlier else frozenset())
+                answered = self.told.get((path, name))
+                known = answered is not None and fingerprint(answered) == fingerprint(unit.text)
+                (told if known else ask).append(ContractQuestion(name, before, unit.text, binds))
+        names = [*earlier, *(name for at, name in self.followed if at == path)]
         vanished = [
             (name, before)
-            for name in dict.fromkeys(known)
+            for name in dict.fromkeys(names)
             if name not in now and (before := self._followed(path, name, earlier)) is not None
         ]
-        return UnitPlan(path, dict(now), tuple(judge), tuple(ask), tuple(appeared), tuple(vanished))
+        return UnitPlan(
+            path,
+            dict(now),
+            tuple(judge),
+            tuple(ask),
+            tuple(appeared),
+            tuple(vanished),
+            tuple(told),
+        )
 
-    def _follow_edit(
+    def _take_answers(
         self,
         path: str,
         earlier: Mapping[str, UnitText],
@@ -345,13 +366,13 @@ class UnitLedger:
         became: Mapping[str, UnitText],
         answered: Collection[str],
     ) -> None:
-        """Take over what a judged edit settled about the users of the units it changed.
+        """Take over what the check of an edit answered about the units it changed.
 
-        A unit counts as followed at its own text after the edit if three things hold: the
-        edit answers for it, it existed before, and its users were judged against exactly
-        the text it had before the edit. The third fails when something else changed the unit
-        in between, such as a shell command. The next review then asks about the whole
-        change.
+        A unit needs no contract question up to its own text after the edit (`told`) if
+        three things hold: the edit answers for it, it existed before, and the text it had
+        before the edit is the one its users were judged against, or the one an earlier edit
+        answered for. The third fails when something else changed the unit in between, such as
+        a shell command. The next review then asks about the whole change.
 
         Args:
             path: The file.
@@ -368,8 +389,9 @@ class UnitLedger:
             known = self._followed(path, unit, earlier)
             if unit not in was or known is None:
                 continue
-            if fingerprint(known) == fingerprint(was[unit].text):
-                self.followed[path, unit] = became[unit].text
+            reached = {fingerprint(known), fingerprint(self.told.get((path, unit), known))}
+            if fingerprint(was[unit].text) in reached:
+                self.told[path, unit] = became[unit].text
 
     def _followed(self, path: str, name: str, earlier: Mapping[str, UnitText]) -> str | None:
         """Return the own text against which the users of a unit were judged.
@@ -441,68 +463,56 @@ class UnitLedger:
             One change for each of these units:
 
             - a unit of `plan.ask` that is honest now and answered as changed;
-            - a unit of `plan.ask` that is honest now and answered as unchanged, if units
-              inside it use a word of its changed lines: then `promise_changed` is False,
-              and only those units are to judge again;
+            - a unit of `plan.ask` that is honest now and answered as unchanged, or one of
+              `plan.told`, if units inside it use a name its changed lines bind: then
+              `promise_changed` is False, and only those units are to judge again;
             - a new unit that is honest now;
             - a removed unit.
 
-            A change of a unit of `plan.ask` names the units inside it that use a word of
-            its changed lines (`UnitChange.inside`). A new or a removed unit names none.
+            A change of a unit of `plan.ask` names the units inside it that use such a name
+            (`UnitChange.inside`). A new or a removed unit names none.
         """
         changes: list[UnitChange] = []
-        for question in plan.ask:
-            if question.name not in answers or not self.is_honest(plan, question.name):
+        said = {**answers, **{question.name: None for question in plan.told}}
+        for question in [*plan.ask, *plan.told]:
+            if question.name not in said or not self.is_honest(plan, question.name):
                 continue
-            inside = self._inside(plan, question.name, question.before)
-            answer = answers[question.name]
+            inside = self._inside(plan, question)
+            answer = said[question.name]
             if answer is None and not inside:
                 self.followed[plan.path, question.name] = question.now
             elif answer is None:
                 # The promise is the same; the lines the units inside rely on are not.
+                before, now = excerpts(question.before, question.now)
                 changes.append(
-                    UnitChange(
-                        question.name,
-                        head(question.before),
-                        head(question.now),
-                        inside,
-                        promise_changed=False,
-                    )
+                    UnitChange(question.name, before, now, inside, promise_changed=False)
                 )
             else:
                 changes.append(UnitChange(question.name, answer[0], answer[1], inside))
         for name in plan.appeared:
             if self.is_honest(plan, name):
-                changes.append(UnitChange(name, "", head(plan.now[name].text)))
-        changes += [UnitChange(name, head(before), "") for name, before in plan.vanished]
+                changes.append(UnitChange(name, "", excerpts("", plan.now[name].text)[1]))
+        changes += [UnitChange(name, excerpts(before, "")[0], "") for name, before in plan.vanished]
         return changes
 
-    def _inside(self, plan: UnitPlan, name: str, before: str) -> tuple[str, ...]:
-        """Name the units inside a unit that use a word of its lines that changed.
+    def _inside(self, plan: UnitPlan, question: ContractQuestion) -> tuple[str, ...]:
+        """Name the units inside a unit that use a name its changed lines bind.
 
         Args:
             plan: The plan.
-            name: The unit whose own text changed.
-            before: Its own text before.
+            question: The unit whose own text changed, with both texts.
 
         Returns:
-            Every unit of the plan below `name` (at any depth) whose own text holds a
-            `WORD` of a line that only one of the two own texts has. The stand-in lines
-            for inner units do not count.
+            Every unit of the plan below it (at any depth) whose own text holds one of
+            `changed_names`.
         """
-        old, new = set(before.splitlines()), set(plan.now[name].text.splitlines())
-        words = {
-            word
-            for line in old ^ new
-            if not line.startswith("[unit ")
-            for word in WORD.findall(line)
-        }
+        names = changed_names(question.before, question.now, question.binds)
         found: list[str] = []
         for other, unit in plan.now.items():
             parent = unit.parent
-            while parent is not None and parent != name:
+            while parent is not None and parent != question.name:
                 parent = plan.now[parent].parent if parent in plan.now else None
-            if parent == name and other != name and words & set(WORD.findall(unit.text)):
+            if parent == question.name and names & set(NAME.findall(unit.text)):
                 found.append(other)
         return tuple(found)
 
@@ -531,7 +541,7 @@ class UnitLedger:
         for name, unit in plan.now.items():
             if not self.is_honest(plan, name):
                 return False
-            if name in plan.appeared or any(q.name == name for q in plan.ask):
+            if name in plan.appeared or any(q.name == name for q in [*plan.ask, *plan.told]):
                 if self.followed.get((plan.path, name), None) != unit.text:
                     return False
         return all(self.followed.get((plan.path, name), "") is None for name, _ in plan.vanished)
@@ -542,7 +552,7 @@ class UnitLedger:
         Args:
             path: The file.
         """
-        for table in (self.honest, self.followed):
+        for table in (self.honest, self.followed, self.told):
             for key in [key for key in table if key[0] == path]:
                 del table[key]
         self.base.pop(path, None)
@@ -575,14 +585,97 @@ def fingerprint(text: str) -> str:
     return hashlib.sha256(kept.encode()).hexdigest()
 
 
-def head(text: str) -> str:
-    """Cut an own text to the lines that stand for a unit's contract.
+def _code_lines(text: str) -> list[str]:
+    """Split an own text into lines without the stand-ins for inner units.
 
     Args:
         text: The own text.
 
     Returns:
-        Its first `HEAD_LINES` lines that are not stand-ins for inner units.
+        The lines.
     """
-    lines = [line for line in text.splitlines() if not line.startswith("[unit ")]
-    return "\n".join(lines[:HEAD_LINES])
+    return [line for line in text.splitlines() if not line.startswith("[unit ")]
+
+
+def changed_names(before: str, now: str, binds: Collection[str]) -> set[str]:
+    """Name what the changed lines of a unit bind for the units inside it.
+
+        LIMITS = {          a changed line inside a statement of several lines counts for
+            "a": 1,   <--   the lines it is indented below, up to the outermost one
+        }
+        TEXT = '''
+        some words    <--   a line that leads to no bound name counts for the nearest line
+        '''                 above it that has one
+        # a comment   <--   a line that begins like a comment (`ABOVE_STARTS`) counts for
+                            itself alone
+
+    So nobody has to know where a statement of the language begins.
+
+    Args:
+        before: The unit's own text before.
+        now: Its own text now.
+        binds: The names the unit binds.
+
+    Returns:
+        The names of `binds` that these lines hold.
+    """
+    found: set[str] = set()
+    texts = _code_lines(before), _code_lines(now)
+    for lines, others in (texts, texts[::-1]):
+        known = set(others)
+        named = [{*NAME.findall(line)} & {*binds} for line in lines]
+        for at, line in enumerate(lines):
+            if line in known or not line.strip():
+                continue
+            if line.lstrip().startswith(ABOVE_STARTS):
+                found |= named[at]
+                continue
+            names = set(named[at])
+            depth = len(line) - len(line.lstrip())
+            for above in range(at - 1, -1, -1):
+                if depth == 0:
+                    break
+                indent = len(lines[above]) - len(lines[above].lstrip())
+                if lines[above].strip() and indent < depth:
+                    names |= named[above]
+                    depth = indent
+            found |= names or next((named[i] for i in range(at - 1, -1, -1) if named[i]), set())
+    return found
+
+
+def excerpts(before: str, now: str) -> tuple[str, str]:
+    """Cut two own texts of a unit to the lines that show how they differ.
+
+    Args:
+        before: The own text before; "" for a new unit.
+        now: The own text now; "" for a removed one.
+
+    Returns:
+        At most `HEAD_LINES` lines of each, from two lines above the first difference on.
+        A cut text ends with a line that says how long the whole one is, with a hash of it.
+        So two excerpts that are equal come from equal texts, and a difference below the
+        shown lines is not lost.
+    """
+    old, new = _code_lines(before), _code_lines(now)
+    same = next(
+        (at for at, (one, other) in enumerate(zip(old, new, strict=False)) if one != other),
+        min(len(old), len(new)),
+    )
+    start = max(same - 2, 0) if old and new else 0
+
+    def cut(lines: list[str]) -> str:
+        """Cut one text.
+
+        Args:
+            lines: Its lines.
+
+        Returns:
+            The excerpt.
+        """
+        shown = lines[start : start + HEAD_LINES]
+        if len(shown) < len(lines):
+            whole = hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12]
+            shown.append(f"[lines {start + 1} to {start + len(shown)} of {len(lines)}, {whole}]")
+        return "\n".join(shown)
+
+    return cut(old), cut(new)

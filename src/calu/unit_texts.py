@@ -79,6 +79,9 @@ class OutlineUnit:
     doc: str = ""
     """Its documentation comment as codalu reads it. calu shows these two texts and compares
     them for equality; it does not look into them."""
+    binds: frozenset[str] = frozenset()
+    """The names its own code binds, such as an import, a constant, an attribute or a
+    parameter (codalu's `binds`). The units inside it can use them."""
 
     @property
     def promise(self) -> str:
@@ -113,6 +116,8 @@ class UnitText:
     parent: str | None
     """The name of the unit directly around it; `TOP` for a unit at the top level; None for
     the top level itself."""
+    binds: frozenset[str] = frozenset()
+    """The names its own code binds (`OutlineUnit.binds`)."""
 
 
 def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
@@ -122,7 +127,8 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
         text: The file's text.
         outline: Its units with the lines each one spans (1-based, inclusive). A unit
             whose lines are not in the text is cut to the text's lines, and left out if
-            nothing is left.
+            nothing is left. An entry named `TOP` gives the names the top level binds, and
+            its lines do not matter.
 
     Returns:
         Name -> the unit, the top level first, then the units by first line, an outer one
@@ -135,16 +141,22 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
     lines = text.splitlines()
     spans: list[tuple[str, int, int]] = []
     counts: dict[str, int] = {}
+    binds = {TOP: frozenset[str]()}
     ordered = sorted(
         enumerate(outline), key=lambda item: (item[1].first_line, -item[1].last_line, item[0])
     )
     for _index, unit in ordered:
+        if unit.name == TOP:
+            binds[TOP] = unit.binds
+            continue
         first, last = max(unit.first_line, 1), min(unit.last_line, len(lines))
         if first > last:
             continue
         counts[unit.name] = counts.get(unit.name, 0) + 1
         number = counts[unit.name]
-        spans.append((unit.name if number == 1 else f"{unit.name}#{number}", first, last))
+        name = unit.name if number == 1 else f"{unit.name}#{number}"
+        spans.append((name, first, last))
+        binds[name] = unit.binds
     owner = [TOP] * len(lines)
     parents: dict[str, str] = {}
     for name, first, last in spans:
@@ -169,7 +181,7 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
             parts[parents[name]].append(f"[unit {name}]")
         parts[owner[number - 1]].append(line)
     return {
-        name: UnitText(name, "\n".join(own), None if name == TOP else parents[name])
+        name: UnitText(name, "\n".join(own), None if name == TOP else parents[name], binds[name])
         for name, own in parts.items()
     }
 
@@ -269,8 +281,8 @@ def edited_units(
         old = {}
     whole_before = OutlineUnit(TOP, 1, len(before.splitlines()))
     whole_after = OutlineUnit(TOP, 1, len(after.splitlines()))
-    earlier = {TOP: whole_before} | {unit.name: unit for unit in was}
-    later = {TOP: whole_after} | {unit.name: unit for unit in now}
+    earlier = {unit.name: unit for unit in was} | {TOP: whole_before}
+    later = {unit.name: unit for unit in now} | {TOP: whole_after}
     gone = [name for name in old if name not in new]
     return EditedUnits(
         touched=tuple(

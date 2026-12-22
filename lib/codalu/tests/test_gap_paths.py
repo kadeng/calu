@@ -194,6 +194,75 @@ class ParsedTexts(unittest.TestCase):
             [("", 1, 4), ("A", 1, 1), ("A.f", 3, 3)],
         )
 
+    def binds(self, path, text):
+        """Parse a text and read the names each unit binds.
+
+        Args:
+            path: The file's name.
+            text: Its text.
+
+        Returns:
+            Unit -> its names, sorted, without the units that bind none.
+        """
+        units = self.worker.call("parse", path=path, text=text)["units"]
+        return {unit["name"]: unit["binds"] for unit in units if unit["binds"]}
+
+    def test_names_a_python_unit_binds(self):
+        """Every form that binds a name at the top level or in a class, also inside a
+        pattern, a loop or a ``with``. A name that is only read is not bound, and a function's
+        names are its own."""
+        text = (
+            "import os\nimport a.b as c\nfrom x import y as z, w\nfrom s import *\n"
+            "ONE, (TWO, *REST) = 1, (2, [])\nTYPED: int\nCHAIN = LINK = read()\n"
+            "for STEP in ONE: pass\nwith open(w) as FILE: pass\nif (WALRUS := 3): pass\n"
+            "match ONE:\n    case [HEAD, *_]: pass\n"
+            "def f(arg):\n    local = 1\n    def inner(): return local\n"
+            "class K:\n    attr = other\n    typed: int\n    def m(self): self.made = 1\n"
+        )
+        self.assertEqual(
+            self.binds("a.py", text),
+            {
+                "": sorted(
+                    "os c z w ONE TWO REST TYPED CHAIN LINK STEP FILE WALRUS HEAD".split(),
+                ),
+                "f": ["arg", "local"],
+                "K": ["attr", "made", "typed"],
+                "K.m": ["self"],
+            },
+        )
+
+    def test_names_a_typescript_and_a_rust_unit_bind(self):
+        """Renamed imports, destructuring and type aliases, and the module of a namespace."""
+        self.assertEqual(
+            self.binds(
+                "a.ts",
+                'import def, { a as b } from "./x";\nimport * as ns from "./y";\n'
+                "const LIMIT = 5;\nconst { p, q: [r, ...s], ...t } = read();\n"
+                "type Id = string;\nnamespace N { export const inner = LIMIT; }\n"
+                "function f(u) { const v = 1; }\nclass K { static made = 1; }\n",
+            ),
+            {
+                "": ["Id", "LIMIT", "b", "def", "ns", "p", "r", "s", "t"],
+                "N": ["inner"],
+                "f": ["u", "v"],
+                "K": ["made"],
+            },
+        )
+        self.assertEqual(
+            self.binds(
+                "a.rs",
+                "use a::{b as c, d::{self, e}};\nuse g::*;\nconst LIMIT: u32 = 5;\n"
+                "static mut COUNT: u32 = 5;\ntype Id = u32;\n"
+                "mod m { pub const INNER: u32 = 3; }\n"
+                "fn f(u: u32) { let (v, w) = (LIMIT, 2); }\n",
+            ),
+            {
+                "": ["COUNT", "Id", "LIMIT", "c", "d", "e"],
+                "m": ["INNER"],
+                "f": ["u", "v", "w"],
+            },
+        )
+
     def test_syntax_error_and_unknown_language(self):
         """A syntax error is a gap. A file without units of any language is refused."""
         reply = self.worker.call("parse", path="a.py", text="def f(:\n")
@@ -209,7 +278,7 @@ class ParsedTexts(unittest.TestCase):
         outline = self.worker.call("outline", view=view, path="codalu.py")
         parsed = self.worker.call("parse", path="codalu.py", text=(root / "codalu.py").read_text())
         self.assertEqual(parsed["content_hash"], outline["content_hash"])
-        fields = ("name", "line", "end_line", "signature", "doc", "hash")
+        fields = ("name", "line", "end_line", "signature", "doc", "binds", "hash")
         self.assertEqual(
             [[unit[field] for field in fields] for unit in parsed["units"]],
             [[unit[field] for field in fields] for unit in outline["units"]],

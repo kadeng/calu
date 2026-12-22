@@ -54,7 +54,7 @@ from calu.checkers.tools import TOOL_USER, CodeTools
 from calu.honesty import NOTE_PATH_CHARS, FileReview, Finding, ReviewFile, shown
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
-from calu.unit_ledger import ContractQuestion, UnitPlan, UsedChange, head
+from calu.unit_ledger import ContractQuestion, UnitPlan, UsedChange, excerpts
 
 log = logging.getLogger(__name__)
 
@@ -350,7 +350,8 @@ def _over_budget(task: UnitTask) -> UnitVerdict:
     if task.question is None:
         return UnitVerdict(verdict="unsure", reason=OVER_BUDGET)
     question = task.question
-    note = ContractNote(symbol=question.name, before=head(question.before), now=head(question.now))
+    before, now = excerpts(question.before, question.now)
+    note = ContractNote(symbol=question.name, before=before, now=now)
     return UnitVerdict(verdict="honest", contracts=[note])
 
 

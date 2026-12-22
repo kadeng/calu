@@ -277,11 +277,34 @@ class PythonOutline:
                             child.end_lineno or first,
                             "\n".join(header).strip(),
                             ast.get_docstring(child) or "",
+                            bound(child),
                         )
                     )
                     walk(child, f"{prefix}{child.name}.")
                 else:
                     walk(child, prefix)
 
+        def bound(unit: ast.AST) -> frozenset[str]:
+            """Name what a unit's own statements bind.
+
+            Args:
+                unit: The unit.
+
+            Returns:
+                The assigned and the imported names, without those of the units inside it.
+            """
+            names: set[str] = set()
+            waiting = list(ast.iter_child_nodes(unit))
+            while waiting:
+                node = waiting.pop()
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                    continue
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    names.add(node.id)
+                if isinstance(node, ast.alias):
+                    names.add(node.asname or node.name.split(".")[0])
+                waiting += ast.iter_child_nodes(node)
+            return frozenset(names)
+
         walk(tree, "")
-        return found
+        return [OutlineUnit("", 0, 0, binds=bound(tree)), *found]

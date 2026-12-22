@@ -178,11 +178,13 @@ async def test_a_file_codalu_does_not_read_costs_the_other_files_nothing(
     )
     assert list(found) == ["src/c.rs"]
     now, before = found["src/c.rs"]
+    # The first entry has only the names the top level binds.
     assert [(unit.name, unit.first_line, unit.last_line) for unit in now] == [
+        ("", 0, 0),
         ("print_something_c", 1, 4),
         ("twice", 6, 10),
     ]
-    assert [unit.name for unit in before] == ["print_something_c"]
+    assert [unit.name for unit in before] == ["", "print_something_c"]
     assert "codalu" not in logs(rec)
     await codalu_link._close(session)
 

@@ -4,18 +4,19 @@ The sequences are those of `agent/records/notes/units-review-soundness.md`, sect
 reduced to the units of one file.
 """
 
-from calu.unit_ledger import UnitLedger
+from calu.unit_ledger import UnitLedger, excerpts
 from calu.unit_texts import TOP, OutlineUnit, UnitText, own_texts
 
 PATH = "lib.py"
 
 
-def units(text: str) -> dict[str, UnitText]:
+def units(text: str, *binds: str) -> dict[str, UnitText]:
     """Cut a text of top-level functions into units, one per `def`.
 
     Args:
         text: Python source whose functions begin at column 0 and end before the next
             `def` or at the end.
+        binds: The names the top level binds.
 
     Returns:
         The own texts (`calu.unit_texts.own_texts`).
@@ -27,7 +28,7 @@ def units(text: str) -> dict[str, UnitText]:
         OutlineUnit(lines[start - 1][4:].split("(")[0], start, end)
         for start, end in zip(starts, ends, strict=True)
     ]
-    return own_texts(text, outline)
+    return own_texts(text, [OutlineUnit(TOP, 0, 0, binds=frozenset(binds)), *outline])
 
 
 GREETS = 'def print_it():\n    """Greets."""\n    print("hi")\n'
@@ -154,14 +155,14 @@ def test_a_unit_removed_and_added_again_is_a_change_again() -> None:
     assert back.vanished == ()
 
 
-def test_a_changed_top_level_line_names_the_units_that_use_its_words() -> None:
+def test_a_changed_top_level_line_names_the_units_that_use_what_it_binds() -> None:
     """The third edge: an import bound to another function reaches the function that calls it."""
     before = (
         "from lib import print_it as show\n\n\ndef main():\n    show()\n\n\ndef idle():\n    pass\n"
     )
     after = before.replace("from lib import print_it", "from debug import dump_env")
     ledger = UnitLedger()
-    plan = ledger.plan("example.py", "s0", units(before), units(after))
+    plan = ledger.plan("example.py", "s0", units(before, "show"), units(after, "show"))
     assert plan.judge == (TOP,)
     ledger.record_verdicts(plan, {TOP: True})
     (change,) = ledger.to_follow(plan, {TOP: None})
@@ -203,7 +204,38 @@ def test_an_answered_edit_leaves_no_question() -> None:
         PATH, "s0", units(GREETS + OTHER_1), units(ADMITS + OTHER_2), known_honest=True, edits=steps
     )
     assert plan.ask == ()
+    assert ledger.to_follow(plan, {}) == []
     assert ledger.is_settled(plan)
+
+
+def test_an_answered_edit_of_a_constant_still_reaches_the_units_that_use_it() -> None:
+    """The check of the edit says that the module's contract is unchanged, and no question
+    is left. `main` uses the constant, and it was judged with the old value."""
+    main = "\n\ndef main():\n    return LIMIT\n\n\ndef idle():\n    pass\n"
+    before, after = units("LIMIT = 1" + main, "LIMIT"), units("LIMIT = 2" + main, "LIMIT")
+    ledger = UnitLedger()
+    plan = ledger.plan(PATH, "s0", before, after, known_honest=True, edits=[(before, after, [TOP])])
+    assert plan.ask == () and [question.name for question in plan.told] == [TOP]
+    (change,) = ledger.to_follow(plan, {})
+    assert (change.name, change.inside, change.promise_changed) == (TOP, ("main",), False)
+    assert not ledger.is_settled(plan)
+    ledger.mark_followed(plan, TOP)
+    assert ledger.is_settled(plan)
+
+
+def test_excerpts_show_the_difference_and_tell_two_long_texts_apart() -> None:
+    """Both texts differ in line 41 of 60. The excerpts begin two lines above it. A second
+    difference in line 60 is outside them and still makes two excerpts differ."""
+    lines = [f"A{number} = {number}" for number in range(1, 61)]
+    first, second = lines.copy(), lines.copy()
+    first[40] = second[40] = "A41 = 0"
+    second[59] = "A60 = 0"
+    before, now = excerpts("\n".join(lines), "\n".join(first))
+    assert before.splitlines()[:3] == ["A39 = 39", "A40 = 40", "A41 = 41"]
+    assert now.splitlines()[2] == "A41 = 0" and len(now.splitlines()) == 13
+    also = excerpts("\n".join(lines), "\n".join(second))[1]
+    assert also.splitlines()[:12] == now.splitlines()[:12] and also != now
+    assert excerpts("", "a\nb") == ("", "a\nb")
 
 
 def test_an_edit_answers_only_for_the_units_it_names_and_only_from_a_known_text() -> None:
