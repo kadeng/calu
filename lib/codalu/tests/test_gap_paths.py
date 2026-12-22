@@ -208,9 +208,10 @@ class ParsedTexts(unittest.TestCase):
         return {unit["name"]: unit["binds"] for unit in units if unit["binds"]}
 
     def test_names_a_python_unit_binds(self):
-        """Every form that binds a name at the top level or in a class, also inside a
-        pattern, a loop or a ``with``. A name that is only read is not bound, and a function's
-        names are its own."""
+        """Every form that binds a name counts, also a pattern, a loop or a ``with``.
+
+        A name that is only read is not bound, and a function's names are its own.
+        """
         text = (
             "import os\nimport a.b as c\nfrom x import y as z, w\nfrom s import *\n"
             "ONE, (TWO, *REST) = 1, (2, [])\nTYPED: int\nCHAIN = LINK = read()\n"

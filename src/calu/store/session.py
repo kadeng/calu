@@ -38,7 +38,6 @@ from typing import Any, Literal, Protocol
 
 import psycopg
 
-from calu.codalu.shadow import ShadowRow
 from calu.comments import Comment
 from calu.context.foreign import own_words
 from calu.context.turns import StepRecord, TurnRecord
@@ -497,15 +496,6 @@ class SessionStore(Protocol):
 
         Returns:
             The id of the new `comments` row.
-        """
-        ...
-
-    async def add_codalu_shadow(self, row: ShadowRow) -> None:
-        """Record what the search found and what codalu would have found for one changed unit.
-
-        Args:
-            row: The comparison (`calu.codalu.shadow`), written with `honesty.codalu.mode`
-                "shadow".
         """
         ...
 
@@ -1574,34 +1564,6 @@ class DatabaseSessionStore:
                 comment.ref,
                 comment.text,
                 comment.model_dump_json(),
-            ),
-        )
-
-    async def add_codalu_shadow(self, row: ShadowRow) -> None:
-        """Insert one row of `codalu_shadow` (see `SessionStore.add_codalu_shadow`).
-
-        Args:
-            row: The comparison.
-
-        Raises:
-            psycopg.Error: On database errors.
-        """
-        await self._db.execute(
-            "INSERT INTO codalu_shadow (session_id, checkout, path, qualname, outcome, problem,"
-            " target, search_ms, codalu_ms, to_explain, details)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (
-                self._require_session(),
-                row.checkout,
-                row.path,
-                row.qualname,
-                row.outcome,
-                row.problem,
-                row.target,
-                row.search_ms,
-                row.codalu_ms,
-                len(row.search_only),
-                json.dumps(row.details()),
             ),
         )
 

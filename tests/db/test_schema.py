@@ -78,6 +78,39 @@ async def test_migration_6_moves_the_stored_command_edits_setting(db_url: str) -
         await conn.close()
 
 
+async def test_migration_17_removes_the_mode_shadow_and_its_log(db_url: str) -> None:
+    """The migration is run once more over three settings rows. "shadow" is removed, so the
+    default applies there. The settings beside it and another mode stay. The table of the
+    comparisons is gone."""
+    conn = await connect(db_url)
+    try:
+        await migrate(conn)
+        rows = {
+            ("global", ""): {"honesty": {"mode": "track", "codalu": {"mode": "shadow"}}},
+            ("project", "one"): {"honesty": {"codalu": {"mode": "shadow", "binary": "/x"}}},
+            ("project", "two"): {"honesty": {"codalu": {"mode": "off"}}},
+        }
+        for (scope, scope_id), value in rows.items():
+            await conn.execute(
+                "INSERT INTO config (scope, scope_id, key, value) VALUES (%s, %s, 'settings', %s)",
+                (scope, scope_id, json.dumps(value)),
+            )
+        (last,) = [m for m in migrations() if m.version == 17]
+        await conn.execute(last.sql.encode())
+        cur = await conn.execute(
+            "SELECT value FROM config WHERE key = 'settings' ORDER BY scope, scope_id"
+        )
+        assert [value for (value,) in await cur.fetchall()] == [
+            {"honesty": {"mode": "track", "codalu": {}}},
+            {"honesty": {"codalu": {"binary": "/x"}}},
+            {"honesty": {"codalu": {"mode": "off"}}},
+        ]
+        cur = await conn.execute("SELECT to_regclass('public.codalu_shadow')")
+        assert await cur.fetchone() == (None,)
+    finally:
+        await conn.close()
+
+
 async def test_a_database_of_the_replaced_migrations_is_refused_until_it_is_reset(
     db_url: str,
 ) -> None:

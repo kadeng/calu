@@ -435,9 +435,29 @@ async def test_code_whose_names_mean_another_unit_is_found(
     ]
     await codalu_link._close(session)
 
-    shadow, _rec = await enforcing(repo, mode="shadow")
-    assert await codalu_link._rebound(shadow, changed_files(REBOUND)) == ([], set())
-    await codalu_link._close(shadow)
+    outline, _rec = await enforcing(repo, mode="outline")
+    assert await codalu_link._rebound(outline, changed_files(REBOUND)) == ([], set())
+    await codalu_link._close(outline)
+
+
+async def test_the_mode_outline_asks_codalu_nothing_about_a_changed_unit(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the scripted worker, which logs every request: the lookup for a changed unit
+    sends codalu nothing in the mode "outline". In the mode "enforce", the default, it opens
+    a view first, which shows that the log would have caught a request."""
+    control = repo.parent / "control.json"
+    monkeypatch.setattr(codalu_link, "confined", scripted(control))
+    assert CodaluConfig().mode == "enforce"
+    change = dependents.ContractChange("src/parser.py", "fields", 1, "a", "b")
+    modes: tuple[CodaluMode, ...] = ("outline", "enforce")
+    asked: dict[str, list[str]] = {}
+    for mode in modes:
+        session, _rec = await enforcing(repo, FAKE, mode=mode)
+        assert await session_dependents._judge_dependents(session, [change])
+        await codalu_link._close(session)
+        asked[mode] = [request["method"] for request in sent(control)]
+    assert asked["outline"] == [] and asked["enforce"][0] == "open"
 
 
 async def test_a_new_member_sends_only_the_code_that_surely_uses_it_to_review(

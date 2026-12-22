@@ -948,14 +948,18 @@ these feed the honesty graph too, `calu.callees` goes.
 
 ### 6.8 Modes and settings
 
-One setting decides how much Codalu is trusted. Every step up is a decision per project.
+> **Shadow mode is gone** (2026-12-22, requirement 125, D359). `enforce` is the default, the
+> module `calu.codalu.shadow`, `calu codalu shadow` and the table `codalu_shadow` are removed
+> (migration 0017). The text about shadow mode below, in section 8 and in the build notes says
+> how the two were compared until then.
+
+One setting decides how much Codalu is trusted.
 
 | `honesty.codalu.mode` | Outlines | Users of a changed unit |
 |---|---|---|
 | `off` | none: files are judged whole | search + judge |
-| `outline` (added 2026-12-18, the default) | Codalu | search + judge; Codalu isn't asked and nothing is logged |
-| `shadow` | Codalu | search + judge **enforces**, unchanged; Codalu runs beside it and every difference is logged |
-| `enforce` | Codalu | Codalu, with the fallback on failures and for files without facts |
+| `outline` (added 2026-12-18) | Codalu | search + judge; Codalu isn't asked |
+| `enforce` (the default since 2026-12-22) | Codalu | Codalu, with the fallback on failures and for files without facts |
 
 `off` is also what a session gets when the binary is missing or the handshake fails. There
 are two settings, `honesty.codalu.mode` and `honesty.codalu.binary`. The sweep's sizes and

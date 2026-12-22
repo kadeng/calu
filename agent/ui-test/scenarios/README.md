@@ -117,7 +117,7 @@ scripts for one run. Results do not go into this folder.
 | `04-crossing-checkouts.md` | the deny rule and the reformulation rule |
 | `05-contract-changes-and-merges.md` | callers of a changed unit, merges, pulls |
 | `06-exclusions.md` | hidden and ignored files |
-| `07-codalu.md` | codalu: outlines, the shadow log, enforce mode, `calu doctor` |
+| `07-codalu.md` | codalu: outlines, enforce mode, `calu doctor` |
 | `08-attribution.md` | whose change a checker's note is about |
 | `09-one-session-per-directory.md` | one session per directory in `calu serve` |
 | `10-regressions.md` | five bugs fixed on 2026-12-06 |
@@ -202,7 +202,6 @@ executors can share it by file, with one desktop driver among them.
 | CD1 | `calu doctor` reports the codalu program | live | P2 | 10 | a silent fallback to whole files |
 | CD2 | The start-up warning | live | P2 | 10 | a warning in the wrong mode, or none |
 | CD3 | With the program a changed function is judged by itself | live | P1 | 15 | outlines that never reach a real review |
-| CD4 | Shadow mode stores a row per changed contract | live | P1 | 20 | no data to decide on enforcing |
 | CD5 | Enforce mode: codalu decides | live | P1 | 20 | a user of a changed unit that is not judged again |
 | CD6 | Without the program, or in another language, the file is one unit | live | P2 | 15 | a file that is not judged at all |
 | CD7 | Enforce mode with places codalu cannot decide: the sweep in a session | live | P1 | 15 | a real caller the sweep dismissed |
@@ -229,11 +228,11 @@ executors can share it by file, with one desktop driver among them.
 | SG6 | No "stored" note with an own mode | scripted | P2 | 20 | AO9 at the level of the view state |
 | SG7 | `/trust` with an outside worktree's path | scripted | P2 | 30 | S1 for the path form |
 | SG8 | Honesty off: a state for a touched worktree | scripted | P3 | 20 | an open question without a pinned answer |
-| MS1 | The VSCode settings dialog offers the four codalu modes | UI scripted | P1 | 15 | a nested setting the dialog cannot show or store |
+| MS1 | The VSCode settings dialog offers the three codalu modes | UI scripted | P1 | 15 | a nested setting the dialog cannot show or store |
 | MS2 | The web settings form offers them, and both dialogs show one value | UI scripted | P1 | 20 | two dialogs that disagree |
 | MS3 | The start-up warning names the mode in force | UI scripted | P2 | 15 | a warning that names the old default |
 | MS4 | `calu doctor` says how to get the program | UI scripted | P3 | 5 | advice for an option that is no longer needed |
-| MS5 | A scripted session in each mode stores a shadow row only in "shadow" | UI scripted | P2 | 25 | a mode switch that does not reach the next session |
+| MS5 | A scripted session runs the same after each switch of the mode | UI scripted | P3 | 20 | a mode switch that breaks the next session |
 
 ## Points marked "to confirm by the executor"
 

@@ -10,9 +10,7 @@ See [DESIGN_FINAL.md](DESIGN_FINAL.md) for the spec and [REQUIREMENTS.md](REQUIR
 for the numbered requirements.
 
 **Open work remaining:**
-1. Wire Codalu into Calu in shadow (`track`) mode once the active Calu fork merges into
-   `main` (see [CALU_TODO.md](CALU_TODO.md)).
-2. Stage 4 follow-ons: negative-only package scan, trace-to-facts, persistent cache, and
+1. Stage 4 follow-ons: negative-only package scan, trace-to-facts, persistent cache, and
    measured evaluation of `probe_type` / `suggest_none_returns`.
 
 ## Architectural direction

@@ -13,11 +13,11 @@ word search, the ledger. That part repeats from run to run within a few percent,
 change to it can be measured, which the provider's speed hides in the live measurement.
 
 What it does not show is the difference between the modes for a person: without a judge
-every place the word search finds counts, so "shadow" has more units to judge again
+every place the word search finds counts, so "outline" has more units to judge again
 than with a judge, and the time of the judge's requests is not in it.
 
 `CALU_MEASURE_UNITS` sets how many functions are changed (8), `CALU_MEASURE_MODES` which
-modes run ("shadow,enforce").
+modes run ("outline,enforce").
 """
 
 import os
@@ -53,8 +53,8 @@ async def test_measure_calu_s_own_time_in_a_review(
     monkeypatch.setattr(codalu_link, "confined", plain)
     count = int(os.environ.get("CALU_MEASURE_UNITS", "8"))
     tables: list[str] = []
-    for mode in os.environ.get("CALU_MEASURE_MODES", "shadow,enforce").split(","):
-        assert mode in ("off", "shadow", "enforce"), mode
+    for mode in os.environ.get("CALU_MEASURE_MODES", "outline,enforce").split(","):
+        assert mode in ("off", "outline", "enforce"), mode
         root = tmp_path / mode
         subprocess.run(["git", "clone", "-q", "--local", str(REPOSITORY), str(root)], check=True)
         lines = await reviewed(root, mode, None, count, used)

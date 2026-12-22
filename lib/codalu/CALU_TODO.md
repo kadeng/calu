@@ -15,6 +15,8 @@ See [DESIGN_FINAL.md](DESIGN_FINAL.md) for Codalu's full specification and
 
 ## 1. Run Codalu in shadow (`track`) mode before touching enforcement
 
+Done, and removed again on 2026-12-22: Codalu's answer decides by default now.
+
 - **What:** Run Codalu alongside Calu's existing reference-finding pipeline during live
   sessions and log disagreements (callers only Calu found, callers only Codalu found,
   `coverage_gaps`, pending `protocol_matches`, and latency) without changing which callers

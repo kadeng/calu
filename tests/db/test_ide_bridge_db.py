@@ -119,11 +119,11 @@ async def test_settings_are_read_set_validated_and_unset(
         # `prepare` stored this one in the global scope.
         assert rows["claude.sandbox.enabled"]["is_set"] is True
         assert rows["claude.sandbox.enabled"]["value"] is False
-        # The editor's settings dialog switches codalu among its four modes with this row.
+        # The editor's settings dialog switches codalu among its three modes with this row.
         codalu = rows["honesty.codalu.mode"]
-        assert (codalu["kind"], codalu["value"], codalu["is_set"]) == ("choice", "outline", False)
-        assert codalu["choices"] == ["off", "outline", "shadow", "enforce"]
-        for mode in ("shadow", "enforce", "off", "outline"):
+        assert (codalu["kind"], codalu["value"], codalu["is_set"]) == ("choice", "enforce", False)
+        assert codalu["choices"] == ["off", "outline", "enforce"]
+        for mode in ("enforce", "off", "outline"):
             assert await editor.request(
                 "ide.settings.set", {"key": "honesty.codalu.mode", "value": mode, "project": None}
             ) == {"value": mode}

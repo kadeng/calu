@@ -371,7 +371,7 @@ Log texts to search for (from the source; the line client may put a prefix befor
 - `honesty: review started: N file(s) to judge`
 - `honesty: commit <short id> certified as trusted (source check)`
 - `calu stopped this session. Session <id> started in the same directory`
-- `honesty.codalu.mode is 'shadow', but there is no codalu program at`
+- `honesty.codalu.mode is 'enforce', but there is no codalu program at`
 - `honesty: codalu is not used in this session`
 - `Git worktrees are switched off in this session`
 - `[Review note from the <name> checker about` (a remark to Claude)

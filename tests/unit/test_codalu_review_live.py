@@ -13,7 +13,7 @@ that uses it, and that code. It prints one line per save and a table per mode: t
 the units recorded to judge again, and the requests and tokens of each model.
 
     off       no codalu: the word search and its judge; a file is judged whole
-    shadow    the search and its judge decide; units are judged one by one
+    outline   the search and its judge decide; units are judged one by one
     enforce   codalu and the sweep decide; units are judged one by one
 
 What to read from it, and what not: the times of two runs of one mode differed by a third
@@ -23,7 +23,7 @@ running, which is about the same work in the modes that judge unit by unit, and 
 for everything else, which is what the mode changes: the lookup with its judge or sweep,
 codalu's requests, and calu's own bookkeeping. Compare that second part, the requests and
 the units. `CALU_MEASURE_UNITS` sets how many
-functions are changed (8), `CALU_MEASURE_MODES` which modes run ("off,shadow,enforce").
+functions are changed (8), `CALU_MEASURE_MODES` which modes run ("off,outline,enforce").
 
 The sentence added to a doc comment only weakens the promise, so that the reviewer does
 not mark the changed unit itself; a marked unit has no users looked up.
@@ -319,11 +319,11 @@ async def test_measure_the_review_after_a_contract_change(
         monkeypatch.setattr(module, "run_bounded", counting(name, module.run_bounded, used))
     monkeypatch.setattr(codalu_link, "confined", plain)
     count = int(os.environ.get("CALU_MEASURE_UNITS", "8"))
-    modes = os.environ.get("CALU_MEASURE_MODES", "off,shadow,enforce").split(",")
+    modes = os.environ.get("CALU_MEASURE_MODES", "off,outline,enforce").split(",")
     tables: list[str] = []
     judge_requests: dict[str, int] = {}
     for mode in modes:
-        assert mode in ("off", "shadow", "enforce"), mode
+        assert mode in ("off", "outline", "enforce"), mode
         root = tmp_path / mode
         subprocess.run(["git", "clone", "-q", "--local", str(REPOSITORY), str(root)], check=True)
         lines = await reviewed(root, mode, checker_test_model, count, used)
@@ -331,5 +331,5 @@ async def test_measure_the_review_after_a_contract_change(
         judge_requests[mode] = used.get("judge", {}).get("requests", 0)
         tables += lines
     print("\n".join(tables))
-    if "enforce" in judge_requests and "shadow" in judge_requests:
-        assert judge_requests["enforce"] < judge_requests["shadow"], judge_requests
+    if "enforce" in judge_requests and "outline" in judge_requests:
+        assert judge_requests["enforce"] < judge_requests["outline"], judge_requests

@@ -1,8 +1,9 @@
 # Where the word search and Codalu give different users
 
 `Store.save` in `src/app/store.py` is the changed unit. Calu's word search finds every
-place that holds the word `save`. Codalu resolves each place. The tests of shadow mode
-(`tests/unit/test_codalu_shadow.py`) compare the two answers on this project.
+place that holds the word `save`. Codalu resolves each place. The tests of enforce mode
+(`tests/unit/test_codalu_enforce.py`) and of the honesty graph
+(`tests/unit/test_codalu_session.py`) use this project.
 
 | Unit | Word search | Codalu | Why |
 |---|---|---|---|

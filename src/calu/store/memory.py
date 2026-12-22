@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from calu.codalu.shadow import ShadowRow
 from calu.comments import Comment
 from calu.context.turns import TurnRecord
 from calu.protocol.messages import (
@@ -76,8 +75,6 @@ class MemorySessionStore:
     stored_sessions: list[SessionSummary] = field(default_factory=list)
     """What `recent_sessions` returns (a test sets it)."""
     comments: list[tuple[int, Comment, int | None]] = field(default_factory=list)
-    shadow_rows: list[ShadowRow] = field(default_factory=list)
-    """What `add_codalu_shadow` was given, oldest first."""
     client_tokens: list[tuple[str, str]] = field(default_factory=list)
     decided_with: dict[int, str | None] = field(default_factory=dict)
     write_sets: dict[int, dict[str, Any]] = field(default_factory=dict)
@@ -326,14 +323,6 @@ class MemorySessionStore:
         comment_id = next(self._ids)
         self.comments.append((comment_id, comment, turn))
         return comment_id
-
-    async def add_codalu_shadow(self, row: ShadowRow) -> None:
-        """Keep one comparison of the search and codalu in `shadow_rows`.
-
-        Args:
-            row: The comparison.
-        """
-        self.shadow_rows.append(row)
 
     async def load_history(
         self, claude_session_id: str | None = None, limit: int = 500

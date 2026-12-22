@@ -13,6 +13,8 @@ test-scenarios/
   codalu/       projects that Calu's Codalu integration reads (calu.codalu)
   dependents/   projects for the word search for the code that uses a changed unit
                 (calu.dependents)
+  honesty/      edits and whole changes for the honesty checker and the honesty review,
+                among them the signature change that has to stay fast (requirement 123)
   harness/      golden prompts, hook exchanges and session runs that pin behaviour
                 across the coding-harness refactoring
 ```

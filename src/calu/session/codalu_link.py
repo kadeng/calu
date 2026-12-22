@@ -38,7 +38,6 @@ from calu.codalu.binary import SHIPPED, locate
 from calu.codalu.lookups import Impact, Site
 from calu.codalu.scope import Scope, scope_of
 from calu.codalu.service import SHARED
-from calu.codalu.shadow import ShadowRow, compare
 from calu.codalu.sweep import Sweep, Swept, Target
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluError, CodaluUnusable
@@ -59,7 +58,6 @@ from calu.refindex.launch import confined
 from calu.refindex.model import ReferenceIndex, Referrers, Unit
 from calu.refindex.search import checkout_files
 from calu.session import dependents, events
-from calu.session.shared import log
 from calu.unit_texts import EditedUnits, OutlineUnit
 
 if TYPE_CHECKING:
@@ -272,8 +270,8 @@ async def _around(session: Session, checkout: Checkout) -> UnitsAround | None:
 class GraphUsers:
     """The users of a unit for the honesty graph: codalu's answer, else another index's.
 
-    The graph is a view and blocks nothing, so this index asks codalu also in shadow mode.
-    It brings the present view up to date before each question: another task of the
+    The graph is a view and blocks nothing, so this index asks codalu also in the mode
+    "outline". It brings the present view up to date before each question: another task of the
     session may have replaced the view since the last one.
     """
 
@@ -880,67 +878,6 @@ async def _rebound(session: Session, files: Sequence[ReviewFile]) -> tuple[list[
             await _failed(session, checkout, exc)
             failed.update(file.path for file, _local in entries)
     return found, failed
-
-
-async def _shadow(
-    session: Session,
-    checkout: Checkout,
-    change: ContractChange,
-    found: Dependents,
-    search_ms: float,
-) -> None:
-    """Record what codalu would have found for a changed unit, beside what the search found.
-
-    Only with `honesty.codalu.mode` "shadow", and only for a function, method or class: a
-    change of a file's top level is looked up through its importers, which the search
-    reads from the import statements themselves. Nothing here changes which units are
-    judged again. Never raises.
-
-    Side effects: those of `_ledger` and `_users`; stores one row
-    (`SessionStore.add_codalu_shadow`), also when codalu has no answer or failed. A
-    failure of codalu is noted (`_failed`). A row that cannot be stored is written to
-    calu's log and does not count as a failure of the session's store.
-
-    Args:
-        session: The session.
-        checkout: The changed unit's checkout.
-        change: The changed unit, with its file relative to the checkout's root.
-        found: What calu's search found for it.
-        search_ms: How long that took, in milliseconds.
-    """
-    if session.config.honesty.codalu.mode != "shadow" or not change.qualname:
-        return
-    try:
-        ledger = await _ledger(session, checkout)
-        if ledger is None:
-            return
-        row = ShadowRow(str(checkout.root), change.path, change.qualname, "no answer")
-        started = anyio.current_time()
-        try:
-            impact, swept = await _users(session, checkout, ledger, change)
-        except CodaluError as exc:
-            await _failed(session, checkout, exc)
-            row = replace(row, outcome="failed", problem=f"{type(exc).__name__}: {exc}")
-        else:
-            # A unit the language calls by convention stays "no answer": codalu's sites
-            # do not say who uses it, so there is nothing to compare.
-            if impact is not None and not _by_convention(change, impact):
-                row = compare(
-                    row.checkout,
-                    row.path,
-                    row.qualname,
-                    found.units,
-                    found.complete,
-                    search_ms,
-                    impact,
-                    (anyio.current_time() - started) * 1000,
-                    swept,
-                )
-        # Not through the recorder: a failed write there counts towards stopping the
-        # session, and shadow mode must not be able to do that.
-        await session.store.add_codalu_shadow(row)
-    except Exception:
-        log.exception("comparing codalu with the search failed")
 
 
 async def _outlines(

@@ -391,7 +391,7 @@ strictest."""
 COMMIT_ENFORCING: frozenset[HonestyMode] = frozenset({"enforce-commit", "enforce"})
 """The modes in which a commit needs a clean honesty state."""
 
-CodaluMode = Literal["off", "outline", "shadow", "enforce"]
+CodaluMode = Literal["off", "outline", "enforce"]
 """How far calu relies on codalu (`calu.codalu`), from not at all to fully."""
 
 
@@ -402,27 +402,19 @@ class CodaluConfig(ConfigModel):
     server. Its design is `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
     """
 
-    mode: CodaluMode = "outline"
-    """How far calu relies on codalu: `off`, `outline` (the default), `shadow` or
-    `enforce`.
+    mode: CodaluMode = "enforce"
+    """How far calu relies on codalu: `off`, `outline` or `enforce` (the default).
 
     `off` does not start codalu. An honesty review then judges every changed file whole.
 
     `outline`: codalu outlines the files of an honesty review, so that the review can
     judge a file unit by unit. calu's own search decides which code is re-checked after a
-    unit changed. codalu is not asked that question, and nothing is stored about it.
-
-    `shadow`: as `outline`, and codalu is also asked for the code that uses a changed
-    unit, beside calu's own search. The search still decides what is re-checked. calu
-    stores both answers, and `calu codalu shadow` reports them. This mode costs time and
-    model calls that change no result. It is for comparing the two before a switch to
-    `enforce`.
+    unit changed. It finds more places than there are, so more is re-checked.
 
     `enforce`: codalu also decides which code is re-checked after a function, method or
     class changed. calu's own search is used where codalu has no answer: for a file's
-    top-level code, for a language codalu does not read, and when it fails. Experimental.
-    Switch a project to it when `calu codalu shadow` shows no difference that is left
-    unexplained.
+    top-level code, for a language codalu does not read, and when it fails. codalu then
+    keeps the project in memory: about 200 MB for one of the size of calu's own.
 
     A session falls back to `off` when it finds no codalu program it can use, and says so
     when it starts. `install.sh` builds the program into calu's package, unless it is run
@@ -601,9 +593,8 @@ class HonestyConfig(ConfigModel):
 
     Off: every hit is re-checked. That is safe, but costs more.
 
-    With `honesty.codalu.mode` "shadow" this also allows one model call per changed unit
-    about the places codalu could not decide. Its result is stored for comparison and
-    changes nothing that is re-checked."""
+    With `honesty.codalu.mode` "enforce" this also allows one model call per changed unit
+    about the places codalu could not decide."""
     language_servers: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
     """Language servers by file extension, such as `{".rs": ["rust-analyzer"]}`.
 

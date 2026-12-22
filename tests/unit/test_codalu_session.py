@@ -35,7 +35,7 @@ repo = test_honesty_session.repo
 
 
 async def session_with(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, mode: CodaluMode = "shadow", binary: Path = FAKE
+    repo: Path, monkeypatch: pytest.MonkeyPatch, mode: CodaluMode = "outline", binary: Path = FAKE
 ) -> tuple[Session, Recorder, Path]:
     """Build a session whose codalu program is the scripted worker.
 
@@ -163,7 +163,7 @@ async def test_a_file_codalu_does_not_read_costs_the_other_files_nothing(
     copy_scenario("codalu/users_in_other_languages", repo)
     monkeypatch.setattr(codalu_link, "confined", plain)
     session, rec, _store = await session_on(
-        repo, [], mode="track", codalu=CodaluConfig(mode="shadow", binary=str(BINARY))
+        repo, [], mode="track", codalu=CodaluConfig(mode="outline", binary=str(BINARY))
     )
     session.checkouts.refresh()
     rust = (repo / "src/c.rs").read_text("utf-8")
@@ -242,7 +242,7 @@ async def test_the_graphs_users_are_codalus_sites(
     copy_scenario("codalu/search_and_codalu_differ", repo)
     monkeypatch.setattr(codalu_link, "confined", plain)
     session, _rec, _store = await session_on(
-        repo, [], mode="track", codalu=CodaluConfig(mode="shadow", binary=str(BINARY))
+        repo, [], mode="track", codalu=CodaluConfig(mode="outline", binary=str(BINARY))
     )
     session.checkouts.refresh()
     users = codalu_link.GraphUsers(session, session.checkouts.main, SearchIndex(repo))
@@ -272,7 +272,7 @@ async def test_the_honesty_graph_draws_the_callers_codalu_finds(
     copy_scenario("codalu/search_and_codalu_differ", repo)
     monkeypatch.setattr(codalu_link, "confined", plain)
     callers: dict[str, set[str]] = {}
-    for mode in ("shadow", "off"):
+    for mode in ("outline", "off"):
         session, _rec, _store = await session_on(
             repo, [], mode="track", codalu=CodaluConfig(mode=mode, binary=str(BINARY))
         )
@@ -282,6 +282,6 @@ async def test_the_honesty_graph_draws_the_callers_codalu_finds(
         callers[mode] = {node.id for node in graph.nodes if node.state == "caller"}
         await codalu_link._close(session)
     far, warm = "src/app/far.py:through_an_alias", "src/app/client.py:warm"
-    assert far in callers["shadow"] and warm not in callers["shadow"]
+    assert far in callers["outline"] and warm not in callers["outline"]
     assert far not in callers["off"] and warm in callers["off"]
-    assert "src/app/client.py:keep" in callers["shadow"] & callers["off"]
+    assert "src/app/client.py:keep" in callers["outline"] & callers["off"]

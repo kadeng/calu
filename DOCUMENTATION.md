@@ -2769,12 +2769,14 @@ this whenever code honesty is on (`honesty.dependents`, on by default):
    new method. `def hello()` that becomes `def hello(name="World")` and prints the same
    text without an argument is one. A changed default, a new required parameter or another
    behaviour of an existing call is not.
-   One body is compared as well: the code of a module that does something when the module
-   is imported (a call, a loop, an assignment to something outside the module). When it
-   changes, the files that import the module are to judge again.
-2. After the edit, Calu searches the project's files of the same language for the unit's
-   name. A model then drops the hits that do not use the unit.
-3. The function, method or class around each remaining hit is **to judge again**. The state
+   The top-level code of a file is a unit too. When the checker says that a module does
+   something else on import now, the files that import it are to judge again. A function that
+   uses a changed constant, import or attribute from the lines around it is to judge again as
+   well.
+2. After the edit, Codalu names the places that use the unit, and a model sorts the ones it
+   can't decide. Where Codalu has no answer, Calu searches the project's files of the same
+   language for the unit's name, and a model drops the hits that do not use the unit.
+3. The function, method or class around each remaining place is **to judge again**. The state
    is not clean while such code exists.
 4. An honesty review judges it: it sees the code with the unit's contract before and now. A
    checked edit of the file also settles the item. If the contract goes back to what it was, nothing
@@ -2789,17 +2791,17 @@ code that names it. That code has to say what the function does. The receiver is
 its documentation says that it calls what it is given.
 
 The search costs time after an edit that changes a signature or a doc comment; other edits
-do not wait. Measured on Calu's own code with Claude Haiku as the model: 2.9 s for the
-median unit, 17 s or more for one unit in ten, and 50 s for the slowest (a method whose
-name is common in the project, `request`).
+do not wait. On Calu's own code with Claude Haiku as the model, a function that Codalu can
+follow takes about a second, and the first one in a session about three. A method with a common name such as `line` or `wait`
+took 12 to 28 s, because the model first sorted 60 to 250 undecided places.
 
 **In any language.** The mechanism does not depend on a language, and a unit is the same
 everywhere: a function, a method or a class, and a file only as a module or script, for its
-top-level code. In Python, Calu compares the definitions of the edited file itself and
-names the function around each use. In every other language the honesty checker of the
-edit names the units whose contract changed, and Codalu's outline of a file names the
-function, method or class around each use. So a changed function makes the functions that
-use it to judge again, not the other functions of the same files. Codalu reads Python,
+top-level code. Calu itself knows no language. Codalu names the units of a file with their
+signatures and doc comments, and Calu compares the two texts before and after an edit. The
+honesty checker of the edit also names a unit whose contract changed in another way, or says
+that a new signature changes nothing for the callers. So a changed function makes the
+functions that use it to judge again, not the other functions of the same files. Codalu reads Python,
 TypeScript, JavaScript and Rust. In a language it does not read, and without Codalu, the
 unit around a use is not known, and the file that uses the changed unit is judged again as
 a whole.
@@ -2832,20 +2834,16 @@ in milliseconds. The setting `honesty.codalu.mode` says how far a session relies
 | `honesty.codalu.mode` | Outlines of files | The code that uses a changed unit |
 |---|---|---|
 | `off` | none: with `honesty.judging` "units" every changed file is judged as one unit | the search described above |
-| `outline` (the default) | from Codalu | the search described above. Codalu is not asked |
-| `shadow` | from Codalu | the search described above decides. Codalu is asked the same question, and Calu stores both answers. This costs time and model calls that change no result; it is for comparing the two before a switch to `enforce` |
-| `enforce` (experimental) | from Codalu | Codalu decides. The search described above answers where Codalu has no answer |
+| `outline` | from Codalu | the search described above. Codalu is not asked |
+| `enforce` (the default) | from Codalu | Codalu decides. The search described above answers where Codalu has no answer |
+
+In `enforce` mode Codalu keeps the project in memory. For Calu's own repository that's about
+200 MB per checkout, and the first question takes about two seconds.
 
 Calu looks for the Codalu program inside its own package. The install script builds it and
 puts it there ([Installation](#installation) says what that needs and how to skip it).
 An installation without the program behaves as with `off`: each session says so in one
 warning when it starts, and `calu config set honesty.codalu.mode off` ends the warning.
-What the sessions stored in shadow mode is read with:
-
-```bash
-calu codalu shadow --explain
-```
-
 A checkout of Calu's repository can name a program it built itself instead:
 
 ```bash
@@ -2868,25 +2866,13 @@ Codalu parses files that Claude writes, so Calu starts it with as little as it n
   it cannot, Codalu runs without a sandbox, and Calu's log has one line per project
   directory that says so and why ("codalu reads … without a sandbox").
 
-`calu codalu shadow` reads what the sessions stored in shadow mode: one row per lookup, so
-a unit whose contract changed once can have two, one from the edit and one from its
-review. It prints totals, not the single rows: how many
-units each side would send to review per changed unit, how long each took, and the units to
-explain: units the search found that Codalu would not have sent to review. With `--explain`
-it lists them with what was held against each. "ruled out" means Codalu saw the place and
-decided it uses something else. "defines the name" means the search hit the definition of
-another unit with the same name. "no site" means Codalu saw no use there at all, and those
-are the ones to look at before a project relies on Codalu.
-
 Codalu answers "unknown" for a place where it cannot tell what is used, such as a call on a
 value without a type. A changed unit can have hundreds of such places. With
-`honesty.dependents_judge` on, shadow mode puts them to a model in one listing, as a person
-skims the result of a search: two lines around each place, grouped by file and function.
-The model may dismiss a place only because the shown lines prove that the code there uses
-something else. This is the sweep. It uses `honesty.reviewer_model` and costs one model
-call per changed unit that has such places. In shadow mode its result is only stored. A
-unit the search found and the sweep would take out of review is listed as "dismissed by the
-sweep", and these too have to be looked at before a project relies on Codalu.
+`honesty.dependents_judge` on, Calu puts them to a model in one listing, as a person skims
+the result of a search: two lines around each place, grouped by file and function. The model
+may dismiss a place only because the shown lines prove that the code there uses something
+else. This is the sweep. It uses `honesty.reviewer_model` and costs one model call per changed
+unit that has such places.
 
 In `enforce` mode Codalu's answer decides which code is judged again after a function,
 method or class changed:
@@ -2933,9 +2919,12 @@ the next review asks again.
 
 Limits:
 
-- Outside Python a contract change made by a shell command is not followed. In a language
-  Codalu does not read, and without Codalu, a file that uses a changed unit is judged again
-  as a whole.
+- In a language Codalu does not read, and without Codalu, a contract change made by a shell
+  command is followed only when the review names it, and a file that uses a changed unit is
+  judged again as a whole.
+- A function relies on the constants and imports of its file, and a method on the attributes
+  of its class. Calu finds these by their names. A heading or a list item that alone changes
+  inside a long text constant is taken for a comment and not followed.
 - Calls from another language are not followed, nor are entries in configuration files
   such as the scripts of `pyproject.toml`.
 - The search does not follow a name that reaches the unit through a second file (a

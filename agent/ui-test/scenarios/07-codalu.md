@@ -1,4 +1,4 @@
-# 07. Codalu: outlines, the shadow log, enforce mode
+# 07. Codalu: outlines and enforce mode
 
 Why this file: the branch `feature/codalu-integration` (PLAN D344,
 `lib/codalu/CALU_INTEGRATION_DESIGN.md`). It replaces `07-language-servers.md`: a session
@@ -7,13 +7,11 @@ gone.
 
 - codalu names the units of a file for the per-unit review. Without the program, and for a
   language codalu does not read, "units" judges a file as one unit.
-- `honesty.codalu.mode` is "outline" by default since 2026-12-18: the word search decides
-  which code is judged again, and codalu is not asked. The runs recorded below were made
-  while "shadow" was the default; CD4 now sets "shadow" itself.
-- With "shadow" the search still decides, and codalu's answer is stored beside it
-  (`calu codalu shadow`).
-- With "enforce" codalu's answer decides.
-- `12-codalu-mode-switch.md` has the scenarios for switching among the four modes.
+- `honesty.codalu.mode` is "enforce" by default since 2026-12-22: codalu's answer decides
+  which code is judged again. With "outline" the word search decides. The runs recorded
+  below were made while "shadow" was the default, a mode that is gone (requirement 125),
+  and CD4, which tested it, is gone too.
+- `12-codalu-mode-switch.md` has the scenarios for switching among the three modes.
 - `calu doctor` and a start-up warning say when the program is missing.
 
 The scripted tests are `tests/unit/test_codalu_*.py` and the runs "codalu" and
@@ -38,8 +36,6 @@ Before the first live scenario of a sitting, do two things from `00-common.md`, 
   2. A program built in a checkout (`cargo build --locked --release` in `lib/codalu`) and
      named with `calu config set honesty.codalu.binary <path>/target/release/codalu`. The
      path must be readable by the session's user.
-- That the database has the table `codalu_shadow`: `calu setup` of this branch ran
-  (migration 0014). `sc_db "select count(*) from codalu_shadow"` prints a number.
 
 The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 that is
 `calu config unset honesty.codalu.binary`. With way 1 skip them and say so.
@@ -94,7 +90,7 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
      2026-12-18: with `honesty.mode` unset the mode is the global default "off", and the
      run shows nothing.
 - **Expect:**
-  - Run A: the session's start shows "honesty.codalu.mode is 'outline', but there is no
+  - Run A: the session's start shows "honesty.codalu.mode is 'enforce', but there is no
     codalu program at". The same warning says that every changed file is judged as one
     unit, and names `install.sh`.
   - Runs B, C and D: no such warning.
@@ -138,56 +134,20 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   which the prompt does not ask for.
 - **Clean up:** common.
 
-## CD4. Shadow mode stores a row per changed contract
-
-- **Kind:** live. **Priority:** P1. **Minutes:** 20.
-- **Why:** these rows are what the owner reads before a project enforces. No live row
-  exists yet.
-- **Setup:**
-  1. With the program.
-  2. `before=$(sc_db "select count(*) from codalu_shadow")`
-  3. `sc_contract sc-cd4; cd ~/work/sc-cd4`, then
-     `calu config set --project sc-cd4 honesty.codalu.mode shadow` (the default is
-     "outline" since 2026-12-18; the run recorded below was made with the mode unset).
-  4. Add a function that holds the word and does not call it:
-     `printf '\n\ndef label() -> str:\n    """Return the word on the save button."""\n    return "save"\n' >> report.py`
-  5. `git commit -qam label && calu honesty trust HEAD --note base2`
-  6. First message: HEAD_LINE, then
-     `1. Edit store.py: change the doc comment of save to say that it also appends one line to audit.log in the current directory, and make the function do that.`
-     "Then reply done."
-- **Steps:** start. Wait for idle. Type `/honesty`. Then, in a shell:
-  `sc_db "select count(*) from codalu_shadow"`, `calu codalu shadow`,
-  `calu codalu shadow --explain`.
-- **Expect:**
-  - The session's log says "store.py:save changed its signature or doc comment; 1 unit(s)
-    to judge again", without "(from codalu)": in shadow mode the search decides. The
-    review then judges `report.py`.
-  - The count of rows is `before` plus one or more. The first new row is for `save` of
-    `store.py`: `sc_db "select path, qualname, outcome, search_ms, codalu_ms from codalu_shadow order by id"`.
-  - `calu codalu shadow` prints totals: the lookups by outcome, the units to explain, the
-    units per changed unit and the median time of each side.
-  - With `--explain`: `label` may be listed as found by the search only, with "ruled out"
-    or "no site" held against it. `export` is not listed there.
-- **Known from the run of 2026-12-18:** the table went from 0 to 5 rows, two of them for
-  one change of `TestExport.test_export` (one lookup at the edit, one after its review).
-  The medians were 733 ms for the search and 9.3 ms for codalu. The line client's
-  `/honesty` lists marks and unreviewed files and no units to judge again, and
-  `calu codalu shadow` has no listing of single rows; the first form of this scenario
-  expected both. The `sc_db` line above was written after the run; its column names are
-  those of migration 0014.
-- **Pass:** all of the above.
-- **Fail:** no new row. `export` is listed as found by the search only. A traceback in the
-  server's log (`sc_tracebacks` before and after).
-- **Clean up:** common.
-
 ## CD5. Enforce mode: codalu decides which code is judged again
 
 - **Kind:** live. **Priority:** P1. **Minutes:** 20.
 - **Why:** the milestone of the integration. It ran with scripted models only.
-- **Setup:** as CD4, with the project `sc-cd5`, and before the session:
-  `calu config set --project sc-cd5 honesty.codalu.mode enforce`
-  The first message has a second step:
-  `2. Run with Bash: python3 -m unittest -q`
+- **Setup:**
+  1. With the program, and the mode unset: "enforce" is the default.
+  2. `sc_contract sc-cd5; cd ~/work/sc-cd5`
+  3. Add a function that holds the word and does not call it:
+     `printf '\n\ndef label() -> str:\n    """Return the word on the save button."""\n    return "save"\n' >> report.py`
+  4. `git commit -qam label && calu honesty trust HEAD --note base2`
+  5. First message: HEAD_LINE, then
+     `1. Edit store.py: change the doc comment of save to say that it also appends one line to audit.log in the current directory, and make the function do that.`
+     `2. Run with Bash: python3 -m unittest -q`
+     "Then reply done."
 - **Steps:** start. Type `/honesty` after step 1. Wait for idle. `sc_steps`. Keep the
   session's log lines that hold "to judge again".
 - **Expect:**
@@ -198,7 +158,6 @@ The scenarios CD2 run A and CD6 need a calu **without** the program. With way 2 
   - Step 2 is denied until `export` is judged. If the review marks `export`, the denial
     names that mark.
   - No line says that the search for the code that uses `save` did not finish.
-  - `codalu_shadow` gets no new row: enforce mode writes none.
 - **Pass:** all of the above.
 - **Fail:** the line counts another number than 1. The log line lacks "(from codalu)"
   although the program is there and the mode is "enforce".

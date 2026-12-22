@@ -350,10 +350,10 @@ avoids that:
 - **Callers are re-checked only when a contract changes.** A change inside a function's
   body that keeps its promise does not touch its callers. Neither does a change that only
   adds something, like a new optional parameter.
-- **The search for callers is narrowed in steps.** A plain text search finds every place
-  that mentions the name. A small model then drops the places that do not really call the
-  changed code. Codalu, a program that reads the code itself, can take over this step
-  (`honesty.codalu.mode` "enforce", experimental).
+- **The search for callers is precise.** Codalu, a program that reads the code itself, names
+  the callers within milliseconds. A small model looks only at the places Codalu can't decide.
+  Without Codalu, a plain text search finds every place that mentions the name, and the model
+  drops the ones that do not really call the changed code.
 - **It stops early.** Once a caller's documentation covers the new behaviour, its own
   callers are not checked.
 

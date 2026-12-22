@@ -51,6 +51,29 @@ need only `honesty.judging` "units", which is the default once honesty is on.
 | 6 | **An undo with git after edits judged at the gate goes unnoticed.** The callee is changed, the caller gets a mark, then `git checkout -- callee`: the mark stays, and `/honesty-review` keeps it. The other way round, an adapted caller is wrong after the undo and nobody notices. | gate verdicts record no settled content | no |
 | 7 | **A changed constant far down in a file isn't followed.** Module texts are compared by their first 12 lines. The other way round, a reworded module comment sent all 34 functions of a file to review because of shared words such as "the". | `unit_ledger.head`, `honesty.add_recheck` | the first half |
 
+What became of them on `feature/honesty-review-fixes` (2026-12-22, PLAN D358):
+
+| # | State | How |
+|---|---|---|
+| 1 | fixed | For a unit that only one of the two states has, only the places that surely use it count. The review looks up the users of a new or removed unit anyway, with the filters (scenario `test-scenarios/codalu/new_member`) |
+| 2 | fixed | After a write during the lookup calu asks again, up to 5 times. How evenly the sweep sorts was measured again: see below |
+| 3 | fixed | Every answer that arrived counts, also about single units. The next review asks only what is left. Two reviews in a row without progress go to a person |
+| 4 | fixed | A review with nothing to judge ends the requirement. A failed lookup is kept and repeated by the next review, and only its checkout needs one |
+| 5 | fixed | Such a unit does not count while its file is gone. A renamed file is reviewed, although its content was verified |
+| 6 | open | Left for later by the owner's decision, because it costs one contract question per undone file |
+| 7 | fixed | codalu says which names a unit binds, and only they count, not every word. The excerpts of two texts begin at the difference and carry a hash of the whole text (scenario `test-scenarios/codalu/changed_names`) |
+
+The sweep on calu's own code, 8 runs per unit with Haiku. "Left" are the units to judge again:
+
+| Changed unit | Undecided places | Left per run | Seconds per run |
+|---|---|---|---|
+| `ConversationRow.line` | 60 | 19 to 36 (19 in every run) | 12 to 24 |
+| `Pause.wait` | 248 | 177 to 185 | 10 to 28 |
+| `UnitLedger.plan` | 10 | 12 to 21 (12 in every run) | 2 to 7 |
+
+A place the sweep keeps costs a request and hides nothing, so the spread is a matter of cost. The
+time is not: a person waits 10 to 28 s after such an edit.
+
 The reviewer's proposals:
 
 | # | Remedy | Effort |

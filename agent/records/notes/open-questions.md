@@ -19,6 +19,7 @@ paragraph; `PLAN.md` D346):
 
 - The default of `honesty.codalu.mode` is a fourth value, "outline": codalu for the
   outlines, the word search decides, nothing is recorded. "shadow" is for testing.
+  (Changed on 2026-12-22, requirement 125: "shadow" is gone and "enforce" is the default.)
 - `install.sh` and the Rust toolchain: "As mentioned, implement that." The owner did not
   correct Claude's reading, so it is what gets built: `install.sh` uses the `cargo` on the
   path when that one can build codalu at the pinned version (with rustup it fetches the

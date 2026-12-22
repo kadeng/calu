@@ -624,9 +624,8 @@ async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_p
             # found that saving "—" was refused for every such dropdown).
             assert re.findall(r'<option value="([^"]*)" (selected)?>', select) == [
                 ("off", ""),
-                ("outline", "selected"),
-                ("shadow", ""),
-                ("enforce", ""),
+                ("outline", ""),
+                ("enforce", "selected"),
             ]
             # A setting that may be empty keeps its empty entry.
             start = page.index('name="claude.effort"')
@@ -635,7 +634,7 @@ async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_p
                 "",
                 "selected",
             )
-            for mode in ("shadow", "enforce", "off"):
+            for mode in ("outline", "enforce", "off"):
                 await client.post("/settings", data={"honesty.codalu.mode": mode})
                 assert (await admin.settings(db))["honesty"]["codalu"] == {"mode": mode}
                 page = (await client.get("/settings")).text
@@ -650,7 +649,7 @@ async def test_the_codalu_mode_is_chosen_among_its_four_values_on_the_settings_p
             assert (await admin.settings(db)).get("honesty", {}).get("codalu", {}) == {}
             page = (await client.get("/settings")).text
             start = page.index('name="honesty.codalu.mode"')
-            assert '<option value="outline" selected>' in page[start : start + 600]
+            assert '<option value="enforce" selected>' in page[start : start + 600]
     finally:
         await conn.close()
 

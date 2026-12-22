@@ -31,6 +31,10 @@ names are its headings.
 
 | What | When | Detail |
 |---|---|---|
+| Fold `honesty.judging` "edits" and "units" into one way of judging, which picks the cheaper form of the requests. "Let's defer folding edits and units mode, we can plan it but lets simplify and test first." | 2026-12-22 | Requirement 125; the proposal is in `PLAN.md` D359 |
+| calu parses no code. Left: `calu.checkers.symbols`, `calu.callees`, the parsing parts of `calu.dependents` (`contract_changes` and `import_time_code` have no caller any more), `refindex/search.py` and `HonestyState._definitions`. They serve the word search, the honesty graph and stale marks | 2026-12-22 | Requirement 124, `PLAN.md` D358 |
+| The sweep takes 10 to 28 s for a method with a common name. Not tried: a lower thinking effort, several smaller requests at the same time | 2026-12-22 | `honesty-review-2026-12-22.md`, section 2 |
+| Finding 6 of the honesty review: an undo with git after an edit judged at the gate goes unnoticed | 2026-12-22 | Same note |
 | No edit is applied in a worktree while its honesty review runs: the permitted edits of an agent's response are applied before the review starts, and that agent's edits wait until it ends. Then no review stacks up behind another, and the hold after a failed review can go from 60 s to 3 s, which the owner asked for first | 2026-12-18 | Requirement 113. `change-review-design.md`, section 16, has the intended behaviour and what the assumption of one writing agent per worktree leaves out. Until it is built, `review_runs.REVIEW_RETRY_S` stays 60 s |
 | Human diffs have to work: the owner's own saves in VSCode did not show up as diffs (PLAN D253). "Human diffs will have to work in the end, this needs to be a todo item. Not in this workstream, though." | 2026-12-18 | Requirement 113 (Q27). Not diagnosed. Still unknown: which file, which VSCode folder, and whether a session was attached. An earlier offer: a log line per save that says why a save was not recorded |
 | Subagent task notifications and result handbacks shown as formatted text, not as XML; the whole context after a compaction stays visible | 2026-11-27 | Record, "Backlog (the owner, 2026-11-27): subagent messages as formatted text" |
@@ -96,7 +100,6 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   - The log says how many units are to judge again after a contract change and never
     which. The line client's `/honesty` lists marks and unreviewed files, no units to
     judge again. In enforce mode nothing stores which units codalu named.
-  - `calu codalu shadow` prints totals and has no listing of single rows.
   - `uitest/setup-demo.sh --no-vscode` does not stop the real server of
     `setup-real.sh`; `setup-real.sh --stop-server` does.
   - In the desktop `calu-uitest-3`, `setup-real.sh` switched Claude Code's sandbox on

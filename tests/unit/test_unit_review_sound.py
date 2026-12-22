@@ -549,7 +549,7 @@ def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
     Yields:
         A function that sets a session up for the run. For "stand-in" it is
         `with_outline`, which outlines Python text with Python's own parser and needs no
-        codalu program. For "codalu" it switches `honesty.codalu.mode` to "shadow" with
+        codalu program. For "codalu" it switches `honesty.codalu.mode` to "outline" with
         the built program, for "codalu-enforce" to "enforce".
     """
     if request.param == "stand-in":
@@ -591,7 +591,7 @@ def outlined(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
         """
         monkeypatch.setattr(codalu_link, "confined", plain)
         monkeypatch.setattr(codalu_link, "_outlines", counted)
-        mode = "enforce" if request.param == "codalu-enforce" else "shadow"
+        mode = "enforce" if request.param == "codalu-enforce" else "outline"
         session.config.honesty.codalu = CodaluConfig(mode=mode, binary=str(CODALU))
 
     yield use_codalu

@@ -16,10 +16,10 @@ that one can be exchanged for another (the owner's requirement 52):
 Both follow one rule: they never answer "nothing refers to this" merely because they know
 nothing. What they cannot decide is reported as unclear, and a checker reads those places.
 
-This index is what a session asks where codalu has no answer, and what shadow mode
-compares codalu with (`calu.session.codalu_link`). The package also holds the client for a
-language server (`lsp.py`, `servers.py`), which no session uses at present, and the way a
-helper program is started in a sandbox (`launch.py`), which codalu uses too.
+This index is what a session asks where codalu has no answer (`calu.session.codalu_link`).
+The package also holds the client for a language server (`lsp.py`, `servers.py`), which no
+session uses at present, and the way a helper program is started in a sandbox (`launch.py`),
+which codalu uses too.
 
 Importing this package does not load a model library. `judge` and `combined` use Pydantic
 AI; import them by their module names.
