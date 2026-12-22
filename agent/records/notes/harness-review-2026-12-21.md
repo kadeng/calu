@@ -220,7 +220,10 @@ settings holds 59 of about 150 settings.
 
 ## 6. What became of each finding
 
-All 38 are fixed on the same branch, in five commits:
+All 38 are fixed on the same branch, except for one half of R33: decoding can't fail a step any
+more, but a call is still decoded again wherever somebody asks. That costs about 20 µs a time, and
+0.7 ms for a command that names `scheduled_tasks.json`. A cache would have to follow every copy of
+a step, which isn't worth it for one or two milliseconds per step. The commits:
 
 | Commit | Closes |
 |---|---|

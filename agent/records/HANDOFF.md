@@ -33,7 +33,7 @@ Requirement 119, PLAN D353, branch `feature/harness-abstraction`. `origin` has i
 owner's go, as does the merge to `main`.
 
 Gemini Neon built the three phases. The review found 38 defects
-(`agent/records/notes/harness-review-2026-12-21.md`), and all are fixed. Section 6 of that note
+(`agent/records/notes/harness-review-2026-12-21.md`), and all but half of R33 are fixed. Section 6 of that note
 says which commit closes which, what changed that a user might notice, and what is still open.
 `test-plan.md`, section BB, has the test runs.
 
