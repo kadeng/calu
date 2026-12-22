@@ -976,9 +976,9 @@ with install.sh, `sudo calu uninstall`, then the quickstart.
 
 Not yet run with the one login: the rootbox tests (`docker exec calu-rootbox rootbox-tests`,
 needs a root box), the Cua GUI runs of both plugins and the pane, checklist item 53 of
-`docs/TESTING.md` (the password experience in every front end). server1, the owner's WSL
+`docs/TESTING.md` (the password experience in every front end). The owner's server, their WSL
 machine and the Cua desktop need `calu setup` once (the Cua desktop's demo store was
-converted by `uitest/setup-demo.sh`); server1 also a restart of `calu serve --sudo`.
+converted by `uitest/setup-demo.sh`); the server also a restart of `calu serve --sudo`.
 
 State on 2026-11-24 before that: everything up to `9656f41` is pushed and CI is green.
 Built on 2026-11-22/24 (PLAN D256-D264): subagent task review (D256); Claude Code's own
@@ -988,7 +988,7 @@ Pydantic AI (D258); the fixed `system/disclosure.md` part (D259); `/trust`, `/tr
 shared with VSCode (`extensions/vscode/src/host/`, D261) and its short/wide layouts (D263);
 the trace final pass waits for blocks still being redacted (D262); `install.sh` (D264).
 The VSCode integration tests (Docker) and a Cua run of VSCode, PyCharm and the pane passed
-after D261/D263. server1 (192.0.2.10, SSH port 22022, root mode) still runs an older
+after D261/D263. The owner's server (root mode) still runs an older
 calu: the owner reinstalls with `curl -fsSL .../install.sh | sudo bash` and restarts
 `calu serve --sudo`; its checkers need `sudo calu config models auto` (the API key is in
 `/etc/calu/.env`).
@@ -1009,13 +1009,11 @@ says None means "look it up on PATH", but the SDK runs its bundled CLI first.
 
 **Waiting for the owner** (he does these himself; he types every password):
 
-- server1: reinstall (`curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash`),
+- The owner's server: reinstall (`curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash`),
   `sudo calu setup` once (converts root's old logins; it asks the earlier admin password), restart `calu serve --sudo` in the screen session `calu` (it asks the user password),
   `sudo calu config models auto` (the roles still name `claude:haiku`, which no longer exists:
   every check escalates until then; the key is in `/etc/calu/.env`, mode 600, root's),
   rebuild/reinstall the `.vsix` in VSCode Remote-SSH, try `calu web --sudo` and the pane.
-  From this machine, `ssh server1` needs `-o HostName=192.0.2.10 -o
-  HostKeyAlias=server1` (the local `~/.ssh/config` entry has the port but no HostName).
 - The "operator password" prompt of `calu sessions` that confused him is gone with D265.
 - Human diffs did not show up for him (PLAN D253): not diagnosed; he was asked which file,
   which VSCode folder and whether a session was attached, and offered per-save logging of the
@@ -1057,7 +1055,7 @@ named one file of two). The same misses existed before the disclosure part (D259
 **Rules learned in this session:**
 
 - **Never write the owner's passwords into any file, commit or prompt.** The auto-mode
-  classifier blocked a push that had his server1 password in `NEXT_STEP.md`; it was
+  classifier blocked a push that had the password of their server in `NEXT_STEP.md`; it was
   removed before anything was committed.
 - The owner wants each change committed and pushed, then CI checked; tests may run in
   parallel and in the background.
