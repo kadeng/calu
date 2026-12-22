@@ -1,7 +1,8 @@
 # Calu's own coding harness on Pydantic AI
 
-Design for Phase 3 of requirement 119 (2026-12-21). Status: **implemented and passed Gate 3**
-on `feature/harness-abstraction` (`9b73dcaf`, `test-plan.md` §BA). It builds on the harness
+Design for Phase 3 of requirement 119 (2026-12-21). Status: **implemented** on
+`feature/harness-abstraction`. The review of the branch (`harness-review-2026-12-21.md`) changed
+parts of it; sections 1 to 7 say what the code does now. It builds on the harness
 abstraction in `harness-abstraction-design.md` (which runs Claude Code, Antigravity CLI, and
 calu's own Pydantic AI harness behind `calu.harness.api`).
 
@@ -17,7 +18,7 @@ With Claude Code and `agy`, calu sits *outside* the agent's tool loop:
 
 - Claude Code talks over `stream-json` and runs our gate inside SDK hook callbacks with a
   900-second timeout budget.
-- `agy` runs an external `calu-hook` subprocess (~68 ms per event) and needs a second ACP
+- `agy` starts a hook program of ours for every event (about 70 ms) and needs a second ACP
   permission gate (`"toolPermission": "strict"`) because user hooks fail open.
 
 When calu owns the agent loop, every tool is an async Python function inside calu's process.
@@ -114,21 +115,24 @@ Getting the ordering right prevents lock races and spurious chat messages:
 
 Because the 5 file tools run inside calu's process (outside `bwrap`), every path is confined to
 `workspace.resolve()` before opening:
-- Resolve symlinks on existing paths (and on the deepest existing ancestor for `write_file`) and
-  reject any path escaping `workspace.resolve()` or landing inside `calu_private_dirs()`.
-- Enforce bounded reads (`MAX_READ_BYTES = 256 KiB`, `MAX_GLOB_RESULTS = 500`, `MAX_GREP_HITS = 200`)
-  and reject non-UTF-8 binary files cleanly.
-- Run regex matching in `grep_files` inside a short-timeout worker subprocess (reusing
-  `calu.checkers.tools`'s bounded pattern approach) so catastrophic regex backtracking cannot
-  freeze calu's event loop or heartbeats.
+- Resolve every link and reject a path that leaves the project or lands in one of calu's own
+  directories (`confine_path`).
+- **A search reads exactly the files the rules were shown.** The rule engine lists the files a
+  search reads without the ones git ignores. When `grep_files` walked everything instead, it
+  printed a `.env` that `read_file` has to ask for. So `glob_files` and `grep_files` take their
+  files from the same function (`calu.checkers.search.searched_files`) and skip symbolic links.
+- Reads are bounded: 256,000 characters of a file, 500 names, 200 matching lines. A file that
+  isn't UTF-8 text is refused.
+- `grep_files` matches in a small program of its own (`grep_child.py`) that's killed after 10 s,
+  so a regular expression that backtracks forever can't freeze calu.
 
 ## 4. Sandboxing shell commands (`sandbox.py`)
 
 `shell` runs `/bin/bash --noprofile --norc -c <command>` (never `-l`, which would source login
 profiles and re-export stripped API keys!). Environment construction strips
-`PROVIDER_KEYS | CALU_SECRET_ENV | {"ANTHROPIC_API_KEY", "BASH_ENV"} | hidden_env` (and
-validates `pass_env` so secret variable names cannot be passed through) and always sets
-`CALU_INSIDE_SESSION=1`.
+`PROVIDER_KEYS | CALU_SECRET_ENV | {"ANTHROPIC_API_KEY", "BASH_ENV"} | hidden_env` and always
+sets `CALU_INSIDE_SESSION=1`. AWS credentials stay, as they do for Claude Code; `hidden_env`
+takes them out.
 
 When `pydantic_ai.sandbox` is True, `sandbox_prefix(workspace, network=...)` builds a bubblewrap
 command with mounts in strict order:
@@ -143,37 +147,43 @@ command with mounts in strict order:
 4. `--unshare-pid --unshare-ipc --die-with-parent --new-session`, plus `--unshare-net` when
    `sandbox_network` is False, and `--chdir <ws>`.
 
-Probed once per runner with the actual prefix. If `bwrap` cannot start and
-`sandbox_fail_if_unavailable` is True, `shell` refuses the command with a clear error. When
-running unsandboxed (`sandbox=False` or `sandbox_fail_if_unavailable=False`), the child starts
-in its own process group (`start_new_session=True`) and timeout / `interrupt()` kills the entire
-process group (`os.killpg`) so no orphan subprocess holds pipes open.
+calu tries the real prefix once per runner. If `bwrap` can't start, every command is refused
+with the reason, and the agent is told to tell the user. There's no setting for "run without a
+sandbox if it doesn't work": with one, a session ran unprotected while the checkers were told
+otherwise. `sandbox = false` is the way to run without it, and the checkers then read that there
+is none. A Docker container that masks `/proc` is a place where `bwrap` can't start.
+
+A command has a process group of its own, which is killed as a whole when its time is up or the
+turn is interrupted. Of its output calu keeps the first 8 KB and the last 24 KB, however much it
+prints.
+
+**The project's network policy.** "full" opens the network, "none" and "proxy" close it, and
+without a policy `sandbox_network` decides. "proxy" can't be done here, because this harness has
+no filtering proxy, and closing is the safe reading of it.
 
 ## 5. Agent loop, notes, steering, compaction, and interrupts (`loop.py`)
 
-- **Sequential turn worker** driven by `send(text, priority, images)` and `send_note(text)`:
-  - `send(text, "later", images)` appends to the turn queue; `send(text, "next", images)`
-    pushes to the front of the turn queue. When dispatched, emits
-    `UserInput(text=text, source="user", uuid=prompt_uuid)` and runs `CodingAgent` with the
-    current `message_history`.
-  - `send_note(text)`: when idle, starts a turn delivering `text` as a framed automatic note in
-    a `UserPromptPart` (required by Anthropic/Bedrock/Gemini, which reject requests with no
-    trailing user-role message after a `ModelResponse`) and emits
-    `UserInput(text=text, source=NOT_FROM_USER)` (never `"user"`!). When busy, queues `text`
-    at the front of the turn queue with `source=NOT_FROM_USER` so it delivers immediately after
-    the active turn and emits `UserInput(text=text, source=NOT_FROM_USER)` upon delivery —
-    satisfying ARC's exact-text delivery check (`arc_link._arc_arrived`).
-- **Events & resilience**: each model text block emits `AssistantText(text=..., agent_id=None)`;
-  thinking parts emit `AssistantThinking`; each finished turn emits exactly one `TurnResult`.
-  Sink exceptions are caught and logged so they never abort the stream.
-- **Interrupt safety**: `interrupt()` cancels the active turn's `anyio.CancelScope`, kills any
-  running `shell` process group, and rolls back the partial turn from `message_history` (so no
-  dangling `ToolCallPart` without a `ToolReturnPart` ever corrupts the next turn), then emits
-  one `TurnResult(is_error=False, num_turns=1, result="Interrupted.")`.
-- **Between-turn compaction**: after a turn completes, if `len(message_history) > config.compact_after_messages`,
-  drop middle turns while preserving Turn 1 through its final non-tool `ModelResponse` and the
-  most recent complete turns — guaranteeing strict `ModelRequest`/`ModelResponse` alternation
-  and intact tool-call/tool-return pairs.
+    send("next"), send_note ──► a turn runs?  yes ► into the turn, before the model's next request
+                                              no  ► the queue
+    send("later")           ──► the queue ──► one turn after another
+
+- **Steering.** A message for now goes into the running turn with Pydantic AI's
+  `AgentRun.enqueue`, and is reported as `UserInput` once the turn has taken it. If the turn ends
+  first, the message opens the next one. Waiting for the end of the turn would be useless here: a
+  turn can be 60 requests long.
+- **calu's notes** take the same way, framed as an automatic note and reported with
+  `NOT_FROM_USER`, never as the user's words. ARC's delivery check rests on that report.
+- **Whatever a turn did stays in the conversation**, however it ended: finished, interrupted,
+  failed, or at the request limit. The files it wrote are still there, so an agent that has
+  forgotten the turn answers "go on" with "what was I doing?". An interrupt can leave a tool call
+  without a result, which Pydantic AI refuses before a new prompt; `repair_messages` closes those
+  before the turn is kept. The interrupted call itself is reported with a result ("Interrupted."),
+  because the session holds its locks until it hears one.
+- **Events.** Each text is an `AssistantText` with an id, which a fork needs. Each turn ends with
+  one `TurnResult`, whose `result` is the agent's last text: that's the answer the checkers read.
+- **Long conversations.** Once there are more than `compact_after_messages` messages, the model
+  gets the first turn and as many of the newest as fit (`recent_history`). Only whole turns are
+  left out, so calls and results stay together. The stored conversation keeps everything.
 
 ## 6. Conversation storage, resume, and exact `fork_at_turn` (`storage.py`, `archive.py`)
 
@@ -181,15 +191,16 @@ Each conversation writes an append-only JSONL file at
 `$XDG_STATE_HOME/calu/pydantic_ai/conversations/<uuid>.jsonl` (mode `0600`, conversation IDs
 validated as UUIDs via `normalize_id` to prevent path traversal):
 
-- Line 1 (header): `{"type": "header", "conversation_id": ..., "workspace": ..., "created_at": ...}`
-- Per turn `N`: `{"type": "turn", "turn": N, "prompt_uuid": ..., "source": "user"|"system", "user_text": ..., "assistant_text": ..., "new_messages": <serialized delta>}`
+- Line 1 (header): `{"type": "header", "workspace": ..., "created_at": ...}`
+- Per turn: `{"type": "turn", "prompt_uuid": ..., "source": "user"|"system", "user_text": ..., "messages": [...]}`
 
-Storing **per-turn `new_messages` deltas** keeps file size $O(N)$ instead of $O(N^2)$ and
-decouples storage from in-memory compaction:
-- **Resume (`resume_id`)**: concatenates `new_messages` across all stored turns.
-- **Fork (`Fork(before_turn=None)`)**: copies all turns into a new UUID conversation.
-- **Exact `fork_at_turn` (`Fork(before_turn=N)`)**: loads turns `1 .. N-1` into a new UUID
-  conversation, raising `ForkRefused` if `N < 1` or `N > total_turns`.
+Each turn stores only the messages it added, so the file grows with the conversation and not
+with its square, and leaving turns out of a request doesn't touch it:
+- **Resume**: the messages of all turns.
+- **Fork**: a copy of all turns in a new conversation.
+- **Fork before a turn**: the turns before the one whose `prompt_uuid` calu names. We don't count
+  turns, because calu and this file count differently as soon as one of them skips one. An
+  unknown id is refused (`ForkRefused`).
 - **`PydanticAiArchive`** implements `ConversationArchive` using stdlib `json` only (never
   importing `pydantic_ai`), returning `user_inputs()` filtered to `source == "user"` and
   `turn_texts()` keyed by `prompt_uuid`.
@@ -201,22 +212,17 @@ New `Config.pydantic_ai` section (`PydanticAiConfig`), added alongside `claude` 
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `model` | `str` | `"anthropic:claude-haiku-5-5"` | Pydantic AI model string (`anthropic:...`, `bedrock:...`, `mistral:...`, `fireworks:...`, `openai:...`, `ollama:...`) |
-| `effort` | `Effort \| None` | `None` | Reasoning effort (`low`, `medium`, `high`, `max`) where supported |
+| `model` | `str \| None` | `None` | Pydantic AI model string (`anthropic:...`, `bedrock:...`, `mistral:...`, `fireworks:...`, `openai:...`, `ollama:...`); `None` uses calu's default model |
+| `effort` | `Effort \| None` | `None` | How much the model thinks, where the provider supports it |
 | `report_verbosity` | `ReportVerbosity` | `"default"` | `"default"`, `"technical"`, or `"detailed"` |
-| `sandbox` | `bool` | `True` | Run `shell` commands inside bubblewrap |
-| `sandbox_fail_if_unavailable` | `bool` | `True` | Refuse `shell` commands when `sandbox=True` and `bwrap` cannot start |
-| `sandbox_network` | `bool` | `False` | Allow outgoing network inside `bwrap` (`with_network_policy("none")` forces `False`) |
-| `max_requests_per_turn` | `int` | `40` | Pydantic AI `UsageLimits(request_limit=...)` safety cap per turn |
-| `compact_after_messages` | `int` | `60` | Between-turn structural compaction threshold |
-| `pass_env` | `list[str]` | `[]` | Extra non-secret env variable names preserved for `shell` |
+| `sandbox` | `bool` | `True` | Run `shell` commands inside bubblewrap; refuse them where it can't start |
+| `sandbox_network` | `bool` | `False` | Let sandboxed commands reach the network, unless the project has a network policy |
+| `max_requests_per_turn` | `int` | `60` | The most requests to the model in one turn |
+| `compact_after_messages` | `int` | `80` | From how many messages on older turns are left out of a request |
 
-Capabilities declared by `PydanticAiRunner`:
-- `side_questions=False`, `usage_report=False`, `context_usage=False`, `rate_limits=False`
-- `model_switch=True`, `efforts=("low", "medium", "high", "max")`, `modes=()`, `own_approval=False`
-- `subagents=False`, `background_subagents=False` (deferred to v1.1 for simplicity)
-- `fork_at_turn=True`, `images=True`, `partial_text=False`, `thinking=True`
-- `foreign_conversations=False`, `code_questions=False`, `run_as_user=False`, `own_sandbox=config.sandbox`
+The harness switches models live, takes images, shows thinking and forks at any turn. It has no
+modes, no approval of its own (`own_approval=False`, so the checkers get `only-judge.md`), no
+subagents, no side questions, no usage or context figures, and it can't run as another user.
 
 ## 8. What v1 deliberately leaves out
 
@@ -229,19 +235,17 @@ Capabilities declared by `PydanticAiRunner`:
 - **MCP servers inside the agent** and **context window max-token guessing**: kept out for a
   small trusted tool surface and honest capability reporting.
 
-## 9. Open questions for the owner (`PLAN.md` §11: Q36, Q37)
+## 9. Open question (`PLAN.md` §11, Q37)
 
-1. **Q36 — Real-model smoke test & budget**: Automated tests run on Pydantic AI's `TestModel`
-   and `FunctionModel`. Which real model and cost cap should we use for the first live run?
-2. **Q37 — `openai-chatgpt` OAuth token storage**: Persist/refresh `openai-chatgpt` OAuth
-   tokens in calu's encrypted database store (via a `SessionSpec` handle) or a mode-0600 file
-   under `$XDG_CONFIG_HOME/calu/`?
+Where does calu keep and renew the login of `openai-chatgpt`: in its encrypted database store
+(handed over in `SessionSpec`), or in a mode-0600 file under `$XDG_CONFIG_HOME/calu/`?
 
 ## Appendix: Design review findings applied
 
 Reviewed read-only on 2026-12-21 against `harness-abstraction-design.md`, `calu.harness.api`,
 `calu.refindex.launch`, `session/`, `gate.py`, and `test_harness_boundaries.py`. All 15
-findings were incorporated above before implementation:
+findings went into the design before it was built. The review of the finished branch replaced the
+second half of point 9 (a partial turn is kept now, not rolled back):
 1. Run `review_write_set` / `tool_succeeded` **before** emitting `ToolResult` (preserving lock & snapshot ordering).
 2. Handle `ask_user` (`HumanAnswer(allow=False, answer=...)`) as a successful answer, not a denial.
 3. Add `NEVER_EXECUTES` and `WRITES_NO_PROJECT_FILE` flags to `read_file`/`glob_files`/`grep_files`/`ask_user`, plus explicit `PathUse` and `isolation_note`.

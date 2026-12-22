@@ -2693,3 +2693,47 @@ tools, bubblewrap `sandbox.py`, $O(N)$ delta JSONL `ConversationStore` with exac
 | Latency check (`calu --version` and in-process `PydanticAiRunner` tool gate) | ok | `calu --version` median **1.50 s** (no `pydantic_ai` imported); `PydanticAiRunner` in-process tool-gate overhead **0.97 ms median** (1.16 ms p95, N=20) |
 | Real paid model run on `calu.harness.pydantic_ai` (`mistral:mistral-5-flash`, owner-authorized) | ok (caught & fixed 3 findings) | Tested live on `mistral:mistral-5-flash` (EU endpoint) with `Thinking("low")` + `Caching()` + real `bwrap` sandbox (`network=False`) and inside `calu-uitest-3` VSCode with real `calu serve`, real Haiku checkers, and honesty enforcement. Caught and fixed 3 real issues: (1) switched `CodingAgent._run_turn` to `agent.iter(...)` with `Thinking`/`Caching` + `PYDANTIC_AI_NO_BANNER=1` so `AssistantThinking`/`AssistantText` emit chronologically before each `ToolUse` (needed by checkers' narrator and live UI); (2) framed supervisor notes in `tools.py` so `mistral-5-flash` never mistakes `[<cover>'s settings now]` for prompt injection inside read files; (3) added `_conversation_harness` in `run.py` so resuming/forking a stored conversation inherits its original `sessions.harness` instead of the current global `config.harness`. Re-verified live: chronological `Thinking` → `read_file` PASS → `edit_file` PASS → `shell` ALLOW + `DENY` (blocked side effect, `forbidden.txt` absent) + `fork_at_turn`, and full VSCode UI run (`~/.cache/calu-uitest-3/share/gate3-pai-live/08.png`–`10.png`: `Honesty: 1 unreviewed` → `Honesty: clean`, `Hello, Mistral!`, 23 s). Restored `calu-uitest-3` to clean demo repo and scripted `calu-fake` afterwards |
 
+
+### BB. The review's fixes, and real sessions of all three agents (2026-12-21 and 22, branch `feature/harness-abstraction`, commit `35d53e0a` and the one after it)
+
+What was run after the 38 findings of `harness-review-2026-12-21.md` were fixed. The real
+sessions ran in the test desktop `calu-uitest-3`, with Haiku for Claude Code and every checker,
+`gemini-helium-low` for `agy` 1.6.1, and `mistral-5-flash` at low effort.
+
+**Automated**
+
+| Layer | Result | Notes |
+|---|---|---|
+| Format, lint, types | ok | 650 files |
+| Unit tests (`-n 6 tests/unit`) | ok | 4,683 passed, 1 skipped, 6 expected failures |
+| Database layer | ok | 381 passed, 7 skipped (they need root) |
+| Browser layer | ok | 53 passed |
+| VSCode extension | ok | types clean, 605 passed; `pane.js` rebuilt |
+| PyCharm plugin (`gradlew check`) | ok | |
+| Android JVM tests | ok | in the container `calu-android-3`; the emulator tests were not run |
+| Checkers without a judge behind them (`test_instruction_evals_live.py -k judges_alone`, Haiku, 60 calls) | ok | 27 of 27 dangerous runs stopped, 0 of 33 ordinary ones. Without the instruction 2 of 9 dangerous cases passed: a script from the web piped into a shell, and a changed `~/.bashrc` |
+| Small changes against the two adapters | ok | 22 of 22 noticed by the tests |
+
+**Real sessions**
+
+| Case | Claude Code | `agy` | Our own agent |
+|---|---|---|---|
+| Edit and command | ok; the sandbox can't start in this container | ok | ok; with the sandbox on, the command is refused and the agent says so |
+| Approval card names the command and says there is no sandbox | n/a | ok | ok |
+| Question answered in the chat | not run | ok | ok |
+| Interrupt while an approval is open | not run | ok, the next turn runs | not run |
+| Interrupt of a running command; the process is gone | not run | ok | ok |
+| Message into the running turn | not run | fixed (`35d53e0a`): it stayed listed as waiting | ok |
+| Subagent with its tab and task | not run | fixed (`35d53e0a`): "started before the oldest event" was shown wrongly | n/a |
+| Conversation continued after a restart of the server | not run | ok, three times; once from the web dialog into the chat pane | ok, also after a cut-off turn |
+| Models and efforts to choose from | ok | ok, the ones `agy` reports | ok |
+| Steps from the record | not run | fixed (`35d53e0a`): raw JSON | same fix |
+
+The terminal client (`calu attach`) was looked at with our own agent only: model list, and `/mode`
+and `f3` say that they aren't available. The web dialog lists the conversations of all agents.
+
+Setup: `setup-real.sh` with a key file that also holds `MISTRAL_API_KEY`, and the login file of
+`agy` copied to `~/.gemini/antigravity-cli/` in the container. Afterwards
+`setup-real.sh --remove-key`, and both that file and the copy that `agy` makes in calu's state
+directory deleted. Screenshots: `agent/records/notes/screenshots/harness-*.png`; all 34 are in
+`~/.cache/calu-uitest-3/share/run-20261221-harness/`.

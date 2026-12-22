@@ -26,28 +26,34 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-21): All three phases of the coding-harness abstraction passed Gates 1, 2, and 3
+## NOW (2026-12-22): calu runs three coding agents; the branch is reviewed and fixed, not merged
 
-Requirement 119, PLAN D353. On branch `feature/harness-abstraction` (local commits only — not
-pushed or merged).
+Requirement 119, PLAN D353, branch `feature/harness-abstraction`. `origin` has it up to
+`058fb006`; the review and its fixes are local commits after that, and pushing them needs the
+owner's go, as does the merge to `main`.
 
-**Completed:**
-- **Phase 1 / Gate 1 passed** (S0–S8, `7934fa25`; `test-plan.md` §AY): `calu.harness.api`, lazy `calu.harness.registry`, `calu.harness.adapters.claude`, `calu.harness.adapters.fake`, `calu.configbase`, migration 0015 (`sessions.harness`), all 5 AST boundary rules enforced, Cua desktop scripted + live Haiku UI tests.
-- **Phase 2 / Gate 2 passed** (A0–A5b, `e8d640f3`; `test-plan.md` §AZ): `calu.harness.adapters.antigravity` (`calu-hook`, `HookServer`, `gemini_dir`, dual-gate `AntigravityRunner`, `AntigravityVocabulary`, `tool_docs`, `AntigravityConfig`, `AntigravityInstallation`, `AntigravityHarness`), protocol capabilities & `kind`/`subject`/`path` metadata, TUI/VSCode/web pane updates, live `agy` 1.6.1 `gemini-helium-low` VSCode UI test in `calu-uitest-3`.
-- **Phase 3 / Gate 3 passed + live `mistral:mistral-5-flash` verified** (P0–P3b; `test-plan.md` §BA):
-  - P0 (`96bec312`): Peer RFC design `agent/records/notes/pydantic-ai-harness-design.md`, independently reviewed by a read-only subagent with all 15 findings incorporated.
-  - P1+P2 (`9b73dcaf`): `calu.harness.pydantic_ai` (`CodingAgent`, 7 workspace-confined gated tools, bubblewrap `sandbox.py`, $O(N)$ delta JSONL `ConversationStore` with exact `fork_at_turn`, `prompts.py`) and `calu.harness.adapters.pydantic_ai` (`PydanticAiConfig`, `PydanticAiSettingsBridge`, `PydanticAiVocabulary`, `tool_docs`, `PydanticAiArchive`, `PydanticAiRunner`, `PydanticAiHarness`); registered `"pydantic_ai"` in `calu.harness.registry` and `Config.pydantic_ai`; regenerated `docs/CONFIGURATION.md`; fixed ARC wake race in `calu.session.events._refresh_state`; T4 contract suite passing across all three adapters (`fake`, `antigravity`, `pydantic_ai`) and 3-way mixed-harness ARC (`claude` + `antigravity` + `pydantic_ai`).
-  - Live `mistral:mistral-5-flash` + VSCode UI pass (`calu-uitest-3`): switched `CodingAgent._run_turn` to `agent.iter(...)` with `Thinking`/`Caching` capabilities + `PYDANTIC_AI_NO_BANNER=1` for chronological pre-step thinking/text emission, framed supervisor notes in `tools.py`, and fixed resume/fork harness inheritance in `run.py` (`_conversation_harness`). Verified end-to-end on real `bwrap` sandbox (ALLOW + DENY + `fork_at_turn`) and in `calu-uitest-3` VSCode with real Haiku checkers and honesty enforcement (`gate3-pai-live/08.png`–`10.png`). Q36 closed.
+Gemini Neon built the three phases. The review found 38 defects
+(`agent/records/notes/harness-review-2026-12-21.md`), and all are fixed. Section 6 of that note
+says which commit closes which, what changed that a user might notice, and what is still open.
+`test-plan.md`, section BB, has the test runs.
 
-**Open for the owner (`agent/records/PLAN.md` §11):**
-- **Q37:** Storage & refresh design if `openai-chatgpt:` OAuth credentials should be wired into `calu.harness.pydantic_ai` (Pydantic AI 2.66 has no process-global token cache for `OpenAIChatGPTProvider`).
-- **Optional follow-up:** Wire `ProcessHistory` + `CompactionPart` / `SummarizingCompaction` (from `pydantic-ai-harness`) to replace turn-dropping `compact_history`, and optionally `AbstractCapability.wrap_tool_execute` + `ProcessEventStream` for MCP/streaming.
-- **Merge/push decision:** Branch `feature/harness-abstraction` is ready for owner review before any merge or push to `main`.
+**Waiting for the owner:** the push and the merge; Q37 (where a ChatGPT login is kept) and Q38
+(when `claude_session_id` is renamed) in `PLAN.md` §11. The branch
+`feature/review-context-and-diagnostics` (requirements 114 to 117) waits for its merge too, and
+both branches change the session code, so the second merge needs care.
+
+**Next steps, once merged:** a choice of the agent in VSCode's and PyCharm's "New session"; the
+labels in PyCharm, Android and the session traces that still say "Claude"; a long real session on
+each of the two new agents, which nobody has done yet.
 
 To remember:
 
-- `calu-uitest-3` is clean and back on scripted `calu-fake` (`harness=claude`, temporary `agy` tokens removed).
-- Do not push, merge, or touch `main` without owner approval. Never touch `calu-db-postgres-1`, `calu-uitest`, `calu-uitest-2`, host `/etc/calu`, `/var/lib/calu`, `~/.config/calu`, or the owner's own Claude Code / `agy` configs.
+- `calu-uitest-3` runs the scripted server again. The keys and the `agy` login are removed from
+  it; `test-plan.md` BB says how they get in. In that container bubblewrap can't mount `/proc`,
+  so Claude Code's sandbox and `pydantic_ai.sandbox` have to be off for a command to run.
+- A Python script that starts a real `Session` outside the tests needs a `HOME` of its own:
+  calu plants its decoy file in the home directory.
+- Never touch `calu-db-postgres-1`, `calu-uitest`, `calu-uitest-2`, host `/etc/calu`, `/var/lib/calu`, `~/.config/calu`, or the owner's own Claude Code / `agy` configs.
 
 ## NOW (2026-12-18): codalu is wired into calu; the branch `feature/codalu-integration` is on `main`
 
