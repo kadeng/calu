@@ -1430,7 +1430,9 @@ broken down or extended. Derived requirements and design decisions belong in
     2026-12-22): "Ok, I guess we should remove shadow mode. edit mode and units might be
     folded into one mode based on heuristics of which has lower judgement effort. Many
     units, few files? Prefer edits mode etc." And shortly after: "Let's defer folding edits
-    and units mode, we can plan it but lets simplify and test first."
+    and units mode, we can plan it but lets simplify and test first." Later that day: "IIRC you
+    planned folding "units" and "edits" honesty mode together. This should be marked as a task
+    that should not be done without clear instructions by me to start. e.g. its on hold"
 126. The code that calls a function keeps its verdict when the function only moves and its
     text stays the same (2026-12-22: "Yes", to Claude's question whether it should).
 127. The ideas of the branch `feature/review-context-and-diagnostics` go into `main` (stated

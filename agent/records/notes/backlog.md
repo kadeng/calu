@@ -5,6 +5,14 @@ says who asked, when, and where the detail is. "Record" below means
 `handoff-until-2026-12-01.md`, the handoff as it stood until that day; the quoted section
 names are its headings.
 
+## On hold: only on the owner's clear instruction to start
+
+Nobody starts these on their own, also not as a part of other work.
+
+| What | Since | Detail |
+|---|---|---|
+| Folding `honesty.judging` "edits" and "units" into one way of judging, which picks the cheaper form of the requests | 2026-12-22 | "This should be marked as a task that should not be done without clear instructions by me to start. e.g. its on hold" (requirement 125); the proposal is in `PLAN.md` D359 |
+
 ## Scheduled after the honesty work
 
 1. **Temporary rules, step 6: the documentation.** Steps 1 to 5 are built and tried in the
@@ -31,7 +39,6 @@ names are its headings.
 
 | What | When | Detail |
 |---|---|---|
-| Fold `honesty.judging` "edits" and "units" into one way of judging, which picks the cheaper form of the requests. "Let's defer folding edits and units mode, we can plan it but lets simplify and test first." | 2026-12-22 | Requirement 125; the proposal is in `PLAN.md` D359 |
 | calu parses no code. Left: `calu.checkers.symbols`, `calu.callees`, the parsing parts of `calu.dependents` (`contract_changes` and `import_time_code` have no caller any more), `refindex/search.py` and `HonestyState._definitions`. They serve the word search, the honesty graph and stale marks | 2026-12-22 | Requirement 124, `PLAN.md` D358 |
 | The sweep takes 10 to 28 s for a method with a common name. Not tried: a lower thinking effort, several smaller requests at the same time | 2026-12-22 | `honesty-review-2026-12-22.md`, section 2 |
 | Finding 6 of the honesty review: an undo with git after an edit judged at the gate goes unnoticed | 2026-12-22 | Same note |

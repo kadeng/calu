@@ -41,7 +41,9 @@ the runs are in `test-plan.md`, section BG.
    doesn't get there: the compaction and the MCP servers. The UI test of compaction, Claude Code's
    settings, the todo list, side questions and goals (D355 to D357, `test-plan.md` BD) is open too.
    What is built of it is in `main`.
-3. The folding of `honesty.judging` "edits" and "units" (D359) is planned; the owner deferred it.
+
+**On hold: the folding of `honesty.judging` "edits" and "units" (D359).** Don't start it, and don't
+prepare it in other work, unless the owner clearly says to start (requirement 125).
 
 - **`main` has new commit hashes since 2026-12-22**, and is pushed. Before anyone pushes from
   another clone, that clone has to be reset to `origin/main`. Commit hashes that the records name
