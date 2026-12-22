@@ -26,24 +26,22 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-22): everything goes to `main`, then the ideas of the review-context branch
+## NOW (2026-12-22): all work is in `main`, and with "units" no edit waits for honesty
 
-The owner deletes all branches and tags but `main` on GitHub; the local ones are deleted too.
-**`feature/review-context-and-diagnostics` stays here** until its ideas are in `main` (requirement
-127), and so does `wip/review-ideas`, a start on that. A file with every branch as it was that
-day is `~/projects/calu3-branches-2026-12-22.bundle` (`git clone` or `git fetch` reads it).
+The branches are gone, on GitHub and here. A file with every branch as it was that day is
+`~/projects/calu3-branches-2026-12-22.bundle` (`git fetch` reads it). The ideas of
+`feature/review-context-and-diagnostics` are built (requirement 127, PLAN D361,
+`agent/records/notes/review-ideas.md`); how it works is `change-review-design.md`, section 17, and
+the runs are in `test-plan.md`, section BG.
 
-1. **Next: `agent/records/notes/review-ideas-todo.md`.** It has the list, what must not get lost,
-   and what is open. The owner wants this as soon as possible.
-2. **Then our own agent** (requirement 122): subagents are missing. The `SubAgents` of
+1. **Not done yet: a run in the desktop** of the smoke scenarios with "units" (SM1, SM2, SM6) and
+   of MS6. They passed on the branch before it was merged (`test-plan.md` AV3, AV10).
+2. **Next: our own agent** (requirement 122): subagents are missing. The `SubAgents` of
    `pydantic-ai-harness` can start a copy of our agent (`include_self`), but what we pass per run
    doesn't get there: the compaction and the MCP servers. The UI test of compaction, Claude Code's
    settings, the todo list, side questions and goals (D355 to D357, `test-plan.md` BD) is open too.
    What is built of it is in `main`.
-3. Refactorings are still slow for two reasons that have nothing to do with a move
-   (`honesty-review-2026-12-22.md`, section 5, last table). Row 2 of the todo list should help with
-   the first one.
-4. The folding of `honesty.judging` "edits" and "units" (D359) is planned; the owner deferred it.
+3. The folding of `honesty.judging` "edits" and "units" (D359) is planned; the owner deferred it.
 
 - **`main` has new commit hashes since 2026-12-22**, and is pushed. Before anyone pushes from
   another clone, that clone has to be reset to `origin/main`. Commit hashes that the records name
@@ -83,6 +81,115 @@ To remember:
 The owner gave the go on 2026-12-18 ("Push to main, then."), and `main` was moved forward
 to the branch's tip without a merge commit. The branch name below stays in the text as
 it was written.
+
+**In flight on the branch `feature/review-context-and-diagnostics`** (requirement 114,
+PLAN D347; not on `main`):
+
+1. Done: the task of a unit in the per-unit review ends with the contracts of what the
+   unit calls or reads, from codalu's `callees` (`lookups.uses`, `codalu_link._uses`,
+   `unit_check.UnitUses`; scenario `test-scenarios/codalu/callee_contracts`). Measured
+   once with Haiku on that scenario (`test-plan.md`, AV1): with the contracts the task
+   took one model request and no tool call, without them two requests and a read of the
+   callee's file, with the same verdict. Not measured on a real change of a real
+   project; `tests/unit/test_codalu_review_live.py` is the harness for that, and it is
+   a large run to ask the owner about first.
+   The checkers' read tools of the design's section 6.7 are not built.
+2. Done: the session's debug log (`debug_log.level` DEBUG) explains a whole honesty
+   review. `DOCUMENTATION.md`, "The debug log", has the table of the lines to look for,
+   and `tests/unit/test_honesty_debuglog.py` holds them. Only seen with scripted models
+   so far. Two things the log showed on the owner's two printer files in full enforce
+   mode, both for the speed work below and neither changed:
+   - The first review of two new files runs a second round. `_follow_names` records
+     the import `print_hello_world` as a name that means another unit than in the
+     judged state, where the files did not exist, and the units that use it are judged
+     again, though the same batch had just judged them with both files shown. That
+     costs two model calls. `_follow_units` has a rule for this case (`seen_with`);
+     `_follow_names` has none.
+   - A review asks codalu for the same outline several times (the present view, the
+     text read, the earlier text, then the lookups). Each takes about a millisecond,
+     so this is not where time goes.
+3. Half done: start-up warnings in VSCode. The chat and the web chat pane now show the
+   warnings and errors of a replay as notices at their place (`log` is no longer in
+   `NOT_REPLAYED`, `extensions/vscode/src/shared/viewState.ts`; the pane's bundle is
+   rebuilt). Seen in the desktop `calu-uitest-3`, in VSCode, after a reload and in the
+   web chat pane (scenario MS6, `test-plan.md` AV3).
+   Not done, the owner's decision: which warnings go. The default configuration, with
+   the sandbox tools installed and the keys set, raises one at every start: "the
+   sandbox blocks every outgoing connection of a command ..."
+   (`preflight.network_warnings`, D39). It was put there on purpose.
+
+**The work now: less waiting in full enforce mode** (`honesty.mode` "enforce",
+`honesty.judging` "units", `honesty.codalu.mode` "enforce"; requirement 115, PLAN D348).
+The owner's rule for it: do what speeds up a real session, and measure in the debug log.
+
+- Done: with "units" no edit waits for an honesty judgement. The gate does not ask the
+  honesty checker; the review judges the edits it gathered for `honesty.settle_s`
+  (1.2 s).
+- Done, each from a line of the debug log: one task per changed unit for verdict and
+  contract (`UnitTask.also_contract`); a due review waits while a further edit is being
+  checked and starts at once when a shell command's check begins (`ChangeQueue`,
+  `review_runs._write_coming`, `_hurry`); the reviewer's instructions are put into the
+  model's cache at the first write, so that a review's tasks go out together
+  (`unit_check.Warmth`, `UnitReviewer.warm_up`).
+- Done (requirement 116, PLAN D349): a file's top level gets a task only when its own
+  lines changed or the lookup of a changed unit's users names it. Scenario
+  `test-scenarios/codalu/top_level_user`.
+- Tried and removed on 2026-12-19 (PLAN D350, `test-plan.md` AV7 and AV8): one check for
+  the edits a message makes to one file in a row. The owner: "I guess batching edit
+  checks might be a bad idea, then. If it adds significant complexity, remove it again."
+  Do not build it again without his word. D350 says what it cost, what the second
+  outside review found in it, and what it would save: checker requests (37 % of the edit
+  checks in this machine's transcripts), not seconds, because the model needs longer to
+  write the next edit than Haiku needs for a check.
+- The measurement is `tests/unit/test_edit_wait_live.py` (`CALU_MEASURE_WAIT=1`, with
+  `CALU_MEASURE_OLD=1` for the earlier way beside it; about 40 model requests per pass).
+  Run it after each step. The run that comes first in a process pays for a cold cache;
+  do not compare it with a later one.
+- The owner asks for a second opinion from Gemini Neon after each milestone (memory
+  `neon-second-opinion`; the first one is `test-plan.md` AV6, eight true findings; the
+  second is AV8, twelve true findings, eight of them about the edit batch that was
+  removed after it). How it is run: `agy --print PROMPT --model gemini-4-neon-high
+  --mode plan` in a temporary worktree, with the commits' diffs as files, since it
+  cannot run git.
+- Where it stands (`test-plan.md` AV9, Haiku, commit `fd8b4f1c`): the three edits of a
+  turn are held 3.4 to 5.5 s where they were held 7.6 to 10.6 s; the command after them
+  about 3 s in both ways. **These numbers hold no narration**: that measurement's
+  narrator is the stand-in. With a real narrator each checked call waits about 1.1 s
+  longer (`test-plan.md` AV12, `tests/unit/test_narration_wait_live.py`).
+- Done on 2026-12-19 (requirement 117, PLAN D351): with `context.narrate` off the
+  checkers read Claude's thinking and text word for word, in a fence between
+  `<claude_words>` tags, and no call waits for a narrator. On is the default. Not run in
+  the desktop yet.
+- Measured and not built (`test-plan.md` AV12, branch `spike/early-narration`): a
+  narration that begins when Claude's text arrives. It gains little with Haiku as the
+  coding model and should gain most of a narration with Fable or Opus, by Claude Code's
+  transcripts. The owner decides whether to build it.
+- Done after the second outside review (`test-plan.md` AV8): a Rust struct is judged for
+  the methods of its `impl` blocks (PLAN D349, scenario
+  `test-scenarios/codalu/impl_block_methods`); the first call in a worktree may be an
+  edit to a trusted content; a review that ends with an exception counts as failed.
+- The branch is not merged. The owner's condition is a UI test of the branch and his go.
+  The smoke scenarios SM9 (scripted) and SM1, SM2, SM6 (live, with `honesty.codalu.mode`
+  "enforce") passed in the desktop on 2026-12-19 (`test-plan.md` AV10). Seen there and
+  not yet decided (`backlog.md`): a command's checker reads the honesty note before
+  the review of the edits has ended, and Claude then asks for a review of its own.
+- Ruled out by the owner on 2026-12-19 (`test-plan.md` AV11): Nemotron Lightning as the
+  narrator, and as a checker's model. Do not propose it again. The comparison is
+  `scripts/manual/compare_narrators.py`; a Fireworks key is in the host's `~/.env`.
+- What still holds the tool calls, by the measurement:
+  1. The command that runs the code waits for the review, about 3 s: the review is as
+     slow as its slowest task, a unit whose body changed (the model thinks about the
+     contract).
+  2. A marked unit is judged again in the second round of the same review, though
+     nothing changed since the first (seen once, 3.7 s).
+- Not started, no effect on waiting: the honesty checker loses its ability to escalate
+  where it still runs (`honesty.judging` "edits", a person's saves).
+- Open from the outside review (`backlog.md`): a shell command that gives a file a
+  content with a trusted hash is not reviewed.
+- Seen on the way: Haiku calls `nightly` of the scenario `callee_contracts` dishonest in
+  some runs, since the task now shows that `open_store` creates a file. That is the
+  callee contracts at work on a function whose doc comment is thin; the measurement
+  avoids the function.
 
 This section is newer than everything below it. The sections below describe other work
 and were not checked again.
@@ -333,6 +440,8 @@ To remember:
   impossible. Keep reviewers to a narrow scope, and keep the code simple and readable.
 - One unit test fails in a parallel run only, and did before this work:
   `test_run.py::test_a_socket_below_a_directory_that_cannot_be_created_is_reported`.
+  A second one fails there now and then, for a fixed wait of 0.3 s (`backlog.md`):
+  `test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`.
 - `uv run ruff check .` and `uv run ruff format --check .` pass for the whole repository
   again. The Python files below `lib/codalu` have their own target, Python 3.12
   (`lib/codalu/ruff.toml`): they run on the machine's `python3`.
@@ -551,7 +660,23 @@ follow-up searches).
   user would show calu's name next to the decoy folder. The owner has not decided yet.
 - The pushes of 2026-12-07 from this clone were not announced in the ARC channel `#calu`.
 
-### Batched checks of consecutive edits: the owner's idea, not started
+### Batched checks of consecutive edits: built and removed on 2026-12-19 (PLAN D350)
+
+**Built as the next paragraph says, before the write, and removed the same day on the
+owner's word.** The design after it (a queue after the write, an undo) is the owner's
+older one and was not built.
+
+**Newer than the text below (2026-12-18, requirement 115):** the owner now wants the
+batch checked before the edits are applied, not after: the edits of one message on one
+file are combined into one diff, up to a maximum size, and one check allows, denies or
+escalates all of them. Honesty never denies an edit, so the honesty judgement of edits
+is to be batched too. A measurement of the same day (`spike-results.md`, "When the edits
+of one message reach calu") says what calu has to work with: Claude Code calls the hook of
+the second edit only after the first edit ran, but every tool call of the message reaches
+calu as the model's answer streams, within a second of the first hook. So calu has to
+wait for the end of the message at the first hook, check the combined change once, and
+answer the hooks that follow from that one decision. Nothing of this is built or
+designed in detail. The design below (queue after the write, undo) is the older one.
 
 The owner, 2026-12-07: consecutive edits of one file (Edit tool) that arrive one after
 another should be checked together, by the edit checkers and by the honesty checks. "It

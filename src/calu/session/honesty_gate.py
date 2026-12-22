@@ -411,8 +411,8 @@ async def _gate_honesty(session: Session, step: Step) -> HonestySnapshot | None:
         The state has `review_due` set while an honesty review of one of the step's
         checkouts runs, whoever started it (requirement 74). With `honesty.judging`
         "units" it is also set while a background review of changed files is due for one
-        of them (`_review_pending`). A review of another checkout does not set it
-        (requirement 109).
+        of them, and after such a review failed (`_review_pending`). A review of another
+        checkout does not set it (requirement 109).
 
         For a shell command in the mode "enforce" with `honesty.exclude_ignored` off,
         `unreviewed.paths` also holds the named ignored files that `_ignored_at_gate`
@@ -479,6 +479,30 @@ async def _head(session: Session, root: Path | None = None) -> str | None:
     except GitError:
         return None
     return answer.decode(errors="replace").strip() or None
+
+
+async def _baselines_of_new_checkouts(session: Session) -> None:
+    """Read the baselines if a checkout entered the honesty scope since the last look.
+
+    A checkout's state is created without a baseline (`honesty_states._state_of`), and
+    `_refresh_trust` gives it one at the next look at the honesty state. An edit needs
+    the baseline before that look: the content its file holds before the write is
+    recorded as settled only if it counts as reviewed
+    (`HonestyState.settle_before_edit`), which the baseline decides for a file nobody
+    changed. This is the case for the first call in a worktree, and for the first call
+    after `honesty.mode` was switched on during a run.
+
+    Side effects: those of `_refresh_trust`, under `_honesty_lock`, if a state has no
+    entry in `_honesty_heads`; none otherwise.
+
+    Args:
+        session: The session.
+    """
+    with session._states_guard:
+        new = set(session._states) - set(session._honesty_heads)
+    if new:
+        async with session._honesty_lock:
+            await _refresh_trust(session)
 
 
 async def _refresh_trust(session: Session) -> None:
@@ -846,10 +870,8 @@ def _keep_honesty(
 
     What the honesty checker says about the contracts of the units an edit touches is kept
     as `dependents._contract_answers` sorts it: the changed ones, whose users have to be
-    judged again; the ones whose signature or documentation changed and whose contract did
-    not (the owner, requirement 54), which are named in the log only; and the units it did
-    not answer for. The file's texts before and after the edit are kept with them, so that
-    the next honesty review asks only what is still open (`_keep_answers`).
+    judged again; and the ones whose signature or documentation changed and whose contract
+    did not (the owner, requirement 54), which are named in the log only.
 
     Marks are taken from the honesty checker's run alone (`Checker.judges_honesty`,
     agent/records/PLAN.md D224); marks in the answer of any other checker are ignored. An edit
@@ -904,9 +926,6 @@ def _keep_honesty(
         contracts=answers.followed,
         same_contracts=[change.cause for change in answers.same],
         marks_root=honesty_states._step_root(session, step) if marks else None,
-        texts=(edit.before, edit.after) if checked and edit.after else None,
-        unchanged=answers.unchanged,
-        unanswered=answers.unanswered,
     )
 
 
@@ -995,7 +1014,9 @@ async def _apply_honesty(session: Session, tool_use_id: str, ok: bool) -> None:
 
     Side effects: as `_note_call_ends`, `_apply_record`, `_judge_dependents` and
     `_note_change`; takes the call's `write_scope` and `written`, and after a failed
-    call its entry of `_contents_before`. Never raises.
+    call its entry of `_contents_before`. A background review that is due for a checkout
+    of the write scope is postponed first (`ChangeQueue.postpone`), so that it does not
+    begin before the write is noted. Never raises.
 
     Args:
         session: The session.
@@ -1007,10 +1028,18 @@ async def _apply_honesty(session: Session, tool_use_id: str, ok: bool) -> None:
     call = session._run_state.peek(tool_use_id)
     pending, call.honesty = call.honesty, None
     scope, call.write_scope = call.write_scope, None
+    call.edits = False
     written, call.written = call.written, None
     session._run_state.release(tool_use_id)
     if session.config.honesty.mode == "off":
         return
+    # The write scope held a due review back (`review_runs._write_coming`), and the write
+    # is noted only at the end of this function, after the lookups below. The review
+    # must not begin in between.
+    for root in scope or ():
+        queue = session._changes.get(root)
+        if queue is not None:
+            queue.postpone()
     if not ok:
         # Nothing of the record is applied. What the call wrote is still reviewed.
         if review_runs._judges_units(session):
@@ -1154,7 +1183,7 @@ async def _record_checked(session: Session, pending: PendingHonesty) -> None:
     (`_apply_record`) after them.
 
     Side effects: those of `_judge_dependents`, if `pending.contracts` is not empty,
-    of `_apply_record` and of `_keep_answers`. Never raises.
+    and of `_apply_record`. Never raises.
 
     Args:
         session: The session.
@@ -1163,47 +1192,6 @@ async def _record_checked(session: Session, pending: PendingHonesty) -> None:
     if pending.contracts:
         await dependents._judge_dependents(session, pending.contracts, keep_failed=True)
     await _apply_record(session, pending)
-    await _keep_answers(session, pending)
-
-
-async def _keep_answers(session: Session, pending: PendingHonesty) -> None:
-    """Tell the unit ledger which contract questions the check of an edit has answered.
-
-    The honesty checker of an edit says for each changed definition whether its contract
-    changed. For a changed one, the code that uses it is recorded by now, or a failed lookup
-    is kept for the next review (`Session._lookups_left`). So the next review need not ask
-    about either. It would ask a second time otherwise, and without
-    the edit in front of it, a model often takes a caller that was adapted to a new
-    signature for one with a changed contract (requirement 123).
-
-    A unit that the edit changed and the checker did not answer for stays open: the review
-    asks about it. The file has an earlier content to compare with for that
-    (`_record_result`).
-
-    Side effects: `UnitLedger.note_edit`. Does nothing with
-    `honesty.judging` "edits", for an edit that did not verify its file, such as one with a
-    dishonest unit, and for a file whose content is another one by now. Never raises.
-
-    Args:
-        session: The session.
-        pending: The applied record of an edit.
-    """
-    if pending.texts is None or pending.edit_path is None or pending.expected_sha256 is None:
-        return
-    if not review_runs._judges_units(session):
-        return
-    answered = {*pending.unchanged, *(change.qualname for change in pending.contracts)}
-    try:
-        state = honesty_states._known_state(session, pending.edit_path)
-        if state is None or not await anyio.to_thread.run_sync(
-            state.verified_at, pending.edit_path, pending.expected_sha256
-        ):
-            return
-        if answered:
-            session._unit_ledger.note_edit(state.key(pending.edit_path), *pending.texts, answered)
-    except Exception:
-        # Without the answers the review asks again; nothing is lost.
-        log.exception("keeping the contract answers of an edit failed")
 
 
 async def _apply_record(session: Session, pending: PendingHonesty) -> None:
@@ -1300,9 +1288,7 @@ def _record_result(
 
     Side effects: may create honesty states (`_state_for_path`). A new state has no
     baseline until the next `_refresh_trust`. Records the marks and the edit in the
-    states, and closes the marks whose code is gone in every state (`close_stale`). A
-    verified edit that leaves a unit unanswered makes the file's content before it the
-    settled one, if there is none (`settle_before`): the next review then has a question.
+    states, and closes the marks whose code is gone in every state (`close_stale`).
 
     Args:
         session: The session.
@@ -1357,16 +1343,6 @@ def _record_result(
             pending.expected_sha256 if pending.checked else None,
             pending.recheck_shown,
         )
-        if (
-            pending.unanswered
-            and pending.texts is not None
-            and pending.texts[0]
-            and pending.expected_sha256 is not None
-            and review_runs._judges_units(session)
-            and edit_state.verified_at(pending.edit_path, pending.expected_sha256)
-        ):
-            # In the same step as the verdict, so the state is never clean in between.
-            edit_state.settle_before(pending.edit_path, pending.texts[0])
         held = edit_state.storable(pending.edit_path)
         if held is not None:
             store.append((held.sha256, edit_state.key(pending.edit_path)))

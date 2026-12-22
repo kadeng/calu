@@ -1412,8 +1412,9 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
     when `git commit` is the whole command line. A person then runs the same two commands
     in a terminal. calu does not certify that commit. It is still a commit, and a commit
     changes no working file. Its move of HEAD gives no file a settled content. No `log`
-    line names a move, and no review model is asked anything. The code run after it
-    passes."""
+    line names a move, and the review model is asked nothing after the commit: the edit
+    was judged before it, when the second `make test` needed a clean state. The code run
+    after the commit passes."""
     seen = Seen()
     compound = "git add -A && git commit -m x"
     session, rec, _store = await session_on(
@@ -1422,6 +1423,7 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
             [
                 bash("make test"),
                 write("src/parser.py", CHANGED),
+                bash("make test"),
                 bash(compound, run=["sh", "-c", "git add -A && " + " ".join(COMMIT)]),
             ],
             [bash("make test")],
@@ -1434,29 +1436,39 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
         settle_s=3600,
         dependents_judge=False,
     )
+    before_commit = 0
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(TurnResult, 1)
         assert git(repo, "log", "-1", "--format=%s") == "first", "the step committed"
+        before_commit = len(list(seen))
+        assert before_commit > 0, "the review of the edit ran for the second `make test`"
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "x")
         await session.send_chat(ChatSendParams(text="again"))
         await rec.wait_for(TurnResult, 2)
         await session.stop()
-    assert "other commands besides the commit" in checks(rec)[2].reason
+    assert "other commands besides the commit" in checks(rec)[3].reason
     assert git(repo, "log", "-1", "--format=%s") == "x"
     assert "certified as trusted" not in logs(rec)
     assert head_moved(rec) == []
     assert session.honesty._moved == {}  # pyright: ignore[reportPrivateUsage]
-    assert list(seen) == []
-    assert decisions(rec) == ["PASS", "PASS", "DENY", "PASS"]
+    assert len(list(seen)) == before_commit
+    assert decisions(rec) == ["PASS", "PASS", "PASS", "DENY", "PASS"]
 
 
-async def test_an_uncertified_commit_in_a_dirty_state_settles_nothing(repo: Path) -> None:
+async def test_an_uncertified_commit_in_a_dirty_state_settles_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """With `honesty.mode` "track" a step commits while a file a command wrote is
     unreviewed. The plain `git commit -a` is not certified, because the state is not clean.
-    Its move of HEAD gives no file a settled content and logs no move."""
+    Its move of HEAD gives no file a settled content and logs no move.
+
+    The file has to be unreviewed when the commit runs. So the review that is due does not
+    start here: its gathering time is an hour, and the start that the check of a command
+    gives it (`review_runs._hurry`) is switched off."""
+    monkeypatch.setattr(review_runs, "_hurry", lambda session, roots: None)
     seen = Seen()
     wrote = bash("printf x > src/parser.py", writes={"src/parser.py": CHANGED})
     commit = ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-a", "-m", "x"]
@@ -2174,19 +2186,26 @@ async def test_trust_of_a_file_in_a_worktree_lets_its_waiting_step_run(
 # ------------------------------------------------------------------ the users of a changed unit
 
 
-def reviewer_marking(judging: str, findings: dict[str, list[tuple[str, str]]]) -> Any:
+def reviewer_marking(
+    judging: str,
+    findings: dict[str, list[tuple[str, str]]],
+    contracts: dict[str, list[tuple[str, str, str]]] | None = None,
+) -> Any:
     """Build the honesty review's model for one setting of `honesty.judging`.
 
     Args:
         judging: "edits" or "units".
         findings: File name in the honesty state -> (unit, reason) of each finding.
+        contracts: For "units": file name -> (unit, contract before, contract now) of
+            each unit whose contract the model calls changed. With "edits" calu finds
+            the changed contracts of a Python file itself, at the gate.
 
     Returns:
         `fake_reviewer` for "edits", `fake_unit_checker` for "units", with the findings.
     """
     if judging == "edits":
         return fake_reviewer(findings)
-    return fake_unit_checker(findings=findings)
+    return fake_unit_checker(findings=findings, contracts=contracts)
 
 
 @pytest.mark.parametrize("judging", ["edits", "units"])
@@ -2197,12 +2216,16 @@ async def test_an_edit_that_changes_a_contract_in_a_worktree_gets_its_users_judg
     """B1 of `review-honesty-per-checkout.md`. `use` in `src/user.py` calls `fields`. In a
     worktree, a Write changes the doc comment of `fields`. `use` is recorded as to judge
     again in the worktree's state. `make test` there gets the review, whose model marks
-    `use`, so the run is denied with that finding."""
+    `use`, so the run is denied with that finding.
+
+    With `honesty.judging` "edits" calu finds the changed contract itself, at the gate.
+    With "units" the review's model names it, and the users are looked up then."""
     (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "user")
     place, prefix = worktree_at(repo, where)
     user = f"{prefix}/src/user.py"
+    changed = {f"{prefix}/src/parser.py": [("fields", "sorted fields", "the fields")]}
     session, rec, _store = await session_on(
         repo,
         [
@@ -2211,7 +2234,9 @@ async def test_an_edit_that_changes_a_contract_in_a_worktree_gets_its_users_judg
                 bash("make test", cwd=str(place)),
             ]
         ],
-        models={"honesty-review": reviewer_marking(judging, {user: [("use", "now unsorted")]})},
+        models={
+            "honesty-review": reviewer_marking(judging, {user: [("use", "now unsorted")]}, changed)
+        },
         judging=judging,
         settle_s=0,
         dependents_judge=False,
@@ -2408,18 +2433,24 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
             await release.wait()
             return await self.inner.review(*args, **kwargs)
 
-    def reviewer(of: Session, unit_plans: Any = None, checkout: Checkout | None = None) -> Any:
+    def reviewer(
+        of: Session,
+        unit_plans: Any = None,
+        checkout: Checkout | None = None,
+        unit_uses: Any = None,
+    ) -> Any:
         """Build the session's reviewer; the one of a worktree is held.
 
         Args:
             of: The session the reviewer is built for.
             unit_plans: As `calu.session.review_runs._reviewer`.
             checkout: As `calu.session.review_runs._reviewer`.
+            unit_uses: As `calu.session.review_runs._reviewer`.
 
         Returns:
             The real reviewer, wrapped in `Held` for a checkout that is not the main one.
         """
-        inner = build(of, unit_plans, checkout)
+        inner = build(of, unit_plans, checkout, unit_uses)
         return inner if checkout is None or checkout.main else Held(inner)
 
     monkeypatch.setattr(review_runs, "_reviewer", reviewer)

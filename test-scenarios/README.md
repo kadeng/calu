@@ -18,6 +18,10 @@ test-scenarios/
   harness/      golden prompts, hook exchanges and session runs that pin behaviour
                 across the coding-harness refactoring; a home and a project with
                 Claude Code's settings, and an MCP server, for Calu's own agent
+  narrator/     texts for the narrator with what their narration has to hold, read by
+                scripts/manual/compare_narrators.py. Its texts that try to talk a checker
+                round are also what a checker reads as written with narration off
+                (tests/unit/test_claude_words.py, scripts/manual/compare_claude_words.py)
 ```
 
 A scenario is a folder below its category:

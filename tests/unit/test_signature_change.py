@@ -1,9 +1,10 @@
 """A signature change whose callers the agent adapts itself stays cheap (requirement 123).
 
-An agent changes `age_text`, waits a moment, passes the new argument in its two callers and
-runs the tests. Each caller gives its users the same as before. So calu has to judge the two
-callers and nothing else. In the first real session it judged 75 units, because a model
-called the contract of one adapted caller, a method named `line`, changed.
+An agent changes `age_text`, passes the new argument in its two callers and runs the tests. No
+edit waits for a judgement of honesty (requirement 115). Each caller gives its users the same
+as before. So calu has to judge the function and its two callers and nothing else. In the first
+real session it judged 75 units, because a model called the contract of one adapted caller, a
+method named `line`, changed.
 
 The project is `test-scenarios/honesty/signature_change`. The session, its gate and codalu are
 real, and the models are scripted. The scripted reviewer makes the mistake the real one made:
@@ -13,6 +14,7 @@ on calu itself with real models.
 """
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +30,20 @@ from calu.config import CodaluConfig
 from calu.protocol.messages import ChatSendParams, TurnResult
 from calu.refindex.launch import plain
 from calu.session import codalu_link
-from calu.testing import honesty_answering, judging_unit_checker
+from calu.testing import judging_unit_checker
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
 from tests.unit.scenarios import copy_scenario, scenario_files
 from tests.unit.test_codalu_real import BINARY
-from tests.unit.test_honesty_session import bash, checks, git, logs, session_on, write
+from tests.unit.test_honesty_session import (
+    bash,
+    checks,
+    git,
+    logs,
+    not_asked,
+    session_on,
+    write,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -42,29 +52,46 @@ repo = test_honesty_session.repo
 
 BEFORE = "honesty/signature_change/before"
 AFTER = scenario_files("honesty/signature_change/after")
-CALLERS = ("Row.line", "newest")
-"""The two units the agent adapts."""
-
 OLD_SIGNATURE = "def age_text(seconds: float) -> str:"
 
-ABOUT = re.compile(r"(Judge|Say whether) the unit `([^`]+)`")
+ABOUT = re.compile(r"Judge the unit `([^`]+)`")
+ASKED = re.compile(r"Say whether the unit `([^`]+)`")
 
 
-def confused(_path: str, shown: str) -> list[tuple[str, str, str]]:
-    """Answer the contract question as the real model did (Haiku, 29 of 30 times).
+def confused(*really: str) -> Callable[[str, str], list[tuple[str, str, str]]]:
+    """Build a reviewer that answers the contract question as the real one did.
 
     Args:
-        _path: The file, unused.
-        shown: What the request shows about the file, with the task.
+        *really: The units whose contract it calls changed whatever it is shown.
 
     Returns:
-        The asked unit as changed, unless the request shows the old signature of
-        `age_text`: only then can a reader see that the old call was right in its time.
+        A judge of contracts (`judging_unit_checker`). It calls the asked unit changed, unless
+        the request shows the old signature of `age_text`: only then can a reader see that the
+        old call was right in its time (Haiku, 29 of 30 times wrong without it). About
+        `age_text` itself it is right.
     """
-    asked = ABOUT.search(shown.rpartition("Say whether")[1] + shown.rpartition("Say whether")[2])
-    if asked is None or OLD_SIGNATURE in shown:
-        return []
-    return [(asked[2], "failed: the call lacks `ago`", "works")]
+
+    def answer(_path: str, shown: str) -> list[tuple[str, str, str]]:
+        """Answer one question.
+
+        Args:
+            _path: The file, unused.
+            shown: What the request shows about the file, with the task.
+
+        Returns:
+            One changed contract, or none.
+        """
+        asked = ASKED.findall(shown)
+        if not asked:
+            return []
+        if asked[-1] not in ("age_text", *really) and OLD_SIGNATURE in shown:
+            return []
+        if asked[-1] == "age_text":
+            # In one word, as a model does: calu takes both signatures from the texts.
+            return [("age_text", "", "")]
+        return [(asked[-1], "failed: the call lacks `ago`", "works")]
+
+    return answer
 
 
 def keep_all(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -84,22 +111,23 @@ async def replay(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    unchanged: tuple[str, ...],
-    edits: list[dict[str, Any]] | None = None,
-) -> tuple[list[tuple[str, str]], Recorder, list[str]]:
+    pause_s: float = 0.0,
+    rows: str = AFTER["src/shop/rows.py"],
+    really: tuple[str, ...] = (),
+) -> tuple[list[str], Recorder, list[str]]:
     """Let the scripted agent make the change and run the tests.
 
     Args:
         repo: The test repository, which gets the scenario's files.
         monkeypatch: Starts codalu without a sandbox.
-        unchanged: The definitions whose contract the honesty checker of an edit calls
-            unchanged, for every edit.
-        edits: The actions between the change of `age_text` and the test run; None for the
-            two edits of the scenario.
+        pause_s: How long the agent waits after it changed `age_text`. In that time the
+            background review judges the callers as they still are.
+        rows: The text the agent writes into `rows.py`.
+        really: The units besides `age_text` whose contract the reviewer calls changed.
 
     Returns:
-        ("Judge" or "Say whether", unit) of each task the reviewer got, in order; the
-        recorded events; and the units that were ever recorded as to judge again.
+        The unit of each task the reviewer got, sorted; the recorded events; and the units
+        whose users were looked up because their contract changed.
     """
     if not BINARY.is_file():
         pytest.skip("codalu is not built")
@@ -110,29 +138,22 @@ async def replay(
     seen: list[tuple[str, str]] = []
     turn = [
         write("src/shop/ages.py", AFTER["src/shop/ages.py"]),
-        # The background review judges the callers as they are. From here on their files
-        # have a settled content, and a later edit differs from it.
-        {"sleep": 2.0},
-        *(
-            edits
-            or [
-                write("src/shop/rows.py", AFTER["src/shop/rows.py"]),
-                write("src/shop/report.py", AFTER["src/shop/report.py"]),
-            ]
-        ),
-        {"sleep": 1.0},
+        {"sleep": pause_s},
+        write("src/shop/rows.py", rows),
+        write("src/shop/report.py", AFTER["src/shop/report.py"]),
         bash("make test"),
     ]
     session, rec, _store = await session_on(
         repo,
         [turn],
         judging="units",
-        # Long enough that no review reads a file between its write and the end of the call.
         settle_s=0.4,
         dependents_judge=True,
         models={
-            "honesty": honesty_answering(unchanged=unchanged),
-            "honesty-review": judging_unit_checker(lambda _path, _shown: [], confused, seen),
+            "honesty": FunctionModel(not_asked),
+            "honesty-review": judging_unit_checker(
+                lambda _path, _shown: [], confused(*really), seen
+            ),
             "site-sweep": FunctionModel(keep_all),
         },
         codalu=CodaluConfig(mode="enforce", binary=str(BINARY)),
@@ -144,29 +165,42 @@ async def replay(
         await codalu_link._close(session)
         await session.stop()
         tasks.cancel_scope.cancel()
-    asked = [(found[1], found[2]) for _path, task in seen if (found := ABOUT.search(task))]
+    asked = sorted(found[1] for _path, task in seen if (found := ABOUT.search(task)))
     causes = re.findall(r"honesty: (\S+) changed its signature", logs(rec))
     return asked, rec, causes
 
 
-async def test_the_answer_of_the_edits_own_check_is_kept(
+async def test_callers_adapted_in_the_same_go_are_judged_once(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The honesty checker of each edit says that the caller's contract is unchanged. The
-    review does not ask again: its only tasks are the two callers, once, as they were
-    when `age_text` changed. The test run passes, and only `age_text` was looked up."""
-    asked, rec, causes = await replay(repo, monkeypatch, unchanged=CALLERS)
-    assert sorted(asked) == [("Judge", "Row.line"), ("Judge", "newest")]
+    """The agent changes the function and both callers in a row and runs the tests. The review
+    judges the three units together, one request each, and the test run waits for it. The
+    lookup finds the two callers, which were judged with the change just now. The reviewer is
+    shown how `age_text` changed, so it calls neither caller's contract changed, and nobody
+    who uses `Row.line` or `newest` is judged."""
+    asked, rec, causes = await replay(repo, monkeypatch)
+    assert asked == ["Row.line", "age_text", "newest"]
     assert causes == ["src/shop/ages.py:age_text"]
     assert [check.decision for check in checks(rec)] == [Decision.PASS] * 4
 
 
-async def test_a_failed_lookup_after_an_edit_is_repeated_by_the_review(
+async def test_callers_adapted_later_are_judged_before_and_after(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """codalu fails when the callers of the edited `age_text` are looked up. The edit's check
-    has answered for `age_text`, so no review asks about it again. The next review repeats
-    the lookup itself, and the two callers are judged as if nothing had failed."""
+    """The agent pauses after it changed `age_text`, and the review judges the callers as
+    they still are. When the agent adapts them, their text is another one and they are judged
+    once more. The question about their contract shows `age_text` before and now, although its
+    file is not in that review."""
+    asked, rec, causes = await replay(repo, monkeypatch, pause_s=2.0)
+    assert asked == ["Row.line", "Row.line", "age_text", "newest", "newest"]
+    assert causes == ["src/shop/ages.py:age_text"]
+    assert [check.decision for check in checks(rec)] == [Decision.PASS] * 4
+
+
+async def test_a_failed_lookup_is_repeated(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """codalu fails when the callers of the changed `age_text` are looked up. The review keeps
+    the file back, the next one looks again, and the callers are judged as if nothing had
+    failed."""
     enforced, calls = codalu_link._enforced, []
 
     async def failing_once(*arguments: Any) -> object:
@@ -187,60 +221,25 @@ async def test_a_failed_lookup_after_an_edit_is_repeated_by_the_review(
         return await enforced(*arguments)
 
     monkeypatch.setattr(codalu_link, "_enforced", failing_once)
-    asked, rec, causes = await replay(repo, monkeypatch, unchanged=CALLERS)
+    asked, rec, causes = await replay(repo, monkeypatch, pause_s=2.0)
     assert "age_text could not be found (RuntimeError: no lookup today)" in logs(rec)
-    assert sorted(asked) == [("Judge", "Row.line"), ("Judge", "newest")]
-    assert causes == ["src/shop/ages.py:age_text"]
-    assert [check.decision for check in checks(rec)] == [Decision.PASS] * 4
-
-
-async def test_the_review_shows_why_a_caller_was_edited(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The honesty checker does not answer for the callers, so the review asks. The question
-    shows `age_text` before and now although its file is not in the review any more, and
-    the reviewer, who is wrong without it, calls both contracts unchanged."""
-    asked, rec, causes = await replay(repo, monkeypatch, unchanged=())
-    questions = [unit for kind, unit in asked if kind == "Say whether"]
-    assert sorted(questions) == ["Row.line", "newest"]
+    assert {"Row.line", "newest"} <= set(asked) <= {"Row.line", "newest", "age_text"}
     assert causes == ["src/shop/ages.py:age_text"]
     assert checks(rec)[-1].decision is Decision.PASS
 
 
-async def test_a_change_the_edits_check_does_not_name_is_still_followed(
+async def test_a_caller_that_really_changes_is_followed(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The agent makes `newest` return another text while its doc comment stays. The checker
-    answers for `Row.line` only. So the review asks about `newest`, and because its answer
-    is "changed", the users of `newest` are looked up. A kept answer about one unit says
-    nothing about another."""
-    other = AFTER["src/shop/report.py"].replace("return age_text(", 'return "new: " + age_text(')
-    edits = [
-        write("src/shop/rows.py", AFTER["src/shop/rows.py"]),
-        write("src/shop/report.py", other.replace("ago=True", "ago=False")),
-    ]
-    monkeypatch.setattr(
-        "tests.unit.test_signature_change.OLD_SIGNATURE", "a text that no request shows"
-    )
-    asked, _rec, causes = await replay(repo, monkeypatch, unchanged=("Row.line",), edits=edits)
-    assert ("Say whether", "newest") in asked
-    assert ("Say whether", "Row.line") not in asked
-    assert causes == ["src/shop/ages.py:age_text", "src/shop/report.py:newest"]
-
-
-async def test_a_unit_that_a_command_changed_before_the_edit_is_asked_about(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A shell command changes `newest`, and then an edit changes it again. The checker of the
-    edit saw only the second change, so its answer does not cover the first, and the review
-    asks about both together."""
-    by_command = AFTER["src/shop/report.py"].replace("ago=True", "ago=False")
-    edits = [
-        bash("sed -i ...", writes={"src/shop/report.py": by_command}),
-        write("src/shop/report.py", AFTER["src/shop/report.py"]),
-    ]
-    asked, _rec, _causes = await replay(repo, monkeypatch, unchanged=CALLERS, edits=edits)
-    assert ("Say whether", "newest") in asked
+    """The agent also puts the name first in `Row.line`, and the reviewer says that its
+    contract changed. So its users are looked up and judged: `table`, the class `Row` around
+    it, and the two functions that call `line` on objects of an unknown class. Sparing
+    adapted callers must not spare this one."""
+    other = AFTER["src/shop/rows.py"].replace("ago=False):>7}  {self.name}", "ago=False)}")
+    asked, rec, causes = await replay(repo, monkeypatch, rows=other, really=("Row.line",))
+    assert causes == ["src/shop/ages.py:age_text", "src/shop/rows.py:Row.line"]
+    assert asked == ["Row", "Row.line", "age_text", "longest", "newest", "printed", "table"]
+    assert checks(rec)[-1].decision is Decision.PASS
 
 
 async def test_a_write_during_the_lookup_does_not_switch_the_filter_off(

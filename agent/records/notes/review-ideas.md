@@ -1,31 +1,29 @@
-# To do: the ideas of `feature/review-context-and-diagnostics` that `main` lacks
+# Done: the ideas of `feature/review-context-and-diagnostics` in `main`
+
+**All 13 rows are built (2026-12-22, PLAN D361).** `change-review-design.md`, section 17, says how it
+works now. The rest of this note is the list as it was made that day.
 
 The owner, 2026-12-22 (requirement 127): "Put the ideas ro preserve on your todo list, I thought
 these were all already in main before you even started. These need to be implemented asap after
 the branch cleanup. Keep the branch alive locally until it's all reimplemented in main."
 
-The branch was built on 2026-12-18 and 19 and never merged. It stays in the checkout
-`~/projects/calu3` until every row below is done. Its own records say why each part is the way it
-is: `git show feature/review-context-and-diagnostics:agent/records/PLAN.md` (D347 to D351),
-`…:agent/records/REQUIREMENTS.md` (114 to 117) and `…:agent/records/notes/test-plan.md` (section AV).
-
-**A start exists.** The local branch `wip/review-ideas` is a merge of the two, stopped halfway: the
-source is resolved and passes ruff and pyright, the tests and records still have open conflicts,
-and no test was run. The replay of the signature change ran on it (numbers below).
+The branch was built on 2026-12-18 and 19 and never merged on its own. Its records say why each part
+is the way it is, and they are in `main` now: PLAN D347 to D351, requirements 114 to 117, and
+`test-plan.md`, section AV.
 
 ## The approach
 
 With `honesty.judging` "units" no edit waits for a judgement of honesty. An edit is written when
 the edit checkers approve it, and the review judges the edits of a short time together. That is
 what `change-review-design.md` has said since 2026-11-30 (sections 7 and 10), and what requirement
-115 asks for. `main` went the other way on 2026-12-22 (D358): there the honesty check of the edit
-also answers whether a contract changed.
+115 asks for. `main` had gone the other way on 2026-12-22 (D358): there the honesty check of the edit
+also answered whether a contract changed.
 
-| Signature change with five callers, two runs each, Haiku | `main` | `wip/review-ideas` |
-|---|---|---|
-| All nine edits wait | 54 and 47 s | 23 and 21 s |
-| Longest wait of a command | 3.3 and 2.1 s | 15.2 and 13.8 s |
-| Whole run | 79 and 71 s | 60 and 57 s |
+| Signature change with five callers, two runs each, Haiku | `main` before | First merged state | As built |
+|---|---|---|---|
+| All nine edits wait | 54 and 47 s | 23 and 21 s | 15 and 18 s |
+| Longest wait of a command | 3.3 and 2.1 s | 15.2 and 13.8 s | 7.7 and 5.9 s |
+| Whole run | 79 and 71 s | 60 and 57 s | 44 and 45 s |
 
 ## The list
 
@@ -60,13 +58,10 @@ These are in `main` and the approach needs them:
 What goes with row 1: `UnitLedger.told`, `note_edit`, `take_edits` and `_keep_answers`, because no
 check of an edit answers under "units" any more.
 
-## Open
+## What was open, and what became of it
 
-- **A command waits 14 to 15 s in the replay.** One test function was judged again in a further
-  round, and the searches for users ran one after another. The cause of the further round is not
-  found. This has to be clearly shorter before the approach goes to `main`: requirement 123 names
-  this scenario as the one that has to run fast.
-- `change-review-design.md` describes the queue without rows 2 to 4. It has to be brought up to
-  date with them.
-- Finding 6 of the honesty review (an undo with git goes unnoticed) should be gone with rows 1 and
-  7. A test has to show it.
+| Open that day | Now |
+|---|---|
+| A command waited 14 to 15 s in the replay of the signature change | 6 to 8 s. The names are compared beside the reviewer, all tasks of a small batch go out together, and a unit that was judged with a name's new meaning isn't judged again |
+| `change-review-design.md` lacked rows 2 to 4 | section 17 |
+| Finding 6 of the honesty review, an undo with git | gone; `test_an_undo_with_git_is_noticed` |

@@ -1244,9 +1244,91 @@ broken down or extended. Derived requirements and design decisions belong in
     this is basically the scenario locking is solving, so unless you have a perfect
     and simple lock-free solution, that's the tradeoff I accept."
 
-118. A chat in the Android app (stated 2026-12-19; the numbers 114 to 117 are taken by
-    requirements recorded on the branch `feature/review-context-and-diagnostics`): "Let
-    this be for now, the time savings are comparatively small. Instead, inprove the Android
+114. What comes after the codalu integration (stated 2026-12-18, after the branch went to
+    `main`). The owner: "Good, now start implementing what comes next: Providing callee
+    contracts, ensuring there are no startup warnings in VSCode and ensuring we have
+    proper diagnostic logging."
+
+    Claude asked what each of the last two means, with options, and the owner chose:
+    - Start-up warnings in VSCode: both of "show them in the chat" (a session the
+      editor starts shows its start-up warnings in the VSCode chat) and "remove the
+      causes" (a normal installation produces no avoidable start-up warning).
+    - Diagnostic logging: "the whole honesty review": codalu's worker, requests and
+      fallbacks and the callee lookups, and the whole review path, so that one debug log
+      explains where a review's time went and why each unit was judged.
+
+    The order (the same day): "The startup errors have the lowest priority of these,
+    maybe do that later if its complicated."
+
+    What follows these (the same day): "Once we have the diagnostic logging and callees,
+    I want to focus work a bit on driving down the wait times / slowdown for honesty
+    enforcement in engorce mode ( honesty set to enforce, "units", codalu usage set to
+    enforce, no shadow mode ). Ideas I have there: 1.) Minimize need for the honesty
+    checker to read additional code by providing callee docs and signaturs for a given
+    evaluated unit up front." The message named this one idea.
+
+115. Batched checks of the edits of one turn (stated 2026-12-18; it takes up his idea of
+    2026-12-07 about consecutive edits of one file). The owner first asked: "How it
+    currently works in honesty mode: enforce, when do we run honesty checks and edit
+    checks on an edit? After each edit, or do we combine a batch of edits sent in one
+    turn? If we don't combine them yet, could we?" and "Could we also do the same for
+    edit checks to the same file that all arrive in a row in the same turn?"
+
+    After Claude's answer (each edit is checked by itself; only the honesty review is
+    batched): "An edit can be refused before the write, yes, but not on grounds of
+    honesty. The result of a honesty check is never to deny an edit. We should batch
+    these. For edit checkers, one can still combine edits before they are applied, as
+    long as these edits arrive at the same time. These are just diffs to the same file,
+    should be easy to combine them into a single larger diff (up to a max size, and only
+    per file ) and check them as a single call which then allows, disallows or escalates
+    all edits of the batch simultaneously."
+
+    Claude then asked whether the honesty checker's escalation of an edit, for code that
+    looks deliberate, may move to after the write. The owner: "A honesty checker needs no
+    ability to escalate or deny, this is what the edit checkers are for. We might just
+    introduce a configurable collection time threshold, when we get an edit that would
+    trigger a honesty check, we wait this amount of time to gather additional edits to
+    the same file, then run the honesty check. A default time of maybe 1.2 seconds
+    should be ok to start with."
+
+    And on the order of the work: "With all that, ensure to priorize work that actually
+    has a chance to speed up and reduce delays dueing honesty and edit checking in
+    practice. Use your judgement, measure (in logs) during scenario and real world
+    tests."
+
+    While the batch of edits was built (2026-12-19), on the wait for the rest of a
+    message: "Consider that for single edits, this introduces a delay. Getting an actual
+    speedup depends on tuning the wait delay on actual real world statistics of how many
+    edits are typically done at once, how much time is between them, how many single
+    edits there are etc. It's important for this reason that we retain the old behavior
+    when setting the wait time to exactly 0."
+
+    After a second outside review of the batch had found a dozen defects in it: "Ok, I
+    guess batching edit checks might be a bad idea, then. If it adds significant
+    complexity, remove it again." It was removed the same day (PLAN D350).
+
+    On outside reviews (2026-12-19): "Use your judgement and use gemini neon review for a
+    second opinion after important milestones. Neon is a model at the same intelligence
+    tier as you, but with somewhat independent training, it tends to find errors you miss
+    (but would make other errors you would catch)."
+
+116. A file's top level gets no review of its own because of a function in the file
+    (stated 2026-12-19). Claude had asked whether a file's top level without
+    documentation of its own still needs a review task when a function in the file is
+    added, removed or changes its contract; that task was the slowest of most reviews.
+    The owner: "No review of its own, checking whether the function name still matches
+    does not depend on whether a function exists within a file's top level, but if it's
+    called by the top level, it's a different. But this should be determined by caller
+    resolution, right? Ensure this is covered (including with corresponding test
+    scenarios ) and we can eliminate that."
+
+117. Narration is optional, and without it the checkers read Claude's words as written
+    (stated 2026-12-19). The owner: "Let's make narration optional (enabled by default ).
+    It's still safer to have checkers decide with verbatim ( xml tag wrapped ) LLM output
+    than to disable them due to speed. We could thereby also measure what's the true speed
+    overhead of narration." On an unreliable narrator model, the same day: "an unreliable
+    narrator is unuseable, lets not use it."
+118. A chat in the Android app (stated 2026-12-19): "Let this be for now, the time savings are comparatively small. Instead, inprove the Android
     App. It should have a chat experience and even allow seeing the diffs inline. Try to
     replicating the user experience of the Claude App in chat without making the web UI
     worse, so don't use the same chat UI. It's ok if we don't stream partial results. I

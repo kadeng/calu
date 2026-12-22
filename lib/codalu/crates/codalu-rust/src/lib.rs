@@ -805,6 +805,7 @@ impl<'s> Collector<'s> {
                 signature,
                 doc: docs(attrs),
                 bases,
+                leaves_scope: attrs.iter().any(|a| !a.path().is_ident("doc")),
                 ..Default::default()
             },
             self.source,

@@ -24,6 +24,7 @@ from calu.checkers.render import changed_lines, edited_file, safe_name
 from calu.checkers.shell import parse_command
 from calu.checkouts import Checkout, run_paths, worktree_name
 from calu.context import StepRecord
+from calu.context.narrator import verbatim
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
 from calu.gate import GATE_BUDGET_S, Decided, PendingNarration, unrecorded
@@ -40,6 +41,7 @@ from calu.session import (
     found_changes,
     honesty_gate,
     honesty_states,
+    review_runs,
     subagents,
     trace_files,
 )
@@ -437,7 +439,10 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     enters with the first call that works in it or writes into it.
 
     Side effects: creates honesty states (in a worker thread); sets the call's
-    `PerCall.write_scope`. Notes where the call's agent works (`_agent_checkouts`): for
+    `PerCall.write_scope` and, for an edit tool, `PerCall.edits`, which holds a
+    background review of the checkout back until the edit is written. For a shell tool
+    it starts the background reviews that are due in the command's checkouts at once
+    (`review_runs._hurry`). Notes where the call's agent works (`_agent_checkouts`): for
     an edit the checkout of the edited file, for every other call its own checkouts.
     For an edit tool and a shell tool it also notes the agent as the last one that
     worked there (`WriteLog.worked`): in the checkout of the edited file (the main
@@ -480,7 +485,14 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     else:
         writes = list(own)
     if writes:
-        session._run_state.call(step.tool_use_id).write_scope = tuple(c.root for c in writes)
+        record = session._run_state.call(step.tool_use_id)
+        record.write_scope = tuple(c.root for c in writes)
+        record.edits = call.kind is ToolKind.EDIT
+    if call.kind is ToolKind.COMMAND:
+        # Every edit before this command is written. If the command needs a clean state
+        # it waits for the review of those edits, so that review starts now, beside the
+        # command's own check, and not after the time for gathering edits.
+        review_runs._hurry(session, [checkout.root for checkout in reached])
     return reached
 
 
@@ -577,6 +589,9 @@ async def pre_tool_use(session: Session, step: Step) -> GateResult:
         session.locks.release(step)
         session.locks.withdraw(step)
         if not isinstance(exc, Exception):
+            # The check was cancelled, so the call does not run and no result follows
+            # that would end its hold on the background review (`PerCall.edits`).
+            session._run_state.peek(step.tool_use_id or "").edits = False
             raise
         log.exception("the check of a tool call failed outside its guarded stages")
         decided = session.gate.failed(step, exc)
@@ -642,6 +657,26 @@ def _note_call_result(session: Session, tool_use_id: str, failed: bool) -> None:
         session._debug.debug(f"tool result: {tool}: {outcome}", time.monotonic() - since)
 
 
+def _words_before(session: Session, step: Step) -> PendingNarration:
+    """Take what the step's agent thought and wrote since its last tool call.
+
+    Side effect: empties the agent's collected blocks (`RunState.claude_outputs`).
+
+    Args:
+        session: The session.
+        step: The tool call.
+
+    Returns:
+        The blocks, not narrated yet. With narration off (`context.narrate`) they come
+        with Claude's own words as the text (`calu.context.narrator.verbatim`) and
+        `verbatim` set, so that nothing narrates them and a checker reads them as written.
+    """
+    outputs = session._run_state.claude_outputs.pop(step.agent_id, [])
+    if session.narrator is None:
+        return PendingNarration(outputs, text=verbatim(outputs), verbatim=True)
+    return PendingNarration(outputs)
+
+
 async def _checked(session: Session, step: Step, started: float) -> GateResult:
     """Implement `pre_tool_use` after the call's ticket was issued.
 
@@ -678,7 +713,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
     Returns:
         As `pre_tool_use`.
     """
-    pending = PendingNarration(session._run_state.claude_outputs.pop(step.agent_id, []))
+    pending = _words_before(session, step)
     step_id: int | None = None
     expected: str | None = None
     edit = dependents.EditChanges()
@@ -707,9 +742,18 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             step.sandbox = isolation
         step.generated = await anyio.to_thread.run_sync(session.gate.generated_named, step)
         step_id = await session.recorder.add_step(step)
-        expected = await dependents._expect_edit(session, step)
-        edit = await dependents._edit_changes(session, step)
-        step.units = edit.units
+        by_review = review_runs._judges_units(session)
+        if by_review and call.kind is ToolKind.EDIT:
+            # The first call in a worktree may be this edit: its state needs a baseline
+            # before the content the file holds now can count as reviewed.
+            await honesty_gate._baselines_of_new_checkouts(session)
+        expected = await dependents._expect_edit(session, step, settle=by_review)
+        if not by_review:
+            # The honesty checker judges this edit and says which contracts it changes. With
+            # per-unit judging the review does both after the write (`_follow_units`), and no
+            # edit waits for it (D348).
+            edit = await dependents._edit_changes(session, step)
+            step.units = edit.units
         configuration._follow_temporary_rules(session)
         decided = await session.gate.decide(step, pending)
     except Exception as exc:
@@ -1124,7 +1168,9 @@ async def _record_check(
     Side effects: adds the step to the checkers' context, records the checker runs and the
     decision in the database, emits `check.result`, and counts an approved call as running.
     If no checker ran and narration is on, it starts the narration of the step in the
-    background (`_narrate_record`). The "before" snapshot of an approved command (D31) comes
+    background (`_narrate_record`). With narration off, the step's record in the context
+    holds Claude's own words before the call (`StepRecord.verbatim`), and the `steps` row
+    holds no narration. The "before" snapshot of an approved command (D31) comes
     later, once the command holds its locks (`_checked`, D276).
 
     The second check of a command (`_check_again`) is recorded the same way, next to the
@@ -1164,6 +1210,7 @@ async def _record_check(
         summary=summary,
         comment=comment,
         narration="" if again else pending.text or "",
+        verbatim=pending.verbatim and not again,
     )
     session.context.step(record)
     events._fold_if_due(session)
@@ -1201,7 +1248,9 @@ async def _record_check(
                     decision=result.decision.value.lower(),
                     reason=result.reason,
                     summary=result.step_summary,
-                    narration=pending.text or "",
+                    # The row holds a narration or nothing: Claude's own words stay in the
+                    # turn's record and do not go into this column.
+                    narration="" if pending.verbatim else pending.text or "",
                     rules_outcome=decided.rules,
                     judged=judged,
                 ),

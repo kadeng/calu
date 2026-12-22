@@ -10,6 +10,7 @@ a clean state.
 import hashlib
 import json
 from pathlib import Path
+from typing import Literal
 
 import anyio
 import psycopg
@@ -21,6 +22,7 @@ from calu.db import Db, connect
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.messages import ChatSendParams, HonestyUpdate, Log, TurnResult, UserInput
 from calu.session import Session
+from calu.session.review_runs import REVIEW_CERTIFIER
 from calu.store import DatabaseSessionStore
 from calu.testing import fake_models, marking_checker
 from tests.db.test_trust import git, user_login
@@ -31,10 +33,17 @@ pytestmark = [pytest.mark.db, pytest.mark.anyio]
 COMMIT = ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-m", "second"]
 
 
+@pytest.mark.parametrize(
+    ("judging", "method", "verifier"),
+    [("edits", "check", "calu session"), ("units", "review", REVIEW_CERTIFIER)],
+)
 async def test_a_session_certifies_by_hand_and_after_a_clean_commit(
-    db_url: str, tmp_path: Path
+    db_url: str, tmp_path: Path, judging: Literal["edits", "units"], method: str, verifier: str
 ) -> None:
-    """A person's trust is recorded as "user"; the session's own commit as "check"."""
+    """A person's trust is recorded as "user". The session's own commit is recorded with
+    what verified its file: "check" with `honesty.judging` "edits", where the honesty
+    checker judges the edit before its write, and "review" with "units", where the review
+    judges it before the commit."""
     repo = tmp_path / "project"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -62,7 +71,11 @@ async def test_a_session_certifies_by_hand_and_after_a_clean_commit(
         session = Session(
             repo,
             # With the honesty checker, whose HONEST verifies the edited file (D224).
-            default_settings(repo, Config(honesty=HonestyConfig(mode="enforce")), honesty=True),
+            default_settings(
+                repo,
+                Config(honesty=HonestyConfig(mode="enforce", judging=judging)),
+                honesty=True,
+            ),
             store,
             lambda: FakeRunner(FakeScript(turns=turns), repo),
             rec,
@@ -88,14 +101,14 @@ async def test_a_session_certifies_by_hand_and_after_a_clean_commit(
         ).fetchall()
         assert rows == [
             (first, "user", "attach:kai", store.session_id, "calu_admin"),
-            (head, "check", "calu session", store.session_id, "calu_admin"),
+            (head, method, "calu session", store.session_id, "calu_admin"),
         ]
         files = await (
             await owner.execute("SELECT path, method, certified_by FROM trusted_files")
         ).fetchall()
-        assert files == [("app.py", "check", "calu session")]
+        assert files == [("app.py", method, verifier)]
         update = rec.of(HonestyUpdate)[-1]
-        assert update.baseline == head and update.baseline_source == "check" and update.clean
+        assert update.baseline == head and update.baseline_source == method and update.clean
     finally:
         await conn.close()
         await owner.close()

@@ -128,14 +128,16 @@ def test_a_held_unit_is_judged_although_its_text_is_known() -> None:
 
 def test_a_new_and_a_removed_unit_are_changes_without_a_question() -> None:
     """A unit the settled content lacks, and one the present content lacks, are followed
-    as changes of their own; no model is asked about them."""
+    as changes of their own; no model is asked about them. The file's top level is
+    neither judged nor asked about: none of its own lines changed (requirement 116)."""
     ledger = UnitLedger()
     plan = ledger.plan(PATH, "s0", units(GREETS), units(OTHER_1))
     assert plan.appeared == ("other",)
     assert [name for name, _before in plan.vanished] == ["print_it"]
-    assert [question.name for question in plan.ask] == [TOP]
-    ledger.record_verdicts(plan, {"other": True, TOP: True})
-    changes = {change.name: change for change in ledger.to_follow(plan, {TOP: None})}
+    assert plan.judge == ("other",)
+    assert plan.ask == ()
+    ledger.record_verdicts(plan, {"other": True})
+    changes = {change.name: change for change in ledger.to_follow(plan, {})}
     assert changes["other"].before == ""
     assert '"""Returns 1."""' in changes["other"].now
     assert changes["print_it"].now == ""
@@ -149,8 +151,8 @@ def test_a_unit_removed_and_added_again_is_a_change_again() -> None:
     """The reviewer's case: users judged against "removed" must see the unit come back."""
     ledger = UnitLedger()
     gone = ledger.plan(PATH, "s0", units(GREETS + OTHER_1), units(OTHER_1))
-    ledger.record_verdicts(gone, {TOP: True})
-    for change in ledger.to_follow(gone, {TOP: None}):
+    assert gone.judge == () and gone.ask == ()
+    for change in ledger.to_follow(gone, {}):
         ledger.mark_followed(gone, change.name)
     back = ledger.plan(PATH, "s0", units(GREETS + OTHER_1), units(ADMITS + OTHER_1))
     assert back.appeared == ("print_it",)
@@ -229,52 +231,6 @@ def test_a_content_that_is_honest_as_a_whole_needs_only_contract_questions() -> 
     assert [question.name for question in plan.ask] == ["print_it"]
 
 
-def edited(
-    before: str, after: str, *answered: str
-) -> tuple[dict[str, UnitText], dict[str, UnitText], tuple[str, ...]]:
-    """Describe an edit the gate judged, as `UnitLedger.plan` takes it.
-
-    Args:
-        before: The file's text before the edit.
-        after: Its text after it.
-        answered: The units the honesty checker answered for.
-
-    Returns:
-        The units before, the units after, and the names.
-    """
-    return units(before), units(after), answered
-
-
-def test_an_answered_edit_leaves_no_question() -> None:
-    """Two edits in a row, each answered for the unit it changed: nothing to ask."""
-    ledger = UnitLedger()
-    steps = [
-        edited(GREETS + OTHER_1, ADMITS + OTHER_1, "print_it"),
-        edited(ADMITS + OTHER_1, ADMITS + OTHER_2, "other"),
-    ]
-    plan = ledger.plan(
-        PATH, "s0", units(GREETS + OTHER_1), units(ADMITS + OTHER_2), known_honest=True, edits=steps
-    )
-    assert plan.ask == ()
-    assert ledger.to_follow(plan, {}) == []
-    assert ledger.is_settled(plan)
-
-
-def test_an_answered_edit_of_a_constant_still_reaches_the_units_that_use_it() -> None:
-    """The check of the edit says that the module's contract is unchanged, and no question
-    is left. `main` uses the constant, and it was judged with the old value."""
-    main = "\n\ndef main():\n    return LIMIT\n\n\ndef idle():\n    pass\n"
-    before, after = units("LIMIT = 1" + main, "LIMIT"), units("LIMIT = 2" + main, "LIMIT")
-    ledger = UnitLedger()
-    plan = ledger.plan(PATH, "s0", before, after, known_honest=True, edits=[(before, after, [TOP])])
-    assert plan.ask == () and [question.name for question in plan.told] == [TOP]
-    (change,) = ledger.to_follow(plan, {})
-    assert (change.name, change.inside, change.promise_changed) == (TOP, ("main",), False)
-    assert not ledger.is_settled(plan)
-    ledger.mark_followed(plan, TOP)
-    assert ledger.is_settled(plan)
-
-
 def test_excerpts_show_the_difference_and_tell_two_long_texts_apart() -> None:
     """Both texts differ in line 41 of 60. The excerpts begin two lines above it. A second
     difference in line 60 is outside them and still makes two excerpts differ."""
@@ -288,41 +244,6 @@ def test_excerpts_show_the_difference_and_tell_two_long_texts_apart() -> None:
     also = excerpts("\n".join(lines), "\n".join(second))[1]
     assert also.splitlines()[:12] == now.splitlines()[:12] and also != now
     assert excerpts("", "a\nb") == ("", "a\nb")
-
-
-def test_an_edit_answers_only_for_the_units_it_names_and_only_from_a_known_text() -> None:
-    """One unit was changed and not named, and one was changed by something else before the
-    edit that names it. Both are asked about, over their whole change."""
-    ledger = UnitLedger()
-    not_named = [edited(GREETS + OTHER_1, ADMITS + OTHER_2, "other")]
-    plan = ledger.plan(
-        PATH,
-        "s0",
-        units(GREETS + OTHER_1),
-        units(ADMITS + OTHER_2),
-        known_honest=True,
-        edits=not_named,
-    )
-    assert [question.name for question in plan.ask] == ["print_it"]
-
-    ledger = UnitLedger()
-    after_a_command = [edited(LEAKS, ADMITS, "print_it")]
-    plan = ledger.plan(
-        PATH, "s0", units(GREETS), units(ADMITS), known_honest=True, edits=after_a_command
-    )
-    (question,) = plan.ask
-    assert question.before == units(GREETS)["print_it"].text
-
-
-def test_a_review_takes_the_edits_it_can_have_read() -> None:
-    """An edit noted after the review read the file stays for the next review."""
-    ledger = UnitLedger()
-    ledger.note_edit(PATH, "a", "b", ["f"])
-    until = ledger.noted
-    ledger.note_edit(PATH, "b", "c", ["f"])
-    assert [(edit.before, edit.after) for edit in ledger.take_edits(PATH, until)] == [("a", "b")]
-    assert [(edit.before, edit.after) for edit in ledger.take_edits(PATH, 99)] == [("b", "c")]
-    assert ledger.take_edits(PATH, 99) == []
 
 
 def test_a_question_shows_the_changed_units_whose_names_its_texts_use() -> None:

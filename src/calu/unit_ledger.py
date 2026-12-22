@@ -13,14 +13,8 @@ text (`calu.unit_texts`):
 A unit that the ledger does not hold is as it is in the settled content: honest and
 followed at that own text, or absent there.
 
-An edit of the agent is judged by the honesty checker before it is written. That check says
-for each changed unit whether its contract changed, and the users of a changed one are
-recorded at once. The ledger keeps these edits (`note_edit`), so that the next review does
-not ask the same question again.
-
 One review round uses the ledger like this:
 
-    take_edits      the edits judged since the last round
     plan            which units need an honesty task, which a contract question
     record_verdicts the answers to the honesty tasks
     to_follow       the units, honest now, whose users have to be judged again
@@ -35,10 +29,10 @@ knows a programming language.
 
 import hashlib
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 
-from calu.unit_texts import ABOVE_STARTS, TOP, UnitText, differing, variants
+from calu.unit_texts import ABOVE_STARTS, TOP, UnitText, differing
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 """A name in code, for the choice of the changed units a contract question shows: at least
@@ -51,32 +45,11 @@ HEAD_LINES = 12
 """How many lines of a unit's own text stand for its contract where no model worded one."""
 
 
-EDITS_KEPT = 50
-"""How many judged edits of one file the ledger keeps for the next review. An older one is
-dropped, and the review then asks about the units it changed."""
-
 CHANGES_KEPT = 200
 """How many changed units the ledger remembers for the questions about other units."""
 
 USES_SHOWN = 5
 """How many changed units one contract question shows at most."""
-
-
-@dataclass(frozen=True)
-class JudgedEdit:
-    """One edit of a file that the honesty checker judged before it was written."""
-
-    before: str
-    """The file's text before the edit."""
-    after: str
-    """Its text after the edit."""
-    answered: frozenset[str]
-    """The units whose contract question is settled for this edit: the checker called the
-    contract unchanged, or it changed and the code that uses the unit was recorded as to
-    judge again. A name without a number stands for a unit only if the file has one
-    definition of that name (`calu.unit_texts.variants`)."""
-    number: int = 0
-    """Its place in the order in which the ledger was told about edits (`UnitLedger.noted`)."""
 
 
 @dataclass(frozen=True)
@@ -86,7 +59,7 @@ class UsedChange:
     cause: str
     """The changed unit, as "path:dotted.name"."""
     before: str
-    """Its contract, or its own text, before the change."""
+    """Its contract, or its own text, before the change; "" for a new unit."""
     now: str
     """The same now; "" if the unit was removed or renamed."""
 
@@ -128,9 +101,6 @@ class UnitPlan:
     """The new units. Their users, if any, know them as absent."""
     vanished: tuple[tuple[str, str], ...]
     """(name, the own text its users were judged against) of each unit that is gone."""
-    told: tuple[ContractQuestion, ...] = ()
-    """Like `ask`, for the units whose question the checks of the edits have answered. No
-    model is asked. The units inside them may still use what the changed lines bind."""
     drifted: frozenset[str] = frozenset()
     """The units whose users were judged against another text than the settled one. For them
     a comparison with the settled content does not say what their users know."""
@@ -163,16 +133,11 @@ class UnitLedger:
         default_factory=dict[tuple[str, str], str | None]
     )
     """(path, unit) -> the own text its users were judged against; None for absent."""
-    told: dict[tuple[str, str], str] = field(default_factory=dict[tuple[str, str], str])
-    """(path, unit) -> the own text up to which the checks of the edits have answered whether
-    its contract changed."""
+    moved: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
+    """(path, unit) of each followed unit that only moved: its users were judged against the
+    text that stands at another place now, so they know no other one."""
     base: dict[str, str] = field(default_factory=dict[str, str])
     """Path -> the SHA-256 of the settled content the entries of the path belong to."""
-    edits: dict[str, list[JudgedEdit]] = field(default_factory=dict[str, list[JudgedEdit]])
-    """Path -> the judged edits that no review took yet, oldest first."""
-    noted: int = 0
-    """How many edits the ledger was told about. A review that remembers this number before
-    it reads the files takes only the edits it can have read (`take_edits`)."""
     changed: dict[str, UsedChange] = field(default_factory=dict[str, UsedChange])
     """Changed unit as "path:dotted.name" -> its contract before its first change in this
     session and after its last one, the unit that changed last at the end."""
@@ -193,7 +158,8 @@ class UnitLedger:
 
         Args:
             cause: The changed unit, as "path:dotted.name".
-            before: Its contract before this change; an earlier change keeps its own.
+            before: Its contract before this change, "" for a new unit; an earlier change keeps
+                its own.
             now: Its contract now; "" if it was removed or renamed.
         """
         first = self.changed.pop(cause, None)
@@ -253,41 +219,6 @@ class UnitLedger:
             for path, plan in plans.items()
         }
 
-    def note_edit(self, path: str, before: str, after: str, answered: Collection[str]) -> None:
-        """Keep an edit that the honesty checker judged, for the next review of the file.
-
-        Side effects: raises `noted`; drops the oldest edits of the file beyond
-        `EDITS_KEPT`.
-
-        Args:
-            path: The file.
-            before: Its text before the edit.
-            after: Its text after the edit, as it is on disk now.
-            answered: The units whose contract question the check settled
-                (`JudgedEdit.answered`).
-        """
-        self.noted += 1
-        kept = self.edits.setdefault(path, [])
-        kept.append(JudgedEdit(before, after, frozenset(answered), self.noted))
-        del kept[:-EDITS_KEPT]
-
-    def take_edits(self, path: str, until: int) -> list[JudgedEdit]:
-        """Remove the judged edits of a file that a review can have read.
-
-        Args:
-            path: The file.
-            until: The value of `noted` before the review read the file. A later edit
-                stays for the next review.
-
-        Returns:
-            The edits, oldest first.
-        """
-        kept = self.edits.pop(path, [])
-        later = [edit for edit in kept if edit.number > until]
-        if later:
-            self.edits[path] = later
-        return [edit for edit in kept if edit.number <= until]
-
     def plan(
         self,
         path: str,
@@ -296,15 +227,11 @@ class UnitLedger:
         now: Mapping[str, UnitText],
         held: Collection[str] = (),
         known_honest: bool = False,
-        edits: Sequence[
-            tuple[Mapping[str, UnitText], Mapping[str, UnitText], Collection[str]]
-        ] = (),
     ) -> UnitPlan:
         """Say what a review round has to do for one file.
 
         Side effects: forgets the entries of the path if they belong to another settled
-        content. With `known_honest`, records every present unit as honest. For `edits`,
-        records up to which text each answered unit needs no question (`_take_answers`).
+        content. With `known_honest`, records every present unit as honest.
 
         Args:
             path: The file.
@@ -314,9 +241,6 @@ class UnitLedger:
             held: The units with an open mark or to judge again.
             known_honest: True if the present content is honest as a whole: a trusted
                 content, or one whose marks a person closed.
-            edits: The judged edits between the settled and the present content, oldest
-                first (`take_edits`), each as the file's units before and after it and the
-                names it answers for.
 
         Returns:
             The plan. A unit of `held` is always judged, also with `known_honest`.
@@ -324,8 +248,6 @@ class UnitLedger:
         if self.base.get(path) != settled_sha256:
             self.forget(path)
             self.base[path] = settled_sha256
-        for was, became, answered in edits:
-            self._take_answers(path, earlier, was, became, answered)
         if known_honest:
             for name, unit in now.items():
                 self.honest[path, name] = fingerprint(unit.text)
@@ -337,7 +259,6 @@ class UnitLedger:
             or (name in differs and self.honest.get((path, name)) != fingerprint(unit.text))
         ]
         ask: list[ContractQuestion] = []
-        told: list[ContractQuestion] = []
         appeared: list[str] = []
         for name, unit in now.items():
             before = self._followed(path, name, earlier)
@@ -345,12 +266,9 @@ class UnitLedger:
                 appeared.append(name)
             elif fingerprint(before) != fingerprint(unit.text):
                 was = earlier.get(name, UnitText(name, "", None))
-                question = ContractQuestion(
-                    name, before, unit.text, unit.binds | was.binds, unit.imports
+                ask.append(
+                    ContractQuestion(name, before, unit.text, unit.binds | was.binds, unit.imports)
                 )
-                answered = self.told.get((path, name))
-                known = answered is not None and fingerprint(answered) == fingerprint(unit.text)
-                (told if known else ask).append(question)
         names = [*earlier, *(name for at, name in self.followed if at == path)]
         vanished = [
             (name, before)
@@ -364,50 +282,15 @@ class UnitLedger:
             tuple(ask),
             tuple(appeared),
             tuple(vanished),
-            tuple(told),
             frozenset(
                 name
                 for (at, name), text in self.followed.items()
                 if at == path
+                and (at, name) not in self.moved
                 and fingerprint(text or "")
                 != fingerprint(earlier[name].text if name in earlier else "")
             ),
         )
-
-    def _take_answers(
-        self,
-        path: str,
-        earlier: Mapping[str, UnitText],
-        was: Mapping[str, UnitText],
-        became: Mapping[str, UnitText],
-        answered: Collection[str],
-    ) -> None:
-        """Take over what the check of an edit answered about the units it changed.
-
-        A unit needs no contract question up to its own text after the edit (`told`) if
-        three things hold: the edit answers for it, it existed before, and the text it had
-        before the edit is the one its users were judged against, or the one an earlier edit
-        answered for. The third fails when something else changed the unit in between, such as
-        a shell command. The next review then asks about the whole change.
-
-        Args:
-            path: The file.
-            earlier: The units of its settled content.
-            was: Its units before the edit.
-            became: Its units after the edit.
-            answered: The names the edit answers for.
-        """
-        for name in answered:
-            meant = variants(became, name)
-            if len(meant) != 1:
-                continue
-            unit = meant.pop()
-            known = self._followed(path, unit, earlier)
-            if unit not in was or known is None:
-                continue
-            reached = {fingerprint(known), fingerprint(self.told.get((path, unit), known))}
-            if fingerprint(was[unit].text) in reached:
-                self.told[path, unit] = became[unit].text
 
     def _followed(self, path: str, name: str, earlier: Mapping[str, UnitText]) -> str | None:
         """Return the own text against which the users of a unit were judged.
@@ -486,9 +369,9 @@ class UnitLedger:
             One change for each of these units:
 
             - a unit of `plan.ask` that is honest now and answered as changed;
-            - a unit of `plan.ask` that is honest now and answered as unchanged, or one of
-              `plan.told`, if units inside it use a name its changed lines bind: then
-              `promise_changed` is False, and only those units are to judge again;
+            - a unit of `plan.ask` that is honest now and answered as unchanged, if units
+              inside it use a name its changed lines bind: then `promise_changed` is
+              False, and only those units are to judge again;
             - a new unit that is honest now;
             - a removed unit.
 
@@ -496,15 +379,14 @@ class UnitLedger:
             (`UnitChange.inside`). A new or a removed unit names none.
         """
         changes: list[UnitChange] = []
-        said = {**answers, **{question.name: None for question in plan.told}}
-        for question in [*plan.ask, *plan.told]:
-            if question.name not in said or not self.is_honest(plan, question.name):
+        for question in plan.ask:
+            if question.name not in answers or not self.is_honest(plan, question.name):
                 continue
             kept = frozenset[str]()
             if other is not None and question.name == TOP and TOP not in plan.drifted:
                 kept = question.imports.difference(other)
             inside = self._inside(plan, question, kept)
-            answer = said[question.name]
+            answer = answers[question.name]
             if answer is None and not inside:
                 self.followed[plan.path, question.name] = question.now
             elif answer is None:
@@ -545,15 +427,17 @@ class UnitLedger:
                 found.append(other)
         return tuple(found)
 
-    def mark_followed(self, plan: UnitPlan, name: str) -> None:
+    def mark_followed(self, plan: UnitPlan, name: str, moved: bool = False) -> None:
         """Record that the users of a unit were recorded as to judge again.
 
         Args:
             plan: The plan of the round.
             name: The unit: one of `plan.now`, or a removed one.
+            moved: True if nobody had to be recorded, because the unit only moved.
         """
         unit = plan.now.get(name)
         self.followed[plan.path, name] = unit.text if unit is not None else None
+        (self.moved.add if moved else self.moved.discard)((plan.path, name))
 
     def is_settled(self, plan: UnitPlan) -> bool:
         """Say whether the file's present content can become its settled content.
@@ -570,7 +454,7 @@ class UnitLedger:
         for name, unit in plan.now.items():
             if not self.is_honest(plan, name):
                 return False
-            if name in plan.appeared or any(q.name == name for q in [*plan.ask, *plan.told]):
+            if name in plan.appeared or any(question.name == name for question in plan.ask):
                 if self.followed.get((plan.path, name), None) != unit.text:
                     return False
         return all(self.followed.get((plan.path, name), "") is None for name, _ in plan.vanished)
@@ -581,9 +465,10 @@ class UnitLedger:
         Args:
             path: The file.
         """
-        for table in (self.honest, self.followed, self.told):
+        for table in (self.honest, self.followed):
             for key in [key for key in table if key[0] == path]:
                 del table[key]
+        self.moved = {key for key in self.moved if key[0] != path}
         self.base.pop(path, None)
 
 

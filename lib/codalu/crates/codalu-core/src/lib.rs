@@ -625,6 +625,11 @@ pub struct Unit {
     /// extracted directly from the AST rather than parsed back out of `signature`.
     #[serde(skip)]
     pub is_trait: bool,
+    /// True when the declaration may be reachable from outside the scope it is written in
+    /// without any use of its name there: a Python `global` or `nonlocal` binds it in another
+    /// scope, or a Rust attribute macro gets hold of the item.
+    #[serde(skip)]
+    pub leaves_scope: bool,
     /// Explicit Python metaclass expression (`class C(metaclass=Meta):`) extracted from the AST.
     #[serde(skip)]
     pub metaclass: Option<String>,

@@ -11,6 +11,7 @@ code that uses a unit whose contract changed.
 
 import functools
 import re
+import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
@@ -24,7 +25,7 @@ from calu import debuglog
 from calu.change_queue import ChangeQueue
 from calu.checkers import Step
 from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
-from calu.checkers.unit_check import UnitOutcome, UnitReviewer
+from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses
 from calu.checkouts import Checkout, checkout_name
 from calu.config import default_model, use_bedrock_default
 from calu.defaults.instructions import review_instructions, unit_check_instructions
@@ -42,7 +43,7 @@ from calu.honesty import (
     shown,
     told_reason,
 )
-from calu.models import resolve_model
+from calu.models import caches_by_points, resolve_model
 from calu.protocol.messages import HonestyReviewResult, Log
 from calu.session import (
     claude_notes,
@@ -55,8 +56,8 @@ from calu.session import (
     honesty_states,
 )
 from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, log
-from calu.unit_ledger import JudgedEdit, UnitChange, UnitPlan
-from calu.unit_texts import OutlineUnit, UnitText, own_texts, variants
+from calu.unit_ledger import UnitChange, UnitPlan
+from calu.unit_texts import TOP, own_texts, variants
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -183,7 +184,8 @@ def _changes_of(session: Session, root: Path) -> ChangeQueue[Path]:
     """Return the queue of background reviews of one checkout's changed files.
 
     Side effects: creates the queue at the first call for a checkout. Its review is
-    `_review_changes`.
+    `_review_changes`, and it holds a due review back while a call that may write to the
+    checkout has not ended yet (`_write_coming`).
 
     Args:
         session: The session.
@@ -195,10 +197,68 @@ def _changes_of(session: Session, root: Path) -> ChangeQueue[Path]:
     queue = session._changes.get(root)
     if queue is None:
         queue = ChangeQueue[Path](
-            partial(_review_changes, session), session.config.honesty.settle_s
+            partial(_review_changes, session),
+            session.config.honesty.settle_s,
+            more_coming=partial(_write_coming, session),
         )
         session._changes[root] = queue
     return queue
+
+
+def _write_coming(session: Session, roots: Collection[Path]) -> bool:
+    """Say whether an edit of some checkouts has begun and has not ended yet.
+
+    Such an edit is between the start of its check and its result: it waits for the edit
+    checker or is being written. Its result notes the write itself (`_note_change`). A
+    review of the checkout that began in between would judge a file that is about to
+    change, and judge it again afterwards. Claude Code runs the edits of one message one
+    after another, so while one is checked, the next ones are still to come.
+
+    A shell command does not hold a review back: when its check begins, the edits before
+    it are written, and the review is started at once (`_hurry`).
+
+    The queue holds a review for a bounded time only (`ChangeQueue.max_hold_s`), so an
+    edit that waits for a person delays the review by that much and no more.
+
+    Args:
+        session: The session.
+        roots: The roots of the checkouts a review is due for.
+
+    Returns:
+        True if a call of an edit tool (`PerCall.edits`) has one of the roots in its
+        write scope (`PerCall.write_scope`, set when the call's check begins and taken
+        when its result was applied).
+    """
+    return any(
+        call.edits and call.write_scope and not set(call.write_scope).isdisjoint(roots)
+        for call in list(session._run_state.calls.values())
+    )
+
+
+def _hurry(session: Session, roots: Iterable[Path]) -> None:
+    """Start the background reviews that are due for some checkouts now.
+
+    For the moment the check of a shell command begins. A command that runs project code
+    under "enforce" waits for the review of the edits before it. Started here, that review
+    runs while the command's checkers judge the command, and the command waits for the
+    longer of the two, not for both in a row.
+
+    Side effects: a review that is due for one of the checkouts starts at once
+    (`ChangeQueue.hurry`), unless an edit of the checkout is still on its way
+    (`_write_coming`). Writes a line to the debug log at level INFO for each. Nothing
+    happens for a checkout without a due review.
+
+    Args:
+        session: The session.
+        roots: The roots of the checkouts the command works in or writes to.
+    """
+    for root in dict.fromkeys(roots):
+        queue = session._changes.get(root)
+        if queue is not None and queue.hurry():
+            session._debug.info(
+                f"honesty: a command is being checked in {events._debug_place(session, root)}: "
+                "the review that was due starts now"
+            )
 
 
 def _review_pending(session: Session, roots: Iterable[Path]) -> bool:
@@ -211,13 +271,18 @@ def _review_pending(session: Session, roots: Iterable[Path]) -> bool:
     Returns:
         True if an honesty review runs for one of them, or a review that an agent asked
         for has not ended. With `honesty.judging` "units", a background review of changed
-        files that is due or running counts too. A review of any other checkout does not
-        count.
+        files that is due or running counts too, and so does a review that failed
+        (`CheckoutReviews.failed`): with "units" only a review judges an edit, so the
+        edit that corrects a marked file is unjudged after a failed review, and the mark
+        says nothing about the file's present content. A review of any other checkout
+        does not count.
     """
     units = _judges_units(session)
     for root in roots:
         reviews = session._reviews.get(root)
         if reviews is not None and (reviews.running or reviews.asked):
+            return True
+        if units and reviews is not None and reviews.failed is not None:
             return True
         queue = session._changes.get(root)
         if units and queue is not None and queue.busy:
@@ -254,7 +319,8 @@ async def _note_change(session: Session, roots: Collection[Path]) -> None:
     in all. That is the only wait a write gets from honesty.
 
     Side effects: for each checkout, starts `ChangeQueue.work` as a background task of
-    the run if none runs for it. The review of a checkout then starts
+    the run if none runs for it, and with it a warm-up of the reviewer's model
+    (`_warm_reviewer`). The review of a checkout then starts
     `honesty.settle_s` after the last such call for it. Writes a line per checkout to
     the debug log at level INFO.
 
@@ -276,11 +342,49 @@ async def _note_change(session: Session, roots: Collection[Path]) -> None:
         was_busy = queue.busy
         if queue.note([root]):
             events._spawn(session, queue.work)
+            # A review will follow: its model can cache the instructions meanwhile.
+            events._spawn(session, _warm_reviewer, session, root)
         session._debug.info(
             f"honesty: a write changed {events._debug_place(session, root)}: review due in "
             f"{cfg.settle_s:g} s"
             + ("; a review was due or running already, its due time moved" if was_busy else "")
         )
+
+
+async def _warm_reviewer(session: Session, root: Path) -> None:
+    """Let the per-unit reviewer's model cache the instructions before a review needs them.
+
+    Called when a write makes a review due. The review starts some time later
+    (`honesty.settle_s`, and the checks of the edits that follow), which is enough for one
+    small request. A review whose instructions are cached sends its tasks together, not
+    the first one alone (`UnitReviewer.review`).
+
+    Only for a model whose provider caches up to the points calu marks
+    (`calu.models.caches_by_points`), and only if the instructions do not count as cached
+    already (`UnitReviewer.warm_up`). No request is sent where calu starts no review of
+    the checkout by itself: with `honesty.sufficient_trust` "user", and after a person
+    stopped the checkout's last review (`CheckoutReviews.stopped_by`). A write that
+    leaves nothing to judge, such as an edit of a file the honesty checks leave out,
+    still costs the request: whether a file needs a review is known only when the review
+    plans its work.
+
+    Side effects: at most one model request, whose answer is dropped; lines in the debug
+    log as `UnitReviewer.warm_up` writes them. Never raises.
+
+    Args:
+        session: The session.
+        root: The root of the checkout whose review is due.
+    """
+    reviews = session._reviews.get(root)
+    if session.config.honesty.sufficient_trust == "user" or (reviews and reviews.stopped_by):
+        return
+    try:
+        reviewer = _reviewer(session)
+        if isinstance(reviewer, UnitReviewer) and caches_by_points(reviewer.model):
+            with debuglog.use(session._debug):
+                await reviewer.warm_up()
+    except Exception:
+        log.warning("warming the reviewer's cache failed", exc_info=True)
 
 
 async def changes_judged(session: Session) -> None:
@@ -502,8 +606,9 @@ async def _run_review(
     (`_review_checkout` each).
 
     A review nobody asked for whose plan holds no file at all ends at once, without a
-    model call and without a `log` line, as one that ran. That is the usual case after
-    a write of the edit tools, which the honesty checker verified before the write.
+    model call and without a `log` line, as one that ran. With `honesty.judging` "edits"
+    that is the usual case after a write of the edit tools, which the honesty checker
+    verified before the write.
 
     A review that the gate asks for does not run when the last review looked at
     everything it would read (`calu.honesty.Reviewed.covers`: every file with the same
@@ -651,14 +756,20 @@ async def _review_job(session: Session, run: ReviewRun) -> None:
     Side effects: as `_run_review`; sets `run.result`, `run.dropped`, `run.stopped` and
     `run.done`, and frees the checkout for its next review. The review runs with the
     run's debug log as the current one (`debuglog.use`), also when a client's request
-    started it. Never raises, except for cancellation from outside.
+    started it. That log gets a line at level INFO for each further round, with its
+    reason, and one when the review ended: the number of rounds, whether it ran, its
+    problem if it has one, and the time of all rounds. Never raises, except for
+    cancellation from outside.
 
     Args:
         session: The session.
         run: The record of this review; `run.fresh` says whether a person asked for it.
     """
+    dlog = session._debug
+    started = time.monotonic()
+    rounds = 1
     try:
-        with debuglog.use(session._debug), run.scope:
+        with debuglog.use(dlog), run.scope:
             run.followed = False
             run.result = await _review_once(session, run)
             for _round in range(REVIEW_ROUNDS - 1):
@@ -670,6 +781,11 @@ async def _review_job(session: Session, run: ReviewRun) -> None:
                 # The files are the same as in the round before; what changed is the
                 # units to judge again, so this round must not be skipped as a repeat.
                 run.again = True
+                rounds += 1
+                dlog.info(
+                    f"honesty: review: round {rounds} of at most {REVIEW_ROUNDS} begins: "
+                    "the round before recorded new units to judge again"
+                )
                 run.result = await _review_once(session, run)
         if run.result is None or run.scope.cancelled_caught:
             # A stop can come during a further round. The answer of the round before is
@@ -686,14 +802,26 @@ async def _review_job(session: Session, run: ReviewRun) -> None:
             )
     except Exception as exc:
         log.exception("the honesty review failed")
-        run.result = HonestyReviewResult(
-            ran=False, problem=f"The honesty review failed ({type(exc).__name__}: {exc})."
-        )
+        problem = f"The honesty review failed ({type(exc).__name__}: {exc})."
+        run.result = HonestyReviewResult(ran=False, problem=problem)
+        # Recorded like a failure the reviewer reported: the edits this review was to
+        # judge are unjudged, so a mark of theirs is not final (`_review_pending`).
+        _reviews_of(session, run.checkout.root).failed = (anyio.current_time(), run.result)
     finally:
         reviews = _reviews_of(session, run.checkout.root)
         if reviews.run is run:
             reviews.run = None
         run.done.set()
+        result = run.result
+        if result is None:
+            said = "cancelled"
+        else:
+            said = ("ran" if result.ran else "did not run") + (
+                f": {debuglog.cut(result.problem, 300)}" if result.problem else ""
+            )
+        dlog.info(
+            f"honesty: review ended after {rounds} round(s): {said}", time.monotonic() - started
+        )
 
 
 def _stopped_problem(client: str) -> str:
@@ -863,7 +991,6 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     with dlog.timed("honesty: review: waiting for the honesty state, trust and plan"):
         async with session._honesty_lock:
             await honesty_gate._refresh_trust(session)
-            edits_read = session._unit_ledger.noted
             plan = await anyio.to_thread.run_sync(
                 partial(_review_plan, session),
                 honesty_gate._take_written(session),
@@ -907,6 +1034,10 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     if not fresh and not run.again and reviews.last is not None:
         reviewed, last = reviews.last
         if reviewed.covers(plan):
+            dlog.info(
+                "honesty: review: nothing changed since the last review of these files; "
+                "no model is asked and its result is given again"
+            )
             if not last.problem:
                 return last
             return last.model_copy(
@@ -947,8 +1078,15 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         async with configuration._checking_scope(session):
             with dlog.timed("honesty: review: units of the changed files (outline)"):
                 unit_plans: dict[str, UnitPlan] = {}
+                unit_uses: dict[tuple[str, str], UnitUses] = {}
                 if _judges_units(session):
-                    unit_plans = await _unit_plans(session, plan.files, edits_read)
+                    unit_plans = await _unit_plans(session, plan.files)
+                    try:
+                        unit_uses = await codalu_link._uses(session, plan.files, unit_plans)
+                    except Exception:
+                        # The tasks then lack this part, and the reviewer reads the
+                        # called code with its tools, as it did before.
+                        log.warning("asking codalu what the judged units use failed", exc_info=True)
                 else:
                     # Read now, not from `cfg`: the settings may have changed since the
                     # review began, and `_judges_units` decided from the present ones.
@@ -959,12 +1097,43 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                         f"{present.honesty.mode}, unchecked is {present.auto_escalate.unchecked}"
                     )
             known = session._unit_ledger.known()
+            names = codalu_link.NameChanges()
+            outcome = ReviewOutcome()
+
+            async def compare_names() -> None:
+                """Find what the names of the review's files mean now (`_name_changes`).
+
+                After a failure no file settles, and the next review asks again.
+                """
+                nonlocal names
+                drifted = {(path, name) for path, one in unit_plans.items() for name in one.drifted}
+                # A new or removed unit whose users an earlier round looked up is done.
+                fresh_units = {
+                    (path, name)
+                    for path, one in unit_plans.items()
+                    for name in (*one.appeared, *(gone for gone, _text in one.vanished))
+                }
+                try:
+                    with dlog.timed("honesty: review: what names mean now (codalu)"):
+                        names = await codalu_link._name_changes(
+                            session, plan.files, drifted, fresh_units
+                        )
+                except Exception:
+                    log.exception("comparing what names mean failed")
+                    held = frozenset(file.path for file in plan.files)
+                    names = codalu_link.NameChanges(held=held)
+
             with dlog.timed(
                 f"honesty: reviewer for {len(plan.files)} file(s)", debuglog.Level.INFO
             ):
-                outcome = await _reviewer(session, unit_plans, checkout).review(
-                    plan.files, base.short if base else "", partial(_review_progress, session)
-                )
+                async with anyio.create_task_group() as beside:
+                    if _judges_units(session):
+                        # It needs the texts the plan read and no verdict, and codalu takes
+                        # seconds for it on a large project, so it runs beside the reviewer.
+                        beside.start_soon(compare_names)
+                    outcome = await _reviewer(session, unit_plans, checkout, unit_uses).review(
+                        plan.files, base.short if base else "", partial(_review_progress, session)
+                    )
     finally:
         reviews.running = False
         reviews.files = ()
@@ -976,16 +1145,11 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     # looked up keeps its result back: it stays unreviewed and the next review asks.
     with dlog.timed("honesty: review: users of changed contracts (file verdicts)"):
         by_file, waiting = await _follow_unit_contracts(session, outcome)
-    with dlog.timed("honesty: review: what names mean now (codalu)"):
-        drifted = {(path, name) for path, one in unit_plans.items() for name in one.drifted}
-        names = codalu_link.NameChanges()
-        if _judges_units(session):
-            names = await codalu_link._name_changes(session, plan.files, drifted)
     with dlog.timed("honesty: review: users of changed units (unit verdicts)"):
         by_unit, more, of_units, unfinished = await _follow_units(
             session, unit_plans, plan.files, outcome, names
         )
-    by_name = await _follow_names(session, names)
+    by_name = await _follow_names(session, names, outcome)
     waiting |= more | names.held
     problem = outcome.problem or unfollowed
     if waiting and not problem:
@@ -999,6 +1163,24 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         for path, review in outcome.results.items()
         if path not in waiting
     }
+    kept_back = {
+        "the users of a contract the reviewer named could not be looked up": waiting,
+        "the users of a changed unit could not be looked up, so the file is not settled": more,
+        "the lookup of names that mean another unit failed": names.held,
+    }
+    if any(kept_back.values()):
+        dlog.info(
+            "honesty: review: results kept back, so these files stay unreviewed: "
+            + "; ".join(
+                f"{why}: {_some(sorted(paths))}" for why, paths in kept_back.items() if paths
+            )
+        )
+    if run.followed:
+        dlog.info(
+            "honesty: review: units to judge again were newly recorded "
+            f"(from the reviewer's contracts: {by_file}, from unit verdicts: {by_unit}, "
+            f"from names that mean another unit: {by_name}); a further round judges them"
+        )
     async with session._honesty_lock:
         if not honesty_states._listed(session, checkout):
             # git removed the checkout while the reviewer ran: its results judge files
@@ -1037,10 +1219,10 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         )
     if changes.dropped:
         run.dropped = True
-        names = _some([f"{path} ({why})" for path, why in changes.dropped])
+        dropped = _some([f"{path} ({why})" for path, why in changes.dropped])
         parts.append(
             f"{len(changes.dropped)} file(s) changed while the honesty review ran: "
-            f"{names}. The next review reads them; a step that needs it starts one."
+            f"{dropped}. The next review reads them; a step that needs it starts one."
         )
     if problem:
         further = bool(judged) or session._unit_ledger.known() != known
@@ -1175,75 +1357,65 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
     return bool(_recheck_ids(session) - before), failed
 
 
-async def _judged_edits(
-    session: Session,
-    files: Sequence[ReviewFile],
-    outlines: Mapping[str, tuple[list[OutlineUnit], list[OutlineUnit]]],
-    until: int,
-) -> dict[str, list[tuple[dict[str, UnitText], dict[str, UnitText], frozenset[str]]]]:
-    """Take the edits the gate judged from the ledger and cut their texts into units.
-
-    Most edits begin at the settled content or end at the content the review read, whose
-    outlines are known. codalu is asked for the others (`codalu_link._outlines_of`).
-
-    Side effects: `UnitLedger.take_edits` for each file with an outline; may ask codalu.
+def _plan_line(file: ReviewFile, plan: UnitPlan) -> str:
+    """Say what a review asks the model about the units of one file, and why, for the debug log.
 
     Args:
-        session: The session.
-        files: The files of the review.
-        outlines: Path -> the units of the text read and of the earlier text.
-        until: `UnitLedger.noted` before the review read the files.
+        file: The file of the review.
+        plan: Its plan.
 
     Returns:
-        Path -> for each edit, oldest first, the file's units before it, after it, and the
-        names it answers for. An edit with a text codalu does not outline is left out: the
-        review asks about the units it changed.
+        One line. It names each unit that gets an honesty task with the reason: an open
+        mark, a unit it uses whose contract changed (with that unit), or its own text,
+        which differs from the settled one. Then the units with a contract question, the
+        new units and the units that are gone. A file's top level is written "(top
+        level)".
     """
-    edits: dict[str, list[JudgedEdit]] = {}
-    known: dict[str, dict[str, list[OutlineUnit]]] = {}
-    for file in files:
-        if file.path not in outlines:
-            continue
-        taken = session._unit_ledger.take_edits(file.path, until)
-        if not taken:
-            continue
-        edits[file.path] = taken
-        now, before = outlines[file.path]
-        known[file.path] = {file.text if file.whole else file.content: now}
-        if file.earlier is not None:
-            known[file.path][file.earlier] = before
-    missing = {
-        path: [text for text in texts if text not in known[path]]
-        for path, taken in edits.items()
-        if (texts := dict.fromkeys(text for edit in taken for text in (edit.before, edit.after)))
+
+    def name(unit: str) -> str:
+        """Name a unit for the line.
+
+        Args:
+            unit: Its name in the outline; "" for the top level.
+
+        Returns:
+            The name, or "(top level)".
+        """
+        return unit or "(top level)"
+
+    marked = set[str]().union(*(variants(plan.now, mark.symbol) for mark in file.marks))
+    causes = {
+        unit: entry.cause for entry in file.recheck for unit in variants(plan.now, entry.symbol)
     }
-    for path, found in (await codalu_link._outlines_of(session, missing)).items():
-        known[path].update(found)
-    return {
-        path: [
-            (
-                own_texts(edit.before, known[path][edit.before]),
-                own_texts(edit.after, known[path][edit.after]),
-                edit.answered,
-            )
-            for edit in taken
-            if edit.before in known[path] and edit.after in known[path]
-        ]
-        for path, taken in edits.items()
-    }
+    judged = [
+        name(unit)
+        + (
+            " (open mark)"
+            if unit in marked
+            else f" (uses {causes[unit]}, whose contract changed)"
+            if unit in causes
+            else " (its text changed)"
+        )
+        for unit in plan.judge
+    ]
+    parts = [f"honesty tasks: {', '.join(judged) or 'none'}"]
+    if plan.ask:
+        parts.append(f"contract questions: {', '.join(name(q.name) for q in plan.ask)}")
+    if plan.appeared:
+        parts.append(f"new: {', '.join(name(unit) for unit in plan.appeared)}")
+    if plan.vanished:
+        parts.append(f"gone: {', '.join(name(unit) for unit, _text in plan.vanished)}")
+    return f"honesty: review: units of {file.path}: " + "; ".join(parts)
 
 
-async def _unit_plans(
-    session: Session, files: Sequence[ReviewFile], until: int = 0
-) -> dict[str, UnitPlan]:
+async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str, UnitPlan]:
     """Plan the review of each file that has an outline, unit by unit.
 
     `agent/records/notes/unit-graph-design.md`, sections 2 and 3: the text the review
     read and the text of the file's settled content (`ReviewFile.earlier`) are outlined.
     Both are cut into own texts (`calu.unit_texts.own_texts`), and the ledger says which
-    units need an honesty task and which a contract question (`UnitLedger.plan`). A
-    question that the check of an edit answered is not asked again (`_judged_edits`), and
-    each other question shows the changed units it may be about (`UnitLedger.with_uses`).
+    units need an honesty task and which a contract question (`UnitLedger.plan`). Each
+    question shows the changed units it may be about (`UnitLedger.with_uses`).
 
     The outlines come from codalu (`codalu_link._outlines`): where the session uses it
     (`honesty.codalu.mode` is not "off", and the program is installed) and it
@@ -1256,14 +1428,13 @@ async def _unit_plans(
     Side effects: asks codalu (`codalu_link._outlines`); changes the ledger as
     `UnitLedger.plan` does. Writes one line to the debug log at level INFO: how many
     files got a plan, and for the others the reason with the number and the first names
-    of the files. Never raises: a file whose units cannot be named is logged and gets no
-    plan.
+    of the files. At level DEBUG each file with a plan gets a line that names its units
+    with a task and the reason of each (`_plan_line`). Never raises: a file whose units
+    cannot be named is logged and gets no plan.
 
     Args:
         session: The session.
         files: The files of the review, from a plan made with `from_settled`.
-        until: `UnitLedger.noted` before the review read the files. An edit the gate judged
-            later belongs to the next review.
 
     Returns:
         Path -> the plan of each file that has one.
@@ -1272,10 +1443,9 @@ async def _unit_plans(
     whole: dict[str, list[str]] = {}
     try:
         by_codalu = await codalu_link._outlines(session, files)
-        edits = await _judged_edits(session, files, by_codalu, until)
     except Exception:
         log.warning("outlining files with codalu failed", exc_info=True)
-        by_codalu, edits = {}, {}
+        by_codalu = {}
     for file in files:
         try:
             text = file.text if file.whole else file.content
@@ -1303,8 +1473,9 @@ async def _unit_plans(
                 units,
                 held,
                 known_honest=file.contracts_only,
-                edits=edits.get(file.path, ()),
             )
+            if session._debug.debug_on:
+                session._debug.debug(_plan_line(file, found[file.path]))
         except Exception as exc:
             log.warning("naming the units of %s failed", file.path, exc_info=True)
             whole.setdefault(f"failed with {type(exc).__name__}", []).append(file.path)
@@ -1333,7 +1504,8 @@ async def _follow_units(
     (`_follow_unit`), and then the unit counts as followed. A new or removed unit has no
     units inside it, so only its own users are searched. With `honesty.dependents` off
     nothing is looked up and every such unit counts as followed. The same holds for a unit
-    that only moved: the code that uses it keeps its verdict (requirement 126).
+    that only moved: the code that uses it keeps its verdict (requirement 126). The users of
+    a new or removed unit of `NameChanges.followed` are recorded by `_follow_names`.
 
     Side effects: as `_judge_dependents`; changes the ledger; one `log` event names the moved
     units.
@@ -1380,15 +1552,18 @@ async def _follow_units(
             if honest and outcome.batch_of.get(key[0]) == outcome.batch_of.get(path)
         }
         for change in ledger.to_follow(plan, answers, names.other.get(path)):
-            only_moved = (path, change.name) in names.moved and not (change.before and change.now)
+            # For a new or a removed unit the comparison of names may have the answer.
+            whole = not (change.before and change.now)
+            only_moved = whole and (path, change.name) in names.moved
             if only_moved:
                 moved.append(f"{path}:{change.name}")
             if (
                 only_moved
+                or (whole and (path, change.name) in names.followed)
                 or not session.config.honesty.dependents
                 or await _follow_unit(session, plan, change, seen_with, by_path[path].sha256)
             ):
-                ledger.mark_followed(plan, change.name)
+                ledger.mark_followed(plan, change.name, moved=only_moved)
         honest = {unit for unit, said in verdicts.items() if said}
         # A unit to judge again is done when every definition its name stands for was
         # judged honest.
@@ -1409,11 +1584,18 @@ async def _follow_units(
     return bool(_recheck_ids(session) - before), waiting, results, unfinished
 
 
-async def _follow_names(session: Session, names: codalu_link.NameChanges) -> bool:
+async def _follow_names(
+    session: Session, names: codalu_link.NameChanges, outcome: ReviewOutcome
+) -> bool:
     """Record the unchanged code whose names mean another unit since the files were judged.
 
+    That includes the code that used a unit that is gone, or uses one that is new.
+
     A changed import or base class changes no contract, so nothing else in the review asks
-    for its users.
+    for its users. A unit is left out if this round judged it honest in the batch that showed
+    the file with the name: it was judged with the present meaning. In the first review of a
+    new file every imported name means something it did not mean before, and each unit that
+    uses one would be judged a second time.
 
     Side effects: changes the honesty state (`HonestyState.add_recheck`), emits a `log`
     event per name and `honesty.update`.
@@ -1421,11 +1603,14 @@ async def _follow_names(session: Session, names: codalu_link.NameChanges) -> boo
     Args:
         session: The session.
         names: What the names of the round's files mean now (`codalu_link._name_changes`).
+        outcome: The round's outcome.
 
     Returns:
         True if units to judge again were newly recorded.
     """
     before = _recheck_ids(session)
+    verdicts = outcome.verdicts if isinstance(outcome, UnitOutcome) else {}
+    batch_of = outcome.batch_of if isinstance(outcome, UnitOutcome) else {}
     for found in names.rebound:
         root = found.checkout.root
         async with session._honesty_lock:
@@ -1434,17 +1619,29 @@ async def _follow_names(session: Session, names: codalu_link.NameChanges) -> boo
             )
             # The state names files as the session does.
             cause = f"{state.key(root / found.path)}:{found.name}" if found.path else found.name
-            units = [(state.key(root / path), unit) for path, unit in found.units]
+            batch = batch_of.get(state.key(root / found.path)) if found.path else None
+            named = [(state.key(root / path), unit) for path, unit in found.units]
+            units = [
+                unit
+                for unit in named
+                if batch is None or batch_of.get(unit[0]) != batch or not verdicts.get(unit)
+            ]
             added = await anyio.to_thread.run_sync(
                 state.add_recheck, cause, found.before, found.after, units
             )
+        what = (
+            "is new"
+            if not found.before
+            else "was removed, renamed or moved"
+            if not found.after
+            else "means another unit than before"
+        )
         await events._emit_safely(
             session,
             Log(
                 level="info",
                 message=(
-                    f"honesty: {cause} means another unit than before; "
-                    f"{len(added)} unit(s) to judge again (from codalu)"
+                    f"honesty: {cause} {what}; {len(added)} unit(s) to judge again (from codalu)"
                 ),
             ),
         )
@@ -1463,10 +1660,15 @@ async def _follow_unit(
     """Record the units that have to be judged again because of one changed unit.
 
     A changed unit has three kinds of users (the design's section 2): the code that
-    references the unit (searched by `_judge_dependents`), the unit around it, and the
-    units inside it that use what its changed lines bind (`UnitChange.inside`). When the
-    promise did not change (`UnitChange.promise_changed` is False), only the last kind is
-    recorded, without a search.
+    references the unit (searched by `_judge_dependents`), the class or function around
+    it, and the units inside it that use what its changed lines bind
+    (`UnitChange.inside`). When the promise did not change (`UnitChange.promise_changed`
+    is False), only the last kind is recorded, without a search.
+
+    The top level of the file is not "the unit around" a function or class of the file
+    (requirement 116): a file's top level does not depend on a unit because the file
+    defines it. It is recorded when one of its lines uses the unit, and the search
+    finds that as it finds every other user.
 
     Side effects: as `_judge_dependents`.
 
@@ -1484,7 +1686,7 @@ async def _follow_unit(
     """
     extra = [(plan.path, inner) for inner in change.inside]
     unit = plan.now.get(change.name)
-    if change.promise_changed and unit is not None and unit.parent is not None:
+    if change.promise_changed and unit is not None and unit.parent not in (None, TOP):
         extra.append((plan.path, unit.parent))
     # A second unit of one name in a file is `name#2`; code refers to it by the name.
     name = change.name.partition("#")[0]
@@ -1499,6 +1701,7 @@ def _reviewer(
     session: Session,
     unit_plans: Mapping[str, UnitPlan] | None = None,
     checkout: Checkout | None = None,
+    unit_uses: Mapping[tuple[str, str], UnitUses] | None = None,
 ) -> HonestyReviewer | UnitReviewer:
     """Build the reviewer agent of one honesty review from the configuration as it is now.
 
@@ -1511,6 +1714,8 @@ def _reviewer(
         unit_plans: For `honesty.judging` "units": path -> the plan of each file with
             an outline (`_unit_plans`); a file without one is one task.
         checkout: The checkout under review; None for the main checkout.
+        unit_uses: For `honesty.judging` "units": (path, unit) -> what that unit calls or
+            reads, with the contracts (`codalu_link._uses`); shown in the unit's task.
 
     Returns:
         The reviewer with the model of the `honesty-review` checker if one is set, else
@@ -1532,6 +1737,8 @@ def _reviewer(
         return UnitReviewer(
             instructions=unit_check_instructions(cfg.rules),
             plans=dict(unit_plans or {}),
+            uses=dict(unit_uses or {}),
+            warmth=session._review_warmth,
             model=resolve_model(model),
             workspace=root,
             named_from=named_from,

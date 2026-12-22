@@ -753,8 +753,49 @@ struct ImpactPlan<'a> {
     python: python_exports::PythonNames,
     /// Source file paths defining `target` in either view (for config `SourcePath` / `Include` hits).
     sources: Set<&'a str>,
+    /// Path and file-local name of the function that `target`, a local function, never leaves
+    /// ([`View::confining_function`]).
+    confined: Option<(&'a str, &'a str)>,
     /// Per-file relevance mask (aligned with `View::paths`) for typed selector/operation scans.
     file_relevant: Vec<bool>,
+}
+
+/// Check whether a site is written inside a function, scopes nested in it included.
+///
+/// Args:
+/// - `file`: File of the site.
+/// - `site`: The site.
+/// - `around`: File-local name of the function.
+///
+/// Returns:
+/// True if the site's lexical scope or its owning unit is the function or lies in it.
+fn site_is_inside(file: &File, site: &Site, around: &str) -> bool {
+    let within = |name: &str| {
+        name.strip_prefix(around)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    within(file.facts.scope_name(site.scope)) || within(&file.facts.units[site.owner].name)
+}
+
+/// Check whether a called function can read the caller's local variables by their names.
+///
+/// Args:
+/// - `callee`: Resolved destination of the call, e.g. `builtins.locals`.
+///
+/// Returns:
+/// True for `locals`, `vars`, `eval` and `exec` of Python, `eval` of JavaScript, and the
+/// functions of `sys` and `inspect` that return stack frames.
+fn reads_locals(callee: &str) -> bool {
+    matches!(
+        callee.strip_prefix("builtins.").unwrap_or(callee),
+        "locals"
+            | "vars"
+            | "eval"
+            | "exec"
+            | "sys._getframe"
+            | "inspect.currentframe"
+            | "inspect.stack"
+    )
 }
 
 /// Resolved metadata for a single candidate site inside [`View::classify_member_site`].
@@ -979,6 +1020,7 @@ impl View {
             .into_iter()
             .filter_map(|view| view.defs.get(target).map(|(path, _)| path.as_str()))
             .collect();
+        let confined = target_view.confining_function(target);
         let file_relevant = if callable || select {
             let mut target_types: Set<&str> = classes.clone();
             if callable {
@@ -1048,8 +1090,73 @@ impl View {
             tables,
             python,
             sources,
+            confined,
             file_relevant,
         })
+    }
+
+    /// Name the function that a local function never leaves (`confining_function`).
+    ///
+    /// Args:
+    /// - `target`: Qualified ID of the function.
+    ///
+    /// Returns:
+    /// Qualified ID of the function around it. `None` when `target` may be reached from
+    /// elsewhere or is absent.
+    pub fn confined_to(&self, target: &str) -> Option<String> {
+        self.confining_function(target)
+            .map(|_| parent(target).to_owned())
+    }
+
+    /// Name the function that a local function never leaves.
+    ///
+    /// A local function is visible in the function around it and nowhere else. Code elsewhere
+    /// can only run it if its value gets out, and for that something inside has to use its name
+    /// for more than a call: return it, store it, pass it on. So if every use of the name inside
+    /// is a plain call, a `kept()` or `x.kept()` anywhere else is another `kept`.
+    ///
+    /// Args:
+    /// - `target`: Qualified ID of the function.
+    ///
+    /// Returns:
+    /// Path and file-local name of the function around it. `None` when the target is no
+    /// function directly inside a function, and when its value may get out:
+    /// - a use inside the enclosing function, nested scopes included, is no plain call;
+    /// - it has a decorator, a second definition in its scope, or `Unit::leaves_scope`;
+    /// - code inside looks locals up by name (`reads_locals`);
+    /// - the file has a coverage gap, so a use may be missing.
+    fn confining_function(&self, target: &str) -> Option<(&str, &str)> {
+        let (path, index) = self.defs.get(target)?;
+        let file = &self.files[path];
+        let facts = &file.facts;
+        let unit = facts.units.get(*index)?;
+        let around = parent(&unit.name);
+        let enclosing = facts.units.iter().find(|u| u.name == around)?;
+        if unit.kind != "function"
+            || !matches!(
+                enclosing.kind,
+                "function" | "method" | "get" | "set" | "delete"
+            )
+            || unit.leaves_scope
+            || !unit.decorators.is_empty()
+            || !facts.gaps.is_empty()
+            || unit.name.contains('#')
+            || self.defs.contains_key(&format!("{target}#2"))
+        {
+            return None;
+        }
+        let name = last(&unit.name);
+        facts
+            .sites
+            .iter()
+            .filter(|s| site_is_inside(file, s, around))
+            .all(|s| match s.expr.strip_prefix(name) {
+                Some("") => s.kind == SiteKind::Call,
+                // `kept().strip()` uses what the call returned, `kept.cache` the function.
+                Some(rest) if rest.starts_with(['.', '[']) => false,
+                _ => s.kind != SiteKind::Call || !reads_locals(&self.direct(path, file, s)),
+            })
+            .then_some((path.as_str(), enclosing.name.as_str()))
     }
 
     /// Collect and classify all candidate impact sites inside one file.
@@ -2283,6 +2390,13 @@ impl View {
             return None;
         } else if self.defs.contains_key(&direct) && self.binding(f, scope, &s.expr).is_none() {
             ("ruled_out", format!("resolves to {direct}"))
+        } else if let Some((home, around)) = plan.confined
+            && !(path == home && site_is_inside(f, s, around))
+        {
+            (
+                "ruled_out",
+                format!("{} is only called inside {around}", plan.member),
+            )
         } else {
             // A parameter called `run` could hold the target function.
             // Its *value type*, when concrete, can tell us otherwise (unless shadowed by an import).

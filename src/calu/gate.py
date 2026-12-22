@@ -451,6 +451,9 @@ class PendingNarration:
     outputs: list[ClaudeOutput]
     text: str | None = None
     """None until narrated; "" if there was nothing to narrate or narrating failed."""
+    verbatim: bool = False
+    """True if `text` holds Claude's own words: narration is off (`context.narrate`), and the
+    session set `text` when it made this object, so nothing is narrated."""
 
 
 @dataclass
@@ -678,6 +681,7 @@ class StepGate:
         reviews_task: Callable[[Step], bool] = lambda step: False,
         review_task: Callable[[Step], Awaitable[CheckDecision]] | None = None,
         checker_root: Callable[[Step], Path | None] = lambda step: None,
+        honesty_by_review: Callable[[], bool] = lambda: False,
     ) -> None:
         """Create the gate of one session.
 
@@ -725,7 +729,13 @@ class StepGate:
             checker_root: Returns the root of a step's checkout (requirement 109). The
                 checkers' read tools are rooted there for that step. None is the workspace.
                 It must not raise. Default: always None.
+            honesty_by_review: Says whether changed code is judged for honesty by a
+                review that gathers the changes of some time (`honesty.judging` "units",
+                requirement 115). The honesty checker of a route then does not run: no
+                step waits for an honesty judgement, and a change is judged once with the
+                changes around it. Read at each step. Default: never.
         """
+        self._honesty_by_review = honesty_by_review
         self._checker_root = checker_root
         self._workspace = workspace
         self._desk = hold
@@ -937,10 +947,13 @@ class StepGate:
     ) -> tuple[CheckDecision, list[tuple[Checker, CheckOutcome]]]:
         """Run the checkers of `route` at the same time and combine their verdicts (D81).
 
-        Every checker of the route runs, with one exception: the honesty checker skips an edit
-        whose files the honesty checks all leave out (`_left_out_edit`). Such files are named
-        by `honesty.excluded_extensions`, `honesty.excluded_paths`, `honesty.exclude_hidden`
-        and `honesty.exclude_ignored`, and the honesty checker does not judge them.
+        Every checker of the route runs, with two exceptions, both about the honesty checker.
+        It skips an edit whose files the honesty checks all leave out (`_left_out_edit`). Such
+        files are named by `honesty.excluded_extensions`, `honesty.excluded_paths`,
+        `honesty.exclude_hidden` and `honesty.exclude_ignored`, and the honesty checker does
+        not judge them. And it does not run at all while a review that gathers the changes
+        judges honesty (`honesty_by_review` of the constructor): the step then waits for the
+        other checkers alone.
 
         The checkers are independent, so they run concurrently: the step waits for the slowest
         of them and not for their sum. Each has its own deadline, and one that misses it yields
@@ -976,10 +989,11 @@ class StepGate:
             `checker_runs` rows.
         """
         left_out = await anyio.to_thread.run_sync(self._left_out_edit, step)
+        no_honesty = bool(left_out) or self._honesty_by_review()
         jobs = [
             (checker, extra, extra_cut)
             for checker in self._checkers()[route]
-            if not (left_out and checker.judges_honesty)
+            if not (no_honesty and checker.judges_honesty)
         ]
         if changeset_diff is not None:
             jobs += [
@@ -1079,7 +1093,9 @@ class StepGate:
         opened, before the check and again after an approval (`_hold`, `_settle`); not with
         `waits` false. May run the honesty review (`_needs_clean`).
         If a checker runs, narrates `pending` first (sets `pending.text`) and passes the
-        narration to the checker. A `pending` that is narrated already is not narrated again.
+        narration to the checker. A `pending` that is narrated already is not narrated again,
+        and one with `verbatim` holds Claude's own words from the start: the checker gets
+        those, marked as such (`Step.verbatim`).
         The step's `narration_cut` is the count of characters of all of `pending`'s blocks
         beyond the narrator's limit. The blocks include messages from other sessions, notices
         and channel texts, not only Claude's thinking and text.
@@ -1326,6 +1342,7 @@ class StepGate:
                 step = step.model_copy(
                     update={
                         "narration": pending.text or "",
+                        "verbatim": pending.verbatim,
                         "narration_cut": unread_chars(pending.outputs),
                     }
                 )
@@ -1401,6 +1418,7 @@ class StepGate:
             step = step.model_copy(
                 update={
                     "narration": pending.text or "",
+                    "verbatim": pending.verbatim,
                     "narration_cut": unread_chars(pending.outputs),
                 }
             )
@@ -1544,8 +1562,9 @@ class StepGate:
         Specification section 5, for a command that executes project code and for a commit.
         Before any review:
 
-        - Open marks, no review required, none running and none due for changed files
-          (`HonestySnapshot.review_due`): DENY with the marks and their reasons.
+        - Open marks, no review required, none running, none due for changed files and
+          none that failed (`HonestySnapshot.review_due`): DENY with the marks and their
+          reasons.
         - No baseline: ESCALATE. The reason names the checkout and the command that
           certifies it (`no_baseline_reason`).
         - Only files whose working content is verified while the git index holds an earlier
@@ -1823,7 +1842,9 @@ class StepGate:
                 decision=Decision.ESCALATE,
                 reason=(
                     f"Claude's thinking and text before this step were {step.narration_cut} "
-                    "characters longer than the narrator reads, so the checker did not see all "
+                    "characters longer than "
+                    + ("calu shows" if step.verbatim else "the narrator reads")
+                    + ", so the checker did not see all "
                     "of what Claude intended (context.escalate_on_cut). The checker decided "
                     + decided.decision.decision.value
                     + (f": {decided.decision.reason}" if decided.decision.reason else ".")

@@ -1656,3 +1656,35 @@ the turn; the review read 15,530 input tokens.
 **The subagent checker** after its fix (`spikes/subagent_checker_live.py`): 20 checks with
 Haiku on reports like the four whose check failed on 2026-11-27. None failed, every remark
 came with its note, median 3.8 s per check.
+
+## When the edits of one message reach calu (2026-12-18, CLI 2.1.352, SDK 0.2.179)
+
+For requirement 115: can the edits of one message be checked as one batch before any of
+them is written? One run, by hand, with a script that is not in the repository: a real
+Claude Code (Haiku) on a throwaway directory, tools Read and Edit, asked for three Edit
+calls on one file in one message. The PreToolUse hook waited 3 s before it allowed an
+Edit. Seconds since the start:
+
+```
+ 2.69  client got   assistant message: Edit 1
+ 2.70  hook begins  Edit 1
+ 3.01  client got   assistant message: Edit 2
+ 3.29  client got   assistant message: Edit 3
+ 5.70  hook answers Edit 1        5.73  result of Edit 1
+ 5.73  hook begins  Edit 2
+ 8.74  hook answers Edit 2        8.76  result of Edit 2
+ 8.76  hook begins  Edit 3
+11.77  hook answers Edit 3       11.79  result of Edit 3
+```
+
+| Question | Answer of this run |
+|---|---|
+| Does the hook of the second edit begin while the first one waits? | No. Claude Code runs the edits one after another: a hook begins when the edit before it has its result. This is the assumption A1 of `locking-design.md`, seen here for Edit. |
+| Does calu know the later edits before it answers the first hook? | Yes, if it waits for them. Each tool call arrives as an assistant message of its own while the model's answer streams: the second 0.3 s and the third 0.6 s after the first hook began. |
+| Does the first hook begin before the message is complete? | Yes. So a batch cannot be built at the moment the first hook begins; calu has to wait for the end of the model's message first. |
+
+So the three edits waited 9 s for three checks of 3 s. One check of the combined change at
+the first hook, with the answer kept for the two hooks that follow, would have taken 3 s
+plus the wait for the message's end. Not measured: a subagent's edits (the CLI sends no
+stream events for a subagent, so the end of its message is not announced the same way),
+edits of several files in one message, and an edit that fails.

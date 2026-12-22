@@ -13,10 +13,17 @@ attribute lines directly above a unit belong to it too (`ABOVE_STARTS`).
     5          return "hello"          Greeter.greet
     6  print(Greeter().greet())        ""
 
-So every line of the file belongs to exactly one unit, and a unit's own text changes only
-when one of its own lines changes, or when a unit directly inside it appears, disappears or
-gets another name. Two contents of a file are compared unit by unit, by name and own text
-(`differing`); no line numbers are compared, so a unit that only moved is unchanged.
+So every line of the file belongs to exactly one unit. The own text of a class or function
+changes when one of its own lines changes, or when a unit directly inside it appears,
+disappears or gets another name: a class promises its methods. A method that is written
+outside the lines of its type counts as inside it, by its name: `Basket.total` of a Rust
+`impl` block belongs to `struct Basket` of the same file. The own text of the top
+level changes only when one of its own lines changes (requirement 116). A function that
+is added to a file, removed from it or renamed leaves the top level as it was, unless a
+line of the top level uses that function, and the lookup of the function's users finds
+such a line (`calu.session.review_runs._follow_unit`). Two contents of a file are compared
+unit by unit, by name and own text (`differing`); no line numbers are compared, so a unit
+that only moved is unchanged.
 
 Nothing here reads a file, asks codalu or knows a programming language, and the module
 imports nothing from calu.
@@ -114,11 +121,13 @@ class UnitText:
     """Its dotted name in the file; `TOP` for the top level. A second unit of the same name
     in the file is `name#2`, a third `name#3`, in the order of their first lines."""
     text: str
-    """Its own lines, joined by line feeds. Where a unit directly inside it begins, one
-    line `[unit NAME]` stands for that unit."""
+    """Its own lines, joined by line feeds. Where a unit begins whose parent it is, one
+    line `[unit NAME]` stands for that unit. The top level's text has no such lines."""
     parent: str | None
     """The name of the unit directly around it; `TOP` for a unit at the top level; None for
-    the top level itself."""
+    the top level itself. A unit at the top level whose dotted name puts it into another
+    unit of the file has that unit as its parent: `Basket.total` of a Rust `impl` block
+    has `Basket`."""
     binds: frozenset[str] = frozenset()
     """The names its own code binds (`OutlineUnit.binds`)."""
     imports: frozenset[str] = frozenset()
@@ -141,7 +150,9 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
         line that several units span belongs to the innermost; of two units with the same
         lines, the later one of `outline` counts as the inner one. The lines directly
         above a unit's first line that begin with one of `ABOVE_STARTS` belong to the
-        unit too, unless a unit other than the enclosing one spans them.
+        unit too, unless a unit other than the enclosing one spans them. A unit's parent
+        is the unit around its lines, or, for a unit at the top level, the unit of the
+        file that its dotted name puts it into (`UnitText.parent`).
     """
     lines = text.splitlines()
     spans: list[tuple[str, int, int]] = []
@@ -181,9 +192,19 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
             owner[begin - 1] = name
         starts.setdefault(begin, []).append(name)
     parts: dict[str, list[str]] = {TOP: [], **{name: [] for name, _first, _last in spans}}
+    for name, around in parents.items():
+        # A unit can be written outside the unit its name puts it into: a method in a
+        # Rust `impl` block is `Basket.total`, and the lines of `struct Basket` do not
+        # span it. The type promises that method like a class promises one in its body.
+        named = name.rpartition(".")[0]
+        if around == TOP and named in parts:
+            parents[name] = named
     for number, line in enumerate(lines, start=1):
         for name in starts.get(number, ()):
-            parts[parents[name]].append(f"[unit {name}]")
+            # The top level names no unit of the file: it does not depend on which units
+            # the file defines, only on the ones its own lines use.
+            if parents[name] != TOP:
+                parts[parents[name]].append(f"[unit {name}]")
         parts[owner[number - 1]].append(line)
     return {
         name: UnitText(

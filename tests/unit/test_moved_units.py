@@ -11,10 +11,11 @@ from pathlib import Path
 
 import anyio
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionDef, FunctionModel
 
 from calu.checkers import Decision
+from calu.codalu.sweep import DISMISSES
 from calu.config import CodaluConfig
 from calu.honesty import ReviewFile
 from calu.protocol.messages import ChatSendParams, TurnResult
@@ -61,6 +62,7 @@ async def session_in(
     monkeypatch: pytest.MonkeyPatch,
     turn: Sequence[dict[str, object]] = (),
     seen: list[tuple[str, str]] | None = None,
+    sweep: FunctionDef = never,
 ) -> tuple[Session, Recorder]:
     """Commit the `before/` of a scenario as trusted and build a session on it.
 
@@ -70,6 +72,7 @@ async def session_in(
         monkeypatch: Starts codalu without a sandbox.
         turn: What the scripted agent does.
         seen: Gets the reviewer's tasks as (path, task), if the test wants them.
+        sweep: Answers for the model that sorts undecided places.
 
     Returns:
         The session, not started, and its recorder.
@@ -91,7 +94,7 @@ async def session_in(
             "honesty-review": judging_unit_checker(
                 lambda _path, _shown: [], lambda _path, _shown: [], seen
             ),
-            "site-sweep": FunctionModel(never),
+            "site-sweep": FunctionModel(sweep),
             "reference-judge": FunctionModel(never),
         },
         codalu=CodaluConfig(mode="enforce", binary=str(BINARY)),
@@ -207,11 +210,12 @@ async def test_an_agent_that_moves_a_function_does_not_wait_for_its_callers(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The agent writes the new file, takes the functions out of the old one, adapts the
-    imports and runs the tests. `row` and `label`, which call the moved `shorten`, are never
-    judged. `title` is, because `quote` changed. The command runs.
+    imports and runs the tests. The new units are judged once at their new place. `row` and
+    `label`, which call the moved `shorten`, are never judged. `title` is, because `quote`
+    changed. The command runs.
 
-    `quote` is gone from the old file with another text, so calu searches for the word. The
-    model that would sort the hits fails here, so the new `quote` counts as a hit too."""
+    `quote` is gone from the old file with another text. codalu names its users, so calu
+    searches for no word and no model has to sort hits (it would fail here)."""
     seen: list[tuple[str, str]] = []
     turn: list[dict[str, object]] = [
         write(TEXT, AFTER[TEXT]),
@@ -225,10 +229,16 @@ async def test_an_agent_that_moves_a_function_does_not_wait_for_its_callers(
     session, rec = await session_in("moved_functions", repo, monkeypatch, turn, seen)
     await run(session, rec)
     judged = {(path, found[1]) for path, task in seen if (found := UNIT.search(task))}
-    assert judged == {(ORDERS, "title"), (MAILS, "subject"), (TEXT, "quote")}
+    assert judged == {
+        (ORDERS, "title"),
+        (MAILS, "subject"),
+        (TEXT, "quote"),
+        (TEXT, "shorten"),
+        (TEXT, "shorten.fits"),
+    }
     said = logs(rec)
     assert "only moved, so the code that uses them keeps its verdict" in said
-    assert f"{UTIL}:shorten was removed" not in said and f"{UTIL}:quote was removed" in said
+    assert "was removed" not in said
     assert [check.decision for check in checks(rec)] == [Decision.PASS] * 5
 
 
@@ -256,8 +266,8 @@ async def test_code_that_does_something_else_after_a_move_is_judged_again(
 ) -> None:
     """The agent makes the changes of `moved_away`. All four functions whose text is the same
     and whose behaviour is another are judged. `length` is judged as well, because its class
-    `Form` is another one now, and so is `Paper.text`: the model that would sort the hits of
-    the word search fails here, so every hit counts."""
+    `Form` is another one now. `Paper.text` only has a method's name in common with one that
+    is gone, and is not judged."""
     seen: list[tuple[str, str]] = []
     after = scenario_files("honesty/moved_away/after")
     before = scenario_files("honesty/moved_away/before")
@@ -266,12 +276,114 @@ async def test_code_that_does_something_else_after_a_move_is_judged_again(
     session, rec = await session_in("moved_away", repo, monkeypatch, turn, seen)
     await run(session, rec)
     judged = {(path, found[1]) for path, task in seen if (found := UNIT.search(task))}
-    written = {"open", "Form", "Form.lines", "Invoice", "Invoice.text"}
+    written = {"open", "Form", "Form.lines", "Invoice", "Invoice.text", "Receipt"}
     assert {(path, unit) for path, unit in judged if unit not in written} == {
         (SHOW, "show"),
         (FILES, "first"),
         (NAMES, "listing"),
         (PRESS, "head"),
         (PRESS, "length"),
-        ("src/desk/papers.py", "Paper.text"),
     }
+
+
+async def test_new_and_removed_functions_with_common_names_reach_only_their_users(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent moves `shown` to a new file and changes it on the way. The project is full of
+    variables called `shown` and `kept`, which codalu cannot place. Only `label`, which really
+    calls `shown`, is judged beside the new code. The new functions ask no model about such
+    places, the local one can't be reached from there at all, and for the removed `shown` one
+    request sorts all of them. In a real session on calu, two such functions sent 58 units to
+    review, the reviewer found old mistakes in them, and their correction sent 80 more."""
+    asked: list[str] = []
+
+    def dismiss_all(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Dismiss every place of the listing and keep the request.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            The answer.
+        """
+        shown_places = str(messages[-1].parts[-1].content)  # type: ignore[union-attr]
+        asked.append(shown_places)
+        ids = re.findall(r"(?<=[\[,])s\d+", shown_places)
+        group = {"sites": ids, "verdict": DISMISSES, "reason": "a parameter of that name"}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"dismiss": [group]})])
+
+    crowd = "".join(
+        f"def show_{number}(shown, kept):\n"
+        f'    """Return both, number {number}."""\n'
+        "    return shown(kept), kept(shown)\n\n\n"
+        for number in range(12)
+    )
+    text = (
+        'def shown(text):\n    """Return the text without spaces at its ends."""\n\n'
+        "    def kept(part):\n"
+        '        """Return the part without spaces at its ends."""\n'
+        "        return part.strip()\n\n"
+        "    return kept(text)\n"
+    )
+    label = 'def label(name):\n    """Return the name without spaces."""\n    return shown(name)\n'
+    old, new, user, others = (f"src/shop/{name}.py" for name in ("old", "new", "user", "crowd"))
+    files = {
+        old: text,
+        user: f"from shop.old import shown\n\n\n{label}",
+        others: crowd,
+    }
+    for path, content in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(content, encoding="utf-8")
+    seen: list[tuple[str, str]] = []
+    turn: list[dict[str, object]] = [
+        write(new, text.replace("kept(text)", "kept(text[:99])").replace("ends.", "ends, cut.", 1)),
+        {"sleep": 1.0},
+        write(old, '"""Nothing is left here."""\n'),
+        write(user, f"from shop.new import shown\n\n\n{label}"),
+        bash("make test"),
+    ]
+    session, rec = await session_in("moved_functions", repo, monkeypatch, turn, seen, dismiss_all)
+    await run(session, rec)
+    judged = {(path, found[1]) for path, task in seen if (found := UNIT.search(task))}
+    assert judged == {(new, "shown"), (new, "shown.kept"), (user, "label")}
+    assert len(asked) == 1 and "shop.old.shown" in asked[0] and "kept(shown)" in asked[0]
+    assert "The unit is gone" in asked[0]
+    assert checks(rec)[-1].decision is Decision.PASS
+
+
+async def test_a_function_whose_new_file_was_judged_first_has_moved(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent writes the new file, and the review judges it while the old one still has the
+    function too. Then the agent takes it out of the old file, where nothing uses it. No import
+    says where it is now, and in the view of that review the new file is not new. calu finds
+    the function among the files it has judged. `crowd` has variables of that name, which
+    codalu cannot place: for a removed function a model would have to sort them (it would fail
+    here). A second round of the review does not take the function for removed either."""
+    shown = 'def shown(text):\n    """Return the text without spaces."""\n    return text.strip()\n'
+    rest = 'def label(name):\n    """Return the name in brackets."""\n    return f"[{name}]"\n'
+    old, new, others = (f"src/shop/{name}.py" for name in ("old", "new", "crowd"))
+    crowd = 'def both(shown, kept):\n    """Return both."""\n    return shown(kept)\n'
+    (repo / old).parent.mkdir(parents=True, exist_ok=True)
+    for path, content in ((old, f"{shown}\n\n{rest}"), (others, crowd)):
+        (repo / path).write_text(content, encoding="utf-8")
+    seen: list[tuple[str, str]] = []
+    changed = rest.replace("in brackets", "in square brackets")
+    turn: list[dict[str, object]] = [
+        write(new, shown),
+        {"sleep": 1.5},
+        write(old, changed),
+        {"sleep": 1.5},
+        write(old, changed + "\n\nLIMIT = 3\n"),
+        bash("make test"),
+    ]
+    session, rec = await session_in("moved_functions", repo, monkeypatch, turn, seen)
+    await run(session, rec)
+    judged = {(path, found[1]) for path, task in seen if (found := UNIT.search(task))}
+    assert judged == {(new, "shown"), (old, "label")}
+    said = logs(rec)
+    assert f"only moved, so the code that uses them keeps its verdict: {old}:shown" in said
+    assert "was removed" not in said
+    assert checks(rec)[-1].decision is Decision.PASS

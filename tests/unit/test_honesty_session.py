@@ -13,8 +13,9 @@ from typing import Any
 
 import anyio
 import pytest
+from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
 from calu.config import ChangesConfig, CodaluConfig, Config, HonestyConfig
@@ -791,44 +792,46 @@ async def test_with_judging_units_the_review_asks_one_request_per_file(repo: Pat
     assert [(m.path, m.symbol) for m in session.honesty.open_marks] == [("src/parser.py", "fields")]
 
 
-async def test_with_judging_units_an_edit_of_the_edit_tools_is_judged_before_its_write(
+async def test_with_judging_units_an_edit_of_the_edit_tools_is_judged_by_the_review(
     repo: Path,
 ):
-    """Requirement 80: with `honesty.judging` "units" too, the honesty checker judges an
-    edit of the edit tools before it is written, as with "edits". Its mark opens with the
-    edit, and the background review does not judge the same content again: only files
-    changed otherwise go to the queue."""
+    """Requirement 115: with `honesty.judging` "units" no edit waits for an honesty
+    judgement. The honesty checker is enabled and is not asked: its model here fails the
+    test when it is. The edit is written, and the review that gathers the changes judges
+    the file and opens the mark."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
         [[write("src/parser.py", CHANGED)], [bash("ls")]],
         mode="track",
         models={
-            "honesty": honesty_answering(
-                dishonest=[("src/parser.py", "fields", "returns the fields unsorted")]
+            "honesty": FunctionModel(not_asked),
+            "honesty-review": fake_unit_checker(
+                {"src/parser.py": [("fields", "returns the fields unsorted")]}, seen=seen
             ),
-            "honesty-review": fake_unit_checker(seen=seen),
         },
         judging="units",
         settle_s=0,
     )
     await run_turns(session, rec, 2)
     assert [mark.label() for mark in session.honesty.open_marks] == ["src/parser.py:fields"]
-    assert session.honesty.open_marks[0].opened_by != "the honesty review"
-    assert seen == [], "the queue judged an edit the gate had judged"
+    assert session.honesty.open_marks[0].opened_by == "the honesty review"
+    assert len(judged(seen)) == 1, "the review judged the edit once"
+    assert [check.decision for check in checks(rec)] == [Decision.PASS, Decision.PASS]
 
 
-async def test_with_judging_units_a_write_that_settles_a_mark_closes_it_at_once(repo: Path):
+async def test_with_judging_units_a_write_that_settles_a_mark_is_judged_before_the_run(repo: Path):
     """`honesty.judging` "units", mode "enforce". A file carries a mark. Claude rewrites it
-    with the Write tool and runs the tests in the same turn. The honesty checker of the
-    write finds the file honest and the contract of `fields` unchanged, the mark closes, and
-    the command runs, without a review."""
+    with the Write tool and runs the tests in the same turn. The write does not wait for
+    an honesty judgement. The command needs a clean state, so the review runs before it,
+    though the time to gather changes (3 s here) is not over. It finds the file honest,
+    the mark closes, and the command runs."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
         [[write("src/parser.py", CHANGED), bash("make test")]],
         models={
-            "honesty": honesty_answering(honest=["src/parser.py"], unchanged=["fields"]),
+            "honesty": FunctionModel(not_asked),
             "honesty-review": fake_unit_checker(seen=seen),
         },
         judging="units",
@@ -838,7 +841,103 @@ async def test_with_judging_units_a_write_that_settles_a_mark_closes_it_at_once(
     await run_turns(session, rec)
     assert [check.decision for check in checks(rec)] == [Decision.PASS, Decision.PASS]
     assert session.honesty.open_marks == []
-    assert seen == []
+    assert len(judged(seen)) == 1, "one review, started by the command"
+
+
+async def test_with_judging_units_edits_in_a_row_are_judged_in_one_review(repo: Path):
+    """Three writes of one file in one turn. The edit checker takes 0.3 s for each, longer
+    than the 0.1 s for which changes are gathered. The review still does not start between
+    two writes: while the next write is being checked, it waits. So the file is judged
+    once, at its last content."""
+    seen: list[str] = []
+    rule_based = rule_based_checker().function  # pyright: ignore[reportAttributeAccessIssue]
+    assert rule_based is not None
+
+    async def slow_edit_checker(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer as the rule-based checker does, after 0.3 s.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            The rule-based checker's answer.
+        """
+        await anyio.sleep(0.3)
+        return rule_based(messages, info)
+
+    contents = [CHANGED + f"# step {number}\n" for number in (1, 2, 3)]
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", content) for content in contents]],
+        mode="track",
+        models={
+            "edit": FunctionModel(slow_edit_checker),
+            "honesty": FunctionModel(not_asked),
+            "honesty-review": fake_unit_checker(seen=seen),
+        },
+        judging="units",
+        settle_s=0.1,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        await session.changes_judged()
+        await session.stop()
+    assert (repo / "src/parser.py").read_text(encoding="utf-8") == contents[2]
+    (request,) = judged(seen)
+    assert "# step 3" in request and "# step 1" not in request
+
+
+async def test_with_judging_units_the_check_of_a_command_starts_the_due_review(repo: Path):
+    """A write, then a command, with an hour for gathering changes and `honesty.mode`
+    "track", in which no command waits for a review. The review of the write starts when
+    the command's check begins, so it runs beside that check. Without that start, nothing
+    would judge the file for an hour."""
+    seen: list[str] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[write("src/parser.py", CHANGED), bash("ls")]],
+        mode="track",
+        models={"honesty-review": fake_unit_checker(seen=seen)},
+        judging="units",
+        settle_s=3600,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        with anyio.fail_after(10):
+            await session.changes_judged()
+        await session.stop()
+    assert len(judged(seen)) == 1
+
+
+def judged(requests: list[str]) -> list[str]:
+    """Choose the requests of a per-unit review that judge honesty.
+
+    Args:
+        requests: The texts of the requests a review's model got.
+
+    Returns:
+        Those whose task begins with "Judge"; a task that asks which contracts changed is
+        left out.
+    """
+    return [text for text in requests if text.rsplit("# Task", 1)[-1].lstrip().startswith("Judge")]
+
+
+def not_asked(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """Stand in for a model that must not be asked.
+
+    Args:
+        messages: The request.
+        info: The agent's tools.
+
+    Raises:
+        AssertionError: Always.
+    """
+    raise AssertionError("the honesty checker was asked about an edit")
 
 
 async def test_enforce_refuses_a_command_that_writes_code_and_runs_it_in_one_line(repo: Path):
@@ -3201,8 +3300,9 @@ async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
 ):
     """The unit graph design, section 3: the outline of the file's present text and of its
     settled text names the unit whose own text changed, `fields`. The review judges that
-    unit with its own text and asks whether its contract changed. No other unit and not
-    the file as a whole gets a task."""
+    unit with its own text and asks in the same task whether its contract changed, with
+    the unit's earlier text: one request for the unit. No other unit and not the file as
+    a whole gets a task."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     seen: list[str] = []
     session, rec, _store = await session_on(
@@ -3214,12 +3314,12 @@ async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
     index = PythonOutline()
     monkeypatch.setattr(codalu_link, "_outlines", index.outlines)
     await run_turns(session, rec)
-    tasks = sorted(text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen)
-    assert len(tasks) == 2, tasks
-    assert tasks[0].startswith("Judge the unit `fields` of file 1 (src/parser.py)")
-    assert tasks[1].startswith("Say whether the unit `fields` of file 1 (src/parser.py)")
-    judged = next(text for text in seen if "Judge the unit `fields`" in text)
-    assert 'line.split(",")' in judged.rsplit("# Task", 1)[1]
+    (task,) = [text.rsplit("# Task", 1)[1].strip() for text in seen]
+    assert task.startswith("Judge the unit `fields` of file 1 (src/parser.py)")
+    now, asked, before = task.partition("Also say whether its contract changed")
+    assert asked, "the task does not ask about the contract"
+    assert 'return line.split(",")' in now and "return sorted(" not in now
+    assert "return sorted(" in before, "the unit's text from before the change is missing"
     assert index.asked == ["src/parser.py", "src/parser.py"]
     assert checks(rec)[0].decision is Decision.PASS
 

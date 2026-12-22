@@ -1966,6 +1966,9 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     .as_ref()
                     .map(|r| self.src(r.as_ref()).into())
                     .unwrap_or_default();
+                let leaves_scope = [&self.global_vars, &self.nonlocal_vars]
+                    .iter()
+                    .any(|vars| vars.last().is_some_and(|v| v.contains(d.name.as_str())));
                 self.enter(
                     s,
                     Unit {
@@ -1982,6 +1985,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         call_shape,
                         decorators,
                         overload,
+                        leaves_scope,
                         ..Default::default()
                     },
                     &d.body,

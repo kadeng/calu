@@ -247,15 +247,12 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                     # is shown as Claude took it in.
                     relay = taken[0]
                     event = event.model_copy(update={"text": relay.text, "to": relay.to})
-            case AssistantText() if event.agent_id is None and event.uuid:
-                # Where a fork that keeps this turn resumes from (D36); the narrator case below
-                # also wants this event, so this branch records and falls through to it.
-                session.context.assistant_entry(event.uuid)
-                if session.narrator is not None:
-                    outputs = session._run_state.claude_outputs.setdefault(event.agent_id, [])
-                    outputs.append(ClaudeOutput("text", event.text))
-                    del outputs[:-MAX_PENDING_OUTPUTS]
-            case AssistantText() | AssistantThinking() if session.narrator is not None:
+            case AssistantText() | AssistantThinking():
+                if isinstance(event, AssistantText) and event.agent_id is None and event.uuid:
+                    # Where a fork that keeps this turn resumes from (D36).
+                    session.context.assistant_entry(event.uuid)
+                # Kept with narration off as well: the check of the agent's next tool call
+                # then reads these blocks word for word (`tool_gate._words_before`).
                 kind = "thinking" if isinstance(event, AssistantThinking) else "text"
                 outputs = session._run_state.claude_outputs.setdefault(event.agent_id, [])
                 outputs.append(ClaudeOutput(kind, event.text))
@@ -335,6 +332,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
         finally:
             if isinstance(event, TurnResult):
                 session._run_state.busy = False
+                session._run_state.edits_over()
                 await _refresh_state(session)
                 # Before the release, so that what it writes counts from this turn's end.
                 await requests._drop_unseen(session)

@@ -173,3 +173,136 @@ async def test_an_empty_scope_makes_no_review_due():
     assert queue.note(()) is False
     assert not queue.busy
     await queue.work()
+
+
+async def test_a_due_review_waits_while_another_write_is_on_its_way():
+    """The caller says that a write to the noted scope is coming. The review waits past its
+    due time, and for the scope it was asked about. When the write is there and noted, the
+    review runs once, a settling time after that note."""
+    runs: list[float] = []
+    asked: list[frozenset[str]] = []
+    coming = [True]
+
+    async def review(scope: frozenset[str]) -> None:
+        """Record when the review ran."""
+        runs.append(anyio.current_time())
+
+    def more_coming(scope: frozenset[str]) -> bool:
+        """Answer as the test set it, and record the scope asked about.
+
+        Args:
+            scope: The scope a review is due for.
+
+        Returns:
+            Whether a write is on its way.
+        """
+        asked.append(scope)
+        return coming[0]
+
+    queue = ChangeQueue[str](review, settle_s=0.05, more_coming=more_coming)
+    noted = 0.0
+    async with anyio.create_task_group() as tg:
+        queue.note({"a"})
+        tg.start_soon(queue.work)
+        await anyio.sleep(0.3)
+        assert runs == [], "the review began while a write was on its way"
+        queue.note({"a"})
+        noted = anyio.current_time()
+        coming[0] = False
+    assert len(runs) == 1 and runs[0] - noted >= 0.04
+    assert set(asked) == {frozenset({"a"})}
+
+
+async def test_a_write_that_never_comes_delays_a_review_and_does_not_stop_it():
+    """The caller keeps saying that a write is coming. After `max_hold_s` past the due time
+    the review runs all the same."""
+    runs: list[float] = []
+
+    async def review(scope: frozenset[str]) -> None:
+        """Record when the review ran."""
+        runs.append(anyio.current_time())
+
+    queue = ChangeQueue[str](review, settle_s=0, more_coming=lambda scope: True, max_hold_s=0.25)
+    began = anyio.current_time()
+    queue.note({"a"})
+    await queue.work()
+    assert len(runs) == 1 and 0.25 <= runs[0] - began < 1.0
+
+
+async def test_a_hurried_review_starts_now_and_a_postponed_one_later():
+    """`hurry` starts a due review without the rest of its wait, and says whether one was
+    due. `postpone` gives a due review a new settling time. Neither makes a review due."""
+    runs: list[float] = []
+
+    async def review(scope: frozenset[str]) -> None:
+        """Record when the review ran."""
+        runs.append(anyio.current_time())
+
+    queue = ChangeQueue[str](review, settle_s=30)
+    assert queue.hurry() is False
+    queue.postpone()
+    assert not queue.busy
+    began = anyio.current_time()
+    async with anyio.create_task_group() as tg:
+        queue.note({"a"})
+        tg.start_soon(queue.work)
+        await anyio.sleep(0.05)
+        assert runs == []
+        assert queue.hurry() is True
+    assert len(runs) == 1 and runs[0] - began < 1.0
+
+    queue = ChangeQueue[str](review, settle_s=0.2)
+    runs.clear()
+    postponed = 0.0
+    async with anyio.create_task_group() as tg:
+        queue.note({"a"})
+        tg.start_soon(queue.work)
+        await anyio.sleep(0.15)
+        queue.postpone()
+        postponed = anyio.current_time()
+    assert len(runs) == 1 and runs[0] - postponed >= 0.19
+
+
+async def test_a_hurried_review_still_waits_for_a_write_that_is_on_its_way():
+    """A command's check hurries the review while an edit is still being written: the
+    review waits for that write."""
+    runs: list[float] = []
+    coming = [True]
+
+    async def review(scope: frozenset[str]) -> None:
+        """Record when the review ran."""
+        runs.append(anyio.current_time())
+
+    queue = ChangeQueue[str](review, settle_s=30, more_coming=lambda scope: coming[0])
+    async with anyio.create_task_group() as tg:
+        queue.note({"a"})
+        tg.start_soon(queue.work)
+        await anyio.sleep(0.05)
+        assert queue.hurry() is True
+        await anyio.sleep(0.25)
+        assert runs == [], "the review began while a write was on its way"
+        coming[0] = False
+    assert len(runs) == 1
+
+
+async def test_hurrying_a_held_review_does_not_start_its_longest_hold_anew():
+    """A review is held past its due time because a write stays on its way. Commands
+    hurry it again and again. The hold still ends `max_hold_s` after the due time: a
+    hurry moves a due time that lies ahead, and leaves one that has passed."""
+    runs: list[float] = []
+
+    async def review(scope: frozenset[str]) -> None:
+        """Record when the review ran."""
+        runs.append(anyio.current_time())
+
+    queue = ChangeQueue[str](review, settle_s=0, more_coming=lambda scope: True, max_hold_s=0.3)
+    began = anyio.current_time()
+    async with anyio.create_task_group() as tg:
+        queue.note({"a"})
+        tg.start_soon(queue.work)
+        for _ in range(12):
+            await anyio.sleep(0.08)
+            if runs:
+                break
+            queue.hurry()
+    assert len(runs) == 1 and 0.3 <= runs[0] - began < 0.6

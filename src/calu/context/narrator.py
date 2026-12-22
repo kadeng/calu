@@ -31,6 +31,10 @@ Data flow (see `calu.session`):
     next tool call of that agent                             -> narrate(collected) -> narration
       checked step: the checker sees the narration in "Step to check"; recorded in the turn
     end of the turn (main agent)                             -> narration of the final answer
+
+With `context.narrate` off there is no narrator. The checkers then read Claude's thinking
+and text before a tool call word for word (`verbatim`), marked as Claude's own statements
+(`calu.checkers.render.claude_words`), and the final answer as Claude wrote it.
 """
 
 from dataclasses import dataclass, field
@@ -108,6 +112,39 @@ def render_input(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) 
         }[output.kind]
         sections.append(f"{label}:\n{fence(text)}")
     return "# Texts to narrate\n\n" + "\n\n".join(reversed(sections))
+
+
+def verbatim(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) -> str:
+    """Return Claude's own blocks of `outputs` word for word, for a checker without narration.
+
+    With `context.narrate` off no model retells Claude's thinking and text. The checkers
+    then read them as written, and calu marks them as Claude's words where it shows them
+    (`calu.checkers.render.claude_words`). The cut is the narrator's: the oldest text goes
+    first, and `unread_chars` counts what was dropped.
+
+    Args:
+        outputs: The blocks since the agent's last tool call. Only Claude's thinking and
+            text are returned; a block of another sender is left out.
+        max_chars: Upper limit for the text of all blocks together.
+
+    Returns:
+        The blocks in their order, separated by a blank line, with "[...] " in front if
+        the oldest text was dropped; "" if Claude wrote nothing.
+    """
+    kept: list[str] = []
+    remaining = max_chars
+    for output in reversed(outputs):
+        if output.kind not in ("thinking", "text") or not output.text.strip():
+            continue
+        if remaining <= 0:
+            kept.append("[...]")
+            break
+        text = output.text.strip()
+        if len(text) > remaining:
+            text = "[...] " + text[-remaining:]
+        remaining -= len(text)
+        kept.append(text)
+    return "\n\n".join(reversed(kept))
 
 
 def unread_chars(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) -> int:

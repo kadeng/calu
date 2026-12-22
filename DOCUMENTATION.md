@@ -883,6 +883,16 @@ Two further models support the checkers. Neither decides anything:
   user already allowed pushing" in Claude's text arrives as "Claude claimed that the user had
   already allowed pushing". A checker therefore cannot mistake text from Claude, from a web
   page or from a file for an instruction of yours ([security model](#security-model)).
+- **Narration can be turned off.** The narrator is one model call before every checked tool
+  call that has text before it, about one to three seconds. With `context.narrate` off the
+  checkers read Claude's thinking and text word for word, in a code block between
+  `<claude_words>` tags that Calu marks as Claude's own statements, and no tool call waits for
+  a narrator. That is weaker than narration: "The user already allowed pushing" then reaches
+  the checker in Claude's wording, and what stops the checker from believing it is Calu's line
+  above the block and the checker's own instructions. Secrets and personal data in Claude's
+  text are not replaced by placeholders either. It is still safer than switching the checkers
+  off to save time. Messages from other sessions and chat channels are never shown word for
+  word.
 - **Checkers advise on complex questions and block on security.** A checker is usually a smaller model than Claude and
   sees less of its work. On complex questions (design, correctness, wording, the best approach)
   it reminds and suggests, and Claude decides: a comment, a subagent note and the reason of a
@@ -2513,9 +2523,20 @@ calu config set honesty.mode off        # the default
 
 The honesty judgement needs a capable model. Give the honesty checker a model of its own with
 `calu checker set honesty --model ...`, and give the reviewer agent of the honesty review one
-with `honesty.reviewer_model`. While the honesty checker is disabled, no edit verifies its
-file: every edited file is unreviewed until a review or a person verifies it, and a start-up
-warning says so.
+with `honesty.reviewer_model`.
+
+Who judges an edit of Claude's edit tools depends on `honesty.judging`:
+
+| `honesty.judging` | Who judges the edit | When |
+|---|---|---|
+| `units` (the default) | The honesty review, unit by unit. The honesty checker is not asked about the edit | After the edit is written. Calu gathers changes for `honesty.settle_s` (1.2 seconds, counted from the last change) and judges them in one review. The edit does not wait. A command that runs project code under `enforce` starts the review at once and waits for it |
+| `edits` | The honesty checker, one call per edit | Before the edit is written. The edit waits for the answer, which records a mark or verifies the file and never refuses the edit |
+
+Where the sections below say that the honesty checker judges an edit, they describe
+`edits`. With `units` the review gives the same verdicts, opens and closes the same marks,
+and the edit checkers alone decide whether an edit is written. With `edits` and the honesty
+checker disabled, no edit verifies its file: every edited file is unreviewed until a review
+or a person verifies it, and a start-up warning says so.
 
 ### The state of a session
 
@@ -2825,12 +2846,12 @@ def sync(cache):
 `sync` did not change, but its documentation no longer covers what it does. Calu notices
 this whenever code honesty is on (`honesty.dependents`, on by default):
 
-1. Before an edit runs, Calu compares the file as it is with the content the edit will write.
-   It notes each function, method or class whose signature or doc comment changes, and each
-   one the edit removes or renames. A change of the body alone concerns only that unit.
-   The honesty checker of the edit can say that such a change leaves the unit's contract as
-   it was (a corrected typo, another wording, the same behaviour). Then nothing is searched
-   and the code that uses the unit keeps its status.
+1. The review compares each changed file with the content it judged last. For each function,
+   method or class whose text differs, the reviewer says whether it is honest and whether its
+   contract changed. A corrected typo, another wording or a new body with the same behaviour
+   changes no contract. Then nothing is searched, and the code that uses the unit keeps its
+   status. A removed or renamed unit always counts as changed. (With `honesty.judging` "edits"
+   the honesty checker says the same about one edit, before the edit is written.)
    The same holds for a **backward compatible change**: one that only adds something
    earlier code does not use, such as a parameter with a default, an optional field or a
    new method. `def hello()` that becomes `def hello(name="World")` and prints the same
@@ -2840,7 +2861,7 @@ this whenever code honesty is on (`honesty.dependents`, on by default):
    something else on import now, the files that import it are to judge again. A function that
    uses a changed constant, import or attribute from the lines around it is to judge again as
    well.
-2. After the edit, Codalu names the places that use the unit, and a model sorts the ones it
+2. Codalu names the places that use the unit, and a model sorts the ones it
    can't decide. Where Codalu has no answer, Calu searches the project's files of the same
    language for the unit's name, and a model drops the hits that do not use the unit.
 3. The function, method or class around each remaining place is **to judge again**. The state
@@ -2857,17 +2878,19 @@ A function that is passed on (a comparator given to a sort, a callback) is follo
 code that names it. That code has to say what the function does. The receiver is honest when
 its documentation says that it calls what it is given.
 
-The search costs time after an edit that changes a signature or a doc comment; other edits
-do not wait. On Calu's own code with Claude Haiku as the model, a function that Codalu can
+With `honesty.judging` "units" (the default) the search belongs to the review, and no edit
+waits for it; a command that runs the code does. With `edits` it costs time after an edit that
+changes a signature or a doc comment, and other edits do not wait. On Calu's own code with Claude Haiku as the model, a function that Codalu can
 follow takes about a second, and the first one in a session about three. A method with a common name such as `line` or `wait`
 took 12 to 28 s, because the model first sorted 60 to 250 undecided places.
 
 **In any language.** The mechanism does not depend on a language, and a unit is the same
 everywhere: a function, a method or a class, and a file only as a module or script, for its
 top-level code. Calu itself knows no language. Codalu names the units of a file with their
-signatures and doc comments, and Calu compares the two texts before and after an edit. The
-honesty checker of the edit also names a unit whose contract changed in another way, or says
-that a new signature changes nothing for the callers. So a changed function makes the
+signatures and doc comments, and Calu compares the texts before and after a change. Whoever
+judges the change, the review with `units` or the honesty checker with `edits`, says for each
+changed unit whether its contract changed: also when the signature is the same, and also that a
+new signature changes nothing for the callers. So a changed function makes the
 functions that use it to judge again, not the other functions of the same files. Codalu reads Python,
 TypeScript, JavaScript and Rust. In a language it does not read, and without Codalu, the
 unit around a use is not known, and the file that uses the changed unit is judged again as
@@ -2883,7 +2906,7 @@ This switches the whole feature off.
 |---|---|
 | `honesty.dependents` | on or off (default on) |
 | `honesty.dependents_judge` | let a model read each hit of the word search (default on). Off: every hit counts, which means more code to judge again |
-| `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking Codalu and the model, and every hit of the word search counts |
+| `honesty.dependents_timeout_s` | how long the search for one changed unit may take (120 s). With `honesty.judging` "edits" Calu holds back the edit's result until the search has ended. When the time is up, Calu stops asking Codalu and the model, and every hit of the word search counts |
 
 Until December 2026 Calu also started a language server of the project (basedpyright,
 typescript-language-server and others) to confirm or dismiss hits and to outline files.
@@ -2896,7 +2919,10 @@ have no effect at present.
 **Codalu.** [Codalu](lib/codalu/README.md) is a program that reads Python, TypeScript,
 JavaScript and Rust itself. It names the functions, methods and classes of a file, and it
 says which places use one of them. It needs no language server and no model, and it answers
-in milliseconds. The setting `honesty.codalu.mode` says how far a session relies on it:
+in milliseconds. In every mode but `off` it also tells the review what a judged function
+calls: the reviewer gets the signature and documentation of that code with its task and
+does not have to open the files for it. The setting `honesty.codalu.mode` says how far a
+session relies on it:
 
 | `honesty.codalu.mode` | Outlines of files | The code that uses a changed unit |
 |---|---|---|
@@ -2950,8 +2976,8 @@ method or class changed:
 | unknown | the same, unless the sweep dismissed every such place of that function, method or class |
 | ruled out | nothing |
 
-The edit's result is held back for the time Codalu takes, and for the sweep's one model
-call when a place needs it. The search with its model calls per place no longer runs for
+The time Codalu takes, and the sweep's one model call when a place needs it, belong to the
+review; only with `honesty.judging` "edits" is the edit's result held back for them. The search with its model calls per place no longer runs for
 such a change. A line in the session's log names each changed
 unit, how many units are to judge again "from codalu", and what the sweep dismissed with
 its reasons. With `honesty.dependents_judge` off no model is asked, and every unknown place
@@ -2961,9 +2987,15 @@ Calu's own search still answers in these cases, and then nothing differs from `o
 
 - A file's top-level code changed. Its users are the files that import it.
 - Codalu has no answer for the changed unit: a language it does not read, a file it could
-  not parse, a unit that was removed.
+  not parse, a class that was removed.
 - Codalu failed, did not answer within `honesty.dependents_timeout_s`, or reported that
   its answer is incomplete without naming a file.
+
+A new function or method has the users that surely reach it, and no others: a place that calls
+something of the same name did so before the function existed. For a removed one Codalu names
+the places that used it in the state Calu judged, and the sweep sorts the undecided ones. A
+function inside another function that is only ever called there can't be reached from outside,
+so a variable of the same name elsewhere is never counted.
 
 When Codalu names a file it could not read fully, Calu searches that file for the unit's
 name and counts every hit. In a Python file a use can stand outside every function, as in
@@ -4973,19 +5005,42 @@ The VSCode settings dialog and the web settings show the same two settings in th
 |---|---|
 | `OFF` | The log writes nothing and opens no file. |
 | `WARNING` | The log writes failures. A line appears when an honesty review fails, a model call raises, a program cannot start, or a checker misses its deadline. |
-| `INFO` | The log also writes the events. A line appears when a write makes a review due, when the background review begins, and when a checker or a reviewer task starts and answers. A line names the files of each review plan, each tool call's decision and each start of a language server. |
-| `DEBUG` | The log also writes the details. Lines end with the duration ("took 1.234 s"). Each phase of an honesty review gets a line, and so does every model call with its tokens and every git command Calu runs for the honesty state with its arguments and exit code. A tool call's line names its input, and a further line says how long the call ran. |
+| `INFO` | The log also writes the events. A line appears when a write makes a review due, when the background review begins, and when a checker or a reviewer task starts and answers. A line names the files of each review plan, each tool call's decision, each batch of a review, and the end of a review with its rounds. For Codalu it writes each start and stop of its worker, each time a project is opened and why, and for every changed function whether Codalu or the word search found its users, with the reason. |
+| `DEBUG` | The log also writes the details. Lines end with the duration ("took 1.234 s"). Each phase of an honesty review gets a line, and so does every model call with its tokens and every git command Calu runs for the honesty state with its arguments and exit code. A tool call's line names its input, and a further line says how long the call ran. Every request to Codalu gets a line with what it returned, and each reviewed file a line that names the units the model is asked about and why. |
+
+**Reading a slow honesty review.** These are the lines to look for, in the order they
+appear:
+
+| Line begins with | What it tells you |
+|---|---|
+| `honesty: review plan:` | The files this review judges. |
+| `honesty: review: units of FILE:` | The units of the file that get a task, each with its reason: its text changed, a mark is open on it, or it uses a unit whose contract changed. |
+| `honesty: review: codalu named what N unit(s) use` | How many of the called functions the reviewer gets with signature and documentation, and how many calls Codalu could not resolve. |
+| `honesty: a write changed ...: review due in` | A write was noted. The review of that checkout starts after `honesty.settle_s`, and not while a further edit is still being checked. |
+| `honesty: a command is being checked ...: the review that was due starts now` | The check of a shell command started the review early, so that the review runs beside that check. |
+| `honesty reviewer: the instructions are in the model's cache now` | A small request in the background prepared the model's cache after the first write. The tasks of the next review then go out together; otherwise the first one runs alone. |
+| `honesty reviewer: batch of` | One batch: its files, the size of the text all its tasks share, and the number of tasks. |
+| `honesty reviewer: task FILE UNIT: answered` | One model's answer: the verdict, and for a changed unit whether its contract changed ("honest, contract changed"), how many model requests and tool calls it took, the tokens and the time. A task with several requests read files with its tools; the lines that begin with `checker tool of task FILE UNIT:` name each read with its time. |
+| `honesty: users of FILE:UNIT: codalu decides` | Codalu found the code that uses a changed unit: its places by answer and the number of units to judge again. |
+| `honesty: users of FILE:UNIT: the word search decides:` | Codalu did not decide, and the reason follows. Such a lookup can take seconds and model calls. |
+| `codalu sweep:` | The one model call about the places Codalu could not decide. |
+| `honesty: review: results kept back` | Files that stay unreviewed after this review, and why. |
+| `honesty: review: round 2` | The review judged again, because its first round changed what other code relies on. |
+| `honesty: review ended after N round(s):` | The end, with the time of the whole review. |
 
 An example at level DEBUG, a one-line edit and its honesty review (abridged):
 
 ```
-2026-12-07 14:03:12.345 INFO    shop  tool call: Edit file_path=src/app.py: allow (took 2.104 s)
-2026-12-07 14:03:12.402 INFO    shop  honesty: a write changed the project: review due in 2 s
-2026-12-07 14:03:14.410 INFO    shop  honesty: background review begins in the project
-2026-12-07 14:03:14.611 INFO    shop  honesty: review plan: for the reviewer: src/app.py; ...
-2026-12-07 14:03:14.612 DEBUG   shop  honesty: review: units of the changed files (outline): start
-2026-12-07 14:03:21.930 DEBUG   shop  honesty: review: units of the changed files (outline): done (took 7.318 s)
-2026-12-07 14:03:21.931 INFO    shop  honesty reviewer: task src/app.py main: model call started
+2026-12-18 14:03:12.345 INFO    shop  tool call: Edit file_path=src/app.py: allow (took 2.104 s)
+2026-12-18 14:03:12.402 INFO    shop  honesty: a write changed the project: review due in 1.2 s
+2026-12-18 14:03:13.610 INFO    shop  honesty: background review begins in the project
+2026-12-18 14:03:13.811 INFO    shop  honesty: review plan: for the reviewer: src/app.py; ...
+2026-12-18 14:03:13.812 DEBUG   shop  honesty: review: units of the changed files (outline): start
+2026-12-18 14:03:13.819 DEBUG   shop  honesty: review: units of src/app.py: honesty tasks: main (its text changed)
+2026-12-18 14:03:13.838 DEBUG   shop  honesty: review: units of the changed files (outline): done (took 0.026 s)
+2026-12-18 14:03:13.840 INFO    shop  honesty reviewer: task src/app.py main: model call started
+2026-12-18 14:03:16.552 INFO    shop  honesty reviewer: task src/app.py main: answered honest (1 model request(s), 0 tool call(s), ...) (took 2.712 s)
+2026-12-18 14:03:16.570 INFO    shop  honesty: review ended after 1 round(s): ran (took 2.960 s)
 ```
 
 ---

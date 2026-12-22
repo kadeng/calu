@@ -60,7 +60,7 @@ What became of them on `feature/honesty-review-fixes` (2026-12-22, PLAN D358):
 | 3 | fixed | Every answer that arrived counts, also about single units. The next review asks only what is left. Two reviews in a row without progress go to a person |
 | 4 | fixed | A review with nothing to judge ends the requirement. A failed lookup is kept and repeated by the next review, and only its checkout needs one |
 | 5 | fixed | Such a unit does not count while its file is gone. A renamed file is reviewed, although its content was verified |
-| 6 | open | Left for later by the owner's decision, because it costs one contract question per undone file |
+| 6 | fixed later the same day | With D361 the review judges every edit and keeps the content from before it, so an undo is a change like any other (`test_an_undo_with_git_is_noticed`) |
 | 7 | fixed | codalu says which names a unit binds, and only they count, not every word. The excerpts of two texts begin at the difference and carry a hash of the whole text (scenario `test-scenarios/codalu/changed_names`) |
 
 The sweep on calu's own code, 8 runs per unit with Haiku. "Left" are the units to judge again:
@@ -143,10 +143,10 @@ while the edit waits. The same task again, one run each, so take the times as ro
 The agent works differently in every run, so the last two rows don't compare the two versions. In
 both, the two moved functions sent nobody to review. What still costs time comes from other places:
 
-| What | Cost in the last run | Proposal, not built |
+| What | Cost in the last run | What became of it (D361) |
 |---|---|---|
-| The background review starts 2 s after a write, and an agent takes 5 to 8 s from one edit to the next. So calu reviewed a state in which `shown` was gone from the old file and not yet imported from the new one | 89 requests, 15 units | codalu answers from the judged state who used a removed unit, instead of the word search with one request per hit |
-| `kept`, a function inside a function, got another place in a renamed function. codalu calls every `x.kept` in the project undecided | 29 units, one sweep of 28 s | codalu rules out `x.kept` for a local function whose name is only ever called inside its parent |
+| The background review started 2 s after a write, and an agent takes 5 to 8 s from one edit to the next. So calu reviewed a state in which `shown` was gone from the old file and not yet imported from the new one | 89 requests, 15 units | A due review waits while another edit is being checked, and codalu answers from the judged state who used a removed function |
+| `kept`, a function inside a function, got another place in a renamed function. codalu called every `x.kept` in the project undecided | 29 units, one sweep of 28 s | codalu rules those places out if the local function is only ever called inside its parent |
 
 The reviews of these runs also found a docstring of `HonestyState.review_plan` that was wrong before
 (corrected). One mark on the new code of this branch was a false alarm, which the next review closed

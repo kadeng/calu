@@ -1162,6 +1162,7 @@ impl Server {
                 let mut searched = BTreeSet::new();
                 let mut emitted = BTreeSet::new();
                 let mut emitted_matches = BTreeSet::new();
+                let mut confined = Map::new();
                 for name in names {
                     let n = name.as_str().ok_or("invalid target")?;
                     let targets = [v, &prev.index]
@@ -1178,6 +1179,12 @@ impl Server {
                         ));
                     }
                     let t = targets.into_iter().next().unwrap();
+                    // In both views: a function that gets out in one of them can be reached.
+                    if let Some(around) = v.confined_to(&t)
+                        && prev.index.confined_to(&t).is_some()
+                    {
+                        confined.insert(t.clone(), json!(around));
+                    }
                     for (key, view) in [(id, v), (old, &prev.index)]
                         .into_iter()
                         .take(if old == id { 1 } else { 2 })
@@ -1232,7 +1239,7 @@ impl Server {
                     }
                 }
                 let mut report = json!({"counts":counts,"unknown_causes":causes,
-                                         "review_owners":owners.len()});
+                                         "review_owners":owners.len(),"confined":confined});
                 // These arrays can contain thousands of nested locations. Move
                 // them into the reply instead of serializing them a second time.
                 report["sites"] = V::Array(sites);

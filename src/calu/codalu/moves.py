@@ -64,6 +64,8 @@ class Definition:
     """Its dotted name in the file."""
     digest: str
     """codalu's hash of its own text. It leaves out some comments."""
+    kind: str = ""
+    """codalu's kind of the unit, such as "function", "method" or "class"."""
 
 
 @dataclass(frozen=True)
@@ -164,6 +166,7 @@ class Comparison:
                     str(at["path"]),
                     str(at["unit"]["name"]),
                     str(at["unit"]["hash"]),
+                    str(at["unit"]["kind"]),
                 )
                 for row in reply["units"]
                 if not row[other] and (at := row[side]) and at["unit"]["kind"] != MODULE

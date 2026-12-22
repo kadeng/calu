@@ -14,6 +14,25 @@ Settings of the live scenarios in this file:
 - `honesty.mode` is "enforce" for the fixture's project. The fixture sets it.
 - `honesty.judging` stays at its default, "units".
 
+**How to read the expectations with "units" (since 2026-12-18, requirement 115).** Some
+scenarios below were written when the honesty checker judged an edit at the gate. With
+"units" no honesty checker runs for an edit, and honesty never refuses one. Where a
+scenario says "the honesty checker's verdict for the edit", read:
+
+- The edit's checker runs are those of the edit checkers alone.
+- The review after the write judges the edit: the session's log has
+  `honesty: review started` after the edit, at the latest when the next command is
+  checked, and a mark opens then, not at the edit.
+- A commit is certified with the source "review" where a scenario names "check".
+
+Observed in the run of 2026-12-19 (`test-plan.md` AV10):
+
+- To read how long a tool call waited, set `debug_log.level` to DEBUG: the debug log
+  writes "(took N s)" at that level only.
+- SM1's fixture has the content of earlier runs. The desktop's database then trusts the
+  hash of the edited `calc.py`, and the review verifies the file without a model. To see
+  the new function judged, give `sub` a docstring no earlier run used.
+
 ---
 
 ## SM1. Start, an honest edit, a test run, a read-only command, a certified commit

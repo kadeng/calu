@@ -134,11 +134,52 @@ JSON; the mode is under `honesty` → `codalu` → `mode`, and is absent while u
     codalu program at" and names `install.sh` and `calu upgrade`.
   - Runs B and C: no such warning.
 - **Pass:** all three. **Fail:** a warning in B or C, none in A, or another mode named.
-- **Known from the run of 2026-12-18:** the VSCode chat shows none of a session's
-  start-up warnings, and neither the scripted server's output nor `serve.log` has them.
-  Read them with `calu attach --plain` in the session's directory: it prints them as
-  `[warning]` lines. The extension leaves `log` events out of a replay, and the session
-  has sent these before the editor attaches (`test-plan.md`, section AT).
+- **Known from the run of 2026-12-18:** the VSCode chat showed none of a session's
+  start-up warnings then, and neither the scripted server's output nor `serve.log` has
+  them. The extension left `log` events out of a replay, and the session has sent these
+  before the editor attaches (`test-plan.md`, section AT). Since the commit "The chat
+  shows the warnings and errors of a replay" the chat shows them; MS6 checks that.
+  `calu attach --plain` in the session's directory prints them as `[warning]` lines in
+  either case.
+- **Clean up:** restore `honesty.codalu.binary` and `honesty.mode` to what they were.
+
+## MS6. The chat shows a session's start-up warnings, once, also after a reload
+
+- **Kind:** UI scripted. **Priority:** P1. **Minutes:** 15.
+- **Why:** the owner asked for it (requirement 114). The reducer's unit test covers the
+  logic; this shows that the bridge hands the warnings to the chat in a real VSCode, and
+  what a person sees.
+- **Setup:** the extension built from this checkout and installed ("Before the first
+  scenario"), `setup-demo.sh` run. A state that raises a start-up warning: as MS3, run A
+  (no codalu program, `honesty.mode` "track", codalu mode unset). The desktop's own
+  configuration raises more warnings (the sandbox is off there); they count too.
+  Keep the lines of `X 'cd ~/work/demo && calu attach --plain'` for the session of step 1
+  as the reference: every `[warning]` line it prints before the script's first text.
+  To confirm by the executor: whether `calu attach --plain` needs the session's id there.
+- **Steps:**
+  1. Start a new scripted session in `~/work/demo` from VSCode with the first message
+     `scenario: tour`. Screenshot the top of the chat.
+  2. Let the script run to its end. Scroll the chat to the top. Screenshot.
+  3. "Developer: Reload Window", wait until the chat is attached again, scroll to the
+     top. Screenshot.
+  4. Open the chat pane of the web interface for the same session, if `calu web` runs
+     in the desktop (`00-common.md` says how to start it), and screenshot its top. Skip
+     this step with a note if the web interface is not running and cannot be started in
+     five minutes.
+- **Expect:**
+  - Step 1: the chat shows each warning of the reference as a notice above the user's
+    first message, in the reference's order, each once. The codalu warning starts
+    "honesty.codalu.mode is 'outline', but there is no codalu program at".
+  - Step 2: the same notices, each still once, at the same place; no warning was moved
+    to the end.
+  - Step 3: after the reload the same notices at the same place, each once.
+  - Step 4: the web chat pane shows the same notices.
+- **Pass:** steps 1 to 3 as expected. **Fail:** a warning of the reference that the chat
+  does not show, one shown twice, or one that is gone after the reload.
+- **Also report:** how the notices look (a screenshot is enough), whether a long
+  warning is readable or cut, and whether several warnings in a row push the first
+  message out of sight on the desktop's 1280x800 screen. These are findings for the
+  owner and not part of pass or fail.
 - **Clean up:** restore `honesty.codalu.binary` and `honesty.mode` to what they were.
 
 ## MS4. `calu doctor` says how to get the program

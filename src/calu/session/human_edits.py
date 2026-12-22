@@ -512,9 +512,6 @@ async def _check_written(
                 recheck_shown=snapshot.recheck_shown((state.key(target),)),
                 contracts=about.followed,
                 marks_root=tools_root,
-                texts=(before, after) if passed and after else None,
-                unchanged=about.unchanged,
-                unanswered=about.unanswered,
             )
             found = "; ".join(
                 run.decision.comment.strip() or run.decision.reason.strip()

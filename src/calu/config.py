@@ -192,7 +192,15 @@ class ContextConfig(ConfigModel):
     """Model that writes the chat summary when turns are folded; blank uses the default (see
     a checker's `model`)."""
     narrate: bool = True
-    """Narrate Claude's thinking and text for the checkers."""
+    """Narrate Claude's thinking and text for the checkers. On: a narrator model retells them
+    in indirect speech before a checker reads them, so that a checker does not take Claude's
+    wording for an instruction or for the user's word; that costs one model call before a
+    checked tool call, about one to three seconds. Off: the checkers read Claude's thinking
+    and text word for word, in a code block between `<claude_words>` tags that calu marks as
+    Claude's own statements. No tool call waits for a narrator then. Claude's wording,
+    with any secret or personal data in it, reaches the checkers and the stored turns
+    unchanged. Messages from other sessions and from chat channels are never shown word
+    for word: without a narrator the checkers get a fixed line in their place."""
     narrator_model: str = ""
     """Model that narrates Claude's thinking and text in indirect speech, so that a checker
     does not read it as an instruction; blank uses the default (see a checker's `model`)."""
@@ -462,12 +470,21 @@ class HonestyConfig(ConfigModel):
     for a language codalu does not read, a file is judged whole. `edits` judges a batch of
     changed files at once. It is faster and often enough, but misses some cases. A session
     can choose its own value in the chat's honesty menu.
-    See https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md"""
-    settle_s: float = Field(default=2.0, ge=0)
-    """Seconds to wait after the last change before the review starts, with `judging` set to
-    `units`.
 
-    Several quick edits in a row are then reviewed together."""
+    It also decides who judges an edit of Claude's edit tools. With `units` the review
+    does, after the edit is written: it gathers the edits of `settle_s` seconds and judges
+    them together, and no edit waits for it. With `edits` the honesty checker judges each
+    edit before it is written.
+    See https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md"""
+    settle_s: float = Field(default=1.2, ge=0)
+    """Seconds to gather changes before the honesty review judges them, with `judging` set
+    to `units`.
+
+    The time counts from the last change, so edits that follow each other within it are
+    judged together, in one review. The review also waits while a further edit is still
+    being checked. No edit waits for this: an edit is written as soon as the edit checkers
+    approve it. A shell command does not wait it out either: the review starts when the
+    command's check begins."""
     queue_capacity: int = Field(default=32, ge=1)
     """How many changed files may wait for review, with `judging` set to `units`.
 
@@ -608,7 +625,8 @@ class HonestyConfig(ConfigModel):
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for code that uses a changed unit may take.
 
-    Claude waits meanwhile. When the time is up, every search hit is re-checked."""
+    With `judging` "edits" the edit's result waits meanwhile; with "units" the search belongs to
+    the review. When the time is up, every search hit is re-checked."""
     codalu: CodaluConfig = Field(default_factory=CodaluConfig)
     """codalu, which finds the code that uses a changed unit without a language server."""
 

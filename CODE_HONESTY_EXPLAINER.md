@@ -345,8 +345,9 @@ avoids that:
 - **Only changed code is checked.** Everything else is covered by the trusted commit.
 - **The reviewer sees a diff, not the whole file.** It reads the whole file only when the
   diff is not enough to decide.
-- **Most edits are verified on the spot.** An edit the honesty checker passes needs no
-  later review.
+- **Edits are judged together.** With `units`, the edits of a short time are gathered and
+  judged in one review, and no edit waits for it. With `edits`, an edit the honesty checker
+  passes needs no later review.
 - **Callers are re-checked only when a contract changes.** A change inside a function's
   body that keeps its promise does not touch its callers. Neither does a change that only
   adds something, like a new optional parameter.
@@ -394,6 +395,16 @@ its resumes and forks keep the choice.
   tested.
 - **`edits`** is faster and often enough, but it misses some cases. The review looks at a
   batch of changed files and gives one answer for all of them.
+
+The setting also decides who judges an edit Claude makes with its edit tools:
+
+| `honesty.judging` | Who judges an edit for honesty | Does the edit wait for it? |
+|---|---|---|
+| `units` | The honesty review. It gathers the changes of a short time (`honesty.settle_s`, 1.2 seconds after the last change), so several edits in a row are judged once | No. The edit is written as soon as the edit checkers approve it. A command that runs the code waits for the review |
+| `edits` | The honesty checker, one call per edit | Yes, the edit waits for the checker's answer |
+
+In neither case does honesty refuse an edit. Dishonest code gets a mark, and `enforce`
+refuses to run it.
 
 Codalu reads Python, TypeScript, JavaScript and Rust; the install script builds it unless
 it is run with `--without-codalu`. Without it, and for other languages, `units` judges each

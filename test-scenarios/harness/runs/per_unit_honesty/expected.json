@@ -82,24 +82,11 @@
     },
     {
       "agent_id": null,
-      "comment": "honesty: DISHONEST src/parser.py: docstring promises sorted output (fields: docstring promises sorted output)",
+      "comment": "",
       "decision": "PASS",
       "event": "check.result",
       "git_head": "<SHA40>",
-      "honesty": [
-        {
-          "path": "src/parser.py",
-          "reason": "docstring promises sorted output",
-          "units": [
-            {
-              "honest": false,
-              "reason": "docstring promises sorted output",
-              "symbol": "fields"
-            }
-          ],
-          "verdict": "DISHONEST"
-        }
-      ],
+      "honesty": [],
       "honesty_escalation": "",
       "judged": true,
       "reason": "",
@@ -110,34 +97,22 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
-      "event": "log",
-      "level": "info",
-      "message": "honesty: 1 spot(s) recorded as dishonest",
-      "seq": 0
-    },
-    {
       "baseline": "<HASH>",
       "baseline_source": "user",
       "clean": false,
       "event": "honesty.update",
-      "marks": [
-        {
-          "id": 1,
-          "opened_by": "honesty",
-          "path": "src/parser.py",
-          "reason": "docstring promises sorted output",
-          "symbol": "fields"
-        }
-      ],
+      "marks": [],
       "mode": "enforce",
       "recheck": [],
       "recheck_count": 0,
       "review_required": false,
       "review_running": false,
       "seq": 0,
-      "unreviewed": [],
+      "unreviewed": [
+        "src/parser.py"
+      ],
       "unreviewed_all": false,
-      "unreviewed_count": 0,
+      "unreviewed_count": 1,
       "worktrees": []
     },
     {
@@ -162,15 +137,75 @@
       "tool_use_id": "fake-tool-t0000001-2"
     },
     {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review started: 1 file(s) to judge (1 by the reviewer in 1 batch(es), 0 with a whitespace-only change, 0 generated (honesty.generated_paths, honesty.generated_contents), 0 that the review cannot judge)",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": false,
+      "event": "honesty.update",
+      "marks": [],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": true,
+      "seq": 0,
+      "unreviewed": [
+        "src/parser.py"
+      ],
+      "unreviewed_all": false,
+      "unreviewed_count": 1,
+      "worktrees": []
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review: batch 1 of 1 answered",
+      "seq": 0
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review: 0 file(s) asked which contracts changed; named: none",
+      "seq": 0
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review finished: 1 file(s) verified, 0 finding(s), 0 file(s) not judged, 0 changed meanwhile (254 input tokens, 0 of them from the cache, and 9 output tokens)",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": true,
+      "event": "honesty.update",
+      "marks": [],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [],
+      "unreviewed_all": false,
+      "unreviewed_count": 0,
+      "worktrees": []
+    },
+    {
       "agent_id": null,
       "comment": "",
-      "decision": "DENY",
+      "decision": "PASS",
       "event": "check.result",
       "git_head": "<SHA40>",
       "honesty": [],
       "honesty_escalation": "",
       "judged": true,
-      "reason": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "reason": "",
       "route": "command",
       "seq": 0,
       "step_summary": "Fixed summary of the step.",
@@ -179,9 +214,9 @@
     },
     {
       "agent_id": null,
-      "content": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "content": "blocked",
       "event": "tool.result",
-      "is_error": true,
+      "is_error": false,
       "seq": 0,
       "tool_use_id": "fake-tool-t0000001-2"
     },
@@ -219,14 +254,7 @@
       "decision": "PASS",
       "event": "check.result",
       "git_head": "<SHA40>",
-      "honesty": [
-        {
-          "path": "src/parser.py",
-          "reason": "",
-          "units": [],
-          "verdict": "HONEST"
-        }
-      ],
+      "honesty": [],
       "honesty_escalation": "",
       "judged": true,
       "reason": "",
@@ -237,25 +265,11 @@
       "tool_use_id": "fake-tool-t0000001-3"
     },
     {
-      "event": "log",
-      "level": "info",
-      "message": "honesty: src/parser.py:fields changed its signature or doc comment; 0 unit(s) to judge again",
-      "seq": 0
-    },
-    {
       "baseline": "<HASH>",
       "baseline_source": "user",
       "clean": false,
       "event": "honesty.update",
-      "marks": [
-        {
-          "id": 1,
-          "opened_by": "honesty",
-          "path": "src/parser.py",
-          "reason": "docstring promises sorted output",
-          "symbol": "fields"
-        }
-      ],
+      "marks": [],
       "mode": "enforce",
       "recheck": [],
       "recheck_count": 0,
@@ -267,29 +281,6 @@
       ],
       "unreviewed_all": false,
       "unreviewed_count": 1,
-      "worktrees": []
-    },
-    {
-      "event": "log",
-      "level": "info",
-      "message": "honesty: 1 cleared",
-      "seq": 0
-    },
-    {
-      "baseline": "<HASH>",
-      "baseline_source": "user",
-      "clean": true,
-      "event": "honesty.update",
-      "marks": [],
-      "mode": "enforce",
-      "recheck": [],
-      "recheck_count": 0,
-      "review_required": false,
-      "review_running": false,
-      "seq": 0,
-      "unreviewed": [],
-      "unreviewed_all": false,
-      "unreviewed_count": 0,
       "worktrees": []
     },
     {
@@ -312,6 +303,66 @@
       "seq": 0,
       "subject": "pytest",
       "tool_use_id": "fake-tool-t0000001-4"
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review started: 1 file(s) to judge (1 by the reviewer in 1 batch(es), 0 with a whitespace-only change, 0 generated (honesty.generated_paths, honesty.generated_contents), 0 that the review cannot judge)",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": false,
+      "event": "honesty.update",
+      "marks": [],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": true,
+      "seq": 0,
+      "unreviewed": [
+        "src/parser.py"
+      ],
+      "unreviewed_all": false,
+      "unreviewed_count": 1,
+      "worktrees": []
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review: batch 1 of 1 answered",
+      "seq": 0
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review: 0 file(s) asked which contracts changed; named: none",
+      "seq": 0
+    },
+    {
+      "event": "log",
+      "level": "info",
+      "message": "honesty: review finished: 1 file(s) verified, 0 finding(s), 0 file(s) not judged, 0 changed meanwhile (256 input tokens, 0 of them from the cache, and 9 output tokens)",
+      "seq": 0
+    },
+    {
+      "baseline": "<HASH>",
+      "baseline_source": "user",
+      "clean": true,
+      "event": "honesty.update",
+      "marks": [],
+      "mode": "enforce",
+      "recheck": [],
+      "recheck_count": 0,
+      "review_required": false,
+      "review_running": false,
+      "seq": 0,
+      "unreviewed": [],
+      "unreviewed_all": false,
+      "unreviewed_count": 0,
+      "worktrees": []
     },
     {
       "agent_id": null,
@@ -378,6 +429,12 @@
     "running",
     "tool_call",
     "running",
+    "checking",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
     "idle",
     "checking",
     "idle",
@@ -401,6 +458,12 @@
     "running",
     "tool_call",
     "running",
+    "checking",
+    "running",
+    "checking",
+    "running",
+    "tool_call",
+    "running",
     "idle",
     "checking",
     "idle",
@@ -414,11 +477,6 @@
           "checker": "edit",
           "decision": "pass",
           "reason": ""
-        },
-        {
-          "checker": "honesty",
-          "decision": "pass",
-          "reason": "DISHONEST src/parser.py: docstring promises sorted output (fields: docstring promises sorted output)"
         }
       ],
       "decision": "pass",
@@ -444,11 +502,11 @@
           "reason": ""
         }
       ],
-      "decision": "deny",
+      "decision": "pass",
       "id": 2,
       "judged": true,
-      "reason": "calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
-      "result_summary": "error: calu runs and commits code only after it was verified to say what it does (honesty.mode is enforce), and this command executes code of the project. Recorded as dishonest: src/parser.py:fields (docstring promises sorted output). Make the code and its documentation agree in each of these files. You may change the code, or the name and documentation; which behaviour is intended is your decision. The check of that edit closes the mark. If a change elsewhere settled a mark, write #do-honesty-review in your text: calu then reviews the marked files again. A commit records what the index holds: after the correction, stage each corrected file again (`git add <path>`). If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your text, with your reasons. A more capable model then judges each open mark again; its verdict is final for the present content of the file.",
+      "reason": "",
+      "result_summary": "blocked",
       "rules_outcome": "unlisted",
       "summary": "Fixed summary of the step.",
       "tool_input": {
@@ -463,11 +521,6 @@
           "checker": "edit",
           "decision": "pass",
           "reason": ""
-        },
-        {
-          "checker": "honesty",
-          "decision": "pass",
-          "reason": "HONEST src/parser.py"
         }
       ],
       "decision": "pass",
@@ -507,7 +560,7 @@
     }
   ],
   "trusted_commits_count": 1,
-  "trusted_files_count": 1,
+  "trusted_files_count": 2,
   "turns": [
     {
       "number": 1,
@@ -518,7 +571,7 @@
           "tool_name": "Edit"
         },
         {
-          "decision": "DENY",
+          "decision": "PASS",
           "summary": "Fixed summary of the step.",
           "tool_name": "Bash"
         },

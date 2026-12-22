@@ -417,7 +417,7 @@ worker).
 | `view` | `base` and optional `files` or updated `declared_bindings`/`excluded_bindings`. Returns another handle, possibly with the same ID. |
 | `release` | `view`. Release once per successful `open` or `view`. Process exit frees all handles. |
 | `changes` | `old`, `new`. Reports changed units, bindings, obligations, `protocol_matches`, and `protocol_unmatches`. |
-| `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. |
+| `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. `confined` maps a target to the function around it if the target is a local function that never leaves it: nothing inside uses its name for more than a call. Such a target has no users elsewhere, so coverage gaps in other files don't concern it. |
 | `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
 | `outline`, `types` | `view`. Supply `path` for a file outline; `types` returns the type hierarchy across the view. |
 | `parse` | `path`, `text`. The units of a text that belongs to no view, such as a file as it will be after an edit: name, kind, lines, signature, documentation, and the names its own code binds (`binds`: imports, constants, attributes, parameters). `imports` lists those that an import alone binds; `changes` has a row for each of them that means something else in the later view. `outline` has the same fields. `gaps` holds syntax errors. Reads no file and needs no `open`. |

@@ -31,10 +31,8 @@ names are its headings.
 
 | What | When | Detail |
 |---|---|---|
-| Two branches whose work is not in `main` were deleted on 2026-12-22 and are only in `~/projects/calu3-branches-2026-12-22.bundle`: `readme-story-animations` (five animated stories for the README; the README was rewritten since, so it's the owner's choice whether they come back) and `spike/early-narration` (a prototype; the owner: "Let this be for now, the time savings are comparatively small.") | 2026-12-22 | `git fetch ~/projects/calu3-branches-2026-12-22.bundle BRANCH` |
 | Fold `honesty.judging` "edits" and "units" into one way of judging, which picks the cheaper form of the requests. "Let's defer folding edits and units mode, we can plan it but lets simplify and test first." | 2026-12-22 | Requirement 125; the proposal is in `PLAN.md` D359 |
 | calu parses no code. Left: `calu.checkers.symbols`, `calu.callees`, the parsing parts of `calu.dependents` (`contract_changes` and `import_time_code` have no caller any more), `refindex/search.py` and `HonestyState._definitions`. They serve the word search, the honesty graph and stale marks | 2026-12-22 | Requirement 124, `PLAN.md` D358 |
-| Honesty still makes a refactoring slow, although callers of moved units keep their verdict (requirement 126). Two causes are left: a removed unit's users are found by a word search with one request per hit, often in a half-finished state, and every `x.kept` counts as a possible use of a local function `kept` | 2026-12-22 | `honesty-review-2026-12-22.md`, section 5 |
 | The sweep takes 10 to 28 s for a method with a common name. Not tried: a lower thinking effort, several smaller requests at the same time | 2026-12-22 | `honesty-review-2026-12-22.md`, section 2 |
 | Finding 6 of the honesty review: an undo with git after an edit judged at the gate goes unnoticed | 2026-12-22 | Same note |
 | No edit is applied in a worktree while its honesty review runs: the permitted edits of an agent's response are applied before the review starts, and that agent's edits wait until it ends. Then no review stacks up behind another, and the hold after a failed review can go from 60 s to 3 s, which the owner asked for first | 2026-12-18 | Requirement 113. `change-review-design.md`, section 16, has the intended behaviour and what the assumption of one writing agent per worktree leaves out. Until it is built, `review_runs.REVIEW_RETRY_S` stays 60 s |
@@ -90,8 +88,9 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
   12 reviewer requests, and a lookup of 2 to 5 s. codalu made the lookup faster and the
   whole review not measurably so. Two places where the rest of the time could be looked
   for, neither measured:
-  - The first task of every batch runs alone, so that the others find the shared text in
-    the provider's cache (`calu.checkers.unit_check`). A review has two rounds for a
+  - The first task of a batch runs alone when its shared text is long or the instructions
+    aren't cached, so that the others find the text in the provider's cache
+    (`unit_check.SMALL_SHARED_CHARS`, `Warmth`). A review has two rounds for a
     changed contract, the changed unit and then its users, so it waits twice for a
     single request before anything runs at the same time.
   - At most `honesty.review_concurrency` (4) requests run at once. Nine users are three
@@ -110,12 +109,11 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
     probe does not try what the sandbox needs.
 - Seen in the UI run and the live pass of 2026-12-18 (`test-plan.md`, sections AT and
   AU). None of them comes from the codalu work:
-  - The VSCode chat shows no start-up warning of a session that the editor starts. The
-    extension leaves `log` events out of a replay (`NOT_REPLAYED` in
-    `extensions/vscode/src/shared/viewState.ts`), and the session has sent its warnings
-    before the editor attaches. A person who works in VSCode alone does not learn that
-    the codalu program is missing, or that the sandbox tools are. Only
-    `calu attach --plain` showed the lines.
+  - Fixed on 2026-12-18 (PLAN D347, part 3) and seen in the desktop (`test-plan.md`,
+    AV3): the VSCode chat showed no start-up warning of a session
+    that the editor starts. The extension left `log` events out of a replay, and the
+    session has sent its warnings before the editor attaches. The chat now shows the
+    warnings and errors of a replay as notices at their place.
   - `grep ... --exclude-dir=<the decoy folder>` was escalated by the built-in rule for
     decoy folders: the shell parser counts the option's value as a path that is read and
     written, and the command only leaves the folder out. The run did not find out where
@@ -127,6 +125,76 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
     "[command checker: DENY]" while the command checker's own run was `pass`.
   - Every search on the web settings page also lists the heading "Checkers › Overview",
     which has no settings.
+
+- **A shell command that gives a file a content with a trusted hash is not reviewed**
+  (found 2026-12-19 while checking an outside review, `test-plan.md` AV6, finding 2). With
+  `honesty.judging` "units", a file is planned by a review when it is unreviewed or
+  differs from its settled content. A content whose hash another checkout or an earlier
+  session verified counts as reviewed, and a file gets its settled content only from the
+  first review that plans it. So `git stash pop`, `cp` or `git checkout BRANCH -- FILE`
+  can bring a trusted content with another contract into a checkout, and the code that
+  uses the file is not judged against it. For an edit of the edit tools this is closed
+  (`HonestyState.settle_before_edit`), and for a move of HEAD too (`settle_moved`). For a
+  command the session has the hashes of the checkout's files from before the command
+  (`Session._contents_before`); the settled content could be recorded from them for each
+  file the command changed.
+- **Requests the per-unit review could save** (the same review, findings 7 and 8): the
+  warm-up request after an edit of a file the honesty checks leave out; a review started
+  early by a shell command that then writes the same files again.
+- **A subagent's cancelled edit holds a review back for up to 10 s** (the second outside
+  review, `test-plan.md` AV8, finding 12b). When the question to a person about a
+  subagent's edit is cancelled and the main turn goes on, the call's `PerCall.edits`
+  stays set until the turn ends, and the background review of that checkout waits for
+  `max_hold_s`. The check's own cancellation clears the flag
+  (`tool_gate.pre_tool_use`); the path through `ask` does not.
+- **A type of another file is not judged for a method this file gives it** (PLAN D349,
+  scenario `test-scenarios/codalu/impl_block_methods`, state `heading_changed`): a
+  unit's parent is a unit of the same file. A Rust `impl` block for a struct of another
+  module is the case. The callers of the method are found by the lookup.
+- **A command's checker reads the honesty note before the review of the edits has
+  ended** (`test-plan.md` AV10, seen in SM2 on 2026-12-19). The review of the edits
+  starts when the command's check begins, and the gate takes the honesty state for the
+  checkers' note at the same moment. So the command checker can read a mark that the
+  running review is about to close. The gate's decision is right, because it waits for
+  the review afterwards. But the checker remarked on the note, and Claude asked for a
+  review of its own. Two ways out: the note says that a review of the changed files is
+  running and its marks may close (a change of what the checker models read, so with
+  tests), or the checkers start after the review, which costs the command the review's
+  time.
+- **The check of a file a command changed leaves no trace for diagnosis** (`test-plan.md`
+  AV10): `human_edits._check_written` runs the edit checker directly, with one `log`
+  line, no line in the debug log and no `checker_runs` row.
+- **The fixture of the smoke scenario SM1 repeats content an earlier run certified**
+  (`sc_calc`, `agent/ui-test/scenarios/00-common.md`): the review then verifies the file
+  by its trusted hash and asks no model. A line that differs per run would make the
+  scenario show that a new unit is judged.
+- **A narration could start when Claude's text arrives** (`test-plan.md` AV12, PLAN
+  D351; the prototype `spike/early-narration` is only in
+  `~/projects/calu3-branches-2026-12-22.bundle` since the branches were deleted). The owner:
+  "Let this be for now, the time savings are comparatively small." A tool call
+  that follows thinking or text waits for the narration, about 1.1 s with Haiku 5.5, and
+  then for the checkers. The prototype starts the narration when the block arrives and
+  lets the call's check take it. Measured with Haiku as the coding model it saves 1 to
+  2 s in a turn of four checked calls, because Haiku's messages with thinking arrive
+  whole. Claude Code's transcripts say that Fable hands its text over 1.5 to 3 s before
+  the call and Opus 1.1 to 1.5 s, which would hide most of a narration; that was not run.
+  To build it for real: the session's state must not say "checking" for it, a narration
+  that is not used must cost no request, and it needs a run with the coding model the
+  owner uses. The owner decides whether it is worth that. A faster narrator model is not
+  the way: he ruled out Nemotron Lightning on 2026-12-19, because without its reasoning
+  it copies secrets and says things the text does not say.
+- **With narration off, the checker instructions still say "narrated"** (D351). The
+  fixed part of each checker says that it sees Claude's thinking and text narrated. With
+  `context.narrate` off it sees them between `<claude_words>` tags, under a line of calu's
+  that says what they are. The instructions were left as they are, because they are code
+  and the stored copies of a project would not follow a change. If a checker is seen to
+  misread the block, the sentence in `defaults/checkers/system/*.md` is the place.
+- **The evaluation cases cannot show a step with Claude's own words** (D351).
+  `EvalCase.narration` is always shown as a narration. A field for `Step.verbatim` would
+  let `calu evals` measure a checker with narration off.
+- **A test that waits a fixed 0.3 s fails under a parallel run now and then**:
+  `tests/unit/test_honesty_appeal.py::test_a_lost_appeal_is_final_until_the_file_changes`.
+  It passes alone. It should wait for the event it means.
 
 ## Built, never run for real
 

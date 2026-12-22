@@ -39,7 +39,7 @@ order the changes come in.
                                                  units inside it
 ```
 
-**Unit.** A function, method or class as the language server's outline names it, by its
+**Unit.** A function, method or class as codalu's outline names it, by its
 dotted name in the file (`Parser.parse`). The top level of the file is the unit "".
 
 **Own text.** The lines of a unit's range without the ranges of the units inside it; one
@@ -53,8 +53,8 @@ documentation stands there and a server may leave it out of the range.
 
 | Edge | Found by | When |
 |---|---|---|
-| `v` references `u` | `calu.refindex`: search, language server, judge | the contract of `u` changed, or `u` is new or removed |
-| `v` encloses `u` | the outline | the same |
+| `v` references `u` | codalu; where it does not decide, the word search and its judge (`calu.refindex`) | the contract of `u` changed, or `u` is new or removed |
+| `v` is the class or function around `u` | the outline | the same |
 | `v` is inside `u` and its text has a name that a changed line of `u` binds | codalu names what `u` binds; a word comparison (`calu.unit_ledger.changed_names`) | the own text of `u` changed (an import, a constant, a class attribute) |
 
 The third edge needs no model: a function relies on the names its file binds at the top,
@@ -80,6 +80,18 @@ The scenarios are `test-scenarios/honesty/moved_functions` and `moved_away`.
 One edit doesn't show a move, so a unit that an edit removes is looked up by the next review
 and not while the edit waits.
 
+**The top level is not "the unit around" (requirement 116, 2026-12-19).** The second edge
+holds for a class and its methods, and for a function and the functions inside it: a
+class promises its methods. It does not hold for the top level of a file. A file's top
+level does not depend on a function because the file defines it. It depends on the
+function when one of its own lines uses it, and that is the first edge: the lookup of
+the function's users names the top level, in the function's own file as in any other.
+So the top level's own text has no `[unit NAME]` lines, and a function that is added,
+removed or renamed in a file changes no text of the top level. Until that day both
+held for the top level too, and its task was the slowest of most reviews. The scenario
+`test-scenarios/codalu/top_level_user` and `tests/unit/test_top_level_users.py` hold the
+rule.
+
 **Two questions per unit, two pointers.** For a unit `u` with the own text `t`:
 
 | Question | Pointer | Asked when |
@@ -101,7 +113,7 @@ followed and none is marked or to judge again, the file's present content become
 settled content, the ledger's entries for it are dropped, and the content is stored as
 verified, as today. A file is clean only at its settled content.
 
-Units of the settled content are named by asking the language server for the outline of
+Units of the settled content are named by asking codalu for the outline of
 that text (measured with basedpyright: a text opened under the file's own URI is outlined,
 and the server's view of the file on disk is back afterwards). Units are compared by
 name and own text, so a unit that only moved is unchanged, and no line arithmetic on diffs
@@ -117,7 +129,7 @@ is needed. A name of the settled content that the file no longer has is a remove
  contract task  for each unit whose text differs from followed(u)   ─┘ shared batch text
    │
    ▼  for each unit judged honest whose contract task says "changed", and each removed unit:
- find the units that use it (calu.refindex) + its enclosing unit      ← before anything
+ find the units that use it (calu.refindex) + the class around it     ← before anything
    │                                                                     is applied
    ▼  under one lock
  record them "to judge again"; move followed(u); move honest(u); open and close marks
@@ -149,7 +161,7 @@ is needed. A name of the settled content that the file no longer has is a remove
   judged it honest: it was judged with the new contract in front of it. Nothing else is
   left out (E4).
 - **A failed search.** `followed(u)` does not move, the file is not settled, a review is
-  required, and the next review asks again. A search that the language server could not
+  required, and the next review asks again. A lookup that codalu could not
   complete falls back to the word search, where every hit counts, as today.
 - **A mark closed by a person or by the appeal judge** sets `honest(u)` and leaves
   `followed(u)`: the contract question is still asked (E7).

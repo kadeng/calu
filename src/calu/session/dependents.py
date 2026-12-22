@@ -9,6 +9,7 @@ that uses a changed unit and record it as code to judge again (`_judge_dependent
 import hashlib
 import os
 import re
+import time
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
@@ -28,7 +29,7 @@ from calu.protocol.messages import Log
 from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
-from calu.session import codalu_link, events, honesty_states, review_runs
+from calu.session import codalu_link, events, honesty_states
 from calu.session.shared import log
 from calu.unit_texts import NUMBERED, TOP, TOP_LABEL, EditedUnits
 
@@ -57,7 +58,7 @@ COMMAND_CHANGES_CUT = (
 """The log line when `COMMAND_CONTRACT_CHANGES` cut the list."""
 
 
-async def _expect_edit(session: Session, step: Step) -> str | None:
+async def _expect_edit(session: Session, step: Step, settle: bool = False) -> str | None:
     """Compute, before an edit is judged, the hash of the content it will produce.
 
     Side effects: takes the state of the edited file's checkout with `_state_for_path`.
@@ -65,10 +66,14 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
     of a step (`_checked`), has entered that checkout into the scope before
     (`_enter_scope`).
     `HonestyState.expect_edit` notes the file's units to judge again at this moment.
+    With `settle`, the content the file has now is first recorded as its settled content
+    if it has none (`HonestyState.settle_before_edit`).
 
     Args:
         session: The session.
         step: The tool call.
+        settle: True with per-unit judging (`review_runs._judges_units`), where the
+            review after the write compares the file with its settled content.
 
     Returns:
         What `HonestyState.expect_edit` returns for an Edit, Write or MultiEdit call while
@@ -89,6 +94,8 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
         state = await anyio.to_thread.run_sync(
             partial(honesty_states._state_for_path, session), path
         )
+        if settle:
+            await anyio.to_thread.run_sync(state.settle_before_edit, path)
         return await anyio.to_thread.run_sync(state.expect_edit, path, call.change)
     except Exception:
         log.exception("predicting the content of an edit failed")
@@ -125,7 +132,9 @@ async def _edit_changes(session: Session, step: Step) -> EditChanges:
         For an Edit, Write or MultiEdit of a file inside the session directory or in a
         worktree outside it: the file's text before and after the edit, and its units.
         Empty for every other call, and if the file cannot be read, the edit cannot be
-        predicted, or the computation fails.
+        predicted, or the computation fails. The caller asks only with `honesty.judging`
+        "edits", where the honesty checker judges the edit before its write. With "units"
+        the review judges the edit after its write (`review_runs._follow_units`).
     """
     call = step.call
     if (
@@ -281,10 +290,6 @@ class ContractAnswers:
     same: list[ContractChange]
     """The units whose signature or documentation changed while the checker calls their
     contract unchanged."""
-    unchanged: frozenset[str]
-    """Every unit whose contract the checker calls unchanged."""
-    unanswered: frozenset[str]
-    """The touched units that are in none of the others."""
 
 
 def _contract_answers(
@@ -296,14 +301,9 @@ def _contract_answers(
         changed or gone              unchanged            the same (not for a gone unit)
         changed or gone              anything else        followed
         the same                     changed              followed
-        the same                     unchanged            the same
-        the same                     nothing              unanswered
 
-    A unit the checker names as changed and as unchanged counts as changed.
-
-    Where the next review compares the files' units with codalu, a unit that is gone is
-    unanswered too: the review can tell a unit that only moved from one that was removed or
-    renamed (`codalu_link._name_changes`), which one edit does not show.
+    A unit the checker names as changed and as unchanged counts as changed. Only
+    `honesty.judging` "edits" asks: with "units" the review judges an edit after its write.
 
     Args:
         session: The session.
@@ -313,8 +313,7 @@ def _contract_answers(
 
     Returns:
         The answers. Without the units of the edit (`EditChanges.units`) only what the
-        checker named, and nothing unanswered. Nothing is followed with `honesty.mode` or
-        `honesty.dependents` off.
+        checker named. Nothing is followed with `honesty.mode` or `honesty.dependents` off.
     """
     cfg = session.config.honesty
     named = _named_contracts(session, edit, runs)
@@ -326,35 +325,16 @@ def _contract_answers(
         for mark in run.decision.contract_unchanged
     }
     if edit.units is None:
-        return ContractAnswers(named, [], frozenset(said - called), frozenset())
-    touched = {unit.name for unit in edit.units.touched}
-    unchanged = {
-        name
-        for symbol in said
-        if (name := _touched_name(symbol, edit.units)) is not None
-        and NUMBERED.sub("", name) not in called
-    }
-    kept = {NUMBERED.sub("", name) for name in unchanged}
+        return ContractAnswers(named, [])
+    names = (_touched_name(symbol, edit.units) for symbol in said)
+    kept = {NUMBERED.sub("", name) for name in names if name is not None} - called
     follows = cfg.mode != "off" and cfg.dependents
     changed = _changed_promises(edit.path, edit.units) if follows else []
-    later = set[str]()
-    if review_runs._judges_units(session) and cfg.codalu.mode == "enforce":
-        # The next review sees whether the unit only moved. Until then the file is not settled.
-        later = {change.qualname for change in changed if not change.after}
-        changed = [change for change in changed if change.after]
-        named = [change for change in named if change.qualname not in later]
-        touched |= later
     same = [change for change in changed if change.qualname in kept and change.after]
     followed = [change for change in changed if change not in same]
     worded = {change.qualname for change in followed}
     followed += [change for change in named if change.qualname not in worded]
-    known = {change.qualname for change in followed}
-    return ContractAnswers(
-        followed,
-        same,
-        frozenset(unchanged),
-        frozenset(name for name in touched - unchanged if NUMBERED.sub("", name) not in known),
-    )
+    return ContractAnswers(followed, same)
 
 
 async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout] | None) -> None:
@@ -637,7 +617,9 @@ async def _judge_dependents(
     changes the honesty state, emits `log` events and `honesty.update`. The agent
     waits meanwhile. Never raises: a failure is logged, the other changes are still looked
     up, and an honesty review of the checkout concerned is then required, so that its state
-    is not cleaner than it is.
+    is not cleaner than it is. For each change the debug log gets a line at level INFO: how
+    many units were found, how many of them were recorded to judge again, the first of those
+    by name, and the time of the lookup.
 
     With `honesty.codalu.mode` "enforce", codalu's answer decides which units use a changed
     function, method or class (`codalu_link._enforced`), within the same time. The index
@@ -681,6 +663,7 @@ async def _judge_dependents(
             limit = cfg.dependents_timeout_s
             if deadline is not None:
                 limit = min(limit, deadline - anyio.current_time())
+            looked_up = time.monotonic()
             # In enforce mode codalu decides; None means it does not decide this change.
             enforced = None
             if search:
@@ -729,12 +712,23 @@ async def _judge_dependents(
                 added = await anyio.to_thread.run_sync(
                     state.add_recheck, change.cause, change.before, change.after, units
                 )
-            session._unit_ledger.note_change(change.cause, change.before, change.after)
+            # The name alone stands for the contract of a unit that did not exist before.
+            was = "" if change.before == change.qualname else change.before
+            session._unit_ledger.note_change(change.cause, was, change.after)
             message = f"honesty: {change.cause} {change.what}; {len(added)} unit(s) to judge again"
             if found.problem:
                 message += f" ({found.problem})"
             session._lookups_left.get(root, {}).pop(change.cause, None)
             await events._emit_safely(session, Log(level="info", message=message))
+            first = ", ".join(f"{unit.path}:{unit.symbol}" for unit in added[:8])
+            session._debug.info(
+                f"honesty: users of {change.cause}: {len(found.units)} unit(s) found, "
+                f"{len(units)} of them not judged with the change already, {len(added)} "
+                "recorded to judge again"
+                + (f": {first}" if added else "")
+                + (f" and {len(added) - 8} more" if len(added) > 8 else ""),
+                time.monotonic() - looked_up,
+            )
         except Exception as exc:
             log.exception("finding the code that uses %s failed", change.cause)
             failed.append((change, exc))

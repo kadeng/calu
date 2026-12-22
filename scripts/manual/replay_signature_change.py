@@ -156,7 +156,9 @@ def watched(
     return run
 
 
-async def replay(root: Path, steps: list[dict[str, Any]], model: str, codalu: str) -> dict:
+async def replay(
+    root: Path, steps: list[dict[str, Any]], model: str, codalu: str, log: Path | None = None
+) -> dict:
     """Run the scenario once in a clone.
 
     Side effects: a session on the clone, which reads it and starts codalu; edits files of
@@ -168,6 +170,7 @@ async def replay(root: Path, steps: list[dict[str, Any]], model: str, codalu: st
         steps: The recorded steps.
         model: The model of every checker and of the reviewer.
         codalu: `honesty.codalu.mode`.
+        log: Where the session's debug log is appended, at level DEBUG; None for no log.
 
     Returns:
         What was measured: `waits` (one entry per tool call), `calls` (one per model call),
@@ -183,7 +186,8 @@ async def replay(root: Path, steps: list[dict[str, Any]], model: str, codalu: st
                 "judging": "units",
                 "appeal_model": model,
                 "codalu": {"mode": codalu, "binary": str(BINARY)},
-            }
+            },
+            "debug_log": {"level": "DEBUG", "path": str(log)} if log else {},
         }
     )
     recorder, store = Recorder(), MemorySessionStore()
@@ -341,7 +345,8 @@ def main() -> None:
     """Replay the scenario as often as the command line says, and print and store the result.
 
     Side effects: those of `replay`; clones this repository into temporary directories and
-    removes them; writes the report file. Exits with 1 if a run is over the limits.
+    removes them; writes the report file and, with `--log`, the debug log. Exits with 1 if a
+    run is over the limits.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("model", help="the model of every checker, e.g. anthropic:claude-haiku-5-5")
@@ -353,6 +358,9 @@ def main() -> None:
         type=float,
         default=20.0,
         help="the seconds a test command may wait before a run counts as too slow (default 20)",
+    )
+    parser.add_argument(
+        "--log", type=Path, help="append the sessions' debug logs, at level DEBUG, to this file"
     )
     given = parser.parse_args()
     scenario = json.loads(SCENARIO.read_text(encoding="utf-8"))
@@ -366,7 +374,9 @@ def main() -> None:
             subprocess.run(
                 ["git", "-C", root, "checkout", "-q", "--detach", scenario["commit"]], check=True
             )
-            result = anyio.run(replay, root, scenario["steps"], given.model, given.codalu)
+            result = anyio.run(
+                replay, root, scenario["steps"], given.model, given.codalu, given.log
+            )
         finally:
             with contextlib.suppress(OSError):
                 shutil.rmtree(folder)

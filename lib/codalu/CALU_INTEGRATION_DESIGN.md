@@ -930,7 +930,12 @@ shows how many reviewed owners were `covered` on a real project.
 ### 6.7 What the reviewer gets from Codalu
 
 This section isn't part of the core and comes after `enforce` (phase 6). Outlines are the
-exception: they're phase 3.
+exception: they're phase 3. The first row of the table below is built since 2026-12-18
+(`calu.codalu.lookups.uses`, `codalu_link._uses`, `calu.checkers.unit_check.UnitUses`), in
+every mode but `off`: the task of a judged unit ends with the contracts of what it calls.
+A definition in a file the request shows in full is only named, long contracts are cut,
+and the expressions Codalu didn't resolve are named so the reviewer knows what the list
+leaves out. The read tools of the last paragraph aren't built.
 
 Per-unit review exists so the checker doesn't read whole files. Three things it asks for
 today by reading and grepping come straight from the view:

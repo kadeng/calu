@@ -290,8 +290,14 @@ def test_honesty_switched_on_by_halves_is_warned_about():
     assert preflight.honesty_warnings(off, []) == [], "both off is the default, not a problem"
     assert preflight.honesty_warnings(off, ["command", "edit"]) == []
 
-    # A mode without the checker: nothing records, so the register stays empty.
-    enforcing = Config(honesty=HonestyConfig(mode="enforce"))
+    # With the default way of judging, "units", the review judges edits and the honesty
+    # checker is not asked about them: a mode without the checker is no half.
+    by_review = Config(honesty=HonestyConfig(mode="enforce"))
+    assert by_review.honesty.judging == "units"
+    assert preflight.honesty_warnings(by_review, ["command", "edit"]) == []
+
+    # "edits": a mode without the checker records nothing, so the register stays empty.
+    enforcing = Config(honesty=HonestyConfig(mode="enforce", judging="edits"))
     (said,) = preflight.honesty_warnings(enforcing, ["command", "edit"])
     assert "honesty.mode is 'enforce'" in said
     assert "the honesty checker is disabled" in said
@@ -304,7 +310,7 @@ def test_honesty_switched_on_by_halves_is_warned_about():
 
     # The two agreeing is quiet, in both directions.
     assert preflight.honesty_warnings(enforcing, ["edit", "honesty"]) == []
-    tracking = Config(honesty=HonestyConfig(mode="track"))
+    tracking = Config(honesty=HonestyConfig(mode="track", judging="edits"))
     assert preflight.honesty_warnings(tracking, ["honesty"]) == []
 
     # And it reaches the start-up warnings, which is where a user sees it.

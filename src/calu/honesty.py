@@ -694,8 +694,9 @@ class HonestySnapshot:
     """The units to judge again because a unit they use changed its contract, oldest first."""
     review_due: bool = False
     """True when a review may still change the marks: an honesty review runs, or (with
-    `honesty.judging` "units") files changed and their background review is due. A step
-    that needs a clean state then waits for the review before it is refused for a mark.
+    `honesty.judging` "units") files changed and their background review is due or has
+    failed. A step that needs a clean state then gets the review before it is refused
+    for a mark.
     Set by the session for the gate; a state's own `snapshot` leaves it False."""
     checkouts: tuple[str, ...] = ()
     """The labels of the checkouts the state covers (`calu.checkouts.Checkout.label`: "."
@@ -2283,8 +2284,10 @@ class HonestyState:
         """Path -> the SHA-256 of the file's settled content: the last content that was
         honest and whose users were judged against it
         (`agent/records/notes/unit-graph-design.md`, section 2); "" for a file with no
-        earlier content. Only a review plan made with `from_settled` adds a path
-        (`_settled_base`), so the dictionary stays empty with `honesty.judging` "edits".
+        earlier content. A path is added by a review plan made with `from_settled`
+        (`_settled_base`), by a move of HEAD (`settle_moved`) and, before an edit of the
+        edit tools, by `settle_before_edit`. The session uses the first and the last only
+        with `honesty.judging` "units".
         A result without a finding moves the entry (`apply_review`). A file whose
         content differs from its entry is unreviewed (`unreviewed`)."""
         self._settled_text: dict[str, str] = {}
@@ -2969,27 +2972,6 @@ class HonestyState:
         return self._reviewed_source(key, ids) is not None
 
     @_locked
-    def verified_at(self, path: str | Path, sha256: str) -> bool:
-        """Tell whether a file has a given content now and this session verified it.
-
-        Args:
-            path: Absolute, or relative to the workspace.
-            sha256: The SHA-256 of the content.
-
-        Returns:
-            True if the file's verified content is that one, it is still on disk, and the
-            file carries no open mark.
-        """
-        key = self.key(path)
-        record, ids = self.verified.get(key), self._content(key)
-        return (
-            record is not None
-            and ids is not None
-            and record.sha256 == ids.sha256 == sha256
-            and key not in self.dishonest_files()
-        )
-
-    @_locked
     def judged(self, path: str | Path) -> bool:
         """Tell whether a file needs no review: its present content is judged in full.
 
@@ -3039,6 +3021,51 @@ class HonestyState:
         """
         for path in paths:
             self.watched.add(self.key(path))
+
+    @_locked
+    def settle_before_edit(self, path: str | Path) -> None:
+        """Record the content a file has now as its settled content, before an edit of it.
+
+        For `honesty.judging` "units": the session calls this when an Edit, Write or
+        MultiEdit reaches the gate. A file without an entry in `settled` otherwise gets
+        one from the first review that plans it (`_settled_base`), which takes a present
+        content that counts as reviewed for the settled one. A content can count as
+        reviewed without a review in this checkout: its hash is trusted, because another
+        checkout or an earlier session verified it. If an edit gave the file such a
+        content, no review would plan the file, and the code that uses it would never be
+        judged against what the edit changed. So the entry is made here, while the file
+        still has the content that its users were judged against.
+
+        Nothing is recorded for a file that has an entry, that the honesty checks leave
+        out, that carries an open mark, that is no regular file that can be read, or
+        whose present content does not count as reviewed. The first review that plans
+        such a file finds its settled content itself. A file that does not exist gets
+        the entry "": it has no earlier content.
+
+        Side effects: may add to `settled`, `_settled_text` and the shared texts; may ask
+        git whether the file is ignored and for the baseline's listing.
+
+        Args:
+            path: The file the edit names; absolute, or relative to the workspace.
+        """
+        key = self.key(path)
+        if key in self.settled or self.left_out(key) or key in self.dishonest_files():
+            return
+        target = self.workspace / key
+        if not os.path.lexists(target):
+            self.settled[key] = ""
+            return
+        data = read_regular(target)
+        if data is None:
+            return
+        ids = hash_bytes(data, self._format())
+        if self._reviewed_source(key, ids) is None:
+            return
+        self.settled[key] = ids.sha256
+        with suppress(UnicodeDecodeError):
+            text = data.decode("utf-8")
+            self.shared.texts.put(ids.sha256, text)
+            self._settled_text[key] = text
 
     @_locked
     def expect_edit(self, path: str | Path, change: FileChange) -> str | None:
@@ -3824,25 +3851,6 @@ class HonestyState:
             seen=seen,
             review_required=self.review_required,
         )
-
-    @_locked
-    def settle_before(self, path: str | Path, text: str) -> None:
-        """Make a file's content before an edit its settled content, if it has none yet.
-
-        The edit's own check left open whether the contract of some unit changed. The file
-        then differs from its settled content, so that the next review asks (`judged`).
-        A file that has a settled content already keeps it: the review compares with that.
-
-        Side effects: may add to `settled` and `_settled_text`.
-
-        Args:
-            path: The edited file; absolute, or relative to the workspace.
-            text: Its text before the edit.
-        """
-        key = self.key(path)
-        if key not in self.settled:
-            self.settled[key] = hashlib.sha256(text.encode()).hexdigest()
-            self._settled_text[key] = text
 
     def _unsettled(self, key: str, present: str) -> bool:
         """Say whether a file differs from its settled content.

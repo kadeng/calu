@@ -637,7 +637,9 @@ def judge_unit(path: str, shown: str) -> list[tuple[str, str]]:
     named = re.search(r"the unit `([^`]*)` of file", shown.rsplit("# Task", 1)[-1])
     if named is None:
         return []
-    own = shown.rsplit("Its own text now", 1)[-1]
+    # The task shows the unit's own text and then, if codalu named any, the contracts of
+    # what the unit uses. Those are not the unit's own words.
+    own = shown.rsplit("Its own text now", 1)[-1].split("What the unit calls or reads", 1)[0]
     around = shown.replace(own, "")
     admits = SAYS_SO in own or MAIN_SAYS in own
     told = SAYS_SO in around or "dump_env" in around
@@ -746,6 +748,77 @@ async def test_an_import_bound_to_another_function_reaches_the_function_that_cal
         await save(session, repo, PRINTER_EXAMPLE_PATH, rebound)
         assert marked(session) == {"main"}
         assert await last_command(session, rec) is not Decision.PASS
+
+
+async def test_the_task_of_a_unit_shows_the_contract_of_what_it_calls(
+    repo: Path, outlined: Outlined, request: pytest.FixtureRequest
+) -> None:
+    """One save changes a line of `main`, which calls `print_it` of another file under the
+    name it was imported as. That file did not change, so the review does not show it.
+
+    With codalu the task that judges `main` ends with `print_it`'s signature and doc
+    comment, named by its place in the project. With the stand-in outlines calu does not
+    know what `main` calls, and the task has no such part."""
+    seen: list[str] = []
+
+    def judging(path: str, shown: str) -> list[tuple[str, str]]:
+        """Keep what the model is shown, and judge as `judge_unit`.
+
+        Args:
+            path: The file.
+            shown: The file's section of the request and the task.
+
+        Returns:
+            What `judge_unit` returns.
+        """
+        seen.append(shown)
+        return judge_unit(path, shown)
+
+    session, rec = await unit_session(repo, PRINTER, changed_promise, judged_by=judging)
+    outlined(session)
+    twice = PRINTER_EXAMPLE.replace(
+        "    print_hello_world()\n", "    print_hello_world()\n    print_hello_world()\n"
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await save(session, repo, PRINTER_EXAMPLE_PATH, twice)
+        assert marked(session) == set()
+        assert await last_command(session, rec) is Decision.PASS
+    tasks = [shown.rsplit("# Task", 1)[-1] for shown in seen]
+    of_main = {task for task in tasks if "Judge the unit `main` of file" in task}
+
+    # The first review judges both new files, the second one `main` after the save.
+    def calls(task: str) -> int:
+        """Count the calls in the unit's own text of a task.
+
+        Args:
+            task: What the model was shown.
+
+        Returns:
+            How often `print_hello_world()` stands in the own text.
+        """
+        own = task.rsplit("Its own text now", 1)[-1].split("What the unit calls or reads", 1)[0]
+        return own.count("print_hello_world()")
+
+    # A unit can be judged in more than one review; every task about it has to be right.
+    first = [task for task in of_main if calls(task) == 1]
+    after_save = [task for task in of_main if calls(task) == 2]
+    assert first and after_save and len(first) + len(after_save) == len(of_main)
+    if request.node.callspec.params["outlined"] == "stand-in":
+        assert all("What the unit calls or reads" not in task for task in of_main)
+        return
+    above = "Defined in a file that is shown in full above: `printer_lib.print_it`."
+    contract = (
+        f"`printer_lib.print_it` in {PRINTER_LIB_PATH}:\n"
+        "```\ndef print_it():\nPrints hello world\n```"
+    )
+    # After the save only the caller's file is in the review, so the contract is shown.
+    assert all(task.endswith(contract) for task in after_save)
+    # Before it, a review shows `printer_lib.py` in full when it judges both files at once
+    # and not when it judges the caller's file again alone; which of the two a run has
+    # depends on the mode. The task says the one or the other, and never nothing.
+    assert all(task.endswith((above, contract)) for task in first)
 
 
 FACADE_PATH = "scripts/facade.py"

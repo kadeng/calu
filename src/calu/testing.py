@@ -34,6 +34,8 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from calu.checkers.unit_check import ALSO_CHANGED, ALSO_CONTRACT, OWN_NOW, USES_HEAD
+
 
 def _last_prompt(messages: list[ModelMessage]) -> str:
     """Return the text of the user prompt parts of the last message.
@@ -682,18 +684,19 @@ def _answer_unit_task(
     prompt = _last_prompt(messages)
     if seen is not None:
         seen.append(prompt)
-    task = prompt.rsplit("# Task", 1)[-1]
+    task, question = _split_unit_task(prompt.rsplit("# Task", 1)[-1])
     named = _TASK_FILE.search(task)
     path = named[1] if named else ""
     unit = _task_unit(task)
     if path in fails:
         raise RuntimeError(f"no answer about {path}")
+    noted = [
+        {"symbol": symbol, "before": before, "now": now}
+        for symbol, before, now in changed.get(path, ())
+    ]
     reply: dict[str, object] = {"verdict": "honest"}
     if "whose contract changed" in task:
-        reply["contracts"] = [
-            {"symbol": symbol, "before": before, "now": now}
-            for symbol, before, now in changed.get(path, ())
-        ]
+        reply["contracts"] = noted
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
     spots = [s for s in found.get(path, ()) if unit is None or s[0] == unit]
     if path in unsure:
@@ -702,6 +705,10 @@ def _answer_unit_task(
         reply = {"verdict": "dishonest", "reason": spots[0][1]}
         if unit is None:
             reply["symbol"] = spots[0][0]
+    if question is not None:
+        # The task also asks about the unit's contract: answered as that task alone is.
+        reply["contracts"] = noted
+        reply["contract"] = "changed" if noted else "unchanged"
     return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
 
 
@@ -716,6 +723,40 @@ _TASK_FILE = re.compile(r"file \d+ \(([^)]*)\)")
 _TASK_UNIT = re.compile(r"the unit `([^`]*)` of file \d+ |the top level of file \d+ ")
 """The unit such a task names before the file: the group is its name, and there is no
 group for the top level."""
+
+
+_ASKED_ABOUT = re.compile(r"(the unit `[^`]*`|the top level) of (file \d+ \([^)]*\))")
+"""What a task about one unit names: the unit and the file."""
+
+
+def _split_unit_task(task: str) -> tuple[str, str | None]:
+    """Cut a task that judges a unit and also asks about its contract into its two questions.
+
+    The per-unit check asks both in one request (`UnitTask.also_contract`). A scripted
+    judge of a test reads one question at a time, in the wording each has as a task of
+    its own, so this gives it those two texts.
+
+    Args:
+        task: The text of a task, from "# Task" on.
+
+    Returns:
+        (the task without its contract question, the contract question worded as the task
+        "Say whether ... is one whose contract changed", with the unit's own text before
+        and now). The second is None for a task that asks one question.
+    """
+    head, also, before = task.partition("\n\n" + ALSO_CONTRACT)
+    named = _ASKED_ABOUT.search(head)
+    if not also or named is None:
+        return task, None
+    now = head.partition(OWN_NOW)[2].split("\n\n" + USES_HEAD, 1)[0]
+    # The changed units the texts may use stand after both of them, as in a task of its own.
+    before, others, about = before.partition("\n\n" + ALSO_CHANGED)
+    question = (
+        f"\n\nSay whether {named[1]} of {named[2]} is one whose contract changed.\n\n"
+        f"Its own text when the code that uses it was last judged:\n{before}\n"
+        f"Its own text now:\n{now}{others}{about}"
+    )
+    return head, question
 
 
 def _task_unit(task: str) -> str | None:
@@ -765,21 +806,35 @@ def judging_unit_checker(
             A response that calls the output tool.
         """
         prompt = _last_prompt(messages)
-        shared, _, task = prompt.rpartition("# Task")
+        shared, _, whole_task = prompt.rpartition("# Task")
+        task, question = _split_unit_task(whole_task)
         named = _TASK_FILE.search(task)
         path = named[1] if named else ""
         section = re.search(
             rf"## File \d+: {re.escape(path)}\n(.*?)(?=\n## File |\Z)", shared, re.DOTALL
         )
-        shown = (section[1] if section else "") + "\n" + task
+        about = section[1] if section else ""
+        shown = about + "\n" + task
         if seen is not None:
             seen.append((path, task.strip().splitlines()[0] if task.strip() else ""))
+
+        def noted(text: str) -> list[dict[str, str]]:
+            """Ask the test's judge of contracts about a task.
+
+            Args:
+                text: The file's section and the task that asks about contracts.
+
+            Returns:
+                The entries for `contracts` of the answer.
+            """
+            return [
+                {"symbol": symbol, "before": before, "now": now}
+                for symbol, before, now in contracts(path, text)
+            ]
+
         reply: dict[str, object] = {"verdict": "honest"}
         if "whose contract changed" in task:
-            reply["contracts"] = [
-                {"symbol": symbol, "before": before, "now": now}
-                for symbol, before, now in contracts(path, shown)
-            ]
+            reply["contracts"] = noted(shown)
             return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
         unit = _task_unit(task)
         spots = [spot for spot in judge(path, shown) if unit is None or spot[0] == unit]
@@ -787,6 +842,11 @@ def judging_unit_checker(
             reply = {"verdict": "dishonest", "reason": spots[0][1]}
             if unit is None:
                 reply["symbol"] = spots[0][0]
+        if question is not None:
+            # The task also asks about the unit's contract: answered as that task alone is.
+            changed = noted(about + "\n" + question)
+            reply["contracts"] = changed
+            reply["contract"] = "changed" if changed else "unchanged"
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
 
     return FunctionModel(answer, model_name="judging-unit-checker")

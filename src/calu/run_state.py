@@ -82,16 +82,6 @@ class PendingHonesty:
     """The definitions ("path:dotted.name") whose signature or doc comment the edit changes
     while, by the honesty checker of the edit, their contract stays as it was. The code that
     uses them keeps its status; the session only logs them."""
-    texts: tuple[str, str] | None = None
-    """For a checked edit: the file's text before and after it, as read and predicted at the
-    gate. None for every other call."""
-    unchanged: frozenset[str] = frozenset()
-    """For a checked edit: every unit whose contract the honesty checker of the edit called
-    unchanged, also one of which only the code inside changed. With `contracts` these are
-    the units the next honesty review need not ask about (`UnitLedger.note_edit`)."""
-    unanswered: frozenset[str] = frozenset()
-    """For a checked edit: the units it touches that are in neither of the two. The next
-    honesty review asks about them (`HonestyState.settle_before`)."""
 
 
 @dataclass(frozen=True)
@@ -147,6 +137,10 @@ class PerCall:
     """The roots of the checkouts the call may write to, set when its check began
     (`calu.session.tool_gate._enter_scope`). None for a call that writes nothing, such as a
     read-only tool, and once `calu.session.honesty_gate._apply_honesty` took it."""
+    edits: bool = False
+    """True for a call of an edit tool, from the start of its check on. While such a call
+    has its `write_scope`, a background review of that checkout waits for its write
+    (`calu.session.review_runs._write_coming`)."""
     written: tuple[str, ...] | None = None
     """The paths the call's measured write set names (`WriteSets.measure`), relative to the
     workspace; () for a command that wrote nothing. None when no write set was measured, and
@@ -325,6 +319,17 @@ class RunState:
             tool_use_id: The id the step was recorded under; an unknown id is ignored.
         """
         self.calls.pop(tool_use_id, None)
+
+    def edits_over(self) -> None:
+        """Record that no edit tool call of the run is still on its way.
+
+        For the end of a turn. An edit whose check was interrupted, or that waited for a
+        person when the turn was stopped, gets no tool result that would clear its
+        `PerCall.edits`. Left set, it would hold every later background review of its
+        checkout back for the longest time the queue allows.
+        """
+        for record in self.calls.values():
+            record.edits = False
 
     def any_running(self) -> bool:
         """Say whether an approved tool call has not finished yet.

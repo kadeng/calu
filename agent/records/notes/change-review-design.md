@@ -1,7 +1,8 @@
 # Change review: one way to check what changed
 
 Design of 2026-11-30 (PLAN D310). It replaces four separate checks of changed code by one.
-It is built in part, behind `honesty.judging` = "units"; section 13 says which steps. The
+It is built behind `honesty.judging` = "units", the default. **Section 17 says how it works
+today**; where an earlier section says something else, section 17 holds. The
 owner agreed to the direction on that day; section 12 lists what is the owner's and what
 is Claude's proposal.
 
@@ -443,3 +444,69 @@ needs a clean state:
 - "One review per response" then follows: the first command that needs a clean state
   starts the review, the edits of the response are in it, and the other commands of the
   response wait for the same review.
+
+## 17. As built (2026-12-22): when a review runs, and what one task asks
+
+An edit used to wait for the honesty checker, 3 to 11 s each, although that answer never refuses
+it. And a review that began two seconds after a write often read a refactoring half done: the
+function was gone from the old file, and the import of the new one came with the next edit. So with
+`honesty.judging` "units" the honesty checker isn't asked about an edit any more (section 10), and
+the queue knows what the agent is doing.
+
+```
+ Edit a.py          Edit b.py                      Bash "pytest"
+ ├ edit checkers ┤  ├ edit checkers ┤              ├ command checker ┤──── waits ───┤ runs
+        written ▲          written ▲               ▲                                 ▲
+                │                  │               │                                 │
+                due in 1.2 s ··· held ··· due ···  hurried: starts now               │
+                                                   ├ review: tasks for a.py and b.py ┤
+                                                   ├ codalu compares the names ┤
+```
+
+| Rule | Where | Why |
+|---|---|---|
+| A review is due `honesty.settle_s` (1.2 s) after the last write | `ChangeQueue.note` | Edits in a row are judged once |
+| A due review waits while another edit of the checkout is being checked, at most 10 s | `ChangeQueue.more_coming`, `review_runs._write_coming` | The state in between isn't meant to last |
+| It starts at once when the check of a shell command begins | `ChangeQueue.hurry`, `review_runs._hurry` | It runs beside that check and not after it |
+| The first write sends the reviewer's instructions to the model once | `UnitReviewer.warm_up`, `unit_check.Warmth` | Then no task has to go out alone to fill the cache |
+| With the instructions cached and at most 20,000 characters of shared text, all tasks go out together | `unit_check.SMALL_SHARED_CHARS` | The first one alone costs about 3 s |
+| codalu compares the names of the files while the reviewer works | `review_runs._review_once` | It needs no verdict and takes 2 to 4 s on calu itself |
+
+**One task, two questions.** This replaces "As built, different from the list above" in section 6
+for a unit that needs both answers. The task judges the unit and ends with "Also say whether its
+contract changed". The answer to that is one word, `changed` or `unchanged`; calu takes the contract
+before and now from the unit's two own texts. An `honest` answer without the word is sent back.
+
+A task shows three things besides the unit's own text, and each one is there because a model
+answered wrongly or read files without it:
+
+| Shown | Without it |
+|---|---|
+| Signature and documentation of what the unit calls (`UnitUses`, requirement 114) | The reviewer opens the file of every called function: two requests instead of one |
+| The changed units whose names the two texts use, before and now; a new one with its text (`UnitLedger.with_uses`) | Haiku called the contract of a caller that was adapted to a new signature changed 29 of 30 times, and each time its own users were judged |
+| The unit's own text from when its users were last judged | Several edits can lie between the two |
+
+**Nobody is judged twice for one change.** A user that the same batch judged honest isn't recorded
+again, neither for a changed contract (`_follow_units`) nor for a name that means something else now
+(`_follow_names`).
+
+**Common names.** A refactoring of calu showed what the review of every new file does to a
+function called `shown` or `kept`: codalu can't place hundreds of variables of that name, 58 units
+went to review, the reviewer found old mistakes in them, and their correction sent 80 more. So an
+undecided place counts only where it can mean something:
+
+| The unit | Whose places count (`codalu_link._came_and_went`) |
+|---|---|
+| is new | The ones that surely reach it. A place that calls something of that name did so before |
+| was removed | The ones that surely used it in the judged state, and the undecided ones the sweep keeps: `receipt.text()` can run a base class's method now. For a class the word search stays, because codalu doesn't report type annotations |
+| changed its contract | The sure ones, and the undecided ones the sweep keeps |
+| is a local function that is only ever called in its parent | Only places inside the parent. codalu says so (`confined`). One use of the name for more than a call, and it counts as reachable |
+| only moved | None, except code that reached it and doesn't now, or the reverse. The ledger remembers the move for the later rounds of the review (`UnitLedger.moved`) |
+
+**What this costs.** The command after the edits waits for the review. Under `enforce` nothing runs
+before that; under `track` and `enforce-commit` a command can run code that isn't judged yet, as
+section 9 says. And calu depends on the review: a failed one keeps the answers that arrived, counts
+as "may still change the marks", and two in a row without progress go to a person.
+
+Not built: section 16. The hold on a due review covers the common case, edits one after another.
+A file that changes while its review runs still has its result dropped.

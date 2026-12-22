@@ -24,6 +24,8 @@ checkout. It does not raise.
 """
 
 import os
+import time
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -32,6 +34,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 
+from calu.checkers.unit_check import UnitUses, Used
 from calu.checkouts import Checkout
 from calu.codalu import edits, lookups, moves
 from calu.codalu.binary import SHIPPED, locate
@@ -58,6 +61,7 @@ from calu.refindex.launch import confined
 from calu.refindex.model import ReferenceIndex, Referrers, Unit
 from calu.refindex.search import checkout_files
 from calu.session import dependents, events, honesty_states
+from calu.unit_ledger import UnitPlan
 from calu.unit_texts import EditedUnits, OutlineUnit
 
 if TYPE_CHECKING:
@@ -164,20 +168,24 @@ async def _failed(session: Session, checkout: Checkout, exc: CodaluError) -> Non
 
     Side effects: an unusable program switches codalu off for the session, with one
     warning (`_switch_off`). When the checkout's ledger has given up, one warning says so.
-    Every failure is written to the session's debug log.
+    Every failure is written to the session's debug log at level WARNING.
 
     Args:
         session: The session.
         checkout: The checkout the request was about.
         exc: What the request raised.
     """
-    session._debug.info(f"honesty: codalu: {checkout.root}: {type(exc).__name__}: {exc}")
+    session._debug.warning(f"honesty: codalu: {checkout.root}: {type(exc).__name__}: {exc}")
     if isinstance(exc, CodaluUnusable):
         await _switch_off(session, str(exc))
         return
     ledger = session._codalu.get(checkout.root)
     if ledger is not None and ledger.given_up and checkout.root not in session._codalu_gave_up:
         session._codalu_gave_up.add(checkout.root)
+        session._debug.warning(
+            f"honesty: codalu: {checkout.root}: not asked again in this session; the "
+            "word search decides from now on"
+        )
         await events._emit_safely(
             session,
             Log(level="warning", message=CODALU_GAVE_UP.format(root=checkout.root, why=exc)),
@@ -187,8 +195,8 @@ async def _failed(session: Session, checkout: Checkout, exc: CodaluError) -> Non
 async def _switch_off(session: Session, why: str) -> None:
     """Stop using codalu in this session and say so once.
 
-    Side effects: sets `Session._codalu_off`, gives the ledgers back and emits one `log`
-    event of level "warning".
+    Side effects: sets `Session._codalu_off`, gives the ledgers back, emits one `log`
+    event of level "warning" and writes a WARNING to the debug log.
 
     Args:
         session: The session.
@@ -197,6 +205,7 @@ async def _switch_off(session: Session, why: str) -> None:
     if session._codalu_off:
         return
     session._codalu_off = why
+    session._debug.warning(f"honesty: codalu is switched off for this session: {why}")
     await _close(session)
     await events._emit_safely(session, Log(level="warning", message=CODALU_OFF.format(why=why)))
 
@@ -585,7 +594,10 @@ async def _enforced(
     such as a property's setter, has the suffix "#2", as in the outlines of a review.
 
     Side effects: those of `_ledger` and `_users`; for a gap, `git ls-files` and reading
-    the named files. A failure of codalu is noted (`_failed`).
+    the named files. A failure of codalu is noted (`_failed`). In "enforce" mode each
+    call writes one line to the debug log at level INFO: either codalu's sites by
+    answer, the number of units to judge again, what the sweep did and the time, or
+    that the word search decides and why (a timeout at WARNING).
 
     Args:
         session: The session.
@@ -601,30 +613,70 @@ async def _enforced(
         out; codalu has no answer for the unit; its answer has a coverage gap that
         names no file; or the language calls the unit by a convention (`_by_convention`).
     """
-    if session.config.honesty.codalu.mode != "enforce" or not change.qualname:
+    if session.config.honesty.codalu.mode != "enforce":
+        return None
+    dlog = session._debug
+    started = time.monotonic()
+
+    def searched(why: str, failed: bool = False) -> None:
+        """Write to the debug log that the word search decides this unit.
+
+        Args:
+            why: The reason codalu does not decide.
+            failed: True writes the line at WARNING, for a reason that is a failure.
+        """
+        text = f"honesty: users of {change.cause}: the word search decides: {why}"
+        (dlog.warning if failed else dlog.info)(text, time.monotonic() - started)
+
+    if not change.qualname:
+        searched("codalu is not asked about the top level of a file")
         return None
     ledger = await _ledger(session, checkout)
     if ledger is None:
+        searched(
+            "the session does not use codalu in this checkout"
+            + (f" ({session._codalu_off})" if session._codalu_off else "")
+        )
         return None
     try:
         with anyio.fail_after(max(limit, 0.001)):
             impact, swept = await _users(session, checkout, ledger, change)
     except TimeoutError:
-        session._debug.info(f"honesty: codalu ran out of time for {change.cause}")
+        searched(f"codalu and the sweep ran out of their time ({limit:.1f} s)", failed=True)
         return None
     except CodaluError as exc:
         await _failed(session, checkout, exc)
+        searched(f"the request to codalu failed ({type(exc).__name__})", failed=True)
         return None
-    unread = None if impact is None else impact.unread()
-    if impact is None or unread is None:
+    if impact is None:
+        searched(
+            "codalu has no answer for this unit: it does not read the file or names no such unit"
+        )
+        return None
+    unread = impact.unread()
+    if unread is None:
+        searched("codalu's answer has a coverage gap that names no file")
         return None
     if _by_convention(change, impact):
+        searched("the language calls this unit by a convention, and codalu reports no such use")
         return None
     units = impact.remaining(swept.dismissed if swept else ())
     notes = ["from codalu", _sweep_note(swept)]
     if unread:
         units |= await _searched(session, checkout, change, unread)
         notes.append(f"{len(unread)} file(s) with a coverage gap searched by word")
+    if dlog.info_on:
+        counts = Counter(site.answer for site in impact.sites)
+        answers = ", ".join(f"{counts[answer]} {answer}" for answer in sorted(counts)) or "none"
+        parts = [
+            f"sites: {answers}",
+            f"{len(units)} unit(s) to judge again",
+            *(note for note in notes[1:] if note),
+        ]
+        dlog.info(
+            f"honesty: users of {change.cause}: codalu decides: " + "; ".join(parts),
+            time.monotonic() - started,
+        )
     return Dependents(tuple(sorted(units)), problem="; ".join(note for note in notes if note))
 
 
@@ -683,7 +735,7 @@ class Rebound:
 Places = dict[tuple[str, int, int], str]
 """(file, line, column) -> the unit around the place."""
 
-Uses = dict[tuple[str, int, int], tuple[str, bool]]
+UsePlaces = dict[tuple[str, int, int], tuple[str, bool]]
 """(file, line, column) -> the unit around the place, and True if codalu is certain that it uses
 the unit asked about, False if it could not decide."""
 
@@ -765,10 +817,16 @@ class NameChanges:
     held: frozenset[str] = frozenset()
     """The files whose names could not be compared. They must not settle: the next review
     asks again."""
+    followed: frozenset[tuple[str, str]] = frozenset()
+    """(file, unit) of each new and each removed unit whose users are in `rebound`, if it has
+    any. Nobody has to look for them again."""
 
 
 async def _name_changes(
-    session: Session, files: Sequence[ReviewFile], drifted: Collection[tuple[str, str]] = ()
+    session: Session,
+    files: Sequence[ReviewFile],
+    drifted: Collection[tuple[str, str]] = (),
+    fresh: Collection[tuple[str, str]] | None = None,
 ) -> NameChanges:
     """Find what changed its meaning or its place since the files of a review were judged.
 
@@ -802,6 +860,8 @@ async def _name_changes(
         read fully (a coverage gap)      and every hit counts (`_searched`); for a gap
                                          that names no file it reads every file
 
+    The users of a new and of a removed unit come from the same two views (`_came_and_went`).
+
     An undecided place counts as a use, except for a unit that only one of the views has
     (`_counting`): the review looks up the users of a new and of a removed unit anyway.
 
@@ -816,13 +876,16 @@ async def _name_changes(
 
     Side effects: those of `_ledger` and `ViewLedger.present`; for a coverage gap those
     of `_searched`, while the ledger's lock is held; a failure of codalu is noted
-    (`_failed`).
+    (`_failed`). In "enforce" mode one line of the debug log at level INFO says how many
+    such names were found, for how many files the lookup failed, and the time.
 
     Args:
         session: The session.
         files: The files of the review, from a plan made with `from_settled`.
         drifted: (file, unit) of the units whose users were judged against another text than
             the settled one (`UnitPlan.drifted`).
+        fresh: (file, unit) of the new and the removed units whose users nobody has looked up
+            yet (`UnitPlan.appeared`, `UnitPlan.vanished`); None for all of them.
 
     Returns:
         The changes, with files named as the review names them. Empty without "enforce" and
@@ -830,11 +893,13 @@ async def _name_changes(
     """
     if session.config.honesty.codalu.mode != "enforce":
         return NameChanges()
+    started = time.monotonic()
     by_checkout: dict[Path, tuple[Checkout, list[tuple[ReviewFile, str]]]] = {}
     for file in files:
         checkout, local = dependents._checkout_path(session, file.path)
         by_checkout.setdefault(checkout.root, (checkout, []))[1].append((file, local))
     found = NameChanges()
+    left: list[_Undecided] = []
     for checkout, entries in by_checkout.values():
         if all(_as_read(file) == file.earlier for file, _local in entries):
             continue
@@ -844,9 +909,13 @@ async def _name_changes(
         # Only a new file can hold what another file held before it was deleted.
         endings = {os.path.splitext(local)[1] for file, local in entries if file.earlier is None}
         deleted = await _deleted(session, checkout, endings) if endings else {}
+        judged = await _judged_here(session, checkout)
         try:
             async with ledger.lock:
-                part = await _compared(session, checkout, ledger, entries, deleted, drifted)
+                part, undecided = await _compared(
+                    session, checkout, ledger, entries, deleted, judged, drifted, fresh
+                )
+            left += undecided
         except CodaluError as exc:
             await _failed(session, checkout, exc)
             part = NameChanges(held=frozenset(file.path for file, _local in entries))
@@ -855,7 +924,27 @@ async def _name_changes(
             found.moved | part.moved,
             {**found.other, **part.other},
             found.held | part.held,
+            found.followed | part.followed,
         )
+    # Outside the lock, so that other questions to codalu do not wait for the model.
+    swept: list[Rebound] = []
+    async with anyio.create_task_group() as group:
+        for one in left:
+            group.start_soon(_sort_undecided, session, one, swept)
+    found = replace(found, rebound=(*found.rebound, *swept))
+    first = ", ".join(f"{entry.path}:{entry.name}" for entry in found.rebound[:5])
+    session._debug.info(
+        "honesty: review: names that mean another unit than in the judged state: "
+        f"{len(found.rebound)} with code to judge again"
+        + (f" (the first: {first})" if first else "")
+        + (f"; units that only moved: {len(found.moved)}" if found.moved else "")
+        + (
+            f"; the lookup failed for {len(found.held)} file(s), which do not settle"
+            if found.held
+            else ""
+        ),
+        time.monotonic() - started,
+    )
     return found
 
 
@@ -882,6 +971,20 @@ async def _deleted(
         for key, text in texts.items()
         if key not in session._unit_ledger.base
     }
+
+
+async def _judged_here(session: Session, checkout: Checkout) -> list[str]:
+    """Name the files of a checkout that have a settled content in this session.
+
+    Args:
+        session: The session.
+        checkout: The checkout.
+
+    Returns:
+        The files that were edited or reviewed, relative to the checkout's root, sorted.
+    """
+    state = await anyio.to_thread.run_sync(partial(honesty_states._state_of, session), checkout)
+    return sorted(dependents._checkout_path(session, key)[1] for key in list(state.settled))
 
 
 @dataclass(frozen=True)
@@ -920,8 +1023,10 @@ async def _compared(
     ledger: ViewLedger,
     entries: Sequence[tuple[ReviewFile, str]],
     deleted: Mapping[str, str],
+    judged: Sequence[str],
     drifted: Collection[tuple[str, str]],
-) -> NameChanges:
+    fresh: Collection[tuple[str, str]] | None,
+) -> tuple[NameChanges, list[_Undecided]]:
     """Compare the names of one checkout's files with their settled content.
 
     Side effects: those of `ViewLedger.present`, and of `_searched` for a coverage gap. The
@@ -933,10 +1038,13 @@ async def _compared(
         ledger: Its ledger.
         entries: Each file of the review with its path relative to the checkout's root.
         deleted: `_deleted`.
+        judged: `_judged_here`.
         drifted: As for `_name_changes`.
+        fresh: As for `_name_changes`.
 
     Returns:
-        The changes of this checkout; nothing is held.
+        The changes of this checkout; nothing is held. Then the removed units with places
+        that a model has to sort (`_sort_undecided`).
 
     Raises:
         CodaluError: A request to codalu failed.
@@ -959,7 +1067,7 @@ async def _compared(
         views = _Views(ledger, before, now, modules, comparison)
         changes = await comparison.changes()
         stale = {(local, unit) for local in paths for at, unit in drifted if at == paths[local]}
-        moved_to = await _moves(views, changes, stale)
+        moved_to = await _moves(views, changes, stale, judged)
 
         other: dict[str, set[str]] = {path: set() for path in paths.values()}
         pairs: dict[tuple[str, str], str] = {}
@@ -986,38 +1094,235 @@ async def _compared(
                 rebound.append(Rebound(checkout, path, local_name, was_contract, contract, found))
 
         # A unit is moved here only if one of the views lacks it at one of the places.
-        gone = {unit.id for unit in changes.gone}
-        new_ids = {unit.id for unit in changes.new}
+        def is_fresh(unit: moves.Definition) -> bool:
+            """Say whether nobody has looked up the users of a new or removed unit yet.
+
+            Args:
+                unit: The unit.
+
+            Returns:
+                True if so.
+            """
+            return fresh is None or (paths.get(unit.path, unit.path), unit.name) in fresh
+
+        came_or_went = {unit.id for unit in (*changes.gone, *changes.new)}
+        looked_up = {unit.id for unit in (*changes.gone, *changes.new) if not is_fresh(unit)}
         moved: set[str] = set()
         for old, places in moved_to.items():
-            if old in gone or places & new_ids:
+            if concerned := {old, *places} & came_or_went:
                 moved |= {old, *places}
-                rebound += await _strays(session, checkout, views, old, places)
-    return NameChanges(
-        tuple(rebound),
-        frozenset(
-            (paths.get(unit.path, unit.path), unit.name)
-            for unit in (*changes.gone, *changes.new)
-            if unit.id in moved
+                if not concerned <= looked_up:
+                    rebound += await _strays(session, checkout, views, old, places)
+        done = moved | looked_up
+        others = replace(
+            changes,
+            gone=tuple(unit for unit in changes.gone if unit.id not in done),
+            new=tuple(unit for unit in changes.new if unit.id not in done),
+        )
+        found, undecided, followed = await _came_and_went(
+            session, checkout, views, others, earlier, {u for one in rebound for u in one.units}
+        )
+        rebound += found
+
+    def as_reviewed(ids: Collection[str]) -> frozenset[tuple[str, str]]:
+        """Name some new and removed units as the review does.
+
+        Args:
+            ids: codalu's ids.
+
+        Returns:
+            (file, unit) of each.
+        """
+        units = (*changes.gone, *changes.new)
+        return frozenset((paths.get(u.path, u.path), u.name) for u in units if u.id in ids)
+
+    return (
+        NameChanges(
+            tuple(rebound),
+            as_reviewed(moved),
+            {path: frozenset(names) for path, names in other.items()},
+            followed=as_reviewed(followed),
         ),
-        {path: frozenset(names) for path, names in other.items()},
+        undecided,
     )
 
 
+@dataclass(frozen=True)
+class _Undecided:
+    """A removed unit with places where codalu cannot tell whether they used it."""
+
+    checkout: Checkout
+    path: str
+    """The unit's file, relative to the checkout's root."""
+    name: str
+    """Its dotted name there."""
+    impact: Impact
+    """codalu's answer for the judged state."""
+    contract: str
+    """The contract it had."""
+    sites: tuple[Site, ...]
+    """The places to sort."""
+    lines: Mapping[str, list[str]]
+    """File -> its lines in the judged state."""
+    lineage: lookups.Lineage | None
+    """Its class and what that inherits from."""
+    unchanged: frozenset[tuple[str, str]]
+    """The units with a place whose own text is the same in both states."""
+
+
+async def _came_and_went(
+    session: Session,
+    checkout: Checkout,
+    views: _Views,
+    changes: moves.ViewChanges,
+    earlier: Mapping[str, str | None],
+    known: Collection[tuple[str, str]],
+) -> tuple[list[Rebound], list[_Undecided], set[str]]:
+    """Find the unchanged code that used a removed unit, or uses a new one.
+
+    A unit whose own text changed is judged by the review anyway, so only unchanged code
+    matters here:
+
+        a new unit       the places that surely use it now. An undecided place says nothing: it
+                         calls something of that name, as it did when the unit did not exist
+        a removed unit   the places that surely used it, and the undecided ones that the sweep
+                         does not dismiss (`_sort_undecided`): `receipt.text()` can run the
+                         method of a base class since the class has none of its own
+
+    Before, calu looked for the users of both by word, with a model request for each hit.
+
+    Side effects: those of `_searched` for a removed unit with a coverage gap; reads files.
+
+    Args:
+        session: The session.
+        checkout: The checkout.
+        views: The two views.
+        changes: The new and the removed units, without those that only moved.
+        earlier: The files the judged view was derived with (`ViewLedger.derived`).
+        known: (file, unit) of the units that are recorded already.
+
+    Returns:
+        One entry per unit with such code; the removed units with undecided places; and
+        codalu's ids of the units this answers for. Not among them are a unit the language calls
+        by convention, one codalu has no answer for, a removed one whose answer is incomplete
+        without naming a file, and a removed class: codalu does not report a type annotation as
+        a use of the class, and code that names a class that is gone has to be judged again.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    rebound: list[Rebound] = []
+    left: list[_Undecided] = []
+    followed: set[str] = set()
+    for unit, view in (
+        *((unit, views.now) for unit in changes.new),
+        *((unit, views.before) for unit in changes.gone),
+    ):
+        is_new = view == views.now
+        impact = await lookups.impact_of(views.ledger, view, unit.id)
+        if impact is None or (unit.kind == "class" and not is_new):
+            continue
+        impact = _within_language(impact)
+        impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
+        contract = await lookups.contract_of(views.ledger, view, unit.id)
+        sides = ("", contract) if is_new else (contract, "")
+        change = ContractChange(unit.path, unit.name, 0, *sides)
+        unread = impact.unread()
+        if _by_convention(change, impact) or (unread is None and not is_new):
+            continue
+        followed.add(unit.id)
+        using = impact.units("reaches", "covered")
+        open_sites: list[Site] = []
+        if not is_new:
+            using |= await _searched(session, checkout, change, unread or ()) if unread else set()
+            open_sites = impact.undecided()
+        unchanged = {
+            place
+            for place in using | {(site.path, site.unit) for site in open_sites}
+            if place not in known and not await views.comparison.edited(*place)
+        }
+        path, name = views.place_of(unit.id)
+        if units := using & unchanged:
+            rebound.append(Rebound(checkout, path, name, *sides, tuple(sorted(units))))
+        sites = tuple(site for site in open_sites if (site.path, site.unit) in unchanged)
+        if sites:
+            files = {site.path for site in sites}
+            lines = await anyio.to_thread.run_sync(
+                _read_lines, checkout.root, files.difference(earlier)
+            )
+            lines |= {file: text.split("\n") for file in files if (text := earlier.get(file))}
+            lineage = await lookups.lineage(views.ledger, view, unit.id)
+            left.append(
+                _Undecided(
+                    checkout,
+                    path,
+                    name,
+                    impact,
+                    contract,
+                    sites,
+                    lines,
+                    lineage,
+                    frozenset(unchanged),
+                )
+            )
+    return rebound, left, followed
+
+
+GONE = "(The unit is gone: it was removed, renamed or moved to another file.)"
+"""What the sweep's model reads as the contract now of a removed unit."""
+
+
+async def _sort_undecided(session: Session, removed: _Undecided, found: list[Rebound]) -> None:
+    """Let the sweep sort the places where codalu cannot tell whether they used a removed unit.
+
+    Side effects: one model call or a few (`Sweep.triage`), none with
+    `honesty.dependents_judge` off; adds to `found`.
+
+    Args:
+        session: The session.
+        removed: The unit and the places.
+        found: Gets an entry with the unchanged units whose places were not all dismissed.
+    """
+    dismissed: Collection[Site] = ()
+    if session.config.honesty.dependents_judge:
+        impact = removed.impact
+        target = Target(impact.target, removed.path, removed.contract, GONE, removed.lineage)
+        swept = await _sweeper(session).triage(target, removed.sites, removed.lines.get)
+        dismissed = swept.dismissed
+    kept = {(site.path, site.unit) for site in removed.sites if site not in dismissed}
+    if units := kept & removed.unchanged:
+        found.append(
+            Rebound(
+                removed.checkout,
+                removed.path,
+                removed.name,
+                removed.contract,
+                "",
+                tuple(sorted(units)),
+            )
+        )
+
+
 async def _moves(
-    views: _Views, changes: moves.ViewChanges, stale: Collection[tuple[str, str]]
+    views: _Views,
+    changes: moves.ViewChanges,
+    stale: Collection[tuple[str, str]],
+    judged: Sequence[str],
 ) -> dict[str, set[str]]:
     """Find what only stands at another place now.
 
     The candidates are the units that are gone, each with every new unit of the same name and
-    the same hash, and the names that mean another unit now. `moves.Comparison.moved` decides
-    about each.
+    the same hash, and the names that mean another unit now. An agent often writes the new
+    file first, and it is judged before the function leaves the old one. So a unit that is
+    gone and has no such candidate is also looked for in the files this session has judged.
+    `moves.Comparison.moved` decides about each.
 
     Args:
         views: The two views.
         changes: What differs between them.
         stale: (file relative to the checkout's root, unit) of the units whose users were
             judged against another text than the one in the earlier view.
+        judged: The files with a settled content (`_judged_here`).
 
     Returns:
         codalu's id of a unit or a module in the earlier view -> its ids in the later one.
@@ -1044,6 +1349,10 @@ async def _moves(
     by_text: dict[tuple[str, str], list[str]] = {}
     for unit in changes.new:
         by_text.setdefault((unit.name.rpartition(".")[2], unit.digest), []).append(unit.id)
+    if any((unit.name.rpartition(".")[2], unit.digest) not in by_text for unit in changes.gone):
+        for path in judged:
+            for unit in await lookups.definitions_in(views.ledger, views.now, path):
+                by_text.setdefault((unit[1].rpartition(".")[2], unit[2]), []).append(unit[0])
     candidates = [
         (unit.id, new)
         for unit in changes.gone
@@ -1091,11 +1400,11 @@ async def _strays(
         CodaluLost: No reply came.
     """
     ids = {old, *places}
-    was, gaps_before = await _uses(views.ledger, views.before, ids)
-    is_now, gaps_now = await _uses(views.ledger, views.now, ids)
+    was, gaps_before = await _places_using(views.ledger, views.before, ids)
+    is_now, gaps_now = await _places_using(views.ledger, views.now, ids)
     reviewed = set(views.modules.values())
 
-    def surest(uses: Uses) -> dict[tuple[str, str, int, int], int]:
+    def surest(uses: UsePlaces) -> dict[tuple[str, str, int, int], int]:
         """Name what can be compared between the views, with the surest answer about it.
 
         Args:
@@ -1134,7 +1443,8 @@ async def _strays(
     lost, gained = await surer(before), await surer(now)
     contract = await lookups.contract_of(views.ledger, views.before, old)
     path, name = views.place_of(old)
-    unread = None if gaps_before is None or gaps_now is None else gaps_before | gaps_now
+    # A file codalu cannot read fully in either state says nothing new, like an undecided use.
+    unread = None if gaps_before is None or gaps_now is None else gaps_before ^ gaps_now
     if unread is None or unread:
         named = ContractChange(path, name, 0, contract, contract)
         both = {key[:2] for key in before} & {key[:2] for key in now}
@@ -1150,9 +1460,9 @@ async def _strays(
     return found
 
 
-async def _uses(
+async def _places_using(
     ledger: ViewLedger, view: str, targets: Collection[str]
-) -> tuple[Uses, set[str] | None]:
+) -> tuple[UsePlaces, set[str] | None]:
     """Find the places of a view that may use one of some units.
 
     Args:
@@ -1168,7 +1478,7 @@ async def _uses(
     Raises:
         CodaluLost: No reply came.
     """
-    uses: Uses = {}
+    uses: UsePlaces = {}
     unread: set[str] | None = set()
     for target in sorted(targets):
         impact = await lookups.impact_of(ledger, view, target)
@@ -1331,4 +1641,79 @@ async def _outlines_of(
                         found.setdefault(path, {})[text] = units
         except CodaluError as exc:
             await _failed(session, checkout, exc)
+    return found
+
+
+async def _uses(
+    session: Session, files: Sequence[ReviewFile], plans: Mapping[str, UnitPlan]
+) -> dict[tuple[str, str], UnitUses]:
+    """Ask codalu what each unit to judge calls or reads, for the unit's review task.
+
+    The question is put to a view with the text the review read of each planned file, as
+    `_outlines` does, so the names of the plan are the names of that view.
+
+    Side effects: those of `_ledger` and `ViewLedger.present`; a failure is noted
+    (`_failed`) and costs the units of that checkout this part of their tasks. Writes one
+    line to the debug log at level INFO: how many units were asked about, how many
+    definitions and unresolved expressions came back, and the time.
+
+    Args:
+        session: The session.
+        files: The files of the review.
+        plans: Path -> the plan of each file that is judged unit by unit (`_unit_plans`).
+
+    Returns:
+        (path, unit) -> what the unit uses, for each unit of `UnitPlan.judge` that uses
+        something. A definition's file is named as the review names files. Empty where
+        the session does not use codalu, and for a checkout after a failure.
+    """
+    by_checkout: dict[Path, tuple[Checkout, list[tuple[ReviewFile, str]]]] = {}
+    for file in files:
+        plan = plans.get(file.path)
+        if plan is not None and plan.judge:
+            checkout, local = dependents._checkout_path(session, file.path)
+            by_checkout.setdefault(checkout.root, (checkout, []))[1].append((file, local))
+    found: dict[tuple[str, str], UnitUses] = {}
+    asked = 0
+    started = time.monotonic()
+    for checkout, entries in by_checkout.values():
+        ledger = await _ledger(session, checkout)
+        if ledger is None:
+            continue
+        try:
+            async with ledger.lock:
+                present = await ledger.present()
+                texts: dict[str, str | None] = {local: _as_read(file) for file, local in entries}
+                async with ledger.derived(present, texts) as view:
+                    for file, local in entries:
+                        # The review names files from the session's directory, codalu
+                        # from the checkout's root.
+                        above = file.path[: -len(local)] if file.path.endswith(local) else ""
+                        module = await lookups.module_of(ledger, view, local)
+                        for name in plans[file.path].judge:
+                            asked += 1
+                            answer = await lookups.uses(ledger, view, local, name, module)
+                            if answer is None or not (answer.callees or answer.unresolved):
+                                continue
+                            found[file.path, name] = UnitUses(
+                                tuple(
+                                    Used(
+                                        used.target,
+                                        above + used.path,
+                                        "\n".join(p for p in (used.signature, used.doc) if p),
+                                    )
+                                    for used in answer.callees
+                                ),
+                                answer.unresolved,
+                            )
+        except CodaluError as exc:
+            await _failed(session, checkout, exc)
+    if asked:
+        session._debug.info(
+            f"honesty: review: codalu named what {asked} unit(s) use: "
+            f"{sum(len(uses.used) for uses in found.values())} definition(s) with their "
+            f"contract, {sum(len(uses.unresolved) for uses in found.values())} expression(s) "
+            "not resolved",
+            took=time.monotonic() - started,
+        )
     return found

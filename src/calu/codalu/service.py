@@ -30,12 +30,14 @@ without calu's keys, inside bubblewrap where that can start.
 
 import logging
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import anyio
 
+from calu import debuglog
 from calu.codalu import binary as binary_check
 from calu.codalu.worker import CodaluLost, CodaluUnusable, Worker
 from calu.refindex.launch import Launcher, confined
@@ -152,7 +154,10 @@ class CodaluService:
         Side effects: before the first start, asks the program for its protocol version
         (`calu.codalu.binary.unusable`) and sets `unusable` if it cannot be used. A start
         raises `generation`. The first start writes one info line into calu's log if the
-        worker runs outside bubblewrap, with the reason (`Launch.note`).
+        worker runs outside bubblewrap, with the reason (`Launch.note`). The debug log of
+        the session whose request this is gets a line at level INFO for each start, with
+        its number, the time and the note about the sandbox; a line that a worker ended
+        before; and a WARNING when the program turns out to be unusable.
 
         Returns:
             The worker.
@@ -163,12 +168,20 @@ class CodaluService:
         """
         if self._worker is not None and self._worker.alive:
             return self._worker
+        dlog = debuglog.current()
+        started = time.monotonic()
         if self._worker is not None:
+            dlog.info(f"codalu: the worker for {self.root} has ended by itself")
             self._worker.close()
             self._worker = None
         if not self._checked:
             self.unusable = binary_check.unusable(self.binary, self.root, self._launcher)
             self._checked = True
+            if self.unusable:
+                dlog.warning(
+                    f"codalu: {self.binary} cannot be used: {self.unusable}",
+                    time.monotonic() - started,
+                )
         if self.unusable:
             raise CodaluUnusable(self.unusable)
         launch = self._launcher((str(self.binary), "serve"), self.root)
@@ -176,17 +189,27 @@ class CodaluService:
         if launch.note and self.generation == 0:
             log.info("codalu reads %s without a sandbox: %s", self.root, launch.note)
         self.generation += 1
+        dlog.info(
+            f"codalu: worker {self.generation} started for {self.root} ({self.binary})"
+            + (f", without a sandbox: {launch.note}" if launch.note else ""),
+            time.monotonic() - started,
+        )
         return self._worker
 
     async def close(self) -> None:
         """Stop the worker, after the request that runs; a later request starts a new one."""
 
         def stop() -> None:
-            """Stop the worker in this thread, once no request runs."""
+            """Stop the worker in this thread, once no request runs.
+
+            Side effects: a worker that is stopped gets a line in the current debug log
+            at level INFO.
+            """
             with self._lock:
                 if self._worker is not None:
                     self._worker.close()
                     self._worker = None
+                    debuglog.current().info(f"codalu: worker stopped for {self.root}")
 
         await anyio.to_thread.run_sync(stop)
 

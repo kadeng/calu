@@ -32,7 +32,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-ask-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       },
       {
@@ -56,7 +57,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-ask-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       },
       {
@@ -78,7 +80,8 @@
           "tool_name": "SandboxNetworkAccess",
           "tool_use_id": "tu-ask-2",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -137,7 +140,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-cmd",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -174,7 +178,8 @@
           "tool_name": "Edit",
           "tool_use_id": "tu-ed",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -217,7 +222,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -272,7 +278,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -327,7 +334,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -382,7 +390,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -431,7 +440,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -480,7 +490,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -529,7 +540,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -578,7 +590,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -627,7 +640,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -676,7 +690,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -726,7 +741,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -776,7 +792,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -824,7 +841,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -872,7 +890,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -922,7 +941,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-1",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -971,7 +991,8 @@
           "tool_name": "Bash",
           "tool_use_id": "tu-sb",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],
@@ -1021,7 +1042,8 @@
           "tool_name": "Edit",
           "tool_use_id": "tu-sb",
           "units": null,
-          "unsupervised": ""
+          "unsupervised": "",
+          "verbatim": false
         }
       }
     ],

@@ -27,6 +27,7 @@ from calu.changes import default_root
 from calu.checkers import Checker, Route, Step, SubagentResult, ToolPolicy
 from calu.checkers.appeal import AppealLedger
 from calu.checkers.tools import StepTime
+from calu.checkers.unit_check import Warmth
 from calu.checkouts import Checkout, Checkouts
 from calu.clock import ClockJump
 from calu.codalu.views import ViewLedger
@@ -428,6 +429,9 @@ class Session:
         """Checkout root -> the changed units whose users could not be looked up, by
         `ContractChange.cause`. The next review of the checkout tries again
         (`dependents._retry_lookups`)."""
+        self._review_warmth = Warmth()
+        """When the per-unit reviewer's instructions were last sent to its model, for every
+        review of the session (`calu.checkers.unit_check.Warmth`)."""
         self._marks_told: set[tuple[str, str, str]] = set()
         """(path, symbol, reason) of the marks that `_review_changes` has told Claude."""
         self._remarks: dict[str | None, list[str]] = {}
@@ -529,6 +533,7 @@ class Session:
             reviews_task=partial(subagents._reviews_task, self),
             review_task=partial(subagents._review_task, self),
             checker_root=partial(honesty_states._step_root, self),
+            honesty_by_review=partial(review_runs._judges_units, self),
         )
         """Decides about each tool call (`calu.gate`); it reads the policy, the rules, the
         configuration and the checkers of this session as they are at the moment of a step."""
