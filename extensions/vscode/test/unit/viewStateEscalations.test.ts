@@ -38,6 +38,15 @@ function request(id: string, extra: Record<string, unknown> = {}): ViewEvent {
 }
 
 describe('escalations', () => {
+  it('keeps the line calu names a step with, whatever the agent calls its fields', () => {
+    const s = applyEvents(initialViewState(), [
+      request('esc-1', { tool_name: 'run_command', tool_input: { CommandLine: 'rm x', WaitMs: 5 }, subject: 'rm x' }),
+      request('esc-2'),
+    ]);
+    expect(s.escalations['esc-1'].subject).toBe('rm x');
+    expect(s.escalations['esc-2'].subject).toBe('');
+  });
+
   it('opens and resolves escalations, including cancelled', () => {
     let s = applyEvents(initialViewState(), [request('esc-1'), request('esc-2'), request('esc-3', { opened_at: '2026-11-18T10:00:00Z' })]);
     expect(openEscalationCount(s)).toBe(3);

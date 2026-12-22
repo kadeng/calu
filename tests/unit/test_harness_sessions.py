@@ -29,7 +29,15 @@ from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
 from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
 from calu.harness.api import Runner
 from calu.herd import escalated_call
-from calu.protocol.messages import ChatSendParams, HonestyUpdate, TurnResult
+from calu.protocol.messages import (
+    ChatImage,
+    ChatQueue,
+    ChatSendParams,
+    EscalationRequest,
+    HonestyUpdate,
+    TurnResult,
+    UserInput,
+)
 from calu.session import Session, SessionError, configuration, events
 from calu.session.found_changes import by_command
 from calu.store import MemorySessionStore
@@ -224,6 +232,29 @@ async def test_the_agents_answer_is_stored_with_the_turn(name: str, project: Pat
     await one_turn(session, recorder, lambda: any(t.ended_at for t in store.turns.values()))
     (turn,) = store.turns.values()
     assert turn.answer == "Done."
+
+
+@pytest.mark.parametrize("name", HARNESSES)
+async def test_a_message_sent_into_the_turn_is_no_longer_listed_as_waiting(
+    name: str, project: Path
+) -> None:
+    """On Antigravity it stayed on the list for good, because the runner reported it as taken
+    in before the session had listed it. The images come back to the clients with it."""
+    asks = command(name, "touch notes.txt # calu:escalate", project)
+    session, recorder, _store = session_on(name, project, [asks])
+    picture = ChatImage(media_type="image/png", data="aGk=")
+    also = ChatSendParams(text="also this", delivery="inject", images=[picture])
+    async with anyio.create_task_group() as tasks:
+        await session.start(tasks)
+        await session.send_chat(ChatSendParams(text="go"))
+        (asked,) = await recorder.wait_for(EscalationRequest)
+        await session.send_chat(also)
+        await session.decide_escalation(asked.escalation_id, "allow", None)
+        await recorder.wait_for(TurnResult)
+        assert [message.text for message in recorder.of(ChatQueue)[-1].messages] == []
+        await session.stop()
+    taken = [(event.text, event.source, len(event.images)) for event in recorder.of(UserInput)]
+    assert taken == [("go", "user", 0), ("also this", "user", 1)]
 
 
 @pytest.mark.parametrize("name", HARNESSES)

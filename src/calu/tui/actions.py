@@ -389,7 +389,7 @@ class Actions:
             done = f"session started with the model {model or 'default'}"
         else:
             outcome = await self.request("model.set", {"model": model})
-            done = f"model changed to {model or 'the default'}: it applies from Claude's next step"
+            done = f"model changed to {model or 'the default'}: it applies from the next step"
         if outcome.ok:
             self.model.model_name = model
             outcome.message = done

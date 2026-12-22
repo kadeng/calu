@@ -273,7 +273,9 @@ the other's file.
    `agy` keeps its login under `~/.gemini/antigravity-cli/`. A Calu session doesn't use the
    rest of your `~/.gemini`: Calu gives `agy` a directory of its own,
    `$XDG_STATE_HOME/calu/antigravity`, links your login into it, and writes the settings and
-   the hooks there. So your own `agy` settings neither change nor apply.
+   the hooks there. So your own `agy` settings neither change nor apply. `agy` also keeps a
+   copy of the login in that directory once it has renewed it, so delete the directory if you
+   want to sign out for good.
 
    Two things ask Calu before a tool call runs. The first is a hook, and that's where the
    rules and checkers decide. The second is `agy`'s own permission request, which Calu

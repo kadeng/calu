@@ -40,7 +40,7 @@ import type {
 import { parseCommentMessage, sameComment } from './commentMessage';
 import { shownDecision } from './decisions';
 import { STATUSBAR_OFF, statusbarOf, type StatusbarView } from './statusbar';
-import { historyEntries, type HistoryEntry } from './history';
+import { aboutCall, historyEntries, type HistoryEntry } from './history';
 import { PERMISSION_MODES, type AutoEscalateFlags } from './levels';
 import { MAX_IMAGE_BASE64 } from './messages';
 import type { ServerHelp } from './serverCommand';
@@ -198,6 +198,8 @@ export interface EscalationView {
   toolName: string;
   /** The tool input exactly as calu sent it (strings cut, see `boundInput`). */
   toolInput: Record<string, unknown>;
+  /** The step in one line, such as its command, as calu names it; "" if it gave none. */
+  subject?: string;
   reason: string;
   /** Markdown rendering of the step by calu (display aid only; see `literalToolInput`). */
   rendered: string;
@@ -1723,6 +1725,7 @@ function addEscalation(state: ViewState, e: EscalationRequest, focus: boolean): 
     agentKey: key,
     toolName: String(e.tool_name),
     toolInput: boundInput(e.tool_input),
+    subject: typeof e.subject === 'string' ? truncate(e.subject) : '',
     reason: typeof e.reason === 'string' ? e.reason : '',
     rendered: typeof e.rendered === 'string' ? truncate(e.rendered, 4 * MAX_STORED_TEXT) : '',
     questions: parseQuestions(e.questions),
@@ -2016,17 +2019,12 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       if (!str(e.tool_use_id)) return state;
       const key = agentKeyOf(e.agent_id);
       const existed = Boolean(own(state.tools, e.tool_use_id));
-      const toolKind = typeof e.kind === 'string' && e.kind ? e.kind : undefined;
-      const subject = typeof e.subject === 'string' && e.subject ? e.subject : undefined;
-      const path = typeof e.path === 'string' && e.path ? e.path : undefined;
       const next = updateTool(state, e.tool_use_id, (old) => ({
         ...old,
         toolUseId: e.tool_use_id,
         agentKey: old?.agentKey ?? key,
         name: String(e.name),
-        ...(toolKind ? { toolKind } : {}),
-        ...(subject ? { subject } : {}),
-        ...(path ? { path } : {}),
+        ...aboutCall(e),
         input: boundInput(e.input),
       }));
       const withLaunch = isAgentLaunch(e.name) ? recordLaunch(next, e.tool_use_id, e.input) : next;
@@ -2529,6 +2527,7 @@ export function applyHistory(state: ViewState, p: Record<string, unknown>): View
       toolUseId,
       agentKey: MAIN,
       name: entry.name,
+      ...aboutCall({ kind: entry.toolKind, subject: entry.subject, path: entry.path }),
       input: boundInput(entry.input),
       ...(entry.decision
         ? { check: { route: 'stored', decision: entry.decision, reason: truncate(entry.reason), summary: truncate(entry.summary), comment: '', checkerRoute: '' } }

@@ -261,7 +261,7 @@ function renderUser(item: Extract<Item, { kind: 'user' }>, ctx: Ctx): HTMLElemen
   // that Claude gets with it are left out.
   const comment = item.to ? undefined : parseCommentMessage(item.text);
   const box = el('div', `item user${item.stored ? ' stored' : ''}${item.to ? ' to-agent' : ''}${comment ? ' comment' : ''}`);
-  if (comment) box.append(el('div', 'comment-label', commentLabel(comment), { title: 'Your comment on these lines, sent to Claude with the lines' }));
+  if (comment) box.append(el('div', 'comment-label', commentLabel(comment), { title: `Your comment on these lines, sent to ${ctx.view.session.agent.name} with the lines` }));
   const bubble = el('div', 'bubble');
   if (item.images.length > 0) {
     const row = el('div', 'thumbs');
@@ -283,7 +283,7 @@ function renderUser(item: Extract<Item, { kind: 'user' }>, ctx: Ctx): HTMLElemen
   box.append(bubble);
   // Claude has not taken the comment in yet: no turn to rewind to.
   if (item.pending) {
-    box.append(el('div', 'user-note', 'Sent. Claude reads it after the running tool calls.'));
+    box.append(el('div', 'user-note', `Sent. ${ctx.view.session.agent.name} reads it after the running tool calls.`));
     return box;
   }
   // A message for a subagent is relayed in a turn of the main agent: nothing to rewind to here.
@@ -670,13 +670,14 @@ function renderEscalation(esc: EscalationView | undefined, ctx: Ctx): HTMLElemen
   const attrs = { 'data-testid': `escalation-${esc.key}`, 'data-esc': esc.key, 'data-status': esc.status };
   if (esc.status !== 'open' || ctx.ended) return renderClosedEscalation(esc, attrs, ctx.ended);
   const asks = esc.questions.length > 0;
+  const agent = ctx.view.session.agent.name;
   const card = el('section', `item esc open${esc.pending ? ' pending' : ''}${ctx.attached ? '' : ' offline'}`, undefined, {
     ...attrs,
     role: 'group',
-    'aria-label': asks ? 'Claude asks' : `Approval needed: ${esc.toolName}`,
+    'aria-label': asks ? `${agent} asks` : `Approval needed: ${esc.toolName}`,
   });
   const title = el('div', 'esc-title');
-  title.append(icon(asks ? 'question' : 'pause'), el('span', '', asks ? 'Claude asks' : 'Approval needed'));
+  title.append(icon(asks ? 'question' : 'pause'), el('span', '', asks ? `${agent} asks` : 'Approval needed'));
   if (!asks) title.append(el('span', 'chip', esc.toolName));
   if (!ctx.attached) {
     title.append(
@@ -686,9 +687,9 @@ function renderEscalation(esc: EscalationView | undefined, ctx: Ctx): HTMLElemen
     );
   }
   card.append(title);
-  // calu's reason for a question is "Claude asks: <the question> (<the options>)": the card
+  // calu's reason for a question is "<agent> asks: <the question> (<the options>)": the card
   // shows the question and the options itself, so the reason would say it twice.
-  if (esc.reason && !(asks && esc.reason.startsWith('Claude asks:'))) card.append(el('div', 'esc-reason', esc.reason));
+  if (esc.reason && !(asks && esc.reason.startsWith(`${agent} asks:`))) card.append(el('div', 'esc-reason', esc.reason));
   const draft = draftOf(ctx, esc);
   if (asks) esc.questions.forEach((q, i) => card.append(questionElement(esc, q, i, draft.choices[i], Boolean(esc.pending))));
   else if (esc.rendered) card.append(markdown(esc.rendered, 'md esc-step'));
@@ -696,8 +697,8 @@ function renderEscalation(esc: EscalationView | undefined, ctx: Ctx): HTMLElemen
   if (!asks) {
     const note = el('input', 'esc-note', undefined, {
       type: 'text',
-      placeholder: 'Note for Claude (optional, e.g. why you deny)',
-      'aria-label': 'Note for Claude',
+      placeholder: `Note for ${agent} (optional, e.g. why you deny)`,
+      'aria-label': `Note for ${agent}`,
       'data-esc-note': esc.key,
     });
     note.value = draft.note;
@@ -862,7 +863,8 @@ function renderClosedEscalation(esc: EscalationView, attrs: Record<string, strin
   const card = el('details', `item esc closed ${esc.status}`, undefined, attrs);
   const outcome = ended && esc.status === 'open' ? 'Session ended' : OUTCOMES[esc.status];
   const summary = el('summary', 'esc-line');
-  const first = esc.questions.length > 0 ? esc.questions[0].question : (literalToolInput(esc.toolInput ?? {})[0]?.[1] ?? '');
+  const step = esc.subject || (literalToolInput(esc.toolInput ?? {})[0]?.[1] ?? '');
+  const first = esc.questions.length > 0 ? esc.questions[0].question : step;
   summary.append(
     el('span', `chip decision ${esc.status === 'allow' || esc.status === 'answered' ? 'allow' : esc.status === 'deny' ? 'deny' : 'pending'}`, outcome),
     el('span', 'tool-name', esc.questions.length > 0 ? 'Question' : esc.toolName),
@@ -890,14 +892,16 @@ export const MISSED_START_TEXT =
   'This subagent started before the oldest event the session keeps for a client that attaches, so its start and its earlier steps are not shown here.';
 
 /**
- * Tell whether the view received the call that launched a subagent.
+ * Tell whether the view received the call that launched a subagent. A subagent has the id of
+ * that call.
  *
  * @param tab The subagent's id.
  * @param ctx The render context.
- * @returns True if the subagent's list starts with its "launch" item (`recordLaunch`).
+ * @returns True if the view holds the call, and not only from calu's record.
  */
 export function launchSeen(tab: string, ctx: Ctx): boolean {
-  return own(ctx.view.items, tab)?.[0]?.kind === 'launch';
+  const call = own(ctx.view.tools, tab);
+  return call !== undefined && !call.stored;
 }
 
 /**

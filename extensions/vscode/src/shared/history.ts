@@ -39,6 +39,30 @@ import { shownDecision } from './decisions';
  */
 export const MAX_HISTORY_ENTRIES = 4000;
 
+/** What calu says a tool call is about, whatever the agent calls its tools and fields. */
+export interface CallAbout {
+  /** "command", "edit", "read", ... (`ToolUse.kind`). */
+  toolKind?: string;
+  /** The call in one line: the command, the path, the pattern. */
+  subject?: string;
+  /** The file or directory it is about. */
+  path?: string;
+}
+
+/**
+ * Read what calu says about a call from a `tool.use` event or a recorded step.
+ *
+ * @param raw The event's params or the step (untrusted).
+ * @returns The members that are there and not empty.
+ */
+export function aboutCall(raw: { kind?: unknown; subject?: unknown; path?: unknown }): CallAbout {
+  const about: CallAbout = {};
+  if (typeof raw.kind === 'string' && raw.kind) about.toolKind = raw.kind;
+  if (typeof raw.subject === 'string' && raw.subject) about.subject = raw.subject;
+  if (typeof raw.path === 'string' && raw.path) about.path = raw.path;
+  return about;
+}
+
 /** One entry of the recorded conversation, in the order it happened. */
 export type HistoryEntry =
   | {
@@ -49,7 +73,7 @@ export type HistoryEntry =
       /** Claude Code's id of the turn's prompt; `null` if unknown or for a later input of the turn. */
       uuid: string | null;
     }
-  | {
+  | (CallAbout & {
       kind: 'step';
       /** The call's id if the record holds it (`StoredStep`), else `null`. */
       toolUseId: string | null;
@@ -68,7 +92,7 @@ export type HistoryEntry =
       result: string | null;
       /** True if a subagent made the call. */
       subagent: boolean;
-    }
+    })
   | { kind: 'answer'; text: string }
   /** Claude's (summarized) thinking, from Claude Code's transcript (`HistoryText`). */
   | { kind: 'thinking'; text: string }
@@ -139,6 +163,7 @@ function stepEntry(step: RawStep): HistoryEntry | undefined {
     kind: 'step',
     toolUseId: text(step.tool_use_id) || null,
     name,
+    ...aboutCall(step),
     input: input && Object.keys(input).length > 0 ? input : null,
     decision: decision || null,
     reason: text(step.reason),

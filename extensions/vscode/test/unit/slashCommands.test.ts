@@ -179,7 +179,9 @@ describe('Markdown rendering', () => {
 
   it('refuses script links and linkifies plain addresses', () => {
     expect(renderMarkdownHtml('[x](javascript:alert(1))')).not.toContain('href="javascript:');
-    expect(renderMarkdownHtml('[x](file:///etc/passwd)')).not.toContain('href="file:');
+    // A link to a local file keeps its path as data; the chat decides what it opens.
+    expect(renderMarkdownHtml('[x](file:///etc/passwd#L3)')).toBe('<p><a href="#" data-file="/etc/passwd:3">x</a></p>\n');
+    expect(renderMarkdownHtml('[x](file://server/share)')).not.toContain('<a');
     expect(renderMarkdownHtml('see https://example.org now')).toContain('<a href="https://example.org">');
   });
 });

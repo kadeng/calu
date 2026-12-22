@@ -32,4 +32,15 @@ describe('a subagent whose launch the replay no longer holds', () => {
     expect(state.subagents['call-1']?.task).toBe('Find the bug in the bus.');
     expect(launchSeen('call-1', { view: state } as unknown as Ctx)).toBe(true);
   });
+
+  it('counts as seen for a call of another agent too, but not for one from the record only', () => {
+    const call = { tool_use_id: 'call-1', name: 'invoke_subagent', kind: 'agent_start', input: { Subagents: [] } };
+    const live = applyEvents(initialViewState(), [attach([{ method: 'tool.use', params: { ...call, agent_id: null } }])]);
+    expect(launchSeen('call-1', { view: live } as unknown as Ctx)).toBe(true);
+    const step = { turn: 1, tool_use_id: 'call-1', tool_name: 'invoke_subagent', kind: 'agent_start', tool_input: {} };
+    const history = { turns: [{ index: 1, user_inputs: ['go'], steps: [], answer: '' }], steps: [step] };
+    const recorded = applyEvents(initialViewState(), [attach([]), { method: 'ui.history', params: { session_id: 's1', history } }]);
+    expect(recorded.tools['call-1']?.stored).toBeDefined();
+    expect(launchSeen('call-1', { view: recorded } as unknown as Ctx)).toBe(false);
+  });
 });

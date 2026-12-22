@@ -1,11 +1,25 @@
 // Source references in chat text become links that open the file at a line.
 import { describe, expect, it } from 'vitest';
-import { findSourceRefs, sourceRefHref, splitLine } from '../../src/shared/sourceRefs';
+import { fileUrlPath, findSourceRefs, sourceRefHref, splitLine } from '../../src/shared/sourceRefs';
 
 /** Return the references of a text as "path" or "path:line" strings. */
 function refs(text: string): string[] {
   return findSourceRefs(text).map(sourceRefHref);
 }
+
+describe('fileUrlPath', () => {
+  it('reads the file links Antigravity writes, with the first of the lines they name', () => {
+    expect(fileUrlPath('file:///work/demo/greeter.py')).toBe('/work/demo/greeter.py');
+    expect(fileUrlPath('file:///work/demo/greeter.py#L1-L3')).toBe('/work/demo/greeter.py:1');
+    expect(fileUrlPath('file:///work/a%20b/x.py#L12')).toBe('/work/a b/x.py:12');
+  });
+
+  it('takes no other link', () => {
+    for (const href of ['https://example.org/a.py#L1', 'file://server/share/a.py', '/work/a.py', 'javascript:alert(1)', 'file:///a%E0.py']) {
+      expect(fileUrlPath(href)).toBeUndefined();
+    }
+  });
+});
 
 describe('findSourceRefs', () => {
   it('finds relative paths with a known extension, with or without a line', () => {

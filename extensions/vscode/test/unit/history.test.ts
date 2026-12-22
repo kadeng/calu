@@ -195,6 +195,15 @@ describe('ui.history', () => {
     ]);
   }
 
+  it('shows a recorded step of another agent as calu names it, not by its raw input', () => {
+    const step = { turn: 1, tool_use_id: 't1', tool_name: 'run_command', tool_input: { CommandLine: 'make' }, kind: 'command', subject: 'make', path: '', decision: 'pass' };
+    const history = { turns: [{ index: 1, user_inputs: ['build'], steps: [], answer: '' }], steps: [step] };
+    const s = applyEvent(forked([]), ev('ui.history', { session_id: 's2', history }));
+    const tool = own(s.tools, 't1');
+    expect(tool).toMatchObject({ toolKind: 'command', subject: 'make' });
+    expect(tool).not.toHaveProperty('path');
+  });
+
   it('puts the inherited turns above the events of the session, marked as recorded', () => {
     const live = forked([
       ev('user.input', { text: 'and commit', uuid: 'u3', seq: 1 }),

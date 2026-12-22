@@ -361,7 +361,7 @@ function buildSkeleton(): void {
     'data-testid': 'statusbar-toggle',
     'aria-pressed': 'false',
   });
-  interruptButton = iconButton('stop', 'Interrupt', 'post', { class: 'secondary round', 'data-type': 'interrupt', 'data-testid': 'input-interrupt', title: "Interrupt Claude's running turn" });
+  interruptButton = iconButton('stop', 'Interrupt', 'post', { class: 'secondary round', 'data-type': 'interrupt', 'data-testid': 'input-interrupt', title: 'Interrupt the running turn' });
   pauseButton = iconButton('pause', 'Pause', 'togglePause', { class: 'secondary round', 'data-testid': 'input-pause', title: PAUSE_TITLE });
   sendButton = iconButton('send', 'Send', 'send', { class: 'primary round', 'data-testid': 'input-send' });
   const buttons = el('div', 'composer-buttons');
@@ -1334,7 +1334,7 @@ function renderList(hidden: boolean): void {
   if (!hasContent && isAttached(view)) {
     const text =
       ui.tab === MAIN
-        ? 'Write a message to Claude. Checkers review its commands and edits; steps that need you appear here.'
+        ? `Write a message to ${view.session.agent.name}. Checkers review its commands and edits; steps that need you appear here.`
         : 'This subagent has not produced output yet.';
     if (!emptyCache || emptyCache.text !== text) emptyCache = { text, el: emptyState(text) };
     wanted.push(emptyCache.el);
@@ -1419,7 +1419,7 @@ function announceEscalations(): void {
   announced = new Set(open.map((e) => e.key));
   if (fresh.length === 0) return;
   const e = fresh[fresh.length - 1];
-  announce(e.questions.length > 0 ? `Claude asks: ${oneLine(e.questions[0].question, 200)}` : `Approval needed: ${e.toolName}. ${oneLine(e.reason, 200)}`);
+  announce(e.questions.length > 0 ? `${view.session.agent.name} asks: ${oneLine(e.questions[0].question, 200)}` : `Approval needed: ${e.toolName}. ${oneLine(e.reason, 200)}`);
 }
 
 // ------------------------------------------------------------------ dock: strip, side, queue
@@ -1505,7 +1505,7 @@ function buildQueue(): HTMLElement[] {
       actions.append(
         actionButton('Send now', 'sendQueuedNow', {
           'data-id': m.id,
-          title: 'Send this message now. The running turn is stopped for it, unless a background subagent runs: then Claude reads it after its running tool calls.',
+          title: 'Send this message now. The running turn is stopped for it, unless a background subagent runs: then the agent reads it after its running tool calls.',
           'data-testid': `queue-send-now-${m.id}`,
         }),
         actionButton('Retract', 'retractQueued', {

@@ -1187,7 +1187,7 @@ export class ChatHost implements Disposable {
     const show = folder ? 'Show' : 'Open';
     if (card.questions.length > 0) {
       const question = card.questions[0].question.replace(/\s+/g, ' ').slice(0, 200);
-      const choice = await this.ui.notify('info', `${lead}Claude asks: ${question}`, show);
+      const choice = await this.ui.notify('info', `${lead}${this.chat.state.session.agent.name} asks: ${question}`, show);
       if (choice === show) await this.present();
       return;
     }

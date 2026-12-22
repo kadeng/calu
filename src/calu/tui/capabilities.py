@@ -75,8 +75,8 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         "permission_mode",
-        "Permission mode of Claude Code",
-        f"{NOT_AVAILABLE}: the session names the mode in its log only",
+        "Permission mode of the agent",
+        f"{NOT_AVAILABLE}: its agent has no modes to switch between",
     ),
 )
 """Every optional function the client has a place for, in the order the help screen lists

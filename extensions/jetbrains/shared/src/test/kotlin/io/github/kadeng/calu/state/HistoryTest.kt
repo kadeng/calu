@@ -278,6 +278,18 @@ class UiHistoryTest {
     }
 
     @Test
+    fun `shows a recorded step of another agent as calu names it, not by its raw input`() {
+        val step = jo(
+            "turn" to 1, "tool_use_id" to "t1", "tool_name" to "run_command", "tool_input" to jo("CommandLine" to "make"),
+            "kind" to "command", "subject" to "make", "path" to "", "decision" to "pass",
+        )
+        val record = jo("turns" to listOf(jo("index" to 1, "user_inputs" to listOf("build"), "steps" to ja(), "answer" to "")), "steps" to listOf(step))
+        val s = applyEvent(forked(emptyList()), ev("ui.history", "session_id" to "s2", "history" to record))
+        val tool = own(s.tools, "t1")
+        assertEquals(Triple("command", "make", null), Triple(tool?.callKind, tool?.subject, tool?.path))
+    }
+
+    @Test
     fun `adds nothing when the replay holds the whole conversation`() {
         val live = forked(listOf(ev("user.input", "text" to "read the greeter", "uuid" to "u1", "seq" to 1)))
         assertNull(live.turnBase)

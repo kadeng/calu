@@ -1528,7 +1528,7 @@ def render_escalation(
             for option in question.options:
                 why = option.description
                 asked.append(f"  - {option.label}{f': {why}' if why else ''}")
-        parts.append(section("Claude asks", "\n".join(asked)))
+        parts.append(section("Questions", "\n".join(asked)))
     elif call is not None:
         shown = call.command_line or json.dumps(call.raw, indent=2, sort_keys=True)
         parts.append(section(f"The tool call ({call.name})", shown))

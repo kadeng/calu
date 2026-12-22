@@ -94,6 +94,24 @@ export function splitLine(target: string): { path: string; line?: number } {
 }
 
 /**
+ * Read a link to a local file as Antigravity writes it: "file:///work/src/a.py#L1-L3".
+ *
+ * @param href A link target (untrusted).
+ * @returns The absolute path, with ":<line>" if the link names lines (the first one):
+ *   "/work/src/a.py:1". `undefined` for every other target and for a broken encoding.
+ */
+export function fileUrlPath(href: string): string | undefined {
+  const m = /^file:\/\/(\/[^?#]+)(?:#L(\d+)(?:-L?\d+)?)?$/i.exec(href);
+  if (!m) return undefined;
+  try {
+    const path = decodeURIComponent(m[1]);
+    return m[2] ? `${path}:${m[2]}` : path;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Tell whether a whole link target is one source reference, e.g. "hello.py:12". Such a target
  * looks like a URL scheme ("hello.py:") to a plain scheme test, but names a workspace file.
  *
