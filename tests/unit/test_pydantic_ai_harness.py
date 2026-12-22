@@ -788,6 +788,40 @@ async def test_two_edits_of_one_file_in_one_answer_both_stay(tmp_path: Path) -> 
     assert "= 0" not in (tmp_path / "a.py").read_text(encoding="utf-8")
 
 
+async def test_an_interrupt_before_the_calls_of_an_answer_leaves_a_usable_conversation(
+    tmp_path: Path,
+) -> None:
+    """The interrupt comes when the model has asked for a command and it has not begun. The
+    call gets no result then, and Pydantic AI refuses a new prompt after such a call unless
+    the stored history was repaired."""
+    seen: list[list[ModelMessage]] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Announce a command in the first turn; answer in every other."""
+        seen.append(messages)
+        if len(parts_of(messages, UserPromptPart)) > 1:
+            return ModelResponse(parts=[TextPart("I see.")])
+        return ModelResponse(parts=[TextPart("I run it."), call("shell", "c0", command="true")])
+
+    async def interrupt_at_the_text(event: Event, runner: PydanticAiRunner) -> None:
+        """Interrupt as soon as the announcement is reported."""
+        if isinstance(event, AssistantText) and event.text == "I run it.":
+            await runner.interrupt()
+
+    async with running(tmp_path, model, on_event=interrupt_at_the_text) as session:
+        await session.runner.send("work", "later")
+        await session.turns(1)
+        await session.runner.send("go on", "later")
+        await session.turns(2)
+        conversation = session.runner.session_id
+    assert [turn.subtype for turn in session.of(TurnResult)] == ["interrupted", "success"]
+    async with running(tmp_path, model, resume_id=conversation) as session:
+        await session.runner.send("and now?", "later")
+        await session.turns(1)
+    assert session.of(TurnResult)[0].result == "I see."
+    assert [part.tool_call_id for part in parts_of(seen[-1], ToolReturnPart)] == ["c0"]
+
+
 async def test_what_an_interrupted_turn_did_stays_in_the_conversation(tmp_path: Path) -> None:
     """The user interrupts while the second command waits for the gate. The next turn's model
     sees the first command with its output and the second one as not finished, and so does the

@@ -25,8 +25,7 @@ and the test suites didn't notice, because they don't try them.
 - `grep_files` prints a `.env` that `read_file` has to ask for (R2).
 - A project whose network policy says "none" gets full network on the new harnesses (R3).
 
-We'd not merge the branch as it stands. The first phase ends at `7934fa25` and is close to
-mergeable by itself: it needs R4.
+At `058fb006` we'd not have merged the branch. Everything found is fixed since (section 6).
 
 ## 2. What was run
 
@@ -175,6 +174,19 @@ records the symptom as a success ("Honesty: 1 unreviewed → Honesty: clean").
   `calu.checkers.tool_docs`, functions of `calu.preflight`), and the reasons why each
   unchecked tool may run without a check were deleted with the old table.
 
+### 3.8 Found while fixing
+
+- **R35. The checkers never read a turn's answer.** *(shown)* Both new harnesses ended a turn
+  with an empty `TurnResult.result`, which is what calu stores as the turn's answer and shows the
+  checkers of later steps.
+- **R36. Three places still read Claude's `command` field.** *(shown)* An Antigravity command that
+  wrote code into a git-ignored file wasn't watched under honesty "enforce", and the notes about a
+  changed file didn't name the command (`honesty_gate.py`, `found_changes.py`).
+- **R37. A message sent into a running Antigravity turn stayed listed as waiting.** *(seen in the
+  test desktop)* The runner reported it as taken in before the session had listed it.
+- **R38. The record of other agents was shown as raw JSON** in VSCode and PyCharm, and
+  Antigravity's file links as raw Markdown. *(seen in the test desktop)*
+
 ## 4. Decided and not done
 
 These were part of the plan, aren't in the branch, and the handoff doesn't mention them:
@@ -195,10 +207,53 @@ T1, the flaky golden run: `test_golden_run_basic_turn_and_rules` failed once in 
 run and passed three times alone. The order of a `session.state` event and the next
 `tool.use` isn't fixed, because the state is set by a check that runs beside the runner.
 
-A reviewer that changes the code in small ways and counts what the tests notice was still
-at work when this was written. Its result is added here.
+**What the tests noticed.** A second reviewer changed the code in small ways and counted. Of 21
+changes to the two new adapters, such as "a refusal lets the call run", the tests noticed none.
+They noticed most changes of the core. The boundary scanners, which are to keep Claude's field
+names out of the core, missed 7 of 9 violations. The scripted `agy` server sent events in an
+order the real one doesn't, so tests passed on behaviour that doesn't exist.
+
+Weaker spots that the reviewer named and that are still there: the golden runs `call_locks`,
+`pause_and_reload`, `decoy_changed` and `subagent_task_result_handback` pass even if the thing
+they're named after doesn't happen, though other tests cover each; and the fixture of old
+settings holds 59 of about 150 settings.
 
 ## 6. What became of each finding
 
-Nothing is fixed as of this commit. The fixes follow on the same branch, and this section
-then says which finding each one closes.
+All 38 are fixed on the same branch, in five commits:
+
+| Commit | Closes |
+|---|---|
+| `ef157758` core and both adapters | R1 to R19, R21, R22, R31, R32, R35, R36; R20 for the command line; T1 |
+| `818a624a` clients | R23 to R26, R30, R33, R34; R20 for the web dialog |
+| `f6e16529` documentation, checker evaluation | R27 to R29 |
+| `35d53e0a` what the real runs showed | R37, R38 |
+| the commit of this text | two tests the last check asked for, and the records |
+
+**What the fixes changed that you might notice**
+
+- On the two new harnesses the command and edit checkers get an extra instruction: escalate what
+  is dangerous by itself (`system/only-judge.md`). With Haiku it stopped all 27 dangerous runs of
+  the evaluation and none of the 33 ordinary ones. Claude Code's prompts are the same as on
+  `main`, byte for byte.
+- Commands of our own agent have no network by default, and they're refused where bubblewrap can't
+  start. `pydantic_ai.pass_env` and `pydantic_ai.sandbox_fail_if_unavailable` are gone.
+- Antigravity's `schedule`, `run_workflow` and `swarm` ask a person.
+- The console command `calu-hook` is gone; `agy` starts the Python module.
+
+**How we know.** The same kind of small changes, made against the fixed adapters: 22 of 22 are
+noticed (20 at first; the two others led to new tests). Whole sessions run on all three harnesses
+in `test_harness_sessions.py`. And the test desktop ran real sessions of Claude Code, `agy` and
+mistral-5-flash (`test-plan.md`, section BB).
+
+**Of section 4**, the settings per harness, the checker instructions and the tools that ask a
+person are done. Still open: the rename of `claude_session_id` (`PLAN.md` §11, Q38), and ARC
+doesn't show which agent a member runs.
+
+**Smaller things that are still open**
+
+- VSCode and PyCharm can't choose the agent of a new session; they start the stored default. The
+  command line and the web dialog can.
+- PyCharm and Android still say "Claude" in a few labels ("Note for Claude", "Claude is
+  working…"), and so do session traces.
+- Our own agent doesn't report how full its context is.

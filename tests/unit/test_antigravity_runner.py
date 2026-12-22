@@ -215,6 +215,20 @@ async def test_a_persons_note_and_a_checkers_remark_reach_the_agent(tmp_path: Pa
     assert sources == [("go", "user"), ("for the main agent", NOT_FROM_USER)]
 
 
+async def test_a_failed_prompt_is_an_error_and_the_next_one_is_not(tmp_path: Path) -> None:
+    """`agy` answers a prompt with an error, as for a used-up quota. The user reads it, and
+    the session goes on."""
+    runner = play(tmp_path, [{"text": "Hm."}, {"fail": "quota used up"}], [{"text": "Fine."}])
+    async with started(runner) as session:
+        await runner.send("work", "later")
+        await session.turns(1)
+        await runner.send("again", "later")
+        await session.turns(2)
+    first, second = session.of(TurnResult)
+    assert first.is_error and "quota used up" in (first.result or "")
+    assert (second.is_error, second.result) == (False, "Fine.")
+
+
 async def test_a_message_sent_now_steers_the_turn_without_ending_it(tmp_path: Path) -> None:
     """`agy` answers the first prompt at once when a second one comes. The turn goes on, so
     the session must not hear that it ended before the work is done. A note sent meanwhile

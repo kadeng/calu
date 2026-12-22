@@ -31,6 +31,7 @@ An action is one of:
      "is_error": false, "call_id": "c1", "agent": "<conversation of a subagent>",
      "skip_hook": false}                   skip_hook: the PreToolUse hook does not run
     {"stop": "<conversation>"}             the Stop hook of a subagent
+    {"fail": "message"}                    ends the turn; the prompt is answered with this error
 
 Standard library only. It writes the files an action names below the session's directory.
 """
@@ -127,6 +128,11 @@ class Server:
         for action in actions:
             if self.cancelled.is_set():
                 break
+            if "fail" in action:
+                with self.lock:
+                    prompt, self.running = self.running, None
+                    self.send({"id": prompt, "error": {"code": -32000, "message": action["fail"]}})
+                return
             self.act(action)
             if "tool" in action and "agent" not in action:
                 self.model_call()

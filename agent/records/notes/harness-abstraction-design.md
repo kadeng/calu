@@ -518,7 +518,7 @@ section 5, and the scripts are in `scripts/manual/spike_agycodex/`. The shape:
 
     calu session ── ACP: JSON-RPC over stdio ──► agy acp --gemini-dir <calu's directory>
          ▲                                            │ starts, per tool call and model call
-         └── Unix socket ◄── calu-hook ◄──────────────┘ (PreToolUse, PostToolUse, PreInvocation, Stop)
+         └── Unix socket ◄── hook program ◄───────────┘ (PreToolUse, PostToolUse, PreInvocation, Stop)
 
 ### 10.1 What calu uses of the Agent SDK, and what `agy` has for it
 
@@ -599,7 +599,8 @@ translation module per adapter.
 | If the hook fails | calu's own code decides | the call runs |
 
 The last row is why the adapter has two gates (10.3). The row above it is why it needs a
-small program, `calu-hook`, and a socket to the session: the hook isn't in our process.
+small hook program (`adapters/antigravity/hook.py`) and a socket to the session: the hook isn't
+in our process.
 
 ### 10.3 How the adapter works
 
@@ -619,7 +620,7 @@ also when the hook failed. A question nobody answers lets nothing run. So:
 
 | Moment | What happens |
 |---|---|
-| `PreToolUse` hook | `calu-hook` passes the call to the session's socket; the session asks the gate. DENY returns `{"decision": "deny", "reason": …}`, and the model reads the reason. ASK waits for the person inside the hook (its timeout is ours to set; 45 s was probed, we'd set a day) and then answers allow, or deny with the person's message. ALLOW and PASS answer allow and record the call's id as approved |
+| `PreToolUse` hook | the hook program passes the call to the session's socket; the session asks the gate. DENY returns `{"decision": "deny", "reason": …}`, and the model reads the reason. ASK waits for the person inside the hook (its timeout is ours to set; 45 s was probed, we'd set a day) and then answers allow, or deny with the person's message. ALLOW and PASS answer allow and record the call's id as approved |
 | `session/request_permission` | Answered "allow once" if the id is recorded as approved. If the id is unknown, the hook didn't do its job: the gate runs now, on the raw input the request carries. A refusal here ends the turn, so calu follows it with the reason as a note. A request for a call the gate refused, or for a turn that was cancelled, is refused without a second question to anybody |
 | `PostToolUse` hook | `review_write_set` or `tool_succeeded`; a note for the agent is queued for the next model call |
 | `PreInvocation` hook | hands over the queued notes, each exactly once: the socket marks a note as taken when it answers the hook, since this hook runs before every model call of a turn |
@@ -647,6 +648,16 @@ A0 probes against `agy` 1.6.1 also confirmed:
   defense in depth.
 - Login token file: `~/.gemini/antigravity-cli/antigravity-oauth-token-unified` (mode 0600).
 
+The review measured four more things on the real `agy` 1.6.1 that the adapter rests on. The
+scripted server of the tests behaves the same way:
+- `session/load` sends the old conversation again as ordinary updates; `session/resume` doesn't.
+  So calu resumes with `session/resume`, or it would record the old turns as new ones.
+- A tool call's update "completed" comes after its `PostToolUse` hook has returned.
+- A second prompt during a turn makes `agy` answer the first one at once. The turn isn't over
+  then; it's over when no prompt is left without an answer.
+- The result of `invoke_subagent` names the subagent's conversation, and a `Stop` hook with that
+  conversation runs when the subagent is done. That's how calu lists subagents.
+
 **calu's own notes.** There are two paths, because a hook only runs inside a turn. During a
 turn, a note waits for the next `PreInvocation` and goes in as a system message, which
 keeps it out of the user role. In an idle session nothing but a prompt starts a turn, so
@@ -673,8 +684,8 @@ shapes a session really announces, and the table is a starting point:
 | `send_message` | `AGENT_MESSAGE` or `AGENT_REPORT` | by direction |
 | `ask_question` (`question`, `options` as plain strings, `is_multi_select`) | `QUESTION` | no header and no option descriptions; arrives as an ACP elicitation |
 | `search_web`, `read_url_content` | `WEB` | |
-| `schedule` | `OTHER`, `unsupervised = "persistent"` | |
-| `run_workflow` (runs a script that calls tools and starts agents), `define_subagent`, `manage_subagents` | `OTHER`, escalated by default | work calu doesn't see step by step |
+| `schedule`, `run_workflow` (runs a script that calls tools and starts agents), `swarm` | `OTHER`, a person decides by default (`Flag.ASKS_PERSON`) | work calu doesn't see step by step |
+| `define_subagent`, `manage_subagents` | `OTHER`, the command checker | they start nothing by themselves; a defined subagent's calls are checked one by one |
 | `browser_*`, `call_mcp_tool` and the rest | `OTHER` | each needs a description for the command checker |
 
 **The rest of the mapping.** A second `session/prompt` during a turn steers it ("next");
