@@ -85,7 +85,7 @@ from calu import (
 )
 from calu.credentials import CredentialStore
 from calu.db import Db
-from calu.harness import registry as harness_registry
+from calu.harness.choices import AgentChoice, choices_in
 from calu.homes import tilde_path
 from calu.protocol.client import RequestFailed, connect
 from calu.protocol.messages import (
@@ -203,6 +203,7 @@ LIVE_METHODS = frozenset(
         "session.history",
         "session.list",
         "auto_escalate.set",
+        "model.set",
         "permission_mode.set",
         "conversation_settings.set",
         "honesty.clear",
@@ -1391,6 +1392,9 @@ async def _session_view(
             else [],
             "by_turn": by_turn,
             "agents": agents,
+            "choices": await choices_in(
+                state.db, Path(row.directory), row.hostname, project[0] if project else None
+            ),
             "setting_changes": await herd.setting_changes(state.db, session_id),
             "checker_names": [row.name for row in await admin.checkers(state.db)],
             "escalations": await herd.escalations(state.db, session_id),
@@ -1539,15 +1543,16 @@ async def request_session(request: Request, state: _State) -> Response:
 
     The new session is in the same directory, for the same host and OS user, and in the same
     project as the session of the page: a new conversation, a continuation of this one, or a
-    fork of it (whole, or before a turn). Model and effort are left to the configuration,
-    because the session row does not record them. The request is the row `calu start` writes;
-    this handler waits for the server's answer as that command does.
+    fork of it (whole, or before a turn). A new conversation runs on the agent and the model
+    of the form; everything else is left to the configuration. The request is the row
+    `calu start` writes; this handler waits for the server's answer as that command does.
 
     Side effects: writes a `session_requests` row; a server that claims it starts a session.
 
     Args:
         request: The request; its path holds the session id, its form `kind` ("new",
-            "resume" or "fork"), optionally `fork_before_turn` (with "resume") and `prompt`.
+            "resume" or "fork"), optionally `fork_before_turn` (with "resume"), `prompt` and
+            `agent` (with "new": `AgentChoice.key`; without it the default agent).
         state: The shared state.
 
     Returns:
@@ -1556,6 +1561,8 @@ async def request_session(request: Request, state: _State) -> Response:
         503 page if no server answered or the server did not start the session, with the
         reason.
     """
+    from calu.web import start
+
     session_id = str(request.path_params["session_id"])
     row = await herd.session(state.db, session_id)
     if row is None:
@@ -1574,9 +1581,15 @@ async def request_session(request: Request, state: _State) -> Response:
             "conversation to continue or fork",
         )
     project = await herd.project_of(state.db, session_id)
-    chosen_harness = str(form.get("harness") or "").strip() or None
-    if chosen_harness is not None and chosen_harness not in harness_registry.known():
-        return _bad(request, f"unknown coding harness: {chosen_harness}")
+    agent: AgentChoice | None = None
+    if kind == "new" and form.get("agent"):
+        offered = await choices_in(
+            state.db, Path(row.directory), row.hostname, project[0] if project else None
+        )
+        try:
+            agent = start.agent_of(offered, str(form["agent"]))
+        except start.StartRefused as exc:
+            return _bad(request, str(exc))
     wanted = session_requests.SessionRequest(
         hostname=row.hostname,
         os_user=row.os_user,
@@ -1587,7 +1600,8 @@ async def request_session(request: Request, state: _State) -> Response:
         prompt=str(form.get("prompt") or "").strip() or None,
         project=project[0] if project else None,
         label="calu web",
-        harness=chosen_harness if kind == "new" else None,
+        harness=agent.harness if agent else None,
+        model=agent.model if agent else None,
     )
     try:
         done = await session_requests.wait_for(
@@ -1616,8 +1630,10 @@ async def start_page(request: Request, state: _State) -> Response:
     of that folder that can be continued (`herd.stored_conversations`: calu's, and those of
     `claude` itself). POST takes the form `at` (the folder), `name` (a new folder in it),
     `url` (a git address to clone into it), `resume` (a Claude session id to continue, typed
-    or chosen from the list), `prompt` (the first message), and the checkboxes `start`
-    (start a session) and `pane` (open the chat pane in this window).
+    or chosen from the list), `agent` (the coding agent and model of a new session,
+    `AgentChoice.key`; offered if the folder's settings leave a choice), `prompt` (the first
+    message), and the checkboxes `start` (start a session) and `pane` (open the chat pane in
+    this window).
 
     A conversation is continued only in the folder it belongs to: `resume` with a new folder
     or a repository is refused, and so is an id that is no UUID or that names no conversation
@@ -1643,9 +1659,6 @@ async def start_page(request: Request, state: _State) -> Response:
     host = socket.gethostname()
     found = await servers.running(state.db, hostname=host, os_user=user)
     server = next((row for row in found if row.projects_directory), None)
-    harnesses = [
-        (name, harness_registry.get(name).product_name) for name in harness_registry.known()
-    ]
     values: dict[str, Any] = {
         "user": user,
         "host": host,
@@ -1655,12 +1668,12 @@ async def start_page(request: Request, state: _State) -> Response:
         "crumbs": [],
         "problem": "",
         "done": "",
-        "harnesses": harnesses,
+        "agents": [],
         "form": {
             "name": "",
             "url": "",
             "resume": "",
-            "harness": "",
+            "agent": "",
             "prompt": "",
             "start": True,
             "pane": True,
@@ -1682,74 +1695,71 @@ async def start_page(request: Request, state: _State) -> Response:
             "name": str(form.get("name") or ""),
             "url": str(form.get("url") or ""),
             "resume": str(form.get("resume") or "").strip(),
-            "harness": str(form.get("harness") or "").strip(),
+            "agent": str(form.get("agent") or ""),
             "prompt": str(form.get("prompt") or ""),
             "start": bool(form.get("start")),
             "pane": bool(form.get("pane")),
         }
         chosen = values["form"]
-        if chosen["harness"] and chosen["harness"] not in harness_registry.known():
-            values["problem"] = (
-                f"Unknown coding harness {chosen['harness']!r} "
-                f"(available: {', '.join(harness_registry.known())})."
-            )
-        else:
-            try:
-                if chosen["resume"]:
-                    here = await anyio.to_thread.run_sync(start.folder, projects, at)
-                    chosen["resume"] = await anyio.to_thread.run_sync(
-                        start.check_resume,
-                        projects,
-                        at,
-                        chosen["name"],
-                        chosen["url"],
-                        chosen["resume"],
-                        await herd.known_conversations(
-                            state.db, str(here), server.hostname, server.os_user
-                        ),
-                    )
-                target = await anyio.to_thread.run_sync(
-                    start.prepare, projects, at, chosen["name"], chosen["url"]
+        agent: AgentChoice | None = None
+        try:
+            here = await anyio.to_thread.run_sync(start.folder, projects, at)
+            if chosen["resume"]:
+                chosen["resume"] = await anyio.to_thread.run_sync(
+                    start.check_resume,
+                    projects,
+                    at,
+                    chosen["name"],
+                    chosen["url"],
+                    chosen["resume"],
+                    await herd.known_conversations(
+                        state.db, str(here), server.hostname, server.os_user
+                    ),
                 )
-            except start.StartRefused as exc:
-                values["problem"] = str(exc)
-            else:
-                started: str | None = None
-                if chosen["start"] or chosen["resume"]:
-                    wanted = session_requests.SessionRequest(
-                        hostname=server.hostname,
-                        os_user=server.os_user,
-                        directory=str(target),
-                        kind="resume" if chosen["resume"] else "new",
-                        claude_session_id=chosen["resume"] or None,
-                        prompt=chosen["prompt"].strip() or None,
-                        label="calu web",
-                        harness=(chosen["harness"] or None) if not chosen["resume"] else None,
+            elif chosen["agent"] and chosen["start"]:
+                offered = await choices_in(state.db, here, server.hostname)
+                agent = start.agent_of(offered, chosen["agent"])
+            target = await anyio.to_thread.run_sync(
+                start.prepare, projects, at, chosen["name"], chosen["url"]
+            )
+        except start.StartRefused as exc:
+            values["problem"] = str(exc)
+        else:
+            started: str | None = None
+            if chosen["start"] or chosen["resume"]:
+                wanted = session_requests.SessionRequest(
+                    hostname=server.hostname,
+                    os_user=server.os_user,
+                    directory=str(target),
+                    kind="resume" if chosen["resume"] else "new",
+                    claude_session_id=chosen["resume"] or None,
+                    prompt=chosen["prompt"].strip() or None,
+                    label="calu web",
+                    harness=agent.harness if agent else None,
+                    model=agent.model if agent else None,
+                )
+                try:
+                    done = await session_requests.wait_for(
+                        state.db, await session_requests.file(state.db, wanted)
                     )
-                    try:
-                        done = await session_requests.wait_for(
-                            state.db, await session_requests.file(state.db, wanted)
-                        )
-                    except (session_requests.NoServer, TimeoutError) as exc:
-                        done = None
-                        values["problem"] = f"{target} is ready, but no session started: {exc}"
-                    if done is not None and (done.state != "started" or not done.session_id):
-                        values["problem"] = (
-                            f"{target} is ready, but the server said: {done.message}"
-                        )
-                    elif done is not None:
-                        started = done.session_id
-                if not values["problem"]:
-                    if chosen["pane"]:
-                        pane = f"{request.url_for('pane')}#dir={quote(str(target))}"
-                        if started:
-                            pane += f"&session={quote(started)}"  # the started one, not another
-                        return RedirectResponse(pane, status_code=303)
+                except (session_requests.NoServer, TimeoutError) as exc:
+                    done = None
+                    values["problem"] = f"{target} is ready, but no session started: {exc}"
+                if done is not None and (done.state != "started" or not done.session_id):
+                    values["problem"] = f"{target} is ready, but the server said: {done.message}"
+                elif done is not None:
+                    started = done.session_id
+            if not values["problem"]:
+                if chosen["pane"]:
+                    pane = f"{request.url_for('pane')}#dir={quote(str(target))}"
                     if started:
-                        return RedirectResponse(
-                            request.url_for("live", session_id=started), status_code=303
-                        )
-                    values["done"] = str(target)
+                        pane += f"&session={quote(started)}"  # the started one, not another
+                    return RedirectResponse(pane, status_code=303)
+                if started:
+                    return RedirectResponse(
+                        request.url_for("live", session_id=started), status_code=303
+                    )
+                values["done"] = str(target)
     else:
         at = str(request.query_params.get("at") or "")
     try:
@@ -1759,6 +1769,7 @@ async def start_page(request: Request, state: _State) -> Response:
         ]
         values["at"] = at.strip("/")
         here = await anyio.to_thread.run_sync(start.folder, projects, values["at"])
+        values["agents"] = await choices_in(state.db, here, server.hostname)
         values["conversations"] = [
             {"id": row.claude_session_id, "label": _conversation_label(row)}
             for row in await herd.stored_conversations(
@@ -1785,10 +1796,11 @@ def _conversation_label(row: herd.ConversationRow) -> str:
         row: The conversation.
 
     Returns:
-        Its age, "running" or "started with claude" where that holds, and the user's last
-        message, shortened to 80 characters (the id is the option's value).
+        Its age, its coding agent, "running" or "started with claude" where that holds, and
+        the user's last message, shortened to 80 characters (the id is the option's value).
     """
-    marks = ["running"] if row.running else ["started with claude"] if row.outside else []
+    marks = [row.agent] if row.agent else []
+    marks += ["running"] if row.running else ["started with claude"] if row.outside else []
     text = " ".join(row.last_input.split()) or "(no message)"
     if len(text) > 80:
         text = text[:79] + "…"

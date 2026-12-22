@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_agents.html" import agent_select %}
 {% block title %}New session · calu{% endblock %}
 {% block body %}
 <h1>New session</h1>
@@ -40,21 +41,16 @@
   <p class="row">
     <label><input type="checkbox" name="start" value="on"{% if form.start %} checked{% endif %}> start a session now</label>
   </p>
-  <p class="row">
-    <label>Coding harness
-      <select name="harness">
-        <option value=""{% if not form.harness %} selected{% endif %}>Default (from project/global config)</option>
-        {% for key, label in harnesses %}<option value="{{ key }}"{% if form.harness == key %} selected{% endif %}>{{ label }} ({{ key }})</option>{% endfor %}
-      </select>
-    </label>
-  </p>
+  {% if agents | length > 1 %}<p class="row">
+    <label>Coding agent {{ agent_select(agents, form.agent) }}</label>
+  </p>{% endif %}
   <p class="row">
     <label>Continue a conversation <input type="text" name="resume" list="conversations" value="{{ form.resume }}" class="wide" placeholder="a conversation UUID, or pick one (optional)" autocomplete="off" spellcheck="false"></label>
   </p>
   <datalist id="conversations">
     {% for c in conversations %}<option value="{{ c.id }}" label="{{ c.label }}">{{ c.label }}</option>{% endfor %}
   </datalist>
-  <p class="muted">{% if conversations %}{{ conversations | length }} conversation{% if conversations | length != 1 %}s{% endif %} of this folder can be continued. {% else %}No conversation of this folder can be continued. {% endif %}A resumed conversation keeps the harness it started on and continues in its original folder; leave the field empty for a new conversation.</p>
+  <p class="muted">{% if conversations %}{{ conversations | length }} conversation{% if conversations | length != 1 %}s{% endif %} of this folder can be continued. {% else %}No conversation of this folder can be continued. {% endif %}A resumed conversation keeps the agent it started on and continues in its original folder; leave the field empty for a new conversation.</p>
   <p class="row">
     <textarea name="prompt" rows="3" placeholder="first message for the agent (optional)">{{ form.prompt }}</textarea>
   </p>

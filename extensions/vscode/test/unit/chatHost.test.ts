@@ -67,6 +67,8 @@ class FakeView implements ChatView {
 interface Script {
   confirm: boolean;
   inputs: (string | undefined)[];
+  /** Index of the coding agent to choose; without it the choice is cancelled. */
+  agent?: number;
   asked: string[];
 }
 
@@ -97,6 +99,10 @@ function fakeUi(script: Script): HostUi & SessionsUi {
     error: () => undefined,
     info: () => undefined,
     pickSession: async () => undefined,
+    pickAgent: async (agents) => {
+      script.asked.push(...agents.map((a) => `${a.name} · ${a.model}`));
+      return agents[script.agent ?? agents.length];
+    },
     serverHelp: () => ({ command: 'calu serve', tool: 'plain', detach: '', note: '' }) as never,
     startServer: () => undefined,
     showServerHelp: async () => undefined,
@@ -121,6 +127,7 @@ async function started(answers: Record<string, Answer> = {}, script: Partial<Scr
     'ide.status': () => ({ findings: [], database: { reachable: true }, locked: false }),
     'ide.attach': () => ATTACH,
     'ide.sessions': () => ({ running: [] }),
+    'ide.agents': () => ({ agents: [{ harness: 'claude', name: 'Claude Code', model: 'opus' }] }),
     'session.call': () => ({}),
     ...answers,
   });
@@ -583,6 +590,61 @@ describe('ChatHost', () => {
     expect(await core.unlock()).toBe(true);
     expect(checks).toEqual([true, false]);
     core.dispose();
+  });
+
+  const AGENTS = [
+    { harness: 'claude', name: 'Claude Code', model: 'opus' },
+    { harness: 'pydantic_ai', name: 'Pydantic AI', model: null },
+    { harness: 'pydantic_ai', name: 'Pydantic AI', model: 'mistral:flash' },
+  ];
+  const S2 = { ...ATTACH, session_id: 's2' };
+
+  it('a new session asks nothing while there is one coding agent with one model', async () => {
+    const { bridge, host, script } = await started({ 'ide.start': () => S2 });
+    await host.handle({ type: 'newSession' });
+    expect(script.asked).toEqual([]);
+    expect(bridge.last('ide.start')).toEqual({ kind: 'new' });
+    expect(host.sessions.attachedId).toBe('s2');
+    host.dispose();
+  });
+
+  it('a new session runs on the coding agent and the model the user chose', async () => {
+    const { bridge, host, script } = await started({ 'ide.agents': () => ({ agents: AGENTS }), 'ide.start': () => S2 }, { agent: 2 });
+    await host.handle({ type: 'newSession' });
+    expect(script.asked).toEqual(['Claude Code · opus', 'Pydantic AI · null', 'Pydantic AI · mistral:flash']);
+    expect(bridge.last('ide.start')).toEqual({ kind: 'new', harness: 'pydantic_ai', model: 'mistral:flash' });
+    expect(host.sessions.attachedId).toBe('s2');
+    host.dispose();
+  });
+
+  it('starts nothing when the choice of the coding agent is cancelled', async () => {
+    const { bridge, view, host } = await started({ 'ide.agents': () => ({ agents: AGENTS }), 'ide.start': () => S2 });
+    await host.handle({ type: 'newSession' });
+    expect(bridge.last('ide.start')).toBeUndefined();
+    expect(view.state.starting).toBeNull();
+    expect(host.sessions.attachedId).toBe('s1');
+    host.dispose();
+  });
+
+  it('starts a session without a choice on a calu that does not know `ide.agents`', async () => {
+    const unknown = () => {
+      throw Object.assign(new Error("calu ide has no method 'ide.agents'"), { code: -32601 });
+    };
+    const { bridge, host } = await started({ 'ide.agents': unknown, 'ide.start': () => S2 });
+    await host.handle({ type: 'newSession' });
+    expect(bridge.last('ide.start')).toEqual({ kind: 'new' });
+    host.dispose();
+  });
+
+  it('asks for a password once, and starts nothing without it', async () => {
+    const locked = () => {
+      throw Object.assign(new Error('calu needs the calu user password'), { code: -32010 });
+    };
+    const { bridge, view, host } = await started({ 'ide.agents': locked, 'ide.start': () => S2 });
+    await host.handle({ type: 'newSession' });
+    expect(bridge.last('ide.start')).toBeUndefined();
+    expect(view.state.starting).toBeNull();
+    host.dispose();
   });
 
   it('/start resumes the conversation of the stopped session, or the one named, in this folder', async () => {

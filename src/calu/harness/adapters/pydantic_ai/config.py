@@ -10,14 +10,14 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
-from calu.configbase import ConfigModel, Effort, NetworkPolicy, ReportVerbosity
+from calu.configbase import AgentConfig, Effort, NetworkPolicy, ReportVerbosity
 from calu.harness.api.settings import SettingsBridge
 
 if TYPE_CHECKING:
     from calu.config import Config
 
 
-class PydanticAiConfig(ConfigModel):
+class PydanticAiConfig(AgentConfig):
     """Settings for calu's own Pydantic AI coding harness (`calu.harness.pydantic_ai`)."""
 
     model: str | None = None

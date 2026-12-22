@@ -10,7 +10,8 @@
  *     resumeConversation()                   ──► ide.start {kind: "resume", claude_session_id}
  *     forkBefore()  user message of the chat ──► ide.start {kind: "resume", fork_before_turn}
  *     forkConversation()                     ──► ide.start {kind: "fork"}
- *     newSession()  nothing is asked ──► ide.start {kind: "new"}
+ *     newSession()  ide.agents: one choice ──► ide.start {kind: "new"}, nothing is asked
+ *                               several    ──► pickAgent ──► ide.start {kind: "new", harness, model}
  *     ide.start waits ──► `ui.starting {title, slow}`: the chat shows progress with "Cancel"
  *                     (cancelStart() ──► ide.start.cancel) and, after `SLOW_START_MS`, that no
  *                     server may be running, with "Start calu server"
@@ -26,7 +27,14 @@
  * No `vscode` and no Node.js import.
  */
 
-import { BridgeError, type IdeAttachResult, type IdeSessionsResult, type IdeStartParams, type IdeStatusResult } from '../bridgeProtocol';
+import {
+  BridgeError,
+  type AgentChoice,
+  type IdeAttachResult,
+  type IdeSessionsResult,
+  type IdeStartParams,
+  type IdeStatusResult,
+} from '../bridgeProtocol';
 import { BUSY_TEXT, BusyTracker, attachText } from '../shared/busy';
 import { reattachProblem, type ReattachProblem } from '../shared/hints';
 import type { ServerHelp } from '../shared/serverCommand';
@@ -82,6 +90,13 @@ export interface SessionsUi {
    *   `undefined` if cancelled.
    */
   pickSession(picks: SessionPick[]): Promise<{ choice: SessionChoice; fork: boolean } | undefined>;
+  /**
+   * Let the user choose what a new session runs on.
+   *
+   * @param agents The choices, at least two; the first is the default.
+   * @returns The chosen one; `undefined` if cancelled.
+   */
+  pickAgent(agents: AgentChoice[]): Promise<AgentChoice | undefined>;
   /**
    * Build the command that starts the calu server on this machine.
    *
@@ -227,15 +242,36 @@ export class Sessions {
   }
 
   /**
-   * Start a new session in the workspace at once, without asking anything: the first message is
-   * typed into the chat's input like every other one, and a name is given later with "Rename
+   * Start a new session in the workspace. The only question asked is which coding agent and
+   * model it runs on, and only if calu's settings leave a choice. The first message is typed
+   * into the chat's input like every other one, and a name is given later with "Rename
    * session". This way the user learns where the chat input is.
    *
-   * @returns True if the session started and is attached; false if the start failed (the
-   *   failure was shown).
+   * @returns True if the session started and is attached; false if the user cancelled the
+   *   choice or the start failed (the failure was shown).
    */
-  newSession(): Promise<boolean> {
-    return this.start({ kind: 'new' }, 'Starting a session');
+  async newSession(): Promise<boolean> {
+    const title = 'Starting a session';
+    this.dispatch({ method: 'ui.starting', params: { title, slow: false } });
+    let agents: AgentChoice[] = [];
+    try {
+      await this.bridge.ensureStarted();
+      ({ agents } = await this.bridge.request('ide.agents', {}));
+    } catch (error) {
+      // An older calu does not know the request. Whatever else is wrong, `ide.start` meets it
+      // too and reports it; only a password the user did not give is not asked for twice.
+      this.ui.log(`[calu] the coding agents could not be listed: ${errorText(error)}`);
+      if (errorCode(error) === BridgeError.NEEDS_PASSWORD) {
+        this.dispatch({ method: 'ui.starting', params: {} });
+        this.ui.error(`calu: the session was not started: ${errorText(error)}`);
+        return false;
+      }
+    }
+    if (agents.length < 2) return this.start({ kind: 'new' }, title);
+    this.dispatch({ method: 'ui.starting', params: {} });
+    const agent = await this.ui.pickAgent(agents);
+    if (!agent) return false;
+    return this.start({ kind: 'new', harness: agent.harness, model: agent.model }, `Starting a session on ${agent.name}`);
   }
 
   /**

@@ -178,6 +178,8 @@ export interface StoredConversation {
   running: boolean;
   /** True if the conversation was started without calu. */
   outside: boolean;
+  /** The coding agent it runs on and stays on, e.g. "Claude Code"; absent from an older calu. */
+  agent?: string;
 }
 
 /** Result of `ide.sessions`. */
@@ -198,6 +200,16 @@ export interface IdeAttachResult {
   complete: boolean;
 }
 
+/** One coding agent and model a new session can run on (`ide.agents`.agents). */
+export interface AgentChoice {
+  /** The agent's name in calu's settings, e.g. "pydantic_ai". */
+  harness: string;
+  /** The agent's name for people, e.g. "Claude Code". */
+  name: string;
+  /** The model as the agent names it; null for the agent's own default. */
+  model: string | null;
+}
+
 /** Params of `ide.start`. */
 export interface IdeStartParams {
   kind: 'new' | 'resume' | 'fork';
@@ -207,6 +219,8 @@ export interface IdeStartParams {
   fork_before_turn?: number | null;
   /** First message of the session. */
   prompt?: string | null;
+  /** The coding agent of a new session (`AgentChoice.harness`); absent for the default. */
+  harness?: string | null;
   model?: string | null;
   effort?: string | null;
   project?: string | null;
@@ -432,6 +446,7 @@ export interface BridgeRequestParams {
    */
   'ide.attach': { session: string | null; after_seq?: number; address?: string; token?: string; automatic?: boolean };
   'ide.detach': Record<string, never>;
+  'ide.agents': WithPassword;
   'ide.start': IdeStartParams;
   'ide.start.cancel': Record<string, never>;
   'ide.session.rename': { session_id: string; name: string } & WithPassword;
@@ -473,6 +488,8 @@ export interface BridgeRequestResults {
   'ide.sessions': IdeSessionsResult;
   'ide.attach': IdeAttachResult;
   'ide.detach': Record<string, never>;
+  /** What a new session in the workspace can run on, in the order to show it. */
+  'ide.agents': { agents: AgentChoice[] };
   'ide.start': IdeAttachResult;
   /** How many waiting `ide.start` requests were taken back (each fails with -32018). */
   'ide.start.cancel': { cancelled: number };

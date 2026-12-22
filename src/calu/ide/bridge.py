@@ -6,7 +6,7 @@
           session.call {method, params}      ─────────────┤     one attached session; its
                                                           │     events come back as
                                                           │     `session.event` notifications
-          ide.sessions, ide.session.rename,               │
+          ide.sessions, ide.session.rename, ide.agents,   │
           ide.settings.*, ide.models.*, ide.checker.* ────┼─► the database (calu.ide.access,
                                                           │     calu.ide.database)
           ide.status ─────────────────────────────────────┼─► calu.doctor, PATH
@@ -51,6 +51,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,7 @@ from calu.acp.serve import DRAIN_S, RECONNECT_WAIT_S
 from calu.credentials import CredentialStore
 from calu.db.connection import Db
 from calu.harness import registry as harness_registry
+from calu.harness.choices import choices_in
 from calu.ide import database
 from calu.ide.access import INVALID_PARAMS, NEEDS_PASSWORD, NO_DATABASE, Access
 from calu.ide.arcview import ArcIde
@@ -355,6 +357,7 @@ class Bridge:
             "ide.session.rename": self._rename,
             "ide.attach": self._attach,
             "ide.detach": self._detach_request,
+            "ide.agents": self._agents,
             "ide.start": self._start,
             "ide.start.cancel": self._start_cancel,
             "session.call": self._call,
@@ -955,6 +958,38 @@ class Bridge:
             await self._detach()
         return {}
 
+    async def _agents(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Answer `ide.agents`: what a new session in the workspace can run on.
+
+        Args:
+            params: `password`.
+
+        Returns:
+            `{agents}`: one `{harness, name, model}` per choice, in the order to show them
+            (`calu.harness.choices.choices_in`). `harness` and `model` are what `ide.start`
+            takes; `model` is null for the agent's own default.
+
+        Raises:
+            RpcError: `NEEDS_PASSWORD` or `NO_DATABASE`.
+        """
+
+        async def work(db: Db) -> dict[str, Any]:
+            """Read the choices.
+
+            Args:
+                db: The connection.
+
+            Returns:
+                `{agents}`.
+            """
+            return {
+                "agents": [
+                    asdict(choice) for choice in await choices_in(db, self.workspace, self.hostname)
+                ]
+            }
+
+        return await self.access.read(work, _password(params))
+
     async def _start(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.start`: ask the running `calu serve` for a session and attach to it.
 
@@ -966,7 +1001,8 @@ class Bridge:
 
         Args:
             params: `kind` ("new", "resume" or "fork"; default "new"), `claude_session_id`
-                (for resume and fork), `fork_before_turn`, `prompt`, `model`, `effort`,
+                (for resume and fork), `fork_before_turn`, `prompt`, `harness` and `model`
+                (as `ide.agents` gives them; absent for the default), `effort`,
                 `project`, `name`, `password`, and `directory`: where the session works, an
                 absolute path or one that begins with `~/` (the home of the bridge's user);
                 without it the bridge's workspace. A client whose bridge runs in no project,

@@ -2,6 +2,7 @@
  * VSCode's dialogs for the session commands of `host/sessions.ts` (`vscodeSessionsUi`):
  *
  *       pickSession     QuickPick (a stored conversation has a "fork" button)
+ *       pickAgent       QuickPick
  *       input           showInputBox
  *       error / info    showErrorMessage / showInformationMessage
  *       serverHelp      the `calu.server.*` settings and what is installed (`shared/serverCommand.ts`)
@@ -82,10 +83,23 @@ export function vscodeSessionsUi(output: vscode.OutputChannel, folder: vscode.Ur
   };
   return {
     log: (line) => output.appendLine(line),
-    error: (text) => void vscode.window.showErrorMessage(text),
+    // The button is needed for the text, too: VSCode cuts a message without one after a line.
+    error: (text) =>
+      void vscode.window.showErrorMessage(text, 'Show Log').then((choice) => {
+        if (choice) output.show(true);
+      }),
     info: (text) => void vscode.window.showInformationMessage(text),
     input: vscodeInput,
     pickSession: (picks) => showPick(picks),
+    pickAgent: async (agents) => {
+      const items = agents.map((agent) => ({ label: agent.name, description: agent.model ?? 'default model', agent }));
+      const chosen = await vscode.window.showQuickPick(items, {
+        title: 'calu: new session',
+        placeHolder: 'Coding agent and model of the new session',
+        matchOnDescription: true,
+      });
+      return chosen?.agent;
+    },
     serverHelp,
     startServer,
     showServerHelp: async (reason, help) => {

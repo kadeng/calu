@@ -25,6 +25,7 @@ import type { SettingsData, SettingsHostMessage, SettingsWebviewMessage } from '
 import { buildSections, formatControlValue, matchesSearch, type SettingsRowView, type SettingsSection } from '../src/shared/settingsModel';
 import { PendingEdits, cardMatches, effectiveSearch, saveSummary, withRowState, type RowState } from '../src/shared/settingsView';
 import {
+  renderAgentsCard,
   renderCheckersCard,
   renderHonestyCard,
   renderModelsCard,
@@ -86,6 +87,15 @@ const CARD_KEYS: Record<string, CardId> = {
   'claude.model': 'models',
   'claude.effort': 'models',
   'claude.use_bedrock': 'models',
+  harness: 'agents',
+  'claude.enabled': 'agents',
+  'claude.models': 'agents',
+  'antigravity.enabled': 'agents',
+  'antigravity.model': 'agents',
+  'antigravity.models': 'agents',
+  'pydantic_ai.enabled': 'agents',
+  'pydantic_ai.model': 'agents',
+  'pydantic_ai.models': 'agents',
 };
 
 const vscode = acquireVsCodeApi();
@@ -551,6 +561,12 @@ function cardSpecs(shown: SettingsData): CardSpec[] {
       label: 'Setup',
       keywords: 'setup install calu uv claude database server tmux screen status keys',
       render: () => renderSetupCard(shown, ui.cards, cardHost),
+    },
+    {
+      id: 'agents',
+      label: 'Coding agents',
+      keywords: 'coding agents agent harness enabled default claude antigravity pydantic ai models provider session start',
+      render: () => renderAgentsCard(ui.cards, cardHost),
     },
     {
       id: 'models',

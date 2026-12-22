@@ -519,6 +519,10 @@ export function startPane(config: PaneConfig): { view: PaneView; host: ChatHost 
       const chosen = await dialogs.choose('Sessions', rows);
       return chosen ? { choice: chosen.value, fork: chosen.secondary } : undefined;
     },
+    pickAgent: async (agents) => {
+      const rows = agents.map((agent) => ({ label: agent.name, description: agent.model ?? 'default model', value: agent }));
+      return (await dialogs.choose('Coding agent and model of the new session', rows))?.value;
+    },
     serverHelp: (status) =>
       buildServerHelp({
         calu: ['calu'],

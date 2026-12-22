@@ -296,6 +296,42 @@ async def test_checker_instructions_are_saved_with_the_version_they_were_read_at
         assert empty.value.code == -32602
 
 
+async def test_the_bridge_lists_the_agents_and_models_of_the_workspaces_project(
+    db_url: str, tmp_path: Path, store: CredentialStore
+):
+    """`ide.agents` reads the settings of the project registered for the workspace; in another
+    directory the global ones count. The settings dialog has the rows to change them."""
+    from calu.store.projects import register_directory
+
+    store.save("user", await prepare(db_url, tmp_path), None)
+    demo, other = tmp_path / "demo", tmp_path / "other"
+    demo.mkdir()
+    other.mkdir()
+    async with owner_db(db_url) as db:
+        await admin.add_project(db, "demo")
+        assert await register_directory(db, "demo", demo, socket.gethostname())
+        await admin.set_setting(db, "pydantic_ai.enabled", True, "demo")
+        await admin.set_setting(db, "pydantic_ai.model", "mistral:mistral-5-flash", "demo")
+    claude = {"harness": "claude", "name": "Claude Code", "model": "opus"}
+    async with bridged(other, store) as editor:
+        assert await editor.request("ide.agents") == {"agents": [claude]}
+    async with bridged(demo, store) as editor:
+        own = {
+            "harness": "pydantic_ai",
+            "name": "Pydantic AI",
+            "model": "mistral:mistral-5-flash",
+        }
+        assert await editor.request("ide.agents") == {"agents": [claude, own]}
+        rows = {
+            row["key"]: row
+            for row in (await editor.request("ide.settings.get", {"project": "demo"}))["rows"]
+        }
+        kinds = {key: rows[f"pydantic_ai.{key}"]["kind"] for key in ("enabled", "model", "models")}
+        assert kinds == {"enabled": "bool", "model": "model", "models": "lines"}
+        # `agy` has names of its own for its models, not Pydantic AI's.
+        assert rows["antigravity.model"]["kind"] == "text"
+
+
 async def test_a_session_is_started_named_listed_renamed_and_attached_again(
     db_url: str, tmp_path: Path, store: CredentialStore
 ):
@@ -369,6 +405,7 @@ async def test_a_session_is_started_named_listed_renamed_and_attached_again(
                     "age_s",
                     "running",
                     "outside",
+                    "agent",
                 }
 
             renamed = await editor.request(

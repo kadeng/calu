@@ -71,6 +71,7 @@ PANE_METHODS = frozenset(
         "ide.sessions",
         "ide.attach",
         "ide.detach",
+        "ide.agents",
         "ide.start",
         "ide.start.cancel",
         "ide.session.rename",

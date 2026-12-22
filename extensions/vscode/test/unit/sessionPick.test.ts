@@ -55,6 +55,11 @@ describe('buildSessionPicks', () => {
     });
   });
 
+  it('names the coding agent a stored conversation runs on', () => {
+    const [own] = sessions.stored.slice(1).map((c) => ({ ...c, agent: 'Antigravity CLI' }));
+    expect(buildSessionPicks({ running: [], stored: [own] }, null)[2]).toMatchObject({ description: 'Antigravity CLI · 1 turn · 2 h ago' });
+  });
+
   it('offers only a new session when nothing is listed', () => {
     expect(buildSessionPicks({}, null)).toHaveLength(1);
     expect(buildSessionPicks({ running: 'x', stored: null } as unknown as IdeSessionsResult, null)).toHaveLength(1);

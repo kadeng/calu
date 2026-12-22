@@ -28,7 +28,9 @@ UNSET: Any = _UnsetType()
 class AgentSettings:
     """Harness-neutral view of a session's agent settings read by calu core."""
 
+    enabled: bool = True
     model: str | None = None
+    models: tuple[str, ...] = ()
     effort: str | None = None
     report_verbosity: str = "default"
     permission_mode: str | None = None
@@ -38,7 +40,8 @@ class AgentSettings:
 class SettingsBridge:
     """Reads and changes one harness's section of `Config`; every change returns a copy.
 
-    The section has at least the fields `model`, `effort` and `report_verbosity`.
+    The section is a `calu.configbase.AgentConfig` that also has the fields `effort` and
+    `report_verbosity`.
     """
 
     def __init__(self, section: str) -> None:
@@ -71,12 +74,15 @@ class SettingsBridge:
             config: Session configuration.
 
         Returns:
-            Model, effort and report level. The mode is None and auto mode not required,
-            unless an adapter says otherwise.
+            Whether the agent is enabled, its model and the models on offer, effort and
+            report level. The mode is None and auto mode not required, unless an adapter
+            says otherwise.
         """
         section = getattr(config, self.section)
         return AgentSettings(
+            enabled=section.enabled,
             model=section.model,
+            models=tuple(section.models),
             effort=section.effort,
             report_verbosity=section.report_verbosity,
         )

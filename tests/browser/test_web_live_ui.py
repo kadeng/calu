@@ -363,6 +363,29 @@ async def test_the_live_view_switches_claude_codes_permission_mode(
         assert "tui on the laptop" in await page.inner_text("#permission-note")
 
 
+async def test_the_live_view_shows_and_switches_the_model(
+    db_url: str, tmp_path: Path, page
+) -> None:
+    """The select could only be used for the start of an ended session, and it did not say what
+    a running one runs with. The line of the permission mode was shown for agents without one,
+    because the style of a row beat the attribute `hidden`."""
+    async with running(db_url, tmp_path, []) as (base, session_id, session):
+        await page.goto(f"{base}/sessions/{session_id}/live")
+        await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
+        assert await page.input_value("#model") == session.config.claude.model == "opus"
+        await page.select_option("#model", "haiku")
+        await page.wait_for_function(
+            "document.getElementById('stream').textContent.includes('model changed to haiku')"
+        )
+        assert session.config.claude.model == "haiku"
+        await page.reload()
+        await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
+        assert await page.input_value("#model") == "haiku"
+        assert await page.is_visible("#permission")
+        await page.evaluate("document.getElementById('permission').hidden = true")
+        assert not await page.is_visible("#permission")
+
+
 async def test_side_questions_and_the_usage_panel_in_the_live_view(
     db_url: str, tmp_path: Path, page
 ) -> None:

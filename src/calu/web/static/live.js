@@ -425,8 +425,8 @@
       row.className = "row";
       const note = document.createElement("input");
       note.type = "text";
-      note.placeholder = "note for Claude (optional)";
-      note.setAttribute("aria-label", "note for Claude (optional)");
+      note.placeholder = "note for the agent (optional)";
+      note.setAttribute("aria-label", "note for the agent (optional)");
       const allow = document.createElement("button");
       allow.className = "allow";
       allow.textContent = "Allow";
@@ -649,20 +649,20 @@
     connecting: "Connecting to the session…",
     "not attached": "",
     starting: "The session is starting.",
-    idle: "Claude waits for your message.",
-    running: "Claude is working.",
+    idle: "The agent waits for your message.",
+    running: "The agent is working.",
     checking: "A checker is judging a step.",
     tool_call: "A tool call is running.",
     escalated: "The session waits for you: see the card above the stream.",
-    stopped: "No Claude session is running here. Start one with “Start”, or open the recorded history.",
-    failed: "The Claude session ended with an error. “Start” starts a new one.",
+    stopped: "No session is running here. Start one with “Start”, or open the recorded history.",
+    failed: "The session ended with an error. “Start” starts a new one.",
   };
 
   // Shows the session's state and enables exactly the controls that can act in it.
   function onState(state) {
     if (attached && ENDED.includes(state) && !ENDED.includes(sessionState) && sessionState !== "connecting") {
-      // Said in the stream as well: what was queued for Claude is gone with the session.
-      line("turn", `the Claude session ${state === "failed" ? "ended with an error" : "was stopped"}` +
+      // Said in the stream as well: what was queued is gone with the session.
+      line("turn", `the session ${state === "failed" ? "ended with an error" : "was stopped"}` +
         (queuedCount ? `; ${queuedCount} queued message(s) were not delivered` : ""));
     }
     sessionState = state;
@@ -670,7 +670,7 @@
     el("state").className = `state ${state.replace(/\s+/g, "-")}`;
     el("words").textContent = attached ? (STATE_WORDS[state] || "") : "";
     el("start").disabled = !attached || !ENDED.includes(state);
-    el("model").disabled = el("start").disabled;
+    el("model").disabled = !attached;
     el("effort").disabled = el("start").disabled;
     el("interrupt").disabled = !attached || !BUSY.includes(state);
     el("stop").disabled = !attached || ENDED.includes(state);
@@ -702,10 +702,10 @@
     };
   }
 
-  // The models, efforts and permission modes the session's harness offers. The first entry of
-  // the model and the effort ("what the configuration says") stays; a control with nothing to
-  // choose is hidden.
-  function renderChoices(offered) {
+  // The models, efforts and permission modes the session's harness offers, and the model it
+  // runs with. The first entry of the model and the effort ("what the configuration says")
+  // stays; a control with nothing to choose is hidden.
+  function renderChoices(offered, model) {
     const choices = { model: offered?.models, effort: offered?.efforts, "permission-mode": offered?.modes };
     for (const [id, values] of Object.entries(choices)) {
       const select = el(id);
@@ -716,7 +716,18 @@
       select.hidden = !values?.length;
     }
     el("permission").hidden = !offered?.modes?.length;
+    const running = el("model");
+    if (model && ![...running.options].some((option) => option.value === model)) {
+      running.add(new Option(model, model));
+    }
+    running.value = model || "";
+    running.hidden = running.options.length < 2;
   }
+  // A running session changes its model from its next request on; a stopped one is started
+  // with the chosen model.
+  el("model").onchange = () => {
+    if (!ENDED.includes(sessionState)) send("model.set", { model: el("model").value || null });
+  };
 
   // Claude Code's permission mode as the session reports it (`permission_mode.changed`). The
   // select shows the reported mode only: a choice is sent, and the select follows the event
@@ -778,7 +789,7 @@
     const note = document.createElement("p");
     note.className = "muted";
     note.textContent = "As stored in the database: your messages, one line per tool call and " +
-      "Claude's answer, for the turns that have ended. The stream below shows what arrives now.";
+      "the agent's answer, for the turns that have ended. The stream below shows what arrives now.";
     box.appendChild(note);
     for (const turn of turns) {
       const block = document.createElement("div");
@@ -909,7 +920,7 @@
           // An answered question travels as a refusal of the call (D35): it is shown as the
           // answer it is, and the call's "failed" result that follows is left out.
           answeredCalls.add(entry.request.tool_use_id);
-          line("check", "the question was answered; Claude receives the answer as the result of its call", "",
+          line("check", "the question was answered; the agent receives the answer as the result of its call", "",
                { className: "decision allow", text: "answered" }, about);
           break;
         }
@@ -928,7 +939,7 @@
         if (messages.length) {
           const head = document.createElement("p");
           head.className = "muted";
-          head.textContent = `${messages.length} message${messages.length === 1 ? "" : "s"} waiting for Claude:`;
+          head.textContent = `${messages.length} message${messages.length === 1 ? "" : "s"} waiting for the agent:`;
           box.appendChild(head);
           for (const message of messages) {
             const row = document.createElement("p");
@@ -953,7 +964,7 @@
       case "turn.result": {
         // Background tasks still running: Claude Code continues by itself when they end (D158).
         const waiting = params.background_tasks
-          ? `; ${params.background_tasks} background task(s) still running, Claude continues when they finish`
+          ? `; ${params.background_tasks} background task(s) still running, the agent continues when they finish`
           : "";
         line("turn", `turn ended: ${params.subtype || "success"}${waiting}`);
         send("usage.get", {});
@@ -1026,7 +1037,7 @@
       onState(data.snapshot.state);
       renderHonesty(data.snapshot.honesty);
       renderSupervision(data.snapshot.auto_escalate);
-      renderChoices(data.snapshot.capabilities);
+      renderChoices(data.snapshot.capabilities, data.snapshot.model);
       renderPermission(data.snapshot.permission_mode, null);
       limits = data.snapshot.rate_limits || [];
       renderUsage();
@@ -1252,7 +1263,7 @@
     asked.textContent = visible(question);
     const said = document.createElement("div");
     said.className = pending ? "muted" : "md";
-    if (pending) said.textContent = "Claude is answering…";
+    if (pending) said.textContent = "The agent is answering…";
     else said.appendChild(window.caluMarkdown.render(visible(answer)));
     entry.append(asked, said);
     return entry;
@@ -1365,7 +1376,7 @@
   el("steer").onclick = () => message("inject");
   el("interrupt").onclick = () => send("interrupt", {});
   el("stop").onclick = () => {
-    if (window.confirm("Stop the Claude session? The conversation can be continued later; open decisions are cancelled.")) {
+    if (window.confirm("Stop the session? The conversation can be continued later; open decisions are cancelled.")) {
       send("session.stop", {});
     }
   };

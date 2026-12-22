@@ -176,8 +176,10 @@ def test_a_conversation_is_described_in_one_line() -> None:
     label = _conversation_label(row)
     assert label.startswith(f"{herd.age_text(7200)} ago · started with claude · fix the cart ")
     assert len(label.split(" · ")[-1]) == 80 and label.endswith("…")
-    running = herd.ConversationRow("id", 5, "", 1, True)
-    assert _conversation_label(running) == f"{herd.age_text(5)} ago · running · (no message)"
+    running = herd.ConversationRow("id", 5, "", 1, True, agent="Antigravity CLI")
+    assert _conversation_label(running) == (
+        f"{herd.age_text(5)} ago · Antigravity CLI · running · (no message)"
+    )
 
 
 def test_a_folder_with_a_nul_character_is_refused(tmp_path: Path) -> None:

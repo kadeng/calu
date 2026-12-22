@@ -6,9 +6,9 @@ without circular imports.
 """
 
 import re
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ANTHROPIC_HAIKU = "anthropic:claude-haiku-5-5"
 """The model of every role whose model is left blank: the current Haiku on the Anthropic API."""
@@ -68,6 +68,36 @@ Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 ReportVerbosity = Literal["default", "technical", "detailed"]
 """How much Claude reports while it works (`claude.report_verbosity`, `calu.reporting`)."""
+
+
+class AgentConfig(ConfigModel):
+    """The settings every coding agent's section has: whether it may run, and its models."""
+
+    enabled: bool = False
+    """Whether sessions may run on this coding agent. With several choices, VSCode and the web
+    interface ask for one when you start a session. A start on an agent that is not enabled is
+    refused, and so is continuing one of its conversations."""
+    model: str | None = None
+    """The agent's default model, as the agent names it. None leaves the choice to the agent."""
+    models: list[str] = Field(default_factory=list)
+    """The models to choose from: each is a choice of its own when you start a session, and
+    the model selector of a running session lists them. `model` always belongs to them. With
+    an empty list a new session gets `model`, and the selector lists what the agent itself
+    offers. A model typed by name works either way."""
+
+    @model_validator(mode="after")
+    def _offer_the_default(self) -> Self:
+        """Put `model` in front of a list that does not name it.
+
+        This happens when the settings are read and not later: a session replaces `model` by
+        the one it was started with, and the default has to stay on offer then.
+
+        Returns:
+            This section.
+        """
+        if self.models and self.model and self.model not in self.models:
+            self.models = [self.model, *self.models]
+        return self
 
 
 DEFAULT_DENY_READ = (

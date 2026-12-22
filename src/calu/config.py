@@ -1129,8 +1129,10 @@ class Config(ConfigModel):
     context: ContextConfig = Field(default_factory=ContextConfig)
     """What the checkers read as context, and how the conversation is folded."""
     harness: HarnessName = "claude"
-    """Coding harness adapter for new sessions (`calu.harness.registry`); a resumed or forked
-    conversation keeps the harness it started on."""
+    """The coding agent of a new session when several are enabled and nobody chooses one. It has
+    to be one of them: `claude.enabled`, `antigravity.enabled`, `pydantic_ai.enabled`. If only
+    one agent is enabled, sessions run on that one. A resumed or forked conversation keeps the
+    agent it started on."""
     claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
     """The Claude Code session itself: model, effort, permission mode, sandbox."""
     antigravity: AntigravityConfig = Field(default_factory=AntigravityConfig)

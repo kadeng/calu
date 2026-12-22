@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { IdeStatusResult, ModelPreset, ModelRole, SettingRow } from '../../src/bridgeProtocol';
 import {
   PendingEdits,
+  agentRows,
   cardMatches,
   effectiveSearch,
   groupPresets,
@@ -21,6 +22,7 @@ import {
   setupSummary,
   withRowState,
 } from '../../src/shared/settingsView';
+import { rowView } from '../../src/shared/settingsModel';
 
 const presets: ModelPreset[] = [
   { id: 'default', label: "calu's default", group: 'Default', model: '', note: 'Stores no model.' },
@@ -28,6 +30,41 @@ const presets: ModelPreset[] = [
   { id: 'bedrock-haiku', label: 'Bedrock · Haiku', group: 'AWS Bedrock', model: 'bedrock:haiku', note: 'aws' },
   { id: 'anthropic-sonnet', label: 'Anthropic · Sonnet', group: 'Anthropic', model: 'anthropic:sonnet', note: 'key' },
 ];
+
+describe('the Coding agents card', () => {
+  /** The views of some setting rows, looked up by key as the dialog does. */
+  const views = (values: Record<string, unknown>) => (key: string) => {
+    if (!(key in values)) return undefined;
+    const choices = key === 'harness' ? ['claude', 'antigravity', 'pydantic_ai'] : [];
+    return rowView({ key, kind: choices.length ? 'choice' : 'text', choices, type: '', default: '', description: '', value: values[key], is_set: true });
+  };
+
+  it('lists each agent with its switch, its models and which one is the default', () => {
+    const rows = agentRows(
+      views({
+        harness: 'pydantic_ai',
+        'claude.enabled': true,
+        'claude.model': 'opus',
+        'claude.models': [],
+        'antigravity.enabled': false,
+        'antigravity.model': null,
+        'antigravity.models': [],
+        'pydantic_ai.enabled': true,
+        'pydantic_ai.model': 'mistral:flash',
+        'pydantic_ai.models': ['anthropic:haiku', 'mistral:flash'],
+      }),
+    );
+    expect(rows).toEqual([
+      { id: 'claude', label: 'Claude', enabled: true, isDefault: false, models: 'opus' },
+      { id: 'antigravity', label: 'Antigravity', enabled: false, isDefault: false, models: 'its own default model' },
+      { id: 'pydantic_ai', label: 'Pydantic AI', enabled: true, isDefault: true, models: 'mistral:flash, anthropic:haiku' },
+    ]);
+  });
+
+  it('is empty for a calu that has no choice of agents', () => {
+    expect(agentRows(views({ 'claude.model': 'opus' }))).toEqual([]);
+  });
+});
 
 /**
  * Build roles that store the given models.

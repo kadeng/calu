@@ -35,6 +35,7 @@ from calu.ide.access import INVALID_PARAMS
 from calu.web.settings import (
     MARKDOWN,
     MARKDOWN_DEFAULTS,
+    OTHER_MODEL_NAMES,
     ROUTE_CHECKERS,
     _default,
     _kind_of,
@@ -136,7 +137,7 @@ def _kind(key: str, info: Any) -> tuple[str, list[str]]:
         return "json", []
     if key in MARKDOWN:
         return "markdown", []
-    if kind == "text" and key.endswith("model") and key != "claude.model":
+    if kind == "text" and key.endswith("model") and key not in OTHER_MODEL_NAMES:
         return "model", []
     return kind, list(choices)
 
@@ -535,7 +536,7 @@ async def sessions_view(db: Db, workspace: Path, every_host: bool = False) -> di
         `session_json`, those of the workspace first, then the newest first. `stored`: at
         most `STORED_LIMIT` conversations of the workspace, of this host and OS user, those
         that only Claude Code's own transcripts know included, the freshest first, each
-        `{claude_session_id, last_input, turns, age_s, running, outside}`.
+        `{claude_session_id, last_input, turns, age_s, running, outside, agent}`.
 
     Raises:
         psycopg.Error: On database errors.

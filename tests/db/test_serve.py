@@ -944,9 +944,10 @@ async def test_one_server_hosts_sessions_of_all_supported_harnesses(
     """One `calu serve` process starts claude, antigravity, and pydantic_ai sessions per request.
 
     Tests direct `session_requests.file`, `relay_start` (migration 0016), refusal of unknown
-    harness names, and distinct `sessions.harness` rows written in PostgreSQL.
+    harness names and of harnesses that are not enabled, and distinct `sessions.harness` rows
+    written in PostgreSQL.
     """
-    from calu import servers
+    from calu import admin, servers
     from calu.harness import registry as harness_registry
     from calu.protocol.messages import RelayStartParams
 
@@ -955,6 +956,7 @@ async def test_one_server_hosts_sessions_of_all_supported_harnesses(
         base.name = harness_name
         base.agent_name = harness_name
         base.product_name = harness_name
+        base.settings = harness_registry.get(harness_name).settings
         return base
 
     by_name = {name: _named_fake(name) for name in harness_registry.known()}
@@ -1004,12 +1006,16 @@ async def test_one_server_hosts_sessions_of_all_supported_harnesses(
             assert done_claude.session_id is not None
 
             # 2. Start a 'pydantic_ai' session on the SAME server via session_requests.file.
-            done_pai = await ask(
-                owner,
-                SessionRequest(
-                    hostname=HOST, os_user=USER, directory=str(ws_pai), harness="pydantic_ai"
-                ),
+            # The server refuses it until it is enabled, and reads the setting at each start.
+            wanted_pai = SessionRequest(
+                hostname=HOST, os_user=USER, directory=str(ws_pai), harness="pydantic_ai"
             )
+            off = await ask(owner, wanted_pai)
+            assert off.state == "failed"
+            assert "`calu config set pydantic_ai.enabled true`" in off.message
+            await admin.set_setting(owner, "pydantic_ai.enabled", True)
+            await admin.set_setting(owner, "antigravity.enabled", True)
+            done_pai = await ask(owner, wanted_pai)
             assert done_pai.state == "started", done_pai.message
             assert done_pai.session_id is not None
 

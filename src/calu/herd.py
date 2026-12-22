@@ -579,6 +579,10 @@ class ConversationRow:
     outside: bool = False
     """Whether the conversation was started with `claude` itself and calu has no record of
     it (D209): it is read from Claude Code's transcript, and none of its steps was checked."""
+    agent: str = ""
+    """The coding agent it runs on and stays on, by its name for people, e.g. "Claude Code", or
+    by the stored name if this calu does not know the agent; "" from `conversations` and
+    `with_transcripts`, which do not know it."""
 
     def line(self, width: int = 100) -> str:
         """Return the conversation as one terminal line.
@@ -912,14 +916,20 @@ async def stored_conversations(
     kept = {transcript.session_id for transcript in found}
 
     def filled(row: ConversationRow) -> ConversationRow:
-        """Give a conversation of calu's without a stored message its transcript's last one.
+        """Name a conversation's agent, and give one without a stored message its last one.
 
         Args:
             row: A listed conversation.
 
         Returns:
-            The row, with `last_input` from the transcript where calu stored none.
+            The row, with `agent`, and with `last_input` from the transcript where calu
+            stored none.
         """
+        # Another version of calu that writes to this database may know other agents.
+        name = known.get(row.claude_session_id, "claude")
+        if name in harness_registry.known():
+            name = harness_registry.get(name).product_name
+        row = dataclasses.replace(row, agent=name)
         if row.outside or row.last_input or row.claude_session_id not in kept:
             return row
         return dataclasses.replace(row, last_input=own_words(last_input(row.claude_session_id)))

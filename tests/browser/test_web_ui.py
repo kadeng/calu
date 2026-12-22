@@ -334,10 +334,10 @@ async def test_the_settings_page_shows_one_pane_searches_all_and_says_what_is_un
             await page.click("#st-discard")
             assert await page.input_value("[name=escalation_timeout_s]") == "3600"
             await page.fill("[name=store_failures_before_stop]", "4")
-            await page.get_by_role("link", name="Session", exact=True).click()
+            await page.get_by_role("link", name="Claude Code", exact=True).click()
             await page.locator(".st-row[data-field='claude.use_bedrock'] .st-switch").click()
             assert await page.inner_text("#st-dirty-count") == "2"
-            assert "Session, Escalation and routing" in await page.inner_text("#st-save")
+            assert "Claude Code, Escalation and routing" in await page.inner_text("#st-save")
             assert await page.locator(".st-nav .st-dot:visible").count() == 2
             await page.click("#st-discard")
             assert not await page.is_visible("#st-save")

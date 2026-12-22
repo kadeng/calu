@@ -1,12 +1,13 @@
 /**
- * The six cards on top of the settings dialog: Setup, Models, Checkers, Honesty, Temporary
- * rules and Spectator mode. Each
+ * The seven cards on top of the settings dialog: Setup, Coding agents, Models, Checkers,
+ * Honesty, Temporary rules and Spectator mode. Each
  * `render…Card` function builds a fresh `<section class="card">` from the last `data` message;
  * the dialog replaces the old card with it (and gives the focus back by `data-testid`).
  * Runs in the webview. The cards never keep data of their own: what must survive a rebuild
  * (open/closed, the preset waiting for "Apply", error texts) is in `CardState`.
  *
  *     Setup     findings ─► rows with fix buttons ─► fix {action} / runStatus
+ *     Coding agents  one switch per agent, the default ─► host.commit("claude.enabled" …, "harness")
  *     Models    preset cards ─► confirm bar ─► setAllModels;  per role ─► setRoleModel;
  *               Claude Code's model, effort, Bedrock ─► host.commit (an ordinary `set`)
  *     Checkers  one row per checker ─► editChecker {name}
@@ -20,6 +21,7 @@ import type { SettingsData, SettingsWebviewMessage } from '../src/shared/setting
 import { EDITOR_SETTINGS, editorValue } from '../src/shared/editorSettings';
 import type { SettingsRowView } from '../src/shared/settingsModel';
 import {
+  agentRows,
   groupPresets,
   HONESTY_LINKS,
   modeSentences,
@@ -36,7 +38,7 @@ import { add, button, el, icon, modelPicker, rich, wireRadios, type IconName } f
 import { presetChoices } from './settingsRows';
 
 /** Ids of the cards (also their navigation ids: the section element has the id `sec-<id>`). */
-export const CARD_IDS = ['setup', 'models', 'checkers', 'honesty', 'rules', 'spectator'] as const;
+export const CARD_IDS = ['setup', 'agents', 'models', 'checkers', 'honesty', 'rules', 'spectator'] as const;
 /** Id of a card. */
 export type CardId = (typeof CARD_IDS)[number];
 
@@ -519,6 +521,50 @@ function renderPerRole(parts: ReturnType<typeof modelParts>, state: CardState, h
   });
   add(details, add(el('div', 'table-scroll'), add(table, body)));
   return details;
+}
+
+/**
+ * Build the Coding agents card: one switch per agent with its models, and the default agent.
+ *
+ * @param state The card state (`errors.agents`).
+ * @param host The dialog; each control stores its setting with `host.commit`.
+ * @returns The card, or `null` if calu has no setting `harness`.
+ */
+export function renderAgentsCard(state: CardState, host: CardHost): HTMLElement | null {
+  const agents = agentRows((key) => host.view(key));
+  if (agents.length === 0) return null;
+  const section = card('agents', 'Coding agents', 'What a session can run on. With more than one agent or model to choose from, calu asks when you start a session.');
+  for (const agent of agents) {
+    const id = `agent-${agent.id}`;
+    const toggle = el('input', 'switch', '', { type: 'checkbox', role: 'switch', id, testid: id, 'aria-describedby': `${id}-models` });
+    toggle.checked = agent.enabled;
+    toggle.addEventListener('change', () => host.commit(`${agent.id}.enabled`, toggle.checked));
+    add(
+      section,
+      add(
+        el('div', 'switch-line'),
+        toggle,
+        add(
+          el('div'),
+          el('label', 'field-label', agent.label, { for: id }),
+          el('div', 'sub-lead', `Models: ${agent.models}`, { id: `${id}-models` }),
+          button('Choose its models', 'btn link', () => host.reveal(`${agent.id}.models`), { testid: `${id}-link`, 'aria-label': `Choose the models of ${agent.label}` }, 'arrow'),
+        ),
+      ),
+    );
+  }
+  const standard = el('select', 'select', '', { id: 'agent-default', testid: 'agent-default' });
+  for (const agent of agents) standard.appendChild(new Option(agent.label, agent.id, false, agent.isDefault));
+  standard.addEventListener('change', () => host.commit('harness', standard.value));
+  // With one enabled agent the default does not matter: sessions run on that one.
+  const off = agents.filter((agent) => agent.enabled).length === 1 ? undefined : agents.find((agent) => agent.isDefault && !agent.enabled);
+  add(
+    section,
+    add(el('div', 'field-grid'), add(el('div', 'field'), el('label', 'field-label', 'Default agent', { for: 'agent-default' }), standard)),
+    off ? el('p', 'notice', `${off.label} is the default but not enabled. A session started without choosing an agent is refused.`, { testid: 'agent-default-off' }) : null,
+    cardError('agents', state),
+  );
+  return section;
 }
 
 /**

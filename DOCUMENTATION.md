@@ -230,9 +230,9 @@ calu doctor --keys               # asks each provider whether its key is accepte
 ### Step 3b: set up one or more coding harnesses
 
 Configure whichever harness(es) you plan to run. You don't have to commit to one per
-machine or per server — a single `calu serve` runs sessions of all configured harnesses
-side by side, and you choose the harness per session (`--harness`, the web dialog, or
-`calu config set harness <name>`).
+machine or per server — a single `calu serve` runs sessions of all enabled harnesses side by
+side. Only Claude Code is enabled at first. [Choosing a harness](#coding-harnesses) says how
+to enable the others and how to pick one for a session.
 
 Only Claude Code can run as another user than Calu. With `calu serve --sudo`, the root
 arrangement, a session on one of the other two is refused, so install Calu for your own user
@@ -281,8 +281,9 @@ the other's file.
    rules and checkers decide. The second is `agy`'s own permission request, which Calu
    answers with yes only for a call the hook has approved. If the hook ever fails to run,
    the call is refused.
-3. **Optional defaults:**
+3. **Enable it, with optional defaults:**
    ```bash
+   calu config set antigravity.enabled true
    calu config set antigravity.model gemini-helium-low
    calu config set antigravity.effort low
    ```
@@ -332,8 +333,9 @@ the other's file.
 
    A project's network policy goes first: `full` opens the network, `none` closes it.
    `proxy` closes it too, because this harness has no proxy that could filter.
-4. **Optional defaults & start:**
+4. **Enable it, set optional defaults, and start:**
    ```bash
+   calu config set pydantic_ai.enabled true
    calu config set pydantic_ai.model mistral:mistral-5-flash
    calu config set pydantic_ai.effort low
    calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
@@ -453,20 +455,47 @@ can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
 | `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `--user`/`--sudo`, `/btw`, or code questions yet. |
 | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. No subagents, MCP servers, `/btw`, or `--user`/`--sudo` yet. |
 
-**Choosing a harness for a session**
+**Which harnesses and models there are to choose from**
 
-- **CLI:** pass `--harness claude|antigravity|pydantic_ai` to `calu start` or `calu run`:
+Three settings per harness decide what you can pick, globally or for one project. In VSCode
+they're on the **Coding agents** card of the settings, in the web interface under **Agents and
+models**.
+
+| Setting | Meaning |
+|---|---|
+| `claude.enabled`, `antigravity.enabled`, `pydantic_ai.enabled` | Whether sessions may run on this harness. Only `claude.enabled` is on by default. |
+| `<harness>.model` | The model a session gets if you don't pick one. |
+| `<harness>.models` | The models to pick from, besides `model`. |
+
+For example, this offers Claude Code, Mistral, and a model on Fireworks:
+
+```bash
+calu config set pydantic_ai.enabled true
+calu config set pydantic_ai.model mistral:mistral-5-flash
+calu config add pydantic_ai.models fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b
+```
+
+A harness that isn't enabled never runs: Calu refuses the start, whichever client asks, and
+also refuses to continue a conversation that ran on it. `models` isn't a limit in that way. It
+decides what's on offer, and a model you type by name still works.
+
+**Choosing for a session**
+
+- **VSCode, the chat pane, and the web interface** ask when you start a session, but only if
+  there's more than one choice. The default comes first. In a running session, the model
+  selector below the message box switches between the models of that session's harness, and
+  Calu's own agent can change providers in the middle of a conversation.
+- **The command line** never asks. Without `--harness` it takes the only enabled harness, or
+  the one in the setting `harness` if there are several:
   ```bash
-  calu start ~/projects/api --harness claude
+  calu start ~/projects/api
   calu start ~/projects/web --harness antigravity --model gemini-helium-low
   calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
   ```
-- **Web interface:** pick the harness in the **New session** dialog (`/start`).
-- **IDE / Relay:** `ide.start` and `relay.start` accept an optional `harness` field.
-- **Default:** `calu config set harness <name>` (globally or with `--project <name>`) sets
-  the default when a session doesn't specify `--harness`.
-- **Resume and fork:** a resumed, continued, or forked conversation always stays on the
-  harness it originally started on, even if you later change `config.harness`.
+- **A resumed, continued, or forked conversation** stays on the harness it started on.
+- **PyCharm and the Android app** don't ask yet and take the default.
+- **Your own client** can send `harness` and `model` with `ide.start` or `relay.start`.
+  `ide.agents` lists the choices.
 
 **Claude Code stays unchanged on `claude`.** When a session uses `claude`, Calu runs the
 real `claude` binary, so models, tools, skills, subagents, slash commands, plugins, MCP

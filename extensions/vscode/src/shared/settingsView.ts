@@ -15,7 +15,43 @@
 
 import type { IdeStatusResult, ModelPreset, ModelRole, SettingRow } from '../bridgeProtocol';
 import type { ServerHelp } from './serverCommand';
-import { setupItems, type FixAction } from './settingsModel';
+import { sectionLabel, setupItems, type FixAction, type SettingsRowView } from './settingsModel';
+
+// ------------------------------------------------------------------ coding agents
+
+/** One coding agent of the "Coding agents" card. */
+export interface AgentRow {
+  /** Its name in calu's settings, which is also its settings section, e.g. "pydantic_ai". */
+  id: string;
+  /** Its name for people. */
+  label: string;
+  enabled: boolean;
+  /** True for the agent a new session gets when nobody chooses. */
+  isDefault: boolean;
+  /** Its default model and the further ones on offer, e.g. "opus, haiku". */
+  models: string;
+}
+
+/**
+ * Collect what the "Coding agents" card shows.
+ *
+ * @param view Returns the view of a setting row, or `undefined` for a key calu did not list.
+ * @returns One row per agent the setting `harness` allows; empty for a calu without it.
+ */
+export function agentRows(view: (key: string) => SettingsRowView | undefined): AgentRow[] {
+  const standard = view('harness');
+  return (standard?.choices ?? []).map((id) => {
+    const more = view(`${id}.models`)?.value;
+    const names = [view(`${id}.model`)?.value, ...(Array.isArray(more) ? more : [])].filter((name) => typeof name === 'string' && name !== '');
+    return {
+      id,
+      label: sectionLabel(id),
+      enabled: view(`${id}.enabled`)?.value === true,
+      isDefault: standard?.value === id,
+      models: [...new Set(names)].join(', ') || 'its own default model',
+    };
+  });
+}
 
 // ------------------------------------------------------------------ model presets
 

@@ -65,6 +65,7 @@ export const GENERAL_SECTION = 'general';
 
 /** Words that keep their spelling in labels. */
 const LABEL_WORDS: Record<string, string> = {
+  ai: 'AI',
   id: 'ID',
   ids: 'IDs',
   url: 'URL',
