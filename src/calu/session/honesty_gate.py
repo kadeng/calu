@@ -835,7 +835,7 @@ def _keep_honesty(
     step: Step,
     decided: Decided,
     expected: str | None,
-    contracts: list[ContractChange] | None = None,
+    edit: dependents.EditChanges,
 ) -> None:
     """Remember what a step changes in the honesty state if its tool call succeeds.
 
@@ -851,6 +851,10 @@ def _keep_honesty(
     54). Such a definition is left out and named in the log only. A removed or renamed
     definition and a module's code that runs at import are always kept.
 
+    The checker names a definition there also when only its body changed. That is kept too
+    (`PendingHonesty.unchanged`), with the file's texts before and after the edit, so that
+    the next honesty review does not ask the same question again (`_keep_answers`).
+
     Marks are taken from the honesty checker's run alone (`Checker.judges_honesty`,
     agent/records/PLAN.md D224); marks in the answer of any other checker are ignored. An edit
     verifies its file only if the honesty checker judged it and every checker of the route
@@ -863,8 +867,8 @@ def _keep_honesty(
         decided: The gate's decision with the checkers' answers.
         expected: For an edit, the SHA-256 `HonestyState.expect_edit` computed before the
             checkers judged it; None otherwise.
-        contracts: For an edit, the definitions whose signature or doc comment it changes
-            (`_contract_changes`); None or [] otherwise.
+        edit: For an edit, the file's texts and the definitions whose signature or doc
+            comment it changes (`dependents._edit_changes`); empty otherwise.
     """
     if session.config.honesty.mode == "off" or not step.tool_use_id:
         return
@@ -892,22 +896,22 @@ def _keep_honesty(
     )
     if not marks and edit_path is None and not decided.clean_commit:
         return
-    followed = list(contracts or [])
-    if checked and followed:
+    followed = list(edit.contracts)
+    same: list[ContractChange] = []
+    unchanged = frozenset[str]()
+    if checked:
         # The honesty checker of this edit may say that a changed signature or docstring
         # leaves the unit's contract as it was (the owner, requirement 54): the code that
         # uses such a unit keeps its honesty status. An edit touches one file, so the
         # definition's name identifies it.
-        kept = {
+        unchanged = frozenset(
             mark.symbol
             for checker, run in decided.runs
             if checker.judges_honesty
             for mark in run.decision.contract_unchanged
-        }
-        same = [change for change in followed if change.qualname in kept and change.after]
+        )
+        same = [change for change in followed if change.qualname in unchanged and change.after]
         followed = [change for change in followed if change not in same]
-    else:
-        same = []
     if checked and edit_path is not None:
         followed += dependents._named_contracts(session, edit_path, decided.runs)
     session._run_state.call(step.tool_use_id).honesty = PendingHonesty(
@@ -920,6 +924,8 @@ def _keep_honesty(
         contracts=followed,
         same_contracts=[change.cause for change in same],
         marks_root=honesty_states._step_root(session, step) if marks else None,
+        texts=(edit.before, edit.after) if checked and edit.after else None,
+        unchanged=unchanged,
     )
 
 
@@ -1167,15 +1173,62 @@ async def _record_checked(session: Session, pending: PendingHonesty) -> None:
     (`_apply_record`) after them.
 
     Side effects: those of `_judge_dependents`, if `pending.contracts` is not empty,
-    and of `_apply_record`. Never raises.
+    of `_apply_record` and of `_keep_answers`. Never raises.
 
     Args:
         session: The session.
         pending: What to apply, with the contract changes of the edit.
     """
-    if pending.contracts:
-        await dependents._judge_dependents(session, pending.contracts)
+    recorded = not pending.contracts or await dependents._judge_dependents(
+        session, pending.contracts
+    )
     await _apply_record(session, pending)
+    await _keep_answers(session, pending, recorded)
+
+
+async def _keep_answers(session: Session, pending: PendingHonesty, recorded: bool) -> None:
+    """Tell the unit ledger which contract questions the check of an edit has answered.
+
+    The honesty checker of an edit says for each changed definition whether its contract
+    changed. For a changed one, the code that uses it is recorded by now. So the next
+    review need not ask about either. It would ask a second time otherwise, and without
+    the edit in front of it, a model often takes a caller that was adapted to a new
+    signature for one with a changed contract (requirement 123).
+
+    A definition that the edit changed and the checker did not name is no answer: the
+    review asks about it.
+
+    Side effects: `UnitLedger.note_edit`. Does nothing with `honesty.judging` "edits", for
+    an edit that did not verify its file, such as one with a dishonest unit, and for a file
+    whose content is another one by now. Never raises.
+
+    Args:
+        session: The session.
+        pending: The applied record of an edit.
+        recorded: Whether the code that uses the units of `pending.contracts` was looked up
+            and recorded.
+    """
+    if pending.texts is None or pending.edit_path is None or pending.expected_sha256 is None:
+        return
+    if not review_runs._judges_units(session):
+        return
+    answered = set(pending.unchanged)
+    if recorded:
+        answered |= {change.qualname for change in pending.contracts if change.after}
+    answered.discard("")
+    try:
+        state = honesty_states._known_state(session, pending.edit_path)
+        if (
+            answered
+            and state is not None
+            and await anyio.to_thread.run_sync(
+                state.verified_at, pending.edit_path, pending.expected_sha256
+            )
+        ):
+            session._unit_ledger.note_edit(state.key(pending.edit_path), *pending.texts, answered)
+    except Exception:
+        # Without the answers the review asks again; nothing is lost.
+        log.exception("keeping the contract answers of an edit failed")
 
 
 async def _apply_record(session: Session, pending: PendingHonesty) -> None:

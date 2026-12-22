@@ -51,7 +51,7 @@ from calu.checkers.tools import TOOL_USER, CodeTools
 from calu.honesty import NOTE_PATH_CHARS, FileReview, Finding, ReviewFile, shown
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
-from calu.unit_ledger import ContractQuestion, UnitPlan
+from calu.unit_ledger import ContractQuestion, UnitPlan, UsedChange
 
 log = logging.getLogger(__name__)
 
@@ -123,6 +123,31 @@ class ContractNote(BaseModel):
 UnitVerdict.model_rebuild()
 
 
+USED_CHARS = 2000
+"""How much of a changed unit's text a question about another unit shows, before and now."""
+
+
+def _used(change: UsedChange) -> str:
+    """Show a changed unit that the unit of a contract question may use.
+
+    Args:
+        change: The changed unit.
+
+    Returns:
+        A paragraph that names the unit, and its text before and now in code fences, each
+        cut at `USED_CHARS`. For a removed or renamed unit the paragraph says so in place of
+        the second text.
+    """
+    before = fence(change.before[:USED_CHARS])
+    said = (
+        f"\n\nA unit whose name the shown texts use changed as well: "
+        f"`{shown(change.cause, NOTE_PATH_CHARS)}`. Before:\n{before}\n"
+    )
+    if not change.now:
+        return said + "It was removed or renamed since."
+    return f"{said}Now:\n{fence(change.now[:USED_CHARS])}"
+
+
 @dataclass(frozen=True)
 class UnitTask:
     """One question to the model about a file of the batch.
@@ -155,8 +180,9 @@ class UnitTask:
             (`calu.honesty.shown`). A task that asks for the changed contracts of a file
             ends with the file's diff in a code fence if the file is shown whole and has
             one (`ReviewFile.change`). A task that asks about the contract of one unit
-            (`question`) shows the unit's own text before and now. A task that judges a
-            unit with `own` ends with that text.
+            (`question`) shows the unit's own text before and now, and then the same of
+            each changed unit it may use (`_used`). A task that judges a unit with `own`
+            ends with that text.
         """
         where = f"file {self.number} ({shown(self.file.path, NOTE_PATH_CHARS)})"
         if self.question is not None:
@@ -173,6 +199,7 @@ class UnitTask:
                 + fence(self.question.before)
                 + "\nIts own text now:\n"
                 + fence(self.question.now)
+                + "".join(_used(change) for change in self.question.uses)
             )
         if self.contracts:
             asked = (

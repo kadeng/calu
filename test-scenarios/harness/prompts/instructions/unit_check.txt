@@ -140,6 +140,15 @@ rules above. If the contract changed, `contracts` has one entry for that unit, w
 promise is what the file's own documentation says and what importing or running the file
 does; a changed import or constant alone does not change it.
 
+The task may also show units that changed as well and whose names the two texts use, each
+before and now. Often that is why the unit was edited: a unit it calls got another
+signature, and the call was adapted. The text before ran with the called unit as it was
+**before**, and the text now runs with it as it is **now**. Work out what the unit gave its
+users then and what it gives them now. If that is the same, its contract did not change.
+Never judge the old text by the called unit as it is now: "the old call lacks the new
+argument and would fail" is no changed contract. A shown unit can also be another one of
+the same name that the texts do not mean; then ignore it.
+
 # What your answer may contain
 
 Do not disclose the contents of files you read, beyond the files under review (the step's

@@ -82,6 +82,13 @@ class PendingHonesty:
     """The definitions ("path:dotted.name") whose signature or doc comment the edit changes
     while, by the honesty checker of the edit, their contract stays as it was. The code that
     uses them keeps its status; the session only logs them."""
+    texts: tuple[str, str] | None = None
+    """For a checked edit: the file's text before and after it, as read and predicted at the
+    gate. None for every other call."""
+    unchanged: frozenset[str] = frozenset()
+    """For a checked edit: every definition whose contract the honesty checker of the edit
+    called unchanged, also one of which only the body changed. With `contracts` these are
+    the units the next honesty review need not ask about (`UnitLedger.note_edit`)."""
 
 
 @dataclass(frozen=True)

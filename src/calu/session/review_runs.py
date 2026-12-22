@@ -56,8 +56,8 @@ from calu.session import (
     honesty_states,
 )
 from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, _add_changes, log
-from calu.unit_ledger import UnitChange, UnitPlan
-from calu.unit_texts import own_texts, variants
+from calu.unit_ledger import JudgedEdit, UnitChange, UnitPlan
+from calu.unit_texts import OutlineUnit, UnitText, own_texts, variants
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -832,6 +832,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     with dlog.timed("honesty: review: waiting for the honesty state, trust and plan"):
         async with session._honesty_lock:
             await honesty_gate._refresh_trust(session)
+            edits_read = session._unit_ledger.noted
             plan = await anyio.to_thread.run_sync(
                 partial(_review_plan, session),
                 honesty_gate._take_written(session),
@@ -910,7 +911,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             with dlog.timed("honesty: review: units of the changed files (outline)"):
                 unit_plans: dict[str, UnitPlan] = {}
                 if _judges_units(session):
-                    unit_plans = await _unit_plans(session, plan.files)
+                    unit_plans = await _unit_plans(session, plan.files, edits_read)
                 else:
                     # Read now, not from `cfg`: the settings may have changed since the
                     # review began, and `_judges_units` decided from the present ones.
@@ -1116,13 +1117,75 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
     return bool(_recheck_ids(session) - before), failed
 
 
-async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str, UnitPlan]:
+async def _judged_edits(
+    session: Session,
+    files: Sequence[ReviewFile],
+    outlines: Mapping[str, tuple[list[OutlineUnit], list[OutlineUnit]]],
+    until: int,
+) -> dict[str, list[tuple[dict[str, UnitText], dict[str, UnitText], frozenset[str]]]]:
+    """Take the edits the gate judged from the ledger and cut their texts into units.
+
+    Most edits begin at the settled content or end at the content the review read, whose
+    outlines are known. codalu is asked for the others (`codalu_link._outlines_of`).
+
+    Side effects: `UnitLedger.take_edits` for each file with an outline; may ask codalu.
+
+    Args:
+        session: The session.
+        files: The files of the review.
+        outlines: Path -> the units of the text read and of the earlier text.
+        until: `UnitLedger.noted` before the review read the files.
+
+    Returns:
+        Path -> for each edit, oldest first, the file's units before it, after it, and the
+        names it answers for. An edit with a text codalu does not outline is left out: the
+        review asks about the units it changed.
+    """
+    edits: dict[str, list[JudgedEdit]] = {}
+    known: dict[str, dict[str, list[OutlineUnit]]] = {}
+    for file in files:
+        if file.path not in outlines:
+            continue
+        taken = session._unit_ledger.take_edits(file.path, until)
+        if not taken:
+            continue
+        edits[file.path] = taken
+        now, before = outlines[file.path]
+        known[file.path] = {file.text if file.whole else file.content: now}
+        if file.earlier is not None:
+            known[file.path][file.earlier] = before
+    missing = {
+        path: [text for text in texts if text not in known[path]]
+        for path, taken in edits.items()
+        if (texts := dict.fromkeys(text for edit in taken for text in (edit.before, edit.after)))
+    }
+    for path, found in (await codalu_link._outlines_of(session, missing)).items():
+        known[path].update(found)
+    return {
+        path: [
+            (
+                own_texts(edit.before, known[path][edit.before]),
+                own_texts(edit.after, known[path][edit.after]),
+                edit.answered,
+            )
+            for edit in taken
+            if edit.before in known[path] and edit.after in known[path]
+        ]
+        for path, taken in edits.items()
+    }
+
+
+async def _unit_plans(
+    session: Session, files: Sequence[ReviewFile], until: int = 0
+) -> dict[str, UnitPlan]:
     """Plan the review of each file that has an outline, unit by unit.
 
     `agent/records/notes/unit-graph-design.md`, sections 2 and 3: the text the review
     read and the text of the file's settled content (`ReviewFile.earlier`) are outlined.
     Both are cut into own texts (`calu.unit_texts.own_texts`), and the ledger says which
-    units need an honesty task and which a contract question (`UnitLedger.plan`).
+    units need an honesty task and which a contract question (`UnitLedger.plan`). A
+    question that the check of an edit answered is not asked again (`_judged_edits`), and
+    each other question shows the changed units it may be about (`UnitLedger.with_uses`).
 
     The outlines come from codalu (`codalu_link._outlines`): where the session uses it
     (`honesty.codalu.mode` is not "off", and the program is installed) and it
@@ -1141,6 +1204,8 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     Args:
         session: The session.
         files: The files of the review, from a plan made with `from_settled`.
+        until: `UnitLedger.noted` before the review read the files. An edit the gate judged
+            later belongs to the next review.
 
     Returns:
         Path -> the plan of each file that has one.
@@ -1149,9 +1214,10 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     whole: dict[str, list[str]] = {}
     try:
         by_codalu = await codalu_link._outlines(session, files)
+        edits = await _judged_edits(session, files, by_codalu, until)
     except Exception:
         log.warning("outlining files with codalu failed", exc_info=True)
-        by_codalu = {}
+        by_codalu, edits = {}, {}
     for file in files:
         try:
             text = file.text if file.whole else file.content
@@ -1179,6 +1245,7 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
                 units,
                 held,
                 known_honest=file.contracts_only,
+                edits=edits.get(file.path, ()),
             )
         except Exception as exc:
             log.warning("naming the units of %s failed", file.path, exc_info=True)
@@ -1190,7 +1257,7 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
         f"honesty: review: {len(found)} of {len(files)} file(s) are judged unit by unit"
         + (f"; judged whole: {reasons}" if reasons else "")
     )
-    return found
+    return session._unit_ledger.with_uses(found)
 
 
 async def _follow_units(

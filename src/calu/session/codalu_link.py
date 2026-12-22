@@ -24,7 +24,7 @@ checkout. It does not raise.
 """
 
 import os
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -440,6 +440,11 @@ def _with_carried(root: Path, impact: Impact) -> Impact:
     return replace(impact, sites=(*impact.sites, *added)) if added else impact
 
 
+LOOKUPS_TRIED = 5
+"""How often one lookup asks codalu for a unit's users while files keep changing. One round
+takes well under a second, and an agent writes every few seconds."""
+
+
 async def _users(
     session: Session, checkout: Checkout, ledger: ViewLedger, change: ContractChange
 ) -> tuple[Impact | None, Swept | None]:
@@ -456,10 +461,13 @@ async def _users(
 
     The model is shown lines read from disk. To know that these are the lines codalu
     reported the sites on, the present view is brought up to date a second time after the
-    read: another view means the disk changed in between, and then the model is not asked.
+    read. Another view means that something changed in between, which is common: the agent
+    goes on writing while a review looks up users. Then codalu is asked again, up to
+    `LOOKUPS_TRIED` times, until the view holds still or gives the same places on the same
+    lines as the time before.
 
-    Side effects: those of `ViewLedger.present`, twice when a sweep is due; reads the
-    files of the unknown sites; model calls (`Sweep.triage`), made without the ledger's
+    Side effects: those of `ViewLedger.present`, at least twice when a sweep is due; reads
+    the files of the unknown sites; model calls (`Sweep.triage`), made without the ledger's
     lock, so that other requests of the session do not wait for the model.
 
     Args:
@@ -476,26 +484,33 @@ async def _users(
     Raises:
         CodaluError: A request to codalu failed.
     """
+    unit = Unit(change.path, change.qualname, change.line)
     async with ledger.lock:
         present = await ledger.present()
-        unit = Unit(change.path, change.qualname, change.line)
-        impact = await lookups.impact(ledger, present, unit)
-        if impact is not None:
-            impact = _within_language(impact)
-            impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
-        if impact is None or not session.config.honesty.dependents_judge:
-            return impact, None
-        if _by_convention(change, impact):
-            return impact, None
-        undecided = impact.undecided()
-        if not undecided:
-            return impact, None
-        # The model has to know what the unit's class inherits from: a place whose object
-        # is declared as one of those classes may well use the unit.
-        lineage = await lookups.lineage(ledger, present, impact.target)
-        paths = {site.path for site in undecided}
-        lines = await anyio.to_thread.run_sync(_read_lines, checkout.root, paths)
-        if await ledger.present() != present:
+        impact: Impact | None = None
+        read: tuple[list[Site], dict[str, list[str]]] | None = None
+        for _attempt in range(LOOKUPS_TRIED):
+            impact = await lookups.impact(ledger, present, unit)
+            if impact is not None:
+                impact = _within_language(impact)
+                impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
+            if impact is None or not session.config.honesty.dependents_judge:
+                return impact, None
+            if _by_convention(change, impact):
+                return impact, None
+            undecided = impact.undecided()
+            if not undecided:
+                return impact, None
+            # The model has to know what the unit's class inherits from: a place whose
+            # object is declared as one of those classes may well use the unit.
+            lineage = await lookups.lineage(ledger, present, impact.target)
+            paths = {site.path for site in undecided}
+            lines = await anyio.to_thread.run_sync(_read_lines, checkout.root, paths)
+            looked, present = present, await ledger.present()
+            if present == looked or (undecided, lines) == read:
+                break
+            read = (undecided, lines)
+        else:
             return impact, Swept(problem="the files changed while the places were read")
     target = Target(impact.target, change.path, change.before, change.after, lineage)
     return impact, await _sweeper(session).triage(target, undecided, lines.get)
@@ -969,4 +984,49 @@ async def _outlines(
             were = [] if file.earlier is None else before.get(local)
             if units is not None and were is not None:
                 found[file.path] = (units, were)
+    return found
+
+
+async def _outlines_of(
+    session: Session, texts: Mapping[str, Sequence[str]]
+) -> dict[str, dict[str, list[OutlineUnit]]]:
+    """Outline texts that files had at some moment, such as between two edits.
+
+    Side effects: those of `_ledger` and `ViewLedger.present`; derives one view per text; a
+    failure is noted (`_failed`) and costs the texts of that checkout their outlines.
+
+    Args:
+        session: The session.
+        texts: Path, as a review names it -> the texts of that file to outline.
+
+    Returns:
+        Path -> text -> its units. A text is missing where `_outlines` would leave out its
+        file.
+    """
+    by_checkout: dict[Path, tuple[Checkout, list[tuple[str, str]]]] = {}
+    for path in texts:
+        if texts[path]:
+            checkout, local = dependents._checkout_path(session, path)
+            by_checkout.setdefault(checkout.root, (checkout, []))[1].append((path, local))
+    found: dict[str, dict[str, list[OutlineUnit]]] = {}
+    for checkout, entries in by_checkout.values():
+        ledger = await _ledger(session, checkout)
+        if ledger is None:
+            continue
+        try:
+            async with ledger.lock:
+                present = await ledger.present()
+                for path, local in entries:
+                    if (
+                        not ledger.reads(local)
+                        or await lookups.outline(ledger, present, local) is None
+                    ):
+                        continue
+                    for text in texts[path]:
+                        async with ledger.derived(present, {local: text}) as view:
+                            units = await lookups.outline(ledger, view, local)
+                        if units is not None:
+                            found.setdefault(path, {})[text] = units
+        except CodaluError as exc:
+            await _failed(session, checkout, exc)
     return found

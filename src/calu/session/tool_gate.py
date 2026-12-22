@@ -24,7 +24,6 @@ from calu.checkers.render import changed_lines, edited_file, safe_name
 from calu.checkers.shell import parse_command
 from calu.checkouts import Checkout, run_paths, worktree_name
 from calu.context import StepRecord
-from calu.dependents import ContractChange
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
 from calu.gate import GATE_BUDGET_S, Decided, PendingNarration, unrecorded
@@ -682,7 +681,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
     pending = PendingNarration(session._run_state.claude_outputs.pop(step.agent_id, []))
     step_id: int | None = None
     expected: str | None = None
-    contracts: list[ContractChange] = []
+    edit = dependents.EditChanges()
     try:
         await _refresh_checkouts(session)
         own = await anyio.to_thread.run_sync(session.step_checkouts, step)
@@ -709,7 +708,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
         step.generated = await anyio.to_thread.run_sync(session.gate.generated_named, step)
         step_id = await session.recorder.add_step(step)
         expected = await dependents._expect_edit(session, step)
-        contracts = await dependents._contract_changes(session, step)
+        edit = await dependents._edit_changes(session, step)
         configuration._follow_temporary_rules(session)
         decided = await session.gate.decide(step, pending)
     except Exception as exc:
@@ -723,7 +722,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
         # A command that writes code or configuration outside its checkouts takes the
         # global lock exclusively (D276); the mark holds for a later take in `ask` too.
         session.locks.mark_writes_outside(step)
-    await _note_honesty(session, step, decided, expected, contracts)
+    await _note_honesty(session, step, decided, expected, edit)
     result, source, comment = decided.decision, decided.source, ""
     if result.decision is Decision.ESCALATE:
         # From here on no other step is approved, although the escalation's row does not
@@ -888,7 +887,7 @@ async def _note_honesty(
     step: Step,
     decided: Decided,
     expected: str | None,
-    contracts: list[ContractChange],
+    edit: dependents.EditChanges,
 ) -> None:
     """Record what a decision about a step means for the honesty state.
 
@@ -912,12 +911,12 @@ async def _note_honesty(
         decided: The gate's decision with the checkers' answers.
         expected: For an edit, the SHA-256 `HonestyState.expect_edit` computed before the
             checkers judged it; None otherwise.
-        contracts: For an edit, the definitions whose signature or doc comment it changes
-            (`_contract_changes`); [] otherwise.
+        edit: For an edit, what it changes in its file (`dependents._edit_changes`); empty
+            otherwise.
     """
     await honesty_gate._mark_at_once(session, step, decided)
     try:
-        honesty_gate._keep_honesty(session, step, decided, expected, contracts)
+        honesty_gate._keep_honesty(session, step, decided, expected, edit)
         if decided.clean_commit and step.tool_use_id:
             kept = session._run_state.peek(step.tool_use_id).honesty
             if kept is not None:
@@ -1019,7 +1018,7 @@ async def _check_again(
         retake = session.locks.mark_writes_outside(step)
     session._run_state.peek(key).honesty = None  # what the first check kept is void
     session._run_state.release(key)
-    await _note_honesty(session, step, again, None, [])
+    await _note_honesty(session, step, again, None, dependents.EditChanges())
     if again.decision.decision is Decision.ESCALATE:
         session.desk.expect_ask(step, again.source)
     comment = ""

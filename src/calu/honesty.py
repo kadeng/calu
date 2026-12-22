@@ -2923,6 +2923,27 @@ class HonestyState:
         return self._reviewed_source(key, ids) is not None
 
     @_locked
+    def verified_at(self, path: str | Path, sha256: str) -> bool:
+        """Tell whether a file has a given content now and this session verified it.
+
+        Args:
+            path: Absolute, or relative to the workspace.
+            sha256: The SHA-256 of the content.
+
+        Returns:
+            True if the file's verified content is that one, it is still on disk, and the
+            file carries no open mark.
+        """
+        key = self.key(path)
+        record, ids = self.verified.get(key), self._content(key)
+        return (
+            record is not None
+            and ids is not None
+            and record.sha256 == ids.sha256 == sha256
+            and key not in self.dishonest_files()
+        )
+
+    @_locked
     def judged(self, path: str | Path) -> bool:
         """Tell whether a file needs no review: its present content is judged in full.
 

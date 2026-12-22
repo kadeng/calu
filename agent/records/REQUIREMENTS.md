@@ -1327,6 +1327,14 @@ broken down or extended. Derived requirements and design decisions belong in
     take note and ensure it runs fast. Don't forget the other changes you recommended after
     the review. Implement all that and run another round of tests, including that scenario we
     talked about."
+124. calu does not parse code (stated 2026-12-22, about calu's own comparison of Python
+    definitions at an edit): "What does calu serialize 520 functions for? Isn't this what
+    codalu should be doing?" And: "Calu should not need to know much about differences in
+    languages or how they decompose, it should be language agnostic. Language specificity is
+    a codalu and LLM job. At least how I understand it. Nothing in calu should parse code.
+    Having an outline provided by calu does not mean we should use much of it except to maybe
+    bisect which units lines intersect with changed lines of an edit to determine touched
+    unit namss."
 
 ## Soft goals and priorities
 

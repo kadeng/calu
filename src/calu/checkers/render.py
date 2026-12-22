@@ -284,16 +284,13 @@ def changed_lines(before: str, after: str) -> tuple[int, int] | tuple[()]:
         (start_line, end_line), or () if the contents have equal lines.
     """
     old, new = before.splitlines(), after.splitlines()
-    opcodes = [
-        op
-        for op in difflib.SequenceMatcher(a=old, b=new, autojunk=False).get_opcodes()
-        if op[0] != "equal"
-    ]
-    if not opcodes:
+    if old == new:
         return ()
-    start = opcodes[0][3] + 1
-    end = opcodes[-1][4]
-    return start, max(end, start - 1)
+    shorter = min(len(old), len(new))
+    first = next((n for n in range(shorter) if old[n] != new[n]), shorter)
+    # The equal lines at the end, without counting a line of the beginning twice.
+    last = next((n for n in range(shorter - first) if old[-1 - n] != new[-1 - n]), shorter - first)
+    return first + 1, len(new) - last
 
 
 def _edited_contents(step: Step, file_path: Path) -> tuple[str, str] | None:

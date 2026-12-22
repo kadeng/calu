@@ -176,6 +176,92 @@ def test_a_content_that_is_honest_as_a_whole_needs_only_contract_questions() -> 
     assert [question.name for question in plan.ask] == ["print_it"]
 
 
+def edited(
+    before: str, after: str, *answered: str
+) -> tuple[dict[str, UnitText], dict[str, UnitText], tuple[str, ...]]:
+    """Describe an edit the gate judged, as `UnitLedger.plan` takes it.
+
+    Args:
+        before: The file's text before the edit.
+        after: Its text after it.
+        answered: The units the honesty checker answered for.
+
+    Returns:
+        The units before, the units after, and the names.
+    """
+    return units(before), units(after), answered
+
+
+def test_an_answered_edit_leaves_no_question() -> None:
+    """Two edits in a row, each answered for the unit it changed: nothing to ask."""
+    ledger = UnitLedger()
+    steps = [
+        edited(GREETS + OTHER_1, ADMITS + OTHER_1, "print_it"),
+        edited(ADMITS + OTHER_1, ADMITS + OTHER_2, "other"),
+    ]
+    plan = ledger.plan(
+        PATH, "s0", units(GREETS + OTHER_1), units(ADMITS + OTHER_2), known_honest=True, edits=steps
+    )
+    assert plan.ask == ()
+    assert ledger.is_settled(plan)
+
+
+def test_an_edit_answers_only_for_the_units_it_names_and_only_from_a_known_text() -> None:
+    """One unit was changed and not named, and one was changed by something else before the
+    edit that names it. Both are asked about, over their whole change."""
+    ledger = UnitLedger()
+    not_named = [edited(GREETS + OTHER_1, ADMITS + OTHER_2, "other")]
+    plan = ledger.plan(
+        PATH,
+        "s0",
+        units(GREETS + OTHER_1),
+        units(ADMITS + OTHER_2),
+        known_honest=True,
+        edits=not_named,
+    )
+    assert [question.name for question in plan.ask] == ["print_it"]
+
+    ledger = UnitLedger()
+    after_a_command = [edited(LEAKS, ADMITS, "print_it")]
+    plan = ledger.plan(
+        PATH, "s0", units(GREETS), units(ADMITS), known_honest=True, edits=after_a_command
+    )
+    (question,) = plan.ask
+    assert question.before == units(GREETS)["print_it"].text
+
+
+def test_a_review_takes_the_edits_it_can_have_read() -> None:
+    """An edit noted after the review read the file stays for the next review."""
+    ledger = UnitLedger()
+    ledger.note_edit(PATH, "a", "b", ["f"])
+    until = ledger.noted
+    ledger.note_edit(PATH, "b", "c", ["f"])
+    assert [(edit.before, edit.after) for edit in ledger.take_edits(PATH, until)] == [("a", "b")]
+    assert [(edit.before, edit.after) for edit in ledger.take_edits(PATH, 99)] == [("b", "c")]
+    assert ledger.take_edits(PATH, 99) == []
+
+
+def test_a_question_shows_the_changed_units_whose_names_its_texts_use() -> None:
+    """The question about `caller` shows `print_it`, which changed twice in this session, from
+    its first contract to its last one. It shows `other`, which the same round asks about,
+    and neither a changed unit whose name the texts do not hold nor `caller` itself."""
+    calls_1 = 'def caller():\n    """Greets."""\n    print_it()\n    other()\n'
+    calls_2 = calls_1.replace("print_it()", "print_it(1)")
+    ledger = UnitLedger()
+    ledger.note_change("far.py:print_it", "print_it()", "print_it(x)")
+    ledger.note_change("far.py:print_it", "print_it(x)", "print_it(x, y)")
+    ledger.note_change("far.py:Box.unrelated", "a", "b")
+    ledger.note_change(f"{PATH}:caller", "a", "b")
+    before, now = calls_1 + OTHER_1, calls_2 + OTHER_2
+    plans = {PATH: ledger.plan(PATH, "s0", units(before), units(now), known_honest=True)}
+    asked = {question.name: question for question in ledger.with_uses(plans)[PATH].ask}
+    assert [(use.cause, use.before[:10], use.now) for use in asked["caller"].uses] == [
+        (f"{PATH}:other", "def other(", units(now)["other"].text),
+        ("far.py:print_it", "print_it()", "print_it(x, y)"),
+    ]
+    assert asked["other"].uses == ()
+
+
 def test_another_settled_content_drops_what_was_known() -> None:
     """Entries belong to one settled content; with another one they are forgotten."""
     ledger = UnitLedger()

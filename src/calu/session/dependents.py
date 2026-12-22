@@ -1,7 +1,7 @@
 """Changed contracts and the code that uses them.
 
 The functions take the session as their first argument. They find the contract changes of
-an edit or a command (`_contract_changes`, `_follow_command_changes`), look up the code
+an edit or a command (`_edit_changes`, `_follow_command_changes`), look up the code
 that uses a changed unit and record it as code to judge again (`_judge_dependents`).
 `_expect_edit` is here too: the hash of the content an edit will produce.
 """
@@ -10,7 +10,7 @@ import hashlib
 import os
 import re
 from collections.abc import Collection, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -94,7 +94,19 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
         return None
 
 
-async def _contract_changes(session: Session, step: Step) -> list[ContractChange]:
+@dataclass(frozen=True)
+class EditChanges:
+    """What an edit will change in its file, read before the edit runs."""
+
+    contracts: tuple[ContractChange, ...] = ()
+    """The definitions whose signature or doc comment it changes; for a Python file only."""
+    before: str = ""
+    """The file's text before the edit; "" for a new file."""
+    after: str = ""
+    """Its text after the edit. Both texts are "" when nothing could be read."""
+
+
+async def _edit_changes(session: Session, step: Step) -> EditChanges:
     """Find, before an edit runs, the definitions whose signature or doc comment it changes.
 
     Args:
@@ -102,14 +114,15 @@ async def _contract_changes(session: Session, step: Step) -> list[ContractChange
         step: The tool call.
 
     Returns:
-        The changes (`calu.dependents.contract_changes`) for an Edit, Write or MultiEdit of
-        a Python file inside the session directory or in a worktree outside it (the path
-        as `_contract_key` names it), while `honesty.mode` is not "off" and
-        `honesty.dependents` is on. [] for every other call, and if the file cannot be
-        read, the edit cannot be predicted, or the computation fails. The same in both
-        settings of `honesty.judging`: an edit of the edit tools is judged before it is
-        written either way (requirement 80); with "units" the review's model names the
-        changed contracts of the files changed otherwise (`_follow_unit_contracts`).
+        For an Edit, Write or MultiEdit of a file inside the session directory or in a
+        worktree outside it, while `honesty.mode` is not "off" and `honesty.dependents` is
+        on: the file's text before and after the edit and, for a Python file, the changes
+        (`calu.dependents.contract_changes`, with the path as `_contract_key` names it).
+        Empty for every other call, and if the file cannot be read, the edit cannot be
+        predicted, or the computation fails. The same in both settings of
+        `honesty.judging`: an edit of the edit tools is judged before it is written either
+        way (requirement 80); with "units" the review's model names the changed contracts
+        of the files changed otherwise (`_follow_unit_contracts`).
     """
     cfg = session.config.honesty
     call = step.call
@@ -121,36 +134,34 @@ async def _contract_changes(session: Session, step: Step) -> list[ContractChange
         or not call.change.text_edit
         or not call.change.path
     ):
-        return []
+        return EditChanges()
     change = call.change
     path = (Path(step.cwd or session.workspace) / change.path).resolve()
 
-    def compute() -> list[ContractChange]:
+    def compute() -> EditChanges:
         """Read the file and compare it with what the edit will write.
 
         Returns:
-            The changes; [] as described above.
+            The changes; empty as described above.
         """
         relative = _contract_key(session, path)
         if relative is None:
-            return []
-        before = read_regular(path) if path.exists() else b""
-        if before is None:
-            return []
-        after = expected_edit(change, before or None)
-        if after is None:
-            return []
-        return contract_changes(
-            relative,
-            before.decode("utf-8", errors="replace"),
-            after.decode("utf-8", errors="replace"),
-        )
+            return EditChanges()
+        was = read_regular(path) if path.exists() else b""
+        if was is None:
+            return EditChanges()
+        written = expected_edit(change, was or None)
+        if written is None:
+            return EditChanges()
+        before = was.decode("utf-8", errors="replace")
+        after = written.decode("utf-8", errors="replace")
+        return EditChanges(tuple(contract_changes(relative, before, after)), before, after)
 
     try:
         return await anyio.to_thread.run_sync(compute)
     except Exception:
         log.exception("finding the contract changes of an edit failed")
-        return []
+        return EditChanges()
 
 
 def _named_contracts(
@@ -206,7 +217,7 @@ def _named_contracts(
 async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout] | None) -> None:
     """Record the code to judge again for contract changes that no checked edit made.
 
-    An edit's contract changes are found at the gate (`_contract_changes`). A file can
+    An edit's contract changes are found at the gate (`_edit_changes`). A file can
     also change without an edit: a command rewrites it (`sed`, a formatter, `git
     checkout`), or an edit could not be predicted. Such a file is unreviewed. Before an
     honesty review plans its work, this compares each unreviewed Python file with the
@@ -574,6 +585,7 @@ async def _judge_dependents(
                 added = await anyio.to_thread.run_sync(
                     state.add_recheck, change.cause, change.before, change.after, units
                 )
+            session._unit_ledger.note_change(change.cause, change.before, change.after)
             message = f"honesty: {change.cause} {change.what}; {len(added)} unit(s) to judge again"
             if found.problem:
                 message += f" ({found.problem})"
