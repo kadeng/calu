@@ -554,6 +554,25 @@ def test_the_key_variable_of_a_provider_is_taken_from_pydantic_ai() -> None:
     assert provider_key_variables("no-such-provider") is None
 
 
+def test_the_key_of_every_provider_that_declares_one_is_known() -> None:
+    """calu hides these variables from an agent's commands. Pydantic AI 2.8x moved the names
+    from `os.getenv` calls into an attribute, and calu knew the keys of 20 providers no more."""
+    import pydantic_ai.providers as providers
+
+    from calu.config import provider_key_variables
+
+    unknown: list[str] = []
+    declaring = 0
+    for module in Path(providers.__file__).parent.glob("[a-z]*.py"):
+        if "credential_env_vars = (" not in module.read_text(encoding="utf-8"):
+            continue
+        declaring += 1
+        if not provider_key_variables(module.stem.replace("_", "-")):
+            unknown.append(module.stem)
+    assert declaring > 20
+    assert unknown == []
+
+
 def test_a_key_claude_code_would_inherit_is_named_by_its_real_variable(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     config = Config().with_model("xai:grok-4")

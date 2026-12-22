@@ -40,6 +40,7 @@ ALLOWED: dict[str, dict[str, str]] = {
     },
     "tool names": {
         "calu/context/foreign.py": "how Claude Code's own messages are told from the user's",
+        "calu/harness/pydantic_ai/claude_rules.py": "it reads the rules in Claude Code's settings",
         "calu/ide/question.py": "code questions are answered by Claude Code",
         "calu/session/subagents.py": "the clients know the review of a result by this name",
     },

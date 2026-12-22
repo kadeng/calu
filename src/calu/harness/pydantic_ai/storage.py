@@ -2,11 +2,16 @@
 
     <root>/<uuid>.jsonl      mode 0600; every line is a JSON object
         {"type": "header", "workspace": ..., "created_at": ...}
-        {"type": "turn", "prompt_uuid": ..., "source": ..., "user_text": ..., "messages": [...]}
+        {"type": "turn", "prompt_uuid": ..., "source": ..., "user_text": ..., "messages": [...],
+         "compacted": [...]}
+        {"type": "goal", "condition": ...}
 
 A turn's `messages` are what the turn added to the conversation, in Pydantic AI's own form.
+`compacted` is there only if the conversation was compacted in that turn: it is what the turn
+left of the whole conversation up to then, and the next turn goes on from it.
 A turn is found by `prompt_uuid`, the id calu's database keeps for it as well, so a fork before
 a turn cuts at the turn a person picked, however the two sides count.
+A "goal" line says which goal the agent has from there on; "" is none.
 
 Pydantic AI is imported only where messages are built from the file or written to it. Listing
 conversations and reading their texts needs the standard library alone.
@@ -131,6 +136,7 @@ class ConversationStore:
         source: str,
         user_text: str,
         messages: Sequence[Any],
+        compacted: Sequence[Any] | None = None,
     ) -> None:
         """Add a turn to a conversation.
 
@@ -140,38 +146,65 @@ class ConversationStore:
             source: "user", or `NOT_FROM_USER` for a turn that a note of calu's started.
             user_text: That message.
             messages: The Pydantic AI messages the turn added.
+            compacted: What is left of the whole conversation after the turn, if it was
+                compacted; else None.
         """
         from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-        self._append(
-            conversation,
-            {
-                "type": "turn",
-                "prompt_uuid": prompt_uuid,
-                "source": source,
-                "user_text": user_text,
-                "messages": ModelMessagesTypeAdapter.dump_python(list(messages), mode="json"),
-            },
-        )
+        record = {
+            "type": "turn",
+            "prompt_uuid": prompt_uuid,
+            "source": source,
+            "user_text": user_text,
+            "messages": ModelMessagesTypeAdapter.dump_python(list(messages), mode="json"),
+        }
+        if compacted is not None:
+            record["compacted"] = ModelMessagesTypeAdapter.dump_python(list(compacted), mode="json")
+        self._append(conversation, record)
 
-    def load(self, conversation: str) -> list[list[Any]]:
-        """Read all messages of a conversation.
+    def append_goal(self, conversation: str, condition: str) -> None:
+        """Record which goal the agent has now.
+
+        Args:
+            conversation: Its id.
+            condition: The goal's condition; "" if it has none any more.
+        """
+        self._append(conversation, {"type": "goal", "condition": condition})
+
+    def goal(self, conversation: str) -> str:
+        """Read which goal the agent has.
 
         Args:
             conversation: Its id.
 
         Returns:
-            The Pydantic AI messages of each turn, oldest turn first.
+            The condition; "" if there is no goal.
+
+        Raises:
+            FileNotFoundError: If there is no such conversation.
+        """
+        goals = [r["condition"] for r in self._records(conversation) if r["type"] == "goal"]
+        return goals[-1] if goals else ""
+
+    def load(self, conversation: str) -> list[Any]:
+        """Read what the next turn of a conversation goes on from.
+
+        Args:
+            conversation: Its id.
+
+        Returns:
+            The Pydantic AI messages: what the last compaction left and the turns after it, or
+            all turns if there was none.
 
         Raises:
             FileNotFoundError: If there is no such conversation.
         """
         from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-        return [
-            ModelMessagesTypeAdapter.validate_python(turn["messages"])
-            for turn in self._turns(conversation)
-        ]
+        messages: list[Any] = []
+        for turn in self._turns(conversation):
+            messages = turn.get("compacted") or [*messages, *turn["messages"]]
+        return ModelMessagesTypeAdapter.validate_python(messages)
 
     def fork(
         self,
@@ -196,18 +229,18 @@ class ConversationStore:
             FileNotFoundError: If there is no such conversation.
             ForkRefused: If it has no turn `before`.
         """
-        turns = self._turns(conversation)
+        records = [r for r in self._records(conversation) if r["type"] != "header"]
         if before is not None:
-            known = [turn["prompt_uuid"] for turn in turns]
+            known = [record.get("prompt_uuid") for record in records]
             if before not in known:
                 raise ForkRefused(
                     "the conversation has no turn that starts there; a message sent while a "
                     "turn ran belongs to that turn"
                 )
-            turns = turns[: known.index(before)]
+            records = records[: known.index(before)]
         copy = self.create(workspace, new)
-        for turn in turns:
-            self._append(copy, turn)
+        for record in records:
+            self._append(copy, record)
         return copy
 
     # ---------------------------------------------------------------- Queries of the archive
@@ -231,7 +264,8 @@ class ConversationStore:
             records = list(self._records(path.stem))
             if not records or records[0].get("workspace") != project:
                 continue
-            asked = [r["user_text"] for r in records[1:] if r["source"] != NOT_FROM_USER]
+            turns = [record for record in records if record["type"] == "turn"]
+            asked = [turn["user_text"] for turn in turns if turn["source"] != NOT_FROM_USER]
             used = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
             found.append(Transcript(path.stem, used, asked[0] if asked else ""))
         return found

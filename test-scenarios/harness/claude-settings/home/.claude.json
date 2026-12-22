@@ -1,0 +1,36 @@
+{
+  "numStartups": 7,
+  "mcpServers": {
+    "notes": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["-m", "everywhere"]
+    },
+    "wiki": {
+      "type": "http",
+      "url": "https://wiki.example.org/mcp",
+      "headers": { "Authorization": "Bearer ${WIKI_TOKEN}" }
+    },
+    "helper": {
+      "type": "http",
+      "url": "https://helper.example.org/mcp",
+      "headersHelper": "/usr/local/bin/token"
+    },
+    "off": { "command": "true" },
+    "socket": { "type": "ws", "url": "wss://example.org" }
+  },
+  "projects": {
+    "/somewhere/else": { "mcpServers": { "foreign": { "command": "true" } } },
+    "PROJECT": {
+      "mcpServers": {
+        "notes": {
+          "type": "stdio",
+          "command": "python3",
+          "args": ["${NOTES_DIR:-/opt/notes}/server.py"],
+          "env": { "NOTES_TOKEN": "${NOTES_TOKEN}" }
+        }
+      },
+      "disabledMcpServers": ["off"]
+    }
+  }
+}

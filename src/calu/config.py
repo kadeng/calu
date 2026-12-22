@@ -1341,6 +1341,8 @@ def user_env_file() -> Path:
 
 _GETENV = re.compile(r"""os\.getenv\(\s*['"]([A-Z][A-Z0-9_]*)['"]""")
 """A variable a Pydantic AI provider module reads, as its source spells it."""
+_DECLARED = re.compile(r"credential_env_vars = \(([^)]*)\)")
+"""The variables a provider class declares as the places of its API key."""
 _SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD)")
 """Which of those variables hold a credential (and not a base URL, a region or a version)."""
 
@@ -1351,9 +1353,10 @@ def provider_key_variables(prefix: str) -> tuple[str, ...] | None:
 
     The names in `PROVIDER_KEYS_BY_PREFIX` are used where the prefix is listed. For every other
     provider the names are taken from the installed Pydantic AI itself. The provider's module
-    is the code that reads the key. So the key can be in any variable that the module reads
-    with `os.getenv` and that is named like a credential. Nothing is guessed from the prefix:
-    the variable of `xai:` is `XAI_API_KEY` and that of `huggingface:` is `HF_TOKEN`.
+    is the code that reads the key. So the key can be in any variable that its class declares
+    (`credential_env_vars`), or that the module reads with `os.getenv` and that is named like a
+    credential. Nothing is guessed from the prefix: the variable of `xai:` is `XAI_API_KEY` and
+    that of `huggingface:` is `HF_TOKEN`.
 
     Reads the module's source file; the provider's own SDK is not needed, and nothing of the
     provider is called. The result is cached per prefix.
@@ -1375,8 +1378,9 @@ def provider_key_variables(prefix: str) -> tuple[str, ...] | None:
     if prefix in KEYLESS_PREFIXES:
         return ()
     source = _provider_source(prefix)
-    names = [name for name in _GETENV.findall(source) if _SECRET_NAME.search(name)]
-    return tuple(dict.fromkeys(names)) or None
+    declared = re.findall(r"['\"](\w+)['\"]", " ".join(_DECLARED.findall(source)))
+    read = [name for name in _GETENV.findall(source) if _SECRET_NAME.search(name)]
+    return tuple(dict.fromkeys([*declared, *read])) or None
 
 
 def _provider_source(prefix: str) -> str:

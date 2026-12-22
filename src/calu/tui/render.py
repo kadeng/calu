@@ -82,6 +82,7 @@ CHANGED_WORD = "bold underline"
 TOOL_SHORT = {
     "AskUserQuestion": "Ask",
     "TodoWrite": "Todo",
+    "write_todos": "Todo",
     "NotebookEdit": "NbEdit",
     "WebFetch": "Fetch",
     "WebSearch": "Search",

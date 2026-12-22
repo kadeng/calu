@@ -16,7 +16,8 @@ test-scenarios/
   honesty/      edits and whole changes for the honesty checker and the honesty review,
                 among them the signature change that has to stay fast (requirement 123)
   harness/      golden prompts, hook exchanges and session runs that pin behaviour
-                across the coding-harness refactoring
+                across the coding-harness refactoring; a home and a project with
+                Claude Code's settings, and an MCP server, for Calu's own agent
 ```
 
 A scenario is a folder below its category:

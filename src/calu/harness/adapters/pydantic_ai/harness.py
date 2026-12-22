@@ -127,15 +127,22 @@ class PydanticAiHarness:
         """
         from pydantic_ai.models import infer_model
 
+        from calu.harness.pydantic_ai.compaction import ASSUMED_WINDOW
         from calu.models import resolve_model
 
         found: list[str] = []
         model = model_of(config)
+        given = config.pydantic_ai
         try:
-            infer_model(resolve_model(model))
+            window = infer_model(resolve_model(model)).context_window
         except Exception as exc:
             found.append(f"The model {model} cannot be used: {exc}")
-        given = config.pydantic_ai
+        else:
+            if window is None and given.context_window is None:
+                found.append(
+                    f"calu does not know the context window of {model} and assumes "
+                    f"{ASSUMED_WINDOW} tokens. `pydantic_ai.context_window` sets it."
+                )
         if given.sandbox:
             problem = sandbox_problem(workspace, network=given.sandbox_network)
             if problem:

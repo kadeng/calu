@@ -332,7 +332,7 @@ async def test_three_way_mixed_harness_arc_claude_antigravity_pydantic_ai(tmp_pa
         assert pai_snap.capabilities is not None
         assert pai_snap.capabilities.fork_at_turn is True
         assert pai_snap.capabilities.model_switch is True
-        assert pai_snap.capabilities.side_questions is False
+        assert pai_snap.capabilities.side_questions is True
 
         await arc_store.join(
             "#dev", "claude-dev", by="cli:lead", conversation="claude-three-1", wake="all"

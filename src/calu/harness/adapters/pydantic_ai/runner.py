@@ -18,7 +18,6 @@ from calu.harness.api.runner import (
     Fork,
     PermissionModeChangeFailed,
     Priority,
-    SideQuestionFailed,
     ToolGate,
     UsageReport,
 )
@@ -28,11 +27,14 @@ if TYPE_CHECKING:
     from pydantic_ai.models import Model
 
 PYDANTIC_AI_CAPABILITIES = Capabilities(
+    side_questions=True,
+    context_usage=True,
     model_switch=True,
     efforts=get_args(Effort),
     fork_at_turn=True,
     images=True,
     thinking=True,
+    slash_commands=("/goal",),
 )
 """What a session on this harness can do; `own_sandbox` depends on the settings."""
 
@@ -74,7 +76,9 @@ class PydanticAiRunner:
                 sandbox=config.sandbox,
                 sandbox_network=config.sandbox_network,
                 max_requests_per_turn=config.max_requests_per_turn,
-                compact_after_messages=config.compact_after_messages,
+                compact_at_tokens=config.compact_at_tokens,
+                context_window=config.context_window,
+                use_claude_settings=config.use_claude_settings,
             ),
             ConversationStore(storage_root),
             system_append=system_append,
@@ -170,28 +174,35 @@ class PydanticAiRunner:
         """End the session."""
         self._agent.stop()
 
-    async def side_question(
-        self, question: str, history: Sequence[tuple[str, str]] = ()
-    ) -> NoReturn:
-        """Refuse a side question.
+    async def side_question(self, question: str, history: Sequence[tuple[str, str]] = ()) -> str:
+        """Ask the model a question beside the work (`CodingAgent.side_question`).
 
         Args:
-            question: Unused.
-            history: Unused.
-
-        Raises:
-            SideQuestionFailed: Always.
-        """
-        _ = (question, history)
-        raise SideQuestionFailed("The Pydantic AI harness has no side questions.")
-
-    async def context_usage(self) -> ContextUsage | None:
-        """Report nothing: this harness does not measure its context window.
+            question: The question.
+            history: Earlier side questions with their answers, oldest first.
 
         Returns:
-            None.
+            The answer.
+
+        Raises:
+            SideQuestionFailed: If there was none.
         """
-        return None
+        return await self._agent.side_question(question, history)
+
+    async def context_usage(self) -> ContextUsage | None:
+        """Report how full the model's context window is.
+
+        Returns:
+            The tokens of the newest answer and of the request before it, as the provider
+            counted them; None before the first answer.
+        """
+        measured = self._agent.context()
+        if measured is None:
+            return None
+        tokens, window = measured
+        return ContextUsage(
+            tokens=tokens, max_tokens=window, percent=min(100.0, 100 * tokens / window)
+        )
 
     async def usage_report(self) -> UsageReport:
         """Say that there is no usage report.

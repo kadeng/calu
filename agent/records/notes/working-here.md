@@ -47,8 +47,9 @@ rules; this note has what goes beyond them. The facts about the machine were tru
   - `git add`, then `git commit` alone on its line, in the worktree; the lead merges the
     branch in the main checkout;
   - `scripts/db-tests.sh` waits by itself while another checkout runs it.
-- **Spikes** do not stay on `main` (requirement 55): the branch `archive/spikes` holds
-  them, their results are in `spike-results.md`.
+- **Spikes** do not stay on `main` (requirement 55): the commit `0f3ccaeb` holds
+  them (`git show 0f3ccaeb:spikes/NAME`; until 2026-12-22 the branch `archive/spikes`
+  pointed at it), their results are in `spike-results.md`.
 
 ## Off limits
 

@@ -3,10 +3,13 @@
     send("next"), send_note ──► a turn runs?  yes ► into the turn, before the model's next request
                                               no  ► the queue
     send("later")           ──► the queue ──► one turn after another
+    an open goal            ──► a check after each turn ──► not met: a note into the queue
 
 A turn is one run of a Pydantic AI agent. What a turn did stays in the conversation however it
 ends: after an interrupt, an error or the request limit, the model still knows what it read and
-changed. Every turn is stored when it is over (`ConversationStore`).
+changed. Every turn is stored when it is over (`ConversationStore`). A conversation that fills
+the model's context window is compacted, also within a turn (`calu.harness.pydantic_ai.compaction`).
+The rules of goals are in `calu.harness.pydantic_ai.goals`.
 """
 
 from __future__ import annotations
@@ -16,26 +19,29 @@ import logging
 import math
 import uuid
 from collections import deque
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from functools import partial
-from itertools import chain
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import anyio
 from pydantic_ai import Agent, AgentRun, BinaryContent, UsageLimits
 from pydantic_ai.capabilities import Caching, Thinking
-from pydantic_ai.exceptions import RunCancelled, UserError
+from pydantic_ai.exceptions import RunCancelled, UsageLimitExceeded, UserError
 from pydantic_ai.messages import (
     ModelMessage,
+    ModelRequest,
     ModelResponse,
     TextPart,
     ThinkingPart,
+    ToolCallPart,
+    ToolReturnPart,
     UserContent,
     repair_messages,
 )
 from pydantic_ai.models import Model, infer_model
+from pydantic_ai.settings import ModelSettings
 
 from calu.configbase import Effort
 from calu.harness.api.runner import (
@@ -44,8 +50,19 @@ from calu.harness.api.runner import (
     Fork,
     ModelChangeFailed,
     Priority,
+    SideQuestionFailed,
     ToolGate,
 )
+from calu.harness.pydantic_ai.claude_rules import ClaudeRules
+from calu.harness.pydantic_ai.claude_settings import ClaudeSettings, read_claude_settings
+from calu.harness.pydantic_ai.compaction import (
+    ASSUMED_WINDOW,
+    FULL_SHARE,
+    compaction_at,
+    context_tokens,
+    turn_messages,
+)
+from calu.harness.pydantic_ai.goals import ENDS, MAX_CONDITION_CHARS, Goal, goal_command
 from calu.harness.pydantic_ai.prompts import build_system_prompt
 from calu.harness.pydantic_ai.sandbox import clean_shell_env, sandbox_problem
 from calu.harness.pydantic_ai.storage import ConversationStore
@@ -61,7 +78,50 @@ from calu.protocol.messages import (
     UserInput,
 )
 
+if TYPE_CHECKING:
+    from calu.harness.pydantic_ai.mcp_servers import Server
+
 log = logging.getLogger(__name__)
+
+CACHED_FOR = "1h"
+"""How long Anthropic and Bedrock keep the conversation in their cache; other providers get their
+nearest shorter time or have none to choose. Keeping it for an hour makes a write cost 2 times
+the normal input instead of 1.25, but a pause of 5 to 60 minutes no longer means writing the whole
+conversation again. One such pause usually pays for the hour, and a conversation with a person
+has several. An agent that works without pauses, such as a subagent, is cheaper with "5m"."""
+
+
+def cache_keys(conversation: str) -> ModelSettings:
+    """Name the conversation to the providers that find a cached prompt by a key.
+
+    With one session on Mistral the key made no measurable difference. It is meant for several
+    sessions at a time, whose requests a provider may otherwise send to different caches.
+
+    Args:
+        conversation: Its id.
+
+    Returns:
+        Settings for Mistral and OpenAI; the others pass over them.
+    """
+    keys = {"mistral_prompt_cache_key": conversation, "openai_prompt_cache_key": conversation}
+    return cast(ModelSettings, keys)
+
+
+COMPACTED = (
+    "The conversation was compacted because it had grown long: a summary stands in for the older "
+    "part, or old tool results were emptied. calu's record of the session keeps everything."
+)
+"""What the user is told after a compaction."""
+
+SIDE_QUESTION_TIMEOUT_S = 120.0
+"""How long a side question may take."""
+
+SIDE_QUESTION = (
+    "The user asks you something beside your work. Answer from this conversation, in this one "
+    "reply. No tool will run, so do not call one. Neither the question nor your answer stays in "
+    "the conversation, and your work goes on as if nobody had asked."
+)
+"""What stands before a side question."""
 
 
 @dataclass(frozen=True)
@@ -73,7 +133,9 @@ class LoopSettings:
     sandbox: bool = True
     sandbox_network: bool = False
     max_requests_per_turn: int = 60
-    compact_after_messages: int = 80
+    compact_at_tokens: int = 600_000
+    context_window: int | None = None
+    use_claude_settings: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,6 +146,8 @@ class _Message:
     source: Literal["user", "system"]
     images: Sequence[ChatImage] = ()
     uuid: str = field(default_factory=lambda: str(uuid.uuid4()))
+    prompt: str = ""
+    """What the model reads instead of `text`; "" if it reads `text`."""
 
     def content(self) -> list[UserContent]:
         """Give the message as Pydantic AI takes it.
@@ -92,7 +156,7 @@ class _Message:
             The text and the images.
         """
         return [
-            self.text,
+            self.prompt or self.text,
             *(
                 BinaryContent(base64.b64decode(i.data), media_type=i.media_type)
                 for i in self.images
@@ -100,29 +164,16 @@ class _Message:
         ]
 
 
-def recent_history(turns: Sequence[Sequence[ModelMessage]], limit: int) -> list[ModelMessage]:
-    """Choose what the model is sent of the conversation so far.
+@dataclass(frozen=True)
+class _TurnEnd:
+    """How a turn ended."""
 
-    Args:
-        turns: The messages of each turn, oldest turn first.
-        limit: The most messages to send.
-
-    Returns:
-        The messages of all turns, or, if those are more than `limit`, of the first turn and
-        of as many of the newest as fit beside it. The first and the newest turn are always
-        there, so a very long turn can exceed the limit.
-    """
-    if len(turns) < 3 or sum(map(len, turns)) <= limit:
-        return list(chain.from_iterable(turns))
-    first, newest = turns[0], turns[-1]
-    room = limit - len(first) - len(newest)
-    kept = [newest]
-    for turn in reversed(turns[1:-1]):
-        room -= len(turn)
-        if room < 0:
-            break
-        kept.append(turn)
-    return list(chain(first, *reversed(kept)))
+    subtype: Literal["success", "interrupted", "error"]
+    result: str
+    acted: bool
+    """Whether the agent called a tool."""
+    at_limit: bool
+    """Whether it ended because it had made `max_requests_per_turn` requests."""
 
 
 class CodingAgent:
@@ -156,16 +207,27 @@ class CodingAgent:
         self.ready = anyio.Event()
         """Set once `session_id` is known and messages are taken."""
         self._model = settings.model
-        self._turns: list[list[ModelMessage]] = []
+        self._history: list[ModelMessage] = []
+        """What the next turn goes on from: the conversation, compacted where it was too long."""
+        self._window = 0
+        """The context window of the model of the newest turn; 0 before the first."""
+        self._claude = ClaudeSettings(ClaudeRules(workspace))
+        """What was taken over from Claude Code; nothing unless the settings ask for it."""
+        self._servers: list[Server] = []
 
         self._queue: deque[_Message] = deque()
         self._wake = anyio.Event()
         self._stopped = False
         self._interrupted = False
+        self._agent: Agent[None, str] | None = None
+        """The Pydantic AI agent; None before `run`."""
         self._run: AgentRun[None, str] | None = None
         """The running turn."""
         self._steering: dict[str, _Message] = {}
         """What the running turn was given and has not taken in, by Pydantic AI's id."""
+        self._goal: Goal | None = None
+        self._check: anyio.CancelScope | None = None
+        """The running check whether the goal is met."""
         self._events_in, self._events = anyio.create_memory_object_stream[
             tuple[Event, anyio.Event]
         ](math.inf)
@@ -195,16 +257,23 @@ class CodingAgent:
             ForkRefused: If it does not have the turn to fork before.
         """
         self.session_id = await anyio.to_thread.run_sync(self._open, resume_id, fork, session_id)
-        agent = await anyio.to_thread.run_sync(self._build_agent, gate)
+        self._agent = agent = await anyio.to_thread.run_sync(self._build_agent, gate)
+        over = anyio.Event()
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(self._deliver_events, sink)
+            for server in self._servers:
+                tasks.start_soon(server.hold, over)
+            tasks.start_soon(self._report_claude_settings)
+            if self._goal is not None:
+                tasks.start_soon(self._pause_goal, self._goal, "the session was started again")
             self.ready.set()
             while not self._stopped:
                 if self._queue:
-                    await self._run_turn(agent, self._queue.popleft())
+                    await self._take_up(agent, self._queue.popleft())
                 else:
                     self._wake = anyio.Event()
                     await self._wake.wait()
+            over.set()
             self._events_in.close()
 
     def _open(self, resume_id: str | None, fork: Fork | None, session_id: str | None) -> str:
@@ -224,13 +293,16 @@ class CodingAgent:
             resume_id = self._store.fork(
                 resume_id, self._workspace, before=fork.drops_turn, new=session_id
             )
-        self._turns = self._store.load(resume_id)
+        self._history = self._store.load(resume_id)
+        condition = self._store.goal(resume_id)
+        self._goal = Goal(condition) if condition else None
         return resume_id
 
     def _build_agent(self, gate: ToolGate) -> Agent[None, str]:
         """Build the Pydantic AI agent with its prompt and its tools.
 
-        Side effect: starts bubblewrap once, to see whether it works here.
+        Side effects: starts bubblewrap once, to see whether it works here. Reads Claude Code's
+        settings if the user wants them here, and prepares its MCP servers (`_servers`).
 
         Args:
             gate: Asked before every tool call.
@@ -241,86 +313,277 @@ class CodingAgent:
         given = self._settings
         network = given.sandbox_network
         problem = sandbox_problem(self._workspace, network=network) if given.sandbox else ""
-        capabilities: list[Any] = [Caching()]
+        environ = clean_shell_env(self._hidden_env)
+        if given.use_claude_settings:
+            self._claude = read_claude_settings(self._workspace, environ)
+        runtime = ToolRuntime(
+            workspace=self._workspace,
+            gate=gate,
+            emit=self._emit,
+            note=self.send_note,
+            shell_env=environ,
+            sandbox=given.sandbox,
+            sandbox_problem=problem,
+            network=network,
+            rules=self._claude.rules,
+        )
+        if self._claude.servers:
+            # Imported here because it takes half a second and few sessions need it.
+            from calu.harness.pydantic_ai.mcp_servers import Server
+
+            self._servers = [
+                Server(name, spec, environ, runtime) for name, spec in self._claude.servers.items()
+            ]
+        capabilities: list[Any] = [Caching(CACHED_FOR)]
         if given.effort is not None:
             capabilities.append(Thinking(given.effort))
         agent = Agent(
             instructions=build_system_prompt(self._workspace, self._system_append),
             capabilities=capabilities,
+            model_settings=cache_keys(self.session_id or ""),
         )
-        register_tools(
-            agent,
-            ToolRuntime(
-                workspace=self._workspace,
-                gate=gate,
-                emit=self._emit,
-                note=self.send_note,
-                shell_env=clean_shell_env(self._hidden_env),
-                sandbox=given.sandbox,
-                sandbox_problem=problem,
-                network=network,
-            ),
-        )
+        register_tools(agent, runtime)
         return agent
 
-    async def _run_turn(self, agent: Agent[None, str], message: _Message) -> None:
-        """Run one turn, store what it added to the conversation, and report its end.
+    async def _report_claude_settings(self) -> None:
+        """Tell the user what was taken over from Claude Code, and what was not and why."""
+        if not self._settings.use_claude_settings:
+            return
+        rules = self._claude.rules
+        await self._emit(
+            Log(
+                message=f"Taken over from Claude Code's settings: {len(rules.deny)} deny rules, "
+                f"{len(rules.ask)} ask rules, {len(self._servers)} MCP servers."
+            )
+        )
+        for note in self._claude.notes:
+            await self._emit(Log(level="warning", message=note))
+        for server in self._servers:
+            await server.settled.wait()
+            if server.problem:
+                failed = f"The MCP server {server.name} is not available: {server.problem}"
+                await self._emit(Log(level="warning", message=failed))
+            else:
+                await self._emit(
+                    Log(message=f"MCP server {server.name}: connected, {server.count} tools")
+                )
+
+    async def _toolsets(self) -> list[Any]:
+        """Wait until every MCP server is connected or has failed, or the turn is interrupted.
+
+        Returns:
+            The tools of those that are connected.
+        """
+        for server in self._servers:
+            while not server.settled.is_set() and not self._interrupted:
+                with anyio.move_on_after(0.1):
+                    await server.settled.wait()
+        return [server.tools for server in self._servers if server.tools is not None]
+
+    async def _take_up(self, agent: Agent[None, str], message: _Message) -> None:
+        """Carry out one message: a turn and, while there is a goal, the check after it.
+
+        The turn's end is reported after the check, so that the session does not look idle in
+        between. A `/goal` command that sets no goal is answered without the model.
+
+        Args:
+            agent: The agent.
+            message: The message.
+        """
+        given = goal_command(message.text) if message.source == "user" else None
+        if given is not None and (not given or given in ENDS or len(given) > MAX_CONDITION_CHARS):
+            await self._answer_goal_command(message, given)
+            return
+        if given:
+            self._goal = Goal(given)
+            message = replace(message, prompt=self._goal.start())
+        end = await self._run_turn(agent, message)
+        if given:
+            # After the turn's line, so that a fork before this turn doesn't have the goal.
+            await self._save_goal()
+        if self._goal is not None:
+            await self._check_goal(self._goal, end)
+        await self._report_end(end)
+
+    async def _answer_goal_command(self, message: _Message, given: str) -> None:
+        """Say how the goal stands, or end it; to the session this is a turn.
+
+        Args:
+            message: The command.
+            given: What followed `/goal`.
+        """
+        text = self._goal.status() if self._goal else "There is no goal. `/goal <text>` sets one."
+        if given in ENDS:
+            text = "The goal is cleared." if self._goal else "There is no goal."
+            self._goal = None
+        elif given:
+            text = f"A goal may have {MAX_CONDITION_CHARS} characters; this one has {len(given)}."
+        await self._report_input(message)
+        await self._say(text)
+        await self._keep(message, [], compacted=False)
+        if given in ENDS:
+            await self._save_goal()
+        await self._report_end(_TurnEnd("success", text, acted=False, at_limit=False))
+
+    async def _check_goal(self, goal: Goal, end: _TurnEnd) -> None:
+        """Let the model judge after a turn whether the goal is met, and go on if it is not.
+
+        Nothing is checked while the goal is paused or another message waits.
+
+        Args:
+            goal: The goal.
+            end: How the turn ended.
+        """
+        goal.had_turn(acted=end.acted)
+        if goal.paused or self._stopped:
+            return
+        if end.subtype == "interrupted":
+            await self._pause_goal(goal, "you interrupted the work")
+            return
+        if end.subtype == "error" and not end.at_limit:
+            await self._pause_goal(goal, "the turn failed")
+            return
+        if self._queue:
+            return
+        if end.at_limit:
+            goal.reason = "The last turn was cut off after its largest number of requests."
+        else:
+            answer = ""
+            try:
+                with anyio.CancelScope() as self._check:
+                    answer = await self._ask(goal.question())
+            except SideQuestionFailed as exc:
+                await self._pause_goal(goal, f"the check whether it is met failed: {exc}")
+                return
+            finally:
+                self._check = None
+            if not answer:
+                await self._pause_goal(goal, "you interrupted the check whether it is met")
+                return
+            verdict = goal.judge(answer)
+            if verdict == "waiting":
+                await self._pause_goal(goal, f"the work waits for you: {goal.reason}")
+                return
+            if verdict != "not met":
+                self._goal = None
+                await self._save_goal()
+                how = "is met" if verdict == "met" else "is given up, because it can't be met"
+                await self._say(f"**The goal {how}.** {goal.reason}")
+                return
+        if why := goal.stuck():
+            await self._pause_goal(goal, why)
+        elif not self._queue:
+            self._queue.append(_Message(goal.note(), NOT_FROM_USER))
+
+    async def _pause_goal(self, goal: Goal, why: str) -> None:
+        """Leave the goal until the user's next message, and say so.
+
+        Args:
+            goal: The goal.
+            why: The reason, as the end of a sentence with "because".
+        """
+        goal.paused = True
+        await self._say(
+            f"**The goal is paused**, because {why.rstrip('.')}. It goes on with your next "
+            f"message, and `/goal clear` ends it. The goal: {goal.condition}"
+        )
+
+    async def _run_turn(self, agent: Agent[None, str], message: _Message) -> _TurnEnd:
+        """Run one turn, and store what it added to the conversation.
 
         Args:
             agent: The agent.
             message: What starts the turn.
+
+        Returns:
+            How it ended, which is not reported yet.
         """
-        assert self.session_id is not None
         self._interrupted = False
         await self._report_input(message)
         run: AgentRun[None, str] | None = None
-        subtype, result = "success", ""
+        start = compactions = 0
+        end = _TurnEnd("success", "", acted=False, at_limit=False)
         try:
+            model = infer_model(resolve_model(self._model))
             async with agent.iter(
                 message.content(),
-                model=resolve_model(self._model),
-                message_history=recent_history(self._turns, self._settings.compact_after_messages),
+                model=model,
+                message_history=self._history,
                 usage_limits=UsageLimits(request_limit=self._settings.max_requests_per_turn),
+                capabilities=compaction_at(self._limit(model), by_itself=self._claude.compacts),
+                toolsets=await self._toolsets(),
             ) as run:
                 self._run = run
+                start = len(run.all_messages()) - len(run.new_messages())
                 if self._interrupted:
                     run.cancel()
                 async for node in run:
                     await self._report_delivered(run)
+                    if len(run.compactions) > compactions:
+                        compactions = len(run.compactions)
+                        await self._emit(Log(message=COMPACTED))
                     if Agent.is_call_tools_node(node):
                         await self._report_response(node.model_response)
-            result = run.result.output if run.result else ""
+            end = replace(end, result=run.result.output if run.result else "")
         except RunCancelled:
-            subtype = "interrupted"
+            end = replace(end, subtype="interrupted")
         except Exception as exc:
-            subtype, result = "error", str(exc)
+            limit = isinstance(exc, UsageLimitExceeded)
+            end = replace(end, subtype="error", result=str(exc), at_limit=limit)
         finally:
             self._run = None
         # What the turn did not take in any more opens the next one.
         self._queue.extendleft(reversed(self._steering.values()))
         self._steering.clear()
         if run is not None:
-            await self._keep(message, repair_messages(run.new_messages()))
-        await self._emit(
-            TurnResult(
-                session_id=self.session_id,
-                is_error=subtype == "error",
-                subtype=subtype,
-                result=result,
-                num_turns=1,
-            )
-        )
+            self._history = repair_messages(run.all_messages())
+            added = repair_messages(turn_messages(run, start))
+            acted = any(isinstance(part, ToolCallPart) for one in added for part in one.parts)
+            end = replace(end, acted=acted)
+            await self._keep(message, added, compacted=bool(run.compactions))
+        return end
 
-    async def _keep(self, message: _Message, messages: list[ModelMessage]) -> None:
-        """Add a turn to the conversation, here and in its file.
+    def _limit(self, model: Model) -> int:
+        """Decide how long the conversation may get, and note the size of the context window.
+
+        The lowest of three numbers counts: calu's setting, `FULL_SHARE` of the window, and
+        what Claude Code's settings say if they are used here.
+
+        Args:
+            model: The model of the coming turn.
+
+        Returns:
+            The number of tokens at which the conversation is compacted.
+        """
+        self._window = self._settings.context_window or model.context_window or ASSUMED_WINDOW
+        theirs = min(self._claude.window or self._window, self._window)
+        share = min(self._claude.share or FULL_SHARE, FULL_SHARE)
+        return min(self._settings.compact_at_tokens, int(theirs * share))
+
+    def context(self) -> tuple[int, int] | None:
+        """Tell how full the context window is.
+
+        Returns:
+            The tokens in use, as the provider counted them for the newest answer, and the size
+            of the window; None before this process has seen an answer.
+        """
+        messages = self._run.all_messages() if self._run is not None else self._history
+        tokens = context_tokens(messages)
+        return (tokens, self._window) if tokens and self._window else None
+
+    async def _keep(
+        self, message: _Message, messages: list[ModelMessage], *, compacted: bool
+    ) -> None:
+        """Add a turn to the conversation's file.
 
         A file that cannot be written does not stop the session; the user is told.
 
         Args:
             message: What started the turn.
             messages: What the turn added.
+            compacted: Whether the conversation was compacted during the turn. Then the file
+                also gets what the next turn goes on from.
         """
-        self._turns.append(messages)
         store = partial(
             self._store.append_turn,
             self.session_id or "",
@@ -328,13 +591,28 @@ class CodingAgent:
             source=message.source,
             user_text=message.text,
             messages=messages,
+            compacted=self._history if compacted else None,
         )
+        await self._write(store, "This turn could not be stored and will be missing after a resume")
+
+    async def _save_goal(self) -> None:
+        """Record in the conversation's file which goal there is now."""
+        condition = self._goal.condition if self._goal else ""
+        store = partial(self._store.append_goal, self.session_id or "", condition)
+        await self._write(store, "The goal could not be stored, so a resume will not know it")
+
+    async def _write(self, store: Callable[[], None], lost: str) -> None:
+        """Write to the conversation's file, and tell the user if that fails.
+
+        Args:
+            store: Writes.
+            lost: What a failure means, for the user.
+        """
         try:
             await anyio.to_thread.run_sync(store)
         except OSError as exc:
-            log.exception("a turn could not be stored")
-            lost = f"This turn could not be stored and will be missing after a resume: {exc}"
-            await self._emit(Log(level="error", message=lost))
+            log.exception("the conversation's file could not be written")
+            await self._emit(Log(level="error", message=f"{lost}: {exc}"))
 
     # ------------------------------------------------------------------ Events
 
@@ -366,11 +644,14 @@ class CodingAgent:
                 taken.set()
 
     async def _report_input(self, message: _Message) -> None:
-        """Report that the agent has taken a message in.
+        """Report that the agent has taken a message in; one of the user's continues the goal.
 
         Args:
             message: The message.
         """
+        by_user = message.source == "user" and goal_command(message.text) is None
+        if by_user and self._goal is not None:
+            self._goal.user_wrote()
         await self._emit(
             UserInput(
                 text=message.text,
@@ -389,6 +670,30 @@ class CodingAgent:
         waiting = {pending.enqueue_id for pending in run.pending_messages}
         for key in [key for key in self._steering if key not in waiting]:
             await self._report_input(self._steering.pop(key))
+
+    async def _report_end(self, end: _TurnEnd) -> None:
+        """Report that a turn is over.
+
+        Args:
+            end: How it ended.
+        """
+        await self._emit(
+            TurnResult(
+                session_id=self.session_id or "",
+                is_error=end.subtype == "error",
+                subtype=end.subtype,
+                result=end.result,
+                num_turns=1,
+            )
+        )
+
+    async def _say(self, text: str) -> None:
+        """Show a text in the chat that the model did not write as its answer.
+
+        Args:
+            text: The text.
+        """
+        await self._emit(AssistantText(text=text, uuid=str(uuid.uuid4())))
 
     async def _report_response(self, response: ModelResponse) -> None:
         """Report what the model wrote and thought, before its tool calls run.
@@ -428,10 +733,11 @@ class CodingAgent:
         Args:
             text: The text.
             priority: "next" reaches the running turn before the model's next request;
-                "later" gets a turn of its own.
+                "later" gets a turn of its own, as every `/goal` command does.
             images: Images the user attached.
         """
-        self._take(_Message(text, "user", tuple(images)), steer=priority == "next")
+        steer = priority == "next" and goal_command(text) is None
+        self._take(_Message(text, "user", tuple(images)), steer=steer)
 
     async def send_note(self, text: str) -> None:
         """Send a message of calu's own; it starts a turn if none runs.
@@ -441,11 +747,78 @@ class CodingAgent:
         """
         self._take(_Message(text, NOT_FROM_USER), steer=True)
 
+    async def side_question(self, question: str, history: Sequence[tuple[str, str]] = ()) -> str:
+        """Answer a question of the user beside the work, also while a turn runs.
+
+        This is one more request on the conversation as it stands, with the same prompt and the
+        same tools, so that the provider reads it from its cache. No tool runs, and neither the
+        question nor the answer becomes a part of the conversation.
+
+        Args:
+            question: The question.
+            history: Earlier side questions with their answers, oldest first.
+
+        Returns:
+            The answer.
+
+        Raises:
+            SideQuestionFailed: If the session has not started, the request fails or takes
+                longer than `SIDE_QUESTION_TIMEOUT_S`, or the model answers without text.
+        """
+        earlier = "".join(f"Asked before: {q}\nYour answer: {a}\n\n" for q, a in history)
+        return await self._ask(f"{SIDE_QUESTION}\n\n{earlier}{question}")
+
+    async def _ask(self, prompt: str) -> str:
+        """Put a question to the model at the end of the conversation, and leave no trace of it.
+
+        Args:
+            prompt: What the model reads.
+
+        Returns:
+            The answer.
+
+        Raises:
+            SideQuestionFailed: As for `side_question`.
+        """
+        if self._agent is None:
+            raise SideQuestionFailed("The session has not started yet.")
+        messages = self._history if self._run is None else self._run.all_messages()
+        if messages and isinstance(messages[-1], ModelResponse):
+            # Every call needs a result, and Pydantic AI's own would say that it was interrupted.
+            running = [
+                ToolReturnPart(call.tool_name, "This call is still running.", call.tool_call_id)
+                for call in messages[-1].tool_calls
+            ]
+            messages = [*messages, ModelRequest(parts=running)] if running else messages
+        text = ""
+        try:
+            with anyio.fail_after(SIDE_QUESTION_TIMEOUT_S):
+                async with self._agent.iter(
+                    prompt,
+                    model=infer_model(resolve_model(self._model)),
+                    message_history=messages,
+                    toolsets=await self._toolsets(),
+                ) as run:
+                    async for node in run:
+                        if Agent.is_call_tools_node(node):
+                            # Leaving before this step runs is what keeps tools from running.
+                            text = (node.model_response.text or "").strip()
+                            break
+        except TimeoutError as exc:
+            raise SideQuestionFailed("The model did not answer in time.") from exc
+        except Exception as exc:
+            raise SideQuestionFailed(str(exc)) from exc
+        if not text:
+            raise SideQuestionFailed("The model gave no answer. It may have wanted to use a tool.")
+        return text
+
     def interrupt(self) -> None:
-        """End the running turn, if there is one."""
+        """End the running turn or the check of the goal after it, if there is one."""
         self._interrupted = True
         if self._run is not None:
             self._run.cancel()
+        if self._check is not None:
+            self._check.cancel()
 
     def stop(self) -> None:
         """End the running turn and let `run` return."""

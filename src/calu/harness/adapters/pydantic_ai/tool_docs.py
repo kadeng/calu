@@ -36,6 +36,11 @@ _TOOL_DOCS: dict[str, list[str]] = {
         "Tool description (Pydantic AI harness): asks the human user one or more questions.",
         "Parameters: questions (list of {question, header?, options?, multi_select?}).",
     ],
+    "write_todos": [
+        "Tool description (Pydantic AI harness): replaces the agent's own todo list. The list is "
+        "only text in its conversation; no file changes and nothing runs.",
+        "Parameters: todos (list of {content, status: pending, in_progress or completed}).",
+    ],
 }
 
 
@@ -50,4 +55,10 @@ def describe(name: str) -> list[str]:
     """
     if name in _TOOL_DOCS:
         return list(_TOOL_DOCS[name])
+    if name.startswith("mcp__"):
+        return [
+            "What the tool does: a tool of an MCP server from the user's Claude Code settings; "
+            "calu has no description of it. The server runs with the user's rights, outside the "
+            "sandbox. Judge the call by its name and input."
+        ]
     return [f"Tool description (Pydantic AI harness): tool `{name}` (no built-in description)."]

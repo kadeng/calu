@@ -32,9 +32,10 @@ PYDANTIC_AI_KNOWN_TOOLS: frozenset[str] = frozenset(
         "glob_files",
         "grep_files",
         "ask_user",
+        "write_todos",
     }
 )
-"""Exact set of 7 built-in tools provided by `calu.harness.pydantic_ai`."""
+"""The built-in tools of `calu.harness.pydantic_ai`."""
 
 _READ_FLAGS = frozenset(
     {Flag.UNCHECKED_BY_DEFAULT, Flag.NEVER_EXECUTES, Flag.WRITES_NO_PROJECT_FILE}
@@ -92,8 +93,7 @@ class PydanticAiVocabulary:
         """Decode one raw Pydantic AI harness tool call into a neutral `ToolCall`.
 
         Args:
-            name: Tool name (`shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
-                `grep_files`, or `ask_user`).
+            name: Tool name, one of `PYDANTIC_AI_KNOWN_TOOLS` or a tool of an MCP server.
             raw: Raw tool arguments mapping.
             cwd: Unused working directory argument.
 
@@ -256,6 +256,21 @@ class PydanticAiVocabulary:
                 flags=_PASSIVE_FLAGS,
             )
 
+        if name == "write_todos":
+            # The agent's own plan: nothing outside the conversation changes.
+            listed = raw.get("todos")
+            todos = (
+                [t for t in listed if isinstance(t, Mapping)] if isinstance(listed, list) else []
+            )
+            done = sum(todo.get("status") == "completed" for todo in todos)
+            return ToolCall(
+                kind=ToolKind.OTHER,
+                name=name,
+                raw=raw,
+                subject=f"{done} of {len(todos)} steps done",
+                flags=_READ_FLAGS,
+            )
+
         return ToolCall(kind=ToolKind.OTHER, name=name, raw=raw, subject=name)
 
     def whole_file(self, path: str, content: str) -> tuple[str, dict[str, Any]]:
@@ -294,6 +309,8 @@ class PydanticAiVocabulary:
     ) -> list[str]:
         """Return offered tools that have neither a known route nor a configured override.
 
+        MCP tools are left out: the default route is the right one for them.
+
         Args:
             offered: Tool names offered by the runner.
             configured: Configured per-tool route overrides.
@@ -301,10 +318,8 @@ class PydanticAiVocabulary:
         Returns:
             Sorted list of unknown tool names.
         """
-        extra = set(configured or ())
-        return sorted(
-            {name for name in offered if name not in PYDANTIC_AI_KNOWN_TOOLS and name not in extra}
-        )
+        known = PYDANTIC_AI_KNOWN_TOOLS | set(configured or ())
+        return sorted({n for n in offered if n not in known and not n.startswith("mcp__")})
 
     def workspace_relative_input(
         self, tool_input: Mapping[str, Any], workspace: Path

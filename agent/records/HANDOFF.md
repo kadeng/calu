@@ -26,29 +26,32 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-22): code keeps its verdict when a unit it uses only moves
+## NOW (2026-12-22): everything goes to `main`, then the ideas of the review-context branch
 
-Merged to the local `main`, which the owner pushes. Requirement 126, PLAN D360, tests in
-`test-plan.md`, section BF. The fixes after the honesty review (requirements 123 to 125, D358,
-D359, section BE) are merged too. CI has not run on the new history yet: look at it after the push.
+The owner deletes all branches and tags but `main` on GitHub; the local ones are deleted too.
+**`feature/review-context-and-diagnostics` stays here** until its ideas are in `main` (requirement
+127), and so does `wip/review-ideas`, a start on that. A file with every branch as it was that
+day is `~/projects/calu3-branches-2026-12-22.bundle` (`git clone` or `git fetch` reads it).
 
-- **`main` has new commit hashes since 2026-12-22.** The owner pushes the new history with force;
-  don't do it for them. Before anyone pushes from another clone, that clone has to be reset to the
-  new `origin/main`. Commit hashes that the records name from before are the old ones.
-- **Refactorings are still slow** for two reasons that have nothing to do with the move
-  (`honesty-review-2026-12-22.md`, section 5, last table). Both proposals there are codalu work.
-- The folding of `honesty.judging` "edits" and "units" (D359) is planned; the owner deferred it.
-- **The other branch**, `feature/pydantic-ai-capabilities`, goes on afterwards: subagents, the UI
-  test, a rebase onto `main`, and the push, for which the go is given. Both branches changed
-  `REQUIREMENTS.md`, `PLAN.md` and `test-plan.md`; D355 to D357 and section BD are taken there.
+1. **Next: `agent/records/notes/review-ideas-todo.md`.** It has the list, what must not get lost,
+   and what is open. The owner wants this as soon as possible.
+2. **Then our own agent** (requirement 122): subagents are missing. The `SubAgents` of
+   `pydantic-ai-harness` can start a copy of our agent (`include_self`), but what we pass per run
+   doesn't get there: the compaction and the MCP servers. The UI test of compaction, Claude Code's
+   settings, the todo list, side questions and goals (D355 to D357, `test-plan.md` BD) is open too.
+   What is built of it is in `main`.
+3. Refactorings are still slow for two reasons that have nothing to do with a move
+   (`honesty-review-2026-12-22.md`, section 5, last table). Row 2 of the todo list should help with
+   the first one.
+4. The folding of `honesty.judging` "edits" and "units" (D359) is planned; the owner deferred it.
+
+- **`main` has new commit hashes since 2026-12-22**, and is pushed. Before anyone pushes from
+  another clone, that clone has to be reset to `origin/main`. Commit hashes that the records name
+  from before are the old ones.
 - An installed codalu has to be built again (protocol version 2), and `calu setup` runs migration
   0017.
 
-## Before that (2026-12-22): calu runs three coding agents (merged to `main` since)
-
-Requirement 119, PLAN D353, branch `feature/harness-abstraction`. `origin` has it up to
-`058fb006`; the review and its fixes are local commits after that, and pushing them needs the
-owner's go, as does the merge to `main`.
+## Before that (2026-12-22): calu runs three coding agents (on `main`)
 
 Gemini Neon built the three phases. The review found 38 defects
 (`agent/records/notes/harness-review-2026-12-21.md`), and all but half of R33 are fixed. Section 6 of that note
@@ -59,19 +62,10 @@ Since 2026-12-22 the settings say which agents and models there are, and VSCode,
 and the web interface ask at the start of a session (requirement 120, D354; `test-plan.md`,
 section BC).
 
-**Under discussion:** requirement 121, Claude's settings (permissions, MCP servers, compaction
-limits) in our own agent. What was found out for it: Pydantic AI's `load_mcp_toolsets` reads
-Claude's `mcpServers` format, already in the installed 2.66; `CompactionThreshold` and the
-provider-side compaction came later (seen in 2.83); `pydantic-ai-harness` 0.83 has
-model-independent compaction, pins `pydantic-ai-slim` exactly, and its "Permissions" has a rule
-format of its own, not Claude's.
+**Waiting for the owner:** Q37 (where a ChatGPT login is kept) and Q38 (when
+`claude_session_id` is renamed) in `PLAN.md` §11.
 
-**Waiting for the owner:** the push and the merge; requirement 121; Q37 (where a ChatGPT login is kept) and Q38
-(when `claude_session_id` is renamed) in `PLAN.md` §11. The branch
-`feature/review-context-and-diagnostics` (requirements 114 to 117) waits for its merge too, and
-both branches change the session code, so the second merge needs care.
-
-**Next steps, once merged:** the labels in the web interface's session page, PyCharm, Android and
+**Next steps after that:** the labels in the web interface's session page, PyCharm, Android and
 the session traces that still say "Claude" (PyCharm is dormant, the owner, 2026-12-22); a long
 real session on each of the two new agents, which nobody has done yet.
 

@@ -1,7 +1,7 @@
 # Spike results
 
-The scripts that this note names were removed from `main` on 2026-11-28 and are in the branch
-`archive/spikes`, except the ones that are now in `scripts/manual/`. A script is named here as it
+The scripts that this note names were removed from `main` on 2026-11-28 and are in the commit
+`0f3ccaeb` (until 2026-12-22 the branch `archive/spikes`), except the ones that are now in `scripts/manual/`. A script is named here as it
 was called then; the files that moved carry their new path.
 
 Spikes for the open questions Q1 (isolation of tool calls) and Q7 (checkers through headless

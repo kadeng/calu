@@ -501,7 +501,7 @@ update of the CLI or of `claude-agent-sdk`; it takes about half a minute on haik
 calu's design rests on measured behaviour, not on documentation.
 `agent/records/notes/spike-results.md` records what the experiments found, with the CLI version.
 The scripts of experiments that only measured something were removed from `main` on 2026-11-28;
-they are in the branch `archive/spikes`. What stays in `scripts/manual/` is what this document
+they are in the commit `0f3ccaeb`. What stays in `scripts/manual/` is what this document
 tells a person to run again: the checks below. Run them by hand; they use throwaway directories
 and databases.
 
@@ -511,6 +511,7 @@ and databases.
 | `hook_timeout.py` | Does a hook that misses its timeout let the call run? (D23) | **every CLI update: the whole gate rests on it** |
 | `scripts/build-binary.sh` | Does a frozen one-file calu still find its package data, and what does it cost? (Q15) | a dependency is added or pydantic-ai is updated (the release workflow runs it on every tag) |
 | `smoke_session.py` | A whole calu session against the real `claude` | before a release, and after changes to the runner |
+| `measure_prompt_cache.py` | How much of what Calu's own agent sends does a provider read from its prompt cache, and does the agent finish its task after a compaction (`--compact-at 25000`)? Needs the provider's key and costs a cent or two per model | Pydantic AI or `pydantic-ai-harness` is updated, and after changes to the agent's system prompt, its tools or `compaction.py` |
 | `compare_lookup_modes.py` | Is the lookup of the code that uses a changed unit faster with `honesty.codalu.mode` "enforce" than with the word search and its judge? For a random sample of functions of a clone it measures both: the time the agent waits, the model requests and tokens, and the units recorded to judge again. Needs the built `codalu` and a model key | before a project is set to "enforce"; after a change to how either path finds or sorts places. Run it twice and compare the two modes within one run |
 | `tests/unit/test_codalu_review_live.py` with `CALU_MEASURE_REVIEW=1` (the live layer, `-s` to see the tables) | How long does a whole honesty review take after a contract change, and how many model requests does it make, with `honesty.codalu.mode` "off", "outline" and "enforce"? It saves a changed doc comment for 8 functions of a clone in a session with a scripted Claude and waits each time until nothing is left to judge. Skipped without the variable: ten minutes or more and hundreds of model requests | before a project is set to "enforce"; after a change to the review or the lookup. Compare requests and units first: the times of two runs of one mode differed by a third |
 | `tests/unit/test_codalu_review_overhead.py` with `CALU_MEASURE_OVERHEAD=1` (no key, `-s` to see the tables) | How much of an honesty review's time is calu's and codalu's own work? The same saves as the row above, with a scripted reviewer that answers at once and no judge or sweep. Two runs of the same code give the same seconds, so a change to calu's bookkeeping can be measured. Skipped without the variable: it clones the repository and takes two minutes | after a change to the honesty state, the review or the lookup that should make a review faster, once before and once after |
