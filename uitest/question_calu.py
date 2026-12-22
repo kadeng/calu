@@ -3,7 +3,7 @@
 For the UI-testing desktop (`uitest/README.md`). It calls `calu.cli.main` with the arguments
 it was given, after replacing one name:
 
-    calu.ide.question_engine.open_session ──► scripted_session   (no Claude Code, no key)
+    question_engine.open_session ──► scripted_session   (no Claude Code, no key)
 
 Everything else of `calu ide` is calu's own code: the bridge, `calu.ide.question.QuestionDesk`
 with its threads, its idle end and its lookups through the editor. So the extension's
@@ -38,7 +38,7 @@ from pathlib import Path
 import anyio
 
 import calu.cli
-import calu.ide.question_engine
+from calu.harness.adapters.claude import question_engine
 from calu.ide.question import (
     Answer,
     Engine,
@@ -156,7 +156,7 @@ class ScriptedEngine:
 async def scripted_session(
     project: Path, model: str, effort: str | None, lookup: Lookup | None
 ) -> AsyncGenerator[Engine]:
-    """Open a scripted session, in place of `calu.ide.question_engine.open_session`.
+    """Open a scripted session, in place of `question_engine.open_session`.
 
     Args:
         project: The project directory (unused: nothing is read).
@@ -173,12 +173,13 @@ async def scripted_session(
 def main() -> int:
     """Run `calu` with the scripted session for code questions.
 
-    Side effect: replaces `calu.ide.question_engine.open_session` for this process.
+    Side effect: replaces `calu.harness.adapters.claude.question_engine.open_session` for this
+    process.
 
     Returns:
         The exit code of `calu.cli.main`.
     """
-    calu.ide.question_engine.open_session = scripted_session
+    question_engine.open_session = scripted_session
     return calu.cli.main()
 
 

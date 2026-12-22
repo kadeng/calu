@@ -24,9 +24,9 @@ import anyio
 
 from calu.bus import Bus
 from calu.checkers.rules import Rules
-from calu.claude import FakeRunner, FakeScript
 from calu.config import BuiltInRulesConfig, CheckerConfig, Config
 from calu.defaults import default_instructions
+from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.server import SessionServer
 from calu.session import Session
 from calu.setup import CHECKER_DEFAULTS, recommended_rules

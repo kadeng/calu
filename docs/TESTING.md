@@ -1441,7 +1441,8 @@ What the gaps are, so nobody chases them again:
   all there was to go on, and it said nothing. Both process tests now quote the exit code, how
   far the protocol got and all of stderr.
 
-- Unit tests use the fake runner (`calu.claude.FakeRunner`, a scripted stand-in for Claude Code)
+- Unit tests use the fake runner (`FakeRunner` in `calu.harness.adapters.fake.runner`, a scripted
+  stand-in for Claude Code)
   and the rule-based fake checkers (`calu.testing`), so they need no API key and no `claude`.
   A scripted call can really write files (`"writes": {...}`) when a feature watches the file
   system.
