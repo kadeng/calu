@@ -638,6 +638,7 @@ and `roxmltree` for XML).
 | `changes(old, new)` | Changed/added/removed units (old & new contract parts), changed bindings, obligation diffs, new `protocol_matches`, and `protocol_unmatches`. |
 | `impact(old, new, targets)` | Batched sites (4-way answers), obligations, pending `protocol_matches`, gaps, active limits; selectors on request. |
 | `unit`, `outline`, `types` | Single unit contract/span; file outline; project type list & hierarchy. |
+| `parse` | Units of a given text, without a view. For a file as an edit will leave it, where linking the whole project would only cost time. |
 | `bindings` | Obligations and structural protocol matches of a unit, or bindings established by a file. |
 | `callees` | Definitions called inside a unit, with their contract parts (§12, item 4). |
 | `lint`, `duck_types`, `stats` | Missing-annotation/claim diagnostics; grouped implicit duck-typing profiles & protocol suggestions (§8); counts by answer & cause, timings, limits. |

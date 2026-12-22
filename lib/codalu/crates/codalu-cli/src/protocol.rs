@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 /// Raise it with every change to the requests, to the replies, or to the
 /// meaning of either. The schema of `codalu schema` describes requests only,
 /// so a changed reply shape is visible to a caller through this number alone.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// JSON-RPC protocol version accepted by the worker (always `"2.0"`).
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -267,6 +267,13 @@ enum Command {
         /// Exact indexed path in `view` (checkout-relative with `/` separators, or synthetic `@deps/...`).
         path: String,
     },
+    /// List the declarations of a source text that belongs to no view, such as a file as it will be after an edit.
+    Parse {
+        /// Path of the file the text is for. Only its name matters: it selects the language.
+        path: String,
+        /// The whole text of the file.
+        text: String,
+    },
 }
 
 /// Check whether `method` is a recognized JSON-RPC worker method name.
@@ -292,6 +299,7 @@ pub fn is_method(method: &str) -> bool {
             | "callees"
             | "bindings"
             | "outline"
+            | "parse"
     )
 }
 

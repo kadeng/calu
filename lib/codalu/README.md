@@ -403,7 +403,7 @@ spans two views, every site and coverage gap carries the ID of the view it came
 from.
 
 `codalu protocol-version` prints the protocol's version as one integer (now
-`1`). The number is raised with every change to the requests, the replies or
+`2`). The number is raised with every change to the requests, the replies or
 their meaning, so compare it before you rely on a reply's shape.
 
 Every coverage gap has a `path`: the checkout-relative file the gap is about, a
@@ -420,6 +420,7 @@ worker).
 | `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. |
 | `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
 | `outline`, `types` | `view`. Supply `path` for a file outline; `types` returns the type hierarchy across the view. |
+| `parse` | `path`, `text`. The units of a text that belongs to no view, such as a file as it will be after an edit: name, kind, lines, signature and documentation. `gaps` holds syntax errors. Reads no file and needs no `open`. |
 | `bindings` | `view`, optional `target` or witness `path`. Lists obligations, witnesses, and pending `protocol_matches`. |
 | `duck_types` | `view`, optional `path`, `include_external` (default `true`), `min_members` (default `1`). Grouped untyped/`Any` receiver profiles, matching protocols/classes, and fan-out-ranked origins. |
 | `stats`, `lint` | `view`. Counts and timings, or annotation and lookup diagnostics. |

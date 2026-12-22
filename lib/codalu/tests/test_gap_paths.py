@@ -16,8 +16,8 @@ from pathlib import Path
 from codalu import Worker
 from scenario import BINARY, copy_scenario
 
-SCHEMA_OF_VERSION_1 = "18ea6498fae66662bbe7e889d2d4164a5b5ed075effcbb0be2897bfa3e415861"
-"""SHA-256 of the output of ``codalu schema`` at protocol version 1."""
+SCHEMA_OF_VERSION_2 = "727440ca1c3ff98b627578881ed1882134672e71eac557dcec115cbb3148d5f4"
+"""SHA-256 of the output of ``codalu schema`` at protocol version 2."""
 PYTHON_SYNTAX = "Expected `)`, found newline at byte range 64..65"
 TS_SYNTAX = "JavaScript or TypeScript syntax error"
 AMBIGUOUS = "ambiguous unit Shape, include the module"
@@ -126,11 +126,11 @@ class ProtocolVersion(unittest.TestCase):
     """Pin the output of ``codalu protocol-version``."""
 
     def test_prints_the_version_and_a_newline(self):
-        """The subcommand prints the integer 1 with a newline and exits with 0."""
+        """The subcommand prints the integer 2 with a newline and exits with 0."""
         done = subprocess.run(
             [BINARY, "protocol-version"], capture_output=True, text=True, check=False
         )
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "1\n", ""))
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "2\n", ""))
 
     def test_rejects_arguments(self):
         """An extra argument is a usage error with exit code 2, not a version."""
@@ -140,7 +140,7 @@ class ProtocolVersion(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (2, ""))
 
     def test_the_request_schema_belongs_to_this_version(self):
-        """The request schema is the one recorded for protocol version 1.
+        """The request schema is the one recorded for protocol version 2.
 
         A caller compares the version alone before its first request. So a
         change of the requests has to raise ``PROTOCOL_VERSION`` in
@@ -149,7 +149,71 @@ class ProtocolVersion(unittest.TestCase):
         ``test_prints_the_version_and_a_newline``.
         """
         schema = subprocess.run([BINARY, "schema"], capture_output=True, check=True).stdout
-        self.assertEqual(hashlib.sha256(schema).hexdigest(), SCHEMA_OF_VERSION_1)
+        self.assertEqual(hashlib.sha256(schema).hexdigest(), SCHEMA_OF_VERSION_2)
+
+
+class ParsedTexts(unittest.TestCase):
+    """The units of a text that belongs to no view (``parse``)."""
+
+    def setUp(self):
+        """Start a worker. No checkout is opened."""
+        self.worker = self.enterContext(Worker(BINARY))
+
+    def units(self, path, text):
+        """Parse a text without syntax errors.
+
+        Args:
+            path: The file's name.
+            text: Its text.
+
+        Returns:
+            (name, first line, last line, signature, documentation) of each unit.
+        """
+        reply = self.worker.call("parse", path=path, text=text)
+        self.assertEqual((reply["path"], reply["gaps"]), (path, []))
+        return [
+            (u["name"], u["line"], u["end_line"], u["signature"], u["doc"]) for u in reply["units"]
+        ]
+
+    def test_units_of_each_language(self):
+        """Nested units have dotted names. A decorator belongs to its unit's lines."""
+        self.assertEqual(
+            self.units("a.py", 'class A:\n    @prop\n    def f(self, x: int):\n        """D."""\n'),
+            [
+                ("", 1, 4, "", ""),
+                ("A", 1, 4, "class A:", ""),
+                ("A.f", 2, 4, "@prop\n    def f(self, x: int):", "D."),
+            ],
+        )
+        self.assertEqual(
+            [row[:3] for row in self.units("a.ts", "export class A {\n  f() {\n  }\n}\n")],
+            [("", 1, 4), ("A", 1, 4), ("A.f", 2, 3)],
+        )
+        self.assertEqual(
+            [row[:3] for row in self.units("a.rs", "struct A;\nimpl A {\n    fn f() {}\n}\n")],
+            [("", 1, 4), ("A", 1, 1), ("A.f", 3, 3)],
+        )
+
+    def test_syntax_error_and_unknown_language(self):
+        """A syntax error is a gap. A file without units of any language is refused."""
+        reply = self.worker.call("parse", path="a.py", text="def f(:\n")
+        self.assertEqual(len(reply["gaps"]), 1)
+        for path in ("notes.md", "settings.yaml"):
+            with self.assertRaisesRegex(ValueError, "no language that has units"):
+                self.worker.call("parse", path=path, text="x")
+
+    def test_same_units_as_the_outline_of_a_view(self):
+        """``parse`` and ``outline`` agree on every unit of the package's own client."""
+        root = Path(__file__).resolve().parents[1] / "python"
+        view = self.worker.call("open", root=str(root))["view"]
+        outline = self.worker.call("outline", view=view, path="codalu.py")
+        parsed = self.worker.call("parse", path="codalu.py", text=(root / "codalu.py").read_text())
+        self.assertEqual(parsed["content_hash"], outline["content_hash"])
+        fields = ("name", "line", "end_line", "signature", "doc", "hash")
+        self.assertEqual(
+            [[unit[field] for field in fields] for unit in parsed["units"]],
+            [[unit[field] for field in fields] for unit in outline["units"]],
+        )
 
 
 if __name__ == "__main__":

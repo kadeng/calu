@@ -597,6 +597,28 @@ fn python_builtin(ty: &str) -> bool {
     )
 }
 
+/// Serialize the review units of one file from its own text alone, with the lines they span.
+///
+/// Args:
+/// - `facts`: Facts of the file.
+///
+/// Returns:
+/// One JSON object per unit in source order, the module first: the fields of [`Unit`] and
+/// `line` and `end_line` (1-based, inclusive).
+pub fn unit_rows(facts: &Facts) -> Vec<Value> {
+    let line_of = |offset: u32| facts.newlines.partition_point(|n| *n < offset) + 1;
+    facts
+        .units
+        .iter()
+        .map(|u| {
+            let mut row = json!(u);
+            row["line"] = json!(line_of(u.start));
+            row["end_line"] = json!(line_of(u.end.saturating_sub(1)));
+            row
+        })
+        .collect()
+}
+
 /// Check whether two files agree on all externally visible type bindings
 /// (module globals and class attributes), ignoring function-local variables.
 ///
@@ -1356,16 +1378,13 @@ impl View {
         let Some(f) = self.files.get(path) else {
             return Vec::new();
         };
-        let line_of = |offset: u32| f.facts.newlines.partition_point(|n| *n < offset) + 1;
         f.facts
             .units
             .iter()
-            .map(|u| {
+            .zip(unit_rows(&f.facts))
+            .map(|(u, mut unit_json)| {
                 let id = join(&f.module, &u.name);
-                let mut unit_json = json!(u);
                 if let Some(obj) = unit_json.as_object_mut() {
-                    obj.insert("line".into(), json!(line_of(u.start)));
-                    obj.insert("end_line".into(), json!(line_of(u.end.saturating_sub(1))));
                     if let Some(&kind) = self.resolved_kinds.get(&id) {
                         obj.insert("kind".into(), json!(kind));
                     }

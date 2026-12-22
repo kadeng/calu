@@ -53,7 +53,7 @@ def test_the_doctor_reports_another_protocol_version(tmp_path: Path) -> None:
     control.write_text(json.dumps({"version": 3}), "utf-8")
     (finding,) = doctor.codalu_findings(tmp_path, str(FAKE), scripted(control))
     assert not finding.ok
-    assert "speaks protocol version 3; this calu needs version 1" in finding.detail
+    assert "speaks protocol version 3; this calu needs version 2" in finding.detail
     assert sent(control) == []
 
 

@@ -1026,7 +1026,8 @@ impl Server {
     /// zero). Read-only queries (`changes`, `stats`, `types`, `unit`, `outline`,
     /// `bindings`, `callees`, `lint`, `duck_types`, `impact`) leave stored views
     /// and handle counts untouched and attach `view`, `limits`, `coverage_gaps`,
-    /// and `query_us` to every reply.
+    /// and `query_us` to every reply. `parse` needs no view: it reads the text it
+    /// gets and replies with that text's units and `gaps`, such as a syntax error.
     ///
     /// Args:
     /// - `method`: Worker method name.
@@ -1064,6 +1065,26 @@ impl Server {
                 self.views.entry(id).or_insert(v);
             }
             return Ok(result);
+        }
+        if method == "parse" {
+            let start = Instant::now();
+            let path = string(p, "path")?;
+            if matches!(
+                codalu_core::Language::from_path(path),
+                codalu_core::Language::Config | codalu_core::Language::Other
+            ) {
+                return Err(format!("{path} is in no language that has units"));
+            }
+            let file = parse(
+                path,
+                string(p, "text")?.as_bytes(),
+                None,
+                true,
+                &Pool::new(),
+            );
+            return Ok(
+                json!({"path":path,"content_hash":file.hash,"units":codalu_core::resolve::unit_rows(&file.facts),"gaps":file.facts.gaps,"query_us":start.elapsed().as_micros()}),
+            );
         }
         let id = p["view"]
             .as_str()

@@ -103,15 +103,15 @@ async def test_a_session_keeps_one_ledger_per_checkout_and_gives_it_back(
 async def test_a_program_of_another_version_switches_codalu_off(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The first question finds that the program speaks protocol version 2. The unit around
+    """The first question finds that the program speaks protocol version 1. The unit around
     a place is then not known, the session says once that it does not use codalu, and it
     has no ledger afterwards."""
     session, rec, control = await session_with(repo, monkeypatch)
-    control.write_text(json.dumps({"version": 2}), "utf-8")
+    control.write_text(json.dumps({"version": 1}), "utf-8")
     around = await codalu_link._around(session, session.checkouts.main)
     assert around is not None
     assert await around([("src/parser.py", 1)]) == [None]
-    assert "speaks protocol version 2" in logs(rec)
+    assert "speaks protocol version 1" in logs(rec)
     assert logs(rec).count("codalu is not used in this session") == 1
     assert await codalu_link._ledger(session, session.checkouts.main) is None
     assert await codalu_link._around(session, session.checkouts.main) is None
