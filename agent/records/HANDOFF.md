@@ -37,14 +37,25 @@ Gemini Neon built the three phases. The review found 38 defects
 says which commit closes which, what changed that a user might notice, and what is still open.
 `test-plan.md`, section BB, has the test runs.
 
-**Waiting for the owner:** the push and the merge; Q37 (where a ChatGPT login is kept) and Q38
+Since 2026-12-22 the settings say which agents and models there are, and VSCode, the chat pane
+and the web interface ask at the start of a session (requirement 120, D354; `test-plan.md`,
+section BC).
+
+**Under discussion:** requirement 121, Claude's settings (permissions, MCP servers, compaction
+limits) in our own agent. What was found out for it: Pydantic AI's `load_mcp_toolsets` reads
+Claude's `mcpServers` format, already in the installed 2.66; `CompactionThreshold` and the
+provider-side compaction came later (seen in 2.83); `pydantic-ai-harness` 0.83 has
+model-independent compaction, pins `pydantic-ai-slim` exactly, and its "Permissions" has a rule
+format of its own, not Claude's.
+
+**Waiting for the owner:** the push and the merge; requirement 121; Q37 (where a ChatGPT login is kept) and Q38
 (when `claude_session_id` is renamed) in `PLAN.md` §11. The branch
 `feature/review-context-and-diagnostics` (requirements 114 to 117) waits for its merge too, and
 both branches change the session code, so the second merge needs care.
 
-**Next steps, once merged:** a choice of the agent in VSCode's and PyCharm's "New session"; the
-labels in PyCharm, Android and the session traces that still say "Claude"; a long real session on
-each of the two new agents, which nobody has done yet.
+**Next steps, once merged:** the labels in the web interface's session page, PyCharm, Android and
+the session traces that still say "Claude" (PyCharm is dormant, the owner, 2026-12-22); a long
+real session on each of the two new agents, which nobody has done yet.
 
 To remember:
 
