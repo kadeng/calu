@@ -944,8 +944,50 @@ async def test_a_failed_review_is_repeated_by_the_gate_only_after_a_while(
     assert not (await session.request_review()).ran and len(seen) == 2
     assert len(seen) == 2
     monkeypatch.setattr(review_runs, "REVIEW_RETRY_S", 0.0)
-    assert await session.honesty_review() == first
+    assert (await session.honesty_review()).startswith(first)
     assert len(seen) == 3, "after the waiting time the gate's request runs the review again"
+
+
+async def test_the_second_failure_in_a_row_asks_a_person(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's model gives no answer. The first command is denied, and Claude tries
+    again. Claude can do nothing about an outage, so the second command waits for a person."""
+    monkeypatch.setattr(review_runs, "REVIEW_RETRY_S", 0.0)
+    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test"), bash("make test")]],
+        models={"honesty-review": fake_reviewer(fails=True)},
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        assert "failure number 2 in a row without any progress" in request.reason
+        await session.decide_escalation(request.escalation_id, "allow", "this once")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    first, second = checks(rec)
+    assert first.decision is Decision.DENY and "in a row" not in first.reason
+    assert second.decision is Decision.ESCALATE
+
+
+async def test_a_requirement_ends_when_the_marked_files_are_deleted(repo: Path) -> None:
+    """Two marks are open and only one is allowed, so a review is required. Both files are
+    deleted. The review has nothing to judge, the requirement ends, and the command runs."""
+    for name in ("a.py", "b.py"):
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+    session, rec, _store = await session_on(repo, [[bash("make test")]], max_open_marks=1)
+    session.honesty.record(
+        [CodeMark(path=name, symbol="", reason="wrong") for name in ("a.py", "b.py")], [], "edit"
+    )
+    assert session.honesty.review_required
+    for name in ("a.py", "b.py"):
+        (repo / name).unlink()
+    await run_turns(session, rec)
+    assert checks(rec)[0].decision is Decision.PASS, checks(rec)[0].reason
+    assert not session.honesty.review_required
 
 
 def rewriting_reviewer(path: Path, texts: list[str], seen: list[str]) -> Model:

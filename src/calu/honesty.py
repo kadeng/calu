@@ -2304,6 +2304,9 @@ class HonestyState:
         of the unit's own file) for each unit to judge again that was judged honest
         (`_note_judged`). While both files keep these contents, `add_recheck` does not
         record the unit for that changed unit again. At most `JUDGED_KEPT` entries."""
+        self._recheck_content: dict[str, str] = {}
+        """File with units to judge again -> the SHA-256 of the content it was last seen
+        with (`_present_recheck`)."""
         self.watched: set[str] = set()
         """Files git does not list (ignored, or outside the repository) that the session wrote
         or a person named. calu does not search for others."""
@@ -2731,12 +2734,51 @@ class HonestyState:
         Returns:
             The stronger of the source recorded for the path in this session (if it records
             this SHA-256) and the source `trusted_hashes` holds for the SHA-256; None if
-            neither exists or the stronger one is weaker than `sufficient_trust`.
+            neither exists or the stronger one is weaker than `sufficient_trust`. What
+            `trusted_hashes` holds does not count for a file that was renamed while units
+            in it were to judge again: they are judged under the new name.
         """
         held = self.verified.get(key)
         own = held.source if held is not None and held.sha256 == ids.sha256 else None
-        source = stronger(own, self.trusted_hashes.get(ids.sha256))
+        shared = self.trusted_hashes.get(ids.sha256)
+        if own is None and shared not in (None, "user") and self._renamed_unjudged(ids.sha256):
+            shared = None
+        source = stronger(own, shared)
         return source if sufficient(source, self.sufficient_trust) else None
+
+    def _present_recheck(self) -> list[RecheckUnit]:
+        """List the units to judge again whose file exists and is not left out.
+
+        Nobody can judge a unit of a file that is gone, so it does not count. It stays on
+        the list (`recheck`), because the file may come back, for example with
+        `git stash pop`.
+
+        Side effects: remembers the content of each file (`_recheck_content`).
+
+        Returns:
+            The units, oldest first.
+        """
+        present: dict[str, bool] = {}
+        for path in dict.fromkeys(unit.path for unit in self.recheck):
+            present[path] = (self.workspace / path).is_file() and not self.left_out_reason(path)
+            ids = self._content(path) if present[path] else None
+            if ids is not None:
+                self._recheck_content[path] = ids.sha256
+        return [unit for unit in self.recheck if present[unit.path]]
+
+    def _renamed_unjudged(self, sha256: str) -> bool:
+        """Tell whether a content belonged to a file that is gone with units to judge again.
+
+        Args:
+            sha256: The SHA-256 of the content.
+
+        Returns:
+            True if such a file had this content when it was last seen.
+        """
+        return any(
+            self._recheck_content.get(path) == sha256 and not (self.workspace / path).exists()
+            for path in {unit.path for unit in self.recheck}
+        )
 
     def _reviewed_source(self, key: str, ids: ContentIds) -> TrustSource | None:
         """Tell by which source a content of a file counts as reviewed.
@@ -3400,6 +3442,27 @@ class HonestyState:
         return changes
 
     @_locked
+    def settle_rechecks(self, path: str | Path, sha256: str, ids: Collection[int]) -> None:
+        """Take units off the list to judge again that a review judged honest.
+
+        For a file a review did not finish: its other units are judged by the next one, and
+        the file is not verified by this. The units are remembered as judged honest
+        (`_note_judged`). Does nothing if the file has another content by now.
+
+        Args:
+            path: The file; absolute, or relative to the workspace.
+            sha256: The SHA-256 of the content the review read.
+            ids: The ids of the units (`RecheckUnit.id`).
+        """
+        key = self.key(path)
+        now = self._content(key)
+        if now is None or now.sha256 != sha256:
+            return
+        settled = {unit.id for unit in self.recheck if unit.path == key and unit.id in ids}
+        self._note_judged((unit for unit in self.recheck if unit.id in settled), sha256)
+        self.recheck = [unit for unit in self.recheck if unit.id not in settled]
+
+    @_locked
     def apply_current_review(self, results: Mapping[str, FileReview]) -> MarkChanges:
         """Apply the results of an honesty review that still describe their files.
 
@@ -3493,7 +3556,7 @@ class HonestyState:
             output, the configured extensions and paths, hidden paths and files git ignores.
         """
         found = self.dishonest_files()
-        found.update(unit.path for unit in self.recheck)
+        found.update(unit.path for unit in self._present_recheck())
         if self._base() is not None:
             unreviewed = self.unreviewed()
             if unreviewed.everything:
@@ -4632,7 +4695,7 @@ class HonestyState:
             marks=tuple(self.open_marks),
             unreviewed=self.unreviewed(),
             review_required=self.review_required,
-            recheck=tuple(self.recheck),
+            recheck=tuple(self._present_recheck()),
             checkouts=(self.label(),),
         )
 

@@ -669,6 +669,39 @@ def test_marks_whose_code_is_gone_are_closed_by_calu(repo: Path) -> None:
     assert [mark.symbol for mark in state.open_marks] == ["run"]
 
 
+def test_a_unit_to_judge_again_counts_only_while_its_file_exists(repo: Path) -> None:
+    """Two callers are to judge again. The file of one is deleted: nobody can judge that
+    unit, so only the other one counts, and the review does not read the deleted file. The
+    file comes back, as `git stash pop` does it, and the unit counts again."""
+    state = trusted_state(repo)
+    for name in ("one.py", "two.py"):
+        assert checked_write(state, name, f"# {name}\n")
+    state.add_recheck("lib.py:f", "f()", "f(x)", [("one.py", "a"), ("two.py", "b")])
+    kept = (repo / "one.py").read_text(encoding="utf-8")
+    (repo / "one.py").unlink()
+    assert [unit.label() for unit in state.snapshot().recheck] == ["two.py:b"]
+    assert [file.path for file in state.review_plan(100).files] == ["two.py"]
+    (repo / "one.py").write_text(kept, encoding="utf-8")
+    assert [unit.label() for unit in state.snapshot().recheck] == ["one.py:a", "two.py:b"]
+
+
+def test_a_file_renamed_with_a_unit_to_judge_again_is_reviewed(repo: Path) -> None:
+    """The content of a verified file counts as verified at every path. The file of a unit
+    that is to judge again is the exception: under its new name it is unreviewed until a
+    review judged it. A copy of another verified file stays verified."""
+    state = trusted_state(repo)
+    assert checked_write(state, "caller.py", "import lib\nlib.f()\n")
+    assert checked_write(state, "other.py", "# other\n")
+    state.add_recheck("lib.py:f", "f()", "f(x)", [("caller.py", "")])
+    assert not state.snapshot().unreviewed
+    (repo / "caller.py").rename(repo / "moved.py")
+    (repo / "copy.py").write_text("# other\n", encoding="utf-8")
+    assert [*state.snapshot().unreviewed.paths] == ["moved.py"]
+    (file,) = state.review_plan(100).files
+    state.apply_review({file.path: FileReview(file.sha256, ())})
+    assert not state.snapshot().unreviewed and state.snapshot().clean
+
+
 def test_a_marked_file_is_dishonest_whatever_was_verified(repo: Path) -> None:
     """An open mark alone makes the state not clean."""
     state = trusted_state(repo)

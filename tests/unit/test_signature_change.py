@@ -161,6 +161,39 @@ async def test_the_answer_of_the_edits_own_check_is_kept(
     assert [check.decision for check in checks(rec)] == [Decision.PASS] * 4
 
 
+async def test_a_failed_lookup_after_an_edit_is_repeated_by_the_review(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """codalu fails when the callers of the edited `age_text` are looked up. The edit's check
+    has answered for `age_text`, so no review asks about it again. The next review repeats
+    the lookup itself, and the two callers are judged as if nothing had failed."""
+    enforced, calls = codalu_link._enforced, []
+
+    async def failing_once(*arguments: Any) -> object:
+        """Fail at the first call, then answer as codalu does.
+
+        Args:
+            *arguments: Passed on.
+
+        Returns:
+            What `codalu_link._enforced` returns.
+
+        Raises:
+            RuntimeError: At the first call.
+        """
+        calls.append(arguments)
+        if len(calls) == 1:
+            raise RuntimeError("no lookup today")
+        return await enforced(*arguments)
+
+    monkeypatch.setattr(codalu_link, "_enforced", failing_once)
+    asked, rec, causes = await replay(repo, monkeypatch, unchanged=CALLERS)
+    assert "age_text could not be found (RuntimeError: no lookup today)" in logs(rec)
+    assert sorted(asked) == [("Judge", "Row.line"), ("Judge", "newest")]
+    assert causes == ["src/shop/ages.py:age_text"]
+    assert [check.decision for check in checks(rec)] == [Decision.PASS] * 4
+
+
 async def test_the_review_shows_why_a_caller_was_edited(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

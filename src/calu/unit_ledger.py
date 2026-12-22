@@ -161,6 +161,15 @@ class UnitLedger:
     """Changed unit as "path:dotted.name" -> its contract before its first change in this
     session and after its last one, the unit that changed last at the end."""
 
+    def known(self) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str | None]]:
+        """Copy what is known, to tell later whether a review learned anything.
+
+        Returns:
+            Copies of `honest` and `followed`. A review after which they are the same leaves
+            the next one as much to ask.
+        """
+        return dict(self.honest), dict(self.followed)
+
     def note_change(self, cause: str, before: str, now: str) -> None:
         """Remember that the contract of a unit changed, for the questions about its users.
 

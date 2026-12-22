@@ -1556,8 +1556,8 @@ class StepGate:
         - Clean: no objection.
         - Open marks: DENY with the marks, and with the review's problem if it had one.
         - Only the index is behind: DENY with the `git add`.
-        - A problem only a person can settle (a file the review cannot judge, see
-          `HonestyReviewResult.needs_person`): ESCALATE.
+        - A problem only a person can settle (a file the review cannot judge, or a second
+          failure in a row, see `HonestyReviewResult.needs_person`): ESCALATE.
         - Any other problem (the review failed or is still running, files changed while it
           ran): DENY with the reason. Claude makes the code honest and tries again; the
           next try starts the next review.

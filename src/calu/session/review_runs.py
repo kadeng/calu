@@ -34,7 +34,6 @@ from calu.honesty import (
     FileReview,
     FileSeen,
     HonestyMark,
-    HonestyState,
     MarkChanges,
     Reviewed,
     ReviewFile,
@@ -55,7 +54,7 @@ from calu.session import (
     honesty_gate,
     honesty_states,
 )
-from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, _add_changes, log
+from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, log
 from calu.unit_ledger import JudgedEdit, UnitChange, UnitPlan
 from calu.unit_texts import OutlineUnit, UnitText, own_texts, variants
 
@@ -68,9 +67,9 @@ REVIEW_CERTIFIER = "calu honesty review"
 
 
 REVIEW_RETRY_S = 60.0
-"""How long after a failed honesty review (model error, timeout, malformed answer) calu starts
-no review by itself: the steps that need one in that time get the failure as their answer and
-are escalated. A person's request runs a review at any time."""
+"""How long calu starts no review by itself after one that failed without a usable answer
+(model error, timeout, malformed answer). The steps that need a review in that time get the
+failure as their answer. A person's request runs a review at any time."""
 
 
 REVIEW_PASSES = 3
@@ -756,6 +755,36 @@ async def stop_review(session: Session, client: str = "unknown") -> int:
     return len(runs)
 
 
+def _failed_review(
+    reviews: CheckoutReviews, problem: str, *, further: bool, pause: bool
+) -> HonestyReviewResult:
+    """Record that a review of a checkout failed and build its answer.
+
+    Args:
+        reviews: What the session keeps about the checkout's reviews; `failed` and
+            `failures` change.
+        problem: Why it failed, as full sentences.
+        further: Whether the next review has less to do than this one had. Then it may
+            start at once, and the failures before this one no longer count.
+        pause: Whether calu waits `REVIEW_RETRY_S` before the next one: after a failure of
+            the reviewer's model, but not after one of a lookup.
+
+    Returns:
+        The answer. It asks for a person from the second failure in a row that brought
+        nothing further: the agent can do nothing about an outage or a review that never
+        gets an answer.
+    """
+    if further:
+        reviews.failed, reviews.failures = None, 0
+        return HonestyReviewResult(ran=False, problem=problem)
+    reviews.failures += 1
+    if reviews.failures > 1:
+        problem += f" It is failure number {reviews.failures} in a row without any progress."
+    result = HonestyReviewResult(ran=False, problem=problem, needs_person=reviews.failures > 1)
+    reviews.failed = (anyio.current_time(), result) if pause else None
+    return result
+
+
 async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     """Do one round of a checkout's honesty review in flight (`_review_job`).
 
@@ -807,16 +836,17 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             ),
             needs_person=True,
         )
-    failed = reviews.failed
-    if not fresh and failed is not None:
-        if anyio.current_time() - failed[0] < REVIEW_RETRY_S:
-            return HonestyReviewResult(
-                ran=False,
-                problem=(
-                    f"{failed[1]} calu starts the next review by itself "
-                    f"{REVIEW_RETRY_S:.0f} s after that failure at the earliest; "
-                    "`/honesty-review` runs one now."
-                ),
+    if not fresh and reviews.failed is not None:
+        failed_at, failure = reviews.failed
+        if anyio.current_time() - failed_at < REVIEW_RETRY_S:
+            return failure.model_copy(
+                update={
+                    "problem": (
+                        f"{failure.problem} calu starts the next review by itself "
+                        f"{REVIEW_RETRY_S:.0f} s after that failure at the earliest; "
+                        "`/honesty-review` runs one now."
+                    )
+                }
             )
     if fresh:
         reviews.stopped_by = ""
@@ -829,6 +859,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     dlog = session._debug
     with dlog.timed("honesty: review: changes of shell commands"):
         await dependents._follow_command_changes(session, [checkout])
+        unfollowed = await dependents._retry_lookups(session, checkout)
     with dlog.timed("honesty: review: waiting for the honesty state, trust and plan"):
         async with session._honesty_lock:
             await honesty_gate._refresh_trust(session)
@@ -865,7 +896,13 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             needs_person=True,
         )
     if not fresh and not (plan.files or plan.shortcuts or plan.skipped):
-        # Nothing to judge: nothing to report either.
+        if unfollowed:
+            return _failed_review(reviews, unfollowed, further=False, pause=False)
+        # Nothing to judge: nothing to report either. A review that was required ends here.
+        if plan.review_required:
+            async with session._honesty_lock:
+                await anyio.to_thread.run_sync(partial(_apply_review, session, checkout), {})
+            await session.announce_honesty()
         return HonestyReviewResult(ran=True)
     if not fresh and not run.again and reviews.last is not None:
         reviewed, last = reviews.last
@@ -921,6 +958,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                         f"honesty.judging is {present.honesty.judging}, honesty.mode is "
                         f"{present.honesty.mode}, unchecked is {present.auto_escalate.unchecked}"
                     )
+            known = session._unit_ledger.known()
             with dlog.timed(
                 f"honesty: reviewer for {len(plan.files)} file(s)", debuglog.Level.INFO
             ):
@@ -932,28 +970,30 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
         reviews.files = ()
     if not honesty_states._listed(session, checkout):
         return _gone_review(checkout)
-    if outcome.problem:
-        reviews.failed = (anyio.current_time(), outcome.problem)
-        await events._emit_safely(
-            session, Log(level="warning", message=f"honesty: {outcome.problem}{where}")
-        )
-        await session.announce_honesty()
-        return HonestyReviewResult(ran=False, problem=outcome.problem)
-    reviews.failed = None
+    # Also after a failure: the answers that arrived count, so the next review has less to do.
     # The code that uses a unit whose contract changed is recorded before the verdicts
     # are, so the state is never clean in between. A file whose users could not be
     # looked up keeps its result back: it stays unreviewed and the next review asks.
     with dlog.timed("honesty: review: users of changed contracts (file verdicts)"):
         by_file, waiting = await _follow_unit_contracts(session, outcome)
     with dlog.timed("honesty: review: users of changed units (unit verdicts)"):
-        by_unit, more, of_units = await _follow_units(session, unit_plans, plan.files, outcome)
+        by_unit, more, of_units, unfinished = await _follow_units(
+            session, unit_plans, plan.files, outcome
+        )
     with dlog.timed("honesty: review: users of names that mean another unit (codalu)"):
         by_name, held = await _follow_names(session, plan.files)
-    run.followed = by_file or by_unit or by_name
+    waiting |= more | held
+    problem = outcome.problem or unfollowed
+    if waiting and not problem:
+        problem = (
+            f"The code that uses changed units of {len(waiting)} file(s) could not be found: "
+            f"{_some(sorted(waiting))}."
+        )
+    run.followed = not problem and (by_file or by_unit or by_name)
     judged = {
         path: of_units.get(path, review)
         for path, review in outcome.results.items()
-        if path not in waiting | more | held
+        if path not in waiting
     }
     async with session._honesty_lock:
         if not honesty_states._listed(session, checkout):
@@ -962,7 +1002,10 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             return _gone_review(checkout)
         with dlog.timed("honesty: review: applying the verdicts"):
             changes, store, seen = await anyio.to_thread.run_sync(
-                partial(_apply_review, session), {**plan.shortcuts, **judged}
+                partial(
+                    _apply_review, session, checkout, unfinished=unfinished, complete=not problem
+                ),
+                {**plan.shortcuts, **judged},
             )
         for sha256 in changes.withdrawn:
             await session.recorder.attempt(
@@ -995,6 +1038,17 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             f"{len(changes.dropped)} file(s) changed while the honesty review ran: "
             f"{names}. The next review reads them; a step that needs it starts one."
         )
+    if problem:
+        further = bool(judged) or session._unit_ledger.known() != known
+        result = _failed_review(
+            reviews, " ".join([problem, *parts]), further=further, pause=bool(outcome.problem)
+        )
+        await events._emit_safely(
+            session, Log(level="warning", message=f"honesty: {result.problem}{where}")
+        )
+        await session.announce_honesty()
+        return result
+    reviews.failed, reviews.failures = None, 0
     result = HonestyReviewResult(ran=True, problem=" ".join(parts), needs_person=bool(left))
     reviews.last = (
         Reviewed(
@@ -1265,7 +1319,7 @@ async def _follow_units(
     unit_plans: Mapping[str, UnitPlan],
     files: Sequence[ReviewFile],
     outcome: ReviewOutcome,
-) -> tuple[bool, set[str], dict[str, FileReview]]:
+) -> tuple[bool, set[str], dict[str, FileReview], dict[str, tuple[str, tuple[int, ...]]]]:
     """Bring a round's answers about single units into the ledger and record their users.
 
     For each file with a plan: the verdicts go into the ledger; for each change that
@@ -1291,19 +1345,22 @@ async def _follow_units(
         their units could not be looked up: the caller must not apply their results;
 
         path -> the result to apply for each other file with a plan: the reviewer's,
-        which settles only the units to judge again that were judged honest).
+        which settles only the units to judge again that were judged honest;
+
+        path -> (the SHA-256 the review read, the ids of the units to judge again that were
+        judged honest) for each file whose result is not applied, because it waits or
+        because the review ended before all its tasks were answered).
     """
     if not isinstance(outcome, UnitOutcome) or not unit_plans:
-        return False, set(), {}
+        return False, set(), {}, {}
     before = _recheck_ids(session)
     ledger = session._unit_ledger
     waiting: set[str] = set()
     results: dict[str, FileReview] = {}
+    unfinished: dict[str, tuple[str, tuple[int, ...]]] = {}
     by_path = {file.path: file for file in files}
     for path, plan in unit_plans.items():
         review = outcome.results.get(path)
-        if review is None:
-            continue
         verdicts = {unit: said for (at, unit), said in outcome.verdicts.items() if at == path}
         ledger.record_verdicts(plan, verdicts)
         answers = {unit: said for (at, unit), said in outcome.answers.items() if at == path}
@@ -1315,24 +1372,24 @@ async def _follow_units(
         }
         for change in ledger.to_follow(plan, answers):
             if not session.config.honesty.dependents or await _follow_unit(
-                session, plan, change, seen_with, review.sha256
+                session, plan, change, seen_with, by_path[path].sha256
             ):
                 ledger.mark_followed(plan, change.name)
-        if not review.findings and not ledger.is_settled(plan):
-            waiting.add(path)
-            continue
         honest = {unit for unit, said in verdicts.items() if said}
         # A unit to judge again is done when every definition its name stands for was
         # judged honest.
-        results[path] = replace(
-            review,
-            recheck=tuple(
-                u.id
-                for u in by_path[path].recheck
-                if (meant := variants(plan.now, u.symbol)) and meant <= honest
-            ),
+        done = tuple(
+            u.id
+            for u in by_path[path].recheck
+            if (meant := variants(plan.now, u.symbol)) and meant <= honest
         )
-    return bool(_recheck_ids(session) - before), waiting, results
+        if review is None or (not review.findings and not ledger.is_settled(plan)):
+            unfinished[path] = (by_path[path].sha256, done)
+            if review is not None:
+                waiting.add(path)
+            continue
+        results[path] = replace(review, recheck=done)
+    return bool(_recheck_ids(session) - before), waiting, results, unfinished
 
 
 async def _follow_names(session: Session, files: Sequence[ReviewFile]) -> tuple[bool, set[str]]:
@@ -1544,13 +1601,25 @@ def _review_plan(
 
 
 def _apply_review(
-    session: Session, results: Mapping[str, FileReview]
+    session: Session,
+    checkout: Checkout,
+    results: Mapping[str, FileReview],
+    unfinished: Mapping[str, tuple[str, tuple[int, ...]]] | None = None,
+    complete: bool = True,
 ) -> tuple[MarkChanges, list[tuple[str, str]], dict[str, FileSeen]]:
-    """Apply the result of an honesty review to the state (for a worker thread).
+    """Apply the result of an honesty review to its checkout's state (for a worker thread).
+
+    A complete review ends "review required", also one that had nothing to judge. The
+    requirement stays after an incomplete one, while a lookup is left
+    (`Session._lookups_left`), and with more open marks than `max_open_marks`.
 
     Args:
         session: The session.
+        checkout: The checkout the review judged.
         results: Path -> what the review said, for the files it judged.
+        unfinished: What `_follow_units` returns for the files without a result: the units
+            to judge again that were judged honest leave the list.
+        complete: False if the review failed, or if it could not find all it had to judge.
 
     Returns:
         (what `HonestyState.apply_current_review` changed; the (SHA-256, path) of each
@@ -1558,26 +1627,22 @@ def _apply_review(
         whose result was applied, the content the review judged and the file's open marks
         and units to judge again now (`HonestyState.seen_now`)).
     """
-    by_state: dict[int, tuple[HonestyState, dict[str, FileReview]]] = {}
-    for path, review in results.items():
-        state = honesty_states._state_for_path(session, path)
-        by_state.setdefault(id(state), (state, {}))[1][path] = review
-    changes = MarkChanges()
+    state = honesty_states._state_of(session, checkout)
+    required = state.review_required
+    changes = state.apply_current_review(results)
+    for path, (sha256, judged) in (unfinished or {}).items():
+        state.settle_rechecks(path, sha256, judged)
+    if session._lookups_left.get(checkout.root) or (required and not complete):
+        state.review_required = True
+    changes.review_required = state.review_required
     store: list[tuple[str, str]] = []
-    seen: dict[str, FileSeen] = {}
-    for state, part in by_state.values():
-        done = state.apply_current_review(part)
-        _add_changes(changes, done)
-        changes.dropped += done.dropped
-        for path in part:
-            held = state.storable(path)
-            if held is not None and held.source == "review":
-                store.append((held.sha256, state.key(path)))
-        state.close_stale()
-        dropped = {path for path, _why in done.dropped}
-        seen.update(state.seen_now(set(part) - dropped))
-    changes.review_required = any(state.review_required for state in session._states.values())
-    return changes, store, seen
+    for path in results:
+        held = state.storable(path)
+        if held is not None and held.source == "review":
+            store.append((held.sha256, state.key(path)))
+    state.close_stale()
+    dropped = {path for path, _why in changes.dropped}
+    return changes, store, state.seen_now(set(results) - dropped)
 
 
 async def _certify_reviewed(session: Session, checkout: Checkout) -> None:

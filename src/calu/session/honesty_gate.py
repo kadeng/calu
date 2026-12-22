@@ -1160,19 +1160,19 @@ async def _record_checked(session: Session, pending: PendingHonesty) -> None:
         session: The session.
         pending: What to apply, with the contract changes of the edit.
     """
-    recorded = not pending.contracts or await dependents._judge_dependents(
-        session, pending.contracts
-    )
+    if pending.contracts:
+        await dependents._judge_dependents(session, pending.contracts, keep_failed=True)
     await _apply_record(session, pending)
-    await _keep_answers(session, pending, recorded)
+    await _keep_answers(session, pending)
 
 
-async def _keep_answers(session: Session, pending: PendingHonesty, recorded: bool) -> None:
+async def _keep_answers(session: Session, pending: PendingHonesty) -> None:
     """Tell the unit ledger which contract questions the check of an edit has answered.
 
     The honesty checker of an edit says for each changed definition whether its contract
-    changed. For a changed one, the code that uses it is recorded by now. So the next
-    review need not ask about either. It would ask a second time otherwise, and without
+    changed. For a changed one, the code that uses it is recorded by now, or a failed lookup
+    is kept for the next review (`Session._lookups_left`). So the next review need not ask
+    about either. It would ask a second time otherwise, and without
     the edit in front of it, a model often takes a caller that was adapted to a new
     signature for one with a changed contract (requirement 123).
 
@@ -1188,16 +1188,12 @@ async def _keep_answers(session: Session, pending: PendingHonesty, recorded: boo
     Args:
         session: The session.
         pending: The applied record of an edit.
-        recorded: Whether the code that uses the units of `pending.contracts` was looked up
-            and recorded.
     """
     if pending.texts is None or pending.edit_path is None or pending.expected_sha256 is None:
         return
     if not review_runs._judges_units(session):
         return
-    answered = set(pending.unchanged)
-    if recorded:
-        answered |= {change.qualname for change in pending.contracts if change.after}
+    answered = {*pending.unchanged, *(change.qualname for change in pending.contracts)}
     try:
         state = honesty_states._known_state(session, pending.edit_path)
         if state is None or not await anyio.to_thread.run_sync(
@@ -1269,7 +1265,9 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
         _count_dishonest(session, changes)
     except Exception as exc:
         log.exception("applying a step's result to the honesty state failed")
-        for state in list(session._states.values()):
+        # An edit concerns the checkout of its file, a command any of them.
+        edited = honesty_states._known_state(session, pending.edit_path or "")
+        for state in [edited] if pending.edit_path and edited else list(session._states.values()):
             state.review_required = True
         await events._emit_safely(
             session,

@@ -35,6 +35,7 @@ from calu.config import EMPTY_CHAT_SUMMARY, AutoEscalate, Effort
 from calu.context import ContextBuilder
 from calu.context.narrator import Narrator
 from calu.decoys import Decoys
+from calu.dependents import ContractChange
 from calu.escalations import EscalationDesk
 from calu.file_reads import ReadRange
 from calu.gate import StepGate
@@ -423,6 +424,10 @@ class Session:
         self._unit_ledger = UnitLedger()
         """What the per-unit review knows about the units of the files that differ from
         their settled content (`honesty.judging` "units", `_unit_plans`, `_follow_units`)."""
+        self._lookups_left: dict[Path, dict[str, ContractChange]] = {}
+        """Checkout root -> the changed units whose users could not be looked up, by
+        `ContractChange.cause`. The next review of the checkout tries again
+        (`dependents._retry_lookups`)."""
         self._marks_told: set[tuple[str, str, str]] = set()
         """(path, symbol, reason) of the marks that `_review_changes` has told Claude."""
         self._remarks: dict[str | None, list[str]] = {}

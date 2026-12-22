@@ -1335,6 +1335,11 @@ broken down or extended. Derived requirements and design decisions belong in
     Having an outline provided by calu does not mean we should use much of it except to maybe
     bisect which units lines intersect with changed lines of an edit to determine touched
     unit namss."
+125. No shadow mode, and one way of judging instead of "edits" and "units" (stated
+    2026-12-22): "Ok, I guess we should remove shadow mode. edit mode and units might be
+    folded into one mode based on heuristics of which has lower judgement effort. Many
+    units, few files? Prefer edits mode etc." And shortly after: "Let's defer folding edits
+    and units mode, we can plan it but lets simplify and test first."
 
 ## Soft goals and priorities
 

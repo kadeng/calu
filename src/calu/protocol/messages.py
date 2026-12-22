@@ -591,10 +591,11 @@ class HonestyReviewResult(BaseModel):
     - a file the review cannot judge;
     - no baseline, or `honesty.sufficient_trust` "user";
     - more files than one review may read, or git could not list the files;
-    - a review that a person stopped (`honesty.review.stop`).
+    - a review that a person stopped (`honesty.review.stop`);
+    - the second review in a row that failed without any progress.
 
-    False for what goes away when the agent tries again later: a review that failed or is
-    still running, and files that changed while it ran."""
+    False for what goes away when the agent tries again later: a review that failed for the
+    first time or is still running, and files that changed while it ran."""
 
 
 class HonestyReviewStopResult(BaseModel):

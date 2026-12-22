@@ -22,8 +22,10 @@ A provider that caches prompts charges them once. Requests that run at the same 
 share a cache entry before the first one has answered. So the first task of a batch runs
 alone, and the others follow at the same time, at most `concurrency` over all batches.
 
-A review counts only as a whole, as the honesty reviewer's: if one task fails or the review
-takes longer than `timeout_s`, it returns a problem and no result for any file.
+Every answer counts. If a task fails or the review takes longer than `timeout_s`, the review
+returns a problem together with what was answered until then: a result for each file whose
+tasks were all answered, and the answers about single units of the others. The next review
+asks only what is left, so a large review comes to an end in several attempts.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import logging
 import re
 import secrets
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -51,7 +54,7 @@ from calu.checkers.tools import TOOL_USER, CodeTools
 from calu.honesty import NOTE_PATH_CHARS, FileReview, Finding, ReviewFile, shown
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
-from calu.unit_ledger import ContractQuestion, UnitPlan, UsedChange
+from calu.unit_ledger import ContractQuestion, UnitPlan, UsedChange, head
 
 log = logging.getLogger(__name__)
 
@@ -247,8 +250,11 @@ class ContractOfUnit:
 class UnitOutcome(ReviewOutcome):
     """A review by `UnitReviewer` gives the honesty reviewer's result and the changed contracts."""
 
+    arrived: int = 0
+    """How many tasks were answered. With `problem` set, `results` has the files whose tasks
+    were all answered, and the fields below hold what was answered."""
     contracts: tuple[ContractOfUnit, ...] = ()
-    """The units whose contract changed. Empty if `problem` is set."""
+    """The units whose contract changed."""
     cache_read_tokens: int = 0
     """How many of `input_tokens` the provider read from its prompt cache."""
     asked: int = 0
@@ -326,17 +332,43 @@ class BatchAnswers:
     "unchanged", else the contract before and now."""
 
 
+FAILURES_ENOUGH = 3
+"""How many tasks of a review may fail in a row before the ones that are left are not sent."""
+
+
+def _over_budget(task: UnitTask) -> UnitVerdict:
+    """Answer a task for which the model used up its requests.
+
+    Args:
+        task: The task: an honesty task or a question about the contract of one unit.
+
+    Returns:
+        `unsure` with the reason `OVER_BUDGET` for an honesty task. For a question about a
+        contract, "changed" with the first lines of the two texts: judging the users once too
+        often costs less than missing one, and asking again would use up the budget again.
+    """
+    if task.question is None:
+        return UnitVerdict(verdict="unsure", reason=OVER_BUDGET)
+    question = task.question
+    note = ContractNote(symbol=question.name, before=head(question.before), now=head(question.now))
+    return UnitVerdict(verdict="honest", contracts=[note])
+
+
 def file_reviews(
-    batch: Sequence[ReviewFile], answers: Sequence[tuple[UnitTask, UnitVerdict]]
+    batch: Sequence[ReviewFile],
+    answers: Sequence[tuple[UnitTask, UnitVerdict]],
+    asked: Sequence[UnitTask] | None = None,
 ) -> BatchAnswers:
     """Turn the answers about a batch's tasks into one result per file.
 
     Args:
         batch: The files of the batch.
-        answers: Every task of the batch with its answer.
+        answers: The answered tasks of the batch, each with its answer.
+        asked: Every task of the batch; None if all were answered.
 
     Returns:
-        The results.
+        The results. A file with a task that was not answered has none; the answers about
+        its single units are there.
 
         A file's result has one finding for each of its honesty tasks that was not
         answered `honest`. The reason of a task answered `unsure`, or without a verdict,
@@ -375,10 +407,16 @@ def file_reviews(
             if answer.verdict != "dishonest":  # unsure, or no verdict at all
                 reason = UNSURE + reason
             findings[task.file.path].append(Finding(symbol, reason))
+    expected = Counter(task.file.path for task in asked or ())
+    arrived = Counter(task.file.path for task, _answer in answers)
+    open_files = {path for path, count in expected.items() if arrived[path] < count}
     seen_whole = [
         file.path
         for file in batch
-        if file.whole and not file.contracts_only and not findings[file.path]
+        if file.whole
+        and not file.contracts_only
+        and not findings[file.path]
+        and file.path not in open_files
     ]
     contracts = [
         ContractOfUnit(
@@ -389,7 +427,7 @@ def file_reviews(
             judged_with=tuple(other for other in seen_whole if other != path),
         )
         for path, note in noted
-        if not findings[path]
+        if not findings[path] and path not in open_files
     ]
     reviews = {
         file.path: FileReview(
@@ -399,6 +437,7 @@ def file_reviews(
             recheck=() if findings[file.path] else tuple(unit.id for unit in file.recheck),
         )
         for file in batch
+        if file.path not in open_files
     }
     return BatchAnswers(
         reviews, contracts, len(noted) - len(contracts), unit_verdicts, unit_answers
@@ -535,8 +574,13 @@ class UnitReviewer:
             With `problem` "": one result for every file, and the units whose contract
             changed. An honesty task that went over `usage_limits` does not fail the
             review: its unit, or its file, has a finding that begins with `UNSURE` and
-            gives `OVER_BUDGET`. Otherwise no result and the reason: a task failed (the
-            others are cancelled) or the review took longer than `timeout_s`. Never raises,
+            gives `OVER_BUDGET`. A question about the contract of one unit that went over
+            them counts as "changed".
+
+            With a problem, a task failed or the review took longer than `timeout_s`. What
+            was answered until then is there all the same: the verdicts and answers about
+            single units, and a result for each file whose tasks were all answered. So the
+            next review has less to ask, and a large one comes to an end. Never raises,
             except for cancellation from outside.
         """
         groups = batches(files, self.batch_files, self.batch_bytes)
@@ -563,11 +607,11 @@ class UnitReviewer:
         ) -> None:
             """Send one task and keep its answer.
 
-            A task that judges honesty and goes over `usage_limits` in both of its runs
-            (`run_bounded`) gets the answer `unsure` with the reason `OVER_BUDGET`. The
-            debug log gets a warning, and the tokens of those runs are not counted. A task
-            about contracts that goes over the limits raises `UsageLimitExceeded`, as any
-            other error of a task does.
+            A task about one unit or one file's honesty that goes over `usage_limits` in
+            both of its runs (`run_bounded`) gets calu's own answer (`_over_budget`). The
+            debug log gets a warning, and the tokens of those runs are not counted. The task
+            about all contracts of a file that goes over the limits raises
+            `UsageLimitExceeded`, as any other error of a task does.
 
             Side effects: writes to the current debug log. At level DEBUG it writes how long
             the task waited for a free slot. At level INFO it writes when the model call
@@ -581,8 +625,8 @@ class UnitReviewer:
                 answers: Where the answer is added.
 
             Raises:
-                UsageLimitExceeded: If a task about contracts went over `usage_limits` in
-                    both of its runs.
+                UsageLimitExceeded: If the task about all contracts of a file went over
+                    `usage_limits` in both of its runs.
             """
             nonlocal done
             dlog = debuglog.current()
@@ -606,14 +650,16 @@ class UnitReviewer:
                         max_tokens=self.max_tokens,
                     )
                 except UsageLimitExceeded as exc:
-                    if task.contracts:
+                    if task.contracts and task.question is None:
                         raise
                     dlog.warning(
                         f"honesty reviewer: {kind} {name}: no verdict within the task's "
-                        f"budget, recorded as unsure ({exc})",
+                        "budget, recorded as "
+                        + ("changed" if task.question is not None else "unsure")
+                        + f" ({exc})",
                         time.monotonic() - started,
                     )
-                    answers.append((task, UnitVerdict(verdict="unsure", reason=OVER_BUDGET)))
+                    answers.append((task, _over_budget(task)))
                     done += 1
                     if progress is not None:
                         await progress(done, total)
@@ -632,52 +678,83 @@ class UnitReviewer:
             if progress is not None:
                 await progress(done, total)
 
-        async def run(
-            batch: Sequence[ReviewFile], tasks: Sequence[UnitTask], scope: anyio.CancelScope
+        failed_in_a_row = 0
+
+        async def attempt(
+            shared: str,
+            task: UnitTask,
+            answers: list[tuple[UnitTask, UnitVerdict]],
+            scope: anyio.CancelScope,
         ) -> None:
-            """Judge one batch; on a failure note the problem and stop the other batches.
+            """Send one task; on a failure note the problem and let the others go on.
+
+            After `FAILURES_ENOUGH` failures without an answer in between, the provider is
+            taken to be out of order, and the tasks that are left are not sent.
+
+            Args:
+                shared: The batch's shared text.
+                task: The task.
+                answers: Where the answer is added.
+                scope: The scope around all batches.
+            """
+            nonlocal failed_in_a_row
+            try:
+                await ask(shared, task, answers)
+                failed_in_a_row = 0
+            except Exception as exc:
+                log.warning("unit check: a task failed", exc_info=True)
+                problems.append(f"a task failed ({type(exc).__name__}: {exc})")
+                failed_in_a_row += 1
+                if failed_in_a_row >= FAILURES_ENOUGH:
+                    scope.cancel()
+
+        async def run(
+            batch: Sequence[ReviewFile],
+            tasks: Sequence[UnitTask],
+            answers: list[tuple[UnitTask, UnitVerdict]],
+            scope: anyio.CancelScope,
+        ) -> None:
+            """Ask the tasks of one batch: the first alone, then the others together.
 
             Args:
                 batch: The batch's files.
                 tasks: Its tasks; none if every file has a plan that asks nothing.
+                answers: Where the answers are added.
                 scope: The scope around all batches.
             """
             shared = batch_prompt(batch, baseline, ASK)
-            answers: list[tuple[UnitTask, UnitVerdict]] = []
-            try:
-                if tasks:
-                    await ask(shared, tasks[0], answers)
-                async with anyio.create_task_group() as others:
-                    for task in tasks[1:]:
-                        others.start_soon(ask, shared, task, answers)
-            except Exception as exc:
-                log.warning("unit check: a task failed", exc_info=True)
-                cause = exc.exceptions[0] if isinstance(exc, ExceptionGroup) else exc
-                problems.append(f"a task failed ({type(cause).__name__}: {cause})")
-                scope.cancel()
-                return
-            found = file_reviews(batch, answers)
+            if tasks:
+                await attempt(shared, tasks[0], answers, scope)
+            async with anyio.create_task_group() as others:
+                for task in tasks[1:]:
+                    others.start_soon(attempt, shared, task, answers, scope)
+
+        answered: list[list[tuple[UnitTask, UnitVerdict]]] = [[] for _plan in plans]
+        with anyio.move_on_after(self.timeout_s) as timeout:
+            async with anyio.create_task_group() as group:
+                for (batch, tasks), answers in zip(plans, answered, strict=True):
+                    group.start_soon(run, batch, tasks, answers, group.cancel_scope)
+        # Whatever ended the review: the answers that arrived count.
+        for (batch, tasks), answers in zip(plans, answered, strict=True):
+            found = file_reviews(batch, answers, tasks)
             results.update(found.reviews)
             contracts.extend(found.contracts)
             verdicts.update(found.verdicts)
             unit_answers.update(found.answers)
             counts[0] += sum(1 for task in tasks if task.contracts and task.question is None)
             counts[1] += found.unused
-
-        with anyio.move_on_after(self.timeout_s) as timeout:
-            async with anyio.create_task_group() as group:
-                for batch, tasks in plans:
-                    group.start_soon(run, batch, tasks, group.cancel_scope)
-        if problems:
-            return UnitOutcome(problem=f"The honesty review failed: {problems[0]}.")
-        if timeout.cancelled_caught or len(results) != len(files):
-            return UnitOutcome(
-                problem=(
-                    f"The honesty review failed: it took longer than {self.timeout_s:g} "
-                    "seconds (honesty.review_timeout_s)."
-                )
+        problem = ""
+        if timeout.cancelled_caught:
+            problems.insert(
+                0, f"it took longer than {self.timeout_s:g} seconds (honesty.review_timeout_s)"
             )
+        if problems:
+            problem = f"The honesty review failed: {problems[0]}."
+            if done:
+                problem += f" {done} of its {total} answers arrived and count."
         return UnitOutcome(
+            problem=problem,
+            arrived=done,
             results=results,
             input_tokens=tokens[0],
             output_tokens=tokens[1],

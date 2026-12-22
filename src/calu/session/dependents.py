@@ -439,12 +439,17 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
             changes = changes[:COMMAND_CONTRACT_CHANGES]
         if changes:
             await _judge_dependents(
-                session, changes, deadline=anyio.current_time() + cfg.dependents_timeout_s
+                session,
+                changes,
+                deadline=anyio.current_time() + cfg.dependents_timeout_s,
+                keep_failed=True,
             )
     except Exception:
         log.exception("following the contract changes of commands failed")
-        for state in list(session._states.values()):
-            state.review_required = True
+        # The next review compares every file again.
+        session._followed.clear()
+        for checkout in honesty_states._used_checkouts(session) if checkouts is None else checkouts:
+            session._states.get(checkout.root, session.honesty).review_required = True
 
 
 def _contract_key(session: Session, path: Path) -> str | None:
@@ -600,6 +605,7 @@ async def _judge_dependents(
     judged_units: Collection[tuple[str, str]] = (),
     extra: Sequence[tuple[str, str]] = (),
     search: bool = True,
+    keep_failed: bool = False,
 ) -> bool:
     """Record the code that uses each changed unit as to judge again.
 
@@ -618,8 +624,9 @@ async def _judge_dependents(
 
     Side effects: reads the project's files, may ask codalu and make model calls,
     changes the honesty state, emits `log` events and `honesty.update`. The agent
-    waits meanwhile. Never raises: a failure is logged, and an honesty review is then
-    required, so that the state is not cleaner than it is.
+    waits meanwhile. Never raises: a failure is logged, the other changes are still looked
+    up, and an honesty review of the checkout concerned is then required, so that its state
+    is not cleaner than it is.
 
     With `honesty.codalu.mode` "enforce", codalu's answer decides which units use a changed
     function, method or class (`codalu_link._enforced`), within the same time. The index
@@ -648,15 +655,18 @@ async def _judge_dependents(
             index finds: the unit around the changed one, and the units inside it
             that use what its changed lines bind (`calu.unit_ledger.UnitChange`).
         search: False records `extra` alone and asks no index.
+        keep_failed: True keeps a change whose lookup failed (`Session._lookups_left`), so
+            that the next review looks again (`_retry_lookups`). A review that gets False
+            back holds the changed file back itself and asks again.
 
     Returns:
         True if the users of every change were looked up and recorded; False after a
         failure, when an honesty review is required.
     """
     cfg = session.config.honesty
-    worked = True
-    try:
-        for change in changes:
+    failed: list[tuple[ContractChange, Exception]] = []
+    for change in changes:
+        try:
             checkout, local = _checkout_path(session, change.path)
             root = checkout.root
             # The index names files relative to the checkout's root.
@@ -723,21 +733,59 @@ async def _judge_dependents(
             message = f"honesty: {change.cause} {change.what}; {len(added)} unit(s) to judge again"
             if found.problem:
                 message += f" ({found.problem})"
+            session._lookups_left.get(root, {}).pop(change.cause, None)
             await events._emit_safely(session, Log(level="info", message=message))
-    except Exception as exc:
-        worked = False
-        log.exception("finding the code that uses a changed unit failed")
-        for state in list(session._states.values()):
-            state.review_required = True
+        except Exception as exc:
+            log.exception("finding the code that uses %s failed", change.cause)
+            failed.append((change, exc))
+    for change, exc in failed:
+        checkout, _local = _checkout_path(session, change.path)
+        if keep_failed:
+            left = session._lookups_left.setdefault(checkout.root, {})
+            older = left.get(change.cause)
+            # The users were judged against the contract before the first change.
+            left[change.cause] = replace(change, before=older.before) if older else change
+        # After the entry above: a review that ends now looks for it (`_apply_review`).
+        session._states.get(checkout.root, session.honesty).review_required = True
         await events._emit_safely(
             session,
             Log(
                 level="warning",
                 message=(
-                    "honesty: the code that uses a changed unit could not be found "
+                    f"honesty: the code that uses {change.cause} could not be found "
                     f"({type(exc).__name__}: {exc}); an honesty review is required"
                 ),
             ),
         )
     await session.announce_honesty()
-    return worked
+    return not failed
+
+
+async def _retry_lookups(session: Session, checkout: Checkout) -> str:
+    """Look up the users of the changed units whose lookup failed before, for a review.
+
+    A review judges the units that are recorded as to judge again. The users of these
+    changes are not recorded yet, so without this the review would find nothing to do and
+    the checkout would count as clean.
+
+    Side effects: those of `_judge_dependents`; a change that fails again is kept.
+
+    Args:
+        session: The session.
+        checkout: The checkout the review judges.
+
+    Returns:
+        "" if no lookup is left; else a sentence that names the first unit whose users
+        could not be found.
+    """
+    left = list(session._lookups_left.get(checkout.root, {}).values())
+    if left:
+        await _judge_dependents(session, left, keep_failed=True)
+    still = list(session._lookups_left.get(checkout.root, {}))
+    if not still:
+        return ""
+    more = f" and {len(still) - 1} more" if len(still) > 1 else ""
+    return (
+        f"The code that uses {still[0]}{more} could not be found, so calu can't tell what "
+        "has to be judged again."
+    )

@@ -73,10 +73,14 @@ class CheckoutReviews:
     """What the last review of this checkout whose result was applied looked at, and its
     answer. calu starts no review by itself while a new one would read only that
     (`Reviewed.covers`). A failed review is not kept here."""
-    failed: tuple[float, str] | None = None
-    """When the last review of this checkout failed (`anyio.current_time`) and its problem;
-    None once a review's result was applied. calu starts no review of this checkout by
-    itself within `REVIEW_RETRY_S` of that time."""
+    failed: tuple[float, HonestyReviewResult] | None = None
+    """When the last review of this checkout failed without a single usable answer
+    (`anyio.current_time`) and its result; None once a review came further than the one
+    before. calu starts no review of this checkout by itself within `REVIEW_RETRY_S` of that
+    time."""
+    failures: int = 0
+    """How many reviews in a row failed without a usable answer. From the second on, the
+    result asks for a person (`HonestyReviewResult.needs_person`)."""
     asked: bool = False
     """Whether a review of this checkout that an agent asked for with `REVIEW_MARKER` has
     not ended yet."""

@@ -578,7 +578,7 @@ class HonestyConfig(ConfigModel):
     reviewer_request_limit: int = Field(default=50, ge=1)
     """The most model calls for one reviewer request, tool calls included.
 
-    If they run out, the review fails."""
+    If they run out, the unit counts as one the reviewer could not settle."""
     reviewer_output_tokens_limit: int = Field(default=90_000, ge=1)
     """The most tokens the reviewer may write for one reviewer request."""
     reviewer_max_tokens: int = Field(default=12_000, ge=1)
@@ -588,7 +588,8 @@ class HonestyConfig(ConfigModel):
     review_timeout_s: float = Field(default=600.0, gt=0)
     """Seconds an honesty review may take.
 
-    A review that takes longer fails, and the step that waited for it goes to a person."""
+    A review that takes longer ends. The answers it got until then count, and the next
+    review asks only what is left."""
     dependents: bool = True
     """Re-check the code that uses a function or class when an edit changes what it promises.
 

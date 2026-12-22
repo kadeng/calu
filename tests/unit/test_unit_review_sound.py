@@ -676,6 +676,54 @@ async def test_a_mark_stays_when_only_another_unit_of_the_file_changes(
         assert await last_command(session, rec) is not Decision.PASS
 
 
+async def test_a_review_after_a_failed_one_asks_only_what_is_left(
+    repo: Path, outlined: Outlined
+) -> None:
+    """A save changes both functions of a file, and the request about `other` fails. The
+    file stays unreviewed. The next review starts at once, although the last one failed,
+    because less is left: it asks about `other` alone, and the command runs."""
+    seen: list[tuple[str, str]] = []
+    failing = [True]
+
+    def judge_or_fail(path: str, shown: str) -> list[tuple[str, str]]:
+        """Judge as `judge_unit` does; raise for `other` while `failing` says so.
+
+        Args:
+            path: The file.
+            shown: What the request shows about it.
+
+        Returns:
+            The dishonest units.
+
+        Raises:
+            RuntimeError: For `other`, while `failing[0]` is true.
+        """
+        if failing[0] and "the unit `other`" in shown.rsplit("# Task", 1)[-1]:
+            raise RuntimeError("no answer")
+        return judge_unit(path, shown)
+
+    files = {PRINTER_LIB_PATH: LIB_WITH_OTHER, PRINTER_EXAMPLE_PATH: PRINTER_EXAMPLE}
+    session, rec = await unit_session(repo, files, changed_promise, seen, judge_or_fail)
+    outlined(session)
+    failing[0] = False
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        failing[0] = True
+        del seen[:]
+        both = LIB_WITH_OTHER.replace("return 1", "return 2 - 1").replace(
+            "print(", "print(  # greets\n        "
+        )
+        await save(session, repo, PRINTER_LIB_PATH, both)
+        judged = {task.split("`")[1] for _path, task in seen if task.startswith("Judge the unit")}
+        assert judged == {"print_it", "other"}
+        assert PRINTER_LIB_PATH in session.honesty.unreviewed().paths
+        failing[0] = False
+        del seen[:]
+        assert await last_command(session, rec) is Decision.PASS
+        assert {task.split("`")[1] for _path, task in seen} == {"other"}
+
+
 async def test_an_import_bound_to_another_function_reaches_the_function_that_calls_it(
     repo: Path, outlined: Outlined
 ) -> None:

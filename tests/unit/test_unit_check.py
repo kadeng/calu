@@ -6,6 +6,7 @@ No model is called: `calu.testing.fake_unit_checker` answers. The reviewer's too
 
 from pathlib import Path
 
+import anyio
 import pytest
 from pydantic_ai import UsageLimits
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
@@ -226,13 +227,95 @@ async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(
     assert outcome.batch_of == {"a.py": 0, "b.py": 0, "c.py": 0}
 
 
-async def test_a_task_that_fails_fails_the_review_and_nothing_is_verified(tmp_path: Path):
-    """One task of two raises: the outcome has a problem and no result for any file."""
+async def test_a_task_that_fails_leaves_the_answers_that_arrived(tmp_path: Path):
+    """The task about b.py raises. The outcome has a problem and no result for b.py. The
+    answers about a.py count."""
     outcome = await reviewer(tmp_path, fake_unit_checker(fails=["b.py"])).review(
         [changed("a.py"), changed("b.py")]
     )
-    assert outcome.results == {} and outcome.contracts == ()
+    assert list(outcome.results) == ["a.py"]
     assert outcome.problem.startswith("The honesty review failed: a task failed")
+    assert outcome.problem.endswith("1 of its 2 answers arrived and count.")
+
+
+def answering_except(failing: str) -> FunctionModel:
+    """Create a model that judges every unit honest and raises for one task.
+
+    Args:
+        failing: Words of the task that raises.
+
+    Returns:
+        The model.
+    """
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer `honest`, or raise for the task that holds `failing`."""
+        if failing in str(messages[0]).rsplit("# Task", 1)[-1]:
+            raise RuntimeError("no answer")
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"verdict": "honest"})])
+
+    return FunctionModel(answer)
+
+
+async def test_a_file_with_an_unanswered_unit_has_no_result_but_its_other_answers(tmp_path: Path):
+    """The file has three tasks: f, g, and whether the contract of f changed. The one about
+    g fails. The file has no result, and the two other answers are there by unit. Its
+    changed contract would otherwise be taken for a complete one."""
+    plans = {"b.py": plan_of("b.py", ("f", "g"), (("f", "old f", "new f"),))}
+    outcome = await reviewer(tmp_path, answering_except("`g`"), plans=plans).review(
+        [changed("b.py", whole=False)]
+    )
+    assert outcome.results == {} and outcome.contracts == ()
+    assert outcome.verdicts == {("b.py", "f"): True}
+    assert outcome.answers == {("b.py", "f"): None}
+    assert outcome.arrived == 2
+
+
+async def test_after_three_failures_in_a_row_the_other_tasks_are_not_sent(tmp_path: Path):
+    """The model answers nothing, for 20 files. The review stops after three failures and
+    those requests that were on their way by then."""
+    seen: list[str] = []
+    paths = [f"f{number}.py" for number in range(20)]
+    outcome = await reviewer(
+        tmp_path, fake_unit_checker(fails=paths, seen=seen), concurrency=2
+    ).review([changed(path) for path in paths])
+    asked = {text.rsplit("# Task", 1)[1] for text in seen}
+    assert outcome.results == {} and outcome.arrived == 0
+    assert 3 <= len(asked) <= 5
+
+
+async def test_a_review_out_of_time_keeps_the_answers_that_arrived(tmp_path: Path):
+    """The answer about b.py takes longer than the review may take."""
+
+    async def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer `honest`, for b.py only after a minute."""
+        if "(b.py)" in str(messages[0]).rsplit("# Task", 1)[-1]:
+            await anyio.sleep(60)
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"verdict": "honest"})])
+
+    outcome = await reviewer(tmp_path, FunctionModel(answer), timeout_s=0.5).review(
+        [changed("a.py"), changed("b.py")]
+    )
+    assert list(outcome.results) == ["a.py"]
+    assert "it took longer than 0.5 seconds" in outcome.problem
+
+
+async def test_a_contract_question_over_its_budget_counts_as_changed(tmp_path: Path):
+    """The question about f only ever calls a read tool. Asking again would use up the
+    budget again, so the unit counts as changed and its users are judged."""
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer `honest`; for the contract question ask for a file again and again."""
+        if "contract changed" in str(messages[0]).rsplit("# Task", 1)[-1]:
+            return ModelResponse(parts=[ToolCallPart("read_file", {"path": "b.py"})])
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"verdict": "honest"})])
+
+    plans = {"b.py": plan_of("b.py", ("f",), (("f", "old f", "new f"),))}
+    outcome = await reviewer(
+        tmp_path, FunctionModel(answer), plans=plans, usage_limits=UsageLimits(request_limit=3)
+    ).review([changed("b.py", whole=False)])
+    assert outcome.problem == ""
+    assert outcome.answers == {("b.py", "f"): ("old f", "new f")}
 
 
 async def test_an_honesty_task_over_its_budget_is_unsure_and_the_other_answers_stand(
