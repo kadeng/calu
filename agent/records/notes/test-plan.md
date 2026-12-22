@@ -2777,6 +2777,8 @@ pass. The UI test in the desktop is open; it waits for the review of code honest
 | The same with `--compact-at 25000`: twelve files, a list of twelve words, and a rule for every answer | fixed: Haiku refused to write the summary in the middle of the task, or ended the turn after it. After the fixes 8 of 8 runs had the whole list and kept the rule |
 | Todo list | ok: Mistral wrote it and kept it up to date; Haiku didn't use it for a task of four steps |
 | Side question while a file is read | fixed: both models said that the running call was interrupted; now they say that it is still running. 87% to 99% of the request came from the cache |
+| A goal of two turns (a failing test, one function per turn), commands in the sandbox | ok with both models: the check named what was missing, and ended the goal after the tests had passed |
+| A goal that can't be met | Mistral gave it up after one turn. Haiku asked for permission and was told to go on for 7 turns, until the pause after 3 turns of talk; fixed with the verdict WAITING: it now pauses after 1 turn and says what it needs |
 | MCP servers, `deny` and `ask` rules | scripted tests only so far |
 
 The live evaluation of the checkers that judge alone (`test_instruction_evals_live.py -k

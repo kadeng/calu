@@ -34,6 +34,7 @@ PYDANTIC_AI_CAPABILITIES = Capabilities(
     fork_at_turn=True,
     images=True,
     thinking=True,
+    slash_commands=("/goal",),
 )
 """What a session on this harness can do; `own_sandbox` depends on the settings."""
 

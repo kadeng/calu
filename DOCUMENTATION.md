@@ -364,6 +364,25 @@ how large its window is, and Calu then assumes 128,000 tokens.
 Check whether your model charges more for long prompts. Claude Haiku 5.5 costs five times as much
 once a prompt is longer than 100,000 tokens, so set `compact_at_tokens` to 100,000 for it.
 
+**Goals.** An agent likes to end its turn before the work is done, and then waits for you. With a
+goal it goes on by itself:
+
+```text
+/goal All tests in tests/api pass, and ruff reports nothing
+/goal                 how does it stand?
+/goal clear           end it
+```
+
+After each turn the model checks whether the conversation shows that the goal is met, for example
+in the output of a test run. If not, it reads what's missing and starts another turn. You read
+in the chat when the goal is met, or when it can't be met. The checkers judge every call as
+always; a goal allows nothing.
+
+The goal pauses until your next message if it needs a decision from you, if you interrupt the
+agent, if a turn or a check fails, after three turns in which the agent only talked, and after 50
+turns without a message from you. If you want an earlier end, write it into the goal: "… or stop
+after 10 turns". Every check is one more request, mostly read from the cache.
+
 **Using what you've set up for Claude Code.** If you already have MCP servers and permission
 rules in Claude Code, the agent can use them, so you don't need a second configuration:
 
@@ -500,7 +519,7 @@ can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
 |---|---|---|---|---|
 | `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `--user`/`--sudo`, `/btw` side questions, IDE code questions, foreign transcript import. |
 | `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `--user`/`--sudo`, `/btw`, or code questions yet. |
-| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). Keeps a todo list and answers `/btw` side questions. No subagents or `--user`/`--sudo` yet. |
+| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). Keeps a todo list, works towards a `/goal`, and answers `/btw` side questions. No subagents or `--user`/`--sudo` yet. |
 
 **Which harnesses and models there are to choose from**
 
@@ -1340,6 +1359,7 @@ subsection of the client you use.
 | `Fix the failing test in tests/test_cart.py. Do not change the test.` | an ordinary turn; the checkers read the second sentence verbatim and can hold Claude to it |
 | (into the running turn) `Stop refactoring cart.py, only fix the rounding.` | reaches Claude after its running tool calls |
 | `/btw which file defines the tax rate?` | a side question: Claude, or Calu's own agent, answers it while its work continues; the question and the answer do not become part of the conversation, and the checkers do not see them. Antigravity CLI has no side questions |
+| `/goal All tests pass, and every new function has a docstring` | Calu's own agent works on over several turns until this is so ([details](#calus-built-in-pydantic-ai-harness---harness-pydantic_ai)); on Claude Code, Calu passes the command on |
 | `/compact keep the decisions about the API` | Claude Code's own command; Calu passes it on |
 | a comment on selected lines of a diff: `This loop reads the file twice.` | reaches Claude at once with the path, the lines, the text before and after the change and what the diff shows (one of Claude's edits, or a git reference) |
 

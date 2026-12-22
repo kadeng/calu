@@ -223,6 +223,28 @@ no filtering proxy, and closing is the safe reading of it.
   conversation as it stands, with the same system prompt and the same tools, so the provider
   reads it from its cache. We leave the run as soon as the model has answered, which is before
   any tool could run. If the model wanted a tool instead of answering, the question fails.
+- **Goals** (`goals.py`, `/goal`) have Claude Code's commands. Without them an agent that ends its
+  turn too early waits for the user, also at night. After each turn the model is asked, as in a
+  side question, whether the conversation shows that the goal is met:
+
+      a turn ends ──► the check ──► MET, IMPOSSIBLE ──► the goal is over, the user reads why
+          ▲                   │
+          │                   ├──► WAITING ──► paused until the user's next message
+          └── a note with ◄───┴──► NOT MET
+              what is missing
+
+  | Rule | Why |
+  |---|---|
+  | The agent's own model judges, not a small one as in Claude Code. | It is the one model for which the provider has the conversation in its cache. The question tells it to count only what the conversation shows. |
+  | WAITING pauses. | In a live test Haiku waited for permission to write outside the project, and was told to go on six times. A harness that repeats "go on" pushes the agent past a refusal. |
+  | Three turns without a tool call, or 50 turns without a message from the user, pause the goal. | Nothing else would end a loop that gets nowhere. |
+  | A turn that ends at `max_requests_per_turn` goes on without a check. | The limit is there to end a turn, not the work. |
+  | An interrupt, a failed turn and a failed check pause the goal. Only a message from the user continues it, not a note of calu's. | The user has stopped the work, or the provider is down. |
+  | `/goal` commands wait for the end of a running turn, and run before the check. | `/goal clear` then ends the goal in every case. |
+  | The conversation's file has a line `{"type": "goal"}` for each change. | A resume finds the goal and pauses it, and a fork before a turn has the goal of that moment. |
+
+  The package's `Goal` isn't used: it puts the goal into the system prompt, which invalidates the
+  prompt cache, and its check runs inside the turn, so a turn would never end.
 
 ## 6. Conversation storage, resume, and exact `fork_at_turn` (`storage.py`, `archive.py`)
 
@@ -303,7 +325,6 @@ a session starts.
   no process-global token cache and requires an application-supplied `credential_source`. Until
   Q37 decides where calu persists refreshed OAuth tokens, v1 supports API-key, Bedrock, Ollama,
   and Test/Function models.
-- **Goals**: wanted by the owner (requirement 122), as are subagents, and the next step.
 
 ## 9. Open question (`PLAN.md` §11, Q37)
 

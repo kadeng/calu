@@ -33,14 +33,14 @@ on `main`. The work goes on in the branch `feature/pydantic-ai-capabilities`, an
 given the go to merge it once it is done.
 
 - **Built there:** compaction, prompt caching and Claude Code's settings in our own agent
-  (requirement 121, D355); a todo list and side questions (requirement 122, D356).
-- **Next:** goals, then subagents (requirement 122). `pydantic-ai-harness` has `Goal` and
-  `SubAgents`. Its `Goal`
-  puts the goal into the system prompt, which invalidates the prompt cache. Its `SubAgents` can
+  (requirement 121, D355); a todo list, side questions and goals (requirement 122, D356 and
+  D357). The UI test of all this is open.
+- **Next:** subagents (requirement 122). The `SubAgents` of `pydantic-ai-harness` can
   start a copy of our agent (`include_self`), but what we pass per run doesn't get there: the
   compaction and the MCP servers.
-- **A review of code honesty** ("units" with codalu in "enforce") is running or done, as the owner
-  asked. Its findings are to be discussed with the owner, not fixed.
+- **A review of code honesty** ("units" with codalu in "enforce") is done:
+  `agent/records/notes/honesty-review-2026-12-22.md`. Its findings are to be discussed with the
+  owner first; nothing is fixed.
 
 Gemini Neon built the three phases. The review found 38 defects
 (`agent/records/notes/harness-review-2026-12-21.md`), and all but half of R33 are fixed. Section 6 of that note
