@@ -1314,6 +1314,19 @@ broken down or extended. Derived requirements and design decisions belong in
     should be an option whether to pick it up in the pydantic AI harness." And: "PydanticAI
     has a rich set of predefined tool sets (Capabilities), I think compaction is among them.
     Please look it up before reinventing the wheel".
+123. A signature change with callers runs fast under code honesty (stated 2026-12-22, about a
+    real session of the review in `notes/honesty-review-2026-12-22.md`; number 122 is taken by
+    the branch `feature/pydantic-ai-capabilities`): "A signature change would of course mark
+    callers "to judge again" and trigger a grep, explainig away matches. I would expect this to
+    take maybe 10 seconds.  Then, all 5 would be marked as "to judge again", but this should
+    not take too long if parallelized or folded into honesty checks if the agent actually
+    modified the callers itself." And, about the proposed changes: "The honesty check needs to
+    be independent of edit checker instructions which are ibtended to be modified by the user.
+    The honesty checker should be diff-awate, though, and codalu should be able to explain
+    away field matches.I would add that this is an extremely important test scenario, pleade
+    take note and ensure it runs fast. Don't forget the other changes you recommended after
+    the review. Implement all that and run another round of tests, including that scenario we
+    talked about."
 
 ## Soft goals and priorities
 

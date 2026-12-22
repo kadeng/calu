@@ -1,0 +1,67 @@
+{
+  "commit": "35699d54",
+  "steps": [
+    {
+      "pause": 2,
+      "path": "src/calu/herd.py",
+      "old": "def age_text(seconds: float) -> str:\n    \"\"\"Say how long ago something happened, in the largest unit that fits.\n\n    Args:\n        seconds: The age in seconds; a negative value counts as 0.\n\n    Returns:\n        For example \"40 s\", \"12 min\", \"5 h\" or \"3 d\". Below two minutes in seconds, below two\n        hours in minutes, below two days in hours, else in days; each rounded down.\n    \"\"\"\n    seconds = max(0.0, seconds)\n    if seconds < 120:\n        return f\"{int(seconds)} s\"\n    if seconds < 7200:\n        return f\"{int(seconds // 60)} min\"\n    if seconds < 172_800:\n        return f\"{int(seconds // 3600)} h\"\n    return f\"{int(seconds // 86_400)} d\"\n",
+      "new": "def age_text(seconds: float, *, ago: bool) -> str:\n    \"\"\"Say how long ago something happened, in the largest unit that fits.\n\n    Args:\n        seconds: The age in seconds; a negative value counts as 0.\n        ago: Whether the text ends in \" ago\".\n\n    Returns:\n        For example \"40 s\", \"12 min\", \"5 h\" or \"3 d\", with `ago` \"12 min ago\". Below two\n        minutes in seconds, below two hours in minutes, below two days in hours, else in\n        days; each rounded down.\n    \"\"\"\n    seconds = max(0.0, seconds)\n    suffix = \" ago\" if ago else \"\"\n    if seconds < 120:\n        return f\"{int(seconds)} s{suffix}\"\n    if seconds < 7200:\n        return f\"{int(seconds // 60)} min{suffix}\"\n    if seconds < 172_800:\n        return f\"{int(seconds // 3600)} h{suffix}\"\n    return f\"{int(seconds // 86_400)} d{suffix}\"\n"
+    },
+    {
+      "pause": 0,
+      "path": "src/calu/herd.py",
+      "old": "        head = f\"{age_text(self.age_s):>7}  {self.claude_session_id}{mark}  \"\n",
+      "new": "        head = f\"{age_text(self.age_s, ago=False):>7}  {self.claude_session_id}{mark}  \"\n"
+    },
+    {
+      "pause": 0,
+      "path": "src/calu/web/app.py",
+      "old": "    return \" · \".join([f\"{herd.age_text(row.age_s)} ago\", *marks, text])\n",
+      "new": "    return \" · \".join([herd.age_text(row.age_s, ago=True), *marks, text])\n"
+    },
+    {
+      "pause": 4,
+      "path": "src/calu/attach.py",
+      "old": "            state += f\" for {age_text((now - moment).total_seconds())}\"\n",
+      "new": "            state += f\" for {age_text((now - moment).total_seconds(), ago=False)}\"\n"
+    },
+    {
+      "pause": 0,
+      "path": "src/calu/attach.py",
+      "old": "            when = f\" (reported {age_text((now - limit.reported_at).total_seconds())} ago)\"\n",
+      "new": "            when = f\" (reported {age_text((now - limit.reported_at).total_seconds(), ago=True)})\"\n"
+    },
+    {
+      "pause": 0,
+      "path": "src/calu/tui/app.py",
+      "old": "    tail = f\"  for {herd.age_text(lasted)}\"\n",
+      "new": "    tail = f\"  for {herd.age_text(lasted, ago=False)}\"\n"
+    },
+    {
+      "pause": 4,
+      "path": "tests/unit/test_list_sessions.py",
+      "old": "    assert herd.age_text(-5) == \"0 s\"\n    assert herd.age_text(41.9) == \"41 s\"\n    assert herd.age_text(119) == \"119 s\"\n    assert herd.age_text(120) == \"2 min\"\n    assert herd.age_text(7199) == \"119 min\"\n    assert herd.age_text(7200) == \"2 h\"\n    assert herd.age_text(172_799) == \"47 h\"\n    assert herd.age_text(172_800) == \"2 d\"\n    assert herd.age_text(40 * 86_400) == \"40 d\"\n",
+      "new": "    assert herd.age_text(-5, ago=False) == \"0 s\"\n    assert herd.age_text(41.9, ago=False) == \"41 s\"\n    assert herd.age_text(119, ago=False) == \"119 s\"\n    assert herd.age_text(120, ago=False) == \"2 min\"\n    assert herd.age_text(7199, ago=False) == \"119 min\"\n    assert herd.age_text(7200, ago=False) == \"2 h\"\n    assert herd.age_text(172_799, ago=False) == \"47 h\"\n    assert herd.age_text(172_800, ago=False) == \"2 d\"\n    assert herd.age_text(40 * 86_400, ago=False) == \"40 d\"\n\n\ndef test_the_ago_form_ends_every_unit_with_ago_and_nothing_else_changes() -> None:\n    for seconds in (-5, 41.9, 120, 7200, 172_800):\n        plain = herd.age_text(seconds, ago=False)\n        assert herd.age_text(seconds, ago=True) == f\"{plain} ago\"\n"
+    },
+    {
+      "pause": 2,
+      "path": "tests/unit/test_web_start.py",
+      "old": "    assert label.startswith(f\"{herd.age_text(7200)} ago · started with claude · fix the cart \")\n",
+      "new": "    assert label.startswith(\n        f\"{herd.age_text(7200, ago=True)} · started with claude · fix the cart \"\n    )\n"
+    },
+    {
+      "pause": 0,
+      "path": "tests/unit/test_web_start.py",
+      "old": "        f\"{herd.age_text(5)} ago · Antigravity CLI · running · (no message)\"\n",
+      "new": "        f\"{herd.age_text(5, ago=True)} · Antigravity CLI · running · (no message)\"\n"
+    },
+    {
+      "pause": 1,
+      "command": ".venv/bin/python -m pytest -q tests/unit/test_list_sessions.py tests/unit/test_web_start.py"
+    },
+    {
+      "pause": 2,
+      "command": ".venv/bin/python -m pytest -q tests/unit/test_list_sessions.py tests/unit/test_web_start.py"
+    }
+  ]
+}
