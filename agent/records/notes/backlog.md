@@ -31,6 +31,7 @@ names are its headings.
 
 | What | When | Detail |
 |---|---|---|
+| Two branches whose work is not in `main` were deleted on 2026-12-22 and are only in `~/projects/calu3-branches-2026-12-22.bundle`: `readme-story-animations` (five animated stories for the README; the README was rewritten since, so it's the owner's choice whether they come back) and `spike/early-narration` (a prototype; the owner: "Let this be for now, the time savings are comparatively small.") | 2026-12-22 | `git fetch ~/projects/calu3-branches-2026-12-22.bundle BRANCH` |
 | Fold `honesty.judging` "edits" and "units" into one way of judging, which picks the cheaper form of the requests. "Let's defer folding edits and units mode, we can plan it but lets simplify and test first." | 2026-12-22 | Requirement 125; the proposal is in `PLAN.md` D359 |
 | calu parses no code. Left: `calu.checkers.symbols`, `calu.callees`, the parsing parts of `calu.dependents` (`contract_changes` and `import_time_code` have no caller any more), `refindex/search.py` and `HonestyState._definitions`. They serve the word search, the honesty graph and stale marks | 2026-12-22 | Requirement 124, `PLAN.md` D358 |
 | Honesty still makes a refactoring slow, although callers of moved units keep their verdict (requirement 126). Two causes are left: a removed unit's users are found by a word search with one request per hit, often in a half-finished state, and every `x.kept` counts as a possible use of a local function `kept` | 2026-12-22 | `honesty-review-2026-12-22.md`, section 5 |
