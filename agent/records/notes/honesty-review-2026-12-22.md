@@ -106,10 +106,41 @@ Mutual recursion ends after one extra round, also with a model that always answe
 `/trust-file` settles a symbolic link. An undo with the edit tool clears the caller's mark. None of the
 six marks in the real sessions was plainly wrong, which is too few to give a rate.
 
-## 5. Not found out
+## 5. After the fixes (2026-12-22, `feature/honesty-review-fixes`)
 
-- Real sessions for a feature and for a refactoring, with honesty on and off: the permission check
-  of the reviewer's environment blocked these four sessions.
+The same script and prompts as in section 1, one run each, Claude Code and all checkers on Haiku,
+in a clone of calu:
+
+| Task | Wall time | Wait for honesty | Units judged again | Checker tokens |
+|---|---|---|---|---|
+| Signature change with five callers | 145 s (before: 340 s) | 24 s (before: 145 s) | 8 (before: 93) | 0.56 M (before: 8.36 M) |
+| A new setting with its test and a commit | 193 s | 16 s | 0 | 0.24 M |
+| Refactoring: move two functions to a new module, then rename one | 791 s | 286 s | 130 | 12.4 M (10.6 M cached) |
+
+**The refactoring is slow, and most of its work is needless.** A moved function keeps its text, and
+nobody who calls it relies on anything else than before. calu judges the callers all the same, up to
+three times:
+
+| Why a caller is judged again | How calu finds it |
+|---|---|
+| the function is gone from the old module | word search and one request per hit, because codalu has no answer for a removed unit: 121 requests, and one edit waited 36 s |
+| the caller's import names another module now | the changed line binds the name |
+| the name means another unit than before | codalu's comparison of the two states |
+
+Another 28 units came from a function `kept` inside a function. No other code can reach it, but
+codalu calls every `x.kept` in the project undecided.
+
+Proposed, not built: (1) a unit that is gone and one that is new with the same own text is a move,
+and its callers keep their verdict; (2) the callers of a removed unit are looked up by the next
+review, not while the edit waits, so a move is seen as a whole; (3) codalu rules out `x.kept` for a
+function inside a function whose name is only ever called there.
+
+The session also found that a recursive `grep` waited 24 s for the read deny list in a project with
+a `.venv`, with honesty on or off. That's fixed: about 4 s for the same files.
+
+## 6. Not found out
+
+- Real sessions for a feature and for a refactoring with honesty off, to compare.
 - A real subagent with a worktree of its own: git's directory was read-only in the sandbox.
 - The rate of false marks. About 200 labelled units, one request each, would give one.
 - The spread: every real figure is a single run.

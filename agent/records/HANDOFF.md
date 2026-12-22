@@ -26,7 +26,25 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-22): calu runs three coding agents; the branch is reviewed and fixed, not merged
+## NOW (2026-12-22): the fixes after the honesty review, on `feature/honesty-review-fixes`
+
+Requirements 123 to 125, PLAN D358 and D359. The branch starts at `origin/main` `35699d54`, is
+local only, and waits for the owner's go to push and merge. Built: six of the seven findings
+(`agent/records/notes/honesty-review-2026-12-22.md`, whose tables say what became of each), the
+fast signature change, codalu instead of Python's parser for edits and reviews, shadow mode
+removed with "enforce" as the default, and no automatic Nemotron where the checkers decide alone.
+Tests: `test-plan.md`, section BE.
+
+- **Next, once the owner says so:** make refactorings fast (section 5 of the review note has three
+  proposals; the first changes when callers keep their verdict, so it's the owner's decision). Then
+  the folding of `honesty.judging` "edits" and "units" (D359), which the owner deferred.
+- **The other branch**, `feature/pydantic-ai-capabilities`, goes on afterwards: subagents, the UI
+  test, a rebase onto `main`, and the push, for which the go is given. Both branches changed
+  `REQUIREMENTS.md`, `PLAN.md` and `test-plan.md`; D355 to D357 and section BD are taken there.
+- An installed codalu has to be built again (protocol version 2), and `calu setup` runs migration
+  0017.
+
+## Before that (2026-12-22): calu runs three coding agents (merged to `main` since)
 
 Requirement 119, PLAN D353, branch `feature/harness-abstraction`. `origin` has it up to
 `058fb006`; the review and its fixes are local commits after that, and pushing them needs the

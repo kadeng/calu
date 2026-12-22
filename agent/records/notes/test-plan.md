@@ -2765,3 +2765,31 @@ were not run.
 Screenshots: `agent/records/notes/screenshots/agents-*.png`; all 46 are in
 `~/.cache/calu-uitest-3/share/run-20261222-agents/`. The credentials were removed from the
 container afterwards, and the scripted server runs in it again.
+
+### BE. The fixes after the honesty review (2026-12-22, branch `feature/honesty-review-fixes`, requirements 123 to 125)
+
+BD is taken on the branch `feature/pydantic-ai-capabilities`. All live runs with Claude Haiku.
+
+| What | Result |
+|---|---|
+| Unit tests | 4,754 passed, 1 skipped, 6 expected failures |
+| Database layer | 378 passed, 7 skipped (they need root), 1 failed and fixed: a stand-in of `test_evals_run.py` lacked a new parameter |
+| Browser layer | 54 passed |
+| VSCode extension | types ok, 613 unit tests passed. No run in the desktop |
+| codalu | 469 scenario tests passed, 1 skipped; cargo test, clippy and fmt ok |
+| `replay_signature_change.py`, 3 runs | ok: a test command waited 2.1, 1.7 and 1.7 s; 29 requests per run, none about another file, none refused. The nine edits waited 43 to 48 s together for the checkers |
+
+Real Claude Code sessions with `honesty.mode` "enforce" and codalu deciding, one run each. The
+table with times and tokens, and what the refactoring showed, is in
+`honesty-review-2026-12-22.md`, section 5.
+
+| Session | Result |
+|---|---|
+| Signature change with five callers, in a clone of calu | ok, 145 s, clean at the end (before the fixes 340 s) |
+| A new setting with its test, documentation and a commit | ok, 193 s, clean |
+| Moving two functions to a new module and renaming one | slow: 791 s, of it 286 s for honesty, 130 units judged again. Clean at the end, and a wrong comment that was there before was found |
+| Two subagents in one checkout, small project | ok, 75 s: one changed `save`, its caller `shout` was marked rightly, and the main agent corrected it |
+| A subagent in a worktree of its own | not possible here: Claude Code can't write to the repository's git directory in this machine's sandbox |
+
+Not run: the UI scenarios for the three modes (`agent/ui-test/scenarios/12-codalu-mode-switch.md`),
+and the PyCharm plugin's and the Android app's tests, whose code is unchanged.
