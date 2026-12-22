@@ -17,6 +17,7 @@ from typing import Any
 
 import anyio
 import pytest
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -29,6 +30,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo as PaiAgentInfo
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RequestUsage
 
 from calu.checkers.model import Step, SubagentResult
 from calu.checkers.search import searched_files
@@ -54,7 +56,6 @@ from calu.harness.api import (
     Verdict,
 )
 from calu.harness.pydantic_ai import loop, tools
-from calu.harness.pydantic_ai.loop import recent_history
 from calu.harness.pydantic_ai.sandbox import (
     clean_shell_env,
     run_shell_command,
@@ -73,6 +74,7 @@ from calu.protocol.messages import (
     AssistantText,
     AssistantThinking,
     Event,
+    Log,
     ToolResult,
     ToolUse,
     TurnResult,
@@ -391,9 +393,9 @@ def test_a_session_that_cannot_work_is_announced(
     )
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    def warnings(model: str, sandbox: bool) -> list[str]:
+    def warnings(model: str, sandbox: bool, **more: Any) -> list[str]:
         """Ask the harness what a session with these settings lacks."""
-        config = Config(pydantic_ai=PydanticAiConfig(model=model, sandbox=sandbox))
+        config = Config(pydantic_ai=PydanticAiConfig(model=model, sandbox=sandbox, **more))
         return PYDANTIC_AI_HARNESS.start_warnings(config, workspace=tmp_path)
 
     (key,) = warnings("openai:gpt-4.1", False)
@@ -404,6 +406,10 @@ def test_a_session_that_cannot_work_is_announced(
     (sandbox,) = warnings("openai:gpt-4.1", True)
     assert "no bwrap" in sandbox and "will be refused" in sandbox
     assert warnings("openai:gpt-4.1", False) == []
+    # The size of the context window decides when the conversation is compacted.
+    (window,) = warnings("openai:a-model-nobody-knows", False)
+    assert "assumes 128000 tokens" in window and "pydantic_ai.context_window" in window
+    assert warnings("openai:a-model-nobody-knows", False, context_window=64_000) == []
 
 
 # ---------------------------------------------------------------------------- Conversations
@@ -426,7 +432,7 @@ def turn(prompt: str, answer: str) -> list[ModelMessage]:
 
 
 def test_a_conversation_is_stored_copied_and_listed(tmp_path: Path) -> None:
-    """What is appended is loaded turn by turn, for the right project and with mode 0600. A
+    """What is appended is loaded again, for the right project and with mode 0600. A
     fork cuts before the turn with the given id, leaves the original alone, and refuses an id
     that starts no turn. A line that was cut off by a crash is left out. An id cannot name a
     file elsewhere."""
@@ -449,8 +455,8 @@ def test_a_conversation_is_stored_copied_and_listed(tmp_path: Path) -> None:
     ):
         store.append_turn(cid, prompt_uuid=uuid, source=source, user_text=text, messages=messages)
 
-    assert [len(one) for one in store.load(cid)] == [2, 4, 2]
-    assert store.load(cid)[1][1].parts[2].tool_name == "shell"
+    assert len(store.load(cid)) == 2 + 4 + 2
+    assert store.load(cid)[3].parts[2].tool_name == "shell"
     assert archive.user_inputs(cid, project) == ["one", "two"]
     texts = archive.turn_texts(cid, ["u2"], project)
     assert [(t.kind, t.text, t.before_tool_use_id) for t in texts] == [
@@ -467,34 +473,47 @@ def test_a_conversation_is_stored_copied_and_listed(tmp_path: Path) -> None:
     copy = store.fork(cid, project, before="u2")
     assert archive.user_inputs(copy, project) == ["one"]
     assert archive.user_inputs(store.fork(cid, project), project) == ["one", "two"]
-    assert len(store.load(cid)) == 3
+    assert len(store.load(cid)) == 8
     with pytest.raises(ForkRefused):
         store.fork(cid, project, before="unknown")
 
     with path.open("a", encoding="utf-8") as handle:
         handle.write('{"type": "turn", "prompt_uu')
-    assert len(store.load(cid)) == 3
+    assert len(store.load(cid)) == 8
     with pytest.raises(ValueError):
         store.load("../escape")
 
 
-def test_the_model_is_sent_the_first_and_the_newest_turns() -> None:
-    """Whole turns are left out, from the middle, once the conversation is longer than the
-    limit; the first and the newest stay even if they alone exceed it."""
-    turns = [turn(str(n), str(n)) for n in range(6)]
+def test_a_compacted_conversation_goes_on_from_what_the_compaction_left(tmp_path: Path) -> None:
+    """The turns before it stay in the file: they can be read, and a fork before the compacted
+    turn has them as they were."""
+    store = ConversationStore(tmp_path)
+    cid = store.create(tmp_path)
 
-    def sent(limit: int) -> list[str]:
-        """Return the prompts among the messages chosen for `limit`."""
-        return [
-            str(message.parts[0].content)
-            for message in recent_history(turns, limit)
-            if isinstance(message, ModelRequest) and isinstance(message.parts[0], UserPromptPart)
-        ]
+    def add(name: str, compacted: list[ModelMessage] | None = None) -> None:
+        """Store a turn that is named after its prompt."""
+        messages = turn(name, name.upper())
+        store.append_turn(
+            cid,
+            prompt_uuid=name,
+            source="user",
+            user_text=name,
+            messages=messages,
+            compacted=compacted,
+        )
 
-    assert sent(12) == ["0", "1", "2", "3", "4", "5"]
-    assert sent(11) == ["0", "2", "3", "4", "5"]
-    assert sent(6) == ["0", "4", "5"]
-    assert sent(1) == ["0", "5"]
+    def prompts(conversation: str) -> list[Any]:
+        """Return what the user says in what a conversation goes on from."""
+        return [part.content for part in parts_of(store.load(conversation), UserPromptPart)]
+
+    add("one")
+    add("two", compacted=turn("one and two in short", "TWO"))
+    add("three")
+    assert prompts(cid) == ["one and two in short", "three"]
+    assert store.user_inputs(cid) == ["one", "two", "three"]
+    assert [text.text for text in store.turn_texts(cid, ["one", "two"])] == ["ONE", "TWO"]
+    assert prompts(store.fork(cid, tmp_path, before="two")) == ["one"]
+    assert prompts(store.fork(cid, tmp_path)) == ["one and two in short", "three"]
 
 
 # ---------------------------------------------------------------------------- Turns
@@ -1047,6 +1066,148 @@ async def test_the_model_can_be_changed_to_one_that_works(
         with pytest.raises(PermissionModeChangeFailed):
             await session.runner.set_mode("auto")
         assert (await session.runner.usage_report()).problem
+
+
+# ---------------------------------------------------------------------------- Long conversations
+
+
+class Reader:
+    """A model that reads files until it has done so often enough, then says "Done."; it also
+    writes the summary when it is asked for one."""
+
+    def __init__(self, reads: int, summary: str = "THE SUMMARY") -> None:
+        """Prepare the model.
+
+        Args:
+            reads: How many files it reads in the first turn: `0.txt`, `1.txt` and so on.
+            summary: Its summary of a conversation; "" makes the request for one fail.
+        """
+        self.first: list[ToolCallPart] = []
+        """Calls it makes before it reads, one per request."""
+        self.left = list(range(reads))
+        self.summary = summary
+        self.summaries = 0
+        self.seen: list[list[ModelMessage]] = []
+        """What each request but those for a summary was sent."""
+
+    def __call__(self, messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Answer one request.
+
+        Args:
+            messages: The conversation.
+            info: The request's tools: one for a summary has none.
+
+        Returns:
+            The next call, the summary or the end of the turn.
+        """
+        usage = RequestUsage(input_tokens=size(messages) // 4 + 1, output_tokens=10)
+        if not info.function_tools:
+            self.summaries += 1
+            if not self.summary:
+                raise ModelHTTPError(500, "scripted", "no summary today")
+            return ModelResponse(parts=[TextPart(self.summary)], usage=usage)
+        self.seen.append(messages)
+        if self.first:
+            return ModelResponse(parts=[self.first.pop(0)], usage=usage)
+        if self.left:
+            number = self.left.pop(0)
+            part = call("read_file", f"r{number}", path=f"{number}.txt")
+            return ModelResponse(parts=[part], usage=usage)
+        return ModelResponse(parts=[TextPart("Done.")], usage=usage)
+
+
+def size(messages: list[ModelMessage]) -> int:
+    """Return the length of a conversation's texts and tool results in characters."""
+    parts = [part for message in messages for part in message.parts]
+    return sum(len(str(getattr(part, "content", ""))) for part in parts)
+
+
+async def test_a_turn_that_grows_too_long_is_summed_up_while_it_runs(tmp_path: Path) -> None:
+    """Our own trimming left out whole turns between two turns, so one long turn could fill the
+    context window. The summary replaces what is old for the model only: the file keeps every
+    call, the next turn and a resumed conversation go on from the summary, and the user's own
+    words stay."""
+    for number in range(6):
+        (tmp_path / f"{number}.txt").write_text(f"file {number} " + "x" * 12_000, encoding="utf-8")
+    model = Reader(reads=6)
+    async with running(tmp_path, model, compact_at_tokens=10_000) as session:
+        await session.runner.send("Read them all.", "later")
+        await session.turns(1)
+        assert session.of(TurnResult)[0].result == "Done."
+        assert model.summaries >= 1
+        assert max(map(size, model.seen)) < 45_000 < 6 * 12_000
+        last = str(model.seen[-1])
+        assert "THE SUMMARY" in last and "Read them all." in last
+        assert "file 0" not in last and "file 5" in last
+        told = [event for event in session.of(Log) if event.message == loop.COMPACTED]
+        assert len(told) == model.summaries
+
+        await session.runner.send("And now?", "later")
+        await session.turns(2)
+        assert "THE SUMMARY" in str(model.seen[-1]) and "file 0" not in str(model.seen[-1])
+        cid = session.runner.session_id or ""
+
+    record = ConversationStore(tmp_path / ".store")._turns(cid)
+    calls = [p["tool_call_id"] for m in record[0]["messages"] for p in m["parts"] if "args" in p]
+    assert calls == [f"r{number}" for number in range(6)]
+    assert "file 0" in str(record[0]["messages"]) and "THE SUMMARY" not in str(
+        record[0]["messages"]
+    )
+    assert "compacted" in record[0] and "compacted" not in record[1]
+
+    again = Reader(reads=0)
+    async with running(tmp_path, again, compact_at_tokens=10_000, resume_id=cid) as session:
+        await session.runner.send("Go on.", "later")
+        await session.turns(1)
+    assert "THE SUMMARY" in str(again.seen[0]) and "file 0" not in str(again.seen[0])
+    assert "And now?" in str(again.seen[0])
+
+
+async def test_old_results_are_emptied_before_anything_is_summed_up(tmp_path: Path) -> None:
+    """Many small results: emptying the older ones is enough, and costs no request. The newest
+    ones stay, and so does what the user answered."""
+    for number in range(40):
+        (tmp_path / f"{number}.txt").write_text(f"file {number} " + "y" * 2_400, encoding="utf-8")
+    model = Reader(reads=40)
+    model.first = [call("ask_user", "q", questions=[{"question": "Tabs or spaces?"}])]
+    gate = Gate(asked={"ask_user"}, answer=HumanAnswer(allow=True, answer="Tabs, please."))
+    async with running(tmp_path, model, gate, compact_at_tokens=20_000) as session:
+        await session.runner.send("Read them all.", "later")
+        await session.turns(1)
+        assert session.of(TurnResult)[0].result == "Done."
+    assert model.summaries == 0
+    last = str(model.seen[-1])
+    assert "file 1 " not in last and "file 39 " in last and "Tabs, please." in last
+
+
+async def test_without_a_summary_the_oldest_messages_are_left_out(tmp_path: Path) -> None:
+    """The model that should write it fails; the turn goes on."""
+    for number in range(6):
+        (tmp_path / f"{number}.txt").write_text(f"file {number} " + "x" * 12_000, encoding="utf-8")
+    model = Reader(reads=6, summary="")
+    async with running(tmp_path, model, compact_at_tokens=10_000) as session:
+        await session.runner.send("Read them all.", "later")
+        await session.turns(1)
+        assert session.of(TurnResult)[0].result == "Done."
+    assert model.summaries >= 1
+    last = str(model.seen[-1])
+    assert "Read them all." in last and "file 0" not in last and "file 5" in last
+
+
+async def test_the_session_knows_how_full_the_context_window_is(tmp_path: Path) -> None:
+    """Counted by the provider for the newest answer. A limit above 85 % of the window has no
+    effect, because the provider would refuse the request."""
+    (tmp_path / "0.txt").write_text("x" * 8_000, encoding="utf-8")
+    model = Reader(reads=1)
+    async with running(tmp_path, model, context_window=20_000, compact_at_tokens=50_000) as session:
+        assert await session.runner.context_usage() is None
+        await session.runner.send("Read it.", "later")
+        await session.turns(1)
+        usage = await session.runner.context_usage()
+        assert usage is not None and usage.max_tokens == 20_000
+        assert 1_000 < usage.tokens < 8_000
+        assert usage.percent == pytest.approx(usage.tokens / 200)
+        assert session.runner._agent._limit(FunctionModel(model)) == 17_000
 
 
 async def test_the_agent_reads_the_projects_rules_and_never_calus_name(tmp_path: Path) -> None:

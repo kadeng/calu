@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pydantic_ai.models import Model
 
 PYDANTIC_AI_CAPABILITIES = Capabilities(
+    context_usage=True,
     model_switch=True,
     efforts=get_args(Effort),
     fork_at_turn=True,
@@ -74,7 +75,8 @@ class PydanticAiRunner:
                 sandbox=config.sandbox,
                 sandbox_network=config.sandbox_network,
                 max_requests_per_turn=config.max_requests_per_turn,
-                compact_after_messages=config.compact_after_messages,
+                compact_at_tokens=config.compact_at_tokens,
+                context_window=config.context_window,
             ),
             ConversationStore(storage_root),
             system_append=system_append,
@@ -186,12 +188,19 @@ class PydanticAiRunner:
         raise SideQuestionFailed("The Pydantic AI harness has no side questions.")
 
     async def context_usage(self) -> ContextUsage | None:
-        """Report nothing: this harness does not measure its context window.
+        """Report how full the model's context window is.
 
         Returns:
-            None.
+            The tokens of the newest answer and of the request before it, as the provider
+            counted them; None before the first answer.
         """
-        return None
+        measured = self._agent.context()
+        if measured is None:
+            return None
+        tokens, window = measured
+        return ContextUsage(
+            tokens=tokens, max_tokens=window, percent=min(100.0, 100 * tokens / window)
+        )
 
     async def usage_report(self) -> UsageReport:
         """Say that there is no usage report.

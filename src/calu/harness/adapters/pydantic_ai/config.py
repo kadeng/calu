@@ -46,9 +46,15 @@ class PydanticAiConfig(AgentConfig):
     """Maximum LLM requests (tool-call round trips) in a single turn. A turn that reaches it
     ends with an error, and the conversation goes on from there."""
 
-    compact_after_messages: int = Field(default=80, ge=10, le=1000)
-    """Drop older turns from what the model is sent once the history has more messages than
-    this. The first turn and the newest ones stay."""
+    compact_at_tokens: int | None = Field(default=None, ge=10_000)
+    """Compact the conversation once it is this many tokens long: calu empties old tool results
+    and, if that isn't enough, lets the model sum up the older part. None compacts at 85% of the
+    model's context window, and no conversation gets longer than that whatever you set here."""
+
+    context_window: int | None = Field(default=None, ge=10_000)
+    """Size of the model's context window in tokens. Set it if a session says that it doesn't
+    know the size, for example 1048576 for `mistral:mistral-5-flash`; calu then assumes 128,000.
+    It applies to every model of this harness."""
 
 
 class PydanticAiSettingsBridge(SettingsBridge):

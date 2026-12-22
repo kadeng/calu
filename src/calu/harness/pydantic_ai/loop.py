@@ -6,7 +6,8 @@
 
 A turn is one run of a Pydantic AI agent. What a turn did stays in the conversation however it
 ends: after an interrupt, an error or the request limit, the model still knows what it read and
-changed. Every turn is stored when it is over (`ConversationStore`).
+changed. Every turn is stored when it is over (`ConversationStore`). A conversation that fills
+the model's context window is compacted, also within a turn (`calu.harness.pydantic_ai.compaction`).
 """
 
 from __future__ import annotations
@@ -19,7 +20,6 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from itertools import chain
 from pathlib import Path
 from typing import Any, Literal
 
@@ -46,6 +46,13 @@ from calu.harness.api.runner import (
     Priority,
     ToolGate,
 )
+from calu.harness.pydantic_ai.compaction import (
+    ASSUMED_WINDOW,
+    FULL_SHARE,
+    compaction_at,
+    context_tokens,
+    turn_messages,
+)
 from calu.harness.pydantic_ai.prompts import build_system_prompt
 from calu.harness.pydantic_ai.sandbox import clean_shell_env, sandbox_problem
 from calu.harness.pydantic_ai.storage import ConversationStore
@@ -63,6 +70,12 @@ from calu.protocol.messages import (
 
 log = logging.getLogger(__name__)
 
+COMPACTED = (
+    "The conversation was compacted because it had grown long: old tool results were emptied, or "
+    "a summary stands in for the older part. calu's record of the session keeps everything."
+)
+"""What the user is told after a compaction."""
+
 
 @dataclass(frozen=True)
 class LoopSettings:
@@ -73,7 +86,8 @@ class LoopSettings:
     sandbox: bool = True
     sandbox_network: bool = False
     max_requests_per_turn: int = 60
-    compact_after_messages: int = 80
+    compact_at_tokens: int | None = None
+    context_window: int | None = None
 
 
 @dataclass(frozen=True)
@@ -98,31 +112,6 @@ class _Message:
                 for i in self.images
             ),
         ]
-
-
-def recent_history(turns: Sequence[Sequence[ModelMessage]], limit: int) -> list[ModelMessage]:
-    """Choose what the model is sent of the conversation so far.
-
-    Args:
-        turns: The messages of each turn, oldest turn first.
-        limit: The most messages to send.
-
-    Returns:
-        The messages of all turns, or, if those are more than `limit`, of the first turn and
-        of as many of the newest as fit beside it. The first and the newest turn are always
-        there, so a very long turn can exceed the limit.
-    """
-    if len(turns) < 3 or sum(map(len, turns)) <= limit:
-        return list(chain.from_iterable(turns))
-    first, newest = turns[0], turns[-1]
-    room = limit - len(first) - len(newest)
-    kept = [newest]
-    for turn in reversed(turns[1:-1]):
-        room -= len(turn)
-        if room < 0:
-            break
-        kept.append(turn)
-    return list(chain(first, *reversed(kept)))
 
 
 class CodingAgent:
@@ -156,7 +145,10 @@ class CodingAgent:
         self.ready = anyio.Event()
         """Set once `session_id` is known and messages are taken."""
         self._model = settings.model
-        self._turns: list[list[ModelMessage]] = []
+        self._history: list[ModelMessage] = []
+        """What the next turn goes on from: the conversation, compacted where it was too long."""
+        self._window = 0
+        """The context window of the model of the newest turn; 0 before the first."""
 
         self._queue: deque[_Message] = deque()
         self._wake = anyio.Event()
@@ -224,7 +216,7 @@ class CodingAgent:
             resume_id = self._store.fork(
                 resume_id, self._workspace, before=fork.drops_turn, new=session_id
             )
-        self._turns = self._store.load(resume_id)
+        self._history = self._store.load(resume_id)
         return resume_id
 
     def _build_agent(self, gate: ToolGate) -> Agent[None, str]:
@@ -274,19 +266,26 @@ class CodingAgent:
         self._interrupted = False
         await self._report_input(message)
         run: AgentRun[None, str] | None = None
+        start = compactions = 0
         subtype, result = "success", ""
         try:
+            model = infer_model(resolve_model(self._model))
             async with agent.iter(
                 message.content(),
-                model=resolve_model(self._model),
-                message_history=recent_history(self._turns, self._settings.compact_after_messages),
+                model=model,
+                message_history=self._history,
                 usage_limits=UsageLimits(request_limit=self._settings.max_requests_per_turn),
+                capabilities=compaction_at(self._limit(model)),
             ) as run:
                 self._run = run
+                start = len(run.all_messages()) - len(run.new_messages())
                 if self._interrupted:
                     run.cancel()
                 async for node in run:
                     await self._report_delivered(run)
+                    if len(run.compactions) > compactions:
+                        compactions = len(run.compactions)
+                        await self._emit(Log(message=COMPACTED))
                     if Agent.is_call_tools_node(node):
                         await self._report_response(node.model_response)
             result = run.result.output if run.result else ""
@@ -300,7 +299,9 @@ class CodingAgent:
         self._queue.extendleft(reversed(self._steering.values()))
         self._steering.clear()
         if run is not None:
-            await self._keep(message, repair_messages(run.new_messages()))
+            self._history = repair_messages(run.all_messages())
+            added = repair_messages(turn_messages(run, start))
+            await self._keep(message, added, compacted=bool(run.compactions))
         await self._emit(
             TurnResult(
                 session_id=self.session_id,
@@ -311,16 +312,43 @@ class CodingAgent:
             )
         )
 
-    async def _keep(self, message: _Message, messages: list[ModelMessage]) -> None:
-        """Add a turn to the conversation, here and in its file.
+    def _limit(self, model: Model) -> int:
+        """Decide how long the conversation may get, and note the size of the context window.
+
+        Args:
+            model: The model of the coming turn.
+
+        Returns:
+            The number of tokens at which the conversation is compacted.
+        """
+        self._window = self._settings.context_window or model.context_window or ASSUMED_WINDOW
+        full = int(self._window * FULL_SHARE)
+        return min(self._settings.compact_at_tokens or full, full)
+
+    def context(self) -> tuple[int, int] | None:
+        """Tell how full the context window is.
+
+        Returns:
+            The tokens in use, as the provider counted them for the newest answer, and the size
+            of the window; None before this process has seen an answer.
+        """
+        messages = self._run.all_messages() if self._run is not None else self._history
+        tokens = context_tokens(messages)
+        return (tokens, self._window) if tokens and self._window else None
+
+    async def _keep(
+        self, message: _Message, messages: list[ModelMessage], *, compacted: bool
+    ) -> None:
+        """Add a turn to the conversation's file.
 
         A file that cannot be written does not stop the session; the user is told.
 
         Args:
             message: What started the turn.
             messages: What the turn added.
+            compacted: Whether the conversation was compacted during the turn. Then the file
+                also gets what the next turn goes on from.
         """
-        self._turns.append(messages)
         store = partial(
             self._store.append_turn,
             self.session_id or "",
@@ -328,6 +356,7 @@ class CodingAgent:
             source=message.source,
             user_text=message.text,
             messages=messages,
+            compacted=self._history if compacted else None,
         )
         try:
             await anyio.to_thread.run_sync(store)

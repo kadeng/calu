@@ -2,9 +2,12 @@
 
     <root>/<uuid>.jsonl      mode 0600; every line is a JSON object
         {"type": "header", "workspace": ..., "created_at": ...}
-        {"type": "turn", "prompt_uuid": ..., "source": ..., "user_text": ..., "messages": [...]}
+        {"type": "turn", "prompt_uuid": ..., "source": ..., "user_text": ..., "messages": [...],
+         "compacted": [...]}
 
 A turn's `messages` are what the turn added to the conversation, in Pydantic AI's own form.
+`compacted` is there only if the conversation was compacted in that turn: it is what the turn
+left of the whole conversation up to then, and the next turn goes on from it.
 A turn is found by `prompt_uuid`, the id calu's database keeps for it as well, so a fork before
 a turn cuts at the turn a person picked, however the two sides count.
 
@@ -131,6 +134,7 @@ class ConversationStore:
         source: str,
         user_text: str,
         messages: Sequence[Any],
+        compacted: Sequence[Any] | None = None,
     ) -> None:
         """Add a turn to a conversation.
 
@@ -140,38 +144,41 @@ class ConversationStore:
             source: "user", or `NOT_FROM_USER` for a turn that a note of calu's started.
             user_text: That message.
             messages: The Pydantic AI messages the turn added.
+            compacted: What is left of the whole conversation after the turn, if it was
+                compacted; else None.
         """
         from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-        self._append(
-            conversation,
-            {
-                "type": "turn",
-                "prompt_uuid": prompt_uuid,
-                "source": source,
-                "user_text": user_text,
-                "messages": ModelMessagesTypeAdapter.dump_python(list(messages), mode="json"),
-            },
-        )
+        record = {
+            "type": "turn",
+            "prompt_uuid": prompt_uuid,
+            "source": source,
+            "user_text": user_text,
+            "messages": ModelMessagesTypeAdapter.dump_python(list(messages), mode="json"),
+        }
+        if compacted is not None:
+            record["compacted"] = ModelMessagesTypeAdapter.dump_python(list(compacted), mode="json")
+        self._append(conversation, record)
 
-    def load(self, conversation: str) -> list[list[Any]]:
-        """Read all messages of a conversation.
+    def load(self, conversation: str) -> list[Any]:
+        """Read what the next turn of a conversation goes on from.
 
         Args:
             conversation: Its id.
 
         Returns:
-            The Pydantic AI messages of each turn, oldest turn first.
+            The Pydantic AI messages: what the last compaction left and the turns after it, or
+            all turns if there was none.
 
         Raises:
             FileNotFoundError: If there is no such conversation.
         """
         from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-        return [
-            ModelMessagesTypeAdapter.validate_python(turn["messages"])
-            for turn in self._turns(conversation)
-        ]
+        messages: list[Any] = []
+        for turn in self._turns(conversation):
+            messages = turn.get("compacted") or [*messages, *turn["messages"]]
+        return ModelMessagesTypeAdapter.validate_python(messages)
 
     def fork(
         self,
