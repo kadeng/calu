@@ -41,6 +41,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from calu import asuser, debuglog
+from calu.paths import is_inside
 
 if TYPE_CHECKING:
     from calu.checkers.shell import ParsedCommand
@@ -290,7 +291,7 @@ def _within(path: Path, root: Path) -> bool:
     Returns:
         True if `path` is `root` or lies below it.
     """
-    return path == root or root in path.parents
+    return is_inside(path, root)
 
 
 class Checkouts:
@@ -463,11 +464,8 @@ class Checkouts:
         Returns:
             True if it is `<session>/.claude/worktrees/<name>` or below it.
         """
-        try:
-            parts = target.relative_to(self.workspace).parts
-        except ValueError:
-            return False
-        return len(parts) >= 3 and parts[:2] == WORKTREES_DIR
+        worktrees = self.workspace.joinpath(*WORKTREES_DIR)
+        return target != worktrees and is_inside(target, worktrees)
 
     def named(self, name: str) -> Checkout | None:
         """Find a checkout by what a person typed (`/trust <worktree> <ref>`).

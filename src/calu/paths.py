@@ -13,7 +13,7 @@ the two variables say.
 """
 
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 INSIDE_SESSION_ENV = "CALU_INSIDE_SESSION"
@@ -118,13 +118,36 @@ def calu_private_paths(environ: Mapping[str, str] | None = None) -> list[str]:
     return paths
 
 
-def calu_private_dir_of(path: Path, environ: Mapping[str, str] | None = None) -> Path | None:
+def is_inside(path: Path, directory: Path) -> bool:
+    """Tell whether a path is a directory or lies below it, by their texts alone.
+
+    A search of a project asks this for tens of thousands of files, and comparing with
+    `Path.parents` took most of the 20 s such a search waited.
+
+    Args:
+        path: An absolute path without `..` segments.
+        directory: The same for the directory.
+
+    Returns:
+        True if `path` is `directory` or below it. Links are not resolved.
+    """
+    text, base = str(path), str(directory)
+    return text == base or text.startswith(base if base.endswith(os.sep) else base + os.sep)
+
+
+def calu_private_dir_of(
+    path: Path,
+    environ: Mapping[str, str] | None = None,
+    directories: Sequence[Path] | None = None,
+) -> Path | None:
     """Return the directory of calu's own that `path` is, or lies in.
 
     Args:
         path: An absolute path; `..` segments are removed before the comparison, and the path
             is also compared with its links resolved.
         environ: The environment to read the XDG variables from; None uses `os.environ`.
+        directories: `calu_private_dirs(environ)`, from a caller that asks about many paths;
+            None computes them.
 
     Returns:
         The first of `calu_private_dirs(environ)` that equals `path` or is one of its parents,
@@ -141,8 +164,7 @@ def calu_private_dir_of(path: Path, environ: Mapping[str, str] | None = None) ->
         resolved = forms[0]
     if resolved not in forms:
         forms.append(resolved)
-    for directory in calu_private_dirs(environ):
-        for form in forms:
-            if form == directory or directory in form.parents:
-                return directory
+    for directory in calu_private_dirs(environ) if directories is None else directories:
+        if any(is_inside(form, directory) for form in forms):
+            return directory
     return None

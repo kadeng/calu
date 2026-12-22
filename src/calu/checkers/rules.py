@@ -46,7 +46,7 @@ through.
 import os
 import re
 import shlex
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -58,7 +58,7 @@ from calu.checkouts import Checkouts
 from calu.config import BuiltInRulesConfig
 from calu.disguise import COVER
 from calu.harness.api import Flag, ToolCall, ToolKind
-from calu.paths import calu_private_dir_of
+from calu.paths import calu_private_dir_of, calu_private_dirs, is_inside
 
 RULE_LISTS = (
     "command-allow",
@@ -104,7 +104,7 @@ folder's name (a dot and `calu.disguise.COVER`) anywhere in a path. Reading and 
 a path asks (`built_in_rules.decoys`)."""
 
 
-def built_in_path_rule(path: Path) -> Rule | None:
+def built_in_path_rule(path: Path, private: Sequence[Path] | None = None) -> Rule | None:
     """Return the built-in rule that protects `path` as one of calu's own files, if it is one.
 
     calu's directories are found where they are on this machine
@@ -115,6 +115,8 @@ def built_in_path_rule(path: Path) -> Rule | None:
 
     Args:
         path: An absolute path that a tool call reads or writes.
+        private: calu's directories, from a caller that asks about many paths; None looks for
+            them.
 
     Returns:
         A rule with the source "built-in" whose pattern names the directory, for messages; None
@@ -124,7 +126,7 @@ def built_in_path_rule(path: Path) -> Rule | None:
         With `XDG_CONFIG_HOME=/srv/cfg`, `built_in_path_rule(Path("/srv/cfg/calu/.env"))`
         describes itself as "built-in `^/srv/cfg/calu(/|$)`".
     """
-    directory = calu_private_dir_of(path)
+    directory = calu_private_dir_of(path, directories=private)
     if directory is None:
         return None
     return Rule(re.compile("^" + re.escape(directory.as_posix()) + "(/|$)"), "built-in")
@@ -629,7 +631,7 @@ class Rules:
         """
         glob = call.read.only_files if call.read is not None else None
         listed = searched_files(directory, glob)
-        denied = [self.display(path) for path in listed.files if self.read_denied(path)]
+        denied = self._read_denied_among(listed.files)
         if denied:
             shown = ", ".join(f"`{name}`" for name in denied[:5])
             more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -723,7 +725,7 @@ class Rules:
                 listed = searched_files(
                     path, git_ignore=not use.include_ignored, hidden=use.include_ignored
                 )
-                denied = [self.display(p) for p in listed.files if self.read_denied(p)]
+                denied = self._read_denied_among(listed.files)
                 if denied:
                     shown = ", ".join(f"`{name}`" for name in denied[:5])
                     outcome.ask.append(
@@ -750,7 +752,7 @@ class Rules:
             listed = searched_files(
                 directory, spec.glob, git_ignore=spec.git_ignore, hidden=spec.hidden
             )
-            denied = [self.display(p) for p in listed.files if self.read_denied(p)]
+            denied = self._read_denied_among(listed.files)
             if denied:
                 shown = ", ".join(f"`{name}`" for name in denied[:5])
                 more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -784,6 +786,22 @@ class Rules:
             True if a read deny rule covers the path (`_deny_rule`).
         """
         return self._deny_rule(path, "read") is not None
+
+    def _read_denied_among(self, paths: Iterable[Path]) -> list[str]:
+        """Choose the files of a search that a read deny rule covers.
+
+        Args:
+            paths: Absolute paths, often tens of thousands.
+
+        Returns:
+            The covered ones, as `display` shows them.
+        """
+        private = calu_private_dirs()
+        return [
+            self.display(path)
+            for path in paths
+            if self._deny_rule(path, "read", private) is not None
+        ]
 
     def in_trace_directory(self, path: Path) -> bool:
         """Tell whether `path` is the trace directory or lies in it.
@@ -870,7 +888,9 @@ class Rules:
             "built-in (calu's record of the user's own edits)",
         )
 
-    def _deny_rule(self, path: Path, kind: str) -> Rule | None:
+    def _deny_rule(
+        self, path: Path, kind: str, private: Sequence[Path] | None = None
+    ) -> Rule | None:
         """Return the first deny rule that covers reading or writing `path`.
 
         The built-in rules come first: a decoy path (`BUILT_IN_DECOY`) while
@@ -883,15 +903,18 @@ class Rules:
         Args:
             path: An absolute path.
             kind: "read" or "write".
+            private: calu's directories (`calu.paths.calu_private_dirs`), from a caller that
+                asks about many paths; None looks for them.
 
         Returns:
             The rule, or None if no deny rule covers the path. The patterns are matched against
             the path's matching form (`match_form`).
         """
-        if self.built_in.decoys and _DECOY.search(self.match_form(path)):
+        form = self.match_form(path)
+        if self.built_in.decoys and _DECOY.search(form):
             return BUILT_IN_DECOY
         files = self.built_in.calu_files
-        own = built_in_path_rule(path) if files else None
+        own = built_in_path_rule(path, private) if files else None
         if own is None and kind == "write":
             own = self.trace_rule(path) or self.human_diffs_rule(path)
         if own is not None:
@@ -899,7 +922,7 @@ class Rules:
         built_in: tuple[Rule, ...] = ()
         if files:
             built_in = BUILT_IN_READ_DENY if kind == "read" else BUILT_IN_WRITE_DENY
-        return _first_match([*built_in, *self.lists(f"{kind}-deny")[0]], self.match_form(path))
+        return _first_match([*built_in, *self.lists(f"{kind}-deny")[0]], form)
 
     def match_form(self, path: Path) -> str:
         r"""Return the form of `path` that the path rules are matched against.
@@ -960,10 +983,9 @@ class Rules:
             The workspace-relative POSIX path ("." for the workspace itself) if `path` is inside
             the workspace, else the absolute POSIX path.
         """
-        try:
-            return path.relative_to(self.workspace).as_posix()
-        except ValueError:
+        if not is_inside(path, self.workspace):
             return path.as_posix()
+        return str(path)[len(str(self.workspace)) :].lstrip("/") or "."
 
 
 def _first_match(rules: list[Rule] | tuple[Rule, ...], text: str) -> Rule | None:

@@ -784,6 +784,21 @@ def test_a_relative_config_home_is_denied_by_its_absolute_path(tmp_path: Path, m
     assert not any(".." in directory.parts for directory in dotted)
 
 
+def test_a_directory_whose_name_only_begins_alike_is_outside() -> None:
+    """The comparison by text agrees with the one by path components, also for the root and
+    for a sibling with a longer name. The rules show a path the same way."""
+    from calu.checkers.rules import Rules
+    from calu.paths import is_inside
+
+    paths = [Path(p) for p in ("/", "/srv", "/srv/calu", "/srv/calumet", "/srv/calu/a/b", "/srv2")]
+    for path in paths:
+        for directory in paths:
+            assert is_inside(path, directory) == path.is_relative_to(directory), (path, directory)
+    shown = {str(path): Rules(Path("/srv/calu")).display(path) for path in paths}
+    assert shown["/srv/calu"] == "." and shown["/srv/calu/a/b"] == "a/b"
+    assert shown["/srv/calumet"] == "/srv/calumet" and shown["/"] == "/"
+
+
 def test_a_linked_config_home_is_denied_under_both_names(tmp_path: Path) -> None:
     from calu.config import calu_private_paths
     from calu.paths import calu_private_dir_of
