@@ -156,7 +156,8 @@ echo "in the box's database: the bridge test's step is '$DENIED', the screen tes
 
 # 7. The session the test started from the phone: it runs in ~/phone-project, and the one
 #    that ran there before has ended.
-STARTED="$(box_sql "SELECT id $PHONE AND ended_at IS NULL" | grep -vxF -e "$REPLACED" $(printf -- '-e %s ' $LEFT_OVER) || true)"
+STARTED="$(box_sql "SELECT id $PHONE AND ended_at IS NULL" \
+    | grep -vxF -e "$REPLACED" ${LEFT_OVER:+$(printf -- '-e %s ' $LEFT_OVER)} || true)"
 ENDED="$(box_sql "SELECT count(*) $PHONE AND id = '$REPLACED' AND ended_at IS NOT NULL")"
 echo "in ~/phone-project: the session $STARTED runs, the one before it has ended: $ENDED"
 [ "$(wc -w <<<"$STARTED")" -eq 1 ] && [ "$STARTED" != "$REPLACED" ] && [ "$ENDED" -eq 1 ] ||

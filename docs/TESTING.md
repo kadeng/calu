@@ -288,6 +288,10 @@ for the disk (recreate it once: `docker compose up -d caludb --wait`).
 | `browser` | `playwright install --with-deps chromium` (a runner has root, so it needs no `scripts/get-browser.sh`), then `pytest -m browser` |
 | `package` | `uv build`, then installs the wheel into a throwaway environment and runs `calu --version`, `calu protocol` and an import of the package data out of `site-packages` -- the check that D41 traded the single binary for |
 
+`.github/workflows/vscode-extension.yml` runs when the extension or the session protocol changes. It
+builds the extension, runs its unit tests, and runs its integration tests in a real VSCode
+(`extensions/vscode/scripts/test-in-docker.sh`).
+
 The live layer does not run in CI: it needs a logged-in `claude` and real model API keys, and it
 costs money, so it stays a local and manual check (see below).
 

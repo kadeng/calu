@@ -685,8 +685,13 @@ export class ChatHost implements Disposable {
    * "Waiting for the calu user password…", "Listing the sessions…"; the attach shows its own
    * text (`Sessions.attach`, `Sessions.reattach`).
    *
+   * If the bridge ends while the setup is checked, nothing more is tried: an attach would start
+   * a new bridge, whose start connects again, and a `calu ide` that fails at every start would
+   * be started without end. The chat shows that the bridge is gone and offers its restart.
+   *
    * @param mayAsk False to skip the password prompt (after the user dismissed it).
-   * @returns A promise that resolves when all of it was tried (never rejects).
+   * @returns A promise that resolves when all of it was tried, or when the bridge ended (never
+   *   rejects).
    */
   async connectWorkspace(mayAsk: boolean): Promise<void> {
     await this.busy.run('connect', BUSY_TEXT.checking, async (say) => {
@@ -699,12 +704,14 @@ export class ChatHost implements Disposable {
         say(BUSY_TEXT.checking);
         await this.sessions.refreshStatus();
       }
+      if (this.bridge.status !== 'running') return;
       const before = this.sessions.lastAttachedId;
       const afterSeq = before !== null && this.chat.state.session.sessionId === before ? this.chat.state.lastSeq : 0;
       // Nobody asked for this reattach. While `serve.one_session_per_directory` is on, it does
       // not resume a session that another one in its directory took over (`Sessions.reattach`).
       // The workspace's session is attached then.
-      if (!(await this.sessions.reattach(afterSeq, true))) await this.sessions.attach(null, true);
+      if (!(await this.sessions.reattach(afterSeq, true)) && this.bridge.status === 'running') await this.sessions.attach(null, true);
+      if (this.bridge.status !== 'running') return;
       say(BUSY_TEXT.list);
       await this.sessions.refresh();
     });

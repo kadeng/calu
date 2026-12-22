@@ -60,6 +60,15 @@ jobs:
           path: extensions/vscode/calu.vsix
           if-no-files-found: error
 
+  # The extension in a real VSCode, headless, against `calu ide` and a scripted session: what
+  # the unit tests cannot see, such as the chat's frame and the end of the bridge's process.
+  integration:
+    name: integration tests in VSCode
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - run: extensions/vscode/scripts/test-in-docker.sh
+
   latest:
     name: put calu.vsix on the pre-release vscode-extension-latest
     needs: build

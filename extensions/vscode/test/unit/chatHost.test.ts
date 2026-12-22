@@ -9,15 +9,21 @@ import { applyEvent, initialViewState, type ViewEvent, type ViewState } from '..
 
 type Answer = (params: Record<string, unknown>) => unknown;
 
+/** An answer that ends the scripted bridge without a reply, as a crash of `calu ide` would. */
+const CRASH = Symbol('crash');
+
 /** A bridge that answers JSON-RPC requests from a table, over a `Launcher`. */
 class ScriptedBridge implements Launcher {
   readonly requests: { method: string; params: Record<string, unknown> }[] = [];
+  /** How often the bridge was started. */
+  launches = 0;
   private send: (chunk: string) => void = () => {};
 
   constructor(private readonly answers: Record<string, Answer>) {}
 
-  launch(onData: (chunk: string) => void): Launched {
+  launch(onData: (chunk: string) => void, onEnd: (description: string) => void): Launched {
     this.send = onData;
+    this.launches += 1;
     return {
       write: (line) => {
         const message = JSON.parse(line) as { id: number; method: string; params: Record<string, unknown> };
@@ -26,7 +32,8 @@ class ScriptedBridge implements Launcher {
         queueMicrotask(() => {
           try {
             const result = answer ? answer(message.params) : {};
-            this.send(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, result })}\n`);
+            if (result === CRASH) onEnd('was killed by SIGKILL');
+            else this.send(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, result })}\n`);
           } catch (error) {
             const code = (error as { code?: number }).code ?? -32000;
             this.send(`${JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code, message: (error as Error).message } })}\n`);
@@ -243,6 +250,21 @@ describe('ChatHost', () => {
     expect(view.state.session.sessionId).toBe('new');
     expect(view.state.starting).toBeNull();
     expect(stored).toContain('new');
+    host.dispose();
+  });
+
+  it.each([
+    ['a remembered session', 's1'],
+    ['no remembered session', undefined],
+  ])('reports a bridge that ends while the setup is checked and does not start it again (%s)', async (_name, remembered) => {
+    const { bridge, core, view, host } = await started({ 'ide.status': () => CRASH }, {}, remembered);
+    expect(core.status).toBe('exited');
+    expect(view.state.bridge.status).toBe('exited');
+    expect(bridge.launches).toBe(1);
+    expect(bridge.last('ide.attach')).toBeUndefined();
+    // The person's restart is the way on.
+    await core.restart().catch(() => undefined);
+    expect(bridge.launches).toBe(2);
     host.dispose();
   });
 

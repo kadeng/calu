@@ -136,10 +136,11 @@ suite('calu extension', function () {
   test('the chat view resolves and renders the state', async () => {
     await vscode.commands.executeCommand('calu.openChat');
     await waitFor('the chat view', () => api.chat.isVisible, 20000);
-    // The webview gets the host's state with its "ready" message: ask until it has it.
+    // The pane counts as visible before its frame has loaded, and the frame gets the host's
+    // state with its "ready" message: ask until it has it.
     let status: string | undefined;
     for (let attempt = 0; attempt < 50 && status !== 'running'; attempt++) {
-      const rendered = (await api.chat.requestWebviewState(10000)) as { view?: ViewState };
+      const rendered = (await api.chat.requestWebviewState(10000).catch(() => ({}))) as { view?: ViewState };
       status = rendered.view?.bridge.status;
       if (status !== 'running') await new Promise((r) => setTimeout(r, 200));
     }
