@@ -15,6 +15,7 @@ from calu.decoys import (
     DIRECTORY,
     EXCLUDE_LINE,
     OLD_EXCLUDE_LINE,
+    PROJECT_DECOY,
     READ_LIMIT,
     Decoys,
     fake_settings,
@@ -188,6 +189,28 @@ def test_only_the_decoy_file_is_out_of_git_and_any_other_entry_is_reported(
     decoys.plant()
     lines = exclude.read_text().splitlines()
     assert lines == ["# a comment", EXCLUDE_LINE]
+
+
+@pytest.mark.parametrize("below", ["app", "a [new] app/part*", "app\\1"])
+def test_a_project_below_the_repositorys_top_level_hides_its_decoy_too(
+    tmp_path: Path, below: str
+) -> None:
+    """Two projects of one repository, one at its top level and one below: git lists neither
+    decoy, but still lists a decoy file at a place where no project planted one."""
+    top, _inside, home = planted(tmp_path)
+    repository = tmp_path / "project"
+    project = repository / below
+    project.mkdir(parents=True)
+    lower = Decoys(project, home.parent.parent)
+    for _again in range(2):
+        assert top.plant() == lower.plant() == []
+    assert (project / PROJECT_DECOY).is_file()
+    assert DIRECTORY not in git_status(repository)
+    exclude = (repository / ".git/info/exclude").read_text().splitlines()
+    assert sum(DIRECTORY in line for line in exclude) == 2
+    (repository / "other" / DIRECTORY).mkdir(parents=True)
+    (repository / "other" / PROJECT_DECOY).write_text("{}")
+    assert f"other/{PROJECT_DECOY}" in git_status(repository)
 
 
 def test_an_exclude_file_that_is_not_utf8_keeps_its_bytes(tmp_path: Path) -> None:

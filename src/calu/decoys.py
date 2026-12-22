@@ -74,7 +74,8 @@ READ_LIMIT = 64 * 1024
 
 EXCLUDE_LINE = f"/{DIRECTORY}/{PROJECT_FILE}"
 """The line in the repository's `.git/info/exclude` that keeps the project's decoy out of git;
-exactly that file, so that git still lists any other file in `DIRECTORY`."""
+exactly that file, so that git still lists any other file in `DIRECTORY`. For a project below the
+repository's top level the line begins with the project's path there (`Decoys._exclude`)."""
 
 OLD_EXCLUDE_LINE = f"/{DIRECTORY}/"
 """The line an earlier calu wrote, which hid the whole directory; `Decoys.plant` removes it."""
@@ -408,13 +409,17 @@ class Decoys:
         Never raises.
 
         Side effects: may rewrite `info/exclude` of the project's repository: it then holds
-        `EXCLUDE_LINE` once and no `OLD_EXCLUDE_LINE`, and its other lines as they were. It
-        creates the file's directory if that is missing.
+        `EXCLUDE_LINE` once, with the project's path in the repository before it, and no
+        `OLD_EXCLUDE_LINE`, and its other lines as they were. It creates the file's directory
+        if that is missing.
         """
         try:
             raw = run_git(self.project, ["rev-parse", "--git-path", "info/exclude"]).strip()
+            prefix = os.fsdecode(run_git(self.project, ["rev-parse", "--show-prefix"])).rstrip("\n")
         except GitError:
             return
+        # The patterns of this file count from the repository's top level.
+        wanted = "/" + re.sub(r"([\\*?\[])", r"\\\1", prefix) + EXCLUDE_LINE.removeprefix("/")
         exclude = Path(os.fsdecode(raw))
         if not exclude.is_absolute():
             exclude = self.project / exclude
@@ -425,13 +430,13 @@ class Decoys:
                 else ""
             )
             lines = text.splitlines()
-            if EXCLUDE_LINE in lines and OLD_EXCLUDE_LINE not in lines:
+            if wanted in lines and OLD_EXCLUDE_LINE not in lines:
                 return
-            kept = [line for line in lines if line not in (EXCLUDE_LINE, OLD_EXCLUDE_LINE)]
+            kept = [line for line in lines if line not in (wanted, OLD_EXCLUDE_LINE)]
             exclude.parent.mkdir(parents=True, exist_ok=True)
             # Bytes that are not UTF-8 go back as they were read (`surrogateescape`).
             exclude.write_text(
-                "\n".join([*kept, EXCLUDE_LINE]) + "\n",
+                "\n".join([*kept, wanted]) + "\n",
                 encoding="utf-8",
                 errors="surrogateescape",
             )
