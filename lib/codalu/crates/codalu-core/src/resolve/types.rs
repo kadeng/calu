@@ -1197,8 +1197,11 @@ impl<'a> Lookup<'a> {
         if ty.is_empty() || ty == UNKNOWN {
             return unknown();
         }
-        if ty == "tuple[]" {
-            return vec!["tuple[]".into()];
+        // `...` in `tuple[T, ...]` is no name. Looked up as one, its first component is
+        // empty and it turns into the enclosing class or function (`app.Found....`), and
+        // then `element` doesn't see a variadic tuple.
+        if matches!(ty, "tuple[]" | "...") {
+            return vec![ty.into()];
         }
         if ty.contains('|') {
             let items = parts(ty, '|');

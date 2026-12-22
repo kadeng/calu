@@ -11,14 +11,15 @@ use super::{
     matches_target, parent, python_builtin, python_exception, python_exports, relative_in,
     transfers, types, unscoped,
 };
-use crate::Access;
+use crate::{Access, Language};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
 impl View {
     /// Check whether the indexed hierarchy can exclude a member (matching `is_static`).
     /// Dynamic fallbacks, open protocols, Rust external blanket impls, and unresolved
-    /// providers prevent exclusion.
+    /// providers prevent exclusion. So does a field named `m`, because it could hold the
+    /// target function, unless its type says it never holds one (`field_is_plain_value`).
     ///
     /// Args:
     /// - `k`: Candidate receiver type.
@@ -58,15 +59,88 @@ impl View {
                             return true;
                         }
                         self.defs.get(base).is_some_and(|(path, i)| {
-                            let facts = &self.files[path].facts;
-                            let u = &facts.units[*i];
+                            let file = &self.files[path];
+                            let u = &file.facts.units[*i];
                             u.kind == "class"
-                                && !facts.dynamic.contains(&u.name)
-                                && !facts.types.contains_key(&join(&u.name, m))
+                                && !file.facts.dynamic.contains(&u.name)
+                                && (!file.facts.types.contains_key(&join(&u.name, m))
+                                    || self.field_is_plain_value(file, &u.name, m))
                         })
                     })
             })
         })
+    }
+
+    /// Check that a field of a class can't hold a function, by its recorded types.
+    ///
+    /// `place.line` with `line: int` reads a number, so it isn't the method `Row.line` of
+    /// another class. A field that may hold a function gives no such proof: `Callable`,
+    /// `Any`, a type variable, a protocol, or a type Codalu hasn't read, which may be an
+    /// alias of one of those. A field only ever set to `None` tells nothing either, because
+    /// code elsewhere may fill it.
+    ///
+    /// Args:
+    /// - `file`: File that declares the class.
+    /// - `class`: File-local name of the class.
+    /// - `field`: Bare name of a field with an entry in that file's `types`.
+    ///
+    /// Returns:
+    /// True when every recorded type, declared or assigned, is null or a plain value
+    /// (`is_plain_value`), and at least one is not null.
+    fn field_is_plain_value(&self, file: &File, class: &str, field: &str) -> bool {
+        let types = self.types(file, class, field);
+        let null = |ty: &String| matches!(ty.as_str(), "None" | "NoneType" | "null" | "undefined");
+        types.iter().any(|ty| !null(ty))
+            && types
+                .iter()
+                .all(|ty| null(ty) || self.is_plain_value(file, ty))
+    }
+
+    /// Check that no value of a type is a function.
+    ///
+    /// | Language | Plain values |
+    /// |---|---|
+    /// | Python | built-in types with their containers, and instances of project classes whose bases are all known and no protocol (`python_instance`) |
+    /// | TypeScript, JavaScript | `string`, `number`, `boolean`, `bigint` |
+    /// | Rust | numbers, `bool`, `char`, `str`, `String` |
+    ///
+    /// A container is a plain value even if functions are inside it: reading the field
+    /// gives the container.
+    ///
+    /// Args:
+    /// - `file`: File that declares the type, which gives the language.
+    /// - `ty`: One resolved type, as `types` returns it.
+    ///
+    /// Returns:
+    /// True for the types of the table. False for every other type.
+    fn is_plain_value(&self, file: &File, ty: &str) -> bool {
+        match file.language {
+            Language::Python => self.python_instance(ty),
+            Language::TypeScript | Language::JavaScript => {
+                matches!(ty, "string" | "number" | "boolean" | "bigint")
+            }
+            Language::Rust => matches!(
+                ty,
+                "u8" | "u16"
+                    | "u32"
+                    | "u64"
+                    | "u128"
+                    | "usize"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "i64"
+                    | "i128"
+                    | "isize"
+                    | "f32"
+                    | "f64"
+                    | "bool"
+                    | "char"
+                    | "str"
+                    | "String"
+            ),
+            _ => false,
+        }
     }
 
     /// Determine what a cooperative `super` call can select. A subclass may

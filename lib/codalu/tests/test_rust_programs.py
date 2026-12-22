@@ -690,6 +690,24 @@ fn call_dyn(p: &dyn Process) -> u32 { p.process() }
             [("crate.call_slice", "unknown"), ("crate.call_dyn", "covered")],
         )
 
+    def test_field_named_like_a_method(self):
+        """A field with a number isn't the method of its name. One with a function may hold it."""
+        target = "crate.Row.line"
+        review = self.compare_scenario("rust/field_named_like_a_method", [target])
+        for old in (True, False):
+            self.assert_calls(
+                review,
+                target,
+                [
+                    ("crate.the_method", "reaches"),
+                    ("crate.a_number", "ruled_out"),
+                    ("crate.a_function", "unknown"),
+                    ("crate.a_function", "unknown"),
+                ],
+                old=old,
+                kinds=("call", "read"),
+            )
+
     def test_pattern_bindings_and_shadowing(self):
         """Pattern bindings extract inner types and taint shadowed variables against outer types."""
         target = "crate.Item.bar"

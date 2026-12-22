@@ -291,7 +291,12 @@ Each language adapter provides three primitives:
   and haven't been marked `unrelated` in `excluded_bindings` (plus their subclasses).
 - **`lacks(K, m)`** — true iff no value declared as `K` can possibly run *any* `m`: `K` is
   null/primitive, `K` is final without `m`, or all members of `K` are known, no class in
-  `holds(K)` defines `m`, and none of them is dynamic.
+  `holds(K)` defines `m`, and none of them is dynamic. A field called `m` could hold the
+  target function, so it only counts as "no `m`" if every type recorded for it is a plain
+  value: a built-in value or container, or an instance of a project class whose bases are
+  all known. `place.line` with `line: int` is then `ruled_out` for `Row.line`. A field of
+  type `Callable`, `Any`, a protocol, a type variable or a type we haven't read stays
+  `unknown`, and so does one that is only ever set to `None`.
 
 Decision table for each member `K` of a receiver's declared type:
 

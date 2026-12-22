@@ -716,6 +716,60 @@ def run():
         )
         self.assertEqual([d for d in r.lint["diagnostics"] if d["kind"] == "type_claim"], [])
 
+    def test_field_named_like_a_method(self):
+        """A field with a plain value isn't the method of its name. A callable one may be."""
+        target = "app.rows.Row.line"
+        r = self.compare_scenario("python/field_named_like_a_method", [target])
+        plain = [
+            *("app.places.Counter.__init__",) * 2,
+            "app.users.a_number",
+            "app.users.a_number_under_another_name",
+            "app.users.an_optional_text",
+            *("app.users.an_object",) * 2,
+            *("app.users.an_assigned_number",) * 2,
+            "app.users.an_inherited_number",
+            "app.users.places_of_a_tuple",
+            "app.users.places_of_a_list",
+            "app.users.places_of_both",
+            "app.users.places_of_a_parameter",
+            *("app.users.the_first_place",) * 3,
+        ]
+        open_ones = [
+            "app.places.Empty.__init__",
+            "app.places.Replaced.__init__",
+            "app.places.Replaced.replace",
+            "app.places.ReplacedAbove.replace",
+            "app.places.ReplacedAbove.reset",
+            "app.users.a_function",
+            "app.users.a_function_under_another_name",
+            "app.users.a_number_under_an_assigned_name",
+            "app.users.a_number_or_a_function",
+            "app.users.a_protocol",
+            "app.users.anything",
+            "app.users.a_type_variable",
+            "app.users.a_library_type",
+            "app.users.a_class_with_an_unknown_base",
+            "app.users.an_empty_field",
+            "app.users.a_replaced_number",
+            "app.users.a_replaced_number_in_the_other_order",
+            "app.users.a_dynamic_class",
+            "app.users.an_untyped_object",
+        ]
+        for old, switched in ((True, "ruled_out"), (False, "unknown")):
+            self.assert_calls(
+                r,
+                target,
+                [
+                    ("app.users.the_method", "reaches"),
+                    ("app.users.the_method_as_a_value", "reaches"),
+                    *((owner, "ruled_out") for owner in plain),
+                    *((owner, "unknown") for owner in open_ones),
+                    ("app.users.a_switched_field", switched),
+                ],
+                old=old,
+                kinds=("call", "read", "write"),
+            )
+
     def test_dataclass_field_aliases(self):
         """Aliased dataclasses.field honors init=False, kw_only=True, and default_factory."""
         target = "app.Circle.draw"

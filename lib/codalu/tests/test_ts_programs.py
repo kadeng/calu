@@ -151,6 +151,31 @@ export function Row() { return <span>{price(
         )
 
 
+class FieldNames(Scenario):
+    """Tell a field from a method of the same name in another class."""
+
+    def test_field_named_like_a_method(self):
+        """A field with a plain value isn't the method of its name. A callable one may be."""
+        target = "shapes.Row.line"
+        review = self.compare_scenario("typescript/field_named_like_a_method", [target])
+        for old in (True, False):
+            self.assert_calls(
+                review,
+                target,
+                [
+                    ("users.theMethod", "reaches"),
+                    ("users.aNumber", "ruled_out"),
+                    ("users.aText", "ruled_out"),
+                    ("users.aParameterProperty", "ruled_out"),
+                    ("users.aNumberOrAFunction", "unknown"),
+                    ("users.anything", "unknown"),
+                    ("users.aLibraryType", "unknown"),
+                ],
+                old=old,
+                kinds=("call", "read", "write"),
+            )
+
+
 class ContractEdges(Scenario):
     """Look for obligations in both directions across edits to related modules."""
 
