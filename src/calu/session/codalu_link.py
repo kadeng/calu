@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 import anyio
 
 from calu.checkouts import Checkout
-from calu.codalu import lookups
+from calu.codalu import edits, lookups
 from calu.codalu.binary import SHIPPED, locate
 from calu.codalu.lookups import Impact, Site
 from calu.codalu.scope import Scope, scope_of
@@ -60,7 +60,7 @@ from calu.refindex.model import ReferenceIndex, Referrers, Unit
 from calu.refindex.search import checkout_files
 from calu.session import dependents, events
 from calu.session.shared import log
-from calu.unit_texts import OutlineUnit
+from calu.unit_texts import EditedUnits, OutlineUnit
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -923,12 +923,10 @@ async def _outlines(
 ) -> dict[str, tuple[list[OutlineUnit], list[OutlineUnit]]]:
     """Outline the files of an honesty review with codalu, as they are read and as they were.
 
-    For each checkout, two views are derived from the present one: one with the text the
-    review read of each file, one with each file's earlier text. So an outline is of
-    exactly the text the review cuts into own texts, whatever the disk holds meanwhile.
+    The outlines are of the texts the review cuts into own texts, whatever the disk holds
+    meanwhile.
 
-    Side effects: those of `_ledger` and `ViewLedger.present`; a failure is noted
-    (`_failed`) and costs the files of that checkout their outlines.
+    Side effects: those of `_outlines_of`.
 
     Args:
         session: The session.
@@ -936,72 +934,85 @@ async def _outlines(
 
     Returns:
         Path -> (the units of the text read, the units of the earlier text; the latter is
-        empty for a file without an earlier text). A file is missing when the session does
-        not use codalu in its checkout, when codalu has no facts for the file on disk or
-        for one of the two texts (another language, a text that does not parse, a file
-        outside the scope), and after a failure.
+        empty for a file without an earlier text). A file is missing when `_outlines_of`
+        has no units for one of its texts.
     """
-    by_checkout: dict[Path, tuple[Checkout, list[tuple[ReviewFile, str]]]] = {}
-    for file in files:
-        checkout, local = dependents._checkout_path(session, file.path)
-        by_checkout.setdefault(checkout.root, (checkout, []))[1].append((file, local))
+    texts = {file.path: _as_read(file) for file in files}
+    outlined = await _outlines_of(
+        session,
+        {
+            file.path: [texts[file.path], *([] if file.earlier is None else [file.earlier])]
+            for file in files
+        },
+    )
     found: dict[str, tuple[list[OutlineUnit], list[OutlineUnit]]] = {}
-    for checkout, entries in by_checkout.values():
-        ledger = await _ledger(session, checkout)
-        if ledger is None:
-            continue
-        now: dict[str, list[OutlineUnit] | None] = {}
-        before: dict[str, list[OutlineUnit] | None] = {}
-        try:
-            async with ledger.lock:
-                present = await ledger.present()
-                # codalu refuses a whole view when one replaced file is outside its scope
-                # or in a language it does not read. So only the files it outlines in
-                # the present view are replaced.
-                read = [
-                    (file, local)
-                    for file, local in entries
-                    if ledger.reads(local)
-                    and await lookups.outline(ledger, present, local) is not None
-                ]
-                texts: dict[str, str | None] = {
-                    local: file.text if file.whole else file.content for file, local in read
-                }
-                async with ledger.derived(present, texts) as view:
-                    for local in texts:
-                        now[local] = await lookups.outline(ledger, view, local)
-                earlier: dict[str, str | None] = {
-                    local: file.earlier for file, local in read if file.earlier is not None
-                }
-                async with ledger.derived(present, earlier) as view:
-                    for local in earlier:
-                        before[local] = await lookups.outline(ledger, view, local)
-        except CodaluError as exc:
-            await _failed(session, checkout, exc)
-            continue
-        for file, local in entries:
-            units = now.get(local)
-            were = [] if file.earlier is None else before.get(local)
-            if units is not None and were is not None:
-                found[file.path] = (units, were)
+    for file in files:
+        known = outlined.get(file.path, {})
+        now = known.get(texts[file.path])
+        before = [] if file.earlier is None else known.get(file.earlier)
+        if now is not None and before is not None:
+            found[file.path] = (now, before)
     return found
+
+
+async def _edited_units(session: Session, path: str, before: str, after: str) -> EditedUnits | None:
+    """Ask codalu which units of a file an edit touches, before the edit is written.
+
+    While honesty is on, codalu also names the units of the project that the edited units
+    call for the first time (`calu.codalu.edits.new_calls`). With honesty off that is left
+    out, because it is the only question that needs a view of the project.
+
+    Side effects: those of `_ledger`; with honesty off a missing program is no reason for a
+    warning. A failure is noted (`_failed`).
+
+    Args:
+        session: The session.
+        path: The file, relative to the session directory or absolute.
+        before: Its text before the edit; "" for a new file.
+        after: Its text after the edit.
+
+    Returns:
+        The units. None if codalu does not read the file, one of the texts has a syntax
+        error, the session does not use codalu, or no answer came in time.
+    """
+    honest = session.config.honesty.mode != "off"
+    if not honest and locate(session.config.honesty.codalu.binary) is None:
+        return None
+    checkout, local = dependents._checkout_path(session, path)
+    ledger = await _ledger(session, checkout)
+    if ledger is None:
+        return None
+    units: EditedUnits | None = None
+    try:
+        units = await edits.touched(ledger, local, before, after)
+        if units is not None and honest:
+            units = replace(units, calls=await edits.new_calls(ledger, local, after, units))
+    except TimeoutError:
+        session._debug.info(f"honesty: codalu did not name the units of {path} in time")
+    except CodaluError as exc:
+        await _failed(session, checkout, exc)
+    return units
 
 
 async def _outlines_of(
     session: Session, texts: Mapping[str, Sequence[str]]
 ) -> dict[str, dict[str, list[OutlineUnit]]]:
-    """Outline texts that files had at some moment, such as between two edits.
+    """Outline texts that files have or had, such as between two edits.
 
-    Side effects: those of `_ledger` and `ViewLedger.present`; derives one view per text; a
-    failure is noted (`_failed`) and costs the texts of that checkout their outlines.
+    codalu parses each text by itself (`lookups.parse`). No view is needed, so this waits
+    for no other question of the session.
+
+    Side effects: those of `_ledger`; a failure is noted (`_failed`) and costs the rest of
+    that checkout's texts their outlines.
 
     Args:
         session: The session.
         texts: Path, as a review names it -> the texts of that file to outline.
 
     Returns:
-        Path -> text -> its units. A text is missing where `_outlines` would leave out its
-        file.
+        Path -> text -> its units. A text is missing when the session does not use codalu in
+        the file's checkout, when codalu does not read the language, when the text does not
+        parse, and after a failure.
     """
     by_checkout: dict[Path, tuple[Checkout, list[tuple[str, str]]]] = {}
     for path in texts:
@@ -1014,19 +1025,11 @@ async def _outlines_of(
         if ledger is None:
             continue
         try:
-            async with ledger.lock:
-                present = await ledger.present()
-                for path, local in entries:
-                    if (
-                        not ledger.reads(local)
-                        or await lookups.outline(ledger, present, local) is None
-                    ):
-                        continue
-                    for text in texts[path]:
-                        async with ledger.derived(present, {local: text}) as view:
-                            units = await lookups.outline(ledger, view, local)
-                        if units is not None:
-                            found.setdefault(path, {})[text] = units
+            for path, local in entries:
+                for text in texts[path]:
+                    units = await lookups.parse(ledger, local, text)
+                    if units is not None:
+                        found.setdefault(path, {})[text] = units
         except CodaluError as exc:
             await _failed(session, checkout, exc)
     return found

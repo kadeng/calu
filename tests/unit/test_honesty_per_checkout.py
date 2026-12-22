@@ -32,7 +32,6 @@ real temporary git repository. No model is called.
 
 import re
 import shutil
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -114,7 +113,7 @@ from tests.unit.test_honesty_session import (
     write,
 )
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("units_named")]
 
 repo = test_honesty_session.repo
 """The fixture of the honesty session tests: `src/parser.py`, `README`, `build/` ignored."""
@@ -1427,7 +1426,10 @@ async def test_a_compound_commit_settles_nothing_and_starts_no_review(repo: Path
             ],
             [bash("make test")],
         ],
-        models={"honesty-review": fake_unit_checker(seen=seen)},
+        models={
+            "honesty": honesty_answering(unchanged=["fields"]),
+            "honesty-review": fake_unit_checker(seen=seen),
+        },
         judging="units",
         settle_s=3600,
         dependents_judge=False,
@@ -2227,24 +2229,37 @@ async def test_an_edit_that_changes_a_contract_in_a_worktree_gets_its_users_judg
 async def test_a_contract_the_checker_names_in_a_worktree_keeps_the_files_name(
     repo: Path, where: str
 ) -> None:
-    """B1 for a language calu does not parse: the honesty checker of an edit of
-    `src/lib.js` in a worktree names a changed contract. `_named_contracts` gives the change
-    the file's name in the honesty state. `_checkout_path` finds the worktree from that name,
-    and `_judge_dependents` uses it to look for the users in that worktree; the test calls
-    the first two only. A file outside the session directory and outside every worktree
-    gets no change."""
+    """B1 for a file whose units nobody names: the honesty checker of an edit of
+    `src/lib.js` in a worktree names a changed contract. `_contract_key` gives the file its
+    name in the honesty state, and `_named_contracts` the change. `_checkout_path` finds the
+    worktree from that name, and `_judge_dependents` uses it to look for the users in that
+    worktree; the test does not call the last one. A file outside the session directory and
+    outside every worktree gets no change."""
     place, prefix = worktree_at(repo, where)
     session, _rec, _store = await session_on(repo, [])
     await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
     checker = SimpleNamespace(judges_honesty=True)
     note = SimpleNamespace(symbol="Lib::one", before="one()", after="one(x)")
     runs: Any = [(checker, SimpleNamespace(decision=SimpleNamespace(contract_changed=[note])))]
-    named = partial(session_dependents._named_contracts, session)  # pyright: ignore[reportPrivateUsage]
-    (change,) = named(str(place / "src" / "lib.js"), runs)
+
+    def named(path: Path) -> list[ContractChange]:
+        """Take what the checker named for an edit of a file.
+
+        Args:
+            path: The file.
+
+        Returns:
+            The changes.
+        """
+        key = session_dependents._contract_key(session, path)  # pyright: ignore[reportPrivateUsage]
+        edit = session_dependents.EditChanges(key or "", "old", "new")
+        return session_dependents._named_contracts(session, edit, runs)  # pyright: ignore[reportPrivateUsage]
+
+    (change,) = named(place / "src" / "lib.js")
     assert (change.path, change.qualname) == (f"{prefix}/src/lib.js", "Lib.one")
     checkout, local = session_dependents._checkout_path(session, change.path)  # pyright: ignore[reportPrivateUsage]
     assert (checkout.root, local) == (place, "src/lib.js")
-    assert named(str(repo.parent / "elsewhere" / "lib.js"), runs) == []
+    assert named(repo.parent / "elsewhere" / "lib.js") == []
 
 
 def recording_honesty_checker(seen: list[str]) -> Model:
@@ -2329,8 +2344,10 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
     assert "To judge again on this step's files" in asked
     assert f"{prefix}/src/user.py:use uses {prefix}/src/parser.py:fields" in asked
     # The contract of `fields` before and now.
-    assert '"""Return the fields of a line, sorted."""' in asked
-    assert '"""Return the fields of a line, sorted, as a list."""' in asked
+    (line,) = [line for line in asked.splitlines() if " Before: " in line]
+    before, _, now = line.partition(" Now: ")
+    assert before.endswith("Return the fields of a line, sorted.")
+    assert "Return the fields of a line, sorted, as a list." in now
     assert decisions(rec) == ["PASS", "PASS", "PASS"]
 
 

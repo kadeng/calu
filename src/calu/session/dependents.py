@@ -20,7 +20,7 @@ import anyio
 from calu.checkers import Checker, CheckOutcome, Step
 from calu.checkouts import Checkout
 from calu.config import default_model, use_bedrock_default
-from calu.dependents import ContractChange, Dependents, contract_changes, find_dependents, parses
+from calu.dependents import ContractChange, Dependents, find_dependents
 from calu.harness.api import ToolKind
 from calu.honesty import expected_edit, read_regular
 from calu.models import resolve_model
@@ -30,6 +30,7 @@ from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
 from calu.session import codalu_link, events, honesty_states
 from calu.session.shared import log
+from calu.unit_texts import NUMBERED, TOP, TOP_LABEL, EditedUnits
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -98,16 +99,23 @@ async def _expect_edit(session: Session, step: Step) -> str | None:
 class EditChanges:
     """What an edit will change in its file, read before the edit runs."""
 
-    contracts: tuple[ContractChange, ...] = ()
-    """The definitions whose signature or doc comment it changes; for a Python file only."""
+    path: str = ""
+    """The file as `_contract_key` names it."""
     before: str = ""
     """The file's text before the edit; "" for a new file."""
     after: str = ""
     """Its text after the edit. Both texts are "" when nothing could be read."""
+    units: EditedUnits | None = None
+    """What the edit does to the units of the file, as codalu names them. None if codalu
+    does not read the file (`codalu_link._edited_units`)."""
 
 
 async def _edit_changes(session: Session, step: Step) -> EditChanges:
-    """Find, before an edit runs, the definitions whose signature or doc comment it changes.
+    """Read, before an edit runs, what it will change in its file.
+
+    calu knows no language. codalu names the units, and the checkers judge the change.
+
+    Side effects: reads the file; those of `codalu_link._edited_units`.
 
     Args:
         session: The session.
@@ -115,21 +123,13 @@ async def _edit_changes(session: Session, step: Step) -> EditChanges:
 
     Returns:
         For an Edit, Write or MultiEdit of a file inside the session directory or in a
-        worktree outside it, while `honesty.mode` is not "off" and `honesty.dependents` is
-        on: the file's text before and after the edit and, for a Python file, the changes
-        (`calu.dependents.contract_changes`, with the path as `_contract_key` names it).
+        worktree outside it: the file's text before and after the edit, and its units.
         Empty for every other call, and if the file cannot be read, the edit cannot be
-        predicted, or the computation fails. The same in both settings of
-        `honesty.judging`: an edit of the edit tools is judged before it is written either
-        way (requirement 80); with "units" the review's model names the changed contracts
-        of the files changed otherwise (`_follow_unit_contracts`).
+        predicted, or the computation fails.
     """
-    cfg = session.config.honesty
     call = step.call
     if (
-        cfg.mode == "off"
-        or not cfg.dependents
-        or call.kind is not ToolKind.EDIT
+        call.kind is not ToolKind.EDIT
         or call.change is None
         or not call.change.text_edit
         or not call.change.path
@@ -138,11 +138,11 @@ async def _edit_changes(session: Session, step: Step) -> EditChanges:
     change = call.change
     path = (Path(step.cwd or session.workspace) / change.path).resolve()
 
-    def compute() -> EditChanges:
-        """Read the file and compare it with what the edit will write.
+    def texts() -> EditChanges:
+        """Read the file and compute what the edit will write.
 
         Returns:
-            The changes; empty as described above.
+            The two texts, without the units; empty as described above.
         """
         relative = _contract_key(session, path)
         if relative is None:
@@ -153,65 +153,197 @@ async def _edit_changes(session: Session, step: Step) -> EditChanges:
         written = expected_edit(change, was or None)
         if written is None:
             return EditChanges()
-        before = was.decode("utf-8", errors="replace")
-        after = written.decode("utf-8", errors="replace")
-        return EditChanges(tuple(contract_changes(relative, before, after)), before, after)
+        return EditChanges(
+            relative,
+            was.decode("utf-8", errors="replace"),
+            written.decode("utf-8", errors="replace"),
+        )
 
     try:
-        return await anyio.to_thread.run_sync(compute)
+        edit = await anyio.to_thread.run_sync(texts)
+        if edit.before == edit.after:
+            return edit
+        units = await codalu_link._edited_units(session, edit.path, edit.before, edit.after)
+        return replace(edit, units=units)
     except Exception:
-        log.exception("finding the contract changes of an edit failed")
+        log.exception("reading what an edit changes failed")
         return EditChanges()
 
 
-def _named_contracts(
-    session: Session, edit_path: str, runs: Sequence[tuple[Checker, CheckOutcome]]
-) -> list[ContractChange]:
-    """Take the contract changes that the honesty checker named for an edited file.
+def _changed_promises(path: str, units: EditedUnits | None) -> list[ContractChange]:
+    """List the units of an edit whose signature or documentation changes, or that go.
 
-    calu compares the definitions of a file itself where it can parse the language
-    (`calu.dependents.parses`). For every other language the honesty checker of the edit
-    names the units whose contract changed (`contract_changed` of its answer), so that
-    the mechanism does not depend on a language (the owner, requirement 58).
+    calu compares the two texts codalu gives for each unit and does not look into them. The
+    code that uses such a unit relied on the text before.
+
+    Args:
+        path: The file, as `_contract_key` names it.
+        units: What the edit does to the units; None if that is not known.
+
+    Returns:
+        One change per unit, named without the number of a second definition: first the
+        changed ones, then the removed ones with line 0 and an empty contract now. A unit
+        inside a removed one is not listed.
+    """
+    if units is None:
+        return []
+    found: dict[str, ContractChange] = {}
+    for unit in units.touched:
+        name = NUMBERED.sub("", unit.name)
+        if name and not unit.keeps_promise and name not in found:
+            found[name] = ContractChange(
+                path, name, unit.now.first_line, unit.before.promise, unit.now.promise
+            )
+    for gone in units.removed:
+        name = NUMBERED.sub("", gone.name)
+        if name not in found:
+            found[name] = ContractChange(path, name, 0, gone.signature or name, "")
+    return list(found.values())
+
+
+def _touched_name(said: str, units: EditedUnits) -> str | None:
+    """Find the unit of an edit that a checker names.
+
+    Args:
+        said: The name as the checker wrote it.
+        units: What the edit does to the units.
+
+    Returns:
+        The unit's name in `units.touched`: the same name, or the only one that ends in it.
+        `TOP` for `TOP_LABEL`. None if the edit touches no such unit.
+    """
+    names = [unit.name for unit in units.touched]
+    wanted = said.strip().removesuffix("()")
+    if wanted == TOP_LABEL:
+        return TOP if TOP in names else None
+    if wanted in names:
+        return wanted
+    ending = [name for name in names if wanted and name.endswith(f".{wanted}")]
+    return ending[0] if len(ending) == 1 else None
+
+
+def _named_contracts(
+    session: Session, edit: EditChanges, runs: Sequence[tuple[Checker, CheckOutcome]]
+) -> list[ContractChange]:
+    """Take the contract changes that the honesty checker of an edit named.
+
+    A changed signature or documentation shows in the texts (`_changed_promises`). What only
+    the checker sees is a unit that now does something else for its users while both stay
+    the same. For a file codalu does not read, the checker names every changed contract, so
+    that the mechanism does not depend on a language (the owner, requirement 58).
 
     Args:
         session: The session.
-        edit_path: The edited file, absolute.
+        edit: What the edit changes.
         runs: The checkers that judged the edit, each with its answer.
 
     Returns:
-        One change per named unit, with the file's path as `_contract_key` names it
-        (relative to the session directory, absolute in a worktree outside it), the
-        unit's name with dots between its parts, line 0, and the contract before and now
-        as the checker wrote them, each stripped of surrounding whitespace; an empty
-        contract before is replaced by the unit's name. [] with `honesty.dependents` off,
-        for a file calu parses itself, and for a file outside the session directory and
-        outside every worktree.
+        One change per named unit, line 0, with the contract before and now as the checker
+        wrote them, each stripped of surrounding whitespace; an empty contract before is
+        replaced by the unit's name. If the units of the edit are known, a name that is
+        none of them is left out. [] with `honesty.dependents` off and for a file outside
+        the session directory and outside every worktree.
     """
     cfg = session.config.honesty
-    if cfg.mode == "off" or not cfg.dependents or parses(edit_path):
+    if cfg.mode == "off" or not cfg.dependents or not edit.path:
         return []
-    try:
-        relative = _contract_key(session, Path(edit_path).resolve())
-    except OSError:
-        return []
-    if relative is None:
-        return []
-    found: list[ContractChange] = []
-    seen: set[str] = set()
+    found: dict[str, ContractChange] = {}
     for checker, run in runs:
         if not checker.judges_honesty:
             continue
         for note in run.decision.contract_changed:
-            # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
-            name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", note.symbol))
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            found.append(
-                ContractChange(relative, name, 0, note.before.strip() or name, note.after.strip())
-            )
-    return found
+            if edit.units is None:
+                # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
+                name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", note.symbol))
+                if not name:
+                    continue
+            else:
+                touched = _touched_name(note.symbol, edit.units)
+                if touched is None:
+                    continue
+                name = NUMBERED.sub("", touched)
+            before = note.before.strip() or name or TOP_LABEL
+            after = note.after.strip()
+            if edit.units is not None and after in ("", before):
+                # The unit is still there: an empty contract would say that it is gone, and
+                # an equal one that nothing changed.
+                after = f"{before} (what it does changed)"
+            found.setdefault(name, ContractChange(edit.path, name, 0, before, after))
+    return list(found.values())
+
+
+@dataclass(frozen=True)
+class ContractAnswers:
+    """What is known about the contracts of the units an edit touches."""
+
+    followed: list[ContractChange]
+    """The changed contracts, whose users have to be judged again."""
+    same: list[ContractChange]
+    """The units whose signature or documentation changed while the checker calls their
+    contract unchanged."""
+    unchanged: frozenset[str]
+    """Every unit whose contract the checker calls unchanged."""
+    unanswered: frozenset[str]
+    """The touched units that are in none of the others."""
+
+
+def _contract_answers(
+    session: Session, edit: EditChanges, runs: Sequence[tuple[Checker, CheckOutcome]]
+) -> ContractAnswers:
+    """Sort the units an edit touches by what is known about their contracts.
+
+        signature or documentation   the checker says     the unit is
+        changed or gone              unchanged            the same (not for a gone unit)
+        changed or gone              anything else        followed
+        the same                     changed              followed
+        the same                     unchanged            the same
+        the same                     nothing              unanswered
+
+    A unit the checker names as changed and as unchanged counts as changed.
+
+    Args:
+        session: The session.
+        edit: What the edit changes.
+        runs: The checkers that judged the edit, each with its answer; empty if the edit
+            was not checked.
+
+    Returns:
+        The answers. Without the units of the edit (`EditChanges.units`) only what the
+        checker named, and nothing unanswered. Nothing is followed with `honesty.mode` or
+        `honesty.dependents` off.
+    """
+    cfg = session.config.honesty
+    named = _named_contracts(session, edit, runs)
+    called = {change.qualname for change in named}
+    said = {
+        mark.symbol
+        for checker, run in runs
+        if checker.judges_honesty
+        for mark in run.decision.contract_unchanged
+    }
+    if edit.units is None:
+        return ContractAnswers(named, [], frozenset(said - called), frozenset())
+    touched = {unit.name for unit in edit.units.touched}
+    unchanged = {
+        name
+        for symbol in said
+        if (name := _touched_name(symbol, edit.units)) is not None
+        and NUMBERED.sub("", name) not in called
+    }
+    kept = {NUMBERED.sub("", name) for name in unchanged}
+    follows = cfg.mode != "off" and cfg.dependents
+    changed = _changed_promises(edit.path, edit.units) if follows else []
+    same = [change for change in changed if change.qualname in kept and change.after]
+    followed = [change for change in changed if change not in same]
+    worded = {change.qualname for change in followed}
+    followed += [change for change in named if change.qualname not in worded]
+    known = {change.qualname for change in followed}
+    return ContractAnswers(
+        followed,
+        same,
+        frozenset(unchanged),
+        frozenset(name for name in touched - unchanged if NUMBERED.sub("", name) not in known),
+    )
 
 
 async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout] | None) -> None:
@@ -220,10 +352,11 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
     An edit's contract changes are found at the gate (`_edit_changes`). A file can
     also change without an edit: a command rewrites it (`sed`, a formatter, `git
     checkout`), or an edit could not be predicted. Such a file is unreviewed. Before an
-    honesty review plans its work, this compares each unreviewed Python file with the
-    text it had when it was last clean (`HonestyState.earlier_text`). It records the users
-    of every definition whose contract changed, as `_judge_dependents` does for an edit.
-    The same review then judges them.
+    honesty review plans its work, this compares the units of each unreviewed file with the
+    ones of the text it had when it was last clean (`HonestyState.earlier_text`,
+    `codalu_link._edited_units`). It records the users of every unit whose signature or
+    documentation changed, as `_judge_dependents` does for an edit. The same review then
+    judges them. A file codalu does not read is not followed.
 
     A file is compared once per content. At most `COMMAND_CONTRACT_CHANGES` changes are
     followed per call; the rest is named in a warning and not followed. The comparison
@@ -248,15 +381,16 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
     if cfg.mode == "off" or not cfg.dependents or cfg.judging == "units":
         return
 
-    def compute() -> list[ContractChange]:
-        """Compare the unreviewed Python files with their earlier text.
+    def texts() -> list[tuple[str, str, str]]:
+        """Read the unreviewed files whose content was not compared yet.
 
         Returns:
-            The contract changes. A path is relative to the session directory, or
-            absolute for a file of a worktree outside it (`HonestyState.key`). A
-            checkout that the registry no longer lists is skipped and gets no state.
+            (path, text when it was last clean, text now) of each. A path is relative to
+            the session directory, or absolute for a file of a worktree outside it
+            (`HonestyState.key`). A checkout that the registry no longer lists is skipped
+            and gets no state.
         """
-        found: list[ContractChange] = []
+        found: list[tuple[str, str, str]] = []
         root = session.workspace.resolve()
         chosen = honesty_states._used_checkouts(session) if checkouts is None else checkouts
         for checkout in dict.fromkeys(chosen):
@@ -267,8 +401,6 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
             if unreviewed.everything:
                 continue
             for key in unreviewed.paths:
-                if not key.endswith((".py", ".pyi")):
-                    continue
                 target = state.workspace / key
                 now = (read_regular(target) if target.exists() else b"") or b""
                 seen = (str(state.workspace), key)
@@ -283,14 +415,16 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
                     relative = target.resolve().relative_to(root).as_posix()
                 except ValueError:
                     relative = key  # a file outside the session directory
-                found.extend(
-                    contract_changes(relative, before, now.decode("utf-8", errors="replace"))
-                )
+                found.append((relative, before, now.decode("utf-8", errors="replace")))
         return found
 
     try:
         async with session._honesty_lock:
-            changes = await anyio.to_thread.run_sync(compute)
+            compared = await anyio.to_thread.run_sync(texts)
+        changes: list[ContractChange] = []
+        for path, before, now in compared:
+            units = await codalu_link._edited_units(session, path, before, now)
+            changes += _changed_promises(path, units)
         if len(changes) > COMMAND_CONTRACT_CHANGES:
             left = changes[COMMAND_CONTRACT_CHANGES:]
             await events._emit_safely(

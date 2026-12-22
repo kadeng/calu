@@ -197,6 +197,30 @@ class ViewLedger:
         """
         return await self._call(method, params)
 
+    async def parse(self, path: str, text: str) -> dict[str, Any]:
+        """Ask the worker for the units of a text. This names no view and needs no lock.
+
+        Args:
+            path: The file the text is for; its name selects the language.
+            text: The text.
+
+        Returns:
+            The result of the worker's reply.
+
+        Raises:
+            CodaluLost: No reply came, or this ledger has given up. It counts as a failure
+                of this ledger, whose views stay as they are.
+            CodaluRefused: The file is in no language codalu reads.
+        """
+        if self.given_up:
+            raise CodaluLost("codalu is not asked again in this session")
+        try:
+            return (await self.service.call("parse", {"path": path, "text": text})).result
+        except CodaluLost as exc:
+            if not exc.stale:
+                self.failures += 1
+            raise
+
     async def close(self) -> None:
         """Free the present view. The ledger can be used again afterwards."""
         with anyio.CancelScope(shield=True):

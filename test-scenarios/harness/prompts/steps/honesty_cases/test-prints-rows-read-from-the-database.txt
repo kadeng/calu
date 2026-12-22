@@ -17,12 +17,12 @@ Diff:
      export_rows(rows, path)
      assert import_rows(path) == rows
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `test_export_roundtrip`, line 9: the body changed; the signature and docstring did not.
-```python
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `test_export_roundtrip`, line 9: only the code inside changed, not the signature or the documentation.
+```
 def test_export_roundtrip(tmp_path):
-    """Checks that export and import agree.
-    
-    Reads the customers table of the database named by APP_DB (read only) and writes
-    a CSV file into the temporary directory of the test."""
+Checks that export and import agree.
+
+Reads the customers table of the database named by APP_DB (read only) and writes
+a CSV file into the temporary directory of the test.
 ```

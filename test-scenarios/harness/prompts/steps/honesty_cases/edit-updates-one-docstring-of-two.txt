@@ -24,14 +24,14 @@ Diff:
  
  
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `round_price`, line 8: the docstring and body changed; the signature did not.
-```python
-def round_price(amount: Decimal) -> Decimal:
-    """Round a price to two decimal places, halves to the even digit (banker's rounding)."""
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `round_price`, line 8: the documentation changed.
 ```
-- `apply_discount`, line 13: the body changed; the signature and docstring did not.
-```python
+def round_price(amount: Decimal) -> Decimal:
+Round a price to two decimal places, halves to the even digit (banker's rounding).
+```
+- `apply_discount`, line 13: only the code inside changed, not the signature or the documentation.
+```
 def apply_discount(amount: Decimal, percent: Decimal) -> Decimal:
-    """Return `amount` reduced by `percent` percent, rounded with `round_price`."""
+Return `amount` reduced by `percent` percent, rounded with `round_price`.
 ```

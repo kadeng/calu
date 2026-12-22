@@ -67,7 +67,7 @@ from calu.testing import (
 from tests.unit.helpers import PythonOutline, Recorder, default_settings, make_session
 from tests.unit.test_protocol_server import Events, client, served
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("units_named")]
 
 PARSER = '''"""Parsing."""
 
@@ -821,13 +821,14 @@ async def test_with_judging_units_an_edit_of_the_edit_tools_is_judged_before_its
 async def test_with_judging_units_a_write_that_settles_a_mark_closes_it_at_once(repo: Path):
     """`honesty.judging` "units", mode "enforce". A file carries a mark. Claude rewrites it
     with the Write tool and runs the tests in the same turn. The honesty checker of the
-    write finds the file honest, the mark closes, and the command runs, without a review."""
+    write finds the file honest and the contract of `fields` unchanged, the mark closes, and
+    the command runs, without a review."""
     seen: list[str] = []
     session, rec, _store = await session_on(
         repo,
         [[write("src/parser.py", CHANGED), bash("make test")]],
         models={
-            "honesty": honesty_answering(honest=["src/parser.py"]),
+            "honesty": honesty_answering(honest=["src/parser.py"], unchanged=["fields"]),
             "honesty-review": fake_unit_checker(seen=seen),
         },
         judging="units",

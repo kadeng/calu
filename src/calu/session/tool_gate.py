@@ -709,6 +709,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
         step_id = await session.recorder.add_step(step)
         expected = await dependents._expect_edit(session, step)
         edit = await dependents._edit_changes(session, step)
+        step.units = edit.units
         configuration._follow_temporary_rules(session)
         decided = await session.gate.decide(step, pending)
     except Exception as exc:

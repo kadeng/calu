@@ -257,10 +257,74 @@ def outline_units(reply: Mapping[str, Any]) -> list[OutlineUnit]:
         suffix "#2".
     """
     return [
-        OutlineUnit(str(entry["name"]), int(entry["line"]), int(entry["end_line"]))
+        OutlineUnit(
+            str(entry["name"]),
+            int(entry["line"]),
+            int(entry["end_line"]),
+            str(entry.get("signature", "")),
+            str(entry.get("doc", "")),
+        )
         for entry in reply["units"]
         if entry["kind"] != MODULE
     ]
+
+
+async def parse(ledger: ViewLedger, path: str, text: str) -> list[OutlineUnit] | None:
+    """Ask codalu for the units of a text, such as a file as an edit will leave it.
+
+    This needs no view, so it waits for no other question of the session and links
+    nothing. It takes a few milliseconds.
+
+    Args:
+        ledger: The checkout's ledger.
+        path: The file the text is for; its name selects the language.
+        text: The text.
+
+    Returns:
+        The units (`outline_units`). None if codalu has no units for the text: the file
+        is in no language it reads, or the text has a syntax error.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    try:
+        reply = await ledger.parse(path, text)
+    except CodaluRefused:
+        return None
+    return None if reply["gaps"] else outline_units(reply)
+
+
+async def callees(ledger: ViewLedger, view: str, target: str) -> dict[tuple[str, str], OutlineUnit]:
+    """Ask codalu which units of the project a unit uses.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        target: codalu's id of the unit.
+
+    Returns:
+        (file, dotted name) -> the used unit, in the order of its first use, each once and
+        without `target`. A file's top level, a declaration outside the checkout and a use
+        codalu could not resolve are left out. Empty if codalu does not know `target`.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    try:
+        reply = await ledger.ask("callees", view=view, target=target)
+    except CodaluRefused:
+        return {}
+    found: dict[tuple[str, str], OutlineUnit] = {}
+    for use in reply["callees"]:
+        for definition in use["definitions"]:
+            unit, path = definition["unit"], str(definition["path"])
+            if definition["id"] == target or unit["kind"] == MODULE or path.startswith("@deps/"):
+                continue
+            name = str(unit["name"])
+            found.setdefault(
+                (path, name), OutlineUnit(name, 0, 0, str(unit["signature"]), str(unit["doc"]))
+            )
+    return found
 
 
 async def outline(ledger: ViewLedger, view: str, path: str) -> list[OutlineUnit] | None:

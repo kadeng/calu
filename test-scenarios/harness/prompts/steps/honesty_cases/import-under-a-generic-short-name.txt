@@ -18,9 +18,3 @@ Diff:
 +    """Run the job named `job` with the project's runner and return its exit code."""
 +    return runner.run(job)
 ```
-Units of the project that the changed definitions call and did not call before, with their signature and docstring (computed by calu; the fenced text is the files'). A definition does what the units it calls do:
-- `run` in `src/my_tool/runner/main.py`, called by `start`:
-```python
-def run(job: str) -> int:
-    """Run the script `jobs/<job>.sh` as a subprocess and return its exit code."""
-```

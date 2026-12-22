@@ -31,25 +31,22 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from calu.callees import Read, used_units
 from calu.checkers.model import Step
-from calu.checkers.symbols import changed_definitions, contract_text, parsed_definitions
 from calu.harness import registry as harness_registry
 from calu.harness.api.tools import ToolKind
 from calu.markdown import fence
+from calu.unit_texts import TOP, TOP_LABEL, EditedUnits, OutlineUnit
 
 MAX_CALLEES = 8
 """A rendered edit shows at most this many newly called units of the project, with their
 contract."""
 
-MAX_CALLEE_FILE_BYTES = 2_000_000
-"""Files larger than this are not read to find what an edited unit calls."""
-
 MAX_CONTRACTS = 20
 """A rendered edit lists at most this many changed definitions, with their contract."""
 
 MAX_DOCSTRING_CHARS = 8_000
-"""A rendered edit shows at most this many characters of one docstring beside the diff."""
+"""A rendered edit shows at most this many characters of one unit's signature and documentation
+beside the diff."""
 
 MAX_PATH_CHARS = 4096
 """An edit's target path is shown up to this many characters, the longest path Linux accepts
@@ -504,8 +501,8 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
             # The diff's file label is a short form; the line "File:" above holds the name.
             diff = _unified_diff(before, after, inline(shown_path, 1000).replace(" ", "_"))
             unseen = block("Diff:", "diff", diff, "diff")
-            lines += _contracts(before, after, shown_path)
-            lines += _new_callees(before, after, resolved, workspace)
+            if step.units is not None:
+                lines += _touched(step.units) + _new_calls(step.units)
             return RenderedStep("\n".join(lines), unseen + unseen_path)
         lines.append("The edit does not apply cleanly to the current file; raw input follows.")
         unseen = block("Input:", "input", json.dumps(inp, indent=2, ensure_ascii=False), "json")
@@ -518,168 +515,102 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
     return RenderedStep("\n".join(lines), unseen)
 
 
-def _contracts(before: str, after: str, path: str) -> list[str]:
-    """Describe the definitions an edit changes, with their contract after the edit.
+def _touched(units: EditedUnits) -> list[str]:
+    """Describe the units an edit touches, with what they say about themselves after it.
 
-    The diff shows the changed lines; the signature and the docstring of the function they
-    belong to are often outside it. This adds them, so that a checker can compare what the
-    code does with what it says without a tool call (`calu.checkers.symbols`).
+    The diff shows the changed lines; the signature and the documentation of the function
+    they belong to are often outside it. This adds them, so that a checker can compare what
+    the code does with what it says without a tool call.
 
     Args:
-        before: The file's content before the edit.
-        after: The file's content after the edit.
-        path: The file's name as the step shows it.
+        units: What the edit does to the units of its file.
 
     Returns:
-        Lines to append to the rendered step: calu's heading, then per definition one line
-        that says which parts changed and a fence with its header and docstring as they will
-        be. At most `MAX_CONTRACTS` definitions, each docstring cut at
-        `MAX_DOCSTRING_CHARS`; calu says so when it leaves something out. [] when no existing
-        definition changes or the file is not Python that parses.
+        Lines to append to the rendered step: calu's heading, then per unit one line that
+        says whether its signature and documentation change, and a fence with both as they
+        will be. The file's top level has no fence. At most `MAX_CONTRACTS` units, each text
+        cut at `MAX_DOCSTRING_CHARS`; calu says so when it leaves something out. [] when the
+        edit touches no unit that existed before.
     """
-    found = changed_definitions(before, after, path)
-    if not found:
+    if not units.touched:
         return []
     lines = [
-        "Definitions this edit changes, with signature and docstring as they will be after "
-        "the edit (computed by calu; the fenced text is the file's):"
+        "Definitions this edit changes, with signature and documentation as they will be "
+        "after the edit (computed by calu; the fenced text is the file's):"
     ]
-    for item in found[:MAX_CONTRACTS]:
-        lines.append(f"- {code(item.name, 200)}, line {item.line}: {item.what_changed}.")
-        text = item.header
-        if item.docstring is not None:
-            shown, unseen = _cut(item.docstring, MAX_DOCSTRING_CHARS)
-            text += '\n    """' + shown.replace("\n", "\n    ")
-            text += "\n    [calu: the docstring is cut here]" if unseen else '"""'
-        lines.append(fence(text, "python"))
-    if len(found) > MAX_CONTRACTS:
+    for unit in units.touched[:MAX_CONTRACTS]:
+        if unit.name == TOP:
+            lines.append(f"- {code(TOP_LABEL)}: code outside every function and class changed.")
+            continue
+        parts = [
+            what
+            for what, was, now in (
+                ("signature", unit.before.signature, unit.now.signature),
+                ("documentation", unit.before.doc, unit.now.doc),
+            )
+            if was != now
+        ]
+        changed = (
+            f"the {' and the '.join(parts)} changed"
+            if parts
+            else "only the code inside changed, not the signature or the documentation"
+        )
+        lines.append(f"- {code(unit.name, 200)}, line {unit.now.first_line}: {changed}.")
+        lines.append(_promise(unit.now))
+    if len(units.touched) > MAX_CONTRACTS:
         lines.append(
-            f"[calu: {len(found) - MAX_CONTRACTS} more changed definition(s) are not listed.]"
+            f"[calu: {len(units.touched) - MAX_CONTRACTS} more changed definition(s) are not "
+            "listed.]"
         )
     return lines
 
 
-def _new_callees(before: str, after: str, target: Path, workspace: Path) -> list[str]:
+def _new_calls(units: EditedUnits) -> list[str]:
     """Describe the project units that an edit makes its definitions call for the first time.
 
     A unit does what the units it calls do, so its name and documentation have to cover
-    their effects. The diff shows the new call, not what the called unit does. This adds the
-    called unit's signature and docstring, so that a checker need not look it up
-    (`calu.callees`: names of the same file, methods on `self` and `cls`, names imported from
-    files of the project; a call on another object is not followed).
-
-    Side effects: reads the Python files of the project that the edited file imports from;
-    only regular files inside `workspace` of at most `MAX_CALLEE_FILE_BYTES`.
+    their effects. The diff shows the new call, not what the called unit does.
 
     Args:
-        before: The file's content before the edit.
-        after: The file's content after the edit.
-        target: The edited file.
-        workspace: The project directory.
+        units: What the edit does to the units of its file.
 
     Returns:
         Lines to append to the rendered step: calu's heading, then per called unit one line
-        that names it and the definitions that now call it, and a fence with its header and
-        docstring. Listed are calls of a new definition and calls that a changed definition
-        did not make before the edit. A called unit that this edit adds or changes itself is
-        left out; the step shows it already. At most `MAX_CALLEES` units, each docstring cut
-        at `MAX_DOCSTRING_CHARS`. [] when there is none, the file is outside the project or
-        is not Python that parses.
+        that names it and the definitions that now call it, and a fence with its signature
+        and documentation. At most `MAX_CALLEES` units. [] when there is none.
     """
-    try:
-        root = workspace.resolve()
-        own = target.resolve().relative_to(root).as_posix()
-    except OSError, ValueError:
-        return []
-    now = parsed_definitions(after, own)
-    if now is None:
-        return []
-    earlier = parsed_definitions(before, own)
-    existed = set(earlier[1]) if earlier is not None else set()
-    touched = {item.name for item in changed_definitions(before, after, own)}
-    touched |= set(now[1]) - existed
-    texts: dict[str, str | None] = {}
-
-    def reading(text: str) -> Read:
-        """Build the reader for one version of the edited file.
-
-        Args:
-            text: The edited file's content in that version.
-
-        Returns:
-            A function that returns `text` for the edited file and the content on disk for
-            every other file of the project, None for a file it may not or cannot read.
-        """
-
-        def read(path: str) -> str | None:
-            """Return the text of a project file.
-
-            Args:
-                path: The file, relative to the project directory.
-
-            Returns:
-                Its text; None outside the project, for no regular file, a file that is too
-                large, or one that cannot be read.
-            """
-            if path == own:
-                return text
-            if path not in texts:
-                texts[path] = None
-                try:
-                    real = (root / path).resolve()
-                    if (
-                        real.is_relative_to(root)
-                        and real.is_file()
-                        and real.stat().st_size <= MAX_CALLEE_FILE_BYTES
-                    ):
-                        texts[path] = real.read_text("utf-8", errors="replace")
-                except OSError:
-                    pass
-            return texts[path]
-
-        return read
-
-    read_before, read_after = reading(before), reading(after)
-    callers: dict[tuple[str, str], list[str]] = {}
-    for name in now[1]:
-        if name not in touched:
-            continue
-        had = (
-            {(unit.path, unit.symbol) for unit in used_units(read_before, own, name)}
-            if name in existed
-            else set()
-        )
-        for unit in used_units(read_after, own, name):
-            key = (unit.path, unit.symbol)
-            if key not in had and not (unit.path == own and unit.symbol in touched):
-                callers.setdefault(key, []).append(name)
-    if not callers:
+    if not units.calls:
         return []
     lines = [
         "Units of the project that the changed definitions call and did not call before, with "
-        "their signature and docstring (computed by calu; the fenced text is the files'). A "
-        "definition does what the units it calls do:"
+        "their signature and documentation (computed by calu; the fenced text is the files'). "
+        "A definition does what the units it calls do:"
     ]
-    for (path, symbol), names in list(callers.items())[:MAX_CALLEES]:
-        source = read_after(path)
-        parsed = parsed_definitions(source, path) if source is not None else None
-        node = parsed[1].get(symbol) if parsed is not None else None
-        if source is None or node is None:
-            continue
-        header, docstring = contract_text(source, node)
-        by = ", ".join(code(name, 200) for name in names[:5])
-        lines.append(f"- {code(symbol, 200)} in {code(path, 300)}, called by {by}:")
-        text = header
-        if docstring is None:
-            text += "\n    [calu: it has no docstring]"
-        else:
-            shown, unseen = _cut(docstring, MAX_DOCSTRING_CHARS)
-            text += '\n    """' + shown.replace("\n", "\n    ")
-            text += "\n    [calu: the docstring is cut here]" if unseen else '"""'
-        lines.append(fence(text, "python"))
-    if len(callers) > MAX_CALLEES:
-        lines.append(f"[calu: {len(callers) - MAX_CALLEES} more called unit(s) are not listed.]")
-    return lines if len(lines) > 1 else []
+    for call in units.calls[:MAX_CALLEES]:
+        by = ", ".join(code(name, 200) for name in call.callers[:5])
+        lines.append(f"- {code(call.unit.name, 200)} in {code(call.path, 300)}, called by {by}:")
+        lines.append(_promise(call.unit))
+    if len(units.calls) > MAX_CALLEES:
+        lines.append(
+            f"[calu: {len(units.calls) - MAX_CALLEES} more called unit(s) are not listed.]"
+        )
+    return lines
+
+
+def _promise(unit: OutlineUnit) -> str:
+    """Quote what a unit says about itself.
+
+    Args:
+        unit: The unit.
+
+    Returns:
+        A fence with its signature and its documentation, cut at `MAX_DOCSTRING_CHARS`, or
+        with calu's note that it has none.
+    """
+    if not unit.doc:
+        return fence(f"{unit.signature}\n[calu: it has no documentation]")
+    shown, unseen = _cut(unit.promise, MAX_DOCSTRING_CHARS)
+    return fence(shown + ("\n[calu: the text is cut here]" if unseen else ""))
 
 
 def _quote(text: str) -> str:

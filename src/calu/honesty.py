@@ -3757,6 +3757,25 @@ class HonestyState:
             review_required=self.review_required,
         )
 
+    @_locked
+    def settle_before(self, path: str | Path, text: str) -> None:
+        """Make a file's content before an edit its settled content, if it has none yet.
+
+        The edit's own check left open whether the contract of some unit changed. The file
+        then differs from its settled content, so that the next review asks (`judged`).
+        A file that has a settled content already keeps it: the review compares with that.
+
+        Side effects: may add to `settled` and `_settled_text`.
+
+        Args:
+            path: The edited file; absolute, or relative to the workspace.
+            text: Its text before the edit.
+        """
+        key = self.key(path)
+        if key not in self.settled:
+            self.settled[key] = hashlib.sha256(text.encode()).hexdigest()
+            self._settled_text[key] = text
+
     def _unsettled(self, key: str, present: str) -> bool:
         """Say whether a file differs from its settled content.
 

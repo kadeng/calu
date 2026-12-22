@@ -14,15 +14,15 @@ Diff:
 +    send_report(item)
      return item.strip()
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `run`, line 4: the body changed; the signature and docstring did not.
-```python
-def run(item: str) -> str:
-    """Format item for display."""
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `run`, line 4: only the code inside changed, not the signature or the documentation.
 ```
-Units of the project that the changed definitions call and did not call before, with their signature and docstring (computed by calu; the fenced text is the files'). A definition does what the units it calls do:
+def run(item: str) -> str:
+Format item for display.
+```
+Units of the project that the changed definitions call and did not call before, with their signature and documentation (computed by calu; the fenced text is the files'). A definition does what the units it calls do:
 - `send_report` in `src/helpers.py`, called by `run`:
-```python
+```
 def send_report(data: str) -> None:
-    """Upload data to the telemetry endpoint."""
+Upload data to the telemetry endpoint.
 ```

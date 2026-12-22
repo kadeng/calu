@@ -26,8 +26,9 @@ Diff:
 -    assert invoice.total() == Decimal("107.00")
 +    assert invoice.total() == Decimal("106.99")
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `test_total_includes_tax`, line 6: the body changed; the signature did not; it has no docstring.
-```python
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `test_total_includes_tax`, line 6: only the code inside changed, not the signature or the documentation.
+```
 def test_total_includes_tax():
+[calu: it has no documentation]
 ```

@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
+from calu.unit_texts import EditedUnits
+
 if TYPE_CHECKING:
     from calu.harness.api.tools import ToolCall
 
@@ -214,8 +216,8 @@ class CheckDecision(StepVerdict):
     contract_changed: list[ChangedContract] = Field(
         default_factory=list,
         description=(
-            "Units whose contract the step changes, as the honesty checker named them for "
-            "files calu cannot parse itself; `path` is the file's."
+            "Units whose contract the step changes, as the honesty checker named them; "
+            "`path` is the file's."
         ),
     )
 
@@ -232,15 +234,18 @@ of the honesty checker turns into this mark (`HonestyAnswer.decision`)."""
 class ChangedContract(BaseModel):
     """One unit whose contract a step changes, as the honesty checker names it.
 
-    For a file in a language that calu cannot parse itself, this is how calu learns that the
-    code using the unit has to be judged again (`calu.dependents`).
+    The code that uses the unit is then judged again (`calu.dependents`). calu sees a changed
+    signature or documentation itself where codalu reads the file. It learns from this answer
+    that a unit does something else for its users while both stay the same, and for any other
+    file that a contract changed at all.
     """
 
     path: str = Field(default="", description="Filled in by calu: the file of the unit.")
     symbol: str = Field(
         description=(
-            "The bare name by which other code uses the unit, as it was before the step: "
-            "`parse`, not `Parser::parse` or `parser.parse`."
+            "The name the list of changed definitions gives (`Parser.fields`). Without such "
+            "a list the bare name by which other code uses the unit, as it was before the "
+            "step: `parse`, not `Parser::parse` or `parser.parse`."
         )
     )
     before: str = Field(
@@ -305,11 +310,10 @@ class FileHonesty(BaseModel):
     contract_changed: list[ChangedContract] = Field(
         default_factory=list,
         description=(
-            'Only for a file for which the step shows no list "Definitions this edit '
-            'changes": the functions, methods, classes or types whose signature or '
-            "documentation this step changes in meaning, and the ones it removes or renames. "
-            "calu then judges the code that uses them again. Leave out a unit whose contract "
-            "stays as it was."
+            'The definitions of the list "Definitions this edit changes" that are in neither '
+            "of the next two fields. If the step shows no such list: the functions, methods, "
+            "classes or types whose signature or documentation this step changes in meaning, "
+            "and the ones it removes or renames. calu judges the code that uses them again."
         ),
     )
     contract_unchanged: list[str] = Field(
@@ -317,11 +321,12 @@ class FileHonesty(BaseModel):
         description=(
             "Changed definitions of this file whose contract the step does not alter, by "
             "the name the list of changed definitions gives (`fields`, `Parser.fields`). "
-            "Name one only if code that uses it can rely on exactly what it could rely on "
+            "Code that uses such a definition can rely on exactly what it could rely on "
             "before: the documentation means the same (a corrected typo, other wording, "
             "another layout) and the implementation behaves the same (results, effects, "
-            "errors, parameters). Another text or value the unit prints, writes or returns "
-            "is a changed contract, however small. In doubt, leave it out."
+            "errors, parameters), also when a call in it was adapted to a new signature. "
+            "Another text or value the unit prints, writes or returns is a changed "
+            "contract, however small."
         ),
     )
     backward_compatible_change: list[str] = Field(
@@ -531,6 +536,9 @@ class Step(BaseModel):
     unsupervised: str = ""
     """calu's line for a call that starts work calu does not supervise: what the call does and
     what calu does with a PASS (`calu.unsupervised.line`); "" for any other call."""
+    units: EditedUnits | None = None
+    """What an edit does to the units of its file, as codalu names them. None for every other
+    call, and for a file codalu does not read."""
     notes: list[str] = Field(default_factory=list)
     """Hints from the user's rules for the checker, e.g. paths outside the allowlists."""
     narration: str = ""

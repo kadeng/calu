@@ -11,3 +11,5 @@ Diff:
 -x = 1
 +x = 2
 ```
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `(top level)`: code outside every function and class changed.

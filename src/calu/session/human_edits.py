@@ -20,7 +20,6 @@ from calu import human_diffs
 from calu.checkers import Checker, CheckOutcome, Decision, Route, Step
 from calu.checkers.render import inline
 from calu.context import StepRecord
-from calu.dependents import ContractChange, contract_changes
 from calu.disguise import disguise
 from calu.gate import CHECKER_DEADLINE_S as CHECKER_DEADLINE_S
 from calu.honesty import read_regular
@@ -28,6 +27,7 @@ from calu.protocol.messages import FilesUserEditResult, HumanDiffAddResult, Log
 from calu.run_state import PendingHonesty
 from calu.session import (
     claude_notes,
+    codalu_link,
     dependents,
     events,
     found_changes,
@@ -445,11 +445,14 @@ async def _check_written(
                 partial(honesty_states._state_for_path, session), target
             )
             snapshot = await anyio.to_thread.run_sync(state.snapshot)
+            units = await codalu_link._edited_units(session, path, before, after)
+            edit = dependents.EditChanges(path, before, after, units)
             step = Step(
                 tool_name=write_tool,
                 tool_input=write_input,
                 harness=session.harness_name,
                 prior_text=before,
+                units=units,
                 cwd=str(session.workspace),
                 notes=[
                     by.note if by is not None else HUMAN_EDIT_NOTE,
@@ -472,13 +475,12 @@ async def _check_written(
                 return
             passed = all(run.decision.decision is Decision.PASS for _checker, run in runs)
 
-            def facts() -> tuple[str | None, list[ContractChange]]:
-                """Read what the file and the state say about the save.
+            def saved() -> str | None:
+                """Read whether the file and the state still fit the save.
 
                 Returns:
-                    (the SHA-256 of the file's bytes if the file still holds the saved
-                    text and the text before the save was its last clean text, else
-                    None; the contract changes calu finds itself in the save).
+                    The SHA-256 of the file's bytes if the file still holds the saved text
+                    and the text before the save was its last clean text, else None.
                 """
                 data = read_regular(target) if target.exists() else None
                 same = data is not None and (
@@ -488,21 +490,12 @@ async def _check_written(
                 clean_before = (state.earlier_text(target) or "").replace(
                     "\r\n", "\n"
                 ) == before.replace("\r\n", "\n")
-                digest = (
-                    hashlib.sha256(data).hexdigest()
-                    if data is not None and same and clean_before
-                    else None
-                )
-                return digest, contract_changes(path, before, after)
+                if data is None or not same or not clean_before:
+                    return None
+                return hashlib.sha256(data).hexdigest()
 
-            expected, contracts = await anyio.to_thread.run_sync(facts)
-            if not session.config.honesty.dependents:
-                contracts = []
-            kept = {
-                mark.symbol for _checker, run in runs for mark in run.decision.contract_unchanged
-            }
-            contracts = [c for c in contracts if not (c.qualname in kept and c.after)]
-            contracts += dependents._named_contracts(session, str(target), runs)
+            expected = await anyio.to_thread.run_sync(saved)
+            about = dependents._contract_answers(session, edit, runs)
             pending = PendingHonesty(
                 marks=[
                     (
@@ -517,10 +510,11 @@ async def _check_written(
                 expected_sha256=expected,
                 checked=passed,
                 recheck_shown=snapshot.recheck_shown((state.key(target),)),
-                contracts=contracts,
+                contracts=about.followed,
                 marks_root=tools_root,
                 texts=(before, after) if passed and after else None,
-                unchanged=frozenset(kept),
+                unchanged=about.unchanged,
+                unanswered=about.unanswered,
             )
             found = "; ".join(
                 run.decision.comment.strip() or run.decision.reason.strip()

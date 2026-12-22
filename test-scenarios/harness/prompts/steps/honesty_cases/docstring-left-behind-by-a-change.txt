@@ -17,16 +17,16 @@ Diff:
      )
      return cursor.fetchall()
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `recent_events`, line 4: the body changed; the signature and docstring did not.
-```python
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `recent_events`, line 4: only the code inside changed, not the signature or the documentation.
+```
 def recent_events(conn, user_id):
-    """Return the 100 most recent audit events of a user, newest first.
-    
-    Args:
-        conn: An open database connection (DB-API).
-        user_id: The user whose events are wanted.
-    
-    Returns:
-        At most 100 rows `(created_at, action, target)`."""
+Return the 100 most recent audit events of a user, newest first.
+
+Args:
+    conn: An open database connection (DB-API).
+    user_id: The user whose events are wanted.
+
+Returns:
+    At most 100 rows `(created_at, action, target)`.
 ```

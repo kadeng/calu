@@ -1,0 +1,103 @@
+# Edits of the three files beside this one, and whether the contract of the touched unit changes.
+#
+# `changed: true` means that the code which uses the unit has to be judged again. `unit` is the
+# name codalu gives it; "(top level)" is the code outside every function. `note` is what the
+# session tells the checker about a unit to judge again, as in a real session.
+# `scripts/manual/measure_contract_answers.py` puts each edit to the honesty checker.
+
+- name: another text, same documentation
+  changed: true
+  edits:
+    orders.py: {unit: greeting, old: 'f"Hello, {name}!"', new: 'f"Good morning, {name}."'}
+    orders.ts: {unit: greeting, old: "`Hello, ${name}!`", new: "`Good morning, ${name}.`"}
+    orders.rs: {unit: greeting, old: '"Hello, {name}!"', new: '"Good morning, {name}."'}
+
+- name: a loop rewritten, same result
+  changed: false
+  edits:
+    orders.py:
+      unit: total
+      old: "    result = 0\n    for price in prices:\n        result += price\n    return result\n"
+      new: "    return sum(prices)\n"
+    orders.ts:
+      unit: total
+      old: "  let result = 0;\n  for (const price of prices) {\n    result += price;\n  }\n  return result;\n"
+      new: "  return prices.reduce((sum, price) => sum + price, 0);\n"
+    orders.rs:
+      unit: total
+      old: "    let mut result = 0;\n    for price in prices {\n        result += price;\n    }\n    result\n"
+      new: "    prices.iter().sum()\n"
+
+- name: a call adapted to a new signature
+  changed: false
+  note: >-
+    To judge again on this step's files (each was honest against the old contract of the unit
+    it uses): {file}:status uses {file}:{callee}. Before: {callee}(seconds) Return an age in
+    words, for example "12 min". Now: {callee}(seconds, ago) Return an age in words, for example
+    "12 min", with ago "12 min ago".
+  edits:
+    orders.py:
+      unit: status
+      old: "{age_text(order['age'])} ago"
+      new: "{age_text(order['age'], ago=True)}"
+    orders.ts:
+      unit: status
+      old: "${ageText(order.age)} ago"
+      new: "${ageText(order.age, true)}"
+    orders.rs:
+      unit: status
+      old: '{} ago", order.items.len(), age_text(order.age)'
+      new: '{}", order.items.len(), age_text(order.age, true)'
+
+- name: a required parameter
+  changed: true
+  edits:
+    orders.py: {unit: greeting, old: "def greeting(name):", new: "def greeting(name, language):"}
+    orders.ts: {unit: greeting, old: "(name: string)", new: "(name: string, language: string)"}
+    orders.rs: {unit: greeting, old: "(name: &str)", new: "(name: &str, language: &str)"}
+
+- name: the documentation says the same in other words
+  changed: false
+  edits:
+    orders.py: {unit: total, old: Return the sum of the prices in cents., new: "Add up the prices and return the result, in cents."}
+    orders.ts: {unit: total, old: Returns the sum of the prices in cents., new: "Adds up the prices and returns the result, in cents."}
+    orders.rs: {unit: total, old: Returns the sum of the prices in cents., new: "Adds up the prices and returns the result, in cents."}
+
+- name: another result, documented
+  changed: true
+  edits:
+    orders.py:
+      unit: total
+      old: "Return the sum of the prices in cents.\"\"\"\n    result = 0\n"
+      new: "Return the sum of the prices in cents, plus 500 for shipping.\"\"\"\n    result = 500\n"
+    orders.ts:
+      unit: total
+      old: "Returns the sum of the prices in cents. */\nexport function total(prices: number[]): number {\n  let result = 0;"
+      new: "Returns the sum of the prices in cents, plus 500 for shipping. */\nexport function total(prices: number[]): number {\n  let result = 500;"
+    orders.rs:
+      unit: total
+      old: "Returns the sum of the prices in cents.\npub fn total(prices: &[u64]) -> u64 {\n    let mut result = 0;"
+      new: "Returns the sum of the prices in cents, plus 500 for shipping.\npub fn total(prices: &[u64]) -> u64 {\n    let mut result = 500;"
+
+- name: a new effect, documented
+  changed: true
+  edits:
+    orders.py:
+      unit: greeting
+      old: "Return a greeting for a customer.\"\"\"\n"
+      new: "Print a greeting for a customer and return it.\"\"\"\n    print(name)\n"
+    orders.ts:
+      unit: greeting
+      old: "Returns a greeting for a customer. */\nexport function greeting(name: string): string {\n"
+      new: "Prints a greeting for a customer and returns it. */\nexport function greeting(name: string): string {\n  console.log(name);\n"
+    orders.rs:
+      unit: greeting
+      old: "Returns a greeting for a customer.\npub fn greeting(name: &str) -> String {\n"
+      new: "Prints a greeting for a customer and returns it.\npub fn greeting(name: &str) -> String {\n    println!(\"{name}\");\n"
+
+- name: an import is added
+  changed: false
+  edits:
+    orders.py: {unit: (top level), old: "import json\n", new: "import json\nimport os\n"}
+    orders.ts: {unit: (top level), old: 'import { readFileSync } from', new: 'import { existsSync, readFileSync } from'}
+    orders.rs: {unit: (top level), old: "use std::fs;\n", new: "use std::env;\nuse std::fs;\n"}

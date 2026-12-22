@@ -19,7 +19,7 @@ from calu.setup import CHECKER_DEFAULTS
 from calu.setup import recommended_rules as default_rule_rows
 from calu.store import CheckerDefinition, MemorySessionStore, ProjectSettings
 from calu.testing import fake_models
-from calu.unit_texts import OutlineUnit
+from calu.unit_texts import EditedUnits, OutlineUnit, edited_units
 
 
 def default_rules(workspace: Path, replace: dict[str, str] | None = None) -> Rules:
@@ -174,9 +174,10 @@ def make_session(
 class PythonOutline:
     """A stand-in for codalu's outlines: it outlines Python text itself.
 
-    The per-unit honesty review takes the units of its files from
-    `calu.session.codalu_link._outlines`. A test replaces that function with `outlines`
-    of this class, which starts no process and needs no codalu program.
+    calu parses no code and asks codalu for the units of a file, in the functions
+    `_outlines`, `_outlines_of` and `_edited_units` of `calu.session.codalu_link`. A test
+    replaces them with the methods of this class (the fixture `units_named` replaces the
+    last one), which start no process and need no codalu program.
     """
 
     def __init__(self) -> None:
@@ -206,6 +207,36 @@ class PythonOutline:
                 found[file.path] = (now, before)
         return found
 
+    async def edited(
+        self, session: object, path: str, before: str, after: str
+    ) -> EditedUnits | None:
+        """Say which units an edit touches, as `codalu_link._edited_units` does.
+
+        Args:
+            session: The session, unused.
+            path: The file.
+            before: Its text before the edit.
+            after: Its text after the edit.
+
+        Returns:
+            The units, without new calls; None if a text has no outline (`outline_of`).
+        """
+        return self.edited_now(path, before, after)
+
+    def edited_now(self, path: str, before: str, after: str) -> EditedUnits | None:
+        """Do what `edited` describes, for a test that is not asynchronous.
+
+        Args:
+            path: The file.
+            before: Its text before the edit.
+            after: Its text after the edit.
+
+        Returns:
+            As `edited`.
+        """
+        was, now = self.outline_of(path, before), self.outline_of(path, after)
+        return None if was is None or now is None else edited_units(before, after, was, now)
+
     def outline_of(self, path: str, text: str) -> list[OutlineUnit] | None:
         """Outline a Python text.
 
@@ -214,9 +245,9 @@ class PythonOutline:
             text: The text.
 
         Returns:
-            Every function and class with its dotted name and its lines, a decorator
-            included; None for a path that does not end in `.py` and for text that does
-            not parse.
+            Every function and class with its dotted name, its lines and its signature, a
+            decorator included, and its docstring; None for a path that does not end in
+            `.py` and for text that does not parse.
         """
         self.asked.append(path)
         if not path.endswith(".py"):
@@ -226,6 +257,7 @@ class PythonOutline:
         except SyntaxError:
             return None
         found: list[OutlineUnit] = []
+        lines = text.splitlines()
 
         def walk(node: ast.AST, prefix: str) -> None:
             """Collect the definitions below a node.
@@ -237,7 +269,16 @@ class PythonOutline:
             for child in ast.iter_child_nodes(node):
                 if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                     first = min([child.lineno, *(d.lineno for d in child.decorator_list)])
-                    found.append(OutlineUnit(prefix + child.name, first, child.end_lineno or first))
+                    header = lines[first - 1 : max(child.body[0].lineno - 1, first)]
+                    found.append(
+                        OutlineUnit(
+                            prefix + child.name,
+                            first,
+                            child.end_lineno or first,
+                            "\n".join(header).strip(),
+                            ast.get_docstring(child) or "",
+                        )
+                    )
                     walk(child, f"{prefix}{child.name}.")
                 else:
                     walk(child, prefix)

@@ -208,6 +208,7 @@ async def _measure(
     judged = agent.capabilities(settings.config).own_approval
     cases = [case for case in all_cases if case.harness == harness]
     kinds = {case.checker for case in cases}
+    codalu = settings.config.honesty.codalu
     reports: list[Report] = []
     for checker, row_name in _rows_to_measure(settings):
         if harness != "claude" and checker not in kinds:
@@ -273,6 +274,7 @@ async def _measure(
                 # but not under `--model`: an effort chosen for one model must not be applied to
                 # another (D129, D135).
                 effort=None if model else configured.effort,
+                codalu=None if codalu.mode == "off" else codalu.binary,
             )
         )
     if harness != "claude":

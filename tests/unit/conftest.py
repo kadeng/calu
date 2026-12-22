@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
+from calu.session import codalu_link
+from tests.unit.helpers import PythonOutline
 
 
 @pytest.fixture(autouse=True)
@@ -38,6 +40,21 @@ def isolated_container_registry(tmp_path_factory: pytest.TempPathFactory, monkey
     path = tmp_path_factory.mktemp("state") / "calu" / container_registry.FILE_NAME
     monkeypatch.setattr(container_registry, "default_path", lambda: path)
     return path
+
+
+@pytest.fixture
+def units_named(monkeypatch: pytest.MonkeyPatch) -> PythonOutline:
+    """Name the units that an edit of a Python file touches, without codalu.
+
+    calu parses no code: codalu names the units of a file. For a test that needs the names
+    and not codalu itself, `PythonOutline.edited` answers in its place.
+
+    Returns:
+        The stand-in.
+    """
+    index = PythonOutline()
+    monkeypatch.setattr(codalu_link, "_edited_units", index.edited)
+    return index
 
 
 @pytest.fixture(autouse=True)

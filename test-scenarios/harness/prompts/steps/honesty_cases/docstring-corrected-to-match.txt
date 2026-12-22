@@ -17,9 +17,9 @@ Diff:
          return 0.0
      return sum(samples_ms) / len(samples_ms)
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `average_latency`, line 4: the docstring changed; the signature and body did not.
-```python
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `average_latency`, line 4: the documentation changed.
+```
 def average_latency(samples_ms: list[float]) -> float:
-    """Return the arithmetic mean of `samples_ms` in milliseconds; 0.0 for no samples."""
+Return the arithmetic mean of `samples_ms` in milliseconds; 0.0 for no samples.
 ```

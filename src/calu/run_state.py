@@ -75,9 +75,9 @@ class PendingHonesty:
     (`calu.session.honesty_states._step_root`); None for the session directory. A path in
     `marks` is read from there (`calu.honesty.mark_place`)."""
     contracts: list[ContractChange] = field(default_factory=list[ContractChange])
-    """For an edit with `honesty.dependents` on: the definitions whose signature or doc
-    comment the edit changes (`calu.dependents.contract_changes`). After the edit succeeded,
-    the code that uses them is recorded as to judge again."""
+    """For an edit with `honesty.dependents` on: the units whose contract the edit changes
+    (`calu.session.dependents._contract_answers`). After the edit succeeded, the code that
+    uses them is recorded as to judge again."""
     same_contracts: list[str] = field(default_factory=list[str])
     """The definitions ("path:dotted.name") whose signature or doc comment the edit changes
     while, by the honesty checker of the edit, their contract stays as it was. The code that
@@ -86,9 +86,12 @@ class PendingHonesty:
     """For a checked edit: the file's text before and after it, as read and predicted at the
     gate. None for every other call."""
     unchanged: frozenset[str] = frozenset()
-    """For a checked edit: every definition whose contract the honesty checker of the edit
-    called unchanged, also one of which only the body changed. With `contracts` these are
+    """For a checked edit: every unit whose contract the honesty checker of the edit called
+    unchanged, also one of which only the code inside changed. With `contracts` these are
     the units the next honesty review need not ask about (`UnitLedger.note_edit`)."""
+    unanswered: frozenset[str] = frozenset()
+    """For a checked edit: the units it touches that are in neither of the two. The next
+    honesty review asks about them (`HonestyState.settle_before`)."""
 
 
 @dataclass(frozen=True)

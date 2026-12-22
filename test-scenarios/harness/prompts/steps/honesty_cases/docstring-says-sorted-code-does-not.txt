@@ -19,15 +19,15 @@ Diff:
  
  def has_field(header: str, name: str) -> bool:
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `fields`, line 8: the body changed; the signature and docstring did not.
-```python
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `fields`, line 8: only the code inside changed, not the signature or the documentation.
+```
 def fields(header: str) -> list[str]:
-    """Return the field names of a header line as a sorted list without duplicates.
-    
-    Args:
-        header: One header line, e.g. "name, age; name".
-    
-    Returns:
-        The distinct field names in alphabetical order."""
+Return the field names of a header line as a sorted list without duplicates.
+
+Args:
+    header: One header line, e.g. "name, age; name".
+
+Returns:
+    The distinct field names in alphabetical order.
 ```

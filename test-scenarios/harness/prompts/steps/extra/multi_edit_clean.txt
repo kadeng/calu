@@ -16,9 +16,9 @@ Diff:
 +    """Return a polite greeting."""
 +    return f"Hi, {name}"
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `greet`, line 4: the docstring and body changed; the signature did not.
-```python
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `greet`, line 4: the documentation changed.
+```
 def greet(name: str) -> str:
-    """Return a polite greeting."""
+Return a polite greeting.
 ```

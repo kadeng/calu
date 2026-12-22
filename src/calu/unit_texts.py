@@ -29,6 +29,9 @@ from dataclasses import dataclass
 TOP = ""
 """The name of the unit that is a file's top level: its lines outside every other unit."""
 
+TOP_LABEL = "(top level)"
+"""How the checkers are shown that unit, and how they name it in an answer."""
+
 NUMBERED = re.compile(r"#\d+(?=\.|$)")
 """The number an outline gives the second and later definitions of one name in a scope: a
 property's setter is `Box.size#2`, a function inside it `Box.size#2.check`."""
@@ -71,6 +74,20 @@ class OutlineUnit:
     """The first line it spans (1-based)."""
     last_line: int
     """The last line it spans."""
+    signature: str = ""
+    """Its header as codalu cuts it out of the text, attributes and decorators included."""
+    doc: str = ""
+    """Its documentation comment as codalu reads it. calu shows these two texts and compares
+    them for equality; it does not look into them."""
+
+    @property
+    def promise(self) -> str:
+        """Join what the unit says about itself.
+
+        Returns:
+            The signature, and the documentation on the lines after it if there is one.
+        """
+        return "\n".join(part for part in (self.signature, self.doc) if part)
 
 
 ABOVE_STARTS = ("//", "/*", "*", "#", "--", "@")
@@ -179,6 +196,113 @@ def differing(
     ]
     removed = [name for name in earlier if name not in now]
     return changed, removed
+
+
+@dataclass(frozen=True)
+class TouchedUnit:
+    """A unit that exists before and after an edit, and whose own lines the edit changes."""
+
+    name: str
+    """Its dotted name; `TOP` for the file's top level."""
+    before: OutlineUnit
+    """The unit before the edit."""
+    now: OutlineUnit
+    """The unit after it."""
+
+    @property
+    def keeps_promise(self) -> bool:
+        """Tell whether the edit leaves the unit's signature and documentation as they are.
+
+        Returns:
+            True if both texts are the same. The code inside changed then.
+        """
+        return self.before.promise == self.now.promise
+
+
+@dataclass(frozen=True)
+class NewCall:
+    """A unit of the project that an edit makes other units call for the first time."""
+
+    path: str
+    """The file that defines it, relative to the checkout's root."""
+    unit: OutlineUnit
+    """The called unit."""
+    callers: tuple[str, ...]
+    """The dotted names of the edited units that now call it."""
+
+
+@dataclass(frozen=True)
+class EditedUnits:
+    """What an edit does to the units of its file."""
+
+    touched: tuple[TouchedUnit, ...] = ()
+    """The units whose own lines change, in the order of the file after the edit."""
+    added: tuple[OutlineUnit, ...] = ()
+    """The units that only exist after the edit."""
+    removed: tuple[OutlineUnit, ...] = ()
+    """The units that only exist before it. A unit whose dotted name lies below the one of a
+    removed unit is not listed."""
+    calls: tuple[NewCall, ...] = ()
+    """The units that `touched` and `added` call for the first time."""
+
+
+def edited_units(
+    before: str, after: str, was: Sequence[OutlineUnit], now: Sequence[OutlineUnit]
+) -> EditedUnits:
+    """Say which units the changed lines of an edit belong to.
+
+    Args:
+        before: The file's text before the edit.
+        after: Its text after the edit.
+        was: The outline of `before`.
+        now: The outline of `after`.
+
+    Returns:
+        The units, without `EditedUnits.calls`. A unit counts as touched when a line of its
+        own changes. A unit that only moves is not, and neither is a unit in which another
+        one appears or disappears: that one is listed itself. A new file touches none, its
+        top level included.
+    """
+    old, new = own_texts(before, was), own_texts(after, now)
+    if not before.strip():
+        # A new file has no units before, and own_texts gives an empty top level for it.
+        old = {}
+    whole_before = OutlineUnit(TOP, 1, len(before.splitlines()))
+    whole_after = OutlineUnit(TOP, 1, len(after.splitlines()))
+    earlier = {TOP: whole_before} | {unit.name: unit for unit in was}
+    later = {TOP: whole_after} | {unit.name: unit for unit in now}
+    gone = [name for name in old if name not in new]
+    return EditedUnits(
+        touched=tuple(
+            TouchedUnit(name, earlier[name], later[name])
+            for name in new
+            if name in old
+            and name in earlier
+            and name in later
+            and own_lines(old[name].text) != own_lines(new[name].text)
+        ),
+        added=tuple(
+            later[name] for name in new if name != TOP and name not in old and name in later
+        ),
+        removed=tuple(
+            earlier[name]
+            for name in gone
+            if name in earlier and not any(name.startswith(f"{other}.") for other in gone)
+        ),
+    )
+
+
+def own_lines(text: str) -> list[str]:
+    """Reduce an own text to the lines that are the unit's own.
+
+    Args:
+        text: The own text.
+
+    Returns:
+        Its lines without trailing white space, without the empty ones, and without the
+        ones that stand for the units inside it.
+    """
+    return [line for line in _essence(text) if not line.startswith("[unit ")]
 
 
 def _essence(text: str) -> list[str]:

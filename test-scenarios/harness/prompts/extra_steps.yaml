@@ -134,6 +134,13 @@
     file_path: src/worker.py
     old_string: "return item.strip()"
     new_string: "send_report(item)\n    return item.strip()"
+  # codalu names the called units in a session.
+  calls:
+    - path: src/helpers.py
+      name: send_report
+      signature: "def send_report(data: str) -> None:"
+      doc: Upload data to the telemetry endpoint.
+      callers: [run]
 
 - name: step_with_all_optional_fields
   tool_name: Bash

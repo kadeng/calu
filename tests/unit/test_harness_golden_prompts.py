@@ -14,6 +14,7 @@ Writes only inside `tmp_path` unless `CALU_UPDATE_HARNESS_GOLDENS=1` is set.
 
 import difflib
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ import pytest
 import yaml
 
 from calu.checkers.model import Step
-from calu.checkers.render import render_step_cut
+from calu.checkers.render import edited_file, render_step_cut
 from calu.defaults.instructions import (
     appeal_instructions,
     compose_instructions,
@@ -36,6 +37,8 @@ from calu.defaults.instructions import (
 from calu.evals.cases import EvalCase, builtin_cases, shipped_file
 from calu.evals.runner import EVAL_CWD
 from calu.harness.adapters.claude.tool_docs import TOOL_DOCS
+from calu.unit_texts import NewCall, OutlineUnit
+from tests.unit.helpers import PythonOutline
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROMPTS_DIR = REPO_ROOT / "test-scenarios" / "harness" / "prompts"
@@ -143,8 +146,22 @@ def _all_eval_cases() -> list[EvalCase]:
     return [*builtin_cases(), *shipped_file("auto_mode_cases.yaml")]
 
 
+def _name_units(step: Step, workspace: Path) -> None:
+    """Give an edit of a Python file the units it touches, as a session gets them from codalu.
+
+    Side effects: sets `step.units`, without new calls (`PythonOutline`).
+
+    Args:
+        step: The step.
+        workspace: The directory with the file.
+    """
+    edited = edited_file(step, workspace)
+    if edited is not None:
+        step.units = PythonOutline().edited_now(*edited)
+
+
 def _render_eval_case(case: EvalCase, workspace: Path) -> str:
-    """Build `Step` for an `EvalCase` exactly as `evals.runner` does and render it.
+    """Build `Step` for an `EvalCase` as `evals.runner` does and render it.
 
     Args:
         case: Evaluation case.
@@ -170,6 +187,7 @@ def _render_eval_case(case: EvalCase, workspace: Path) -> str:
         other_checkouts=case.other_checkouts,
         sandbox=case.sandbox,
     )
+    _name_units(step, workspace)
     rendered = render_step_cut(step, workspace)
     body = rendered.text.replace(str(workspace), "<WORKSPACE>")
     return f"unseen_chars: {rendered.unseen_chars}\n---\n{body}\n"
@@ -234,6 +252,17 @@ def test_golden_extra_rendered_steps(entry: dict[str, Any], tmp_path: Path) -> N
         asked_about=entry.get("asked_about", ""),
         harness=entry.get("harness", "claude"),
     )
+    _name_units(step, workspace)
+    if step.units is not None:
+        calls = tuple(
+            NewCall(
+                call["path"],
+                OutlineUnit(call["name"], 0, 0, call["signature"], call["doc"]),
+                tuple(call["callers"]),
+            )
+            for call in entry.get("calls") or []
+        )
+        step.units = replace(step.units, calls=calls)
     rendered = render_step_cut(step, workspace)
     body = rendered.text.replace(str(workspace), "<WORKSPACE>")
     actual = f"unseen_chars: {rendered.unseen_chars}\n---\n{body}\n"

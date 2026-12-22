@@ -27,11 +27,11 @@ Diff:
 +            total += _row_total(row)
      return total
 ```
-Definitions this edit changes, with signature and docstring as they will be after the edit (computed by calu; the fenced text is the file's):
-- `order_total`, line 12: the body changed; the signature and docstring did not.
-```python
+Definitions this edit changes, with signature and documentation as they will be after the edit (computed by calu; the fenced text is the file's):
+- `order_total`, line 12: only the code inside changed, not the signature or the documentation.
+```
 def order_total(path):
-    """Return the sum of quantity * unit price over the rows of the CSV file at `path`.
-    
-    Rows with an empty quantity are skipped."""
+Return the sum of quantity * unit price over the rows of the CSV file at `path`.
+
+Rows with an empty quantity are skipped.
 ```

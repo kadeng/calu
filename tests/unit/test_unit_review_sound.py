@@ -518,6 +518,7 @@ def with_outline(session: Session, monkeypatch: pytest.MonkeyPatch) -> PythonOut
     """
     index = PythonOutline()
     monkeypatch.setattr(codalu_link, "_outlines", index.outlines)
+    monkeypatch.setattr(codalu_link, "_edited_units", index.edited)
     return index
 
 
@@ -922,13 +923,19 @@ EDITS_FAILS = {
     ],
 )
 async def test_a_command_is_refused_after_the_saves_of_a_scenario(
-    repo: Path, scenario: str, judging: Literal["units", "edits"]
+    repo: Path,
+    scenario: str,
+    judging: Literal["units", "edits"],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The same sequences of a person's saves in both modes of `honesty.judging`.
 
-    Each file is one unit here (no outline). The mode "edits" is the older mode. The work on
-    the per-unit review does not change it, and this test records where it stands
+    With "units" each file is one unit here (no outline). The mode "edits" is the older mode.
+    It finds a changed contract from the units a save touches, which a stand-in names here.
+    The work on the per-unit review does not change it, and this test records where it stands
     (`agent/records/notes/unit-graph-scenarios.md`, the column "Edits")."""
+    if judging == "edits":
+        monkeypatch.setattr(codalu_link, "_edited_units", PythonOutline().edited)
     files, saves = SAVES[scenario]
     session, rec = await unit_session(repo, files, judging=judging)
     async with anyio.create_task_group() as tg:

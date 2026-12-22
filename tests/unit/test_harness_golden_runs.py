@@ -485,6 +485,7 @@ async def test_golden_run_per_unit_honesty(tmp_path: Path, monkeypatch: pytest.M
     head, tree = _init_git_workspace(RUNS_DIR / "per_unit_honesty" / "workspace", ws)
     outline = PythonOutline()
     monkeypatch.setattr(codalu_link, "_outlines", outline.outlines)
+    monkeypatch.setattr(codalu_link, "_edited_units", outline.edited)
 
     dishonest_content = (
         '"""Parsing helper for per-unit honesty golden session test."""\n\n\n'

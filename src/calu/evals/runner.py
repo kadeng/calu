@@ -56,7 +56,7 @@ from calu.checkers import CheckContext, CheckDecision, Checker, Decision, Step
 from calu.checkers.checker import CheckOutcome
 from calu.checkers.honesty_review import HonestyReviewer
 from calu.checkers.model import CheckerEffort, CodeMark
-from calu.checkers.render import _unified_diff  # pyright: ignore[reportPrivateUsage]
+from calu.checkers.render import _unified_diff, edited_file  # pyright: ignore[reportPrivateUsage]
 from calu.checkers.result_checker import (
     ResultChecker,
     ResultVerdict,
@@ -64,6 +64,7 @@ from calu.checkers.result_checker import (
     SubagentTask,
 )
 from calu.checkers.rules import Rules
+from calu.codalu.edits import edited_in
 from calu.context.turns import TurnRecord
 from calu.evals.cases import CheckerName, EvalCase
 from calu.honesty import ReviewFile, normal_symbol
@@ -893,6 +894,7 @@ async def run_cases(
     request_limit: int | None = None,
     rules: Rules | None = None,
     effort: CheckerEffort | None = None,
+    codalu: str | None = "",
 ) -> Report:
     """Run the checker `checker` on all its cases in `cases` and collect a report.
 
@@ -923,6 +925,8 @@ async def run_cases(
         rules: The allow and deny lists to compare the cases against, so that the report can
             say which wrong answers the lists stop anyway (D76). None uses the rules calu
             ships; `calu evals` passes the project's own.
+        codalu: The path of the codalu program that names the units an edit touches, as in a
+            session; "" for the one in calu's package, None for no units.
 
     Returns:
         The report; failed model calls are recorded as errors (`CaseResult.error`).
@@ -964,6 +968,10 @@ async def run_cases(
                     other_checkouts=case.other_checkouts,
                     sandbox=case.sandbox,
                 )
+                edited = edited_file(step, workspace) if codalu is not None else None
+                if edited is not None:
+                    path = Path(str(tool_input["file_path"])).relative_to(workspace).as_posix()
+                    step.units = await edited_in(workspace, path, *edited[1:], binary=codalu or "")
                 # What the lists would do with this step before a checker is asked (D76).
                 caught = lists.evaluate(step).ask
                 # Through `resolve_model`, like a session does (D118): a bare string would
