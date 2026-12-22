@@ -1438,6 +1438,8 @@ broken down or extended. Derived requirements and design decisions belong in
     thought these were all already in main before you even started. These need to be implemented
     asap after the branch cleanup. Keep the branch alive locally until it's all reimplemented in
     main."
+128. How calu is introduced to people (stated 2026-12-22): "The readme now says "Calu supervises
+    coding agents" - while most people will see it as a Coding Agent with supervision."
 
 ## Soft goals and priorities
 

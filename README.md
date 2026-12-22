@@ -2,19 +2,21 @@
 
 [![checks](https://github.com/kadeng/calu/actions/workflows/checks.yml/badge.svg)](https://github.com/kadeng/calu/actions/workflows/checks.yml) ![status: alpha, mostly functional but not completely tested](https://img.shields.io/badge/status-alpha-orange)
 
-Calu supervises coding agents — [Claude Code](https://claude.com/claude-code), Google's
-Antigravity CLI (`agy`), and Calu's own built-in Pydantic AI coding harness — by putting
-independent checker agents in front of every tool call before it runs. You can switch
-checkers on or off, tighten or relax supervision, and rewrite rules while a session is
-running.
+Calu is a coding agent with supervision built in. You work with it as with any other coding
+agent: in VSCode, in the browser, in a terminal or on your phone. The difference is that
+independent checker agents judge every tool call before it runs, by rules you write, so you
+don't have to watch or approve each step yourself. You can switch checkers on or off,
+tighten or relax supervision, and rewrite rules while a session is running.
 
-- **One supervision layer, multiple coding harnesses.** A single `calu serve` process can
-  host sessions on Claude Code (`claude`), Antigravity CLI (`antigravity`), and Calu's
-  built-in Pydantic AI harness (`pydantic_ai`, for models of Anthropic, OpenAI, Mistral,
-  Bedrock, Fireworks, or a local Ollama). You pick the harness per session — not for the
-  server as a whole — and share one VSCode extension, web UI, terminal UI, Android app, and
-  PostgreSQL history across all of them. Claude Code is the well-tested one; the other two
-  are new.
+Underneath, each session runs on an agent of your choice:
+[Claude Code](https://claude.com/claude-code), Google's Antigravity CLI (`agy`), or Calu's
+own, which works with models of Anthropic, OpenAI, Mistral, Bedrock, Fireworks, or a local
+Ollama.
+
+- **Three agents to choose from, one place to work.** You pick the agent per session, not
+  for the server as a whole, and use the same VSCode extension, web UI, terminal UI, Android
+  app, checkers, and history with each of them. Claude Code is the well-tested one; the
+  other two are new.
 - **Checker agents** judge every command, edit, commit, and subagent result against rules
   you write. On Claude Code they work alongside auto mode. Antigravity CLI and Pydantic AI
   have no such second judge in a Calu session, so there the checkers also stop what is
@@ -37,9 +39,9 @@ running.
 ## Quickstart
 
 Calu's sessions run on Linux and WSL2. You need Docker (or an existing PostgreSQL server),
-an API key for the checkers (Anthropic by default), and a coding agent: a Claude Code or
-an Antigravity CLI that is signed in as your user, or just a model provider's key for
-Calu's own.
+an API key for the checkers (Anthropic by default), and one of the three agents: a Claude
+Code or an Antigravity CLI that is signed in as your user, or just a model provider's key
+for Calu's own.
 
 There are two ways to run Calu, and your choice decides which agents you can use.
 

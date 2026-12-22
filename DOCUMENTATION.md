@@ -1,10 +1,10 @@
 # Calu documentation
 
-Calu supervises coding agents — [Claude Code](https://claude.com/claude-code), Antigravity
-CLI (`agy`), and Calu's own built-in Pydantic AI coding harness — by putting independent
-**checker agents** in front of every command, edit, commit, and subagent result. The
-checkers follow rules you write. A step they object to is denied or waits for a human
-decision.
+Calu is a coding agent with supervision built in. Independent **checker agents** judge its
+commands, edits, commits, and subagent results by rules you write. A step they object to is
+denied or waits for a human decision. Underneath, each session runs on an agent of your
+choice: [Claude Code](https://claude.com/claude-code), Antigravity CLI (`agy`), or Calu's own,
+which is built on Pydantic AI.
 
 This file is the user documentation. It doesn't assume you've read [README.md](README.md):
 every concept and command is explained here.

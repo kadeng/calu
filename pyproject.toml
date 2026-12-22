@@ -1,7 +1,7 @@
 [project]
 name = "calu"
 version = "0.1.0"
-description = "Runs Claude Code sessions unsupervised for long stretches, checked by LLM checker agents and humans."
+description = "A coding agent with supervision built in: checker agents judge each step by your rules. Runs on Claude Code, Antigravity CLI or its own agent."
 readme = "README.md"
 license = "GPL-2.0-only"
 license-files = ["LICENSE", "LICENSE.md"]
