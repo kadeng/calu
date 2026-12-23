@@ -5,7 +5,7 @@ import { BridgeCore, LaunchError, errorCode, errorText, type Launched, type Laun
 import { ChatHost, type ChatView, type HostUi } from '../../src/host/chatHost';
 import type { SessionsUi } from '../../src/host/sessions';
 import type { HostMessage } from '../../src/shared/messages';
-import { applyEvent, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
+import { applyEvent, honestyStoredNote, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
 type Answer = (params: Record<string, unknown>) => unknown;
 
@@ -497,6 +497,43 @@ describe('ChatHost', () => {
     await file.host.handle({ type: 'honestyTrust', ask: 'file' });
     expect(trusted).toEqual([]);
     file.host.dispose();
+  });
+
+  it('reads the stored honesty mode again when the session reports another mode, not with every report', async () => {
+    // `calu config set honesty.mode track` in a shell: the session follows and reports the mode.
+    // The header compares it with the stored mode and must not say "stored: off" then.
+    let storedMode = 'off';
+    const { host, view, bridge } = await started({
+      'ide.settings.get': () => ({ rows: [{ key: 'honesty.mode', value: storedMode, is_set: true }] }),
+    });
+    const report = async (params: Record<string, unknown>): Promise<void> => {
+      bridge.notify('session.event', { method: 'honesty.update', params });
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    const reads = () => bridge.requests.filter((r) => r.method === 'ide.settings.get').length;
+    const note = () => honestyStoredNote(view.state.honesty, view.state.honestyStored, view.state.conversation);
+    expect(view.state.honestyStored).toBe('off');
+
+    storedMode = 'track';
+    await report({ mode: 'track' });
+    expect(view.state.honestyStored).toBe('track');
+    expect(note()).toBe('');
+
+    const before = reads();
+    await report({ mode: 'track', unreviewed_count: 2 });
+    expect(reads()).toBe(before);
+
+    // The other direction: the value was removed, and the default "off" holds again.
+    storedMode = 'off';
+    await report({ mode: 'off' });
+    expect(view.state.honestyStored).toBe('off');
+    expect(note()).toBe('');
+
+    // The conversation chose its own mode and the stored one stays: the header still knows it.
+    await report({ mode: 'enforce' });
+    expect(view.state.honestyStored).toBe('off');
+    expect(note()).toBe('stored: off');
+    host.dispose();
   });
 
   it('answers honestyGraphGet with the graph of the attached session, or with the error', async () => {
