@@ -342,9 +342,12 @@ async def test_the_full_screen_clients_relay_access_lists_and_starts(tmp_path: P
         assert row.address.endswith(f"/session/{SESSION_ID}")
         # Through the relay the server's host counts, not this machine's.
         assert switch_refusal(row, None, admin.session_host()) == ""
-        wanted = SessionRequest(hostname="here", os_user="me", directory="/srv/p", kind="new")
+        wanted = SessionRequest(
+            hostname="here", os_user="me", directory="/srv/p", kind="new", harness="pydantic_ai"
+        )
         assert await admin.request_session(wanted, None) == SESSION_ID
         assert it.server.started[-1].directory == "/srv/p"
+        assert it.server.started[-1].harness == "pydantic_ai"
         it.server.refuse = "this server already runs 10 sessions"
         with pytest.raises(AdminFailed, match="already runs 10 sessions"):
             await admin.request_session(wanted, None)

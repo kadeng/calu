@@ -1135,6 +1135,7 @@ class RelayAdmin:
             "model": wanted.model,
             "effort": wanted.effort,
             "project": wanted.project,
+            "harness": wanted.harness,
         }
         result = await self._call("relay.start", params, RELAY_START_TIMEOUT_S)
         return str((result or {}).get("calu_session_id") or "")

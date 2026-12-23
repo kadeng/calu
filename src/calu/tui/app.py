@@ -3596,7 +3596,8 @@ class CaluApp(App[None]):
         (`client_os_user`): a client attached from another machine gets no answer and is told
         so. Through a relay, the relay's server files it for its own host and user
         (`RelayAdmin.request_session`). It carries the project, model and effort of the
-        attached session, so that the new session runs as this one does.
+        attached session, and for "new" also its harness, so that the new session runs as
+        this one does. A fork and a rewind run on the harness of their conversation anyway.
 
         Args:
             kind: "new" for a new conversation, "fork" for a copy of this one, "rewind" for a
@@ -3629,6 +3630,7 @@ class CaluApp(App[None]):
             effort=self.model.effort or None,
             project=self.model.project or None,
             label="calu attach",
+            harness=self.model.harness if kind == "new" else None,
         )
 
         def ask(problem: str = "") -> None:

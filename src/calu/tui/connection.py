@@ -42,6 +42,7 @@ from calu.attach import (
     REDIAL_DELAYS_S,
     REDIAL_FOR_S,
     closer,
+    place_after,
     unreachable,
 )
 from calu.controls import visible, visible_in
@@ -462,7 +463,7 @@ class Link:
                                     await self._snapshot(connection)
                     if connection.last_seq > after_seq:
                         reconnects = 0
-                    after_seq = connection.last_seq
+                    after_seq = place_after(connection.last_seq, connection.complete, after_seq)
                     again = connection.fell_behind or self._excused(connection)
                     broken = not again and connection.close_code in BROKEN_CODES
                     reason = connection.describe_close()
@@ -474,7 +475,8 @@ class Link:
                     or (connection.closed.is_set() and self._excused(connection))
                 )
                 if connection is not None and self._held is None:
-                    after_seq = max(after_seq, connection.last_seq)  # these were applied
+                    # The events of this connection were applied.
+                    after_seq = place_after(connection.last_seq, connection.complete, after_seq)
                 reason = str(error)
                 if connection is not None and connection.closed.is_set():
                     reason = connection.describe_close() or reason

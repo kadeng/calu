@@ -695,12 +695,16 @@ class Console:
                 "prompt": rest or None,
                 "model": snapshot.get("model"),
                 "project": snapshot.get("project"),
+                "harness": snapshot.get("harness"),
             }
             if command == "/fork":
                 if not snapshot.get("claude_session_id"):
                     say("[error] nothing to fork yet: the session has no Claude session id")
                     return
-                params.update(kind="fork", claude_session_id=snapshot["claude_session_id"])
+                # A conversation keeps its own harness, so the request names none.
+                params.update(
+                    kind="fork", claude_session_id=snapshot["claude_session_id"], harness=None
+                )
             say("[session] asked calu serve for the session …", flush=True)
             _hello, started = await relay_call(
                 relay.address, relay.token, "relay.start", params, 150.0
@@ -906,7 +910,7 @@ async def attach(
                             # a client that falls behind during the replay is closed while
                             # this request waits. That counts like falling behind afterwards.
                             # What it replayed is printed already, however it was closed.
-                            after_seq = place_after(client, after_seq)
+                            after_seq = place_after(client.last_seq, client.complete, after_seq)
                             gap = gap or not client.complete
                             if not (client.fell_behind and reconnects < MAX_RECONNECTS):
                                 raise
@@ -939,7 +943,7 @@ async def attach(
                         await first_set(quit_event, client.closed)
                         if client.last_seq > after_seq:
                             reconnects = 0
-                        after_seq = place_after(client, after_seq)
+                        after_seq = place_after(client.last_seq, client.complete, after_seq)
                         if quit_event.is_set():
                             break
                         if client.fell_behind and reconnects < MAX_RECONNECTS:
@@ -1021,18 +1025,22 @@ async def attach(
     return 0
 
 
-def place_after(client: ProtocolClient, after_seq: int) -> int:
+def place_after(last_seq: int, complete: bool, after_seq: int) -> int:
     """Return the sequence number to continue after once a connection has ended.
 
+    Both terminal clients use it.
+
     Args:
-        client: The ended connection, which had subscribed after `after_seq`.
+        last_seq: The last event the ended connection received; 0 if it received none.
+        complete: Whether the replay of that connection, which had subscribed after
+            `after_seq`, had no gap.
         after_seq: The place in the event stream before that connection.
 
     Returns:
         The last event the connection received. If it received none, the place stays, except
         after an incomplete replay: calu was restarted and counts from 1 again, so it is 0.
     """
-    return client.last_seq if client.last_seq or not client.complete else after_seq
+    return last_seq if last_seq or not complete else after_seq
 
 
 FELL_BEHIND = "[reconnecting] the session closed the connection because this client fell behind"

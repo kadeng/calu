@@ -937,3 +937,27 @@ async def test_an_unreachable_relay_is_printed_and_the_client_goes_on(
         capsys.readouterr().out
     )
     assert not con.quit.is_set() and con.switch_to is None
+
+
+@pytest.mark.parametrize(("command", "harness"), [("/new", "pydantic_ai"), ("/fork", None)])
+async def test_a_new_session_runs_on_the_harness_of_this_one(
+    monkeypatch, command: str, harness: str | None
+) -> None:
+    """`/new` names the harness the model belongs to; a fork keeps its conversation's own."""
+    asked: list[dict[str, Any]] = []
+
+    async def relay_call(_address: str, _token: str, _method: str, params: Any, *_: Any) -> Any:
+        asked.append(params)
+        return {}, {"calu_session_id": "s2"}
+
+    monkeypatch.setattr(attach, "relay_call", relay_call)
+    state = {
+        "claude_session_id": "c1",
+        "workspace": "/w",
+        "model": "fireworks:some-model",
+        "harness": "pydantic_ai",
+    }
+    con, _client = console({"state.get": state})
+    con.relay = RelayTarget("ws://127.0.0.1:8811", "t")
+    await con.line(command)
+    assert [(p["model"], p["harness"]) for p in asked] == [("fireworks:some-model", harness)]

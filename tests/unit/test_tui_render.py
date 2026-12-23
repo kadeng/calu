@@ -656,3 +656,20 @@ def test_the_honesty_page_says_why_every_file_counts_as_unreviewed() -> None:
     model = honesty_model(mode="track", unreviewed_all=True, baseline="4f2a9c1d07aa")
     page = plain(render.honesty_page(model, view()))
     assert failed in page and without not in page
+
+
+def test_units_to_judge_again_make_the_honesty_state_unclean() -> None:
+    """No mark, no unreviewed file, no review required: the units alone keep code from running."""
+    facts = {"mode": "enforce", "baseline": "4f2a9c1d07aa"}
+    units = ["src/a.py:load (uses src/b.py:read)", "src/c.py:Box.get (uses src/b.py:read)"]
+    model = honesty_model(**facts, recheck_count=3, recheck=units)
+    assert render.honesty_clean(model) is False
+    notes = [sentence for _, sentence in render.honesty_notes(model, DARK_PALETTE)]
+    assert notes == ["baseline 4f2a9c1d", "3 units to judge again"]
+    page = plain(render.honesty_page(model, view()))
+    assert "state     not clean" in page
+    start = page.index("TO JUDGE AGAIN (3)")
+    assert page[start + 2 : start + 5] == [f"  {units[0]}", f"  {units[1]}", "  and 1 more"]
+    clean = honesty_model(**facts)
+    assert render.honesty_clean(clean) is True
+    assert not any("JUDGE AGAIN" in line for line in plain(render.honesty_page(clean, view())))

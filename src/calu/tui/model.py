@@ -583,6 +583,11 @@ class Honesty:
     """True once more marks are open than `honesty.max_open_marks` allows."""
     review_running: bool = False
     """True while calu's honesty review judges the unreviewed files."""
+    recheck: list[str] = field(default_factory=list[str])
+    """Units to judge again, because a unit they use changed its contract, each as
+    "path:name (uses path:name)"; the session may send the first ones only."""
+    recheck_count: int = 0
+    """How many units are to be judged again (at least `len(recheck)`)."""
     worktrees: list[str] = field(default_factory=list[str])
     """The project's worktrees by name (`HonestyInfo.worktrees`), for `/trust <worktree> <ref>`;
     empty without worktrees or from a session that does not send them."""
@@ -595,7 +600,8 @@ def honesty_from(raw: dict[str, Any]) -> Honesty:
     spellings:
 
     - In the event: `baseline`, `baseline_source`, `unreviewed`, `unreviewed_count`,
-      `unreviewed_all`, `review_required`, `review_running` and `worktrees`.
+      `unreviewed_all`, `review_required`, `review_running`, `recheck`, `recheck_count` and
+      `worktrees`.
     - In a snapshot: the same names with the prefix `honesty_`, or one object `honesty` that
       holds them.
     - `baseline` is a commit id or an object with `commit_id` (or `commit`), `source` and
@@ -657,6 +663,13 @@ def honesty_from(raw: dict[str, Any]) -> Honesty:
         state.unreviewed_all = True
     state.review_required = field_of("review_required") is True
     state.review_running = field_of("review_running") is True
+    recheck = field_of("recheck")
+    if isinstance(recheck, list):
+        state.recheck = [str(unit) for unit in recheck]
+    count = field_of("recheck_count")
+    if isinstance(count, int) and not isinstance(count, bool):
+        state.recheck_count = count
+    state.recheck_count = max(state.recheck_count, len(state.recheck))
     worktrees = field_of("worktrees")
     if isinstance(worktrees, list):
         state.worktrees = [str(name) for name in worktrees if isinstance(name, str) and name]
@@ -1012,6 +1025,9 @@ class SessionModel:
         self.agent_name = "Claude"
         """What the session's coding agent is called (`Harness.agent_name`), for the texts of
         this client."""
+        self.harness: str | None = None
+        """The harness the session runs on (`SessionSnapshot.harness`); None while unknown, or
+        if the session does not name it."""
         self.model_name: str | None = None
         self.effort: str | None = None
         self.claude_session_id: str | None = None
@@ -1336,11 +1352,11 @@ class SessionModel:
         """Take over the result of `state.get`.
 
         The snapshot replaces these values: state, ids, workspace, project, the coding agent's
-        name, model, effort, permission mode, queue, switches, honesty state, usage limits and
-        the status bar. The subagents it lists are added or updated; an agent it does not list
-        stays as it is. An open escalation the model does not know yet becomes a decision (with
-        a step block if its tool call was never seen). A decision the snapshot no longer lists
-        ended while this client was away; it is closed as "resolved".
+        name, harness, model, effort, permission mode, queue, switches, honesty state, usage
+        limits and the status bar. The subagents it lists are added or updated; an agent it
+        does not list stays as it is. An open escalation the model does not know yet becomes
+        a decision (with a step block if its tool call was never seen). A decision the
+        snapshot no longer lists ended while this client was away; it is closed as "resolved".
 
         Args:
             raw: The snapshot as the session returned it.
@@ -1361,6 +1377,7 @@ class SessionModel:
         self.workspace = snapshot.workspace
         self.project = snapshot.project
         self.agent_name = snapshot.agent_name
+        self.harness = snapshot.harness if "harness" in raw else None
         self.model_name = snapshot.model
         self.effort = snapshot.effort
         self.claude_session_id = snapshot.claude_session_id

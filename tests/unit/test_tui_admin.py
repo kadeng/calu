@@ -1209,3 +1209,42 @@ async def test_a_click_selects_the_checker_on_that_line() -> None:
         await run.pilot.click("#checkers-list", offset=(4, 0))
         await run.pilot.pause()
         assert (screen.current or {})["name"] == names[1]
+
+
+@pytest.mark.parametrize(
+    ("command_line", "harness"),
+    [("/new", "pydantic_ai"), ("/fork", None), ("/rewind 2", None)],
+)
+async def test_a_new_session_is_asked_for_on_the_harness_of_this_one(
+    command_line: str, harness: str | None
+) -> None:
+    """The model's name belongs to the harness. A conversation keeps its own harness, so a
+    fork and a rewind name none."""
+    session = FakeSession()
+    session.model = "fireworks:some-model"
+    snapshot = session.snapshot
+    session.snapshot = lambda: {**snapshot(), "harness": "pydantic_ai"}  # type: ignore[method-assign]
+    access = FakeAdmin(session)
+    async with running("simple_turn", session=session, admin=access) as run:
+        await command(run, command_line)
+        await run.pilot.pause()
+        (wanted,) = access.requests
+        assert (wanted.model, wanted.harness) == ("fireworks:some-model", harness)
+
+
+def test_a_session_that_names_no_harness_is_not_taken_for_claude_code() -> None:
+    model = SessionModel()
+    raw = FakeSession().snapshot()
+    model.load_snapshot(raw)
+    assert model.harness is None
+    model.load_snapshot({**raw, "harness": "antigravity"})
+    assert model.harness == "antigravity"
+
+
+def test_the_units_to_judge_again_are_read_and_counted() -> None:
+    state = honesty_from({"recheck": ["a.py:f (uses b.py:g)"], "recheck_count": 30})
+    assert (state.recheck, state.recheck_count) == (["a.py:f (uses b.py:g)"], 30)
+    listed = honesty_from({"honesty": {"recheck": ["a.py:f", "a.py:h"]}})
+    assert listed.recheck_count == 2
+    odd = honesty_from({"recheck": "all", "recheck_count": True})
+    assert (odd.recheck, odd.recheck_count) == ([], 0)

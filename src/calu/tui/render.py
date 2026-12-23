@@ -2213,10 +2213,10 @@ def honesty_notes(model: SessionModel, palette: Palette) -> list[tuple[str, str]
         palette: Colours.
 
     Returns:
-        `(style, sentence)` per fact: the baseline, the unreviewed files, a required or
-        running review. Empty for a session that reports mode and marks only. With the mode
-        "off" the session computes none of these facts except whether a review still runs, so
-        only a running review is named.
+        `(style, sentence)` per fact: the baseline, the unreviewed files, the units to judge
+        again, a required or running review. Empty for a session that reports mode and marks
+        only. With the mode "off" the session computes none of these facts except whether a
+        review still runs, so only a running review is named.
     """
     state = model.honesty
     if not state.reported:
@@ -2235,6 +2235,9 @@ def honesty_notes(model: SessionModel, palette: Palette) -> list[tuple[str, str]
     elif state.unreviewed_count:
         plural = "s" if state.unreviewed_count != 1 else ""
         notes.append((palette.orange, f"{state.unreviewed_count} unreviewed file{plural}"))
+    if state.recheck_count:
+        plural = "s" if state.recheck_count != 1 else ""
+        notes.append((palette.orange, f"{state.recheck_count} unit{plural} to judge again"))
     if state.review_required and not running:
         notes.append((palette.orange, "review required · /honesty-review"))
     return notes + running
@@ -2249,8 +2252,8 @@ def honesty_clean(model: SessionModel) -> bool | None:
     Returns:
         None if the session reports mode and marks only (then only the marks are known), and
         with the mode "off", in which the session computes no state.
-        Otherwise True if there is a baseline, no open mark, no unreviewed file and no
-        review is required.
+        Otherwise True if there is a baseline, no open mark, no unreviewed file, no unit to
+        judge again and no review is required.
     """
     state = model.honesty
     if not state.reported or model.honesty_mode == "off":
@@ -2260,12 +2263,13 @@ def honesty_clean(model: SessionModel) -> bool | None:
         and not model.marks
         and not state.unreviewed_count
         and not state.unreviewed_all
+        and not state.recheck_count
         and not state.review_required
     )
 
 
 def honesty_page(model: SessionModel, view: View) -> list[Text]:
-    """Render the honesty page: mode, state, baseline, marks, unreviewed files, review, commands.
+    """Render the honesty page: mode, state, baseline, review, marks, files, units, commands.
 
     Args:
         model: The session model.
@@ -2273,7 +2277,8 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
 
     Returns:
         The lines of the page. The baseline, the unreviewed files and the review are listed
-        only for a session that reports them; for another one the page says so. With the mode
+        only for a session that reports them; for another one the page says so. The units to
+        judge again have a part of the page while there are any. With the mode
         "off" the page has the mode, a review that still runs, the marks if there are any, and
         the commands.
     """
@@ -2372,6 +2377,13 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
             lines.append(Text(f"  and {more} more", palette.muted))
         if state.unreviewed_problem:
             lines.append(Text("  " + cut(state.unreviewed_problem, width - 2), palette.red))
+    if clean is not None and state.recheck_count:
+        lines += [Text(""), Text(f"TO JUDGE AGAIN ({state.recheck_count})", f"bold {palette.fg}")]
+        lines.append(Text("  a unit they use changed its signature or doc comment", palette.muted))
+        lines += [Text("  " + cut(unit, width - 2), palette.fg) for unit in state.recheck]
+        more = state.recheck_count - len(state.recheck)
+        if more > 0:
+            lines.append(Text(f"  and {more} more", palette.muted))
 
     commands = (
         ("t", "/trust [worktree] [commit or branch]", "certify a commit, after a yes (t: HEAD)"),
