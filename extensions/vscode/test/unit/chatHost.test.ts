@@ -76,6 +76,8 @@ interface Script {
   inputs: (string | undefined)[];
   /** Index of the coding agent to choose; without it the choice is cancelled. */
   agent?: number;
+  /** The conversation whose Fork button is used in the session picker; without it the pick is cancelled. */
+  forkOf?: string;
   asked: string[];
 }
 
@@ -105,7 +107,7 @@ function fakeUi(script: Script): HostUi & SessionsUi {
     handle: async () => undefined,
     error: () => undefined,
     info: () => undefined,
-    pickSession: async () => undefined,
+    pickSession: async () => (script.forkOf ? { choice: { kind: 'stored', claudeSessionId: script.forkOf }, fork: true } : undefined),
     pickAgent: async (agents) => {
       script.asked.push(...agents.map((a) => `${a.name} · ${a.model}`));
       return agents[script.agent ?? agents.length];
@@ -718,6 +720,23 @@ describe('ChatHost', () => {
     expect(script.asked).toEqual(['calu: take up the conversation C9?']);
     expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C9' });
     host.dispose();
+  });
+
+  it("names a fork made with the picker's Fork button, and cuts it before the turn that was typed", async () => {
+    const answers = {
+      'ide.initialize': () => ({ bridge_version: '1', protocol_version: undefined, workspace: '/home/me/demo' }),
+      'ide.start': () => ({ ...ATTACH, session_id: 's2' }),
+    };
+    const whole = await started(answers, { forkOf: 'C7', inputs: [''] });
+    await whole.host.sessions.pick();
+    expect(whole.bridge.last('ide.start')).toEqual({ kind: 'fork', claude_session_id: 'C7', name: 'fork of demo' });
+    whole.host.dispose();
+
+    // `ide.start` refuses `fork_before_turn` with any kind but "resume".
+    const cut = await started(answers, { forkOf: 'C7', inputs: [' 3 '] });
+    await cut.host.sessions.pick();
+    expect(cut.bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C7', fork_before_turn: 3, name: 'fork of demo' });
+    cut.host.dispose();
   });
 
   it('/start asks first while the attached session runs, and needs a conversation', async () => {
