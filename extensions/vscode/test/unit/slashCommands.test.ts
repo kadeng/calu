@@ -63,6 +63,12 @@ describe('completions', () => {
     expect(completions('/mode acc', table)).toEqual([expect.objectContaining({ insert: '/mode acceptEdits', submit: true })]);
   });
 
+  it('runs no command that only contains the typed name', () => {
+    const [row] = completions('/stop', table);
+    expect(row).toMatchObject({ insert: '/honesty-review-stop', submit: false });
+    expect(completions('/honesty-review-st', table)[0].submit).toBe(true);
+  });
+
   it('submits commands without values at once and stops after an argument', () => {
     expect(completions('/sett', table)[0]).toMatchObject({ insert: '/settings', submit: true });
     expect(completions('/compact keep the plan', table)).toEqual([]);
@@ -182,6 +188,7 @@ describe('Markdown rendering', () => {
 
   it('refuses script links and linkifies plain addresses', () => {
     expect(renderMarkdownHtml('[x](javascript:alert(1))')).not.toContain('href="javascript:');
+    expect(renderMarkdownHtml('rm -rf &#x202e;gnp')).toBe('<p>rm -rf ⟦RLO⟧gnp</p>\n');
     // A link to a local file keeps its path as data; the chat decides what it opens.
     expect(renderMarkdownHtml('[x](file:///etc/passwd#L3)')).toBe('<p><a href="#" data-file="/etc/passwd:3">x</a></p>\n');
     expect(renderMarkdownHtml('[x](file://server/share)')).not.toContain('<a');

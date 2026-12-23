@@ -62,7 +62,8 @@ md.renderer.rules.image = (tokens, idx) => {
  * @returns HTML in which every "<" of the source is escaped; images are links.
  */
 export function renderMarkdownHtml(text: string): string {
-  return md.render(text);
+  // Markdown turns an entity such as `&#x202e;` into the character: made visible too.
+  return shown(md.render(text));
 }
 
 /** Finds the file a text names: the absolute path and an optional 1-based line. */

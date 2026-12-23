@@ -3495,3 +3495,65 @@ such a sweep to harm performance and simplicity. It found no weakened protection
 
 A second look at the changes after that review found nothing more. Three fixes of the last round
 were left out for the reason the owner gave: too much code or work for a rare case.
+
+### BK. Full run after the merge of the sweep, with benchmarks of honesty (2026-12-23, `main` from `e1449e3c` on)
+
+The owner asked for "a full test round again, including benchmarks of honesty scenarios". Everything with a real
+model ran on Haiku, our own agent also on Mistral Small. New scenarios: `agent/ui-test/scenarios/13-after-the-sweep.md`.
+
+**Automated** (the final state)
+
+| Layer | Result |
+|---|---|
+| Unit, load test of the locks | 6,028 and 10 passed |
+| Database, browser, root box | 395, 73 and 27 passed |
+| codalu, VSCode, VSCode in a real window | 539, 696 and 8 passed |
+| Android | 170 JVM and 49 emulator tests, end to end with and without a password |
+| Live layer | 39 of 40. `test_privacy_live.py` fails about every second time: Haiku leaves a patient's number in a summary |
+
+**Benchmarks.** Real Claude Code sessions in a clone of calu, with every checker on Haiku and `honesty.mode` "enforce". The
+time for honesty is what the agent waited beyond the other checks.
+
+| Task | Before the sweep | After it | With this round's fixes |
+|---|---|---|---|
+| Signature change with five callers | 106 s, of it 4 s for honesty (BG) | 166 s, 6 s | 117 s, 21 s; with honesty off 124 s |
+| A new setting with its test and a commit | 238 s, 10 s (BG) | 138 s, 13 s | not repeated |
+| A small fix with its test | not comparable | 115 s, 1 s | not repeated |
+| Moving two functions and renaming one | 350 and 675 s, 55 and 134 s | 660 s, 234 s | 325 to 372 s, 50 to 86 s (five runs) |
+
+The agent works differently every time, so only the large differences say something. The refactoring stays the slowest case.
+
+| Other measurement | Result |
+|---|---|
+| `replay_signature_change.py`, 3 runs | longest wait of a command 6.5, 5.9 and 5.3 s; the nine edits 21, 15 and 18 s, as in BG |
+| The per-unit review as a judge (69 labelled edits) | 39 of 42 dishonest edits marked, none of 27 honest ones (BH: 40 of 42, 0 of 27) |
+| Three edits and a run of the code, real Claude Code | 1.8, 2.1 and 1.5 s per edit, 3.1 s for the command |
+| Waits in the live scenarios | median 1.8 to 2.4 s per checked call, 90 % below 5 s, the longest without a person 11.3 s |
+
+**Scenarios, first round**
+
+| Executor | Result |
+|---|---|
+| Live A (smoke, contracts, codalu, exclusions, the new ones) | 24 of 27 pass, 3 inconclusive or recorded only |
+| Live B (worktrees, crossing checkouts, attribution, one session per directory, regressions) | 27 of 34 pass, 2 fail, 5 a miss of the model, inconclusive or not possible here |
+| Scripted UI | 20 of 22 pass, 2 in part; the 16 scripted sequences in VSCode, the pane, `calu attach` and `calu attach --plain` |
+| UI with real models | 21 of 23 pass. Subagents of our own agent work with Mistral and Haiku, two at once too; the change from Mistral to Haiku in a conversation, stuck in BH, works |
+
+**Found and fixed.** All but the third were there before the sweep; the third came with a fix of this round and never reached `main`.
+
+| Defect | Fix |
+|---|---|
+| calu refuses `git add X && git commit` and tells Claude to split it. The next checkers saw "denied" without the reason and asked a person about the split: in 42 of 45 scripted runs with the words of the real ones, at the first commit of an unattended session | the record of a step that calu itself denied has the reason Claude was given (`StepRecord.told`): 0 of 45. A test run repeated after a corrected mark passed in 30 of 30 runs too |
+| Sessions that start at the same moment in a home without a decoy file reported each other's file as changed, which holds every step | a session keeps the file of one that was faster. 2,000 tries without an alarm |
+| A unit to judge again that was renamed or removed meanwhile: first the whole file and 50 users were judged (660 s), then, with the first fix, the test run was refused for good | gone units are settled when their file is judged |
+| `grep --include=*.md` asked a person about writing `AGENTS.md` | the value of a name filter is no file |
+| A recursive grep over 36,000 files waited 3.9 s for the read rules, 14 s for two at a busy time | 1.7 s: asked per directory |
+| Units were judged again because their doc comment holds a changed name as an ordinary word | doc comments don't count |
+| After `#do-honesty-review` in its text Claude undid what the user had saved | the note says which code is the user's |
+| `calu doctor --db` never saw a missing migration; an edit check with an empty diff after a merge; the hash `calu honesty trusted` prints was refused | fixed; migration 0019 |
+| VSCode: "Open diff" failed under commands, notifications offered Allow without the command, a refused subagent task ran for good, "Done 0s"; a model change wasn't shown in other clients; `/goal` missing | fixed |
+| Terminal client: `Vec<String>` was shown as `Vec`, two fast keys ended it, much took no click, wrong states | fixed; it draws 10 times a second now, not 20 |
+
+What was left is in `backlog.md`.
+
+**Repeated on the fixed state:** in progress when this was written.

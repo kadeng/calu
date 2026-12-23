@@ -73,7 +73,7 @@ function notifiedStep(card: EscalationView): { text: string; whole: boolean } {
   const plain = (text: string): string => short(text).replace(/\]\(/g, '] (');
   const shown = plain(step);
   const reason = plain(card.reason);
-  const whole = command !== undefined && shown === command && !/\p{C}/u.test(command) && Object.keys(card.toolInput).every((key) => COMMAND_FIELDS.includes(key)) && !reason.endsWith('…');
+  const whole = command !== undefined && shown === short(command) && !/[\p{C}\u2028\u2029]/u.test(command) && command.length <= MAX_NOTIFIED_COMMAND && Object.keys(card.toolInput).every((key) => COMMAND_FIELDS.includes(key)) && !reason.endsWith('…');
   return { text: `${shown ? `${card.toolName}: ${shown}` : card.toolName}${reason ? ` — ${reason}` : ''}`, whole };
 }
 

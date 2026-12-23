@@ -185,7 +185,8 @@ export function completions(text: string, commands: readonly SlashCommand[]): Co
       description: c.description,
       kind: c.source,
       insert: c.values.length > 0 ? `/${c.name} ` : `/${c.name}`,
-      submit: c.values.length === 0,
+      // A name that only contains the text is a guess: `/stop` must not run `/honesty-review-stop`.
+      submit: c.values.length === 0 && c.name.toLowerCase().startsWith(m[1].toLowerCase()),
     }));
   }
   const cmd = commands.find((c) => c.name === m[1]);
