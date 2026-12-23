@@ -32,9 +32,14 @@ describe('package.json', () => {
   });
 
   it('declares the ARC view in a panel container of its own, apart from the chat', () => {
-    expect(manifest.contributes.viewsContainers.panel).toEqual([{ id: 'calu-arc', title: 'Calu-ARC', icon: 'media/icon.svg' }]);
+    expect(manifest.contributes.viewsContainers.panel[0]).toEqual({ id: 'calu-arc', title: 'Calu-ARC', icon: 'media/icon.svg' });
     expect(manifest.contributes.views['calu-arc']).toEqual([{ type: 'webview', id: 'calu.arc', name: 'Channels' }]);
     expect(Object.keys(manifest.contributes.viewsContainers).sort()).toEqual(['panel', 'secondarySidebar']);
+  });
+
+  it('keeps the callers view hidden until something was asked', () => {
+    expect(manifest.contributes.viewsContainers.panel[1]).toEqual({ id: 'calu-callers', title: 'Codalu', icon: '$(references)' });
+    expect(manifest.contributes.views['calu-callers']).toEqual([{ id: 'calu.callers', name: 'Callers and Callees', when: 'calu.callersAsked' }]);
   });
 
   it('binds the comment command to ctrl+alt+k / cmd+alt+k in text editors', () => {

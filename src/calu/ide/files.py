@@ -133,6 +133,7 @@ CAPABILITIES = (
     "arc",
     "start.directory",
     "git",
+    "codalu",
 )
 """What `ide.initialize` lists; a result without the list is a bridge without these.
 "question": the bridge answers code questions (`ide.question.*`, `calu.ide.question`).
@@ -141,7 +142,8 @@ CAPABILITIES = (
 ARC's chat channels (`ide.arc.*`, `calu.ide.arcview`). "start.directory": `ide.start` takes
 a `directory`; a bridge without it starts every session in its own workspace, whatever the
 request names. "git": it shows commits and diffs of the attached session's project and takes
-comments on their lines (`ide.git.*`, `calu.ide.reviewview`)."""
+comments on their lines (`ide.git.*`, `calu.ide.reviewview`). "codalu": it names the callers
+and the callees of the code at a line (`ide.codalu.uses`, `calu.ide.callersview`)."""
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DRIVE = re.compile(r"[A-Za-z]:")

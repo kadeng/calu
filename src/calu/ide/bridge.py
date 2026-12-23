@@ -32,6 +32,10 @@
                                                           │     them, for a client without the
                                                           │     files
                                                           │
+          ide.codalu.uses ────────────────────────────────┼─► CallersView (calu.ide.callersview):
+                                                          │     the callers and callees of the
+                                                          │     code at a line
+                                                          │
           ide.arc.* ──────────────────────────────────────┴─► ArcIde (calu.ide.arcview): ARC's
                                                                 chat channels for the editor's
                                                                 ARC view, with the user login
@@ -64,6 +68,7 @@ from typing import Any
 
 import anyio
 import psycopg
+from pydantic import ValidationError
 
 from calu import (
     __version__,
@@ -85,6 +90,7 @@ from calu.harness.choices import choices_in
 from calu.ide import database
 from calu.ide.access import INVALID_PARAMS, NEEDS_PASSWORD, NO_DATABASE, Access
 from calu.ide.arcview import ArcIde
+from calu.ide.callersview import CallersView
 from calu.ide.database import NO_SESSION, SEVERAL_SESSIONS
 from calu.ide.files import CAPABILITIES
 from calu.ide.filesync import FileSync
@@ -102,8 +108,8 @@ from calu.protocol.client import (
 )
 from calu.protocol.messages import PROTOCOL_VERSION
 from calu.session_requests import SessionRequest
-from calu.store.config import ConfigStore
-from calu.store.projects import project_for_directory
+from calu.store.config import ConfigStore, UnknownProject
+from calu.store.projects import AmbiguousProject, project_for_directory
 from calu.web.settings import _lookup
 
 log = logging.getLogger(__name__)
@@ -361,12 +367,15 @@ class Bridge:
         """ARC's chat channels for the editor's ARC view (`ide.arc.*`)."""
         self.review = ReviewView(self._session_directory, self._request)
         """Commits, diffs and comments on them for a client without the files (`ide.git.*`)."""
+        self.callers = CallersView(self.workspace, self._codalu_binary, tasks)
+        """The callers and callees of the code at a line (`ide.codalu.uses`)."""
         self._handlers: dict[str, Handler] = {
             **self.files.handlers,
             **self.questions.handlers,
             **self.herd.handlers,
             **self.arc.handlers,
             **self.review.handlers,
+            **self.callers.handlers,
             "ide.ping": self._ping,
             "ide.initialize": self._initialize,
             "ide.status": self._status,
@@ -448,11 +457,12 @@ class Bridge:
         Side effects: revokes a minted token; removes the temporary files of uploads that
         were still open and stops the file watcher; ends the read-only sessions of the code
         questions; stops the watch of the open escalations (`HerdView.close`); deletes the
-        snapshots of a review (`ReviewView.close`); closes the
+        snapshots of a review (`ReviewView.close`); stops the bridge's codalu; closes the
         database connection the bridge kept (`Access.close`).
         """
         await self.herd.close()
         await self.review.close()
+        await self.callers.close()
         await self.questions.close()
         await self.files.close()
         await self.access.close()
@@ -1013,6 +1023,33 @@ class Bridge:
             }
 
         return await self.access.read(work, _password(params))
+
+    async def _codalu_binary(self) -> str:
+        """Read `honesty.codalu.binary` for the workspace's project.
+
+        Returns:
+            The setting; "" (calu's own program) if the database or the setting cannot be read,
+            for example because the login needs a password: finding callers needs no database.
+        """
+
+        async def work(db: Db) -> str:
+            """Read the setting.
+
+            Args:
+                db: The connection.
+
+            Returns:
+                Its value.
+            """
+            project = await project_for_directory(db, self.workspace, self.hostname)
+            settings = await ConfigStore(db, self.workspace, project).load()
+            return settings.config.honesty.codalu.binary
+
+        try:
+            return await self.access.read(work, start_local=False)
+        except (RpcError, AmbiguousProject, UnknownProject, ValidationError) as exc:
+            log.info("codalu's program is calu's own; the setting was not read: %s", exc)
+            return ""
 
     async def _start(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.start`: ask the running `calu serve` for a session and attach to it.

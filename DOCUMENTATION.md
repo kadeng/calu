@@ -1464,6 +1464,40 @@ you, it shows their number, for example "calu: 2 waiting".
 [extensions/vscode/README.md](extensions/vscode/README.md) describes the chat in detail
 (connection loss, server restarts, rewinding from a message).
 
+#### Callers and callees
+
+You want to change a function and need to know what depends on it. Right-click it in VSCode and
+choose **Show Callers and Callees (Codalu)**. The panel "Codalu" then shows, for the innermost
+function, method or class around the cursor:
+
+```
+Store.save · shop/store.py:4
+▾ Callers (2)
+  ▾ keep       shop/jobs.py:9    store.save(record)
+      nightly  shop/jobs.py:17   return keep(opened(path), None, json.loads("{}"))
+    keep       shop/jobs.py:11   store.save(record)
+▸ Unclear (2)
+  Callees (0)
+▸ Not resolved (2)
+```
+
+| Group | What it lists |
+|---|---|
+| Callers | the places that use it. A caller opens to its own callers, and so on |
+| Unclear | places where codalu can't tell, such as `other.save(record)` on a value without a type. Look at them before you rely on the list |
+| Callees | the functions, methods and classes of the project that it uses; each opens to its own callees |
+| Not resolved | what it uses from outside the project, or on a value whose type the code doesn't show |
+
+- codalu reads Python, TypeScript, JavaScript and Rust. The entry is missing in the menu of other
+  files.
+- It needs neither a session nor `calu serve`, and no model is asked. Text you haven't saved yet
+  counts.
+- The first question reads the whole checkout, which takes a few seconds in a large one. The next
+  ones take about a second. codalu stops 10 minutes after the last question.
+- A line at the end says when codalu could not read a file, because a caller in it would be
+  missing.
+- `calu doctor DIRECTORY` says whether the codalu program is installed. `calu upgrade` builds it.
+
 #### Questions about code: a session that can only read
 
 **calu: Ask Claude About This** does not go to the session in the chat. The editor bridge

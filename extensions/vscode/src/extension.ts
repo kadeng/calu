@@ -41,6 +41,7 @@ import { watchSaves } from './humanDiffs';
 import { runItemAction } from './itemActions';
 import { PaneGroup, type Pane } from './paneGroup';
 import type { EditDiff, FileRead } from './protocol.generated';
+import { CallersView } from './callers';
 import { QuestionThreads, readQuestionSettings } from './question';
 import { vscodeInput } from './sessions';
 import { SettingsPanel } from './settingsPanel';
@@ -581,6 +582,12 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     log: (line) => output.appendLine(line),
   });
 
+  // "Show Callers and Callees" asks codalu through the bridge of the file's folder.
+  const callers = new CallersView((uri) => {
+    const pane = panes.paneOf(uri);
+    return pane?.folder ? pane.bridge : undefined;
+  });
+
   // ARC shows the chat channels of agents and people in a panel of their own, through the bridge
   // of the folder whose chat is in front (`arc/arcView.ts`).
   const arc = new ArcViewProvider(context.extensionUri, () => (panes.front.folder ? panes.front.bridge : undefined));
@@ -662,6 +669,8 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
       if (sent) pane.host.commentSent(sent.result.comment);
       return sent;
     }),
+    callers,
+    command('calu.showCallers', () => callers.show()),
     questions,
     command('calu.askAboutCode', () => questions.askAboutSelection()),
     // VSCode calls these from a question thread: with the thread's reply, or with the thread.

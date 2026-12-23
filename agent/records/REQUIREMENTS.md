@@ -1475,6 +1475,9 @@ broken down or extended. Derived requirements and design decisions belong in
     frequently fixed low level concerns and corner cases while badly affecting higher level concerns
     like performance, simplicity, modularity and the like. Gemini Neon is good at seeing the forest,
     not just the trees."
+135. Callers in VSCode (stated 2026-12-23): "Can you add a Codalu VSCode feature that searches for
+    callers and callers of the function/unit at the cursor, should be available as right click
+    action."
 
 ## Soft goals and priorities
 

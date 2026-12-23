@@ -27,6 +27,7 @@ import type {
   SessionSnapshot,
 } from './protocol.generated';
 import type { ArcLineResult, ArcSnapshot } from './shared/arc';
+import type { IdeCodaluUsesParams, IdeCodaluUsesResult } from './shared/callers';
 
 // ------------------------------------------------------------------ error codes
 
@@ -74,6 +75,8 @@ export const BridgeError = {
   QUESTION_STOPPED: -32021,
   /** `ide.question.ask`: the thread's last question has no answer yet. */
   QUESTION_BUSY: -32022,
+  /** `ide.codalu.uses`: codalu is not installed, does not read the file, or no unit is at the line. */
+  CODALU_FAILED: -32050,
   /** JSON-RPC's code for a method the bridge does not have (an older calu). */
   METHOD_NOT_FOUND: -32601,
 } as const;
@@ -495,6 +498,8 @@ export interface BridgeRequestParams {
   'ide.question.stop': { question_id: string };
   /** Ends a thread's session. */
   'ide.question.close': { question_id: string };
+  /** Who uses the function, method or class around a line, and what it uses (codalu). */
+  'ide.codalu.uses': IdeCodaluUsesParams;
   /** ARC's chat channels: what the ARC view shows; `channel` chooses the one in view. */
   'ide.arc.snapshot': { channel?: string } & WithPassword;
   /** ARC: a line the person typed in the view, carried out as `calu arc` would. */
@@ -538,6 +543,7 @@ export interface BridgeRequestResults {
   'ide.question.stop': Record<string, never>;
   'ide.question.close': Record<string, never>;
   'ide.question.lookup_result': Record<string, never>;
+  'ide.codalu.uses': IdeCodaluUsesResult;
   'ide.arc.snapshot': ArcSnapshot;
   'ide.arc.line': ArcLineResult;
   'ide.shutdown': Record<string, never>;

@@ -3505,9 +3505,9 @@ model ran on Haiku, our own agent also on Mistral Small. New scenarios: `agent/u
 
 | Layer | Result |
 |---|---|
-| Unit, load test of the locks | 6,028 and 10 passed |
+| Unit, load test of the locks | 6,070 and 10 passed |
 | Database, browser, root box | 395, 73 and 27 passed |
-| codalu, VSCode, VSCode in a real window | 539, 696 and 8 passed |
+| codalu, VSCode, VSCode in a real window | 539, 704 and 10 passed |
 | Android | 170 JVM and 49 emulator tests, end to end with and without a password |
 | Live layer | 39 of 40. `test_privacy_live.py` fails about every second time: Haiku leaves a patient's number in a summary |
 
@@ -3556,4 +3556,27 @@ The agent works differently every time, so only the large differences say someth
 
 What was left is in `backlog.md`.
 
-**Repeated on the fixed state:** in progress when this was written.
+**Repeated on the fixed state.** Two executors ran the failed cases again (`1a6e0987`). Live: 11 of 12 pass, `git add &&
+git commit` 10 of 10 without a question. UI: 7 of the 12 defects fixed, 3 left on purpose, the five basic sequences pass in
+all four clients. Gemini Neon's review of the fixes gave seven points, all handled (`992ff17b`); the important one is that a
+later checker sees only the reasons of calu's own denials, never a checker model's words. What the repetition found:
+
+| Defect | Fix |
+|---|---|
+| A checker denied a test run for a mark that the review had closed, in 9 of 18 sessions: it read calu's earlier refusal | a refusal for the honesty state is not repeated to later checkers. 1 of 9 sessions afterwards (31 runs of code); there the review ended while the check ran. The commit split stays fixed, 6 of 6 |
+| `calu serve` at its limit ended sessions that were about to start | it ends one that really stopped |
+| Terminal client: `/level` and two Enter switched the checkers off; "aardvark" allowed a step; a resumed conversation was lost; its own `/shutdown` left the old state; one click declined a question | fixed |
+| VSCode: `/stop` and Enter ran `/honesty-review-stop`; an entity in Markdown reversed text | fixed |
+
+**The session traces and the recording of the user's own edits**, tested because they had not worked for the owner:
+
+| Tried | Result |
+|---|---|
+| A save in VSCode after typing, and after one single edit (a deleted line) | the first was recorded without its first letter, the second **not at all**: VSCode reports the first edit of a saved file while it still calls the file saved. Fixed, and tested in a real VSCode (typing, one edit, an edit after a revert) |
+| Both switched on in the settings of VSCode while a session runs | works: the diff, and a trace with the note that it starts in the middle |
+| A real Claude Code with traces, `honesty.mode` "off" | the trace was right, with a key and a mail address redacted. But calu checked its own trace file as a change of Claude's command, told Claude, and asked a person. Fixed: one turn, no question |
+| The trace can't start, or its redaction fails | was only in calu's log. The chat says it now |
+| Searching the settings for "own edits" | found nothing; the section has that name now |
+
+**Callers and callees in VSCode** (requirement 135): tried in the desktop with the right click, opening callers of callers, a
+click on a row, a line outside every function. In calu's own repository the first answer takes 6 s, the next 0.5 to 1 s.

@@ -46,6 +46,11 @@
           "id": "calu-arc",
           "title": "Calu-ARC",
           "icon": "media/icon.svg"
+        },
+        {
+          "id": "calu-callers",
+          "title": "Codalu",
+          "icon": "$(references)"
         }
       ]
     },
@@ -62,6 +67,13 @@
           "type": "webview",
           "id": "calu.arc",
           "name": "Channels"
+        }
+      ],
+      "calu-callers": [
+        {
+          "id": "calu.callers",
+          "name": "Callers and Callees",
+          "when": "calu.callersAsked"
         }
       ]
     },
@@ -143,6 +155,12 @@
         "title": "Add Comment for Claude",
         "category": "calu",
         "icon": "$(comment)"
+      },
+      {
+        "command": "calu.showCallers",
+        "title": "Show Callers and Callees (Codalu)",
+        "category": "calu",
+        "icon": "$(references)"
       },
       {
         "command": "calu.askAboutCode",
@@ -280,6 +298,11 @@
           "command": "calu.askAboutCode",
           "when": "editorTextFocus && resourceScheme == file",
           "group": "9_calu@0"
+        },
+        {
+          "command": "calu.showCallers",
+          "when": "editorTextFocus && resourceScheme == file && resourceExtname =~ /^\\.(pyi?|[cm]?[jt]s|[jt]sx|rs)$/",
+          "group": "9_calu@3"
         },
         {
           "command": "calu.addComment",

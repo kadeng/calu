@@ -10,6 +10,7 @@
 //   chat view       the webview resolves and reports the state it rendered
 //   attach          the link is attached, the session has its id, the status bar says idle
 //   own saves       a save after one edit, and after typing, is recorded from the saved text on
+//   callers         without a codalu program the request is refused with the reason
 //   turn 1          "hello": text, `ls` (PASS), an escalated `git push` -> Allow -> text
 //   held steps      a `step.held` event marks the step in the reducer the webview shares
 //   status bar      "calu: N waiting" while the card is open, "calu: idle" after the turn
@@ -123,7 +124,7 @@ suite('calu extension', function () {
 
   test('activates and registers its commands', async () => {
     const commands = await vscode.commands.getCommands(true);
-    for (const id of ['calu.openChat', 'calu.newSession', 'calu.attach', 'calu.openSettings', 'calu.restartBridge', 'calu.showCheckerContext']) {
+    for (const id of ['calu.openChat', 'calu.newSession', 'calu.attach', 'calu.openSettings', 'calu.restartBridge', 'calu.showCheckerContext', 'calu.showCallers']) {
       assert.ok(commands.includes(id), `command ${id} is missing`);
     }
   });
@@ -187,6 +188,14 @@ suite('calu extension', function () {
     assert.ok(await document.save());
     const third = await waitFor('the third record', () => (recorded().length > second.length ? recorded() : undefined));
     assert.deepEqual(changes(third.slice(second.length)).sort(), ['-# ab', '-# one']);
+  });
+
+  test('callers and callees: the command asks the bridge and says what codalu cannot do', async () => {
+    const hello = await api.bridge.ensureStarted();
+    assert.ok(hello.capabilities?.includes('codalu'));
+    const greeter = path.join(vscode.workspace.workspaceFolders![0].uri.fsPath, 'greeter.py');
+    // The test image has no codalu program: the reason reaches the user, and nothing hangs.
+    await assert.rejects(api.bridge.request('ide.codalu.uses', { path: greeter, line: 1 }), /codalu is not installed/);
   });
 
   test('a turn with an escalated step: the card, Allow, the rest of the turn', async () => {

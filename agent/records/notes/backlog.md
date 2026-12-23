@@ -263,6 +263,12 @@ code or work to a central place than the case is worth. They are on the local br
 - Also from that round: with two `calu serve` on a machine, "New session" in `calu web` offers only the folder of the one that
   started last; the side-question mode of the composer stays on after an answer, so a `/goal` typed next becomes a side
   question; the toasts of the chat pane stay for 60 s after a decision made elsewhere.
+- `calu honesty untrust --file calc.py` takes back that relative path in every project of the database, because the records
+  have no project. The effect is only that those files are judged again.
+- A checker can still deny a run for an open mark that the review closes while the check runs (1 of 9 live sessions). The gate
+  could ask again when the state changed meanwhile.
+- Leftovers of the terminal client: `/new` takes about 3 s, a burst that also closes the detail screen loses letters, long
+  agent names are cut at 16 columns.
 - **A refactoring still waits 50 to 90 s for honesty** (moving two functions and renaming one, 5 to 6 minutes in all). A line
   that changes at the top of a file sends the units that use its names to review, and the agent works through states in
   which a function stands in both files or in none.

@@ -331,6 +331,7 @@ active turn:
 | Click **Pause** in VSCode or web chat | Interrupts nothing; the next approved edit, command, commit, or subagent waits until you resume (auto-resumes after 10 minutes). |
 | Type `/btw <question>` (Claude Code and Calu's own agent) | Answers in parallel without altering the conversation or checker history. |
 | Select lines in VSCode → **Ask Claude About This** (`Ctrl+Alt+A`, Claude Code) | Opens a read-only Q&A thread anchored to those lines. |
+| Right-click a function in VSCode → **Show Callers and Callees (Codalu)** | Lists who uses it and what it uses, in Python, TypeScript, JavaScript and Rust; each caller opens to its own callers. |
 | Select lines in a diff or file → **Add Comment** (`Ctrl+Alt+K`) | Sends your comment with path and line range straight into the session. |
 | Write in a subagent tab (when supported) | Routes your message directly to that subagent. |
 | Click **Allow** or **Deny** (with optional note) on a waiting step | Delivers your decision and note to the agent. |

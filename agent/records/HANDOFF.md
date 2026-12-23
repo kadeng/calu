@@ -26,17 +26,16 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-23): the sweep is on `review/honest-codebase` and waits for the owner's merge
+## NOW (2026-12-23): test round BK is done, its fixes wait for the push
 
-The branch corrected the documentation of the whole codebase and fixed about 330 suspected bugs
-(requirement 134; `test-plan.md`, section BJ, with Gemini Neon's review of the whole). `main` has
-only the README changes of that day. Next steps:
+The sweep is merged and pushed (`e1449e3c`). The test round after it, with benchmarks of honesty, is section BK
+of `test-plan.md`. Its fixes and the callers view of VSCode (requirement 135, D365) are on `main` and not pushed
+until the owner says so. Next steps:
 
-1. The owner decides about the merge. `calu setup` then runs migration 0018, codalu has to be built
-   again, and the pane is built already.
-2. The documentation of `tests/` was not swept: about 76 portions. After Neon's review it is a question for
-   the owner whether that is worth it.
-3. `backlog.md` has the known limits that were left in on purpose.
+1. The owner's go for the push. An installed calu then needs a new codalu build and `calu setup` (migrations 0017 to 0019).
+2. The benchmark of whole sessions (four tasks in a clone of calu, honesty on and off) was run with a script that is not in
+   the repository yet; it belongs into `scripts/manual/`.
+3. `backlog.md` has what was left in on purpose.
 
 ## Before that (2026-12-23): every agent runs as the user under root
 
