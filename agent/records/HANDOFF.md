@@ -26,7 +26,19 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-23): every agent runs as the user under root; subagents and the terminal client are next
+## NOW (2026-12-23): the sweep is on `review/honest-codebase` and waits for the owner's merge
+
+The branch corrected the documentation of the whole codebase and fixed about 330 suspected bugs
+(requirement 134; `test-plan.md`, section BJ, with Gemini Neon's review of the whole). `main` has
+only the README changes of that day. Next steps:
+
+1. The owner decides about the merge. `calu setup` then runs migration 0018, codalu has to be built
+   again, and the pane is built already.
+2. The documentation of `tests/` was not swept: about 76 portions. After Neon's review it is a question for
+   the owner whether that is worth it.
+3. `backlog.md` has the known limits that were left in on purpose.
+
+## Before that (2026-12-23): every agent runs as the user under root
 
 Requirement 130 is built (D363; `test-plan.md`, section BI). The full test run before it is in
 section BH. How the review of honesty works since 2026-12-22 is `change-review-design.md`,
