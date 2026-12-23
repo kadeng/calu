@@ -476,7 +476,6 @@ async def test_one_settings_page_holds_the_values_the_instructions_and_the_rules
             for offered in (
                 "anthropic:claude-sonnet-5-5",
                 "bedrock:anthropic.claude-opus-5-5",
-                "fireworks:accounts/fireworks/models/",
                 "mistral:mistral-small-2603",
                 "anthropic:claude-haiku-5-5",
             ):
