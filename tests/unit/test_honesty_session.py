@@ -3089,15 +3089,17 @@ async def test_a_mark_by_hand_needs_a_file_of_the_project(repo: Path):
 
 
 async def test_each_start_warns_about_the_honesty_settings_of_that_moment(repo: Path):
-    """The session is made with `honesty.mode` "off" and the honesty checker enabled, and
-    its start-up warnings hold the warning about that, as `calu.run` computes them once.
-    The first start says it. A person then sets the mode to "enforce" while the session
+    """The session is made with `honesty.mode` "off" and the honesty checker enabled. The
+    first start warns about that. A person then sets the mode to "enforce" while the session
     lives; the next start says the warning no more (test plan AB5, where a `/start` repeated
     it after the change)."""
     session, rec, _store = await session_on(repo, [], mode="off")
     half = honesty_warnings(session.settings.config, session.settings.checkers)
     assert len(half) == 1
-    session.startup_warnings = (*half, "another warning")
+    session.startup_warnings = lambda now: [
+        *honesty_warnings(now.config, now.checkers),
+        "another warning",
+    ]
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.stop()

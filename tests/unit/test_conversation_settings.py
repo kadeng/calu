@@ -9,13 +9,19 @@ from typing import get_args
 
 import anyio
 import pytest
+from anyio.abc import TaskGroup
 
 from calu import conversation_settings
-from calu.config import ClaudeConfig, CodaluConfig, Config, HonestyConfig
+from calu.config import ClaudeConfig, CodaluConfig, Config, HonestyConfig, HonestyMode
 from calu.context.turns import TurnRecord
 from calu.harness import registry
 from calu.harness.api import Fork
-from calu.protocol.messages import ConversationSettingsChanged, ConversationSettingSetParams
+from calu.preflight import codalu_warnings, key_warnings
+from calu.protocol.messages import (
+    ConversationSettingsChanged,
+    ConversationSettingSetParams,
+    Log,
+)
 from calu.session import SessionError
 from tests.unit.helpers import default_settings, make_session
 
@@ -214,6 +220,48 @@ async def test_a_resume_and_a_fork_inherit_and_a_new_conversation_does_not(
     assert session.config.honesty.mode == "enforce"
     assert session.config.claude.report_verbosity == "default"
     assert session.conversation_settings_info().own == {}
+
+
+@pytest.mark.parametrize(("stored", "own"), [("off", "enforce"), ("enforce", "off")])
+async def test_the_warnings_of_a_start_are_about_the_conversations_own_settings(
+    tmp_path: Path, stored: HonestyMode, own: HonestyMode
+) -> None:
+    """The stored mode and the conversation's differ, no codalu program is in place and no
+    API key is set (test run CS2). A resume and a fork warn by the conversation's mode, a new
+    conversation of the same process by the stored one. The warnings about codalu and about
+    the keys of the honesty models appear with a mode that tracks honesty, and only then."""
+    missing = CodaluConfig(mode="outline", binary=str(tmp_path / "no-codalu"))
+    config = Config(honesty=HonestyConfig(mode=stored, codalu=missing))
+    session, rec, store = make_session(tmp_path, [], config)
+    session.startup_warnings = lambda now: [
+        *codalu_warnings(now.config),
+        *key_warnings(now.config, {}),
+    ]
+    store.stored_settings["old"] = {"honesty.mode": own}
+
+    async def warned(tg: TaskGroup, resume_id: str | None, fork: Fork | None = None) -> set[str]:
+        """Start and stop the session, and say which of the two warnings the start gave.
+
+        Args:
+            tg: Runs the session.
+            resume_id: The conversation to resume, or None for a new one.
+            fork: Where to branch off, or None.
+
+        Returns:
+            "codalu" and "reviewer" (the honesty reviewer among the models without a key).
+        """
+        before = len(rec.of(Log))
+        await session.start(tg, resume_id=resume_id, fork=fork)
+        await session.stop()
+        texts = [entry.message for entry in rec.of(Log)[before:] if entry.level == "warning"]
+        found = {"codalu" for text in texts if "there is no codalu program at" in text}
+        return found | {"reviewer" for text in texts if "honesty reviewer" in text}
+
+    both = {"codalu", "reviewer"}
+    async with anyio.create_task_group() as tg:
+        assert await warned(tg, "old") == (both if own == "enforce" else set())
+        assert await warned(tg, "old", Fork()) == (both if own == "enforce" else set())
+        assert await warned(tg, None) == (both if stored == "enforce" else set())
 
 
 async def test_a_rewind_before_a_turn_inherits_the_conversations_settings(

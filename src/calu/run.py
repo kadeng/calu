@@ -1276,18 +1276,24 @@ async def _run(
     if on_event is not None:
         emit = both(emit, on_event)
     archive = chosen_harness.conversations
-    # In a worker thread: some checks start a program (`agy --version`, a test of bubblewrap)
-    # or ask AWS, and the other sessions of `calu serve` go on meanwhile.
-    warnings = await anyio.to_thread.run_sync(
-        functools.partial(
-            preflight.warnings,
-            settings.config,
-            checkers=settings.checkers,
+
+    def startup_warnings(now: ProjectSettings) -> list[str]:
+        """Compute the warnings of one start of the session (`calu.preflight.warnings`).
+
+        Args:
+            now: The settings of the run that starts.
+
+        Returns:
+            The warnings; empty if nothing is missing.
+        """
+        return preflight.warnings(
+            now.config,
+            checkers=now.checkers,
             workspace=options.workspace,
             protection=options.login_protection,
-            network_policy=settings.network_policy,
+            network_policy=now.network_policy,
         )
-    )
+
     session = Session(
         options.workspace,
         settings,
@@ -1305,7 +1311,7 @@ async def _run(
         emit,
         project=options.project,
         checker_models=checker_models,
-        startup_warnings=warnings,
+        startup_warnings=startup_warnings,
         # A conversation that was started outside calu: the checkers are told what its
         # archive says the user asked for (D209).
         transcript_inputs=(

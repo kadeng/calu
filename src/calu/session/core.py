@@ -46,7 +46,6 @@ from calu.honesty import HonestyMark, HonestySnapshot, HonestyState, read_regula
 from calu.honesty_graph import NeighbourMemo
 from calu.models import resolve_model
 from calu.pause import Pause
-from calu.preflight import honesty_warnings
 from calu.protocol.messages import (
     ArcCommandResult,
     ChatSendParams,
@@ -144,7 +143,7 @@ class Session:
         emit: EventSink,
         project: str | None = None,
         checker_models: dict[str, str | Model] | None = None,
-        startup_warnings: Sequence[str] = (),
+        startup_warnings: Callable[[ProjectSettings], Sequence[str]] = lambda _settings: (),
         snapshot_root: Path | None = None,
         transcript_inputs: Callable[[str], list[str]] | None = None,
         transcript_texts: TranscriptTexts | None = None,
@@ -169,11 +168,12 @@ class Session:
                 (`_checker`), "subagent", "narrator", "summarizer", "honesty-review",
                 "honesty-appeal", "reference-judge", "site-sweep" and "trace-redactor"
                 (tests pass fake models here).
-            startup_warnings: Warnings about missing prerequisites, emitted as `log` warnings
-                at every `start`, before the runner starts. Those about code honesty
-                switched on by halves (`calu.preflight.honesty_warnings`) are said anew at
-                each start from the settings of that moment, because a person can change
-                `honesty.mode` and the checkers while the session lives.
+            startup_warnings: Returns the warnings about missing prerequisites and settings
+                that do not fit together (`calu.preflight.warnings`). Every `start` calls it
+                in a worker thread, before the runner starts, and emits each warning as a
+                `log` event. It gets the settings of that run: the stored ones of that moment
+                with the conversation's own on top, because a person can change both while the
+                session lives. The default warns about nothing.
             snapshot_root: Where the optional write-set snapshots live (agent/records/PLAN.md D31);
                 None uses `calu.changes.default_root()`.
             transcript_inputs: Reads what the user typed in a conversation from Claude Code's
@@ -223,12 +223,7 @@ class Session:
         self.runner: Runner | None = None
         self._sink = emit
         self._models = dict(checker_models or {})
-        self.startup_warnings = tuple(startup_warnings)
-        self._honesty_warned_at_creation = frozenset(
-            honesty_warnings(settings.config, settings.checkers)
-        )
-        """The honesty warnings of the settings the session was made with, which `start`
-        leaves out of `startup_warnings` and computes again."""
+        self.startup_warnings = startup_warnings
         self._rate_limits: list[RateLimit] = []
         """The newest state of each usage limit Claude Code reported (`usage.update`)."""
         self._last_cost: float | None = None
