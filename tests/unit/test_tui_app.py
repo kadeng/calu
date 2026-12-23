@@ -870,7 +870,8 @@ async def test_pages_show_usage_help_and_the_checkers_context() -> None:
         page = run.app.screen
         assert isinstance(page, TextScreen) and "/btw" in page.text
         assert (
-            "Withdraw or edit a queued message" in page.text and "cannot be withdrawn" in page.text
+            "Withdraw or edit a queued message: this client cannot withdraw a queued message"
+            in page.text
         )
         await run.press("q")
         run.session.results["context.get"] = {"chat_summary": "S", "recent": "**User:** hi"}
@@ -1203,3 +1204,29 @@ async def test_a_click_moves_the_cursor_mark_to_the_clicked_block() -> None:
                 if any(strip.text.startswith(">") for strip in shown.strips)
             ]
             assert marked == [clicked]
+
+
+@pytest.mark.parametrize("size", [(50, 24), (80, 24)])
+@pytest.mark.parametrize("queued", [True, False])
+async def test_the_side_panel_ends_above_the_decision_and_its_buttons(
+    size: tuple[int, int], queued: bool
+) -> None:
+    async with running("escalation", size=size) as run:
+        if not queued:
+            await run.session.emit("chat.queue", {"messages": []})
+        await run.press("f2")
+        await run.pilot.pause()
+        assert run.app.query_one("#card-actions").region.height > 0
+        below = run.app.query_one("#pending" if queued else "#card").region
+        assert below.height > 0
+        assert run.app.query_one("#side").region.bottom == below.y
+
+
+async def test_the_help_page_says_what_f4_does_without_a_git_program() -> None:
+    async with running() as run:
+        await run.press("f1")
+        page = run.app.screen
+        assert isinstance(page, TextScreen)
+        text = " ".join(page.text.split())
+        assert "Left unset, f4 starts gitui, and offers to install it when it is missing." in text
+        assert "git diff through" not in text

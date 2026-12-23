@@ -429,7 +429,9 @@ def test_the_command_table_is_consistent_and_says_why_something_is_unavailable()
     later = [command for command in COMMANDS if command.later]
     assert all(command.unavailable(none) == command.later for command in later)
     withdraw = next(command for command in COMMANDS if command.id == "withdraw")
-    assert "cannot be withdrawn" in str(withdraw.unavailable(Capabilities(frozenset({"usage"}))))
+    assert "this client cannot withdraw" in str(
+        withdraw.unavailable(Capabilities(frozenset({"usage"})))
+    )
 
 
 async def test_a_comment_on_diff_lines_carries_both_texts_and_the_side() -> None:
@@ -545,3 +547,125 @@ async def test_the_permission_mode_is_switched_and_a_change_elsewhere_is_noticed
     assert argument_completions("/mode a") == ["acceptEdits", "auto"]
     assert argument_completions("/mode ") == ["default", "acceptEdits", "auto"]
     assert argument_completions("/level a") == []
+
+
+@pytest.mark.parametrize("code", [1006, CLOSE_FELL_BEHIND])
+async def test_a_reload_that_the_connection_cuts_off_is_done_on_the_next_one(
+    code: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The connection ends while the reload waits for the stored history."""
+    monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.01,))
+    session = FakeSession()
+    async with attached(session) as (_, model, link):
+        asked_before = len(session.sent("session.history"))
+        handle = session.handle
+        cut = False
+
+        async def cut_off(method: str, params: dict[str, Any]) -> Any:
+            """Close the connection at the first request for the history, as a break would."""
+            nonlocal cut
+            if method == "session.history" and not cut:
+                cut = True
+                session.drop(code)
+                raise ConnectionError("the connection closed before the response arrived")
+            return await handle(method, params)
+
+        monkeypatch.setattr(session, "handle", cut_off)
+        session.results["session.history"] = scenarios.stored_history()
+        link.reload()
+        with anyio.fail_after(5):
+            while session.connects < 2 or model.connection.status != "attached":
+                await anyio.sleep(0.01)
+        with anyio.move_on_after(1):
+            while not model.blocks:
+                await anyio.sleep(0.01)
+        assert len(session.sent("session.history")) == asked_before + 1
+        assert any("above: stored history" in getattr(b, "text", "") for b in model.blocks)
+
+
+@pytest.mark.parametrize("code", [1006, CLOSE_FELL_BEHIND])
+async def test_a_reload_whose_history_got_no_answer_before_a_break_is_done_on_the_next_one(
+    code: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The network is silent: the history times out, then the connection ends."""
+    monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.01,))
+    monkeypatch.setattr(connection_module, "HISTORY_TIMEOUT_S", 0.05)
+    session = FakeSession()
+    async with attached(session) as (_, model, link):
+        handle = session.handle
+        unanswered: list[str] = []
+
+        async def silent(method: str, params: dict[str, Any]) -> Any:
+            """Answer nothing on the first connection, and end it at the snapshot's request."""
+            if session.connects > 1:
+                return await handle(method, params)
+            unanswered.append(method)
+            if method == "session.history":
+                await anyio.sleep_forever()
+            session.drop(code)
+            raise ConnectionError("the connection closed before the response arrived")
+
+        monkeypatch.setattr(session, "handle", silent)
+        session.results["session.history"] = scenarios.stored_history()
+        link.reload()
+        with anyio.fail_after(5):
+            while session.connects < 2 or model.connection.status != "attached":
+                await anyio.sleep(0.01)
+        with anyio.move_on_after(1):
+            while not model.blocks:
+                await anyio.sleep(0.01)
+        assert unanswered == ["session.history", "state.get"]
+        assert any("above: stored history" in getattr(b, "text", "") for b in model.blocks)
+
+
+async def test_a_reload_whose_history_is_only_slow_ends_with_the_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The session answers the snapshot, so a later break does not reload the view again."""
+    monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.01,))
+    monkeypatch.setattr(connection_module, "HISTORY_TIMEOUT_S", 0.05)
+    session = FakeSession()
+    async with attached(session) as (_, model, link):
+        handle = session.handle
+        asked: list[str] = []
+
+        async def slow(method: str, params: dict[str, Any]) -> Any:
+            """Leave every request for the history without an answer."""
+            asked.append(method)
+            if method == "session.history":
+                await anyio.sleep_forever()
+            return await handle(method, params)
+
+        monkeypatch.setattr(session, "handle", slow)
+        link.reload()
+        with anyio.fail_after(5):
+            while asked != ["session.history", "state.get"]:
+                await anyio.sleep(0.01)
+        await anyio.sleep(0.05)
+        session.drop(1006)
+        with anyio.fail_after(5):
+            while session.connects < 2 or model.connection.status != "attached":
+                await anyio.sleep(0.01)
+        await anyio.sleep(0.2)
+        assert asked == ["session.history", "state.get", "state.get"]
+
+
+async def test_a_reload_asked_for_as_the_connection_closes_is_done_on_the_next_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The link sees the request and the closed connection at the same moment."""
+    monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.01,))
+    session = FakeSession()
+    async with attached(session) as (_, model, link):
+        asked_before = len(session.sent("session.history"))
+        session.results["session.history"] = scenarios.stored_history()
+        link.reload()
+        session.drop(1006)
+        with anyio.fail_after(5):
+            while session.connects < 2 or model.connection.status != "attached":
+                await anyio.sleep(0.01)
+        with anyio.move_on_after(1):
+            while not model.blocks:
+                await anyio.sleep(0.01)
+        assert len(session.sent("session.history")) == asked_before + 1
+        assert any("above: stored history" in getattr(b, "text", "") for b in model.blocks)

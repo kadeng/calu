@@ -959,7 +959,8 @@ class CaluApp(App[None]):
         """Keep the side panel above the decision card where it lies over the transcript.
 
         On a narrow terminal the side panel and the side questions open over the body. The
-        card at the bottom of the body must stay readable, so the overlay ends above it.
+        card at the bottom of the body must stay readable, with its buttons and the queued
+        messages above it, so the overlay ends above the ones of these that are shown.
         """
         side = self.query_one("#side")
         over = self.size.width < WIDE and (self.panel_open or self.side_open)
@@ -967,9 +968,9 @@ class CaluApp(App[None]):
             side.styles.height = None
             return
         body = self.query_one("#body").size.height
-        card = self.query_one("#card", Lines)
-        taken = card.outer_size.height if card.has_class("-shown") else 0
-        side.styles.height = max(4, body - taken - self.query_one("#pending").outer_size.height)
+        # A hidden widget keeps the size it had when it was last shown.
+        shown = self.query("#pending.-shown, #card.-shown, #card-actions.-shown")
+        side.styles.height = max(4, body - sum(widget.outer_size.height for widget in shown))
 
     def _render_pending(self) -> None:
         """Draw the messages of the shown agent that wait in the session's queue."""
@@ -4173,7 +4174,8 @@ class CaluApp(App[None]):
         unreviewed files and whether a review is required or running. With a mode the
         setting `honesty.mode` is stored with this machine's `user` login, after a
         confirmation when the new mode enforces less; the session announces the mode it
-        then uses. Without the credential the command that does the same is shown.
+        then uses. If it goes on with another mode, a message names the possible reasons.
+        Without the credential the command that does the same is shown.
 
         Args:
             rest: Empty, or the mode.
@@ -4238,8 +4240,9 @@ class CaluApp(App[None]):
                     self.flash(
                         f"stored honesty.mode = {saved.mode} ({saved.scope} setting) in the "
                         "database of this machine's calu login, but the attached "
-                        f"session still reports {self.model.honesty_mode}: it uses another "
-                        "database, or has not read the change",
+                        f"session still reports {self.model.honesty_mode}: this conversation "
+                        "has a mode of its own, or the session uses another database or has "
+                        "not read the change",
                         error=True,
                     )
 
@@ -4266,6 +4269,10 @@ class CaluApp(App[None]):
             store()
             return
         loses = {
+            "enforce-commit": [
+                "commands that run marked or unreviewed code, such as tests, no longer wait",
+                "a git commit still waits until all changed code is checked and honest",
+            ],
             "track": [
                 "code that is marked or unreviewed may run and be committed again",
                 "marks and unreviewed files are still recorded and shown",
@@ -5554,10 +5561,10 @@ def help_lines(
         )
         + ", tab-0 to tab-9 (alt+0 to alt+9). The same file holds theme, bell, toasts, "
         "thinking, panel_width and git_tool: the program f4 starts in the project directory "
-        "(the environment variable CALU_GIT_TOOL overrides it). Left unset, f4 starts the "
-        "gitui, and offers to install it when it is missing (else git diff through the "
-        "pager). While that program has the terminal the client reads nothing; if the session "
-        "closes the connection meanwhile, the client attaches again when the program ends."
+        "(the environment variable CALU_GIT_TOOL overrides it). Left unset, f4 starts "
+        "gitui, and offers to install it when it is missing. While that program has the "
+        "terminal the client reads nothing; if the session closes the connection meanwhile, "
+        "the client attaches again when the program ends."
     )
     paragraphs.append(("Settings and other keys", rebind))
     for heading, paragraph in paragraphs:

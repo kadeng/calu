@@ -249,7 +249,8 @@ class Link:
         """Ask `run` to forget the session data and build the view again.
 
         Used after the client started the session with another conversation: the stored
-        history of the conversation that runs now is loaded, then a snapshot.
+        history of the conversation that runs now is loaded, then a snapshot. If the
+        connection ends before that snapshot is there, the next connection does both again.
         """
         self._reload = True
         self._stale.set()
@@ -385,6 +386,33 @@ class Link:
             change.merge(self.model.load_snapshot(snapshot, self.clock()))
         self.notify(change)
 
+    async def _carry_out_reload(self, connection: Connection) -> None:
+        """Forget the session data, load the stored history again and then a snapshot (`reload`).
+
+        Side effects: resets the model and notifies the changes. The request for the reload
+        stays open if the connection closes before the snapshot arrived. The history alone
+        does not show that the connection works: on a silent network `_history` gives up
+        before the keepalive ends the connection. If the snapshot arrives after the history
+        took too long, the reload is done, without the history.
+
+        Args:
+            connection: The open connection.
+
+        Raises:
+            RequestFailed: If the session refused the snapshot.
+            ConnectionError: If the connection closed before the snapshot arrived.
+        """
+        self._reload = False
+        self._held = []
+        self.model.reset()
+        self.notify(Change(rebuilt=True))
+        try:
+            await self._release(connection, first=True, reload=True)
+            await self._snapshot(connection)
+        except ConnectionError:
+            self._reload = True
+            raise
+
     async def run(self) -> None:
         """Connect, keep the model current, and reconnect after falling behind.
 
@@ -407,6 +435,8 @@ class Link:
         first = True
         while not self.stop.is_set():
             broken = False
+            if self._reload:  # the last connection ended before it carried this out
+                self._stale.set()
             self._replaying = True
             self._held = []
             connection: Connection | None = None
@@ -427,12 +457,9 @@ class Link:
                             self._stale = anyio.Event()
                             if not (self.stop.is_set() or connection.closed.is_set()):
                                 if self._reload:
-                                    self._reload = False
-                                    self._held = []
-                                    self.model.reset()
-                                    self.notify(Change(rebuilt=True))
-                                    await self._release(connection, first=True, reload=True)
-                                await self._snapshot(connection)
+                                    await self._carry_out_reload(connection)
+                                else:
+                                    await self._snapshot(connection)
                     if connection.last_seq > after_seq:
                         reconnects = 0
                     after_seq = connection.last_seq

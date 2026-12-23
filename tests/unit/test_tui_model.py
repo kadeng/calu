@@ -359,5 +359,6 @@ def test_a_session_with_the_new_requests_offers_them_and_an_older_one_says_why_n
     }
     old = capabilities(old_snapshot)
     assert not old.has("side_question") and not old.has("permission_mode")
-    assert all(entry.reason.startswith(NOT_AVAILABLE) for entry in old.missing())
+    others = [entry.key for entry in old.missing() if not entry.reason.startswith(NOT_AVAILABLE)]
+    assert others == ["queue_withdraw"], "the only function this client lacks, not the session"
     assert len(old.missing()) == len(CAPABILITIES)

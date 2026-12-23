@@ -1105,3 +1105,43 @@ def test_a_login_held_in_memory_needs_no_typed_password(tmp_path) -> None:
     held = Target.parse("host=127.0.0.1 port=1 dbname=calu user=calu_owner password=pw")
     access = StoreAdmin(CredentialStore(tmp_path / "none.json"), database=held)
     assert access.problem() is None and not access.needs_password()
+
+
+@pytest.mark.parametrize(
+    ("wanted", "loss"),
+    [
+        ("enforce-commit", "no longer wait"),
+        ("track", "may run and be committed again"),
+        ("off", "no marks are recorded"),
+    ],
+)
+async def test_every_weaker_mode_than_enforce_says_what_is_lost_and_is_stored_after_a_yes(
+    wanted: str, loss: str
+) -> None:
+    async with running("simple_turn") as run:
+        access = run.app.admin
+        assert isinstance(access, FakeAdmin)
+        await run.session.emit("honesty.update", {"mode": "enforce", "marks": []})
+        await run.pilot.pause()
+        await command(run, f"/honesty {wanted}")
+        question = run.app.screen
+        assert isinstance(question, ConfirmScreen)
+        assert loss in question.consequences[0] and access.modes == []
+        await run.press("y")
+        await run.pilot.pause()
+        assert access.modes == [(wanted, "myproject")]
+        assert run.app.model.honesty_mode == wanted
+
+
+async def test_a_stored_mode_the_session_does_not_take_names_the_conversations_own_one() -> None:
+    session = FakeSession()
+    access = FakeAdmin(session)
+    access.other_database = True  # stored, and the session keeps its mode
+    async with running("simple_turn", session=session, admin=access) as run:
+        await run.session.emit("honesty.update", {"mode": "track", "marks": []})
+        await run.pilot.pause()
+        await command(run, "/honesty enforce")
+        await run.pilot.pause(0.4)
+        assert access.modes == [("enforce", "myproject")]
+        assert "still reports track" in run.app.message
+        assert "this conversation has a mode of its own" in run.app.message
