@@ -602,9 +602,10 @@ class HonestyConfig(ConfigModel):
     dependents: bool = True
     """Re-check the code that uses a function or class when an edit changes what it promises.
 
-    A promise is a unit's name, parameters and documentation. calu finds a changed promise
-    by itself in Python files only. In other languages the honesty checker or the review
-    names it. On by default."""
+    A promise is a unit's name, parameters and documentation. The model that judges a change
+    says whether a promise changed, in any language. codalu finds the functions and classes
+    that use the unit in Python, TypeScript, JavaScript and Rust. In other languages each
+    file that uses the unit is re-checked as a whole. On by default."""
     dependents_judge: bool = True
     """Let a model drop the search hits that do not really use the changed code.
 
