@@ -12,11 +12,12 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
+from calu.tui.screens.base import ClosesOnce
 from calu.tui.theme import Palette
 from calu.tui.widgets.chrome import KeyLine
 
 
-class PasswordScreen(ModalScreen[str | None]):
+class PasswordScreen(ClosesOnce[str | None], ModalScreen[str | None]):
     """A box with one hidden input; dismissed with the password, or None after Escape."""
 
     def __init__(self, purpose: str, palette: Palette, problem: str = "") -> None:

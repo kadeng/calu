@@ -18,6 +18,7 @@ from rich.text import Text
 
 pytest.importorskip("textual")
 
+from textual import events
 from textual.app import App, ComposeResult
 from textual.pilot import Pilot
 
@@ -25,9 +26,12 @@ from calu.protocol.messages import CLOSE_FELL_BEHIND, CLOSE_TOKEN_REVOKED
 from calu.tui import scenarios
 from calu.tui.app import CaluApp, TuiOptions
 from calu.tui.fake import FakeAdmin, FakeSession, fake_connector
-from calu.tui.model import ALL, MAIN, StepBlock, TextBlock
+from calu.tui.model import ALL, MAIN, Diff, StepBlock, TextBlock
+from calu.tui.screens.checkers import CheckersScreen
 from calu.tui.screens.confirm import ConfirmScreen
 from calu.tui.screens.detail import DetailScreen
+from calu.tui.screens.diff import DiffScreen
+from calu.tui.screens.password import PasswordScreen
 from calu.tui.screens.text import TextScreen
 from calu.tui.widgets.chrome import AgentTabs, Buttons, KeyLine, Line, Lines, Picked
 
@@ -1290,3 +1294,121 @@ async def test_a_button_wider_than_the_terminal_does_not_move_the_ones_below() -
                 await pilot.click(row, offset=(2, line))
                 await pilot.pause()
             assert app.picked == [(kind, key) for _, kind, key in buttons]
+
+
+@pytest.mark.parametrize("name", ["confirm", "text", "detail", "diff", "checkers", "password"])
+async def test_keys_that_arrive_in_one_burst_close_a_screen_only_once(name: str) -> None:
+    """A second closing key does not close the screen below or end the client."""
+    async with running("showcase") as run:
+        app = run.app
+        below = TextScreen("below", [Text("a page")])
+        app.push_screen(below)
+        await run.pilot.pause()
+        diff = Diff("a.py", "one", "two")
+        answers: list[object] = []
+        screen, key = {
+            "confirm": (ConfirmScreen("Really?", [], app.palette), "n"),
+            "text": (TextScreen("page", [Text("more")]), "q"),
+            "detail": (DetailScreen("e1"), "w"),
+            "diff": (DiffScreen([diff], "step"), "q"),
+            "checkers": (CheckersScreen(_no_checkers, app.admin, app.palette), "q"),
+            "password": (PasswordScreen("It tests.", app.palette), "enter"),
+        }[name]
+        app.push_screen(screen, answers.append)  # type: ignore[arg-type]
+        await run.pilot.pause()
+        for _ in range(3):
+            app.post_message(events.Key(key, key if len(key) == 1 else None))
+        await run.pilot.pause()
+        await run.pilot.pause()
+        assert app.is_running and app.screen is below and len(answers) == 1
+
+
+async def _no_checkers() -> tuple[list[dict], str]:
+    """Answer the checkers screen: the session has none."""
+    return [], ""
+
+
+async def test_a_text_typed_fast_into_the_detail_decides_nothing() -> None:
+    """The keys after the one that closed the screen are text, also two a's in a row."""
+    async with running("escalation") as run:
+        await run.press("w", "w")
+        assert isinstance(run.app.screen, DetailScreen)
+        for letter in "baa":
+            run.app.post_message(events.Key(letter, letter))
+        await run.pilot.pause()
+        await run.pilot.pause()
+        assert run.composer == "baa" and run.session.sent("escalation.decide") == []
+
+
+async def test_a_question_is_answered_by_clicks_on_the_card_itself() -> None:
+    """An option and a question's tab take a click; only "send" sends."""
+    async with running("question_multi") as run:
+
+        async def click(label: str, beside: int = 0) -> None:
+            """Click a text on the card, or `beside` columns to the right of its start."""
+            run.clock.advance(0.6)
+            rows = run.line("card").splitlines()
+            row = next(index for index, line in enumerate(rows) if label in line)
+            place = (rows[row].index(label) + beside + 2, row + 1)  # border and padding
+            await run.pilot.click("#card", offset=place)
+            await run.pilot.pause()
+
+        decision = run.app.current_decision()
+        assert decision is not None and decision.current == 0
+        await click("unittest", beside=50)  # the empty end of the line
+        assert decision.picks[0] == {1} and decision.current == 1, "chosen, and on to the next"
+        await click("Fixtures")
+        assert decision.current == 2
+        await click("Runner")
+        assert decision.current == 0 and decision.picks[0] == {1}
+        await click("0 of 3" if "0 of 3" in run.line("card") else "1 of 3")
+        assert decision.current == 0, "the count is no tab"
+        # An own answer belongs to the question it was begun for.
+        await run.press("o", "o")
+        await run.type("nose")
+        await click("Fixtures")
+        assert decision.current == 0 and "finish your own answer" in run.app.message
+        await run.press("enter")
+        assert decision.free[0] == "nose"
+        assert run.session.sent("escalation.decide") == []
+
+
+async def test_the_detail_screen_is_decided_with_two_clicks() -> None:
+    async with running("escalation", size=(80, 24)) as run:
+
+        async def click(label: str) -> None:
+            """Click a button of the detail screen."""
+            run.clock.advance(0.6)
+            row = run.app.screen.query_one("#detail-actions", Buttons)
+            await run.pilot.click(row, offset=(row.text.index(label) + 1, 0))
+            await run.pilot.pause()
+
+        await run.press("w", "w")
+        body = run.app.screen.query_one("#detail-scroll")
+        assert body.region.width == 80, "the margin of the buttons does not narrow the text"
+        await click("Deny")
+        assert run.session.sent("escalation.decide") == [], "the first click only arms"
+        await click("Back")
+        assert isinstance(run.app.screen, DetailScreen) and not run.app.armed, "as the key w"
+        await click("Allow")
+        await click("click again to allow")
+        sent = run.session.sent("escalation.decide")
+        assert [entry["decision"] for entry in sent] == ["allow"]
+
+
+async def test_the_cells_of_the_status_line_open_their_lists() -> None:
+    """A click on model, effort, level or mode offers the choice and changes nothing."""
+    async with running("simple_turn") as run:
+        opened: list[str] = []
+        run.app.search_commands = lambda commands, placeholder="": opened.append(placeholder)  # type: ignore[method-assign, assignment, misc]
+        before = len(run.session.requests)
+        for label in ("opus", "high", "Checkers decide", "mode auto"):
+            await run.pilot.click("#status", offset=(run.line("status").index(label), 0))
+            await run.pilot.pause()
+        assert [text.split("…")[0] for text in opened] == [
+            "model",
+            "effort",
+            "supervision level",
+            "permission mode",
+        ]
+        assert len(run.session.requests) == before

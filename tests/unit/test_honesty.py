@@ -448,6 +448,13 @@ def test_the_terminal_prints_a_state_change():
     assert "no baseline (certify a commit with /trust)" in nothing[0]
     assert "every file unreviewed" in nothing[0]
     assert describe_honesty(INFO.model_dump()) == "\n".join(lines)
+    units = HonestyInfo(
+        mode="enforce", baseline="a" * 40, recheck_count=2, recheck=["a.py:f (uses b.py:g)"]
+    )
+    first, second = honesty_lines(units)
+    assert first.startswith("*** code honesty (enforce): not clean")
+    assert first.endswith("0 open mark(s), 0 unreviewed file(s), 2 unit(s) to judge again")
+    assert second == "    to judge again: a.py:f (uses b.py:g), and 1 more"
 
 
 async def test_attach_sends_the_honesty_commands(capsys: pytest.CaptureFixture[str]):

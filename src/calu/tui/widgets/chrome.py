@@ -30,14 +30,15 @@ class Picked(Message):
             - "agent": the tab of an agent.
             - "follow": the marker for new content below.
             - "card": a letter of the decision card.
-            - "option": an option of a question on the card.
+            - "option": an option of a question on the card, or its button.
+            - "question": the tab of a question on the card.
             - "answers": the button that sends the answers.
             - "decline": the button that declines the question.
             - "slash": a line of the command list; the key is the line's index.
             - "checker": a line of the checkers screen's list; the key is the line's index.
             - "cell": a cell of the status bar (`StatusLine`); the key is the cell's name.
-        key: The agent key for "agent". For a button of the decision card it is
-            `<escalation id>:q<question index>:<letter or option index>`, and the last part
+        key: The agent key for "agent". For the decision card and its buttons it is
+            `<escalation id>:q<question index>:<letter or index>`, and the last part
             is "" for "answers" and "decline". It is "" for "follow".
     """
 
@@ -72,8 +73,8 @@ class Line(Static):
 class StatusLine(Line):
     """The status bar: a click on a cell marked with the style meta `cell` posts `Picked`.
 
-    `calu.tui.render.status_line` marks the cost, context and limit cells with
-    `{"cell": "usage"}`; a click there posts `Picked("cell", "usage")`.
+    `calu.tui.render.status_line` marks a cell with the command it stands for, e.g. the cost
+    with `{"cell": "usage"}`; a click there posts `Picked("cell", "usage")`.
     """
 
     def on_click(self, event: events.Click) -> None:
@@ -393,23 +394,29 @@ class Lines(Static):
         self.update(Group(*lines) if lines else "")
 
     def on_click(self, event: events.Click) -> None:
-        """Select what the clicked line stands for (`pick`).
+        """Select what the clicked place stands for (`pick`).
 
-        A click on the widget's border or padding selects nothing.
+        That is what the text under the pointer is marked with (`calu.tui.render.clickable`),
+        else the target of the line. A click on the widget's border or padding selects
+        nothing.
 
         Args:
             event: The click.
         """
+        marked = event.style.meta.get("pick")
+        if marked is not None:
+            self.pick(marked)
+            return
         offset = event.get_content_offset(self)
         target = self._targets.get(offset.y) if offset is not None else None
         if target is not None:
             self.pick(target)
 
     def pick(self, target: tuple[str, str]) -> None:
-        """Post `Picked` for the clicked line; a subclass may do something else.
+        """Post `Picked` for the clicked place; a subclass may do something else.
 
         Args:
-            target: The `(kind, key)` the line stands for.
+            target: The `(kind, key)` the place stands for.
         """
         self.post_message(Picked(*target))
 

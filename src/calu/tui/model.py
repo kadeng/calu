@@ -246,6 +246,8 @@ class StepBlock(Block):
     """The note or answer that went to Claude with the decision."""
     stored: bool = False
     """True for a step taken from the stored history: it has no duration and no diff."""
+    cut_off: bool = False
+    """True once the session stopped or failed while the step had no result."""
 
     @property
     def verdict(self) -> str:
@@ -1248,7 +1250,8 @@ class SessionModel:
             - "waits for you" if the agent has an open decision.
             - The session state (idle, stopped, failed, starting) for the main agent outside
               a turn.
-            - The status of a finished subagent.
+            - The status of a finished subagent; "stopped" or "failed" for another one once the
+              session is in that state.
             - Without a derived activity: "running" for the main agent, "running, no activity
               seen since attach" for a subagent.
             - "running N subagents" for an agent whose last call started a subagent, while
@@ -1263,6 +1266,8 @@ class SessionModel:
             return self.state
         if agent.key != MAIN and agent.status != "running":
             return agent.status
+        if self.state in {"stopped", "failed"}:
+            return self.state
         if not agent.activity:
             return "running" if agent.key == MAIN else "running, no activity seen since attach"
         if agent.activity in {"checking", "tool call"} and agent.started_agent:
@@ -1924,7 +1929,8 @@ class SessionModel:
         """Apply `session.state`: set the state and, if the event carries it, the session id.
 
         Side effects: records when the state last changed and when a running turn started,
-        and clears the main agent's activity once the session is no longer working.
+        and clears the main agent's activity once the session is no longer working. When the
+        session has stopped or failed, the steps without a result are marked `cut_off`.
 
         Args:
             event: The event.
@@ -1940,6 +1946,11 @@ class SessionModel:
             self.turn_started = time
         if not self.working():
             self.agents[MAIN].activity = ""
+        if event.state in {"stopped", "failed"}:
+            for step in self._steps.values():
+                if step.result is None and not step.cut_off:
+                    step.cut_off = True
+                    change.blocks_updated.add(step.id)
         change.status = True
         change.agents = True
 

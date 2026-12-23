@@ -17,11 +17,12 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
+from calu.tui.screens.base import ClosesOnce
 from calu.tui.theme import Palette
 from calu.tui.widgets.chrome import KeyLine
 
 
-class ConfirmScreen(ModalScreen[bool]):
+class ConfirmScreen(ClosesOnce[bool], ModalScreen[bool]):
     """Shows what an action does and waits for yes or no.
 
     With `typed` empty, `y` confirms. With a word in `typed`, the user has to type that word

@@ -29,11 +29,11 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.screen import Screen
 from textual.widgets import Static, TextArea
 
 from calu.tui.adminaccess import AdminAccess, AdminFailed, PasswordNeeded
 from calu.tui.render import markdown_lines
+from calu.tui.screens.base import ClosesOnce
 from calu.tui.screens.password import PasswordScreen
 from calu.tui.theme import Palette
 from calu.tui.widgets.chrome import KeyLine, Lines, Picked
@@ -54,7 +54,7 @@ Load = Callable[[], Awaitable[tuple[list[dict[str, Any]], str]]]
 not)`."""
 
 
-class CheckersScreen(Screen[None]):
+class CheckersScreen(ClosesOnce[None]):
     """Lists the checkers and shows or edits the instructions of the selected one."""
 
     def __init__(self, load: Load, admin: AdminAccess, palette: Palette) -> None:

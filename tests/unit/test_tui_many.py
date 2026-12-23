@@ -230,6 +230,8 @@ def test_an_answered_question_shows_the_answer_and_no_error_line() -> None:
     assert lines[0].lstrip().startswith("ANSWERED")
     assert lines[1] == "    answer  pytest"
     assert not any(line.lstrip().startswith("error") for line in lines)
+    details = plain(render.step_lines(step, model, view(100, expanded=frozenset({step.id}))))
+    assert "    │ result" in details, "nor is it called a failed result"
 
 
 def test_a_declined_question_is_not_shown_as_answered() -> None:

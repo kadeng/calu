@@ -19,12 +19,12 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll
-from textual.screen import Screen
 from textual.widgets import Input, Static
 
 from calu.tui import render
 from calu.tui.difftools import Row, diff_rows, hunk_starts, selection_range, unified_text
 from calu.tui.model import Diff
+from calu.tui.screens.base import ClosesOnce
 from calu.tui.widgets.chrome import KeyLine
 
 SPLIT_WIDTH = 120
@@ -100,7 +100,7 @@ def row_line(row: Row, split: bool, width: int, palette: Any, cursor: bool, chos
     return line
 
 
-class DiffScreen(Screen[None]):
+class DiffScreen(ClosesOnce[None]):
     """Shows the diffs of one step (see the module docstring)."""
 
     def __init__(self, diffs: list[Diff], title: str) -> None:

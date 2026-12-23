@@ -11,14 +11,14 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll
-from textual.screen import Screen
 from textual.widgets import Static
 
 from calu.tui.render import fit_hints
+from calu.tui.screens.base import ClosesOnce
 from calu.tui.widgets.chrome import KeyLine
 
 
-class TextScreen(Screen[None]):
+class TextScreen(ClosesOnce[None]):
     """Shows a title and a body that scrolls.
 
     A page may carry keys of its own (`keys`), shown in its last line, and may be filtered

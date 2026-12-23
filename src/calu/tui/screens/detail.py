@@ -10,9 +10,9 @@ to **judge** it, from `escalation.context`:
 - The chat summary as it was when the step was checked.
 
 The key that opens it (`w`) closes it again. The step can be allowed or denied from here with
-the same keys as on the card. The keys act on the escalation this screen was opened for and
-on no other. A printable key that is no key of this screen returns to the session and is
-typed into the input.
+the same keys and buttons as on the card. They act on the escalation this screen was opened
+for and on no other. A printable key that is no key of this screen returns to the session and
+is typed into the input.
 """
 
 from typing import Any
@@ -22,12 +22,12 @@ from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll
-from textual.screen import Screen
 from textual.widgets import Static
 
 from calu.tui import render
 from calu.tui.model import Decision, Diff, SessionModel
-from calu.tui.widgets.chrome import KeyLine
+from calu.tui.screens.base import ClosesOnce
+from calu.tui.widgets.chrome import Buttons, KeyLine, Picked
 
 
 def _heading(title: str, view: render.View) -> list[Text]:
@@ -197,7 +197,7 @@ def detail_lines(
     return lines
 
 
-class DetailScreen(Screen[None]):
+class DetailScreen(ClosesOnce[None]):
     """Shows one open escalation in full (see the module docstring)."""
 
     def __init__(self, escalation_id: str, notice: str = "") -> None:
@@ -216,13 +216,14 @@ class DetailScreen(Screen[None]):
         """The plain text of the body as last drawn."""
 
     def compose(self) -> ComposeResult:
-        """Build the screen: a scrollable body and one line of keys.
+        """Build the screen: a scrollable body, the buttons and one line of keys.
 
         Yields:
-            The body and the key line.
+            The body, the buttons and the key line.
         """
         with VerticalScroll(id="detail-scroll"):
             yield Static("", id="detail-body")
+        yield Buttons(id="detail-actions")
         yield KeyLine("", id="detail-keys")
 
     def on_mount(self) -> None:
@@ -256,6 +257,10 @@ class DetailScreen(Screen[None]):
         self.text = "\n".join(line.plain.rstrip() for line in lines)
         self.query_one("#detail-body", Static).update(Group(*lines))
         armed = app.armed if app.armed_for == self.escalation_id else ""
+        row = self.query_one("#detail-actions", Buttons)
+        connected = app.model.connection.status not in {"reconnecting", "detached"}
+        row.display = connected and not decision.is_question  # as under the card
+        app.show_step_buttons(row, self.escalation_id, armed, "Back")
         width = max(20, self.size.width - 2)
         style = app.palette.muted
         if armed in {"allow", "deny"}:
@@ -282,6 +287,16 @@ class DetailScreen(Screen[None]):
             Text(" " + render.fit_hints(hints, width), style)
         )
 
+    def on_picked(self, message: Picked) -> None:
+        """Do for a click on a button what its key does.
+
+        Args:
+            message: The clicked button.
+        """
+        message.stop()
+        letter = render.parse_card_button_key(message.key)[2]
+        self.on_key(events.Key(letter, letter))
+
     def on_key(self, event: events.Key) -> None:
         """Handle the keys of the detail view.
 
@@ -290,14 +305,19 @@ class DetailScreen(Screen[None]):
         as on the card (two presses), `n` returns and begins a note for it; for a question or
         a closed step, `n` returns and shows a message instead. Any other printable key (but
         space, which scrolls) returns to the session and is typed into the input, so a reply
-        begun here is not lost. Every other key cancels a waiting first press too.
+        begun here is not lost. Every other key cancels a waiting first press too. A key that
+        came in one burst with the one that closed the screen is typed as well, and decides
+        nothing.
 
         Args:
             event: The key.
         """
         app: Any = self.app
         self.notice = ""
-        if event.key in {"w", "escape", "q"}:
+        if not self.is_active:
+            if event.is_printable and event.character:
+                app.composer.insert(event.character)
+        elif event.key in {"w", "escape", "q"}:
             event.stop()
             if app.armed:
                 app.disarm()

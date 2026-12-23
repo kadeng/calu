@@ -330,9 +330,9 @@ def honesty_lines(info: HonestyInfo) -> list[str]:
     Returns:
         One line gives the mode, whether the state is clean, the baseline (12 characters of its
         id and the source of its trust) and the counts. Then come one line per open mark with
-        its id, a line naming the first unreviewed files, and a line naming the project's
-        worktrees (for `/trust <worktree> <ref>`) if it has any. For the mode "off": one line,
-        and the worktrees.
+        its id, a line naming the first unreviewed files, a line naming the first units to
+        judge again, and a line naming the project's worktrees (for `/trust <worktree> <ref>`)
+        if it has any. For the mode "off": one line, and the worktrees.
     """
     worktrees = (
         [
@@ -355,6 +355,8 @@ def honesty_lines(info: HonestyInfo) -> list[str]:
         else f"{info.unreviewed_count} unreviewed file(s)"
     )
     parts = [base, f"{len(info.marks)} open mark(s)", unreviewed]
+    if info.recheck_count:
+        parts.append(f"{info.recheck_count} unit(s) to judge again")
     if info.review_required:
         parts.append("review required")
     if info.review_running:
@@ -371,6 +373,10 @@ def honesty_lines(info: HonestyInfo) -> list[str]:
         rest = info.unreviewed_count - len(info.unreviewed)
         names = ", ".join(one_line(path) for path in info.unreviewed)
         lines.append(f"    unreviewed: {names}" + (f", and {rest} more" if rest > 0 else ""))
+    if info.recheck:
+        rest = info.recheck_count - len(info.recheck)
+        names = ", ".join(one_line(unit) for unit in info.recheck)
+        lines.append(f"    to judge again: {names}" + (f", and {rest} more" if rest > 0 else ""))
     return lines + worktrees
 
 

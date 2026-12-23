@@ -634,7 +634,16 @@ class Console:
             case "/running" | "/switch" | "/new" | "/fork":
                 await self._relayed(command, rest)
             case "/shutdown":
+                # The session closes this connection before it tells about the messages it
+                # loses, so the client counts them here.
+                queue = (await self.client.request("state.get")).get("queue") or []
                 await self.client.request("shutdown")
+                if queue:
+                    say(
+                        f"[warning] {len(queue)} queued message(s) were not delivered: the "
+                        "session ends before the agent read them",
+                        flush=True,
+                    )
                 self.quit.set()
             case _ if CLAUDE_WORD.fullmatch(command):
                 # Not calu's: Claude Code's own command (`/compact`, `/context`, `/cost`, a

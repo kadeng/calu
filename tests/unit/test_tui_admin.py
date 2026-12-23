@@ -869,7 +869,7 @@ async def test_the_help_page_names_the_new_commands() -> None:
             "/trust [worktree] [commit or branch]",
             "/trust-file <path>",
             "/honesty-review",
-            "/honesty [off | track | enforce]",
+            "/honesty [mode]",
             "/git",
             "f4",
             "gitui by default",

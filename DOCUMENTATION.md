@@ -1641,9 +1641,11 @@ cancelled when its session ends.
   terminal would obey (an escape sequence, a carriage return, a bidirectional override) by
   visible signs (`␛`, `␍`, `⟦RLO⟧`). A card therefore shows a command exactly as it would run.
 
-**The mouse works too.** An open step has buttons under its card. Every key shown in a line of
+**The mouse works too.** An open step has buttons under its card and on the detail screen. The
+options and the tabs of a question can be clicked on the card. Every key shown in a line of
 hints can be clicked. A click selects an agent tab or a side panel entry, and a click on a
-listed slash command completes it.
+listed slash command completes it. A click on the model, the effort, the supervision level or
+the permission mode in the status line opens the list to choose from.
 
 **Agents and messages**
 

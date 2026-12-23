@@ -673,3 +673,62 @@ def test_units_to_judge_again_make_the_honesty_state_unclean() -> None:
     clean = honesty_model(**facts)
     assert render.honesty_clean(clean) is True
     assert not any("JUDGE AGAIN" in line for line in plain(render.honesty_page(clean, view())))
+
+
+def test_angle_brackets_and_markup_of_a_text_are_shown_as_written() -> None:
+    source = (
+        "Vec<String> and Map<K, List<V>> <script>x</script> [red]no[/red] `a<b>`\n\n"
+        "<div>\nblock\n</div>\n\n| type |\n|---|\n| Box<T> |\n\nab&#8238;cd &lt;i&gt; ~~old~~"
+    )
+    text = "\n".join(plain(render.markdown_lines(source, 90, DARK_PALETTE)))
+    assert "Vec<String> and Map<K, List<V>> <script>x</script> [red]no[/red] a<b>" in text
+    assert "<div> block </div>" in text and "Box<T>" in text
+    assert "ab⟦RLO⟧cd <i> old" in text, "an entity brings in no control character"
+
+
+def test_a_step_that_the_end_of_the_session_cut_off_does_not_run_any_more() -> None:
+    model = SessionModel()
+    feed(model, scenarios.step("t1", "Bash", {"command": "sleep 9"}, "waits", result=None))
+    feed(model, scenarios.step("t2", "Bash", {"command": "ls"}, "lists"))
+    unchecked = scenarios.step("t3", "Bash", {"command": "id"}, "", result=None)[:1]
+    feed(model, unchecked)
+    first, done, last = steps(model)
+    assert plain(render.step_lines(first, model, view()))[0].endswith(" running")
+    change = model.apply("session.state", {"state": "stopped"}, 200.0)
+    assert change.blocks_updated == {first.id, last.id}, "only these lines are drawn again"
+    assert plain(render.step_lines(first, model, view()))[0].endswith(" stopped")
+    assert plain(render.step_lines(done, model, view()))[0].endswith(" 0.5s")
+    assert "check…" not in plain(render.step_lines(last, model, view()))[0]
+    # The conversation goes on after a new start; the old step does not run again.
+    model.apply("session.state", {"state": "running"}, 201.0)
+    assert plain(render.step_lines(first, model, view()))[0].endswith(" stopped")
+
+
+def test_a_subagent_of_a_stopped_session_does_not_run_any_more() -> None:
+    model = showcase()
+    assert model.activity_of(model.agents["a1"]).startswith("tool call")
+    model.apply("session.state", {"state": "stopped"}, NOW)
+    assert model.activity_of(model.agents["a1"]) == "stopped"
+
+
+def test_the_panel_cuts_an_agents_name_only_where_there_is_no_room() -> None:
+    model = SessionModel()
+    info = scenarios.agent_info("a1", "Publish the package", "general", background=False)
+    feed(model, [scenarios.state("running"), *scenarios.subagent([info], "Publish it")])
+    feed(model, scenarios.escalation("84", "t1", "Bash", {"command": "x"}, "why", "s", agent="a1"))
+    model.decisions["84"].opened_at = NOW - 9
+    assert model.agents["a1"].label == "Publish the pac…"
+    rows = plain(render.panel_lines(model, view(32), Capabilities())[0])
+    assert " #84 Publish the pac… Bash  0:09" in rows
+    # "running 1 subagent" of the main agent leaves 12 columns, "waits for you" alone 16.
+    assert " Publish the… waits for you" in rows
+    rows = plain(render.panel_lines(model, view(44), Capabilities())[0])
+    assert " Publish the pac… waits for you" in rows and all(len(row) <= 44 for row in rows)
+
+
+def test_the_honesty_page_names_every_mode_and_keeps_its_columns_apart() -> None:
+    for width in (80, 120):
+        page = "\n".join(plain(render.honesty_page(honesty_model(mode="track"), view(width))))
+        assert "[commit or branch]  certify a commit" in page
+        listed = " ".join(page[page.index("/honesty <mode>") :].split())
+        assert listed.endswith("off, track, enforce-commit, enforce")

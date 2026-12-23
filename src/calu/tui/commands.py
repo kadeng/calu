@@ -242,8 +242,11 @@ COMMANDS: tuple[Command, ...] = (
         "honesty",
         "Code honesty: state, or change the mode",
         "",
-        "/honesty [off | track | enforce]",
-        about="Mode, baseline, marked and unreviewed files; t r x m act on the page.",
+        "/honesty [mode]",
+        about=(
+            "Mode, baseline, marked and unreviewed files; t r x m act on the page. The modes: "
+            "off, track, enforce-commit, enforce."
+        ),
     ),
     Command(
         "trust",

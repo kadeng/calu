@@ -105,6 +105,7 @@ from calu.tui.model import (
     TextBlock,
     TurnEndBlock,
 )
+from calu.tui.render import card_button_key, parse_card_button_key
 from calu.tui.screens.checkers import CheckersScreen
 from calu.tui.screens.confirm import ConfirmScreen
 from calu.tui.screens.detail import DetailScreen, proposed_diffs
@@ -132,8 +133,10 @@ WIDE = 110
 TALL = 30
 """Below this height the decision card and the composer are kept lower."""
 
-FLUSH_S = 0.05
-"""Changes of the model are drawn at most once per this many seconds (20 times per second)."""
+FLUSH_S = 0.1
+"""Changes of the model are drawn at most once per this many seconds. Most of the work of a
+busy session is Textual drawing the screen, about 40 ms each time: with 0.05 s a stream of
+steps took two thirds of a CPU."""
 
 CARD_SETTLE_S = 0.5
 """For this long after the card began to show another item, the keys that decide (`a`, `d`,
@@ -1438,8 +1441,10 @@ class CaluApp(App[None]):
         A click in the side panel goes to `on_panel_list_act` instead.
 
         The kinds are: a tab (`agent`), the marker for new content (`follow`), a button of a
-        card (`card`, `option`, `answers`, `decline`), the usage cell (opens the usage page)
-        and an entry of the slash-command list (`slash`).
+        card (`card`, `option`, `answers`, `decline`), the tab of a question on it
+        (`question`), a cell of the status bar (`cell`: runs the command it is marked with,
+        which opens the usage page or a list to choose from) and an entry of the
+        slash-command list (`slash`).
 
         Args:
             message: What was clicked.
@@ -1448,11 +1453,11 @@ class CaluApp(App[None]):
             self.select_tab(message.key)
         elif message.kind == "follow":
             self.transcript.follow()
-        elif message.kind in {"card", "option", "answers", "decline"}:
+        elif message.kind in {"card", "option", "question", "answers", "decline"}:
             self._card_clicked(message.kind, message.key)
             return
-        elif message.kind == "cell" and message.key == render.USAGE_CELL:
-            self.run_command("usage")
+        elif message.kind == "cell":
+            self.run_command(message.key)
             return
         elif message.kind == "slash":
             entries = self._slash_entries()
@@ -1462,11 +1467,12 @@ class CaluApp(App[None]):
         self.composer.focus()
 
     def _card_clicked(self, kind: str, key: str) -> None:
-        """Carry out a click on a button of the decision card: what its key does.
+        """Carry out a click on the decision card or a button under it: what its key does.
 
             "card"     a letter of the card (a, d, n, w, o): as the key, so the first click
                        on Allow or Deny is remembered and the second carries it out
             "option"   an option of the question shown, by its index (as its digit key)
+            "question" the tab of a question of the set, by its index (as ← and →)
             "answers"  Enter on a question: send the answers, or go to the next question;
                        a click after a first one that only armed "send" sends
             "decline"  alt+d on a question
@@ -1474,11 +1480,12 @@ class CaluApp(App[None]):
         The button's key names the item and the question it was drawn for
         (`card_button_key`). A click that arrives after the card moved on to another item
         or another question does nothing and says so, so that it never decides an item the
-        user did not see under the pointer.
+        user did not see under the pointer. While the user writes an own answer, a click on
+        an option or a tab only says so, because the text belongs to the question shown.
 
         Args:
-            kind: What the button stands for.
-            key: `<escalation id>:q<question index>:<letter or option index>`.
+            kind: What the clicked place stands for.
+            key: `<escalation id>:q<question index>:<letter or index>`.
         """
         decision = self.current_decision()
         if decision is None:
@@ -1490,6 +1497,11 @@ class CaluApp(App[None]):
             return
         if kind == "card":
             self.decision_key(value)
+        elif kind in {"option", "question"} and self.mode == "answer":
+            self.flash("finish your own answer first: enter keeps it, esc cancels")
+        elif kind == "question" and decision.is_question and value.isdigit():
+            self.disarm()
+            decision.current = min(int(value), len(decision.questions) - 1)
         elif kind == "option" and decision.is_question and value.isdigit():
             # As a digit key does: not while the card settles, and it counts as "the key
             # before was a choice", so that one click on "send" sends.
@@ -1530,8 +1542,11 @@ class CaluApp(App[None]):
         if decision is None:
             row.show([], "")
             return
+        if not decision.is_question:
+            self.show_step_buttons(row, decision.escalation_id, armed, "Show everything")
+            return
         again = ARM_LETTER.get(armed, "")
-        question = _question_index(decision)
+        question = decision.current
 
         def key(value: str) -> str:
             """Build the key of a button of this card.
@@ -1544,35 +1559,47 @@ class CaluApp(App[None]):
             """
             return card_button_key(decision.escalation_id, question, value)
 
-        if decision.is_question:
-            options = decision.questions[decision.current].options
-            buttons = [
-                (f"{number} {render.cut(option.label, 18)}", "option", key(str(number - 1)))
-                for number, option in enumerate(options, start=1)
-            ]
-            buttons += [
-                ("own answer" + (": click again" if again == "o" else ""), "card", key("o")),
-                ("send", "answers", key("")),
-                ("decline", "decline", key("")),
-            ]
-        else:
-            buttons = [
-                (f"click again to {name}" if again == letter else label, "card", key(letter))
-                for letter, name, label in (
-                    ("a", "allow", "Allow"),
-                    ("d", "deny", "Deny"),
-                    ("n", "write a note", "Deny with a note"),
-                    ("w", "see all of it", "Show everything"),
-                )
-            ]
+        options = decision.questions[question].options
+        buttons = [
+            (f"{number} {render.cut(option.label, 18)}", "option", key(str(number - 1)))
+            for number, option in enumerate(options, start=1)
+        ]
+        buttons += [
+            ("own answer" + (": click again" if again == "o" else ""), "card", key("o")),
+            ("send", "answers", key("")),
+            ("decline", "decline", key("")),
+        ]
+        colours = self.palette
+        row.show(buttons, f"{colours.fg} on {colours.button}", key(again) if again else "")
+
+    def show_step_buttons(self, row: Buttons, escalation_id: str, armed: str, last: str) -> None:
+        """Draw the buttons that decide a step, under the card or on the detail screen.
+
+        Args:
+            row: The row to draw them in.
+            escalation_id: The step's escalation, which every button's key names.
+            armed: What the first press or click chose for that step, or "".
+            last: The label of the button that stands for `w`.
+        """
+        again = ARM_LETTER.get(armed, "")
+        keys = {letter: card_button_key(escalation_id, 0, letter) for letter in "adnw"}
+        buttons = [
+            (f"click again to {name}" if again == letter else label, "card", keys[letter])
+            for letter, name, label in (
+                ("a", "allow", "Allow"),
+                ("d", "deny", "Deny"),
+                ("n", "write a note", "Deny with a note"),
+                ("w", "see all of it", last),
+            )
+        ]
         colours = self.palette
         row.show(
             buttons,
             f"{colours.fg} on {colours.button}",
-            key(again) if again else "",
+            keys.get(again, ""),
             {
-                key("a"): f"{colours.bg} on {colours.green}",
-                key("d"): f"{colours.bg} on {colours.red}",
+                keys["a"]: f"{colours.bg} on {colours.green}",
+                keys["d"]: f"{colours.bg} on {colours.red}",
             },
         )
 
@@ -5292,40 +5319,6 @@ class CaluApp(App[None]):
             rest: Ignored.
         """
         self.action_detach()
-
-
-def card_button_key(escalation_id: str, question: int, value: str) -> str:
-    """Build the key of a button under the decision card.
-
-        card_button_key("e7", 0, "3") == "e7:q0:3"      card_button_key("e7", 1, "") == "e7:q1:"
-
-    Args:
-        escalation_id: The item the card shows.
-        question: The index of the question shown; 0 for a step.
-        value: The card's letter, the option's index, or "".
-
-    Returns:
-        The key; `parse_card_button_key` reads it back.
-    """
-    return f"{escalation_id}:q{question}:{value}"
-
-
-def parse_card_button_key(key: str) -> tuple[str, int, str]:
-    """Read the key of a button under the decision card (`card_button_key`).
-
-    The escalation id may itself contain colons: the key is split from the right.
-
-    Args:
-        key: The key.
-
-    Returns:
-        `(escalation id, question index, value)`; `("", -1, "")` for a key of another form,
-        which then matches no card.
-    """
-    parts = key.rsplit(":", 2)
-    if len(parts) != 3 or not parts[1].startswith("q") or not parts[1][1:].isdigit():
-        return "", -1, ""
-    return parts[0], int(parts[1][1:]), parts[2]
 
 
 def _question_index(decision: Decision) -> int:

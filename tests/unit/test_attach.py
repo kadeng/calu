@@ -245,13 +245,18 @@ async def test_a_review_is_requested_in_the_background_and_its_answer_printed(ca
     assert "[error]" in capsys.readouterr().out
 
 
-async def test_quit_and_shutdown_end_the_client():
+async def test_quit_and_shutdown_end_the_client(capsys):
     con, client = console()
     await con.line("/quit")
     assert con.quit.is_set()
     con, client = console()
     await con.line("/shutdown")
-    assert client.sent == [("shutdown", {})] and con.quit.is_set()
+    assert client.sent == [("state.get", {}), ("shutdown", {})] and con.quit.is_set()
+    assert "not delivered" not in capsys.readouterr().out
+    con, client = console({"state.get": {"queue": [{"id": "1"}, {"id": "2"}]}})
+    await con.line("/shutdown")
+    assert client.sent[-1] == ("shutdown", {}) and con.quit.is_set()
+    assert "[warning] 2 queued message(s) were not delivered" in capsys.readouterr().out
 
 
 async def test_bad_input_is_reported_and_does_not_send_anything(capsys):

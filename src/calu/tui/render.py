@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
+from markdown_it import MarkdownIt
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.markdown import CodeBlock, Heading, Markdown
 from rich.style import Style
@@ -31,6 +32,7 @@ from rich.syntax import Syntax
 from rich.text import Text
 from rich.theme import Theme
 
+from calu.controls import visible
 from calu.harness.api import ToolKind
 from calu.protocol.messages import RateLimit, UsagePanelResult, shown_decision
 from calu.tui.capabilities import NOT_AVAILABLE, Capabilities
@@ -145,7 +147,11 @@ class _PanelCode(CodeBlock):
 
 
 class _TranscriptMarkdown(Markdown):
-    """Rich's Markdown with left-aligned headings and code blocks on a background."""
+    """Rich's Markdown with left-aligned headings, code blocks on a background and HTML as text.
+
+    Rich drops HTML from the output. In a transcript `Vec<String>` and `<b>` are what the
+    agent wrote, so the parser here knows no HTML and leaves both as ordinary text.
+    """
 
     elements: ClassVar[dict[str, Any]] = {
         **Markdown.elements,
@@ -153,6 +159,18 @@ class _TranscriptMarkdown(Markdown):
         "fence": _PanelCode,
         "code_block": _PanelCode,
     }
+
+    def __init__(self, markup: str, code_theme: str) -> None:
+        """Parse the text.
+
+        Args:
+            markup: The Markdown text.
+            code_theme: The Pygments theme of code blocks.
+        """
+        super().__init__("", code_theme=code_theme, hyperlinks=False)
+        self.markup = markup
+        parser = MarkdownIt("commonmark", {"html": False}).enable(["strikethrough", "table"])
+        self.parsed = parser.parse(markup)
 
 
 @dataclass
@@ -357,7 +375,7 @@ def markdown_lines(source: str, width: int, palette: Palette, dark: bool = True)
     """Render Markdown to lines.
 
     Args:
-        source: The Markdown text.
+        source: The Markdown text; HTML in it is shown as it is written.
         width: The width in columns.
         palette: The colours; ordinary text gets `palette.fg`.
         dark: Whether the theme is dark, for the colours of code.
@@ -371,9 +389,7 @@ def markdown_lines(source: str, width: int, palette: Palette, dark: bool = True)
         Sets the class attribute `_PanelCode.background` to `palette.surface`. Every later
         render uses that colour until the next call sets another one.
     """
-    markdown = _TranscriptMarkdown(
-        source, code_theme="ansi_dark" if dark else "ansi_light", hyperlinks=False
-    )
+    markdown = _TranscriptMarkdown(source, "ansi_dark" if dark else "ansi_light")
     options = _MEASURE.options.update(width=max(8, width), height=None)
     lines: list[Text] = []
     colours = Theme(
@@ -398,7 +414,8 @@ def markdown_lines(source: str, width: int, palette: Palette, dark: bool = True)
         on_background = False
         for segment in segments:
             if not segment.control:
-                line.append(segment.text, segment.style)
+                # An entity such as `&#8238;` becomes a control character only here.
+                line.append(visible(segment.text), segment.style)
                 on_background |= bool(segment.style and segment.style.bgcolor is not None)
         if not on_background:
             line.rstrip()  # a line of a code block keeps its padding: it carries the background
@@ -520,8 +537,8 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
         ESCALATE orange; QUESTION orange for an open question to the user; `check…` while no
         check was reported for a running step. `held` for a held step. This includes a step
         whose approval is recorded and that waits before it runs. Blank for an Agent call
-        whose subagent was started while no check was reported for it, and for a step that has
-        a result but no check.
+        whose subagent was started while no check was reported for it, and for a step without
+        a check that has a result or that the end of the session cut off.
     """
     word = step.verdict
     if step.result is None and held:
@@ -545,7 +562,8 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
         "RESOLVED": palette.muted,
     }
     if not word:
-        word, style = ("check…", palette.cyan) if step.result is None else ("", palette.muted)
+        open_check = step.result is None and not step.cut_off
+        word, style = ("check…", palette.cyan) if open_check else ("", palette.muted)
     else:
         style = styles.get(word, palette.muted)
     return Text(f"{word:<{BADGE_WIDTH}}", style=style)
@@ -564,8 +582,9 @@ def _right_of(step: StepBlock, view: View) -> Text:
     Returns:
         The waiting time of an open escalation (`waits for you` if its start or the clock is
         not known), else the size of the diff, else the duration (not for a denied or cancelled
-        step), else `running` for a step that was let through and has no result yet; ""
-        otherwise, and for a step of the stored history, of which only the verdict is known.
+        step), else, for a step that was let through and has no result, `running`, or
+        `stopped` if the session ended before it; "" otherwise, and for a step of the stored
+        history, of which only the verdict is known.
     """
     palette = view.palette
     if step.waiting == "open":
@@ -580,7 +599,7 @@ def _right_of(step: StepBlock, view: View) -> Text:
         return Text(duration_text(step.duration), palette.muted)
     approved = step.verdict in {"PASS", "UNJUDGED", "ALLOW", "ALLOWED"}
     if step.result is None and not step.stored and approved:
-        return Text("running", palette.accent)
+        return Text("stopped", palette.muted) if step.cut_off else Text("running", palette.accent)
     return Text("")
 
 
@@ -677,7 +696,8 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
     line.append(f"{tool_label(step.tool):<{TOOL_WIDTH}}", f"bold {palette.fg}")
     line.append(" ")
     right = _right_of(step, view)
-    if started is not None and step.result is None and not step.verdict and started.running:
+    waits_for_agent = step.result is None and not step.verdict and not step.cut_off
+    if started is not None and waits_for_agent and started.running:
         right = Text("running", palette.accent)
     room = view.width - line.cell_len - (right.cell_len + 2 if right.plain else 0) - 1
     title = cut(step_title(step), room)
@@ -973,11 +993,9 @@ def step_details(step: StepBlock, model: SessionModel, view: View) -> list[Text]
             )
     if step.result is not None and (step.is_error or not todos):
         result = step.result.rstrip("\n").splitlines()
+        failed = step.is_error and step.verdict != "ANSWERED"  # as in `step_lines`
         body.append(
-            Text(
-                "result (error)" if step.is_error else "result",
-                palette.red if step.is_error else palette.muted,
-            )
+            Text("result (error)" if failed else "result", palette.red if failed else palette.muted)
         )
         body += [
             Text("  " + clip(row, inner.width - 2), palette.fg) for row in result[:RESULT_LINES]
@@ -985,7 +1003,7 @@ def step_details(step: StepBlock, model: SessionModel, view: View) -> list[Text]
         if len(result) > RESULT_LINES:
             body.append(Text(f"  … {len(result) - RESULT_LINES} more lines", palette.faint))
     elif step.result is None and step.waiting != "open":
-        body.append(Text("no result yet", palette.muted))
+        body.append(Text("no result" if step.cut_off else "no result yet", palette.muted))
     if step.files:
         body.append(Text("files " + ", ".join(step.files), palette.muted))
     for diff in step.diffs:
@@ -1264,22 +1282,35 @@ def limit_cell(limit: Limit, palette: Palette) -> Text:
     return Text(f"{name} {word}".strip(), style)
 
 
-USAGE_CELL = "usage"
-"""Value of the style meta key `cell` on the status bar's cost, context and limit cells: a
-click there opens the usage panel (`calu.tui.widgets.chrome.StatusLine`)."""
-
-
-def usage_cell(cell: Text) -> Text:
-    """Mark a cell of the status bar as one that opens the usage panel on a click.
+def command_cell(command: str, cell: Text) -> Text:
+    """Mark a cell of the status bar as one that runs a command on a click.
 
     Args:
+        command: The id of the command (`calu.tui.commands.Command`), e.g. "usage".
         cell: The cell's text; it is changed in place.
 
     Returns:
-        The same text, with the style meta `{"cell": USAGE_CELL}` over all of it.
+        The same text, with the style meta `{"cell": command}` over all of it, which
+        `calu.tui.widgets.chrome.StatusLine` reads.
     """
-    cell.stylize(Style(meta={"cell": USAGE_CELL}))
+    cell.stylize(Style(meta={"cell": command}))
     return cell
+
+
+def clickable(text: Text, kind: str, key: str) -> Text:
+    """Mark a part of the decision card as something a click selects.
+
+    Args:
+        text: The part; it is changed in place.
+        kind: A kind of `calu.tui.widgets.chrome.Picked`.
+        key: Its key.
+
+    Returns:
+        The same text, with the style meta `{"pick": (kind, key)}` over all of it, which
+        `calu.tui.widgets.chrome.Lines` reads.
+    """
+    text.stylize(Style(meta={"pick": (kind, key)}))
+    return text
 
 
 def status_line(model: SessionModel, view: View, spinner: str = "") -> Text:
@@ -1288,7 +1319,8 @@ def status_line(model: SessionModel, view: View, spinner: str = "") -> Text:
     Cells that do not fit are left out from the least important one: the connection's
     "attached" or "connecting" cell and usage limits, context fill, cost, supervision level and
     permission mode, model. The project name, the state, the number of open decisions and a
-    lost or detached connection always stay.
+    lost or detached connection always stay. The cells of model, effort, level, permission
+    mode and usage carry the command a click on them runs (`command_cell`).
 
     Args:
         model: The model.
@@ -1326,32 +1358,27 @@ def status_line(model: SessionModel, view: View, spinner: str = "") -> Text:
                 ),
             )
         )
-    cells.append(
-        (5, Text(f"{model.model_name or 'default'} / {model.effort or 'default'}", palette.fg))
+    chosen = Text(" / ", palette.fg).join(
+        [
+            command_cell("model", Text(model.model_name or "default", palette.fg)),
+            command_cell("effort", Text(model.effort or "default", palette.fg)),
+        ]
     )
-    cells.append((4, Text(model.level(), palette.muted)))
+    cells.append((5, chosen))
+    cells.append((4, command_cell("level", Text(model.level(), palette.muted))))
     if model.permission_mode:
         style = palette.muted if model.permission_mode == "auto" else palette.orange
-        cells.append((4, Text(f"mode {model.permission_mode}", style)))
+        cells.append((4, command_cell("mode", Text(f"mode {model.permission_mode}", style))))
     if model.usage.cost is not None:
         turns = model.usage.turns
-        cells.append(
-            (
-                3,
-                usage_cell(
-                    Text(
-                        f"{cost_text(model.usage.cost)} · {turns} turn{'s' if turns != 1 else ''}",
-                        palette.muted,
-                    )
-                ),
-            )
-        )
+        spent = f"{cost_text(model.usage.cost)} · {turns} turn{'s' if turns != 1 else ''}"
+        cells.append((3, command_cell("usage", Text(spent, palette.muted))))
     if model.usage.context is not None:
         fill = model.usage.context.percent
         style = palette.orange if fill >= 80 else palette.muted
-        cells.append((2, usage_cell(Text(f"ctx {fill:.0f}%", style))))
+        cells.append((2, command_cell("usage", Text(f"ctx {fill:.0f}%", style))))
     for limit in model.usage.limits:
-        cells.append((1, usage_cell(limit_cell(limit, palette))))
+        cells.append((1, command_cell("usage", limit_cell(limit, palette))))
     connection = model.connection
     if connection.status == "attached":
         cells.append((1, Text("attached", palette.muted)))
@@ -1524,6 +1551,40 @@ def tabs_line(
 
 
 # ------------------------------------------------------------------------------ decision card
+
+
+def card_button_key(escalation_id: str, question: int, value: str) -> str:
+    """Build the key of a button of the decision card, or of a place on it.
+
+        card_button_key("e7", 0, "3") == "e7:q0:3"      card_button_key("e7", 1, "") == "e7:q1:"
+
+    Args:
+        escalation_id: The item the card shows.
+        question: The index of the question shown; 0 for a step.
+        value: The card's letter, the option's index, or "".
+
+    Returns:
+        The key; `parse_card_button_key` reads it back.
+    """
+    return f"{escalation_id}:q{question}:{value}"
+
+
+def parse_card_button_key(key: str) -> tuple[str, int, str]:
+    """Read a key of the decision card (`card_button_key`).
+
+    The escalation id may itself contain colons: the key is split from the right.
+
+    Args:
+        key: The key.
+
+    Returns:
+        `(escalation id, question index, value)`; `("", -1, "")` for a key of another form,
+        which then matches no card.
+    """
+    parts = key.rsplit(":", 2)
+    if len(parts) != 3 or not parts[1].startswith("q") or not parts[1][1:].isdigit():
+        return "", -1, ""
+    return parts[0], int(parts[1][1:]), parts[2]
 
 
 def change_rows(
@@ -1841,11 +1902,23 @@ def _question_lines(decision: Decision, view: View, room: int) -> list[Text]:
     Returns:
         The lines: the tabs if there are several questions, the question, at most nine options,
         and the user's own answer. Those beyond the room are dropped from the end, without a
-        sign.
+        sign. A click on a tab or an option selects it (`clickable`).
     """
     palette = view.palette
     lines: list[Text] = []
     answers = decision.answers()
+
+    def key(index: int) -> str:
+        """Build the key of a tab or an option of the question shown.
+
+        Args:
+            index: The index of the tab or the option.
+
+        Returns:
+            The key.
+        """
+        return card_button_key(decision.escalation_id, decision.current, str(index))
+
     if len(decision.questions) > 1:
         tabs = Text("  ")
         for number, question in enumerate(decision.questions):
@@ -1857,7 +1930,8 @@ def _question_lines(decision: Decision, view: View, room: int) -> list[Text]:
                 if answers[number]
                 else palette.muted
             )
-            tabs.append(f" {question.header}{mark} ", style)
+            tab = Text(f" {question.header}{mark} ", style)
+            tabs.append_text(clickable(tab, "question", key(number)))
             tabs.append(" ")
         tabs.append(f"  {decision.answered()} of {len(decision.questions)} answered", palette.muted)
         lines.append(tabs)
@@ -1883,7 +1957,8 @@ def _question_lines(decision: Decision, view: View, room: int) -> list[Text]:
             row.append(
                 f"  {cut(option.description, max(8, view.width - row.cell_len - 4))}", palette.muted
             )
-        lines.append(row)
+        row.pad_right(max(0, view.width - row.cell_len))  # the whole line takes the click
+        lines.append(clickable(row, "option", key(number)))
     own = decision.free[decision.current]
     if own:
         lines.append(
@@ -2053,12 +2128,12 @@ def panel_lines(
         head = Text.assemble(
             (mark, f"bold {palette.orange}"),
             (f"#{cut(decision.escalation_id, 5)} ", palette.orange),
-            (
-                f"{cut(model.label(decision.agent_id), 12 - len(decision.escalation_id[:5]))} ",
-                f"bold {palette.fg}",
-            ),
-            (cut("Question" if decision.is_question else decision.tool_name, 10), palette.fg),
         )
+        tool = cut("Question" if decision.is_question else decision.tool_name, 10)
+        room = width - head.cell_len - len(tool) - len(waited) - 2  # what the row leaves
+        name = cut(model.label(decision.agent_id), max(7, room))
+        head.append(f"{name} ", f"bold {palette.fg}")
+        head.append(tool, palette.fg)
         if waited:
             head.append(" " * max(1, width - head.cell_len - len(waited)))
             head.append(waited, palette.orange)
@@ -2071,13 +2146,20 @@ def panel_lines(
 
     subagents = [agent for agent in model.agents.values() if agent.key != MAIN]
     lines.append(_section("AGENTS", len(model.agents), view, "alt+←/→" if subagents else ""))
-    for agent in model.agents.values():
-        activity = model.activity_of(agent)
+    rows = [
+        (agent, model.activity_of(agent), " bg" if agent.background else "")
+        for agent in model.agents.values()
+    ]
+    # The names get more than 12 columns while every activity still fits beside them.
+    longest = max(len(agent.label) for agent, _, _ in rows)
+    room = width - 2 - max(len(activity) + len(tail) for _, activity, tail in rows)
+    column = max(12, min(longest, room))
+    for agent, activity, tail in rows:
         mark = ">" if agent.key == view.tab else " "
         row = Text.assemble(
-            (mark, f"bold {palette.accent}"), (f"{cut(agent.label, 12):<12} ", f"bold {palette.fg}")
+            (mark, f"bold {palette.accent}"),
+            (f"{cut(agent.label, column):<{column}} ", f"bold {palette.fg}"),
         )
-        tail = " bg" if agent.background else ""
         row.append(
             cut(activity, max(4, width - row.cell_len - len(tail))), state_style(activity, palette)
         )
@@ -2391,17 +2473,20 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
         ("r", "/honesty-review", "review the unreviewed files now"),
         ("", "/honesty-review-stop", "stop the running review; its files stay unreviewed"),
         ("x", "/clear-mark <id>", "close a mark by hand, after a yes"),
-        ("m", "/honesty off | track | enforce", "change the mode (user login)"),
+        ("m", "/honesty <mode>", "change the mode (user login): " + ", ".join(meaning)),
     )
+    column = max(len(name) for _, name, _ in commands) + 2
     lines += [Text(""), Text("KEYS ON THIS PAGE AND COMMANDS", f"bold {palette.fg}")]
-    lines += [
-        Text.assemble(
-            (f"  {key:<3}", f"bold {palette.accent}"),
-            (f"{name:<32}", palette.fg),
-            (cut(about, max(10, width - 37)), palette.muted),
+    for key, name, about in commands:
+        rows = wrap(Text(about, palette.muted), width - 5 - column)
+        lines.append(
+            Text.assemble(
+                (f"  {key:<3}", f"bold {palette.accent}"),
+                (f"{name:<{column}}", palette.fg),
+                rows[0],
+            )
         )
-        for key, name, about in commands
-    ]
+        lines += [Text(" " * (5 + column)) + row for row in rows[1:]]
     return lines
 
 
