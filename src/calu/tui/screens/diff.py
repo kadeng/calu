@@ -117,7 +117,7 @@ class DiffScreen(Screen[None]):
         yield Static("", id="diff-title")
         with VerticalScroll(id="diff-scroll"):
             yield Static("", id="diff-body")
-        yield Input(placeholder="comment for Claude on the selected lines", id="diff-comment")
+        yield Input(placeholder="comment on the selected lines", id="diff-comment")
         yield KeyLine("", id="diff-keys")
 
     def on_mount(self) -> None:
@@ -201,7 +201,7 @@ class DiffScreen(Screen[None]):
         if self.message:
             keys = Text(f" {self.message}", palette.orange)
         elif self.commenting:
-            keys = Text(" enter sends the comment to Claude · esc cancels", palette.muted)
+            keys = Text(" enter sends the comment · esc cancels", palette.muted)
         else:
             wide = (
                 " ↑↓ move · ] [ next/previous change · v select lines · enter comment · "

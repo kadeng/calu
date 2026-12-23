@@ -91,6 +91,9 @@ TOOL_SHORT = {
 }
 """Tool names that do not fit the tool column, with what the column shows for them."""
 
+TODO_MARKS = {"completed": "✓", "in_progress": "▸", "pending": "○"}
+"""The mark in front of a step of an agent's todo list."""
+
 LIMIT_NAMES = {
     "five_hour": "5h",
     "seven_day": "week",
@@ -707,7 +710,7 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
     if started is not None:
         lines.append(_under("agent", agent_progress(started, model), palette.muted, view))
     if step.id in view.expanded:
-        lines += step_details(step, view)
+        lines += step_details(step, model, view)
     return lines
 
 
@@ -839,6 +842,33 @@ def diff_row(
     return line
 
 
+def todo_lines(step: StepBlock, view: View) -> list[Text]:
+    """Render the todo list a call writes.
+
+    Args:
+        step: The step.
+        view: Width and colours.
+
+    Returns:
+        One wrapped line per step of the list, with its mark (`TODO_MARKS`): done, in progress
+        or open. [] for a call of another tool, and for an input without steps.
+    """
+    palette = view.palette
+    todos = step.input.get("todos") if TOOL_SHORT.get(step.tool) == "Todo" else None
+    styles = {"completed": palette.muted, "in_progress": "bold", "pending": palette.fg}
+    lines: list[Text] = []
+    for todo in todos if isinstance(todos, list) else []:
+        status = todo.get("status") if isinstance(todo, dict) else None
+        if status not in TODO_MARKS:
+            return []
+        rows = wrap(Text(" ".join(str(todo.get("content")).split())), view.width - 4)
+        for index, row in enumerate(rows):
+            row.stylize(styles[status])
+            mark = TODO_MARKS[status] if index == 0 else " "
+            lines.append(Text.assemble((f"{mark} ", palette.muted), row))
+    return lines
+
+
 def input_lines(step: StepBlock, view: View, limit: int | None = INPUT_LINES) -> list[Text]:
     """Render the input of a tool call, wrapped to the width, up to `limit` lines.
 
@@ -878,11 +908,12 @@ def input_lines(step: StepBlock, view: View, limit: int | None = INPUT_LINES) ->
     return lines
 
 
-def step_details(step: StepBlock, view: View) -> list[Text]:
+def step_details(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
     """Render what an expanded step shows under its line.
 
     Args:
         step: The step.
+        model: The model, for the agent's name.
         view: Width and colours.
 
     Returns:
@@ -890,10 +921,13 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
         each check with its reason and comment, of the honesty checker's status for each file
         with its dishonest units and its request for a person, of the result (the first
         `RESULT_LINES` lines), of the files and of the diffs. Each line is behind a `│` guide.
+        A call that writes a todo list shows its steps (`todo_lines`) in place of the input.
+        Its result is shown only if it failed, because `write_todos` answers with the list.
     """
     palette = view.palette
     inner = View(**{**view.__dict__, "width": view.width - 6})
-    body: list[Text] = [*input_lines(step, inner)]
+    todos = todo_lines(step, inner)
+    body: list[Text] = todos or input_lines(step, inner)
     for check in step.checks:
         head = Text.assemble(
             ("check ", palette.muted),
@@ -904,7 +938,8 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
             head.append(f"  {check.reason}", palette.fg)
         body += wrap(head, inner.width)
         if check.comment:
-            body += wrap(Text(f"note to Claude: {check.comment}", palette.accent), inner.width)
+            note = f"note to {model.agent_name}: {check.comment}"
+            body += wrap(Text(note, palette.accent), inner.width)
         for status in check.honesty:
             dishonest = status.verdict != "HONEST"
             text = Text.assemble(
@@ -926,7 +961,7 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
                 Text(f"honesty checker asks a person: {check.honesty_escalation}", palette.orange),
                 inner.width,
             )
-    if step.result is not None:
+    if step.result is not None and (step.is_error or not todos):
         result = step.result.rstrip("\n").splitlines()
         body.append(
             Text(
@@ -939,7 +974,7 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
         ]
         if len(result) > RESULT_LINES:
             body.append(Text(f"  … {len(result) - RESULT_LINES} more lines", palette.faint))
-    elif step.waiting != "open":
+    elif step.result is None and step.waiting != "open":
         body.append(Text("no result yet", palette.muted))
     if step.files:
         body.append(Text("files " + ", ".join(step.files), palette.muted))
@@ -1613,7 +1648,7 @@ def _step_room(decision: Decision, max_lines: int) -> int:
 ARMED_TEXT = {
     "allow": "press a again to allow",
     "deny": "press d again to deny",
-    "note": "press n again or enter: write a note for Claude first",
+    "note": "press n again or enter: write a note for the agent first",
     "detail": "press w again or enter: everything the checker saw",
     "own": "press o again or enter: write your own answer",
     "send": "press enter again to send your answer",
@@ -1724,10 +1759,11 @@ def card_lines(
             )
         )
     if decision.note:
+        label = f"  note for {model.agent_name}: "
         lines.append(
             Text.assemble(
-                ("  note for Claude: ", palette.accent),
-                (cut(decision.note, view.width - 22), palette.fg),
+                (label, palette.accent),
+                (cut(decision.note, view.width - len(label) - 3), palette.fg),
             )
         )
     if decision.error:
@@ -2343,7 +2379,7 @@ def start_card_lines(
         "SESSION FAILED" if failed else "SESSION STOPPED",
         f"bold {palette.red if failed else palette.orange}",
     )
-    head.append("  ·  calu keeps running, Claude does not", palette.muted)
+    head.append(f"  ·  calu keeps running, {model.agent_name} does not", palette.muted)
     resumes = (
         f"resumes the conversation {model.claude_session_id[:8]}"
         if model.claude_session_id
@@ -2418,8 +2454,8 @@ def side_lines(model: SessionModel, view: View) -> list[Text]:
     lines = [Text("SIDE QUESTIONS", f"bold {palette.fg}")]
     lines += wrap(
         Text(
-            "Answered beside the running work. Not part of the conversation: Claude's work "
-            "goes on and does not see them.",
+            "Answered beside the running work. Not part of the conversation: "
+            f"{model.agent_name}'s work goes on and does not see them.",
             palette.faint,
         ),
         width,

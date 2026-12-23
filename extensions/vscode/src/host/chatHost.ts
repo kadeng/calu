@@ -1071,7 +1071,7 @@ export class ChatHost implements Disposable {
       const yes = await this.ui.confirm(
         'calu: rewind to before this message?',
         'A new session starts that continues the conversation from before that turn. Files are not ' +
-          'reverted: what Claude changed since then stays on disk. The current session keeps running; ' +
+          `reverted: what ${state.session.agent.name} changed since then stays on disk. The current session keeps running; ` +
           'you can switch back to it in the session menu.',
         'Rewind',
       );

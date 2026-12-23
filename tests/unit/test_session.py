@@ -1700,11 +1700,25 @@ async def test_a_chosen_session_id_names_a_new_conversation_and_never_a_resumed_
         tg.cancel_scope.cancel()
 
 
-async def test_a_confirmation_the_harness_asks_for_escalates_even_after_a_pass(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("harness", "tool", "agent"),
+    [
+        ("claude", "Bash", "Claude Code"),
+        ("antigravity", "run_command", "Antigravity CLI"),
+        ("pydantic_ai", "shell", "Pydantic AI"),
+    ],
+)
+async def test_a_confirmation_the_harness_asks_for_escalates_even_after_a_pass(
+    tmp_path: Path, harness: str, tool: str, agent: str
+):
     """D38: auto mode can ask, not only allow or deny, and that reaches calu as an escalation."""
     session, rec, store = make_session(tmp_path, [])
     step = Step(
-        tool_name="Bash", tool_input={"command": "deploy"}, tool_use_id="t1", cwd=str(tmp_path)
+        tool_name=tool,
+        tool_input={"command": "deploy"},
+        tool_use_id="t1",
+        cwd=str(tmp_path),
+        harness=harness,
     )
     async with anyio.create_task_group() as tg:
         await session.start(tg)
@@ -1717,9 +1731,9 @@ async def test_a_confirmation_the_harness_asks_for_escalates_even_after_a_pass(t
         tg.start_soon(ask)
         request = (await rec.wait_for(EscalationRequest))[0]
         # The reason names the harness, so nobody looks for a checker verdict that does not exist.
-        assert "Claude Code's own approval asked for a confirmation" in request.reason
+        assert request.reason.startswith(f"{agent}'s own approval asked for a confirmation")
         assert "had no objection" in request.reason
-        assert store.contexts[int(request.escalation_id)]["tool_name"] == "Bash"
+        assert store.contexts[int(request.escalation_id)]["tool_name"] == tool
         await session.decide_escalation(request.escalation_id, "allow", "fine")
         with anyio.fail_after(10):
             while not answers:

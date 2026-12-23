@@ -28,6 +28,7 @@ from calu.context.narrator import verbatim
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
 from calu.gate import GATE_BUDGET_S, Decided, PendingNarration, unrecorded
+from calu.harness import registry as harness_registry
 from calu.harness.api import Flag, GateResult, HumanAnswer, Question, ToolKind, Verdict
 from calu.ignored_files import written_paths
 from calu.protocol.messages import CheckResult as CheckResultEvent
@@ -54,10 +55,12 @@ if TYPE_CHECKING:
 
 
 HARNESS_ASKED = (
-    "Claude Code's own approval asked for a confirmation; calu's checkers had no objection to "
+    "{agent}'s own approval asked for a confirmation; calu's checkers had no objection to "
     "this step (PASS, see the check above). Whoever answers decides whether it runs."
 )
-"""Reason of an escalation that nothing in calu raised (agent/records/PLAN.md D38).
+"""Reason of an escalation that nothing in calu raised (agent/records/PLAN.md D38). `agent` is
+the harness's `product_name`. For calu's own agent it is an `ask` rule taken over from Claude
+Code's settings (`calu.harness.pydantic_ai.claude_rules`).
 
 Claude Code's auto mode does not only allow and deny: it can also ask. A PASS leaves the
 decision to it (D21). When it decides to ask, the SDK calls `can_use_tool`, which is calu's
@@ -1439,7 +1442,8 @@ async def _ask(session: Session, step: Step) -> Asked:
     pending_reason, call.pending_reason = call.pending_reason, None
     suggested, call.pending_rule = call.pending_rule, ""
     session._run_state.release(step.tool_use_id or "")
-    reason, source = pending_reason or (HARNESS_ASKED, "harness")
+    agent = harness_registry.get(step.harness).product_name
+    reason, source = pending_reason or (HARNESS_ASKED.format(agent=agent), "harness")
     asked = await session.desk.ask(step, reason, source, suggested_rule=suggested)
     if (
         source == "clock"

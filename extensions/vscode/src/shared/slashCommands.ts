@@ -67,8 +67,8 @@ export const CLAUDE_COMMANDS: readonly SlashCommand[] = [
 
 /** Commands of the extension. */
 export const CALU_COMMANDS: readonly SlashCommand[] = [
-  command('model', 'calu', 'Change the model of the running session', CLAUDE_MODELS.map((m) => ({ value: m, description: m === 'default' ? "Claude Code's default model" : `The latest ${m} model` }))),
-  command('effort', 'calu', 'Change the thinking effort of this conversation (from its next resume or fork)', CLAUDE_EFFORTS.map((e) => ({ value: e, description: e === 'default' ? "Claude Code's default effort" : '' }))),
+  command('model', 'calu', 'Change the model of the running session', CLAUDE_MODELS.map((m) => ({ value: m, description: m === 'default' ? "The agent's default model" : `The latest ${m} model` }))),
+  command('effort', 'calu', 'Change the thinking effort of this conversation (from its next resume or fork)', CLAUDE_EFFORTS.map((e) => ({ value: e, description: e === 'default' ? "The agent's default effort" : '' }))),
   command('level', 'calu', 'Change the supervision level', LEVELS.map((l) => ({ value: l.id, description: l.name }))),
   command('mode', 'calu', "Switch Claude Code's permission mode", PERMISSION_MODES.map((m) => ({ value: m, description: PERMISSION_MODE_TEXTS[m].description }))),
   command('honesty', 'calu', 'Change the code honesty mode', [
@@ -89,7 +89,7 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
   command('fork', 'calu', 'Fork the conversation into a new session'),
   command('rename', 'calu', 'Rename the attached session'),
   command('settings', 'calu', "Open calu's settings"),
-  command('interrupt', 'calu', "Interrupt Claude's running turn"),
+  command('interrupt', 'calu', 'Interrupt the running turn'),
   command('btw', 'calu', 'Ask a side question beside the running work: /btw [question]'),
   command('statusbar', 'calu', 'A summary of the work on a schedule: /statusbar on | off | [N | Nm | Ns] [instructions]', [
     { value: 'on', description: 'Switch the status bar on (every 10 interactions unless set otherwise)' },

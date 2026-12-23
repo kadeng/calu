@@ -270,7 +270,8 @@ decides where the table left it open:
 - **`ide.checker.save`**: `base_version: null` stores without the version check.
 - **`ide.status`**: `database` has `needs` (the credential's name) when only a password is
   missing; `advice` is `""` for a finding that is ok. Without a reachable database,
-  `server.sessions_running` counts the token-free local sockets that answer.
+  `server.sessions_running` counts the running sessions that answer on a token-free local
+  socket.
 - **`ide.start`**: -32014 also when a server claimed the request and did not finish it in time.
 - **`ide.start.cancel`** (new, no params) → `{cancelled: n}`: takes back the `ide.start`
   requests that still wait for a server. Each withdraws its `session_requests` row and fails

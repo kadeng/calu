@@ -301,8 +301,9 @@ the other's file.
 
 1. **No extra agent CLI required.** The agent is a loop inside Calu, built on Pydantic AI.
    It has eight tools: `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
-   `grep_files`, `ask_user` and `write_todos`, its todo list for longer work. The file tools
-   reach only files inside the project.
+   `grep_files`, `ask_user` and `write_todos`, its todo list for longer work. Open a
+   `write_todos` row in the chat to see which steps are done, in progress and open. The file
+   tools reach only files inside the project.
 2. **Add your provider credentials.** Put the API key for your chosen model provider in
    `~/.config/calu/.env` (or in the environment, or encrypted in PostgreSQL with
    `calu keys set <VAR>`):
@@ -394,7 +395,7 @@ calu config set pydantic_ai.use_claude_settings true
 |---|---|
 | MCP servers of your user or of the project | Connects to them when the session starts. Their tools are called `mcp__<server>__<tool>`, as in Claude Code, and the checkers judge each call. |
 | MCP servers in the project's `.mcp.json` | Connects only to those you've approved in Claude Code, because a cloned repository can bring this file along. |
-| `permissions.deny` | Refuses the call without asking a checker. Files under a `Read` rule don't show up in its searches either. |
+| `permissions.deny` | Refuses the call without asking a checker. The chat shows DENY and the rule. Files under a `Read` rule don't show up in its searches either. |
 | `permissions.ask` | Asks you, even if the checkers passed the call. |
 | `permissions.allow` | Nothing. The checkers judge every call. |
 | `autoCompactEnabled`, `autoCompactWindow`, and the environment variables for them | The lowest limit counts: Claude Code's, `compact_at_tokens`, or 85% of the window. If you've switched automatic compaction off there, the agent compacts only when the provider refuses a request as too long. |
@@ -3963,8 +3964,9 @@ calu start ~/src/other --no-attach                  # another directory; attach 
   in a new session in the folder. Either way, the session that took over stops. calu never
   resumes a stopped session by itself. An editor that reattaches by itself, for example
   after a reload, attaches to the session that runs in its folder instead. Choosing the
-  stopped session in the editor resumes it. The rule counts the calu sessions of this server only. A subagent's worktree
-  is another directory. Other servers, other hosts and plain Claude Code are not affected.
+  stopped session in the editor resumes it. `calu attach` in the directory takes the session
+  that runs there, too. The rule counts the calu sessions of this server only. A subagent's
+  worktree is another directory. Other servers, other hosts and plain Claude Code are not affected.
   The setting `serve.one_session_per_directory` switches the rule off, per project or
   globally ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 

@@ -26,10 +26,12 @@ import {
   showsErrorChip,
   splitByFiles,
   splitPath,
+  todoSteps,
   toolHead,
   turnCost,
   turnLabel,
   type FileIndex,
+  type TodoStep,
 } from '../src/shared/chatModel';
 import { commentLabel, parseCommentMessage } from '../src/shared/commentMessage';
 import { fileClick, menuFor, rowClick, toolKind } from '../src/shared/itemMenu';
@@ -590,13 +592,39 @@ function honestyBlock(honesty: HonestyResultView): HTMLElement {
   return box;
 }
 
+/** The mark in front of a step of a todo list, and the word a screen reader and the tooltip say. */
+const TODO_MARKS: Record<TodoStep['status'], [string, string]> = {
+  completed: ['✓', 'done'],
+  in_progress: ['▸', 'in progress'],
+  pending: ['○', 'open'],
+};
+
+/**
+ * Build an agent's todo list.
+ *
+ * @param steps The steps (`todoSteps`).
+ * @returns The element: one line per step with its mark.
+ */
+function todoList(steps: TodoStep[]): HTMLElement {
+  const list = el('ul', 'todo-list');
+  for (const step of steps) {
+    const [mark, word] = TODO_MARKS[step.status];
+    const line = el('li', step.status, undefined, { title: word });
+    line.append(el('span', 'todo-mark', mark, { role: 'img', 'aria-label': word }), el('span', 'todo-text', step.text));
+    list.append(line);
+  }
+  return list;
+}
+
 /**
  * Build the details of a tool row.
  *
  * @param tool The tool view.
  * @param ctx The render context.
  * @returns The element with the decision and the name of what made it (a checker, the rules or
- *   the recorded decision, see `checkerLabel`), the files, the input and the result.
+ *   the recorded decision, see `checkerLabel`), the files, the input and the result. A call
+ *   that writes a todo list shows the list in place of its input. Its result is shown only if
+ *   it failed, because the result of `write_todos` is the same list again.
  */
 function toolBody(tool: ToolView, ctx: Ctx): HTMLElement {
   const body = el('div', 'tool-body');
@@ -621,13 +649,16 @@ function toolBody(tool: ToolView, ctx: Ctx): HTMLElement {
   if (links.childElementCount > 0) body.append(links);
   const given = typeof tool.input.command === 'string' ? tool.input.command : undefined;
   const command = tool.toolKind === 'command' && tool.subject ? tool.subject : given;
+  const todos = todoSteps(tool);
   if (tool.stored && !tool.stored.hasInput) {
     body.append(el('div', 'tool-note', 'From calu\'s record of an earlier session: it holds the tool, the decision and the summary of this step, not its input or result.'));
+  } else if (todos) {
+    body.append(todoList(todos));
   } else {
     body.append(el('div', 'label', command !== undefined ? 'Command' : 'Input'));
     body.append(el('pre', 'tool-input', command ?? JSON.stringify(tool.input, null, 2)));
   }
-  if (tool.result) {
+  if (tool.result && (!todos || tool.result.isError)) {
     const id = `result:${tool.toolUseId}`;
     const expanded = ctx.expanded.has(id);
     const preview = previewLines(tool.result.content, RESULT_PREVIEW_LINES, 'head');

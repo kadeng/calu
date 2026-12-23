@@ -111,9 +111,6 @@ first message `Reply ready.`. Start the real backend and run the Haiku check fir
     `/start <id>` in a client; in VSCode that line is sent as a chat message and fails
     ("no Claude session is running"). Do not count that against OS4; see
     agent/ui-test/results-ui-scripted.md.
-  - Known from the run of 2026-12-06: D1, every start here keeps a stopped session's slot
-    in `calu serve`; after about ten starts no session starts until the scripted server is
-    restarted. See agent/ui-test/results-ui-scripted.md.
 - **Pass:** all of the above.
 - **Fail:** the two sessions stop each other in turns. A window resumes its session
   without a click. A reload starts or resumes a session.

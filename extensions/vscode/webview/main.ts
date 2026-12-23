@@ -55,7 +55,7 @@ import {
   type SetupCard,
   type TabView,
 } from '../src/shared/chatModel';
-import { FIX_MARKS_LABEL, fixMarksMessage } from '../src/shared/honestyFix';
+import { fixMarksMessage } from '../src/shared/honestyFix';
 import { fileClick, menuFor, rowClick, type ItemActionId } from '../src/shared/itemMenu';
 import { LEVELS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, levelLabel, levelOf, type LevelId, type PermissionModeId } from '../src/shared/levels';
 import {
@@ -707,10 +707,11 @@ function buildHonestyMenu(): HTMLElement {
     });
     stopReview.disabled = !attached || !(h.review_running === true || view.reviewAsked);
     // A chat message with the open marks, sent like a typed one.
-    const fix = actionButton(FIX_MARKS_LABEL, 'honestyFix', {
+    const agent = view.session.agent.name;
+    const fix = actionButton(`Ask ${agent} to fix the marks`, 'honestyFix', {
       class: 'menu-item',
       role: 'menuitem',
-      title: 'Send Claude a chat message that lists the open marks and asks to fix them',
+      title: `Send ${agent} a chat message that lists the open marks and asks to fix them`,
       'data-testid': 'honesty-fix-marks',
     });
     fix.disabled = !attached || (h.marks ?? []).length === 0;
@@ -774,11 +775,12 @@ function buildJudgingEntries(attached: boolean, modeOff: boolean): HTMLElement {
  */
 function buildCheckHumanEditsEntry(modeOff: boolean): HTMLElement {
   const on = view.checkHumanEdits === true;
+  const what = `Each save in this editor is checked for honesty, like an edit of ${view.session.agent.name}'s. Costs one checker call per save.`;
   const button = actionButton('', 'checkHumanEdits', {
     class: 'menu-item',
     role: 'menuitemcheckbox',
     'aria-checked': String(on),
-    title: 'Each save in this editor is checked for honesty, like an edit of Claude\'s. Costs one checker call per save.',
+    title: what,
     'data-testid': 'honesty-check-human-edits',
   });
   button.append(
@@ -787,9 +789,7 @@ function buildCheckHumanEditsEntry(modeOff: boolean): HTMLElement {
     el(
       'div',
       'menu-note',
-      modeOff
-        ? 'Needs an honesty mode other than "Off".'
-        : "Each save in this editor is checked for honesty, like an edit of Claude's. Costs one checker call per save.",
+      modeOff ? 'Needs an honesty mode other than "Off".' : what,
     ),
   );
   button.disabled = modeOff;
@@ -1457,7 +1457,7 @@ function buildSide(): HTMLElement[] {
   if (!ui.side) return [];
   const panel = el('section', 'side', undefined, { 'aria-label': 'Side questions' });
   const head = el('div', 'side-head');
-  head.append(icon('side'), el('span', '', 'Side questions — not part of the conversation; Claude does not see them'));
+  head.append(icon('side'), el('span', '', `Side questions — not part of the conversation; ${view.session.agent.name} does not see them`));
   head.append(iconButton('close', 'Close side questions', 'toggleSide', { class: 'quiet' }));
   panel.append(head);
   const body = el('div', 'side-body');
@@ -1731,7 +1731,7 @@ function renderStatusbar(attached: boolean): void {
   // The status text is Claude's answer: shown as plain text, with bidirectional controls made visible.
   const text = shown(line.text);
   if (textEl.textContent !== text) textEl.textContent = text;
-  const tip = `${line.age ? `Status from ${line.age}. ` : ''}A side question: not part of the conversation, Claude does not see it.`;
+  const tip = `${line.age ? `Status from ${line.age}. ` : ''}A side question: not part of the conversation, ${view.session.agent.name} does not see it.`;
   if (statusbarEl.title !== tip) statusbarEl.title = tip;
 }
 

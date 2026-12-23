@@ -14,17 +14,33 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo as PaiAgentInfo
 from pydantic_ai.models.function import FunctionModel
 
 from calu.checkers.model import Step
+from calu.config import Config
+from calu.harness import registry
+from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
+from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
 from calu.harness.api import HumanAnswer
 from calu.harness.pydantic_ai import claude_settings, mcp_servers
 from calu.harness.pydantic_ai.claude_rules import ClaudeRules, rules_of
 from calu.harness.pydantic_ai.claude_settings import ClaudeSettings, read_claude_settings
-from calu.protocol.messages import Log, ToolResult
+from calu.protocol.messages import (
+    ChatSendParams,
+    CheckResult,
+    EscalationRequest,
+    Log,
+    ToolResult,
+    TurnResult,
+)
+from calu.session import Session
+from calu.store import MemorySessionStore
+from calu.testing import fake_models
+from tests.unit.helpers import Recorder, default_settings
 from tests.unit.test_pydantic_ai_harness import Gate, Running, call, running
 
 pytestmark = pytest.mark.anyio
@@ -321,9 +337,10 @@ def configure(home: Path, project: Path, **notes: Any) -> None:
 
 
 async def test_the_rules_hold_in_a_session(machine: tuple[Path, Path]) -> None:
-    """A forbidden call is refused before the gate hears of it. For one that has to be asked
-    about, a person is asked although the checkers passed it, and reads which rule wants it.
-    A search leaves out the files that must not be read, and says so."""
+    """The gate hears of a forbidden call, which does not run even though this gate lets it
+    pass. For one that has to be asked about, a person is asked although the checkers passed
+    it, and reads which rule wants it. A search leaves out the files that must not be read,
+    and says so."""
     home, project = machine
     configure(home, project)
     (project / ".env").write_text("KEY=needle", encoding="utf-8")
@@ -354,7 +371,70 @@ async def test_the_rules_hold_in_a_session(machine: tuple[Path, Path]) -> None:
     assert "a.py:1:needle = 1" in heard["3"].content and "KEY" not in heard["3"].content
     assert "1 files were left out" in heard["3"].content
     assert not heard["4"].is_error
-    assert gate.seen[:3] == ["pre:shell", "ask:shell", "pre:grep_files"]
+    assert gate.seen[:4] == ["pre:read_file", "pre:shell", "ask:shell", "pre:grep_files"]
+
+
+async def test_a_forbidden_call_is_a_refused_step_of_the_session(
+    machine: tuple[Path, Path],
+) -> None:
+    """The chat showed "error" for such a call, and the database had no step for it. It is a
+    step with the decision DENY and the rule as its reason now. No checker is asked about it,
+    and no person, also not while calu's clock alarm asks one about every other step."""
+    home, project = machine
+    configure(home, project)
+    (project / ".env").write_text("KEY=needle", encoding="utf-8")
+    (project / "a.py").write_text("needle = 1\n", encoding="utf-8")
+    model = scripted(
+        call("read_file", "1", path=".env"),
+        call("shell", "2", command="cd . && cat .env"),
+        call("write_file", "3", path="generated/a.py", content="x = 1\n"),
+        call("read_file", "4", path="a.py"),
+        TextPart("Done."),
+        call("read_file", "5", path=".env"),
+    )
+    config = Config(harness="pydantic_ai")
+    own = PydanticAiConfig(sandbox=False, use_claude_settings=True)
+    recorder, store = Recorder(), MemorySessionStore()
+    session = Session(
+        project,
+        default_settings(project, config),
+        store,
+        lambda: PydanticAiRunner(
+            project, own, FunctionModel(model), storage_root=home / "conversations"
+        ),
+        recorder,
+        checker_models=fake_models(),
+        snapshot_root=home / "snapshots",
+        harness=registry.get("pydantic_ai"),
+    )
+    async with anyio.create_task_group() as tasks:
+        await session.start(tasks)
+        await session.send_chat(ChatSendParams(text="go"))
+        await recorder.wait_for(TurnResult, count=1)
+        session._run_state.clock_alarm = "The clock went back."
+        await session.send_chat(ChatSendParams(text="again"))
+        await recorder.wait_for(TurnResult, count=2)
+        await session.stop()
+    shown = {event.tool_use_id: event for event in recorder.of(CheckResult)}
+    read = "The rule `Read(.env)` in your settings.json forbids this call."
+    write = "The rule `Edit(/generated/**)` in .claude/settings.json forbids this call."
+    forbidden = {"1": read, "2": read, "3": write, "5": read}
+    assert {key: event.reason for key, event in shown.items() if key != "4"} == forbidden
+    assert {key: event.decision.value for key, event in shown.items()} == {
+        **dict.fromkeys(forbidden, "DENY"),
+        "4": "PASS",
+    }
+    steps = {step.row.tool_use_id: step for step in store.steps.values()}
+    for key, reason in forbidden.items():
+        decision = steps[key].decision
+        assert decision is not None and (decision.decision, decision.reason) == ("deny", reason)
+        assert steps[key].checker_runs == []
+    results = {event.tool_use_id: event for event in recorder.of(ToolResult)}
+    assert all(results[key].is_error for key in forbidden)
+    assert not any("KEY=needle" in result.content for result in results.values())
+    assert not (project / "generated" / "a.py").exists()
+    assert "needle = 1" in results["4"].content
+    assert recorder.of(EscalationRequest) == []
 
 
 async def test_without_the_setting_nothing_of_it_counts(machine: tuple[Path, Path]) -> None:

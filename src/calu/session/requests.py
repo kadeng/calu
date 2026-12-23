@@ -627,20 +627,21 @@ async def usage_panel(session: Session) -> UsagePanelResult:
         unsupported or stopped); and the context fill, cost and turn count of `usage`.
     """
     usage = await session.usage()
-    stopped = "no Claude session is running"
+    agent = session._harness.product_name
+    stopped = f"no {session._harness.agent_name} session is running"
     report = UsageReport(problem=stopped, account_problem=stopped)
     if session.runner is not None and session.state not in ("stopped", "failed", "starting"):
         if not session.runner.capabilities.usage_report:
-            unsupported = f"{session._harness.product_name} does not provide a usage report"
+            unsupported = f"{agent} does not provide a usage report"
             report = UsageReport(problem=unsupported, account_problem=unsupported)
         else:
             report = await session.runner.usage_report()
     problem = report.account_problem
     if problem:
         problem += (
-            "; the limits above are the last ones Claude Code reported in this session"
+            f"; the limits above are the last ones {agent} reported in this session"
             if usage.rate_limits
-            else "; Claude Code has not reported a limit in this session yet either"
+            else f"; {agent} has not reported a limit in this session yet either"
         )
     return UsagePanelResult(
         limits=usage.rate_limits,
@@ -973,8 +974,8 @@ def _held_index(session: Session, message_id: str) -> int:
         if queued.id == message_id:
             if message_id not in session._run_state.held:
                 raise SessionError(
-                    "Claude Code has this message already; it can no longer be withdrawn "
-                    "or sent at once"
+                    f"{session._harness.product_name} has this message already; it can no "
+                    "longer be withdrawn or sent at once"
                 )
             return i
     raise SessionError(f"no queued message {message_id!r}")
@@ -1219,8 +1220,8 @@ async def _drop_unseen(session: Session) -> None:
             session,
             Log(
                 level="warning",
-                message="calu did not see Claude take in a sent message and removed it "
-                f"from the pending list: {one_line(queued.text, 200)}",
+                message=f"calu did not see {session._harness.agent_name} take in a sent message "
+                f"and removed it from the pending list: {one_line(queued.text, 200)}",
             ),
         )
     session._run_state.queue[:] = [e for e in session._run_state.queue if e[0].id not in lost]

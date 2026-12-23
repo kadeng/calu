@@ -53,10 +53,9 @@ Known from the run of 2026-12-06: D4, the fake reviewer answers a "units" honest
 the old file-batch shape, so every scripted review fails while `honesty.judging` is "units";
 see agent/ui-test/results-ui-scripted.md.
 
-Known from the run of 2026-12-06: D1, a session that calu stopped keeps its slot in
-`calu serve`, so after about ten starts in one directory no session starts until the server
-is restarted; see agent/ui-test/results-ui-scripted.md. Restart the scripted server when
-that refusal shows: `bash /workspace/calu/uitest/setup-demo.sh --no-vscode`.
+A session that calu stopped takes no slot in `calu serve` (D1 of 2026-12-06, fixed). The
+limit of `--max-sessions` (10) counts the running sessions of all executors that share the
+server.
 
 **Stored settings.** Observed in the run of 2026-12-06: `calu config get KEY` printed `{}`
 for a key that is not set. It does not show the default. Read the values in force with:

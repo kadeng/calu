@@ -1137,6 +1137,8 @@ class StepGate:
         beyond the narrator's limit. The blocks include messages from other sessions, notices
         and channel texts, not only Claude's thinking and text.
 
+        A call that a rule of the agent's own forbids (`Step.forbidden`) is denied first of all.
+
         Unless the clock alarm, a question or the `worktrees` setting decides first, a rules
         outcome that asks (a part matches a deny list, or a rules file has an error) escalates
         the step before any checker runs. The `steps` row records that outcome as "deny".
@@ -1179,6 +1181,15 @@ class StepGate:
         outcome = await anyio.to_thread.run_sync(self._rules().evaluate, step)
         rules = _rules_outcome(step, outcome)
         label = label_for_unchecked(step.tool_name, step.tool_input)
+        if step.forbidden:
+            return Decided(
+                route=Route.DENY,
+                decision=CheckDecision(
+                    decision=Decision.DENY, reason=step.forbidden, step_summary=label
+                ),
+                source="policy",
+                rules=rules,
+            )
         alarm = self._clock_alarm()
         if alarm is not None:
             # A backward clock jump makes the attribution of file changes unreliable (D32), so a
@@ -1886,14 +1897,15 @@ class StepGate:
             and source == "checker"
             and decided.decision.decision.approves
         ):
+            agent = harness_registry.get(step.harness).agent_name
             decided.decision = CheckDecision(
                 decision=Decision.ESCALATE,
                 reason=(
-                    f"Claude's thinking and text before this step were {step.narration_cut} "
+                    f"{agent}'s thinking and text before this step were {step.narration_cut} "
                     "characters longer than "
                     + ("calu shows" if step.verbatim else "the narrator reads")
                     + ", so the checker did not see all "
-                    "of what Claude intended (context.escalate_on_cut). The checker decided "
+                    f"of what {agent} intended (context.escalate_on_cut). The checker decided "
                     + decided.decision.decision.value
                     + (f": {decided.decision.reason}" if decided.decision.reason else ".")
                 ),

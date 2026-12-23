@@ -33,6 +33,8 @@ describe('command table', () => {
     expect(values('effort')).toEqual(['default', 'low']);
     expect(values('level')).toEqual(table.find((c) => c.name === 'level')?.values.map((v) => v.value));
     for (const missing of ['mode', 'btw', 'compact']) expect(agy.some((c) => c.name === missing)).toBe(false);
+    // The texts do not name another agent. (The supervision level is called "… Claude Code only".)
+    expect(JSON.stringify(agy.filter((c) => c.name !== 'level'))).not.toContain('Claude');
   });
 });
 

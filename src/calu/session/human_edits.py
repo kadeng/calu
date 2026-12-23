@@ -79,7 +79,7 @@ COMMAND_EDIT_REMARK = (
 
 COMMAND_EDIT_ESCALATED = (
     "The {name} checker asks for your decision about `{path}`, which {by} changed. The "
-    "change is already written. {text} Allow keeps the change; deny tells Claude to undo it."
+    "change is already written. {text} Allow keeps the change; deny tells the agent to undo it."
 )
 """The reason of the escalation for a file a command changed (`_remark_on_command_edit`)."""
 

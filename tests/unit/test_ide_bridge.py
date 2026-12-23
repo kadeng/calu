@@ -29,6 +29,7 @@ from calu.db import place as db_place
 from calu.db.target import Target
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.ide import presets as ide_presets
+from calu.ide.database import SEVERAL_SESSIONS
 from calu.model_choice import FIREWORKS_MODEL
 from calu.protocol.schema import protocol_schema
 from calu.protocol.server import SessionServer
@@ -323,6 +324,34 @@ async def test_the_session_of_the_workspace_is_found_through_its_token_free_sock
                     await editor.request("ide.attach", {})
                 assert nothing.value.code == -32017
                 assert "calu setup" in nothing.value.message
+
+
+async def test_the_workspaces_running_session_is_attached_beside_a_stopped_one(
+    tmp_path: Path, store: CredentialStore, own_runtime_directory: Path
+):
+    """`calu serve` keeps a session that another one replaced in its directory; its socket
+    answers, and the editor was told that several sessions match."""
+    sockets = own_runtime_directory / "calu" / "sessions"
+    async with (
+        served_on_socket(tmp_path, sockets / "aaaa1111.sock") as replaced,
+        served_on_socket(tmp_path, sockets / "bbbb2222.sock") as running,
+        anyio.create_task_group() as tasks,
+        bridged(tmp_path, store) as editor,
+    ):
+        await replaced.start(tasks)
+        await replaced.stop()
+        await running.start(tasks)
+        attached = await editor.request("ide.attach", {"session": None})
+        assert attached["snapshot"]["state"] == "idle"
+        assert attached["snapshot"]["claude_session_id"] == running.session_id
+        status = await editor.request("ide.status")
+        assert status["server"]["sessions_running"] == 1
+        await running.stop()
+        # None runs: both are offered.
+        with pytest.raises(Failed) as several:
+            await editor.request("ide.attach", {"session": None})
+        assert several.value.code == SEVERAL_SESSIONS
+        assert (await editor.request("ide.status"))["server"]["sessions_running"] == 0
 
 
 async def test_the_presets_need_no_database_and_hold_no_large_mistral_model(

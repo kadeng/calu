@@ -22,7 +22,7 @@ end-to-end tests.
 
 import json
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -453,6 +453,75 @@ async def snapshot(address: str, token: str, client: str, timeout_s: float = 3.0
                 error = single_error(group)
                 raise error from None
     return answer
+
+
+@dataclass(frozen=True)
+class LocalSession:
+    """A session that answered on a local socket without a token (`calu.localsocket`)."""
+
+    socket: Path
+    session_id: str
+    directory: str
+    """The session's project directory."""
+    running: bool
+    """False for a stopped or failed session. `calu serve` keeps a session it stopped, so that
+    `/start` in one of its clients can start it again, and its socket still answers."""
+
+
+async def local_sessions(paths: Sequence[Path], client: str) -> list[LocalSession]:
+    """Ask local sockets that need no token which sessions they belong to.
+
+    Side effects: one short connection to each socket (`snapshot`); each session logs it.
+
+    Args:
+        paths: The sockets (`calu.localsocket.listed`).
+        client: Name of this client, for the sessions' logs.
+
+    Returns:
+        The sessions that answered, in the order of `paths`. A socket that does not answer
+        (its process died) or whose session wants a token is left out.
+    """
+    found: list[LocalSession] = []
+    for path in paths:
+        try:
+            state = await snapshot(f"unix:{path}", "", client)
+        except OSError, RequestFailed, ConnectionError, TimeoutError:
+            continue
+        found.append(
+            LocalSession(
+                path,
+                str(state.get("calu_session_id") or path.stem),
+                str(state["workspace"]),
+                state["state"] not in ("stopped", "failed"),
+            )
+        )
+    return found
+
+
+def pick_local_sessions(
+    found: Sequence[LocalSession], hint: str | None, here: Path
+) -> list[LocalSession]:
+    """Choose the sessions a client means among those that answered on a local socket.
+
+        hint given  ──► the sessions whose id begins with it, stopped ones too
+        no hint     ──► the sessions whose directory holds `here`;
+                        of these the running ones, or all if none runs;
+                        of these the ones with the nearest directory
+
+    Args:
+        found: The sessions (`local_sessions`).
+        hint: A session id or its beginning, or None for the session of `here`.
+        here: The client's directory, absolute and resolved.
+
+    Returns:
+        The matching sessions; more than one if the choice is not clear, [] if none matches.
+    """
+    if hint:
+        return [one for one in found if one.session_id.startswith(hint)]
+    inside = [one for one in found if here.is_relative_to(one.directory)]
+    inside = [one for one in inside if one.running] or inside
+    deepest = max((len(Path(one.directory).parts) for one in inside), default=0)
+    return [one for one in inside if len(Path(one.directory).parts) == deepest]
 
 
 @dataclass(frozen=True)

@@ -323,12 +323,16 @@ async def gated(
         `NOTE_HEAD`.
     """
     call_id = ctx.tool_call_id or ""
+    denied = rt.rules.denied(name, given)
     step = Step(
         tool_name=name,
         tool_input=given,
         cwd=str(rt.workspace),
         tool_use_id=call_id,
         harness="pydantic_ai",
+        forbidden=f"The rule `{denied.text}` in {denied.source} forbids this call."
+        if denied
+        else "",
     )
     await rt.emit(ToolUse(tool_use_id=call_id, name=name, input=given))
     remarks: list[str] = []
@@ -339,14 +343,13 @@ async def gated(
         Returns:
             The tool's outcome, or the refusal.
         """
-        if rule := rt.rules.denied(name, given):
-            return False, f"The call was refused by the rule `{rule.text}` in {rule.source}."
         decision = await rt.gate.pre_tool_use(step)
         if decision.main_note:
             await rt.note(decision.main_note)
         remarks.append(decision.context)
-        if decision.verdict is Verdict.DENY:
-            return False, f"The call was refused: {decision.reason}"
+        # A forbidden call never runs, also when the gate failed and wants to ask a person.
+        if step.forbidden or decision.verdict is Verdict.DENY:
+            return False, f"The call was refused: {step.forbidden or decision.reason}"
         rule = rt.rules.asked(name, given)
         if decision.verdict is Verdict.ASK or rule:
             why = f"The rule `{rule.text}` in {rule.source} asks about this call." if rule else ""

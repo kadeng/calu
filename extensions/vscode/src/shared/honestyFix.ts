@@ -1,6 +1,6 @@
 /**
- * The chat message of the honesty menu's entry "Ask Claude to fix the marks" (pure: no `vscode`,
- * no DOM).
+ * The chat message of the honesty menu's entry "Ask Claude to fix the marks", which names the
+ * session's agent (pure: no `vscode`, no DOM).
  *
  * The webview sends the text like a typed chat message (`send`, delivery "queued"). It shows
  * in the chat as the user's message and waits in the queue while Claude works.
@@ -10,8 +10,6 @@
 export const MAX_FIX_MARKS = 20;
 /** Longest reason of one mark in the message, in characters. */
 export const MAX_FIX_REASON = 400;
-/** The label of the menu entry. */
-export const FIX_MARKS_LABEL = 'Ask Claude to fix the marks';
 
 /** What the message needs of an open honesty mark (`HonestyMarkInfo` fits). */
 export interface FixMark {

@@ -991,6 +991,9 @@ class SessionModel:
         self.state_since: float | None = None
         self.workspace = ""
         self.project: str | None = None
+        self.agent_name = "Claude"
+        """What the session's coding agent is called (`Harness.agent_name`), for the texts of
+        this client."""
         self.model_name: str | None = None
         self.effort: str | None = None
         self.claude_session_id: str | None = None
@@ -1334,6 +1337,7 @@ class SessionModel:
         self.state = snapshot.state
         self.workspace = snapshot.workspace
         self.project = snapshot.project
+        self.agent_name = snapshot.agent_name
         self.model_name = snapshot.model
         self.effort = snapshot.effort
         self.claude_session_id = snapshot.claude_session_id

@@ -313,6 +313,21 @@ async def test_code_written_into_an_ignored_file_is_watched(name: str, project: 
 
 
 @pytest.mark.parametrize("name", HARNESSES)
+async def test_a_stopped_session_names_its_own_agent(name: str, project: Path) -> None:
+    """What a client reads when it sends a message to it, and on its usage panel."""
+    session, _recorder, _store = session_on(name, project, [])
+    agent = registry.get(name).agent_name
+    with pytest.raises(SessionError, match=f"^no {agent} session is running"):
+        await session.send_chat(ChatSendParams(text="go"))
+    panel = await session.usage_panel()
+    assert panel.claude_usage_problem == f"no {agent} session is running"
+    product = registry.get(name).product_name
+    assert panel.account_limits_problem.endswith(
+        f"; {product} has not reported a limit in this session yet either"
+    )
+
+
+@pytest.mark.parametrize("name", HARNESSES)
 def test_the_model_selector_offers_the_models_of_the_settings(name: str, project: Path) -> None:
     """The default model stays on offer in a session that was started on another one. Without
     a list in the settings the selector has what the agent itself offers."""
