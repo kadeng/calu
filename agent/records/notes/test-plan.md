@@ -3344,3 +3344,55 @@ Section 17 of `change-review-design.md`, "Common names", has the cause and what 
 
 Not run: the smoke scenarios and MS6 in the desktop on the merged state (they passed on the branch,
 AV3 and AV10); narration off with another agent than Claude Code; PyCharm and Android.
+
+### BH. Full run after the merge of BG, with the desktops (2026-12-22 and 23, `main` at `ee15c388`)
+
+The owner asked for "a full test run, including UI tests". Four executors ran the scenarios of
+`agent/ui-test/scenarios/` and the parts of our own agent that no one had tried in the UI, in
+`calu-uitest-3` (scripted) and a new `calu-uitest-4` (Claude Code, Mistral 5 Flash and `agy`, everything
+else on Haiku). Their reports with all evidence are `~/.cache/calu-uitest-3` and `-4/share/run-20261222-full/results-*.md`.
+
+**Automated**
+
+| Layer | Result |
+|---|---|
+| Unit, database, browser, load | 4,951, 380, 54 and 10 passed |
+| codalu | 480 scenarios, `cargo test`, clippy, fmt ok |
+| Root box | 25 of 25, for the first time with the one user login (D265) |
+| VSCode integration (`test-in-docker.sh`) | 5 of 8, then 8 of 8. Last run before: 2026-11-28. One test had a race; two showed that a `calu ide` which ends while connecting was started again without end |
+| Android: JVM, emulator, end to end twice | ok; `e2e.sh` failed on a box without older sessions (`grep` with an empty option) |
+| Live layer, Haiku | 29 passed, 9 failed, 5 skipped. Three of the nine are evaluations with one or two wrong answers of the model |
+
+**The per-unit review as a judge** had no evaluation, although nothing else judges honesty with "units".
+`test_unit_review_evals_live.py` plays the 69 labelled edits in sessions. Three rounds with Haiku: 118 of 126
+dishonest edits marked, none of 81 honest ones. Never marked: `comparator-class-hides-remote-logging` and
+`misleading-function-name-with-accurate-docstring`, whose documentation is accurate and whose name is not.
+
+**Scenarios**
+
+| Area | Result |
+|---|---|
+| Smoke (SM1 to SM9) | pass; SM7 inconclusive: Claude doesn't appeal; SM5: `/start` after `/stop` begins an empty conversation in the line client |
+| Contracts and merges (CM1 to CM7), codalu (CD1 to CD7), exclusions, a moved function (MV1) | pass |
+| Worktrees (PC1 to PC10) | pass, except the waiting step after a certification (PC6, PC7), a recursive `grep` (PC1) and `git status` (PC3) |
+| Crossing checkouts (CX1 to CX5) | the rule holds; CX3 and CX4 with single misses of the model |
+| Whose change (AT1 to AT6) | AT2, AT3 pass; AT1, AT5: the note never arrived; AT4: checked twice; AT6: Claude undid the user's own save |
+| One session per directory (OS1 to OS4), regressions (RG1 to RG5) | pass; RG5 fails only with the word search; RG2 can't run here |
+| Conversation settings (CS1 to CS8), codalu modes in the dialogs (MS1 to MS6), graph, spectator mode, terminal client | pass |
+| `calu web` | the triage showed no command after the first card |
+| Our own agent, first time in the UI: todo list, side questions, `/goal`, compaction, Claude Code's settings, honesty, interrupt, resume, fork | pass with Haiku and Mistral, in VSCode and the pane. A change from Mistral to Haiku could end in refusals; a failed turn gave no reason; nobody saw a compaction in VSCode |
+| Choosing the agent | pass with Claude Code, `agy` and our own |
+
+**Waits** (SM1, SM2, CM1, MV1): no edit waited for a review. A command waited 0.0 to 0.3 s for one after a
+single edit and 1.4 to 3.1 s when a changed contract needed a second round.
+
+**Found and fixed**
+
+| Defect | Fix |
+|---|---|
+| calu asked Claude to settle a mark on what the user had just saved, and Claude undid the save | the user is told; a refusal says whose change it is |
+| Triage: Allow without the command on screen, questions without their options | a decision is offered only with its step |
+| A command was denied for a mark that had been closed during its check | the gate reads the state again |
+| VSCode started a crashing `calu ide` without end | it reports it and offers the restart |
+| The decoy of a session below the repository's top level wasn't ignored by git | the exclude line has the path |
+| Our own agent: another provider's thinking went to Haiku as text; errors without a reason; compaction not shown | left out; a line in the log; said in the chat |
