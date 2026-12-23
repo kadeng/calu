@@ -15,6 +15,7 @@ klaus instance:
 """
 
 import re
+from urllib.parse import quote
 
 SCP_REMOTE = re.compile(r"^git@([^:/]+)[:/](.+?)(?:\.git)?$")
 """`git@host:owner/repo(.git)`. It has no port: digits after the colon belong to the path."""
@@ -23,8 +24,8 @@ SSH_REMOTE = re.compile(r"^ssh://git@([^:/]+)(?::\d+)?/(.+?)(?:\.git)?$")
 """`ssh://git@host/owner/repo(.git)`. An SSH port after the host is dropped, because the web
 interface does not answer on it."""
 
-HTTP_REMOTE = re.compile(r"^https?://(?:[^@/]+@)?([^/]+)/(.+?)(?:\.git)?$")
-"""`https://host/owner/repo(.git)`, with any credentials in the URL dropped."""
+HTTP_REMOTE = re.compile(r"^(?i:https?)://([^/]+)/(.+?)(?:\.git)?$")
+"""`https://host/owner/repo(.git)`, after `_without_credentials`."""
 
 COMMIT_PATHS = {
     "github.com": "commit",
@@ -33,28 +34,47 @@ COMMIT_PATHS = {
 }
 """Host -> the path segment that shows one commit; other hosts are guessed as "commit"."""
 
+WEB_ADDRESS = re.compile(r"https?://", re.IGNORECASE)
+"""The start of an address that a page may link to; `javascript:` and the like do not match."""
+
+CREDENTIALS = re.compile(r"^(https?://)[^/]*@", re.IGNORECASE)
+"""The credentials in an HTTP remote; group 1 is what stands before them. They end at the last
+"@" before the path, because a password may contain an "@" itself."""
+
+REMOTE_CHARACTERS = ":/@%+~"
+"""Characters of a remote that a filled template keeps, next to letters, digits and "-._"."""
+
 
 def commit_url(remote: str, commit: str, template: str = "") -> str:
     """Build the URL that shows one commit of a project.
+
+    The commit, and the remote that goes into a template, are percent-encoded, so that a
+    character such as "?" or a quote does not change the rest of the address. The caller has to
+    escape the result for HTML.
 
     Args:
         remote: The project's git remote, in any of the usual spellings ("" if unknown).
         commit: The commit id.
         template: `web.git_url_template`; if given, it is formatted with `commit` and `remote`
-            and used instead of guessing from the remote.
+            and used instead of guessing from the remote. The remote is filled in without the
+            credentials of an HTTP URL.
 
     Returns:
-        The URL, or "" if there is nothing to link to: no commit, no remote and no template,
-        or a template that cannot be filled: it has a placeholder other than `{commit}` and
-        `{remote}`, or it is malformed, such as "{commit".
+        An http or https URL, or "" if there is nothing to link to: no commit; no template and
+        a remote that is not a web address; a template that cannot be filled, because it has a
+        placeholder other than `{commit}` and `{remote}` or is malformed, such as "{commit"; or
+        a filled template that is not an http or https URL.
     """
     if not commit:
         return ""
+    commit = quote(commit, safe="")
     if template:
+        remote = quote(_without_credentials(remote), safe=REMOTE_CHARACTERS)
         try:
-            return template.format(commit=commit, remote=remote)
+            url = template.format(commit=commit, remote=remote)
         except KeyError, IndexError, ValueError, AttributeError, TypeError:
             return ""
+        return url if WEB_ADDRESS.match(url) else ""
     host, path = _split(remote)
     if not host:
         return ""
@@ -75,6 +95,19 @@ def project_url(remote: str) -> str:
     return f"https://{host}/{path}" if host else ""
 
 
+def _without_credentials(remote: str) -> str:
+    """Remove the user name and password of an HTTP remote.
+
+    Args:
+        remote: The remote in any spelling.
+
+    Returns:
+        The remote without white space around it, and without credentials if it is an http or
+        https URL. Another spelling keeps its user, such as the "git@" of an SSH remote.
+    """
+    return CREDENTIALS.sub(r"\1", remote.strip())
+
+
 def _split(remote: str) -> tuple[str, str]:
     """Split a git remote into host and path.
 
@@ -85,7 +118,7 @@ def _split(remote: str) -> tuple[str, str]:
         (host, path) without an SSH port and without a trailing ".git", or ("", "") if it is
         neither spelling (a local path, for example).
     """
-    text = remote.strip()
+    text = _without_credentials(remote)
     for pattern in (SCP_REMOTE, SSH_REMOTE, HTTP_REMOTE):
         found = pattern.match(text)
         if found:

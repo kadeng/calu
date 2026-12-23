@@ -55,7 +55,8 @@ HISTORY_STEP_COLUMNS = (
     b" CASE WHEN st.decision = 'pass' AND st.judged IS FALSE THEN 'unjudged'"
     b" ELSE st.decision END, coalesce(st.reason, ''),"
     b" coalesce(st.summary, ''), coalesce(st.result_summary, ''), st.created_at, st.agent_id,"
-    b" st.wrote, st.tool_input, coalesce(st.narration, ''), st.id"
+    b" st.wrote, st.tool_input, coalesce(st.narration, ''), st.id,"
+    b" coalesce(st.git_commit, '')"
 )
 """The columns of a step that the history page reads (`steps`), in the order of `StepRow`."""
 
@@ -1075,6 +1076,8 @@ class StepRow:
     """Claude's thinking and text before the step, in indirect speech ("" if not narrated)."""
     id: int = 0
     """The `steps` row's id; `seq` repeats across the rows of one conversation."""
+    git_commit: str = ""
+    """The commit the workspace was on when the step was recorded ("" if none is known)."""
 
 
 async def _history_scope(conn: psycopg.AsyncConnection, session_id: str) -> lineage.Scope:

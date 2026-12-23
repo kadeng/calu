@@ -5,6 +5,8 @@ fakes, so these tests check what the handlers make of their answers. The queries
 tested against a database in `tests/db/test_web.py`.
 """
 
+import re
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,7 +21,8 @@ pytest.importorskip("jinja2", reason="the web interface's packages are missing: 
 from starlette.responses import Response
 
 import calu.web.app as web_app
-from calu import herd, session_requests
+from calu import admin, herd, session_requests
+from calu.context.turns import TurnRecord
 
 pytestmark = pytest.mark.anyio
 
@@ -162,3 +165,133 @@ async def test_a_token_label_is_cut_to_a_bounded_length(
     assert answer.status_code == 200
     assert answer.headers["cache-control"] == "no-store"
     assert labels == [stored]
+
+
+def step(seq: int, turn: int | None, commit: str) -> herd.StepRow:
+    """A step of the session page.
+
+    Args:
+        seq: Its number and its id.
+        turn: Its turn, or None.
+        commit: The commit it was recorded on ("" for none).
+
+    Returns:
+        The step.
+    """
+    return herd.StepRow(
+        seq=seq,
+        turn=turn,
+        tool_name="Bash",
+        decision="pass",
+        reason="",
+        summary=f"step {seq}",
+        result_summary="",
+        created_at=datetime.now(UTC),
+        agent_id=None,
+        wrote=None,
+        id=seq,
+        git_commit=commit,
+    )
+
+
+async def commit_links(
+    monkeypatch: pytest.MonkeyPatch, steps: list[herd.StepRow], remote: str, template: str
+) -> list[tuple[str, str]]:
+    """Render the page of a session with one finished turn and read its links to commits.
+
+    Args:
+        monkeypatch: Replaces the queries of the page.
+        steps: The session's steps.
+        remote: The git remote of its project.
+        template: The setting `web.git_url_template`.
+
+    Returns:
+        (address, text) of each link to a commit as the HTML has them, in the order of the page.
+    """
+    now = datetime.now(UTC)
+    row = herd.SessionRow(
+        id=SESSION,
+        hostname="box",
+        os_user="ann",
+        directory="/w",
+        state="idle",
+        state_since=now,
+        started_at=now,
+        ended_at=now,
+        claude_session_id=None,
+        open_escalations=0,
+    )
+
+    def answers(value: Any) -> Any:
+        """A query that always returns `value`."""
+
+        async def query(*_args: Any, **_kwargs: Any) -> Any:
+            """Return the fixed answer."""
+            return value
+
+        return query
+
+    fakes: dict[str, Any] = {
+        "session": row,
+        "steps": steps,
+        "checker_runs": {},
+        "project_of": ("shop", remote),
+        "turns": [TurnRecord(index=1, user_inputs=["go"], answer="done")],
+        "turn_count": 1,
+        "agents": [],
+        "fork_points": [],
+        "fork_origin": None,
+        "setting_changes": [],
+        "escalations": [],
+        "list_tokens": [],
+    }
+    for name, value in fakes.items():
+        monkeypatch.setattr(herd, name, answers(value))
+    monkeypatch.setattr(admin, "checkers", answers([]))
+    monkeypatch.setattr(web_app, "choices_in", answers([]))
+    app = web_app.create_app(db=object(), git_url_template=template)  # type: ignore[arg-type]  # every query is faked
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+    ) as web:
+        page = await web.get(f"/sessions/{SESSION}")
+    assert page.status_code == 200
+    for each in steps:
+        assert each.summary in page.text, "a step is missing on the page"
+    return re.findall(
+        r'<a class="mono" href="([^"]*)" title="the commit[^"]*">([^<]*)</a>', page.text
+    )
+
+
+async def test_every_step_with_a_commit_links_to_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`web.git_url_template` had no effect, because the page showed no link at all."""
+    first, second = "1" * 40, "2" * 40
+    # One step has no commit, and the last one belongs to a turn that is still running.
+    steps = [step(1, 1, first), step(2, 1, ""), step(3, None, second)]
+    remote = "git@github.com:ann/shop.git"
+    template = "http://localhost:8080/show?id={commit}&repo={remote}"
+    assert await commit_links(monkeypatch, steps, remote, template) == [
+        (f"http://localhost:8080/show?id={first}&amp;repo={remote}", "11111111"),
+        (f"http://localhost:8080/show?id={second}&amp;repo={remote}", "22222222"),
+    ]
+    # Without the setting the address is guessed from the project's remote.
+    assert await commit_links(monkeypatch, steps, remote, "") == [
+        (f"https://github.com/ann/shop/commit/{first}", "11111111"),
+        (f"https://github.com/ann/shop/commit/{second}", "22222222"),
+    ]
+
+
+async def test_a_step_without_a_web_address_has_no_commit_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A local remote and a template of another scheme give no link."""
+    steps = [step(1, 1, "1" * 40)]
+    assert await commit_links(monkeypatch, steps, "/srv/git/shop.git", "") == []
+    assert await commit_links(monkeypatch, steps, "", "javascript:alert('{commit}')") == []
+
+
+async def test_a_commit_link_escapes_what_the_database_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A commit with a quote and a tag stays text, in the address and in the link."""
+    found = await commit_links(monkeypatch, [step(1, 1, '"><b>x')], "", "https://git.test/{commit}")
+    assert found == [("https://git.test/%22%3E%3Cb%3Ex", "&#34;&gt;&lt;b&gt;x")]

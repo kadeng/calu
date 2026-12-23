@@ -57,8 +57,8 @@ def test_a_template_wins_over_the_guess_and_never_raises() -> None:
         "http://localhost:8080/calu/commit/9f2c1b"
     )
     # The remote is available to the template as well.
-    assert commit_url("git@example.com:x/y.git", "abc", "{remote}#{commit}") == (
-        "git@example.com:x/y.git#abc"
+    assert commit_url("https://example.com/x/y", "abc", "{remote}#{commit}") == (
+        "https://example.com/x/y#abc"
     )
     # A template with a placeholder calu does not fill must not break the page.
     assert commit_url("git@github.com:kadeng/calu.git", "9f2c1b", "{nonsense}/{commit}") == ""
@@ -95,3 +95,64 @@ def test_a_malformed_template_gives_no_link(template: str) -> None:
         template: The setting `web.git_url_template`.
     """
     assert commit_url("git@github.com:kadeng/calu.git", "9f2c1b", template) == ""
+
+
+@pytest.mark.parametrize(
+    ("remote", "template"),
+    [
+        ("git@example.com:x/y.git", "{remote}#{commit}"),
+        ("git@example.com:x/y.git", "javascript:alert('{commit}')"),
+        ("javascript:alert(1)", "{remote}//{commit}"),
+        ("git@example.com:x/y.git", "/browser/{commit}"),
+    ],
+)
+def test_only_a_web_address_becomes_a_link(remote: str, template: str) -> None:
+    """The remote and the template come from the database, and the page links to the result.
+
+    Args:
+        remote: The project's git remote.
+        template: The setting `web.git_url_template`.
+    """
+    assert commit_url(remote, "9f2c1b", template) == ""
+
+
+def test_what_is_filled_in_cannot_change_the_rest_of_the_address() -> None:
+    """A commit or a remote with characters of a URL's syntax stays one part of the address."""
+    template = "HTTP://localhost/show?repo={remote}&id={commit}"
+    assert commit_url("git@example.com:x/y.git", "9f2c1b", template) == (
+        "HTTP://localhost/show?repo=git@example.com:x/y.git&id=9f2c1b"
+    )
+    assert commit_url('x&id=1"', "a/b?c#d", template) == (
+        "HTTP://localhost/show?repo=x%26id%3D1%22&id=a%2Fb%3Fc%23d"
+    )
+    assert commit_url("git@github.com:x/y.git", "a?b") == "https://github.com/x/y/commit/a%3Fb"
+
+
+@pytest.mark.parametrize(
+    ("remote", "shown"),
+    [
+        ("https://someone:token@example.com/x/y", "https://example.com/x/y"),
+        ("HTTPS://someone:token@example.com/x/y", "HTTPS://example.com/x/y"),
+        (" https://someone:token@example.com/x/y\n", "https://example.com/x/y"),
+        ("https://someone:to@ken@example.com/x/y", "https://example.com/x/y"),
+        ("http://token@example.com:3000/x/y", "http://example.com:3000/x/y"),
+        # An "@" in the path is not the end of credentials.
+        ("https://example.com/x@1/y", "https://example.com/x@1/y"),
+        ("https://someone:token@example.com/x@1/y", "https://example.com/x@1/y"),
+    ],
+)
+def test_no_link_contains_the_credentials_of_the_remote(remote: str, shown: str) -> None:
+    """A token in the remote's URL must not reach a page or another server.
+
+    Args:
+        remote: The project's git remote.
+        shown: The remote as a template gets it.
+    """
+    assert commit_url(remote, "abc", "{remote}/commit/{commit}") == f"{shown}/commit/abc"
+    assert commit_url(remote, "abc", "https://b.test/?r={remote}&c={commit}") == (
+        f"https://b.test/?r={shown}&c=abc"
+    )
+    # Without a template the address is guessed from the remote, always with https.
+    guessed = "https://" + shown.partition("://")[2]
+    assert project_url(remote) == guessed
+    assert commit_url(remote, "abc") == f"{guessed}/commit/abc"
