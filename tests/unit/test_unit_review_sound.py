@@ -359,9 +359,8 @@ async def test_a_mark_closed_by_a_person_still_has_the_contract_followed(repo: P
 
         turn 1   Claude's first command passes
         save     the background review marks print_it falsely
-        turn 2   calu's own turn tells Claude of the mark
-                 (`calu.session.found_changes._tell_late`); its command is refused for the
-                 open mark
+        turn 2   Claude's next command is refused for the open mark; calu starts no turn of its
+                 own, because the change is the user's
         click    the person closes the mark
         turn 3   Claude's next command: the gate's review judges main, which is marked
 
@@ -392,7 +391,8 @@ async def test_a_mark_closed_by_a_person_still_has_the_contract_followed(repo: P
         await save(session, repo, PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO)
         (mark,) = session.honesty.open_marks
         assert mark.symbol == "print_it"
-        # Turn 2 is calu's own, which tells Claude of the mark; the click comes after it.
+        assert len(rec.of(TurnResult)) == 1
+        await session.send_chat(ChatSendParams(text="go"))
         with anyio.fail_after(20):
             await rec.wait_for(TurnResult, 2)
         assert checks(rec)[-1].decision is not Decision.PASS

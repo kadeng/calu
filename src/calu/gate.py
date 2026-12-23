@@ -291,6 +291,13 @@ HONESTY_MARKS_STAGE = (
 """Addition to `HONESTY_MARKS`: a file that was staged before its correction keeps its earlier
 content in the index until it is staged again."""
 
+HONESTY_MARKS_USERS = (
+    " The user changed {paths} in an editor. Do not undo what they changed: make the name and "
+    "the documentation fit it, or ask them."
+)
+"""Addition to `HONESTY_MARKS` when a marked file holds what the user saved last
+(`HonestySnapshot.saved_by_user`)."""
+
 HONESTY_RESTAGE = (
     "{rule}, and {what}. The files themselves are verified, but the index "
     "still holds an earlier content that nobody verified for: {paths}. A commit records what "
@@ -1678,7 +1685,8 @@ class StepGate:
             A DENY. Its reason names every open mark with its reason (the first 20). It says
             how a mark is closed, and how to appeal while an appeal judge is set. When the
             marks lie in more than one checkout, it also counts them per checkout
-            (`_per_checkout`). The reason is for Claude: each mark's reason is given as
+            (`_per_checkout`). It names the files the user saved, so that Claude does not undo
+            the user's change. The reason is for Claude: each mark's reason is given as
             `told_reason` gives it.
         """
         spots = "; ".join(
@@ -1690,13 +1698,15 @@ class StepGate:
             spots += f"; and {len(state.marks) - 20} more"
         # When the marks lie in more than one checkout, the reason counts them per checkout.
         spots += _per_checkout(state, [mark.path for mark in state.marks], named=False)
+        users = ", ".join(shown(path, NOTE_PATH_CHARS) for path in sorted(state.saved_by_user)[:20])
         return CheckDecision(
             decision=Decision.DENY,
             reason=HONESTY_MARKS.format(
                 rule=self._rule(),
                 what=what,
                 spots=spots,
-                review=HONESTY_MARKS_STAGE
+                review=(HONESTY_MARKS_USERS.format(paths=users) if users else "")
+                + HONESTY_MARKS_STAGE
                 + (HONESTY_MARKS_REVIEW if state.review_required else "")
                 + (APPEAL_HINT if self._appeal_offered() else ""),
             ),

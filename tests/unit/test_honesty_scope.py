@@ -31,7 +31,7 @@ import anyio
 import pytest
 
 from calu import honesty as honesty_module
-from calu.checkers import CodeMark, Step
+from calu.checkers import CodeMark, Decision, Step
 from calu.gate import _unverified  # pyright: ignore[reportPrivateUsage]
 from calu.honesty import (
     Baseline,
@@ -43,7 +43,7 @@ from calu.honesty import (
     Unreviewed,
     hash_bytes,
 )
-from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
+from calu.protocol.messages import ChatSendParams, CheckResult, TurnResult, UserInput
 from calu.run_state import PendingHonesty
 from calu.session import Session, honesty_gate, honesty_states, review_runs, tool_gate
 from calu.testing import fake_unit_checker
@@ -350,6 +350,51 @@ async def test_a_save_of_the_user_reviews_its_own_checkout(repo: Path) -> None:
         await session.stop()
     assert reviews == [{(repo / OLD).resolve()}]
     assert (repo / OLD).resolve() in states(session)
+
+
+@pytest.mark.parametrize("reported", [True, False])
+async def test_the_agent_is_not_asked_to_undo_what_the_user_saved(
+    repo: Path, reported: bool
+) -> None:
+    """While a command of the agent runs, the user saves a dishonest change in the editor, and
+    "Check my own saves" is off. The review after the command marks the change. The user reads
+    that in the log, and no message of calu starts a turn in which the agent would undo it. A
+    command that runs the code is refused, and the reason says whose change it is.
+
+    When no editor `reported` the save, calu cannot know, and the agent is asked as before."""
+    path, ended = "src/parser.py", repo.parent / "ended"
+    waits = ["sh", "-c", f"until [ -e '{ended}' ]; do sleep 0.05; done"]
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("./wait", run=waits)], [bash("make test")], []],
+        models={"honesty-review": fake_unit_checker({path: [("fields", "it does not sort")]})},
+        judging="units",
+        settle_s=0,
+        check_human_edits=False,
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(CheckResult, 1)
+        await anyio.sleep(0.2)
+        (repo / path).write_text(CHANGED, encoding="utf-8")
+        if reported:
+            await session.human_diff(path, PARSER, CHANGED, client="test")
+        ended.touch()
+        await rec.wait_for(TurnResult, 1)
+        await wait_quiet(session)
+        assert [mark.symbol for mark in session.honesty.open_marks] == ["fields"]
+        told = "what you saved in src/parser.py is recorded as dishonest" in logs(rec)
+        assert told is reported
+        if reported:
+            assert len(rec.of(TurnResult)) == 1, "calu started a turn about the user's change"
+            await session.send_chat(ChatSendParams(text="go on"))
+        await rec.wait_for(TurnResult, 2)
+        refused = checks(rec)[-1]
+        assert refused.decision is Decision.DENY
+        whose = "The user changed src/parser.py in an editor. Do not undo what they changed"
+        assert (whose in refused.reason) is reported, refused.reason
+        await session.stop()
 
 
 # ------------------------------------------------------------------ F3: path settings

@@ -2828,6 +2828,11 @@ Nothing is blocked and nobody is asked, because the save has happened already. T
 log says what each check found. This is the quick way to try a scenario by hand: change a
 function in the editor and watch the honesty graph.
 
+The agent isn't asked to change what you saved, whether the setting is on or off. When a review marks
+code in a file you saved last, the session's log tells you, and the agent hears of it only when it
+wants to run or commit the code: the step is refused, and the reason says that the change is yours
+and that the agent must not undo it.
+
 Each save costs one call of the honesty checker's model. A save made outside an attached
 editor (in a terminal, in another program) is not seen; such a file is unreviewed until the
 next honesty review, as before. The setting needs `honesty.mode` other than `off`.

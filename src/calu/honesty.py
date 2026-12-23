@@ -701,6 +701,9 @@ class HonestySnapshot:
     checkouts: tuple[str, ...] = ()
     """The labels of the checkouts the state covers (`calu.checkouts.Checkout.label`: "."
     for the main checkout), in the order they were combined; empty when not known."""
+    saved_by_user: frozenset[str] = frozenset()
+    """The marked files whose present content the user saved in an editor. Set by the session
+    for the gate, which then tells the agent not to undo the user's change."""
 
     def checkout_of(self, key: str) -> str:
         """Find the label of the checkout a file of this state lies in.

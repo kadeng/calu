@@ -453,6 +453,11 @@ async def _gate_honesty(session: Session, step: Step) -> HonestySnapshot | None:
             # recorded and are not judged yet, or a running review may close the
             # marks: the step waits for that review.
             snapshot = replace(snapshot, review_due=True)
+        if snapshot.marks:
+            saved = await anyio.to_thread.run_sync(
+                partial(found_changes._saved_by_user, session), [m.path for m in snapshot.marks]
+            )
+            snapshot = replace(snapshot, saved_by_user=saved)
         return snapshot
     except Exception:
         if mode in COMMIT_ENFORCING:

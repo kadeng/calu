@@ -12,7 +12,7 @@ checks are kept per agent (`_add_remark`) and handed out with a later tool call
 
 import hashlib
 import os
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -403,6 +403,29 @@ def _saved_content(session: Session, path: str, after: str) -> tuple[str, str] |
     if _unix_line_ends(text) != _unix_line_ends(after):
         return None
     return file, sha256
+
+
+def _saved_by_user(session: Session, paths: Iterable[str]) -> frozenset[str]:
+    """Name the files whose present content the user saved in an editor (for a worker thread).
+
+    Only an editor that is attached to the session reports its saves (`human_diffs.add`). A
+    file the user changed in another way is not named.
+
+    Args:
+        session: The session.
+        paths: The files, as the honesty state names them.
+
+    Returns:
+        Those of `paths` whose last save by the user left the content they have now.
+    """
+    saved = session._run_state.writes.saved_since
+    found: set[str] = set()
+    for path in set(paths):
+        file = _file_id(session, path)
+        sha256, _data = session._content_of(Path(file))
+        if sha256 is not None and saved(file, sha256, 0):
+            found.add(path)
+    return frozenset(found)
 
 
 async def _note_call_begins(session: Session, step: Step, reached: Sequence[Checkout]) -> None:

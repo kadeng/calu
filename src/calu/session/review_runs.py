@@ -91,6 +91,13 @@ CHANGE_REVIEW_FOUND = (
 worktree of the marked files. When that agent is not known, it goes to the main agent."""
 
 
+USER_SAVE_FOUND = (
+    "honesty: what you saved in {path} is recorded as dishonest: {label} ({reason}). The agent was "
+    "not asked to change it. While code honesty is enforced, commands that run the code wait until "
+    "the name, the documentation and the code agree"
+)
+"""The line for the user after a background review marked a file whose content the user saved."""
+
 CHANGE_REVIEW_WHY = (
     " You get this note because you were the last agent that edited or ran a command in "
     "the worktree of these files."
@@ -445,7 +452,8 @@ async def _review_and_note(session: Session, roots: frozenset[Path]) -> None:
 
     `_review_changes` calls it before `_tell_late`, and its docstring has the rules. It
     returns without a note when no checkout of `roots` is in the scope, when the review
-    reports a problem, or when no new mark is open.
+    reports a problem, or when no new mark is open. A new mark in a file whose content the
+    user saved in an editor goes to the user as a `log` line and into no note.
 
     Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. Writes to the
     debug log at level INFO when the review begins, and when no written checkout is in
@@ -478,6 +486,19 @@ async def _review_and_note(session: Session, roots: frozenset[Path]) -> None:
     if not new:
         return
     session._marks_told.update((mark.path, mark.symbol, mark.reason) for mark in new)
+    # A note would ask the agent to change what the user just wrote, and the agent did so.
+    users = await anyio.to_thread.run_sync(
+        partial(found_changes._saved_by_user, session), [mark.path for mark in new]
+    )
+    for mark in new:
+        if mark.path in users:
+            text = USER_SAVE_FOUND.format(
+                path=mark.path, label=mark.label(), reason=told_reason(mark.reason, mark.opened_by)
+            )
+            await events._emit_safely(session, Log(level="warning", message=text))
+    new = [mark for mark in new if mark.path not in users]
+    if not new:
+        return
 
     def recipients() -> dict[str | None, list[HonestyMark]]:
         """Sort the new marks by the agent that is told (for a worker thread).
