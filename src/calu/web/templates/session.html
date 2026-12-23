@@ -71,9 +71,10 @@
   {% endfor %}
 </p>
 {% if detail == 'detailed' or detail == 'full' %}
-<p class="muted">Claude's thinking is shown as the narrator retold it: its own words are never
-recorded, so that a checker cannot mistake them for an instruction. The live view of a running
-session shows the real thinking as it streams.</p>
+<p class="muted">Claude's thinking is shown as the narrator retold it, so that a checker cannot
+mistake its words for an instruction. Steps from while narration was off (<code>context.narrate</code>)
+show none here: the level "What the checkers see" has Claude's own words then. The live view of a
+running session shows the real thinking as it streams.</p>
 {% endif %}
 
 {% if not turns and not steps %}

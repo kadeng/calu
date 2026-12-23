@@ -260,9 +260,9 @@ The four differ in what they show of each turn:
     detailed   ... plus the narration of each step and the checker's reason
     full       ... plus the tool input, the result summary and the write set
 
-Claude's **raw** thinking is nowhere in this list, because it is not recorded: the database
-keeps the narration in indirect speech (D3, and the checkers never see Claude's own words). The
-live view of a session shows the real thinking as it streams.
+A step's row holds the narration in indirect speech (D3) or nothing. With narration off
+(`context.narrate`) Claude's own words are in the turn's record only, so `summary` shows them and
+the other levels don't. The live view of a session shows the real thinking as it streams.
 """
 
 
