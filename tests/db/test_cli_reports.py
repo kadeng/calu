@@ -10,12 +10,13 @@ a stand-in credential store that holds every entry, so no password is asked for.
 """
 
 import os
+import socket
 from typing import Any, cast
 
 import anyio
 import pytest
 
-from calu import admin, cli
+from calu import admin, cli, machine
 from calu.credentials import CredentialStore
 from calu.db import Db, connect
 from calu.setup import setup
@@ -195,6 +196,33 @@ async def test_resolving_from_the_command_line_reports_what_it_did(prepared, cap
     assert await run(["resolve", str(escalation), "deny"]) == 1
     said = capsys.readouterr()
     assert "not open" in said.out + said.err or "already" in said.out + said.err
+
+
+async def test_a_decision_about_a_killed_session_is_refused_with_the_reason(
+    prepared, capsys
+) -> None:
+    """Stabilization run: after a `kill -9` of the server `calu resolve 1 allow` answered
+    "escalation 1: allow", although nothing could run any more."""
+    db, _session_id, _escalation = prepared
+    shell = await anyio.run_process(["sh", "-c", "echo $$"])
+    ended = int(shell.stdout.strip())  # the pid of a process that is over
+    store = DatabaseSessionStore(db)
+    await store.start(
+        SessionIdentity(
+            hostname=socket.gethostname(),
+            os_user="u",
+            directory="/w",
+            pid=ended,
+            machine=machine.here().text(),
+        )
+    )
+    waiting = await store.open_escalation("why", {"rendered": "$ make deploy"})
+    assert await run(["resolve", str(waiting), "allow"]) == 1
+    said = capsys.readouterr().err
+    assert f"escalation {waiting} is not open any more: cancelled" in said
+    assert f"the session's process (pid {ended}) is gone" in said
+    assert await run(["resolve", "999999", "allow"]) == 1
+    assert "there is no escalation 999999" in capsys.readouterr().err
 
 
 async def test_the_configuration_commands_print_what_is_stored(prepared, capsys) -> None:

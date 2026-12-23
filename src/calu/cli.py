@@ -6470,12 +6470,24 @@ def cmd_resolve(args: argparse.Namespace, store: CredentialStore) -> None:
             CliError: If the escalation is not open any more.
         """
         note = args.note or args.text or ""
-        if not await herd.resolve(db, args.id, args.decision, note, actor=herd.caller()):
-            raise CliError(f"escalation {args.id} is not open (resolved, cancelled or unknown)")
+        resolved = await herd.resolve(db, args.id, args.decision, note, actor=herd.caller())
+        row = await herd.escalation(db, args.id)
+        if not resolved:
+            if row is None:
+                raise CliError(f"there is no escalation {args.id}")
+            why = f" ({row.note})" if row.note else ""
+            raise CliError(f"escalation {args.id} is not open any more: {row.state}{why}")
         shown = f": {note}" if note else ""
         if args.decision == "cancel":
             return f"escalation {args.id}: cancelled{shown} (no decision was recorded)"
-        return f"escalation {args.id}: {args.decision}{shown}"
+        done = f"escalation {args.id}: {args.decision}{shown}"
+        if row is not None and row.unanswerable:
+            silent = herd.age_text(row.session_silent_for_s)
+            done += (
+                f"\nThe decision is recorded, but the session on {row.hostname} has not been "
+                f"heard from for {silent}. If its process is gone, nothing acts on it."
+            )
+        return done
 
     _herd_command(store, work)
 

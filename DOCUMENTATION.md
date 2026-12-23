@@ -4164,11 +4164,12 @@ A sample of `/running`:
 - A session writes a timestamp to the database every 10 seconds (its *heartbeat*). The session
   lists show a session as stale when it has written no timestamp for a minute. A list shows a
   session as gone at once when the listing command runs on the session's machine and the
-  session's process no longer exists there.
+  session's process no longer exists there: `calu sessions` then prints `gone, was escalated`.
 - A session that ends closes its open escalations.
 - The web overview, `calu sessions` and `calu escalations` close the escalations of a session
   whose process no longer exists on the machine they run on, or that has been silent for 24
-  hours.
+  hours. `calu resolve` looks for such sessions first too, and refuses a decision that no
+  process can act on.
 - "The machine" is not the host name. A session records its machine id, its boot id and its
   process namespace. A command that runs in another container with the same host name therefore
   leaves that session's escalations open, and a session that was started before a reboot counts

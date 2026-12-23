@@ -145,15 +145,24 @@ class SessionRow:
         """
         return self.ended_at is None and (self.gone or self.silent_for_s > STALE_AFTER_S)
 
+    def shown_state(self) -> str:
+        """Put the session's state into words for a list.
+
+        Returns:
+            `state`; for a session whose process is known to be gone (`gone`), "gone, was "
+            and the state it recorded last, because a killed process cannot change its row.
+        """
+        return f"gone, was {self.state}" if self.gone and self.ended_at is None else self.state
+
     def line(self) -> str:
         """Return the session as one terminal line.
 
         Returns:
-            Id, the session's name if it has one, state, host and directory, the number of
-            open escalations if there are any, Claude's session id, which `calu run --resume`
-            takes (D27), the address its clients connect to while it runs (a port on its
-            host's loopback interface, or a socket; a client on another machine forwards it),
-            and a mark when the process has stopped saying it is there (D56).
+            Id, the session's name if it has one, state (`shown_state`), host and directory,
+            the number of open escalations if there are any, Claude's session id, which
+            `calu run --resume` takes (D27), the address its clients connect to while it runs
+            (a port on its host's loopback interface, or a socket; a client on another machine
+            forwards it), and a mark when the process has stopped saying it is there (D56).
         """
         name = f'  "{self.name}"' if self.name else ""
         waiting = f" ({self.open_escalations} open)" if self.open_escalations else ""
@@ -161,7 +170,7 @@ class SessionRow:
         clients = f"  clients {self.address}" if self.address and self.ended_at is None else ""
         silent = f"  SILENT for {self.silent_for_s / 60:.0f} min" if self.stale else ""
         return (
-            f"{self.id}{name}  {self.state}{waiting}  {self.hostname}:{self.directory}"
+            f"{self.id}{name}  {self.shown_state()}{waiting}  {self.hostname}:{self.directory}"
             f"  since {self.state_since:%Y-%m-%d %H:%M:%S}{resume}{clients}{silent}"
         )
 
@@ -261,12 +270,15 @@ async def close_gone(db: Db) -> int:
     nobody decided it (agent/records/PLAN.md D57). That happens when its session
 
     1. has ended (`sessions.ended_at`), or
-    2. is stale (silent for more than `STALE_AFTER_S`, D56), ran in this machine's process
-       table, recorded a pid, and no process with that pid exists here any more; or ran on
-       this machine before its last reboot (`calu.machine`, D202), or
-    3. has been silent for more than `CLOSE_SILENT_AFTER_S` while the database server was up.
+    2. recorded this machine's process table and a pid, and no process with that pid exists
+       here any more. That is certain, so it holds at once, also when the session wrote a
+       heartbeat a moment ago: a `kill -9` ends it between two of them. Or
+    3. is stale (silent for more than `STALE_AFTER_S`, D56) and ran on this machine before
+       its last reboot (`calu.machine`, D202), or recorded only a host name, this one, and a
+       pid that no process here has, or
+    4. has been silent for more than `CLOSE_SILENT_AFTER_S` while the database server was up.
 
-    A stale session of another machine is only marked as gone in the lists until rule 3
+    A stale session of another machine is only marked as gone in the lists until rule 4
     applies: silence does not prove that its process is gone (a suspended machine, a network
     that was away), and a process that is still alive treats a cancelled escalation as "not
     allowed". The same host name does not make it this machine: a session that recorded where
@@ -292,19 +304,22 @@ async def close_gone(db: Db) -> int:
             await db.scalar("SELECT calu_close_gone_escalations(%s)", (CLOSE_SILENT_AFTER_S,))
         )
         rows = await db.all(
-            "SELECT s.id::text, s.pid, s.machine FROM sessions s JOIN hosts h ON h.id = s.host_id"
+            "SELECT s.id::text, s.pid, s.machine,"
+            " coalesce(s.last_seen < now() - make_interval(secs => %s), false)"
+            " FROM sessions s JOIN hosts h ON h.id = s.host_id"
             " WHERE s.ended_at IS NULL AND h.hostname = %s"
-            " AND s.last_seen < now() - make_interval(secs => %s)"
             " AND EXISTS (SELECT 1 FROM escalations e"
             "             WHERE e.session_id = s.id AND e.state = 'open')",
-            (socket.gethostname(), STALE_AFTER_S),
+            (STALE_AFTER_S, socket.gethostname()),
         )
         this = machine.here()
-        for session_id, pid, recorded_text in rows:
+        for session_id, pid, recorded_text, silent in rows:
             recorded = machine.Machine.parse(recorded_text)
             relation = "same" if recorded is None else this.relation(recorded)
             if relation == "other" or (relation == "same" and (pid is None or process_exists(pid))):
                 continue
+            if not silent and (recorded is None or relation != "same"):
+                continue  # a host name or a machine id can belong to two machines
             note = (
                 f"the session's process (pid {pid}) is gone"
                 if relation == "same"
@@ -1006,6 +1021,9 @@ async def resolve(
     through then holds only entries that still mean something, and the history does not claim
     that somebody allowed or denied a step that never ran (D57).
 
+    A decision for a session that is known to be gone is not recorded either: before a
+    decision, the escalations of such sessions are cancelled (`close_gone`), as the lists do.
+
     Args:
         db: A connection whose role may call `calu_resolve_escalation` (the database owner or
             `calu_operator`).
@@ -1019,7 +1037,8 @@ async def resolve(
 
     Returns:
         True if the escalation was open and is now resolved or cancelled; False if it was
-        already resolved, cancelled or does not exist.
+        already resolved or cancelled, does not exist, or was cancelled now because its
+        session is gone (`escalation` then has the reason in its note).
 
     Raises:
         ValueError: If `decision` is none of "allow", "deny", "answer" and "cancel".
@@ -1035,6 +1054,7 @@ async def resolve(
     states = {"allow": "allowed", "deny": "denied", "answer": "answered"}
     if decision not in states:
         raise ValueError(f"decision must be allow, deny, answer or cancel, not {decision!r}")
+    await close_gone(db)
     state = states[decision]
     if actor:
         try:

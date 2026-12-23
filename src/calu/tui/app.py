@@ -5485,9 +5485,9 @@ def session_state_text(row: herd.SessionRow) -> str:
         row: The session.
 
     Returns:
-        E.g. `escalated · 2 open`, or the bare state.
+        E.g. `escalated · 2 open`, or the bare state (`herd.SessionRow.shown_state`).
     """
-    return row.state + (f" · {row.open_escalations} open" if row.open_escalations else "")
+    return row.shown_state() + (f" · {row.open_escalations} open" if row.open_escalations else "")
 
 
 def session_row_text(row: herd.SessionRow, width: int, state_width: int = 10) -> str:
