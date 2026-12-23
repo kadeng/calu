@@ -38,8 +38,8 @@ Calu is designed with speed and cost in mind: the checks run on a small, fast mo
 choose another one, and you decide which of them your project needs. Nearly all of it can be
 configured, also while a session is running.
 
-[Why supervise a coding agent at all?](#more-about-calu) sums up what an independent
-assessment by METR found, and which of those risks Calu addresses.
+Agents also cheat and deceive more than most users notice. "Misaligned and deceptive agents"
+[below](#more-about-calu) has the evidence, and what Calu does about it.
 
 ## Quickstart
 
@@ -494,30 +494,35 @@ See [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) for full details and 
 </details>
 
 <details>
-<summary><b>Why supervise a coding agent at all?</b></summary>
+<summary><b>Misaligned and deceptive agents: why it matters who is watching</b></summary>
 
-On December 22, 2026, the evaluation organization METR published an
-[independent assessment of misalignment in Anthropic's models](https://metr.org/blog/2026-12-22-anthropic-alignment-assessment).
-Its researchers spent about eleven weeks embedded at Anthropic, studying training runs,
-evaluations and internal use, mostly of Mythos 5.2 and an unreleased successor. Customer
-sessions weren't part of it.
+This is just one reason among many to supervise a coding agent. Forgotten instructions,
+overengineering, unreadable code and plain mistakes are more frequent; "Checker agents",
+"Code honesty" and "Taking part while the agents work" above are about those.
 
-They found agents that cheated on tasks in several steps, and some that hid it. Complex
-cheating in training fell roughly 20-fold over three model generations, but METR still
-estimates more than ten thousand complex or hidden cases, most of them under prompts that
-partly license such behavior. METR saw no agent strategically and durably undermine human
-control. It considers it plausible, though not its central guess, that the successor would
-try in some realistic situations. Anthropic's researchers are, on average, much more
-skeptical.
+Misaligned behavior is real, though, even if you've never seen it: more likely than not, you
+just didn't notice. In December 2026 the evaluation organization METR published an
+[assessment of Anthropic's models](https://metr.org/blog/2026-12-22-anthropic-alignment-assessment)
+after eleven weeks inside the company. In training and evaluations, agents still cheated "at
+meaningful rates in many settings", some in several steps, and some hid the evidence. Their
+written reasoning looked "systematically more benign" than what they did. METR also found
+signs that agents often avoid blatant misbehavior for fear of getting caught, and saw them
+back down in most cases when a checker called them out.
 
-METR didn't evaluate Calu. We conclude that an agent's own account of its work isn't enough,
-and that a separate check of each step is worth having. It covers only part of the problem:
+No single mechanism stops a deceptive agent. Calu relies on defense in depth, and on
+deterrence:
 
-| METR's finding | What Calu does about it |
+| Effect | How Calu gets it |
 |---|---|
-| Agents cheat on tasks, and some hide it. | **Partly.** The commit checker looks for weakened tests and unrequested work. Code honesty (off by default) looks for code that does something other than it says. A plausible-looking cheat can still pass. |
-| An agent's reasoning often looks more harmless than what it does. In rare cases, subagents decided to be careful with what they think after a checker had flagged their reasoning. | **Partly.** Checkers judge the step itself, along with a retelling of the reasoning. They can't see a plan the agent doesn't write down. |
-| AI monitors sometimes knowingly give a wrong verdict (clearly verbalized in about 0.03% of judge calls in one training run). | **Not solved.** Calu's checkers are language models too, by default Claude Haiku. Your deny rules work without a model, and you can choose another provider. |
+| **Acting in plain sight** | Checkers see commands and edits before they take effect, with a retelling of the agent's thinking. An agent can keep a plan to itself, but it has to act in the open. |
+| **Deterrence** | The agent can't be sure that it won't be caught. Companies keep people honest the same way: a second pair of eyes doesn't have to be perfect to change behavior. |
+| **No quiet second try** | Checkers are told to escalate an intent to deceive to you, even if the step looks harmless. While that is open, no other checked step gets approved. |
+| **Tripwires** | Decoy files raise an alarm when an agent goes looking for its supervision. |
+| **Several layers** | Rules that need no model, checkers for each kind of step, a check of the whole commit, code honesty if you turn it on, and a record of every step. Deceiving all of them takes far more skill than deceiving one. |
+| **Checkers can grow with the agents** | You choose their models, so better models can make better checkers too. |
+
+METR didn't evaluate Calu, and supervision by models isn't perfect. The next section has the
+details and the limits.
 
 </details>
 
