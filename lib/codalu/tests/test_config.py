@@ -239,6 +239,67 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
             ],
         )
 
+    def test_xml_namespace_declarations(self):
+        """A qualified name in a namespace declaration is found at its exact place."""
+        xml = (
+            '<r a="pkg.mod.near" note="a > b" xmlns:a = \'pkg.mod.n\'\n'
+            '   xmlns="pkg&#46;mod.k">\n'
+            '  <a:item other="pkg.mod.f"/>\n'
+            '  <item xmlns="pkg.mod.n"/>\n'
+            '  <plain xmlns="" xmlns:web="http://example.org/pkg/mod/n"/>\n'
+            "</r>\n"
+        )
+        code = "def n(): pass\ndef k(): pass\ndef f(): pass\ndef near(): pass\n"
+        r = self.compare(
+            {"pkg/mod.py": code, "cfg.xml": xml},
+            {"pkg/mod.py": code + "def extra(): pass\n"},
+            ["pkg.mod.n", "pkg.mod.k", "pkg.mod.f", "pkg.mod.near"],
+        )
+        found = {
+            name: [
+                (s["owner"]["key_path"], xml[s["start"] : s["end"]], s["answer"])
+                for s in r.sites(f"pkg.mod.{name}")
+            ]
+            for name in ("n", "k", "f", "near")
+        }
+        self.assertEqual(
+            found,
+            {
+                "n": [
+                    ("r/@xmlns:a", "pkg.mod.n", "reaches"),
+                    ("r/item/@xmlns", "pkg.mod.n", "reaches"),
+                ],
+                "k": [("r/@xmlns", "pkg&#46;mod.k", "reaches")],
+                "f": [("r/a:item/@other", "pkg.mod.f", "reaches")],
+                "near": [("r/@a", "pkg.mod.near", "reaches")],
+            },
+        )
+
+    def test_unterminated_interpolation_hides_no_name(self):
+        """Text after a `${` without its `}` is read like other text."""
+        files = {
+            "pkg/mod.py": "def k(): pass\ndef z(): pass\n",
+            "a.yaml": (
+                'open: "${unclosed pkg.mod.k"\n'
+                'nested: "${outer ${inner} pkg.mod.k"\n'
+                'closed: "${pkg.mod.k} pkg.mod.z"\n'
+                'empty: "pkg.mod.z ${"\n'
+            ),
+        }
+        r = self.compare(
+            files,
+            {"pkg/mod.py": files["pkg/mod.py"] + "def extra(): pass\n"},
+            ["pkg.mod.k", "pkg.mod.z"],
+        )
+        self.assertEqual(
+            [(s["owner"]["key_path"], s["answer"]) for s in r.sites("pkg.mod.k")],
+            [("open", "reaches"), ("nested", "reaches")],
+        )
+        self.assertEqual(
+            [(s["owner"]["key_path"], s["answer"]) for s in r.sites("pkg.mod.z")],
+            [("closed", "reaches"), ("empty", "reaches")],
+        )
+
 
 class ProtocolAndCli(unittest.TestCase):
     """Verify strict protocol validation, error codes, non-UTF8 config handling and CLI queries.
@@ -416,3 +477,28 @@ class ProtocolAndCli(unittest.TestCase):
                 )
             )
             self.assertEqual(stats["files"], 2)
+
+    def test_cli_query_refuses_view_handles(self):
+        """`query` creates its own views, so a handle in the parameters is an error."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            write_files(root, {"app.py": "def run(): return 1\n"})
+            overlay = {"files": {"app.py": "def run(): return 2\n"}}
+            for method, params, name in [
+                ("unit", {"target": "app.run", "view": "bogus"}, "view"),
+                ("changes", {"old": 3}, "old"),
+                ("changes", {"new": [1]}, "new"),
+                ("impact", {"targets": ["app.run"], "old": "bogus"}, "old"),
+                ("impact", {"targets": ["app.run"], "old": 3, **overlay}, "old"),
+                ("impact", {"targets": ["app.run"], "old": None, **overlay}, "old"),
+                ("stats", {"base": "bogus"}, "base"),
+            ]:
+                with self.subTest(method=method, params=params):
+                    proc = subprocess.run(
+                        [BINARY, "query", method, str(root), json.dumps(params)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn(f"`{name}`", proc.stderr)

@@ -8,7 +8,15 @@ two versions. Neither the applications nor their dependencies run.
 import tempfile
 from pathlib import Path
 
-from scenario import Scenario, copy_scenario, load_scenario_pair, write_files
+from scenario import (
+    BINARY,
+    SCENARIOS,
+    Scenario,
+    Worker,
+    copy_scenario,
+    load_scenario_pair,
+    write_files,
+)
 
 
 class LibraryProjects(Scenario):
@@ -45,12 +53,13 @@ class LibraryProjects(Scenario):
             settings={"search_roots": [str(deps)], **settings},
         )
 
-    def project_scenario(self, name, targets, **settings):
+    def project_scenario(self, name, targets, *, gaps=(), **settings):
         """Compare a ``before/`` + ``after/`` + ``deps/`` ecosystem scenario across four modes.
 
         Args:
             name: Scenario path relative to ``lib/codalu/test-scenarios``.
             targets: Qualified application units to check.
+            gaps: Paths that are expected to have a coverage gap, as for ``compare``.
             settings: Extra open parameters, including custom idioms.
 
         Returns:
@@ -64,6 +73,7 @@ class LibraryProjects(Scenario):
             edits,
             targets,
             settings={"search_roots": [str(deps)], **settings},
+            gaps=gaps,
         )
 
     def test_torch_nested_module(self):
@@ -511,3 +521,45 @@ def report(rows: Series):
             [(s["owner"], s["kind"], s["line"], s["answer"]) for s in sites],
             [("tests.test_app.test_message", "name_in_text", 6, "reaches")],
         )
+
+    def test_conditional_dependency_reexports(self):
+        """A dependency's name imported from two places loads both of them.
+
+        Covers ``try``/``except ImportError`` re-exports, two wildcard re-exports, a
+        base class imported either way, and a checkout module name bound to one of
+        two packages. The edit adds a reference that needs one more dependency
+        module, so the overlay has to load the same files as a fresh open. Every
+        answer is "unknown": codalu doesn't decide which branch ran, and it doesn't
+        expand the checkout's wildcard import, which is a gap of ``app.py``.
+        """
+        targets = [
+            "alt.a.Base.save",
+            "alt.b.Base.save",
+            "stars.readers.Reader.read",
+            "stars.writers.Writer.write",
+            "typed.fast.Mixin.send",
+            "typed.slow.Mixin.send",
+        ]
+        r = self.project_scenario(
+            "python/conditional_dependency_reexports",
+            targets,
+            gaps={"app.py": "unresolved wildcard import"},
+        )
+        for target, callers in {
+            "alt.a.Base.save": {"app.keep": "unknown", "app.again": "unknown"},
+            "alt.b.Base.save": {"app.keep": "unknown", "app.again": "unknown"},
+            "stars.readers.Reader.read": {"app.copy": "unknown"},
+            "stars.writers.Writer.write": {"app.copy": "unknown"},
+            "typed.fast.Mixin.send": {"app.notify": "unknown"},
+            "typed.slow.Mixin.send": {"app.notify": "unknown"},
+        }.items():
+            self.assertEqual(r.answers(target, kind="call"), callers, target)
+        with Worker(BINARY) as w:
+            deps = SCENARIOS / "python/conditional_dependency_reexports/deps"
+            view = w.call("open", root=str(self.root), search_roots=[str(deps)])
+            # app, local, and every dependency file but `alt/unused.py`.
+            self.assertEqual(view["files"], 12)
+            sites = w.call("impact", view=view["view"], targets=["alt.extra.Extra.run"])["sites"]
+            self.assertEqual(
+                [(s["owner"], s["answer"]) for s in sites], [("local.start", "unknown")]
+            )

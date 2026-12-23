@@ -513,7 +513,11 @@ def run():
         )
         nested = self.root / ".worktrees" / "wt1"
         nested.mkdir(parents=True)
-        (nested / ".git").write_text("gitdir: /tmp/fake\n")
+        admin = self.root / ".git" / "worktrees" / "wt1"
+        admin.mkdir(parents=True)
+        (admin / "commondir").write_text("../..\n")
+        (self.root / ".git" / "index").touch()
+        (nested / ".git").write_text(f"gitdir: {admin}\n")
         (nested / "ignored.py").write_text("def hidden():\n    return 0\n")
 
         opened = self.ask("open", root=str(self.root))

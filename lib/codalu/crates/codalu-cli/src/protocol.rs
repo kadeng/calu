@@ -345,7 +345,9 @@ pub fn validate(request: &Value) -> Result<(), String> {
 /// Args:
 /// - `method`: CLI query method name (excluding `open`, `view`, `release`, and `parse`).
 /// - `root`: Checkout root path passed on the command line.
-/// - `params`: Parsed `JSON_PARAMS` object supplied on the command line.
+/// - `params`: Parsed `JSON_PARAMS` object supplied on the command line. The view
+///   handles `view`, `old`, `new`, and `base` are refused: the command creates its
+///   own views, so a handle given here could only be ignored.
 ///
 /// Returns:
 /// `(open_params, view_params, query_params)` template objects ready for
@@ -370,6 +372,14 @@ pub fn validate_cli_query(
         _ if is_method(method) => return Err(format!("cannot run {method} via query")),
         _ => return Err("unknown method".into()),
     };
+    if let Some(name) = ["view", "old", "new"]
+        .into_iter()
+        .find(|name| map.contains_key(*name))
+    {
+        return Err(format!(
+            "`{name}` cannot be set: query opens the checkout and creates its views itself"
+        ));
+    }
     let is_open_field = |k: &str| {
         matches!(
             k,

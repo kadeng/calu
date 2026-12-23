@@ -137,7 +137,7 @@ fn qualified_name(seg: &str) -> Option<String> {
 /// Split a scalar into slices outside `${...}` interpolations (respecting nested
 /// braces), tagging each slice that immediately follows an interpolation so a
 /// leading `/` or `\` separator (as in `${dir}/app.py`) is not treated as root.
-/// An unterminated `${` ends the result: the text after it is dropped.
+/// An unterminated `${` hides nothing: the text after it is one more slice.
 ///
 /// Args:
 /// - `value`: Trimmed scalar string.
@@ -169,7 +169,9 @@ fn outside_interpolations(value: &str) -> Vec<(&str, bool)> {
                 j += 1;
             }
             if depth > 0 {
-                return out;
+                start = i + 2;
+                after_interp = true;
+                break;
             }
             start = j;
             i = j;
@@ -266,8 +268,8 @@ pub(super) fn broken(text: &str, cause: String) -> Facts {
 /// Record candidate code-reference sites for one decoded configuration scalar.
 ///
 /// Text inside `${...}` interpolations is skipped without dropping surrounding
-/// qualified names or source paths in the same scalar; after an unterminated
-/// `${` the rest of the scalar is skipped. When `value` appears
+/// qualified names or source paths in the same scalar; the text after an
+/// unterminated `${` is not skipped. When `value` appears
 /// literally inside `text[range]`, each matched token keeps its exact
 /// sub-range; otherwise (for example, YAML block scalars `|`/`>`) each token
 /// is searched sequentially inside `text[range]` with identifier-boundary checks
@@ -443,15 +445,47 @@ fn xml_qname<'a>(node: roxmltree::Node<'_, '_>, text: &'a str) -> (&'a str, Rang
     (&text[start..end], start..end)
 }
 
+/// Locate the namespace declarations written in an element's start tag, which
+/// `roxmltree` leaves out of the element's attributes.
+///
+/// Args:
+/// - `text`: Original XML document, already accepted by the parser.
+/// - `start`: Byte offset right after the element's tag name.
+///
+/// Returns:
+/// `(qname, value_range)` for each `xmlns` or `xmlns:prefix` declaration in
+/// source order, with the range excluding the quotes.
+fn xml_namespace_declarations(text: &str, start: usize) -> Vec<(&str, Range<usize>)> {
+    let mut out = vec![];
+    let mut at = start;
+    while !text[at..].trim_start().starts_with(['>', '/']) {
+        let Some((name, rest)) = text[at..].split_once('=') else {
+            break;
+        };
+        let name = name.trim();
+        let Some(quote) = rest.trim_start().chars().next() else {
+            break;
+        };
+        let open = text.len() - rest.trim_start().len() + quote.len_utf8();
+        let Some(len) = text[open..].find(quote) else {
+            break;
+        };
+        if name == "xmlns" || name.starts_with("xmlns:") {
+            out.push((name, open..open + len));
+        }
+        at = open + len + quote.len_utf8();
+    }
+    out
+}
+
 /// Extract qualified names and source paths from an XML document without
 /// allowing DTDs or external entity reads (`roxmltree` forbids DTDs by default).
 ///
 /// Inspects dotted or namespaced element tag names (such as qualified Python
-/// class tags or `<app:run />`), attribute qnames and values, and element text
-/// nodes while ignoring comments and processing instructions. Namespace
-/// declarations (`xmlns="..."`, `xmlns:p="..."`) are not inspected, because
-/// `roxmltree` does not list them as attributes. Nesting deeper than 128
-/// elements or any XML parse error falls back to [`broken`].
+/// class tags or `<app:run />`), attribute qnames and values, the values of
+/// namespace declarations (`xmlns="..."`, `xmlns:p="..."`), and element text
+/// nodes while ignoring comments and processing instructions. Nesting deeper
+/// than 128 elements or any XML parse error falls back to [`broken`].
 ///
 /// Args:
 /// - `text`: UTF-8 XML document.
@@ -478,6 +512,18 @@ pub(super) fn xml(text: &str) -> Facts {
         parts.reverse();
         let path = parts.join("/");
         let (tag, tag_range) = xml_qname(node, text);
+        for (qname, range) in xml_namespace_declarations(text, tag_range.end) {
+            let uri = node.lookup_namespace_uri(qname.strip_prefix("xmlns:"));
+            let key = format!("{path}/@{qname}");
+            scalar(
+                &mut facts,
+                text,
+                range,
+                uri.unwrap_or_default(),
+                &key,
+                false,
+            );
+        }
         if tag.contains(['.', ':']) {
             scalar(&mut facts, text, tag_range, tag, &path, false);
         }
@@ -486,16 +532,14 @@ pub(super) fn xml(text: &str) -> Facts {
                 .get(attribute.range_qname())
                 .unwrap_or(attribute.name());
             let key = format!("{path}/@{qname}");
-            if qname != "xmlns" && !qname.starts_with("xmlns:") {
-                scalar(
-                    &mut facts,
-                    text,
-                    attribute.range_qname(),
-                    qname,
-                    &key,
-                    false,
-                );
-            }
+            scalar(
+                &mut facts,
+                text,
+                attribute.range_qname(),
+                qname,
+                &key,
+                false,
+            );
             scalar(
                 &mut facts,
                 text,

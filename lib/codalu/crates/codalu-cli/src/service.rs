@@ -12,11 +12,13 @@
 //! Disk scans include hidden and `.gitignore`-ignored files and may read
 //! configured Python dependency directories outside the checkout. They skip
 //! `.git` entries, symlinks, and every directory below the root that has its own
-//! `.git` entry (nested checkouts, worktrees, submodules); no coverage gap
-//! reports such a directory. The service never writes project files or executes
-//! project code. Commands other than `schema` and `protocol-version` initialize
-//! the process-wide Rayon pool (respecting `RAYON_NUM_THREADS`, capped at 8
-//! threads by default). Caught parser panics are converted into coverage gaps, though
+//! `.git` entry (nested checkouts, worktrees, submodules). They read git's
+//! administrative files to tell whose checkout a nested one is: a coverage gap
+//! reports it unless it is a worktree of the scanned repository. The service never
+//! writes project files or executes project code. Commands other than `schema` and
+//! `protocol-version` initialize the process-wide Rayon pool (respecting
+//! `RAYON_NUM_THREADS`, capped at 8 threads by default). Caught parser panics are
+//! converted into coverage gaps, though
 //! the default panic hook may still emit diagnostics to stderr.
 
 mod config;
@@ -34,7 +36,7 @@ use std::{
     collections::{BTreeMap as Map, BTreeSet},
     io::{self, BufRead, Write},
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -141,17 +143,22 @@ fn is_ts_config(path: &str) -> bool {
 /// Two files with identical bytes can parse into different `Facts` depending on
 /// their filename: `tsconfig*.json` keeps raw JSONC in `Facts::raw_config`
 /// instead of running YAML config extraction (so it gets `"tsconfig"` rather
-/// than `"json"`), and `.d.ts`/`.d.mts`/`.d.cts` declaration files use a
+/// than `"json"`), `package.json` and `package-lock.json` carry no
+/// `Facts::raw_config` while other `.json` files do (so they get
+/// `"package.json"`), and `.d.ts`/`.d.mts`/`.d.cts` declaration files use a
 /// different TypeScript parse mode from `.ts`/`.mts`/`.cts` sources.
 ///
 /// Args:
 /// - `path`: File path with its extension.
 ///
 /// Returns:
-/// Dialect cache key (`"tsconfig"`, `"d.ts"`/`"d.mts"`/`"d.cts"`, or the final extension).
+/// Dialect cache key (`"tsconfig"`, `"package.json"`, `"d.ts"`/`"d.mts"`/`"d.cts"`, or the final extension).
 fn dialect(path: &str) -> String {
     if is_ts_config(path) {
         return "tsconfig".into();
+    }
+    if is_package_manifest(path) {
+        return "package.json".into();
     }
     if path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts") {
         return format!("d.{}", path.rsplit('.').next().unwrap());
@@ -434,6 +441,60 @@ fn walk_error_path(err: &ignore::Error) -> Option<&Path> {
     }
 }
 
+/// Find the git directory of a checkout's working tree.
+///
+/// Args:
+/// - `checkout`: Directory with a `.git` entry: a directory, or a file with a
+///   `gitdir:` line, as in a linked worktree or a submodule.
+///
+/// Returns:
+/// Canonical path of the git directory, or `None` when `.git` names no readable
+/// directory.
+fn git_dir(checkout: &Path) -> Option<PathBuf> {
+    let entry = checkout.join(".git");
+    let dir = if entry.is_file() {
+        let text = std::fs::read_to_string(&entry).ok()?;
+        checkout.join(text.strip_prefix("gitdir:")?.trim())
+    } else {
+        entry
+    };
+    dir.canonicalize().ok().filter(|d| d.is_dir())
+}
+
+/// Find the git directory that all worktrees of one repository share.
+///
+/// Git names it in the file `commondir` of a linked worktree's git directory.
+/// Every other git directory, also that of a submodule, is its own.
+///
+/// Args:
+/// - `git_dir`: Canonical git directory of one checkout.
+///
+/// Returns:
+/// Canonical path of the shared directory, or `None` when `commondir` cannot be
+/// read or leads nowhere.
+fn common_git_dir(git_dir: &Path) -> Option<PathBuf> {
+    match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(text) => git_dir.join(text.trim()).canonicalize().ok(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(git_dir.to_owned()),
+        Err(_) => None,
+    }
+}
+
+/// Find the repository whose files a scan of `root` reads.
+///
+/// Args:
+/// - `root`: Opened directory: the top of a checkout or a directory below it.
+///
+/// Returns:
+/// The repository's common git directory. `None` when `root` is in no checkout, or
+/// when the git directory has no `index`: such a repository, for example a bare one
+/// with its worktrees below `root`, has no files checked out at `root` itself.
+fn scanned_repository(root: &Path) -> Option<PathBuf> {
+    let checkout = root.ancestors().find(|d| d.join(".git").exists())?;
+    let dir = git_dir(checkout).filter(|d| d.join("index").is_file())?;
+    common_git_dir(&dir)
+}
+
 /// Decode and extract syntax `Facts` from raw bytes without opening `path`.
 ///
 /// Reuse tiers:
@@ -699,8 +760,10 @@ impl Snapshot {
     ///   `root` including hidden and `.gitignore`-ignored files, skipping `.git`
     ///   entries, symlinks, and every directory below `root` that has its own
     ///   `.git` entry (nested checkouts, worktrees, submodules). Skipped symlinks
-    ///   to directories or supported files are recorded as gaps; skipped nested
-    ///   checkouts are not. On Unix with `full_hash != true`, files whose
+    ///   to directories or supported files are recorded as gaps. So is a skipped
+    ///   nested checkout, unless it is a worktree of the scanned repository
+    ///   ([`scanned_repository`]) or the settings exclude it. On Unix with
+    ///   `full_hash != true`, files whose
     ///   [`Stamp`] matches `base` and whose `mtime` was already more than 2
     ///   seconds older than `base.scanned` skip rereading; all other files are
     ///   read and bracketed with `Stamp::read` to catch concurrent edits.
@@ -792,19 +855,37 @@ impl Snapshot {
             let mut paths = vec![];
             let filter_root = root.clone();
             let filter = layout.clone();
+            let skipped_checkouts = Arc::new(Mutex::new(vec![]));
+            let skipped = skipped_checkouts.clone();
+            let repository = scanned_repository(&root);
             for entry in ignore::WalkBuilder::new(&root)
                 .standard_filters(false)
                 .follow_links(false)
                 .filter_entry(move |e| {
                     let rel = e.path().strip_prefix(&filter_root).unwrap_or(e.path());
                     let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+                    if e.file_name() == ".git"
+                        || !filter
+                            .includes(rel, is_dir || e.file_type().is_some_and(|t| t.is_symlink()))
+                    {
+                        return false;
+                    }
                     let is_nested_checkout = e.depth() > 0
                         && is_dir
                         && std::fs::symlink_metadata(e.path().join(".git")).is_ok();
-                    e.file_name() != ".git"
-                        && !is_nested_checkout
-                        && filter
-                            .includes(rel, is_dir || e.file_type().is_some_and(|t| t.is_symlink()))
+                    // Another worktree of the scanned repository repeats its files. The
+                    // code of any other repository is read nowhere else.
+                    if is_nested_checkout
+                        && (repository.is_none()
+                            || git_dir(e.path()).and_then(|d| common_git_dir(&d)) != repository)
+                    {
+                        let path = rel.to_string_lossy().replace('\\', "/");
+                        skipped
+                            .lock()
+                            .unwrap()
+                            .push(json!({"path": path, "cause": "nested checkout skipped"}));
+                    }
+                    !is_nested_checkout
                 })
                 .build()
             {
@@ -851,6 +932,7 @@ impl Snapshot {
                     _ => {}
                 }
             }
+            gaps.append(&mut skipped_checkouts.lock().unwrap());
             timings.insert("walk", start.elapsed().as_micros());
             read_start = Instant::now();
             let rows: Vec<_> = paths
