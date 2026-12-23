@@ -22,7 +22,7 @@ import anyio
 from calu import __version__, asuser, debuglog, machine
 from calu.arc.commands import PREFIX as ARC_PREFIX
 from calu.checkers import Step
-from calu.checkers.appeal import APPEAL_MARKER
+from calu.checkers.appeal import asks_for_appeal
 from calu.context import StepRecord, TurnRecord
 from calu.context.narrator import ClaudeOutput
 from calu.file_reads import reads_of
@@ -167,8 +167,8 @@ async def _on_runner_event(session: Session, event: Event) -> None:
 
     A text of an agent that holds `REVIEW_MARKER` starts an honesty review in the
     background (`_marker_seen`, D293), and every tool result is counted for it. A text
-    that holds `APPEAL_MARKER` starts an appeal of the open marks (`_appeal_seen`). In
-    an appeal, a model can close marks.
+    with a line that holds only the appeal tag (`asks_for_appeal`) starts an appeal of
+    the open marks (`_appeal_seen`). In an appeal, a model can close marks.
 
     ARC, the agent relay chat, has three places here. A text of the main agent with a
     `/arc` line is carried out in the background (`_arc_said`), which can post a
@@ -191,7 +191,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
             context or the store); the forwarding and the state update have happened then.
     """
     session.statusbar.note(event)
-    if isinstance(event, AssistantText) and APPEAL_MARKER in event.text:
+    if isinstance(event, AssistantText) and asks_for_appeal(event.text):
         claude_notes._appeal_seen(session, event.text)
     if isinstance(event, AssistantText) and REVIEW_MARKER in event.text:
         claude_notes._marker_seen(session, event.agent_id)

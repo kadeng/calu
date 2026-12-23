@@ -188,7 +188,8 @@ def _appeal_seen(session: Session, text: str) -> None:
 
     Args:
         session: The session.
-        text: The agent's text that carries the marker: the appellant's argument.
+        text: The agent's text that asks for it (`asks_for_appeal`): the appellant's
+            argument.
     """
     cfg = session.config.honesty
     if cfg.mode == "off" or session._appeal_running or session._run_state.tg is None:
@@ -241,8 +242,8 @@ async def _appeal(session: Session, argument: str) -> None:
                 case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text, ignored)
                 cases.append((state, case))
         if not cases:
-            # Said once. Claude also writes the marker when it quotes calu's note or
-            # says that it did not appeal. Each answer would bring the next one.
+            # Said once: this note starts a turn when the session is idle, and an agent
+            # that appeals again in it would get the note again.
             if not session._appeal_nothing_told:
                 session._appeal_nothing_told = True
                 session._appeal_note = APPEAL_NOTHING

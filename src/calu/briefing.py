@@ -48,8 +48,9 @@ class, module or script say what it does. A unit found dishonest gets a mark wit
 reason. A mark closes when an edit makes the name, the documentation and the code agree;
 which of them to change is your decision. If a change elsewhere settled a mark, write
 #do-honesty-review in your text and calu reviews the marked files again. When the settings
-note offers an appeal and you are sure that a mark is wrong, write #honesty-appeal in your
-text with your reasons: a more capable model then judges the open marks again.
+note offers an appeal and you are sure that a mark is wrong, write your reasons and, on a
+line of its own in the same text, #honesty-appeal: a more capable model then judges the open
+marks again. This tag does nothing inside a sentence.
 
 Depending on the setting, marks block nothing, block a `git commit`, or block a `git
 commit` and every command that runs the project's code, until no mark is open and no file
@@ -161,7 +162,7 @@ HONESTY_MODES = {
 }
 """What each `honesty.mode` means for the agent, one sentence each."""
 
-APPEAL = "An appeal of honesty marks is offered (#honesty-appeal)."
+APPEAL = "An appeal of honesty marks is offered (#honesty-appeal on a line of its own)."
 """The sentence while an appeal is offered (`honesty.appeals_per_session` above 0)."""
 
 
