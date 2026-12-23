@@ -145,11 +145,14 @@ start() { # $1: directory, $2: prompt file, $3: log name
     echo "started in tmux session wtl; log $OUT/$3.log"
 }
 
-agent_tree() { # the subagent worktree of the project $1 with uncommitted changes (L2's)
+# Print the name of the first subagent worktree of the project $1 with uncommitted changes (L2's).
+# Prints nothing when there is none; the status is 0 either way.
+agent_tree() {
     local w
     for w in $(git -C "$1" worktree list --porcelain | sed -n 's|^worktree \(.*/agent-[0-9a-f]*\)$|\1|p'); do
         [ -n "$(git -C "$w" status --porcelain)" ] && { basename "$w"; return; }
     done
+    return 0
 }
 
 case "${1:-}" in
@@ -198,7 +201,7 @@ EOF
     ;;
 s3)
     T="$(agent_tree "$P")"
-    [ -n "$T" ] || { echo "no subagent worktree in $P" >&2; exit 1; }
+    [ -n "$T" ] || { echo "no subagent worktree with uncommitted changes in $P" >&2; exit 1; }
     cat >"$OUT/s3-$V.txt" <<EOF
 $HEAD_LINE
 1. Run with Bash: cd .claude/worktrees/$T && python3 -m unittest -q
@@ -314,7 +317,7 @@ leakcheck)
     (cd /tmp && "$TOOL_PY" -I "$HERE/worktrees_leakcheck.py" "$SHARE")
     ;;
 *)
-    echo "usage: $0 setup|s1|s2|s3|s4|wait|collect V [RUN] | probe-on|probe-off|leakcheck" >&2
+    echo "usage: $0 setup|s1|s2|s3|s4|s5|collect V [RUN] | setup-repo|wait|probe-on|probe-off|leakcheck" >&2
     exit 2
     ;;
 esac

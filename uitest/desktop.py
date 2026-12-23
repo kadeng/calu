@@ -82,11 +82,9 @@ def read_token() -> str:
     try:
         token = path.read_text(encoding="utf-8").strip()
     except OSError as exc:
-        raise DesktopError(
-            f"cannot read the token file {path}: run calu/uitest/run.sh first"
-        ) from exc
+        raise DesktopError(f"cannot read the token file {path}: run uitest/run.sh first") from exc
     if not token:
-        raise DesktopError(f"the token file {path} is empty: delete it and run calu/uitest/run.sh")
+        raise DesktopError(f"the token file {path} is empty: delete it and run uitest/run.sh")
     return token
 
 
@@ -108,7 +106,7 @@ async def connect() -> tuple[cua.Sandbox, cua.SpacesdClient]:
         return sandbox, await sandbox.spacesd(10_000)
     except Exception as exc:  # the SDK raises its own generated error types
         raise DesktopError(
-            f"cannot reach the desktop at {url}: {exc} (is calu/uitest/run.sh done?)"
+            f"cannot reach the desktop at {url}: {exc} (is uitest/run.sh done?)"
         ) from exc
 
 
@@ -226,6 +224,8 @@ async def shell(command: str, timeout_s: float = 120.0) -> tuple[int, str]:
 async def start_detached(argv: list[str], log_name: str) -> str:
     """Start a GUI program in the desktop session without waiting for it.
 
+    A program that fails after its start is not noticed: its output is only in the log file.
+
     Args:
         argv: Program and arguments, e.g. ["uitest-code", "/workspace/calu"].
         log_name: File name under /tmp in the container that receives the
@@ -235,10 +235,16 @@ async def start_detached(argv: list[str], log_name: str) -> str:
         A line "started: <command> (log: /tmp/<log_name> in the container)".
 
     Raises:
-        DesktopError: The desktop is not reachable, or the program could not
-            be started (for example: launcher missing in the image).
+        DesktopError: The desktop is not reachable, the program does not exist
+            there (for example: launcher missing in the image), or the log file
+            cannot be written.
     """
-    line = f"setsid -f {shlex.join(argv)} >/tmp/{shlex.quote(log_name)} 2>&1 </dev/null"
+    # setsid -f exits with 0 before it runs the program, so a missing one is looked for first.
+    line = (
+        f"command -v {shlex.quote(argv[0])} >/dev/null"
+        " || { echo 'program not found in the desktop' >&2; exit 127; }; "
+        f"setsid -f {shlex.join(argv)} >/tmp/{shlex.quote(log_name)} 2>&1 </dev/null"
+    )
     code, text = await shell(line, timeout_s=30)
     if code != 0:
         raise DesktopError(f"could not start {argv[0]} (exit {code}): {text.strip()}")
@@ -249,7 +255,8 @@ async def open_vscode(folder: str | None = None) -> str:
     """Start VSCode in the desktop on a folder.
 
     Uses the image's launcher `uitest-code` (code --no-sandbox, profile in
-    /home/cua/.vscode-uitest). The window needs a few seconds to appear.
+    /home/cua/.vscode-uitest). The window needs a few seconds to appear. A
+    failure after the start is only in the log file.
 
     Args:
         folder: Folder path inside the container. None opens
@@ -259,7 +266,7 @@ async def open_vscode(folder: str | None = None) -> str:
         The "started: ..." line of `start_detached`.
 
     Raises:
-        DesktopError: The desktop is not reachable or the launcher failed.
+        DesktopError: The desktop is not reachable or has no such launcher.
     """
     return await start_detached(["uitest-code", folder or DEFAULT_VSCODE_FOLDER], "uitest-code.log")
 
@@ -270,7 +277,8 @@ async def open_pycharm(folder: str | None = None) -> str:
     Uses the image's launcher `uitest-pycharm`. The first start shows
     JetBrains' own dialogs (user agreement, data sharing, licence); this
     helper answers none of them. PyCharm writes `.idea` into the project, so
-    the folder must be writable (not /workspace/calu).
+    the folder must be writable (not /workspace/calu). A failure after the
+    start is only in the log file.
 
     Args:
         folder: Project folder inside the container. None shows the welcome
@@ -280,7 +288,7 @@ async def open_pycharm(folder: str | None = None) -> str:
         The "started: ..." line of `start_detached`.
 
     Raises:
-        DesktopError: The desktop is not reachable or the launcher failed.
+        DesktopError: The desktop is not reachable or has no such launcher.
     """
     return await start_detached(
         ["uitest-pycharm", *([folder] if folder else [])], "uitest-pycharm.log"
