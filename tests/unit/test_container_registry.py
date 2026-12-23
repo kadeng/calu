@@ -139,6 +139,7 @@ def upgrade_with(
         argv: The options of `calu upgrade`.
         tmp_path: Stands for this machine's tool environment.
         monkeypatch: Replaces what reads this machine's installation.
+        protocol: The codalu protocol version the new calu names; None if it names none.
         refusal: What `docker inspect` fails with for every container; "" for no failure.
 
     Returns:
@@ -326,7 +327,7 @@ def test_a_docker_that_does_not_answer_makes_no_container_forgotten(
     assert not isinstance(raised.value, containers.NoSuchContainer)
     assert refusal in str(raised.value)
 
-    upgrade_with(["--containers"], tmp_path, monkeypatch, refusal)
+    upgrade_with(["--containers"], tmp_path, monkeypatch, refusal=refusal)
     assert path.read_bytes() == before
     said = capsys.readouterr()
     assert "the containers are not upgraded: cannot ask Docker" in said.err
