@@ -521,6 +521,25 @@ async def test_a_large_paste_is_one_marker_and_is_sent_in_full() -> None:
         assert run.session.sent("chat.send")[0]["text"] == f"log: {pasted}"
 
 
+@pytest.mark.parametrize("ending", ["\r", "\r\n"])
+async def test_a_paste_with_carriage_returns_has_lines_and_is_sent_with_newlines(
+    ending: str,
+) -> None:
+    """A terminal sends CR for the line ends of a bracketed paste: 401 lines counted as one."""
+    async with running() as run:
+        lines = [f"line {number}" for number in range(1, 402)]
+        run.app.post_message(events.Paste(ending.join(lines)))
+        await run.pilot.pause()
+        assert run.composer == "[pasted 401 lines #1]"
+        await run.press("enter")
+        await run.pilot.pause()
+        assert run.session.sent("chat.send")[0]["text"] == "\n".join(lines)
+        # A small paste stands in the input itself, with its lines.
+        run.app.post_message(events.Paste(ending.join(["one", "", "three"])))
+        await run.pilot.pause()
+        assert run.composer == "one\n\nthree"
+
+
 async def test_a_paste_marker_can_be_expanded_and_a_small_paste_is_plain_text() -> None:
     async with running() as run:
         run.app.post_message(events.Paste("one\ntwo"))
