@@ -166,7 +166,7 @@ async def replay(
         await session.stop()
         tasks.cancel_scope.cancel()
     asked = sorted(found[1] for _path, task in seen if (found := ABOUT.search(task)))
-    causes = re.findall(r"honesty: (\S+) changed its signature", logs(rec))
+    causes = re.findall(r"honesty: (\S+) changed its contract", logs(rec))
     return asked, rec, causes
 
 

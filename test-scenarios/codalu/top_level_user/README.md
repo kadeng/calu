@@ -29,6 +29,8 @@ before/src/shop/
 | `function_added/` | `rates.py` gets the function `deposit` | `deposit` alone |
 | `function_removed/` | `fee` is gone from `rates.py` | The top level of `report.py`, which calls it. No unit of `rates.py` |
 | `scale_changed/` | `scale` triples and says so | `scale`. The top level of `sizes.py`, because it calls `scale`. `fits`, which reads `LARGE` |
+| `behaviour_changed/` | `fee` rounds to cents. Its signature and its doc comment are the same | `fee`, and the top level of `report.py`, which calls it, if the model says that the contract changed |
+| `constant_changed/` | `LARGE = scale(25)` in `sizes.py` | The top level of `sizes.py`, and `fits`, which reads `LARGE` |
 | `method_changed/` | `Basket.total` rounds and says so | `Basket.total`, and the class `Basket` around it: a class promises its methods, so that rule stays |
 
 `notes.py` is the confounder of `rate_changed/`. Codalu resolves its `rate` to the
@@ -38,3 +40,7 @@ and `exchanged` are judged as well. The string that only mentions the word count
 neither.
 
 The tests are in `tests/unit/test_top_level_users.py`.
+
+The log line of a lookup says what is known about the change. Only the texts can show that a
+signature or a doc comment changed. In `behaviour_changed/` neither did, and the line once said
+so all the same.

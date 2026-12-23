@@ -2357,9 +2357,14 @@ async def test_an_edit_that_changes_a_contract_in_a_worktree_gets_its_users_judg
     await run_turns(session, rec)
     wrote, ran = checks(rec)
     assert wrote.decision.value == "PASS"
-    assert f"{prefix}/src/parser.py:fields changed its signature or doc comment; 1 unit" in logs(
-        rec
-    ), "the user of the changed unit was not recorded"
+    what = (
+        "changed its signature or doc comment"
+        if judging == "edits"
+        else "changed its contract (the honesty checker's answer)"
+    )
+    assert f"{prefix}/src/parser.py:fields {what}; 1 unit" in logs(rec), (
+        "the user of the changed unit was not recorded"
+    )
     assert ran.decision.value == "DENY" and f"{user}:use" in ran.reason
 
 

@@ -282,7 +282,7 @@ def _named_contracts(
                 # The unit is still there: an empty contract would say that it is gone, and
                 # an equal one that nothing changed.
                 after = f"{before} (what it does changed)"
-            found.setdefault(name, ContractChange(edit.path, name, 0, before, after))
+            found.setdefault(name, ContractChange(edit.path, name, 0, before, after, "answer"))
     return list(found.values())
 
 

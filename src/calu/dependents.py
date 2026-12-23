@@ -73,6 +73,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from calu.checkers.symbols import changed_definitions, definition_lines, parsed_definitions
 from calu.refindex import Place, ReferenceIndex, Unit
@@ -84,6 +85,17 @@ type DEFINITION = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 MAX_SOURCE_BYTES = 2_000_000
 """Files larger than this are not parsed to find the unit around a place; such a place counts
 for the top level of its file."""
+
+
+type SeenAs = Literal["promise", "answer", "new", "binds"]
+"""What is known about a change of a unit (`ContractChange.seen_as`):
+
+- "promise": its signature or its doc comment has another text, or it is gone.
+- "answer": a checker or the reviewer said that its contract changed. The signature and the
+  doc comment can be the same, because it does something else for the code that uses it.
+- "new": the unit did not exist before.
+- "binds": its contract is the same. Units inside it use names that its changed lines bind.
+"""
 
 
 @dataclass(frozen=True)
@@ -110,6 +122,8 @@ class ContractChange:
     (`import_time_code`)."""
     after: str
     """The same after the change; "" if the definition was removed or renamed."""
+    seen_as: SeenAs = "promise"
+    """What is known about the change, for the log line (`what`)."""
 
     @property
     def cause(self) -> str:
@@ -125,13 +139,23 @@ class ContractChange:
         """Say in words what changed, for a log line.
 
         Returns:
-            "changed its code that runs at import" for a module, "was removed or renamed"
-            for a definition that is gone, else "changed its signature or doc comment", also
-            when only what the unit does changed.
+            For a unit whose contract is the same ("binds"), that names it binds are used
+            inside it; "is new" for a unit or a module that did not exist. Else "changed its
+            code that runs at import" for a module, "was removed or renamed" for a definition
+            that is gone, and for the others that the signature or doc comment changed, or
+            that a checker said so of the contract.
         """
+        if self.seen_as == "binds":
+            return "has the same contract, but binds names that units inside it use"
+        if self.seen_as == "new":
+            return "is new"
         if not self.qualname:
             return "changed its code that runs at import"
-        return "changed its signature or doc comment" if self.after else "was removed or renamed"
+        if not self.after:
+            return "was removed or renamed"
+        if self.seen_as == "answer":
+            return "changed its contract (the honesty checker's answer)"
+        return "changed its signature or doc comment"
 
 
 PARSED_SUFFIXES = (".py", ".pyi")

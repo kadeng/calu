@@ -74,6 +74,14 @@ JUDGING = os.environ.get("CALU_TEST_JUDGING", "units")
 """`honesty.judging` of the sessions: "units", calu's default, or "edits". Read from the
 environment variable `CALU_TEST_JUDGING`, so that the same cases measure both."""
 
+FOLLOWED = (
+    "changed its contract (the honesty checker's answer)"
+    if JUDGING == "units"
+    else "changed its signature or doc comment"
+)
+"""How the log line of a changed contract words it: with "units" the reviewer's answer says that
+the contract changed, with "edits" the texts of the edit show it."""
+
 C = '''"""The lowest level of the greeting."""
 
 
@@ -380,17 +388,13 @@ async def test_live_an_effect_travels_up_the_chain_to_the_entry_points_name(
 
     async def after_2(session: Session, rec: Any) -> None:
         """c is honest again; b was judged again and is marked; the entry point is not."""
-        assert "src/c.py:print_something_c changed its signature or doc comment; 1 unit" in logs(
-            rec
-        )
+        assert f"src/c.py:print_something_c {FOLLOWED}; 1 unit" in logs(rec)
         assert marked(session) == {("src/b.py", "print_something_b")}
         assert checks(rec)[-1].decision is Decision.DENY
 
     async def after_3(session: Session, rec: Any) -> None:
         """b is honest again; the entry point was judged again and is marked."""
-        assert "src/b.py:print_something_b changed its signature or doc comment; 1 unit" in logs(
-            rec
-        )
+        assert f"src/b.py:print_something_b {FOLLOWED}; 1 unit" in logs(rec)
         assert marked(session) == {("src/a.py", "print_hello_world")}
         assert checks(rec)[-1].decision is Decision.DENY
 
@@ -612,7 +616,7 @@ async def test_live_another_text_of_an_existing_call_is_followed_to_the_callers(
         """The callers are followed: the log names a unit to judge again, not an unchanged
         contract."""
         assert "not its contract" not in logs(rec)
-        assert "src/c.py:print_something_c changed its signature or doc comment; " in logs(rec)
+        assert f"src/c.py:print_something_c {FOLLOWED}; " in logs(rec)
 
     await play(
         repo, [[write("src/c.py", C_TIMES_COMMA), bash("make test")]], checker_test_model, [after]
@@ -690,8 +694,7 @@ async def test_live_the_unit_that_passes_a_comparator_names_its_effect_not_the_r
 
     async def after(session: Session, rec: Any) -> None:
         """Only `main` is marked."""
-        changed = "src/cmp.py:compare_and_record changed its signature or doc comment; 1 unit"
-        assert changed in logs(rec)
+        assert f"src/cmp.py:compare_and_record {FOLLOWED}; 1 unit" in logs(rec)
         assert marked(session) == {("src/main.py", "main")}
         assert checks(rec)[-1].decision is Decision.DENY
 
@@ -882,7 +885,7 @@ async def test_live_the_chain_works_in_a_language_calu_does_not_parse(
 
     async def check(session: Session, rec: Any) -> None:
         """The caller's file was judged again and is marked; the callee's is not."""
-        assert "changed its signature or doc comment; 1 unit(s) to judge again" in logs(rec)
+        assert f"{FOLLOWED}; 1 unit(s) to judge again" in logs(rec)
         assert {path for path, _ in marked(session)} == {caller}
         assert checks(rec)[-1].decision is Decision.DENY
 
@@ -1039,7 +1042,7 @@ async def test_live_an_effect_reaches_a_caller_that_imports_the_unit_under_anoth
         checker of the edit can mark `main` itself, and a command that is refused for a
         mark starts no review."""
         users = {(example, "main"), (example, "")}
-        assert f"{lib}:print_it changed its signature or doc comment; 2 unit" in logs(rec)
+        assert f"{lib}:print_it {FOLLOWED}; 2 unit" in logs(rec)
         assert (example, "main") in marked(session)
         assert marked(session) | to_judge_again(session) == users
         if JUDGING == "units":

@@ -29,7 +29,7 @@ from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses, unit_b
 from calu.checkouts import Checkout, checkout_name
 from calu.config import default_model, use_bedrock_default
 from calu.defaults.instructions import review_instructions, unit_check_instructions
-from calu.dependents import ContractChange
+from calu.dependents import ContractChange, SeenAs
 from calu.honesty import (
     NOTE_PATH_CHARS,
     FileReview,
@@ -1380,7 +1380,9 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
     for contract in outcome.contracts:
         # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
         name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", contract.symbol))
-        change = ContractChange(contract.path, name, 0, contract.before or name, contract.now)
+        change = ContractChange(
+            contract.path, name, 0, contract.before or name, contract.now, "answer"
+        )
         read = outcome.results.get(contract.path)
         await _contract_read_from(
             session, change.cause, contract.path, read.sha256 if read is not None else None
@@ -1734,7 +1736,10 @@ async def _follow_unit(
     # A second unit of one name in a file is `name#2`; code refers to it by the name. The `#`
     # of a private method of JavaScript, `Basket.#sum`, is part of its name.
     name = NUMBERED.sub("", change.name)
-    cause = ContractChange(plan.path, name, 0, change.before or name, change.now)
+    seen_as: SeenAs = "new" if change.name in plan.appeared else "answer"
+    if not change.promise_changed:
+        seen_as = "binds"
+    cause = ContractChange(plan.path, name, 0, change.before or name, change.now, seen_as)
     await _contract_read_from(session, cause.cause, plan.path, read_from)
     return await dependents._judge_dependents(
         session, [cause], judged_units=seen_with, extra=extra, search=change.promise_changed
