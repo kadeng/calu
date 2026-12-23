@@ -2563,27 +2563,31 @@ async def sessions_json(request: Request, state: _State) -> Response:
 async def waiting_json(request: Request, state: _State) -> Response:
     """Return the open escalations as JSON, newest last, for the triage page.
 
-    The first entry carries its full context (the rendered step and, for a command, the command
-    line, or for a question of the agent, its questions), because that is the one being decided;
-    the rest are the queue behind it.
+    One entry carries its full context (the rendered step and, for a command, the command line, or
+    for a question of the agent, its questions) and has `complete` true: the one the page is about
+    to show. The others are the queue behind it, and the page must not offer a decision about them.
 
     Args:
-        request: The request.
+        request: The request. Its query parameter `for` is the id of the entry to complete; without
+            it, or when that one is not open any more, it is the first entry.
         state: The shared state.
 
     Returns:
         `{"escalations": [...]}` with one entry per open escalation.
     """
     rows = await herd.escalations(state.db)
+    asked = request.query_params.get("for", "")
+    wanted = next((row.id for row in rows if str(row.id) == asked), rows[0].id if rows else None)
     found: list[dict[str, Any]] = []
-    for index, row in enumerate(rows):
+    for row in rows:
         entry: dict[str, Any] = {
             "id": row.id,
             "session_id": row.session_id,
             "where": f"{row.hostname}:{row.directory}",
             "reason": row.reason,
             "created_at": row.created_at.isoformat(),
-            "rendered": row.rendered if index == 0 else "",
+            "complete": row.id == wanted,
+            "rendered": "",
             "command": "",
             "questions": [],
             "session_url": str(request.url_for("session", session_id=row.session_id)),
@@ -2591,7 +2595,7 @@ async def waiting_json(request: Request, state: _State) -> Response:
             # to say so before a decision is typed (D56, D57).
             "unanswerable": row.unanswerable,
         }
-        if index == 0:
+        if row.id == wanted:
             context = await herd.escalation_context(state.db, row.id)
             entry["rendered"] = str(context.get("rendered") or row.rendered)
             call = herd.escalated_call(context)

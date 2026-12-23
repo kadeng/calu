@@ -808,7 +808,16 @@ async def test_triage_serves_the_queue_and_answers_it(db_url: str) -> None:
             assert "sudo ls" in listing[0]["rendered"]
             assert listing[0]["command"] == "sudo ls"  # offered as an exact rule
             assert listing[1]["rendered"] == "" and listing[1]["command"] == ""
+            assert [entry["complete"] for entry in listing] == [True, False]
             assert listing[0]["where"] == "box:/w"
+            # The page asks for the entry it is about to show, and only that one is complete.
+            asked = await client.get("/api/escalations", params={"for": second})
+            listing = asked.json()["escalations"]
+            assert [entry["complete"] for entry in listing] == [False, True]
+            assert (listing[0]["command"], listing[1]["rendered"]) == ("", "## Edit")
+            # One that is not open any more: the first entry is complete.
+            asked = await client.get("/api/escalations", params={"for": "999"})
+            assert [e["complete"] for e in asked.json()["escalations"]] == [True, False]
 
             answered = await client.post(
                 f"/api/escalations/{first}/resolve",

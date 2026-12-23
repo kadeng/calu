@@ -28,10 +28,13 @@
     box.appendChild(card);
   }
 
+  // Only the entry the page asks for comes with its step (`complete`).
   async function poll() {
     if (busy) return;
     try {
-      const answer = await fetch(api, { headers: { accept: "application/json" } });
+      const entry = next();
+      const url = entry ? `${api}?for=${encodeURIComponent(entry.id)}` : api;
+      const answer = await fetch(url, { headers: { accept: "application/json" } });
       if (!answer.ok) throw new Error(`status ${answer.status}`);
       queue = (await answer.json()).escalations || [];
     } catch (error) {
@@ -51,9 +54,24 @@
   function render() {
     el("count").textContent = queue.length ? `· ${queue.length} waiting` : "· nothing waiting";
     const entry = next();
-    if (!entry) {
+    if (!entry && queue.length) {
+      const text = document.createElement("p");
+      text.className = "empty";
+      text.textContent = "You skipped every step that waits. ";
+      const again = document.createElement("button");
+      again.textContent = "Show them again";
+      again.onclick = () => { skipped.clear(); render(); };
+      text.appendChild(again);
+      el("current").replaceChildren(text);
+      shown = null;
+    } else if (!entry) {
       el("current").innerHTML = '<p class="empty">Nothing is waiting. Sessions run on.</p>';
       shown = null;
+    } else if (!entry.complete && entry.id !== shown) {
+      // Nobody can decide a step that is not on screen: no buttons, and no key works.
+      el("current").innerHTML = '<p class="empty">Reading the next step…</p>';
+      shown = null;
+      poll();
     } else if (entry.id !== shown) {
       show(entry);
       if (document.hidden && window.Notification && Notification.permission === "granted") {
@@ -154,7 +172,7 @@
 
   async function answer(decision, text) {
     const entry = next();
-    if (!entry || busy) return;
+    if (!entry || entry.id !== shown || busy) return;
     busy = true;
     const note = el("note");
     const remember = el("remember");

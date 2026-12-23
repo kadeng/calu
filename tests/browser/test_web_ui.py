@@ -1,5 +1,6 @@
 """The web interface in a real browser: the pages render, the forms work, the links lead on."""
 
+import anyio
 import pytest
 
 from calu import admin, herd
@@ -168,6 +169,7 @@ async def test_triage_answers_one_escalation_after_another_by_keyboard(db_url: s
                 "document.getElementById('current').textContent.includes('an edit to judge')"
             )
             assert "1 waiting" in await page.inner_text("#count")
+            assert "## Edit" in await page.inner_text("#current pre")
 
             # The second one is answered with a note, typed into the focused field. Enter in
             # the note decides nothing (a note is typed before a denial as often as before an
@@ -190,6 +192,62 @@ async def test_triage_answers_one_escalation_after_another_by_keyboard(db_url: s
                 if row is not None
             ]
             assert states == [("denied", ""), ("allowed", "go ahead")]
+    finally:
+        await conn.close()
+
+
+async def test_triage_offers_no_decision_before_the_step_is_on_screen(db_url: str, page) -> None:
+    """The page used to show the second step without its command, with working buttons. The
+    server's answers are held back here, so that the time between a skip and the next step is
+    long enough to press a key."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        session_id, _first = await populate(db)
+        store = DatabaseSessionStore(db)
+        store.session_id = session_id
+        for number, command in enumerate(["./deploy.sh two", "./deploy.sh three"], start=3):
+            step = await store.add_step(
+                StepRow(seq=number, tool_name="Bash", tool_input={"command": command}, turn=1)
+            )
+            await store.open_escalation("deploys", {"rendered": command, "tool_name": "Bash"}, step)
+        async with serve(create_app(db)) as base:
+            await page.goto(f"{base}/triage")
+            await page.wait_for_selector("#current .escalation")
+
+            async def slow(route) -> None:
+                """Answer the page's question for the queue after a second.
+
+                Args:
+                    route: The request.
+                """
+                await anyio.sleep(1)
+                await route.continue_()
+
+            await page.route("**/api/escalations?*", slow)
+            await page.keyboard.press("Escape")
+            await page.keyboard.press("s")
+            assert "Reading the next step" in await page.inner_text("#current")
+            assert await page.query_selector("#current button") is None
+            await page.keyboard.press("a")
+            await page.wait_for_selector("#current .escalation")
+            assert len(await herd.escalations(db)) == 3, "a step nobody saw was decided"
+            assert "./deploy.sh two" in await page.inner_text("#current pre")
+
+            # Skipping the last one leaves steps waiting, and the page says so.
+            for word in ("three", None):
+                await page.keyboard.press("Escape")
+                await page.keyboard.press("s")
+                if word is not None:
+                    await page.wait_for_function(
+                        "document.querySelector('#current pre')?.textContent.includes('three')"
+                    )
+            assert "You skipped every step that waits" in await page.inner_text("#current")
+            await page.click("text=Show them again")
+            await page.wait_for_function(
+                "document.querySelector('#current pre')?.textContent.includes('sudo ls')"
+            )
     finally:
         await conn.close()
 
