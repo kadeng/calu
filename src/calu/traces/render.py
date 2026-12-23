@@ -15,8 +15,9 @@ Everything here is rendering without input or output, except `create_trace_file`
                                      (`_PendingThinking`)
     assistant.text, .thinking        narrated: one block per run of them up to the agent's
                                      next tool call or the end of the turn; the narration
-    tool.use                         nothing; numbers the call. A subagent tool: "Tool call N:
-                                     Agent (starts subagent K)", a heading without the task
+    tool.use                         nothing; numbers the call. A call that starts a subagent
+                                     (kind "agent_start"): "Tool call N: <tool> (starts
+                                     subagent K)", a heading without the task
     check.result                     "Tool call N: <tool>: <DECISION>"; the checker's summary
                                      of the step, its reason and its comment to Claude where
                                      there is one (a subagent's task: "Task of subagent K:
@@ -80,6 +81,7 @@ from typing import Any
 
 from calu.checkers.policy import Route
 from calu.context.narrator import ClaudeOutput
+from calu.harness.api.tools import ToolKind
 from calu.protocol.messages import (
     AgentsUpdate,
     AssistantDelta,
@@ -96,9 +98,6 @@ from calu.protocol.messages import (
     UserInput,
     shown_decision,
 )
-
-AGENT_TOOLS = ("Agent", "Task")
-"""The tools whose call starts a subagent (`sdk_runner.AGENT_TOOLS`)."""
 
 NOT_NARRATED = "[Claude's text at this point could not be narrated and is left out]"
 """What a narrated trace holds where the narrator gave no narration."""
@@ -714,20 +713,21 @@ class TraceRenderer:
     def _tool_use(self, event: ToolUse) -> list[Block]:
         """Number a tool call, and the subagent it starts.
 
-        Side effects: records the call's number and tool name, and for a subagent tool the
-        subagent's number, which the check, the escalation and later blocks refer to.
+        Side effects: records the call's number and tool name, and for a call that starts a
+        subagent the subagent's number, which the check, the escalation and later blocks
+        refer to. `ToolUse.kind` says whether it does; the session sets it for every harness.
 
         Args:
             event: The event.
 
         Returns:
-            For a subagent tool, one block with only a heading ("Tool call N: Agent (starts
-            subagent K)"), so that the subagent's blocks below have a start; no block for any
-            other call. The input (the task, a command, an edit) is never written.
+            For a call that starts a subagent, one block with only a heading ("Tool call N:
+            <tool> (starts subagent K)"), so that the subagent's blocks below have a start; no
+            block for any other call. The input (the task, a command, an edit) is never written.
         """
         number, _ = self._calls.get(event.tool_use_id, (len(self._calls) + 1, ""))
         self._calls[event.tool_use_id] = (number, one_line(event.name, 80))
-        if event.name not in AGENT_TOOLS:
+        if event.kind != ToolKind.AGENT_START:
             return []
         _, depth = self._agent(event.agent_id)
         self._agents.setdefault(event.tool_use_id, (len(self._agents) + 1, depth + 1))

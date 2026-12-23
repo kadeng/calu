@@ -1,5 +1,6 @@
 """Session traces: the blocks, the file's path, the two redaction stages and the writer (D232)."""
 
+import json
 import os
 import re
 import threading
@@ -370,10 +371,21 @@ def test_subagents_are_nested_under_the_step_that_started_them():
         renderer,
         [
             UserInput(text="go"),
-            ToolUse(tool_use_id="a1", name="Agent", input={"description": "explore"}),
+            ToolUse(
+                tool_use_id="a1",
+                name="Agent",
+                input={"description": "explore"},
+                kind="agent_start",
+            ),
             AssistantText(agent_id="a1", text="Looking."),
             ToolUse(agent_id="a1", tool_use_id="t2", name="Read", input={"file_path": "a.py"}),
-            ToolUse(agent_id="a1", tool_use_id="a2", name="Task", input={"description": "deeper"}),
+            ToolUse(
+                agent_id="a1",
+                tool_use_id="a2",
+                name="Task",
+                input={"description": "deeper"},
+                kind="agent_start",
+            ),
             ToolUse(agent_id="a2", tool_use_id="t4", name="Grep", input={"pattern": "x"}),
             ToolResult(agent_id="a2", tool_use_id="t4", content="hit"),
             CheckResult(
@@ -1244,3 +1256,141 @@ def test_turns_can_be_left_unnumbered():
     bare = rendered(TraceRenderer(False, turn_numbers=False), events)
     assert bare.count("## Turn\n") == 2 and bare.count("### End of turn\n") == 2
     assert not re.search(r"Turn \d|turn \d", bare)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "AKIAIOSFODNN7EXAMPLE",
+        "ghp_" + "a1B2" * 9,
+        "sk-proj-abc123DEF456ghi789JKL0",
+        "AIza" + "B" * 35,
+        "xoxb-1234567890-abcdefghij",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N",
+        "Authorization: Bearer abcdefghijklmnop1234",
+        "postgresql://calu:s3cr3t-pw@db.example:5432/calu",
+        "https://x.example/a?token=abcdef&b=1",
+        "[link](https://x.example/a?b=1&api_key=abcdef) and more",
+        "host=db user=calu password=hunter2 sslmode=require",
+        "-----BEGIN PRIVATE KEY-----\nMIIEvQ\n-----END PRIVATE KEY-----\nrest",
+    ],
+)
+def test_a_second_run_of_the_shapes_changes_nothing(text: str):
+    once = redact_shapes(text)
+    assert "[redacted: " in once
+    assert redact_shapes(once) == once
+
+
+@pytest.mark.parametrize("value", ["supersecretvalue", "pre-supersecretvalue-post"])
+def test_a_known_secret_in_a_urls_query_leaves_one_whole_placeholder(value: str):
+    secrets = Secrets({"supersecretvalue": "api key"})
+    assert (
+        redact_deterministic(f"see https://x.example/a?token={value}&b=1 now", secrets)
+        == "see https://x.example/a?token=[redacted: secret value]&b=1 now"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("?token=[redacted: api key]&b=1", "?token=[redacted: secret value]&b=1"),
+        ("host=db password='[redacted: api key]'", "host=db password=[redacted: password]"),
+        (
+            "-----BEGIN RSA PRIVATE KEY-----\nX-Note: [redacted: api key]\nMIIEvQ",
+            "[redacted: private key]",
+        ),
+        ("host=db password=[redacted: api key]", "host=db password=[redacted: api key]"),
+        ("Authorization: Bearer [redacted: api key]", "Authorization: Bearer [redacted: api key]"),
+    ],
+)
+def test_a_placeholder_is_replaced_only_inside_a_larger_match(text: str, expected: str):
+    assert redact_shapes(text) == expected
+
+
+ENCRYPTED_KEY = (
+    "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB12\n\n"
+    "MIIEowIBAAKCAQEA\nq83vEjRWeJCrze8=\n-----END RSA PRIVATE KEY-----"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"a\n{ENCRYPTED_KEY}\nrest: b", "a\n[redacted: private key]\nrest: b"),
+        (ENCRYPTED_KEY.replace("\n", "\r\n") + "\r\nb", "[redacted: private key]\r\nb"),
+        (json.dumps({"key": ENCRYPTED_KEY}), '{"key": "[redacted: private key]"}'),
+        (
+            json.dumps({"key": ENCRYPTED_KEY.replace("\n", "\r\n")}),
+            '{"key": "[redacted: private key]"}',
+        ),
+        (ENCRYPTED_KEY.split("-----END")[0] + "```", "[redacted: private key]```"),
+        (quote(f"a\n{ENCRYPTED_KEY}\nb"), "> a\n> [redacted: private key]\n> b"),
+        (
+            quote("-----BEGIN PRIVATE KEY-----\nMIIEvQ\nAbCd\n-----END PRIVATE KEY-----\nb"),
+            "> [redacted: private key]\n> b",
+        ),
+    ],
+)
+def test_a_private_key_with_header_lines_or_in_a_quote_is_replaced_whole(text: str, expected: str):
+    """The body of a trace block is quoted before stage 1 reads it."""
+    assert redact_shapes(text) == expected
+
+
+@pytest.mark.parametrize("tool", ["start_subagent", "invoke_subagent"])
+def test_a_subagent_of_any_harness_is_numbered_by_the_kind_of_its_starting_call(tool: str):
+    def start(call: str, agent: str | None = None) -> list[Event]:
+        return [
+            ToolUse(agent_id=agent, tool_use_id=call, name=tool, input={}, kind="agent_start"),
+            CheckResult(
+                agent_id=agent,
+                tool_use_id=call,
+                tool_name=tool,
+                route=Route.SUBAGENT,
+                decision=Decision.PASS,
+            ),
+        ]
+
+    text = rendered(
+        TraceRenderer(narrated=False),
+        [
+            UserInput(text="go"),
+            ToolUse(tool_use_id="m1", name="message_subagent", input={}, kind="agent_message"),
+            *start("a1"),
+            *start("a2", agent="a1"),
+            AssistantText(agent_id="a2", text="Looking."),
+        ],
+    )
+    assert [line for line in text.splitlines() if line.startswith("#")] == [
+        "## Turn 1",
+        "### User",
+        f"### Tool call 2: {tool} (starts subagent 1)",
+        "### Task of subagent 1: PASS",
+        f"#### Subagent 1: tool call 3: {tool} (starts subagent 2)",
+        "#### Subagent 1: task of subagent 2: PASS",
+        "##### Subagent 2: text",
+    ]
+
+
+async def test_settle_says_no_when_the_write_it_waits_for_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    writer = writer_for(tmp_path, None)
+    async with anyio.create_task_group() as tg:
+        writer.start(tg)
+        writer.feed(UserInput(text="message 1"))
+        assert await writer.settle(5)
+        monkeypatch.setattr(writer, "_append_to_file", lambda text: False)
+        writer.feed(UserInput(text="message 2"))
+        assert not await writer.settle(5), "the block it waits for is lost"
+        assert not await writer.settle(5), "and so is a later call"
+        await writer.close()
+
+
+async def test_settle_says_no_when_the_file_cannot_be_created(tmp_path: Path):
+    (tmp_path / "agent").write_text("a file where the directory should be")
+    writer = writer_for(tmp_path, None)
+    async with anyio.create_task_group() as tg:
+        writer.start(tg)
+        writer.feed(UserInput(text="hello"))
+        assert not await writer.settle(5)
+        await writer.close()
