@@ -190,9 +190,6 @@ class UnitLedger:
                     cause = f"{plan.path}:{question.name}"
                     known.pop(cause, None)
                     known[cause] = UsedChange(cause, question.before, question.now)
-        by_name: dict[str, list[UsedChange]] = {}
-        for change in reversed(known.values()):
-            by_name.setdefault(_last_name(change.cause), []).append(change)
 
         def uses(path: str, question: ContractQuestion) -> tuple[UsedChange, ...]:
             """Pick the changed units for one question.
@@ -207,10 +204,8 @@ class UnitLedger:
             words = set(WORD.findall(question.before)) | set(WORD.findall(question.now))
             found = [
                 change
-                for name, changes in by_name.items()
-                if name in words
-                for change in changes
-                if change.cause != f"{path}:{question.name}"
+                for change in reversed(known.values())
+                if _last_name(change.cause) in words and change.cause != f"{path}:{question.name}"
             ]
             found.sort(key=lambda change: not change.cause.startswith(f"{path}:"))
             return tuple(found[:USES_SHOWN])

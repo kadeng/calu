@@ -24,7 +24,7 @@ from calu.protocol.messages import CLOSE_FELL_BEHIND, CLOSE_TOKEN_REVOKED
 from calu.tui import scenarios
 from calu.tui.app import CaluApp, TuiOptions
 from calu.tui.fake import FakeAdmin, FakeSession, fake_connector
-from calu.tui.model import ALL, MAIN
+from calu.tui.model import ALL, MAIN, StepBlock, TextBlock
 from calu.tui.screens.confirm import ConfirmScreen
 from calu.tui.screens.detail import DetailScreen
 from calu.tui.screens.text import TextScreen
@@ -1182,3 +1182,24 @@ async def test_a_message_in_a_line_of_keys_presses_no_key() -> None:
         keys.update(Text(" q closes"))
         await run.pilot.click(keys, offset=(1, 0))
         assert pressed == ["q"]
+
+
+async def test_a_click_moves_the_cursor_mark_to_the_clicked_block() -> None:
+    """One block carries the cursor mark after each click: a text block, which has nothing to
+    expand, and a step. With a scripted session; nothing is started."""
+    async with running("simple_turn", size=(120, 60)) as run:
+        transcript = run.app.transcript
+        blocks = [run.app.model.block(entry.block_id) for entry in transcript._entries]
+        texts = [block.id for block in blocks if isinstance(block, TextBlock)]
+        steps = [block.id for block in blocks if isinstance(block, StepBlock)]
+        for clicked in (texts[0], steps[0], steps[1], texts[-1]):
+            entry = transcript._entries[transcript._index[clicked]]
+            line = entry.top + len(entry.strips) - 1 - round(transcript.scroll_y)
+            await run.pilot.click(transcript, offset=(4, line))
+            await run.pilot.pause()
+            marked = [
+                shown.block_id
+                for shown in transcript._entries
+                if any(strip.text.startswith(">") for strip in shown.strips)
+            ]
+            assert marked == [clicked]

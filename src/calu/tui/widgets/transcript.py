@@ -689,8 +689,11 @@ class Transcript(ScrollView, can_focus=True):
         block_id = self.block_at(event.y)
         if block_id is None:
             return
+        before = self.cursor
         self.cursor = block_id
         self.toggle(block_id)
+        # Also the block that lost the mark, and a block that has nothing to expand.
+        self.refresh_blocks({block_id} | ({before} if before is not None else set()))
         self.post_message(self.Moved())
 
     def on_key(self, event: events.Key) -> None:

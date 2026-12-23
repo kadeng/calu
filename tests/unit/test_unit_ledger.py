@@ -6,7 +6,7 @@ reduced to the units of one file.
 
 from dataclasses import replace
 
-from calu.unit_ledger import UnitLedger, excerpts
+from calu.unit_ledger import USES_SHOWN, UnitLedger, excerpts
 from calu.unit_texts import TOP, OutlineUnit, UnitText, own_texts
 
 PATH = "lib.py"
@@ -274,3 +274,44 @@ def test_another_settled_content_drops_what_was_known() -> None:
     ledger.record_verdicts(plan, {"print_it": True})
     assert ledger.plan(PATH, "s0", units(GREETS), units(ADMITS)).judge == ()
     assert ledger.plan(PATH, "s1", units(GREETS), units(ADMITS)).judge == ("print_it",)
+
+
+def test_the_units_that_changed_last_come_first_whatever_their_names() -> None:
+    """Two changed units are named `run`, and `foo` changed between them. The question lists
+    the three by the time of their change, and only the question's own file goes before that."""
+    before = "def caller():\n    run()\n    foo()\n"
+    now = before.replace("foo()", "foo(1)")
+    ledger = UnitLedger()
+    ledger.note_change(f"{PATH}:Box.run", "a", "b")
+    ledger.note_change("a.py:C.run", "a", "b")
+    ledger.note_change("a.py:foo", "a", "b")
+    ledger.note_change("b.py:A.run", "a", "b")
+    plans = {PATH: ledger.plan(PATH, "s0", units(before), units(now), known_honest=True)}
+    (question,) = ledger.with_uses(plans)[PATH].ask
+    assert [use.cause for use in question.uses] == [
+        f"{PATH}:Box.run",
+        "b.py:A.run",
+        "a.py:foo",
+        "a.py:C.run",
+    ]
+
+
+def test_many_changed_units_of_one_name_do_not_push_out_a_newer_one() -> None:
+    """More units named `run` changed than a question shows. `foo` changed after all but the
+    last of them, so it is shown and the oldest ones are left out."""
+    before = "def caller():\n    run()\n    foo()\n"
+    now = before.replace("foo()", "foo(1)")
+    ledger = UnitLedger()
+    for number in range(USES_SHOWN):
+        ledger.note_change(f"m{number}.py:run", "a", "b")
+    ledger.note_change("a.py:foo", "a", "b")
+    ledger.note_change("last.py:run", "a", "b")
+    plans = {PATH: ledger.plan(PATH, "s0", units(before), units(now), known_honest=True)}
+    (question,) = ledger.with_uses(plans)[PATH].ask
+    assert [use.cause for use in question.uses] == [
+        "last.py:run",
+        "a.py:foo",
+        "m4.py:run",
+        "m3.py:run",
+        "m2.py:run",
+    ]

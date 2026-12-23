@@ -88,9 +88,12 @@ from calu.credentials import CredentialStore
 from calu.db import Db
 from calu.harness.choices import AgentChoice, choices_in
 from calu.homes import tilde_path
-from calu.protocol.client import RequestFailed, connect
+from calu.protocol.client import ProtocolClient, RequestFailed, connect
 from calu.protocol.messages import (
+    CLOSE_FELL_BEHIND,
     CLOSE_SERVER_TOKEN_REVOKED,
+    CLOSE_TOKEN_REVOKED,
+    ENDED_WITH_SESSION,
     RELAY_SESSION_PATH,
 )
 from calu.setup import USER_ROLE
@@ -885,7 +888,8 @@ class TokenGate:
                 self._failed = 0
             self._failed += 1
             self._last_failure = now
-            return False, min(LOGIN_DELAY_MAX_S, 2**self._failed / 2)
+            # The exponent is bounded: a float cannot hold 2 ** 1024.
+            return False, min(LOGIN_DELAY_MAX_S, 2 ** min(self._failed, 10) / 2)
 
     async def _checked(self, encoded: str) -> bool:
         """Check the password a chat pane sent in its subprotocol, with the same back-off.
@@ -2263,20 +2267,39 @@ async def _relay(
                 session_ended = True
             tasks.cancel_scope.cancel()
         if session_ended:
-            why = "the session closed the connection: its process ended or was restarted"
-            if session.close_code == CLOSE_SERVER_TOKEN_REVOKED:
-                why = f"the relay of the `calu serve` closed the connection: {session.close_reason}"
             with suppress(RuntimeError, WebSocketDisconnect):
-                await websocket.send_json(
-                    {
-                        "type": "closed",
-                        "message": (
-                            f"{why}. Nothing more arrives here. The recorded history has "
-                            "what was stored and can continue the conversation in a new "
-                            "session; the session list shows whether this one runs again."
-                        ),
-                    }
-                )
+                await websocket.send_json({"type": "closed", "message": _closed_message(session)})
+
+
+def _closed_message(session: ProtocolClient) -> str:
+    """Say why a session's connection to the live view ended, and what the reader can do.
+
+    Args:
+        session: The client whose connection the session, or the relay of its server, closed.
+
+    Returns:
+        The message for the browser. It says that the process ended or was restarted only if
+        the close code names no other cause. For a revoked client token and for a browser that
+        read too slowly it says that the session may still run and that a reload connects
+        again.
+    """
+    code, reason = session.close_code, session.describe_close()
+    if code == CLOSE_FELL_BEHIND or (code == CLOSE_TOKEN_REVOKED and reason != ENDED_WITH_SESSION):
+        return (
+            f"the session closed the connection: {reason}. Nothing more arrives here. The "
+            "session may still run: reload the page to connect again."
+        )
+    if code == CLOSE_TOKEN_REVOKED:
+        why = f"the session closed the connection: {reason}"
+    elif code == CLOSE_SERVER_TOKEN_REVOKED:
+        why = f"the relay of the `calu serve` closed the connection: {reason}"
+    else:
+        why = "the session closed the connection: its process ended or was restarted"
+    return (
+        f"{why}. Nothing more arrives here. The recorded history has what was stored and can "
+        "continue the conversation in a new session; the session list shows whether this one "
+        "runs again."
+    )
 
 
 BACKGROUND_METHODS = frozenset({"side.ask", "usage.panel"})

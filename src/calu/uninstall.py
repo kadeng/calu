@@ -11,6 +11,7 @@ What it removes (the owner's request of 2026-11-24, agent/records/PLAN.md D267),
       container, volume, data directory) installation
     your own installation (uv tool)      the local database, the root installation
                                          (/usr/local/lib/calu, its commands in /usr/local/bin)
+                                         if this calu runs from it; else a "Kept" line names it
 
 Your own installation (left) and the root installation (right) are removed only by the calu
 that runs from them. A calu that root runs from a checkout or from a user's installation
@@ -405,6 +406,11 @@ def plan(
     if euid != 0 and (root_home / "calu").exists() and not _in_root(env, root_home):
         result.notes.append(
             f"root's installation in {root_home} and its files: `sudo calu uninstall`"
+        )
+    if euid == 0 and (root_home / "calu").exists() and not _in_root(env, root_home):
+        result.notes.append(
+            f"the root installation in {root_home}, because another calu runs this: run "
+            f"`{root_bin / 'calu'} uninstall` as root to remove it"
         )
     result.notes += [
         "prerequisites (uv, Docker and its postgres image, Claude Code, bubblewrap, socat, git)",
