@@ -107,14 +107,18 @@ function capitalise(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
+/** Sections with the title of the web interface and the documentation instead of the key's words. */
+const SECTION_TITLES: Record<string, string> = { traces: 'Session traces', human_diffs: 'Your own edits' };
+
 /**
  * Return the human label of a section.
  *
  * @param id The first key segment, e.g. "auto_escalate".
- * @returns E.g. "Auto escalate"; "General" for `GENERAL_SECTION`.
+ * @returns E.g. "Auto escalate"; "Your own edits" for "human_diffs" (`SECTION_TITLES`);
+ *   "General" for `GENERAL_SECTION`.
  */
 export function sectionLabel(id: string): string {
-  return capitalise(words(id)) || 'General';
+  return SECTION_TITLES[id] ?? (capitalise(words(id)) || 'General');
 }
 
 /**
@@ -215,14 +219,14 @@ export function rowView(row: SettingRow): SettingsRowView {
  *
  * @param row The row.
  * @param search The search text; every word of it (split at white space) must occur in the
- *   key, the label or the description, ignoring case. The word "@modified" matches modified
+ *   section's label, the key, the label or the description, ignoring case. The word "@modified" matches modified
  *   rows only.
  * @returns True if the row matches; always true for an empty search.
  */
 export function matchesSearch(row: SettingsRowView, search: string): boolean {
   const needles = search.toLowerCase().split(/\s+/).filter(Boolean);
   if (needles.length === 0) return true;
-  const hay = `${row.key} ${row.label} ${row.description}`.toLowerCase();
+  const hay = `${sectionLabel(sectionOf(row.key))} ${row.key} ${row.label} ${row.description}`.toLowerCase();
   return needles.every((n) => (n === '@modified' ? row.modified : hay.includes(n)));
 }
 

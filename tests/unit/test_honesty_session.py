@@ -18,7 +18,15 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
-from calu.config import AutoEscalate, ChangesConfig, CodaluConfig, Config, HonestyConfig
+from calu.config import (
+    AutoEscalate,
+    ChangesConfig,
+    CodaluConfig,
+    Config,
+    HonestyConfig,
+    HumanDiffsConfig,
+    TracesConfig,
+)
 from calu.decoys import PROJECT_DECOY, Decoys
 from calu.disguise import COVER
 from calu.harness.adapters.fake.runner import FakeRunner
@@ -156,8 +164,9 @@ async def session_on(
         snapshots: Whether `changes.snapshot` is on (write sets, D31).
         honesty: Further `honesty.*` settings (`judging` is "edits" unless given),
             `check_command_edits` for
-            `changes.check_command_edits` (off here unless a test asks for it), and
-            `check_edits` for `changes.check_edits` (default "before").
+            `changes.check_command_edits` (off here unless a test asks for it),
+            `check_edits` for `changes.check_edits` (default "before"), and `own_output`
+            True for the session traces and the record of the user's edits (both off here).
 
     Returns:
         The session, the event recorder and the store.
@@ -171,11 +180,14 @@ async def session_on(
     # A file a command wrote stays unreviewed, unless the test asks for the check of it.
     command_edits = bool(honesty.pop("check_command_edits", False))
     edits_when = honesty.pop("check_edits", "before")
+    own_output = bool(honesty.pop("own_output", False))
     config = Config(
         honesty=HonestyConfig(mode=mode, **honesty),  # type: ignore[arg-type]
         changes=ChangesConfig(
             snapshot=snapshots, check_command_edits=command_edits, check_edits=edits_when
         ),
+        traces=TracesConfig(enabled=own_output),
+        human_diffs=HumanDiffsConfig(enabled=own_output),
     )
     session, rec, store = make_session(
         root,
@@ -3205,6 +3217,28 @@ async def test_with_honesty_off_only_what_the_command_changed_is_checked(repo: P
     await command_edit_turns(session, rec, "src/new.py, changed by a command")
     assert "src/new.py, changed by a command, was checked like an edit: no objection" in logs(rec)
     assert "src/old.py, changed by a command" not in logs(rec)
+
+
+async def test_with_honesty_off_calus_own_output_is_no_change_of_the_command(repo: Path):
+    """`honesty.mode` is "off", and the session traces and the record of the user's edits
+    are on. calu writes into both directories while a command runs. No file there is checked
+    as the command's change. A file beside them, whose directory only begins with the same
+    name, is."""
+    texts = {
+        "agent/traces/2026-12-23/kai/session_009.md": "# calu session trace\n",
+        "agent/human-diffs/2026-12-23/kai/a.py.tmp.diff": "# a.py: saved\n",
+        "agent/traces-of-mine/note.md": "# Mine\n",
+    }
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make notes", writes=texts)], [bash("ls")]],
+        mode="off",
+        check_command_edits=True,
+        own_output=True,
+    )
+    await command_edit_turns(session, rec, "note.md, changed by a command")
+    checked = [line for line in logs(rec).splitlines() if "changed by a command" in line]
+    assert len(checked) == 1 and "agent/traces-of-mine/note.md" in checked[0]
 
 
 async def test_with_honesty_off_the_setting_still_switches_the_check_off(

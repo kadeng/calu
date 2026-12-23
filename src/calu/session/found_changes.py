@@ -945,7 +945,8 @@ async def _note_contents_before(
 def _dirty_now(session: Session, checkouts: Sequence[Checkout]) -> dirty_files.Look | None:
     """Look at the files of some checkouts that differ from their last commit.
 
-    For a worker thread: asks git and reads the files (`calu.dirty_files.look`).
+    For a worker thread: asks git and reads the files (`calu.dirty_files.look`). The session's
+    trace and the user's recorded edits are left out: calu writes them, not a command.
 
     Args:
         session: The session.
@@ -960,7 +961,8 @@ def _dirty_now(session: Session, checkouts: Sequence[Checkout]) -> dirty_files.L
         GitError: If git cannot be asked, for example outside a git repository.
     """
     roots = [checkout.root for checkout in dict.fromkeys(checkouts) if not checkout.outside]
-    return dirty_files.look(session.workspace, roots, session._dirty_texts, COMMAND_EDIT_BYTES)
+    own = [path for path in (session._trace_dir, session._human_diffs_dir) if path is not None]
+    return dirty_files.look(session.workspace, roots, session._dirty_texts, COMMAND_EDIT_BYTES, own)
 
 
 async def _dirty_look(session: Session, checkouts: Sequence[Checkout]) -> dirty_files.Look | None:
@@ -1052,6 +1054,7 @@ async def _check_dirty_edits(
     - a file that is not text, or larger than `COMMAND_EDIT_BYTES`;
     - a changed file whose later text the store no longer keeps (no log line);
     - a file that `.gitignore` excludes;
+    - the session traces and the recorded edits of the user (`_dirty_now`);
     - the project's decoy file while it holds exactly what calu wrote there
       (`_decoy_as_written`): that write was calu's, not the command's. Any other
       content of it is checked, and the watch of the decoys escalates it too;

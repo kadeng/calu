@@ -24,7 +24,7 @@ import anyio
 
 from calu.bus import Bus
 from calu.checkers.rules import Rules
-from calu.config import BuiltInRulesConfig, CheckerConfig, Config
+from calu.config import BuiltInRulesConfig, CheckerConfig, Config, HumanDiffsConfig
 from calu.defaults import default_instructions
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.protocol.server import SessionServer
@@ -79,7 +79,10 @@ def settings(workspace: Path) -> ProjectSettings:
     rules = Rules.from_rows(
         workspace, ((r.list, r.pattern, r.position) for r in recommended_rules())
     )
-    config = Config(built_in_rules=BuiltInRulesConfig(decoys=False))
+    config = Config(
+        built_in_rules=BuiltInRulesConfig(decoys=False),
+        human_diffs=HumanDiffsConfig(enabled=True),
+    )
     return ProjectSettings(config=config, checkers=checkers, rules=rules)
 
 

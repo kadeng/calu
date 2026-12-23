@@ -62,31 +62,52 @@ describe('SaveBases', () => {
     return params;
   };
 
-  it('diffs a normal save against the opened text, and the next save against the saved one', () => {
+  // The events below are those a real VSCode sent (test/integration has the same edits).
+
+  /** Plays the user's first edit of a saved document: the text first, then the dirty flag. */
+  const firstEdit = (bases: SaveBases, text: string) => {
+    bases.clean(key, text, true);
+    bases.dirtied(key, false);
+  };
+
+  it('diffs a save after a single edit against the opened text, and the next save against the saved one', () => {
     const bases = new SaveBases();
     bases.opened(key, 'v1\n', false);
-    bases.changed(key, 'v1 mine\n', true);
-    expect(save(bases, 'v1 mine\n')).toEqual({ path: 'doc/a.md', before: 'v1\n', after: 'v1 mine\n' });
-    bases.changed(key, 'v1 mine\n', false); // the dirty flag clears after the save
+    firstEdit(bases, 'v1 mine\n');
+    expect(bases.base(key)).toBe('v1\n');
+    bases.clean(key, 'v1 mine\n', false); // the dirty flag clears before onDidSaveTextDocument
+    bases.saved(key, 'v1 mine\n');
+    firstEdit(bases, 'v1 mine a\n');
+    bases.dirtied(key, true); // a second key
     expect(save(bases, 'v1 mine again\n')).toEqual({ path: 'doc/a.md', before: 'v1 mine\n', after: 'v1 mine again\n' });
   });
 
   it('diffs an overwrite of a version Claude wrote meanwhile against the buffer\'s start', () => {
     const bases = new SaveBases();
     bases.opened(key, 'a\nb\n', false);
-    bases.changed(key, 'a mine\nb\n', true);
+    firstEdit(bases, 'a mine\nb\n');
     // Claude writes "a\nb claude\n" on disk, but no change event reaches SaveBases. VSCode keeps
     // the dirty buffer and the user overwrites it, so the base stays the buffer's start.
     expect(save(bases, 'a mine\nb\n')).toEqual({ path: 'doc/a.md', before: 'a\nb\n', after: 'a mine\nb\n' });
   });
 
-  it('diffs against Claude\'s version after the user reloaded or reverted to it', () => {
+  it('diffs against Claude\'s version after a revert, a reload, and a reload without a second event', () => {
+    for (const flagFollows of [true, false]) {
+      const bases = new SaveBases();
+      bases.opened(key, 'a\n', false);
+      firstEdit(bases, 'a mine\n');
+      bases.clean(key, 'claude 1\n', true); // the user reverts
+      if (flagFollows) bases.clean(key, 'claude 1\n', false);
+      bases.clean(key, 'claude 2\n', true); // VSCode reloads the clean document
+      firstEdit(bases, 'claude 2 mine\n');
+      expect(save(bases, 'claude 2 mine\n')).toEqual({ path: 'doc/a.md', before: 'claude 2\n', after: 'claude 2 mine\n' });
+    }
+  });
+
+  it('keeps an unknown base unknown over a first edit', () => {
     const bases = new SaveBases();
-    bases.opened(key, 'a\nb\n', false);
-    bases.changed(key, 'a mine\nb\n', true);
-    bases.changed(key, 'a\nb claude\n', false); // revert, or a reload of a clean buffer
-    bases.changed(key, 'a\nb claude mine\n', true);
-    expect(save(bases, 'a\nb claude mine\n')).toEqual({ path: 'doc/a.md', before: 'a\nb claude\n', after: 'a\nb claude mine\n' });
+    firstEdit(bases, 'x');
+    expect(bases.base(key)).toBeUndefined();
   });
 
   it('has no base for a document opened dirty, closed, or too long', () => {

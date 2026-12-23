@@ -299,6 +299,23 @@ async def test_a_failing_redaction_agent_withholds_blocks_and_the_session_goes_o
     assert f"### User\n\n{WITHHELD}\n" in text
     assert "the user's own words" not in text and "pytest -q" not in text
     assert "### End of turn 1\n\nResult: success\n" in text
+    told = [entry for entry in rec.of(Log) if "could not be redacted" in entry.message]
+    assert [entry.level for entry in told] == ["warning"], "told once, not for every block"
+    assert "no such model" in told[0].message
+
+
+async def test_a_trace_that_cannot_start_is_told_and_the_session_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def broken(*_args: object) -> str:
+        raise ValueError("no instructions")
+
+    monkeypatch.setattr("calu.session.trace_files.redaction_instructions", broken)
+    session, rec, _ = make_session(tmp_path, SCRIPT, traced())
+    await run_script(session, rec)
+    assert trace_files(tmp_path) == []
+    (told,) = [entry for entry in rec.of(Log) if "has no trace file" in entry.message]
+    assert told.level == "warning" and "no instructions" in told.message
 
 
 async def test_a_resumed_session_gets_a_new_file_that_names_the_one_it_continues(

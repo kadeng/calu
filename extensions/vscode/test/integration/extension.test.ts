@@ -9,6 +9,7 @@
 //   activation      the extension is active, its commands exist, `calu ide` initializes
 //   chat view       the webview resolves and reports the state it rendered
 //   attach          the link is attached, the session has its id, the status bar says idle
+//   own saves       a save after one edit, and after typing, is recorded from the saved text on
 //   turn 1          "hello": text, `ls` (PASS), an escalated `git push` -> Allow -> text
 //   held steps      a `step.held` event marks the step in the reducer the webview shares
 //   status bar      "calu: N waiting" while the card is open, "calu: idle" after the turn
@@ -152,6 +153,40 @@ suite('calu extension', function () {
     await api.sessions.attachEndpoint(endpoint.address, endpoint.token);
     const state = await waitFor('attached', () => (api.chat.state.link.status === 'attached' && api.chat.state.session.sessionId ? api.chat.state : undefined));
     assert.equal(statusBarEntry(state).text, '$(shield) calu: idle');
+  });
+
+  test('records the user\'s saves: a single edit, typed text, and an edit after a revert', async () => {
+    const folder = vscode.workspace.workspaceFolders![0].uri.fsPath;
+    const document = await vscode.workspace.openTextDocument(path.join(folder, 'greeter.py'));
+    const original = document.getText();
+    const editor = await vscode.window.showTextDocument(document);
+    const recorded = (): string => {
+      const root = path.join(folder, 'agent', 'human-diffs');
+      if (!fs.existsSync(root)) return '';
+      return (fs.readdirSync(root, { recursive: true }) as string[]).filter((name) => name.endsWith('.tmp.diff')).map((name) => fs.readFileSync(path.join(root, name), 'utf8')).join('');
+    };
+    const changes = (text: string) => text.split('\n').filter((line) => /^[-+](?![-+])/.test(line));
+
+    // One edit in one step: VSCode reports it before it calls the document dirty.
+    await editor.edit((b) => b.insert(new vscode.Position(0, 0), '# one\n'));
+    assert.ok(await document.save());
+    const first = await waitFor('the first record', recorded);
+    assert.deepEqual(changes(first), ['+# one']);
+
+    await vscode.commands.executeCommand('cursorTop');
+    for (const letter of '# ab') await vscode.commands.executeCommand('type', { text: letter });
+    await vscode.commands.executeCommand('type', { text: '\n' });
+    assert.ok(await document.save());
+    const second = await waitFor('the second record', () => (recorded().length > first.length ? recorded() : undefined));
+    assert.deepEqual(changes(second.slice(first.length)), ['+# ab']);
+
+    // An edit that is reverted is in no record.
+    await editor.edit((b) => b.insert(new vscode.Position(0, 0), '# dropped\n'));
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+    await editor.edit((b) => b.replace(new vscode.Range(0, 0, document.lineCount, 0), original));
+    assert.ok(await document.save());
+    const third = await waitFor('the third record', () => (recorded().length > second.length ? recorded() : undefined));
+    assert.deepEqual(changes(third.slice(second.length)).sort(), ['-# ab', '-# one']);
   });
 
   test('a turn with an escalated step: the card, Allow, the rest of the turn', async () => {

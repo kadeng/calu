@@ -606,16 +606,16 @@ class TraceWriter:
                     return ""
                 body = redact_deterministic(answer, self.secrets)
         except RedactionFailed as exc:
-            self._withheld(str(exc))
+            await self._withheld(str(exc))
             body = WITHHELD
         except Exception as exc:
             log.exception("making a block of the session trace failed")
-            self._withheld(f"{type(exc).__name__}: {exc}")
+            await self._withheld(f"{type(exc).__name__}: {exc}")
             body = WITHHELD
         return format_block(heading, body)
 
-    def _withheld(self, reason: str) -> None:
-        """Count a withheld block and keep the reason.
+    async def _withheld(self, reason: str) -> None:
+        """Count a withheld block, keep the reason, and tell it to `report` for the first one.
 
         Args:
             reason: Why the block could not be redacted.
@@ -623,6 +623,12 @@ class TraceWriter:
         self.counted.withheld += 1
         self.counted.failures = [*self.counted.failures[-9:], reason]
         log.warning("a block of the session trace was withheld: %s", reason)
+        if self.counted.withheld == 1:
+            await self._say(
+                "warning",
+                "a block of the session trace could not be redacted, so the file says only that it "
+                f"was withheld (further ones are in calu's log): {reason}",
+            )
 
     async def _narration_of(self, entry: _Entry) -> str:
         """Return the narration of a closed block of the narrated form.

@@ -45,6 +45,7 @@ describe('settings model', () => {
     expect(sectionOf('budget_usd')).toBe('general');
     expect(sectionLabel('auto_escalate')).toBe('Auto escalate');
     expect(sectionLabel('general')).toBe('General');
+    expect(sectionLabel('human_diffs')).toBe('Your own edits');
     expect(labelOf('claude.stream_partial')).toBe('Stream partial');
     expect(labelOf('checkers.command.request_limit')).toBe('Command › request limit');
     expect(labelOf('budget_usd')).toBe('Budget USD');
@@ -106,6 +107,8 @@ describe('settings model', () => {
     expect(buildSections(rows, 'claude @modified').flatMap((s) => s.rows)).toHaveLength(1);
     expect(buildSections(rows, 'zzz')).toEqual([]);
     expect(matchesSearch(rowView(rows[1]), '   ')).toBe(true);
+    // The title of the section, which is not in the key.
+    expect(matchesSearch(rowView({ ...rows[1], key: 'human_diffs.enabled' }), 'own edits')).toBe(true);
   });
 
   it('formats values for their control', () => {

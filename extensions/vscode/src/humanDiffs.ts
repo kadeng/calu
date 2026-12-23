@@ -80,8 +80,11 @@ export function watchSaves(target: (file: vscode.Uri) => SaveTarget | undefined,
   });
   const changed = vscode.workspace.onDidChangeTextDocument((event) => {
     const document = event.document;
-    // Typing leaves the document dirty and keeps the base: no getText() per keystroke.
-    if (document.uri.scheme === 'file' && !document.isDirty) bases.changed(document.uri.toString(), document.getText(), document.isDirty);
+    if (document.uri.scheme !== 'file') return;
+    const edited = event.contentChanges.length > 0;
+    // Typing in a dirty document keeps the base: no getText() per keystroke.
+    if (document.isDirty) bases.dirtied(document.uri.toString(), edited);
+    else bases.clean(document.uri.toString(), document.getText(), edited);
   });
   const closed = vscode.workspace.onDidCloseTextDocument((document) => bases.closed(document.uri.toString()));
 

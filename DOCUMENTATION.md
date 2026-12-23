@@ -3517,7 +3517,7 @@ Calu writes one file per changed file, user and day; each save adds one block:
 ```
 agent/human-diffs/2026-11-20/kai/doc__guide.md.tmp.diff
 
-# doc/guide.md: saved 2026-11-20 14:03:12 UTC in vscode, calu session 4f1c2b...
+# doc/guide.md: saved 2026-11-20 14:03:12 UTC in calu ide, calu session 4f1c2b...
 --- a/doc/guide.md
 +++ b/doc/guide.md
 @@ -3,3 +3,3 @@

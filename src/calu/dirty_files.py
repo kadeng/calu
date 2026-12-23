@@ -100,7 +100,13 @@ class Look:
     file's path relative to that directory, with forward slashes)."""
 
 
-def look(workspace: Path, roots: Sequence[Path], texts: Texts, file_bytes: int) -> Look | None:
+def look(
+    workspace: Path,
+    roots: Sequence[Path],
+    texts: Texts,
+    file_bytes: int,
+    left_out: Sequence[str] = (),
+) -> Look | None:
     """List the files that differ from the last commit, and keep their texts.
 
     A file differs when `git status` names it: changed, staged, or untracked and not
@@ -116,6 +122,8 @@ def look(workspace: Path, roots: Sequence[Path], texts: Texts, file_bytes: int) 
         roots: The top directories of the checkouts to look at, each inside `workspace`.
         texts: Where the texts of the listed files are kept.
         file_bytes: The largest file that is read.
+        left_out: Directories, relative to each root, whose files are not listed: calu's own
+            output, which calu goes on writing while a command runs.
 
     Returns:
         The look; None if more than `MOST_FILES` files differ, which is too many to hash
@@ -136,6 +144,8 @@ def look(workspace: Path, roots: Sequence[Path], texts: Texts, file_bytes: int) 
         for entry in entries:
             # Each entry is two status letters, a space and the path relative to the root.
             relative = entry[3:].decode("utf-8", errors="surrogateescape")
+            if any(relative.startswith(f"{directory}/") for directory in left_out):
+                continue
             target = root / relative
             try:
                 key = target.relative_to(workspace).as_posix()

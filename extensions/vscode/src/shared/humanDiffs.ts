@@ -115,13 +115,20 @@ export function humanDiffParams(folder: string, file: string, before: string | u
  * Keys are document URIs as strings. A document opened with unsaved edits (e.g. restored by hot
  * exit) or longer than `MAX_CHARS` has no known base until its next save or reload. Example:
  *
- *     opened(k, "v1", false); changed(k, "v1+mine", true)   // Claude writes "v2" on disk meanwhile
- *     base(k) == "v1"                                       // the user overwrites: diff v1 -> v1+mine
- *     changed(k, "v2", false)                               // the user reloaded Claude's version instead
+ *     opened(k, "v1", false)
+ *     clean(k, "v1x", true); dirtied(k, false)   // the user types "x"; Claude writes "v2" on disk
+ *     base(k) == "v1"                            // the user overwrites: diff v1 -> v1x
+ *     clean(k, "v2", true)                       // or the user reloads Claude's version instead
  *     base(k) == "v2"
+ *
+ * The first line for typing is what VSCode really sends: the first edit of a saved document
+ * arrives as a change of its text with `isDirty` still false, exactly like a reload from disk.
+ * Only the next event, without a change of the text, says that the document is dirty.
  */
 export class SaveBases {
   private readonly texts = new Map<string, string>();
+  /** The base before the last text change that came with `isDirty` false; undefined: unknown. */
+  private readonly earlier = new Map<string, string | undefined>();
 
   /**
    * Take note of an opened document.
@@ -136,16 +143,34 @@ export class SaveBases {
   }
 
   /**
-   * Take note of a change of a document. A change that leaves the document without unsaved
-   * edits (a reload from disk, a revert, a save, an undo back to the saved text) makes its text
-   * the base; a change that leaves unsaved edits keeps the base.
+   * Take note of a change event with `isDirty` false: a reload from disk, a revert, a save, an
+   * undo back to the saved text, or the user's first edit. The text becomes the base; if the
+   * event was a first edit, `dirtied` takes that back.
    *
    * @param key The document's URI.
-   * @param text Its text after the change.
-   * @param dirty Whether it has unsaved edits after the change.
+   * @param text Its text now.
+   * @param edited Whether the event has changes of the text.
    */
-  changed(key: string, text: string, dirty: boolean): void {
-    if (!dirty) this.keep(key, text);
+  clean(key: string, text: string, edited: boolean): void {
+    if (edited) this.earlier.set(key, this.texts.get(key));
+    else this.earlier.delete(key);
+    this.keep(key, text);
+  }
+
+  /**
+   * Take note of a change event with `isDirty` true. Without changes of the text it says that
+   * the edit before it was the user's first one: the base is again the one before that edit.
+   *
+   * @param key The document's URI.
+   * @param edited Whether the event has changes of the text.
+   */
+  dirtied(key: string, edited: boolean): void {
+    if (!edited && this.earlier.has(key)) {
+      const base = this.earlier.get(key);
+      if (base === undefined) this.texts.delete(key);
+      else this.texts.set(key, base);
+    }
+    this.earlier.delete(key);
   }
 
   /**
@@ -155,6 +180,7 @@ export class SaveBases {
    * @param text The saved text.
    */
   saved(key: string, text: string): void {
+    this.earlier.delete(key);
     this.keep(key, text);
   }
 
@@ -164,6 +190,7 @@ export class SaveBases {
    * @param key The document's URI.
    */
   closed(key: string): void {
+    this.earlier.delete(key);
     this.texts.delete(key);
   }
 

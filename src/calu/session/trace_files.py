@@ -156,7 +156,8 @@ def _start_traces(
     access (as root, that of the session's user, D206). With `traces.redact` on, it sets up
     the redactor model that the writer calls for each block. It reads the process
     environment for the secret values the trace must not hold, the names of
-    `_known_secrets`. A failure is logged, and the session runs without a trace.
+    `_known_secrets`. A failure is logged and told to the clients, and the session runs without
+    a trace.
 
     Args:
         session: The session.
@@ -240,8 +241,10 @@ def _start_traces(
         writer.start(tg)
         session.traces = writer
         session._trace_closed = anyio.Event()
-    except Exception:
+    except Exception as exc:
         log.exception("starting the session trace failed; the session runs without one")
+        problem = f"this session has no trace file: {type(exc).__name__}: {exc}"
+        tg.start_soon(_trace_report, session, "warning", problem)
 
 
 async def _trace_narrate(session: Session, outputs: list[ClaudeOutput]) -> str:
