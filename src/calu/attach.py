@@ -123,6 +123,30 @@ Every command that `Console.line` answers must be in this line, aliases included
 is missing from this line."""
 
 
+NO_ARGUMENT = frozenset(
+    {
+        "/quit",
+        "/exit",
+        "/help",
+        "/stop",
+        "/interrupt",
+        "/state",
+        "/checker-context",
+        "/checkers",
+        "/usage",
+        "/sessions",
+        "/honesty",
+        "/honesty-review",
+        "/honesty-review-stop",
+        "/rules",
+        "/running",
+        "/shutdown",
+    }
+)
+"""The commands that take no argument in this client. One that is typed all the same is named in
+a note, and the command is carried out without it."""
+
+
 def say(text: str, flush: bool = True) -> None:
     """Print one piece of the line client's output, safe for a terminal.
 
@@ -429,6 +453,9 @@ class Console:
     async def _line(self, text: str) -> None:
         """Handle one typed line (see `line`).
 
+        A command of `NO_ARGUMENT` that is typed with one is carried out without it, and a
+        note says so.
+
         Args:
             text: The line without its line end.
 
@@ -443,6 +470,10 @@ class Console:
             return
         command, _, rest = text.partition(" ")
         rest = rest.strip()
+        if rest and command in NO_ARGUMENT:
+            say(f"[note] {command} takes no argument here; ignored: {one_line(rest)}")
+            if command == "/honesty":  # the full-screen client changes the mode with it
+                say("[note] to change the mode: calu config set honesty.mode <mode>")
         match command:
             case "/quit" | "/exit":
                 self.quit.set()

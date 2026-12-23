@@ -1,6 +1,7 @@
 """`calu attach`: rendering received events and turning typed lines into requests."""
 
 import ast
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -98,6 +99,35 @@ async def test_commands_become_requests():
         ("escalation.decide", {"escalation_id": "8", "decision": "deny", "note": None}),
     ]
     assert not con.quit.is_set()
+
+
+async def test_an_argument_a_command_does_not_take_is_named_and_not_dropped_silently(capsys):
+    """`/honesty enforce` printed "off", as if the line had asked for the state only."""
+    con, client = console({"state.get": {"honesty": {"mode": "off"}}})
+    await con.line("/honesty enforce")
+    out = capsys.readouterr().out
+    assert "[note] /honesty takes no argument here; ignored: enforce\n" in out
+    assert "calu config set honesty.mode" in out and "code honesty" in out
+    # The command itself is carried out as before, `/interrupt` and `/stop` above all.
+    await con.line("/interrupt now, please")
+    assert "[note] /interrupt takes no argument here; ignored: now, please\n" in (
+        capsys.readouterr().out
+    )
+    assert client.sent == [("state.get", {}), ("interrupt", {})]
+    # No note without an argument, and none for a command that takes one.
+    await con.line("/interrupt  ")
+    await con.line("/deny 8 not now")
+    assert "[note]" not in capsys.readouterr().out
+
+
+def test_the_commands_without_an_argument_are_those_the_help_shows_without_one() -> None:
+    """A new command, or a new argument of one, has to be entered in both places."""
+    bare = {
+        word
+        for word, argument in re.findall(r"(/[\w-]+)( ?[<\[]?)", attach.HELP)
+        if not argument.strip()
+    }
+    assert bare - {"/word", "/rule", "/rule-remove"} == attach.NO_ARGUMENT
 
 
 async def test_a_bare_start_takes_the_stopped_conversation_up_again(
