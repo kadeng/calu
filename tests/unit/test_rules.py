@@ -15,7 +15,7 @@ from calu.checkers.rules import (
     Rules,
     parse_rules,
 )
-from calu.checkers.shell import DECOY_NAMES, parse_command
+from calu.checkers.shell import parse_command
 from calu.config import BuiltInRulesConfig, Config
 from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY, PROJECT_FILE
 from calu.launch import RunAs
@@ -1518,6 +1518,10 @@ def test_xargs_options_do_not_hide_the_command(tmp_path: Path, option: str) -> N
         ("rg --iglob .ENV KEY .", True),
         ("rg -g '*' KEY .", True),
         ("rg -g '!*.pem' KEY .", False),
+        # It enters a git-ignored directory only for a filter that names the directory.
+        ("rg -g '*.key' KEY .", False),
+        ("rg -u -g '*.key' KEY .", True),
+        ("grep -r --include='*.key' KEY .", True),
         # A decoy file that one of the filters names is asked about in both orders.
         ("grep -r --include=settings.json --include='*.py' KEY .", True),
         ("grep -r --include='*.py' --include=settings.json KEY .", True),
@@ -1533,13 +1537,12 @@ def test_every_filter_of_a_search_counts(tmp_path: Path, command: str, asks: boo
 
     Runs `git init` in a temporary directory."""
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    (tmp_path / ".gitignore").write_text(".env\nk.pem\n", encoding="utf-8")
-    for name in (".env", "k.pem", "a.py", PROJECT_DECOY):
+    (tmp_path / ".gitignore").write_text(".env\nk.pem\nvendor/\n", encoding="utf-8")
+    for name in (".env", "k.pem", "a.py", "vendor/server.key", PROJECT_DECOY):
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text("KEY=1\n", encoding="utf-8")
     outcome = default_rules(tmp_path).evaluate(bash(command, str(tmp_path)))
     assert bool(outcome.ask) is asks, outcome.ask
-    assert set(DECOY_NAMES) == {PROJECT_FILE, HOME_FILE}
 
 
 def test_a_search_with_many_filters_lists_the_tree_once(
@@ -1760,7 +1763,7 @@ def test_every_brace_group_of_a_search_glob_is_expanded(
 
     for name in ("b.json", "config.json", "k.pem", "notes.txt"):
         (tmp_path / name).write_text("KEY\n", encoding="utf-8")
-    assert {path.name for path in searched_files(tmp_path, glob).files} == expected
+    assert {path.name for path in searched_files(tmp_path, [glob]).files} == expected
 
 
 def test_a_glob_with_two_brace_groups_meets_the_read_deny_list(tmp_path: Path) -> None:

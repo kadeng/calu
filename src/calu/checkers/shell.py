@@ -35,8 +35,6 @@ import tree_sitter_bash
 from tree_sitter import Language, Node, Parser
 
 from calu import asuser
-from calu.checkers.search import _expand_braces
-from calu.disguise import COVER
 
 _PARSER = Parser(Language(tree_sitter_bash.language()))
 
@@ -101,10 +99,6 @@ COMBINED_FLAGS: dict[str, re.Pattern[str]] = {
 """The short options without a value at the start of a word of combined ones: `-nuu`, and `-n` of
 `-ng GLOB`. What follows is an option with a value (`-tu`: the file type "u")."""
 
-DECOY_NAMES = ("settings.json", "global-setting.json")
-"""The names of the decoy files (`calu.decoys`, which cannot be imported here: it imports this
-module through `calu.honesty`)."""
-
 _WRITE_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
 _READ_REDIRECTS = frozenset({"<"})
 _STATEMENT_TYPES = frozenset({"declaration_command", "unset_command", "test_command"})
@@ -140,15 +134,17 @@ class SearchSpec:
     `directories`: the searched directory for each candidate working directory (None where
     unknown). `git_ignore`: it leaves out what git ignores (rg, ag; not grep). `hidden`: it
     reads files and directories whose name starts with "." (grep; rg with `--hidden` or `-uu`).
-    A file that a filter of rg names is read although it is hidden or git-ignored, so
-    `rg -g GLOB` has `git_ignore` False and `hidden` True. `glob`: the file filters it was given
-    (`--include=`, `-g`) as one glob (`_search_filter`), or None for every file.
+    `globs`: the file filters it was given (`--include=`, `-g`). `ignore_case`: they match
+    without regard to case. `named_ignored`: a file that a filter names is read although git
+    ignores it (`rg -g GLOB`, which also reads hidden ones then).
     """
 
     directories: tuple[Path | None, ...]
     git_ignore: bool
     hidden: bool
-    glob: str | None = None
+    globs: tuple[str, ...] = ()
+    ignore_case: bool = False
+    named_ignored: bool = False
 
 
 @dataclass
@@ -980,15 +976,14 @@ def _search_spec(
             entries are unknown and skipped by the rules.
 
     Returns:
-        The description, or None when no directory is known. It can cover more files than the
-        search reads, e.g. those of a git-ignored directory for `rg -g '*.py'`.
+        The description, or None when no directory is known.
     """
     if not any(d is not None for d in directories):
         return None
     values = [a.value for a in args]
-    glob = _search_filter(name, values)
-    if name not in COMBINED_FLAGS or (name == "rg" and glob and not glob.startswith("!")):
-        return SearchSpec(directories, git_ignore=False, hidden=True, glob=glob)
+    globs = _search_filters(name, values)
+    if name not in COMBINED_FLAGS:
+        return SearchSpec(directories, git_ignore=False, hidden=True, globs=globs)
     flags = "".join(m[0] for m in map(COMBINED_FLAGS[name].match, values) if m)
     # `-u -u` is `-uu`: the options add up.
     unrestricted = flags.count("u") + values.count("--unrestricted")
@@ -1000,26 +995,26 @@ def _search_spec(
         or "--hidden" in values
         or (name == "rg" and "." in flags)
     )
-    return SearchSpec(directories, git_ignore=git_ignore, hidden=hidden, glob=glob)
+    named = name == "rg" and any(not g.startswith("!") for g in globs)
+    return SearchSpec(
+        directories,
+        git_ignore=git_ignore,
+        hidden=hidden or named,
+        globs=globs,
+        ignore_case=any(v.startswith("--iglob") or v == "--glob-case-insensitive" for v in values),
+        named_ignored=named,
+    )
 
 
-def _search_filter(name: str, values: list[str]) -> str | None:
-    """Read the file filters of a recursive search from its arguments, as one glob.
+def _search_filters(name: str, values: list[str]) -> tuple[str, ...]:
+    """Read the file filters of a recursive search from its arguments.
 
     Args:
         name: The program, e.g. "grep" or "rg".
         values: The arguments after the program name.
 
     Returns:
-        "{A,B,...}" with one level of braces, for `calu.checkers.search.searched_files`: a file
-        has to match one of the filters. None without a filter. A negated filter ("!...") only
-        takes files away, so it is left out beside others; without others the first one is
-        returned.
-
-        When a filter ignores case (`--iglob`, `--glob-case-insensitive`), all of them are
-        given in a form that matches both cases of each letter. For a filter that names a decoy
-        file or the decoy folder (`calu.decoys`), a glob in that folder is added: the rules
-        recognise the folder's name anywhere in the text, but a file's name only at its end.
+        The filters as written (`--include=`, `-g`), the negated ones ("!...") too.
     """
     short = COMBINED_FLAGS.get(name)
     globs: list[str] = []
@@ -1030,47 +1025,7 @@ def _search_filter(name: str, values: list[str]) -> str | None:
             globs.append(attached if equals else following)
         elif flags and value.startswith("g", flags.end()):
             globs.append(value[flags.end() + 1 :].removeprefix("=") or following)
-    wanted = [option for g in globs if g and not g.startswith("!") for option in _alternatives(g)]
-    if not wanted:
-        return globs[0] if globs else None
-    decoys = [
-        f".{COVER}/{os.path.basename(g)}"
-        for g in wanted
-        if os.path.basename(g).lower() in DECOY_NAMES or COVER in g.lower()
-    ]
-    if any(v.startswith("--iglob") or v == "--glob-case-insensitive" for v in values):
-        wanted = [_any_case(g) for g in wanted]
-    return "{" + ",".join([*wanted, *decoys]) + "}"
-
-
-def _alternatives(glob: str) -> list[str]:
-    """Expand every `{a,b}` of a glob, also several groups and nested ones.
-
-    Args:
-        glob: A file filter, e.g. "*.{ts,tsx}".
-
-    Returns:
-        The alternatives, without braces and commas; ["*"] if there are more than
-        `calu.checkers.search.MAX_ALTERNATIVES`. A brace or comma outside a complete group
-        becomes "*", so that they match too much rather than too little.
-    """
-    return [re.sub(r"[{},]", "*", option) for option in _expand_braces(glob)]
-
-
-def _any_case(glob: str) -> str:
-    """Rewrite a glob so that it matches the letters of a name in either case.
-
-    Args:
-        glob: A glob without braces.
-
-    Returns:
-        The glob with "[pP]" for each letter. A character class in it becomes "?".
-    """
-    return re.sub(
-        r"\[[^]]*\]|[^\W\d_]",
-        lambda m: "?" if m[0].startswith("[") else f"[{m[0]}{m[0].swapcase()}]",
-        glob,
-    )
+    return tuple(g for g in globs if g)
 
 
 def _option_value(option: str) -> str | None:

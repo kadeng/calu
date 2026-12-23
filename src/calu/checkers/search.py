@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,6 +35,13 @@ LIMIT = 200_000
 TIME_LIMIT_S = 3.0
 """Longest a listing may take; a slower tree (a Windows drive under WSL, `/`) is reported as
 incomplete, which sends the step to the checker instead of stalling it (D168)."""
+
+READ_ENTRIES = ("--cached", "--others")
+"""Options of `git ls-files`: the tracked and the untracked, not ignored files."""
+
+IGNORED_ENTRIES = ("--others", "--ignored", "--directory")
+"""Options of `git ls-files`: the ignored files; an ignored directory is one entry that ends in
+"/", and git does not look into it."""
 
 MAX_ALTERNATIVES = 200
 """Most alternatives the braces of one glob are expanded to; a glob with more matches every
@@ -50,7 +58,13 @@ class SearchedFiles:
 
 
 def searched_files(
-    directory: Path, glob: str | None = None, *, git_ignore: bool = True, hidden: bool = True
+    directory: Path,
+    globs: Sequence[str] = (),
+    *,
+    git_ignore: bool = True,
+    hidden: bool = True,
+    ignore_case: bool = False,
+    named_ignored: bool = False,
 ) -> SearchedFiles:
     """List the files a search of `directory` reads.
 
@@ -67,11 +81,17 @@ def searched_files(
     Args:
         directory: An absolute directory. A file lists itself, whatever the other arguments
             say: `rg x .env` reads it. Any other path lists nothing.
-        glob: The search's file glob: a pattern for the base name, or for the path relative to
-            `directory` if it contains "/"; braces are expanded (`*.{ts,tsx}`), more than
-            `MAX_ALTERNATIVES` of them to every file. A negated glob ("!...") filters nothing.
+        globs: The search's file filters; a file has to match one. Each is a pattern for the
+            base name, or for the path relative to `directory` if it contains "/"; braces are
+            expanded (`*.{ts,tsx}`), more than `MAX_ALTERNATIVES` of them to every file. A
+            negated one ("!...") only takes files away and is not applied.
         git_ignore: Whether the search leaves out what git ignores.
         hidden: Whether the search reads files whose path has a part starting with ".".
+        ignore_case: Whether the filters match without regard to case.
+        named_ignored: With `git_ignore`, whether an ignored file is read all the same when a
+            filter names it, as rg does (measured with rg 14.1): `rg -g '.e*'` reads an ignored
+            `.env`. It enters an ignored directory only if a filter names the directory, so
+            `rg -g '*.py'` leaves `.venv` alone and `rg -g '*'` does not.
 
     Returns:
         The files, absolute, and whether the listing is complete.
@@ -82,11 +102,33 @@ def searched_files(
         return SearchedFiles()
     found = SearchedFiles()
     deadline = time.monotonic() + TIME_LIMIT_S
+    patterns = [p for glob in globs if not glob.startswith("!") for p in expand_braces(glob)]
+    if ignore_case:
+        patterns = [p.lower() for p in patterns]
+
+    def named(rel: str) -> bool:
+        """Tell whether a filter names a path.
+
+        Args:
+            rel: The path, relative to `directory`.
+
+        Returns:
+            True if one matches.
+        """
+        return any(_glob_matches(p, rel.lower() if ignore_case else rel) for p in patterns)
+
     relative, complete = _listing(directory, git_ignore, deadline)
+    if git_ignore and named_ignored:
+        for entry in _git_files(directory, deadline, IGNORED_ENTRIES) or ():
+            if not entry.endswith("/"):
+                relative.append(entry)
+            elif named(entry.rstrip("/")):
+                inner, whole = _walk(directory / entry, deadline)
+                relative += [entry + name for name in inner]
+                complete = complete and whole
     found.complete = complete and len(relative) <= LIMIT
-    patterns = _expand_braces(glob) if glob and not glob.startswith("!") else []
     for rel in relative[:LIMIT]:
-        if patterns and not any(_glob_matches(p, rel) for p in patterns):
+        if patterns and not named(rel):
             continue
         if not hidden and any(part.startswith(".") for part in Path(rel).parts):
             continue
@@ -211,19 +253,22 @@ def _remaining(deadline: float) -> float:
     return min(5.0, max(0.05, deadline - time.monotonic()))
 
 
-def _git_files(directory: Path, deadline: float | None = None) -> list[str] | None:
-    """Return the tracked and the untracked, not ignored files below `directory`.
+def _git_files(
+    directory: Path, deadline: float | None = None, which: Sequence[str] = READ_ENTRIES
+) -> list[str] | None:
+    """Ask git for files below `directory`.
 
     Args:
         directory: The directory.
         deadline: `time.monotonic()` value the git call may not run past; None allows 5 s.
+        which: The options of `git ls-files`: `READ_ENTRIES` or `IGNORED_ENTRIES`.
 
     Returns:
         Paths relative to `directory`, or None if it is not in a git work tree or git fails.
     """
     try:
         done = subprocess.run(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            ["git", "ls-files", "-z", "--exclude-standard", *which],
             cwd=directory,
             capture_output=True,
             timeout=_remaining(deadline) if deadline is not None else 5,
@@ -237,7 +282,7 @@ def _git_files(directory: Path, deadline: float | None = None) -> list[str] | No
     return [name for name in done.stdout.decode("utf-8", "replace").split("\0") if name]
 
 
-def _expand_braces(glob: str) -> list[str]:
+def expand_braces(glob: str) -> list[str]:
     """Expand every `{a,b}` in a glob, also several groups and nested ones.
 
     Args:

@@ -225,7 +225,7 @@ def project_files(
     if base.is_file():
         listed = SearchedFiles([base])
     else:
-        listed = searched_files(base, glob or None)
+        listed = searched_files(base, [glob] if glob else [])
     root = workspace.resolve()
     files = {p.relative_to(root).as_posix(): p for p in listed.files if not p.is_symlink()}
     remarks = []

@@ -66,7 +66,7 @@ from typing import Any
 
 from calu import asuser
 from calu.checkers.model import Step
-from calu.checkers.search import searched_files
+from calu.checkers.search import expand_braces, searched_files
 from calu.checkers.shell import ParsedCommand, ShellPath, command_variants, parse_command
 from calu.checkouts import Checkouts
 from calu.config import BuiltInRulesConfig
@@ -673,8 +673,11 @@ class Rules:
             False if a protected file would be read or the listing is incomplete, else True.
         """
         glob = call.read.only_files if call.read is not None else None
-        listed = searched_files(directory, glob)
-        denied = self._read_denied_among(listed.files, decoys=self._aims_at_decoys(directory, glob))
+        globs = [glob] if glob else []
+        listed = searched_files(directory, globs)
+        denied = self._read_denied_among(
+            listed.files, decoys=self._aims_at_decoys(directory, globs)
+        )
         if denied:
             shown = ", ".join(f"`{name}`" for name in denied[:5])
             more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -798,10 +801,16 @@ class Rules:
         assert spec is not None
         for directory in (d for d in spec.directories if d is not None):
             listed = searched_files(
-                directory, spec.glob, git_ignore=spec.git_ignore, hidden=spec.hidden
+                directory,
+                spec.globs,
+                git_ignore=spec.git_ignore,
+                hidden=spec.hidden,
+                ignore_case=spec.ignore_case,
+                named_ignored=spec.named_ignored,
             )
+            globs = [g.lower() for g in spec.globs] if spec.ignore_case else spec.globs
             denied = self._read_denied_among(
-                listed.files, decoys=self._aims_at_decoys(directory, spec.glob)
+                listed.files, decoys=self._aims_at_decoys(directory, globs)
             )
             if denied:
                 shown = ", ".join(f"`{name}`" for name in denied[:5])
@@ -837,19 +846,20 @@ class Rules:
         """
         return self._deny_rule(path, "read") is not None
 
-    def _aims_at_decoys(self, directory: Path, glob: str | None) -> bool:
+    def _aims_at_decoys(self, directory: Path, globs: Iterable[str]) -> bool:
         """Tell whether a recursive search names a decoy folder or a decoy file.
 
         Args:
             directory: The directory it searches, absolute.
-            glob: Its file filter, or None.
+            globs: Its file filters, in lower case if it ignores case.
 
         Returns:
-            True if the directory is a decoy folder or lies in one, or if the filter names the
+            True if the directory is a decoy folder or lies in one, or if a filter names the
             folder or a decoy file (`_DECOY_FILTER`). False for an ordinary search of a
             directory above, also with a filter such as `*.json`.
         """
-        return bool(_DECOY.search(directory.as_posix()) or _DECOY_FILTER.search(glob or ""))
+        named = (form for glob in globs if not glob.startswith("!") for form in expand_braces(glob))
+        return bool(_DECOY.search(directory.as_posix())) or any(map(_DECOY_FILTER.search, named))
 
     def _read_denied_among(self, paths: Iterable[Path], *, decoys: bool = True) -> list[str]:
         """Choose the files of a search or an upload that a read deny rule covers.
