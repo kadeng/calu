@@ -501,3 +501,15 @@ function paint(s: AnyShape): void { s.draw() }
             sorted((s["expression"], s["answer"]) for s in r.sites("app.Local.open", kind="call")),
             [("await getEither(c).open", "reaches"), ("await getOpt().open", "ruled_out")],
         )
+
+    def test_project_types_named_like_typing_wrappers(self):
+        """Project classes Optional<T> and Union<A, B> keep their own members."""
+        targets = ["lib.Optional.get", "lib.Union.get", "lib.Foo.get"]
+        result = self.compare_scenario("typescript/project_types_named_like_wrappers", targets)
+        owners = ["use.optional", "use.either", "use.plain"]
+        for target, reached in zip(targets, owners, strict=True):
+            self.assert_calls(
+                result,
+                target,
+                [(o, "reaches" if o == reached else "ruled_out") for o in owners],
+            )

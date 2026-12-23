@@ -70,6 +70,28 @@ pub(super) fn parts(text: &str, separator: char) -> Vec<&str> {
     out
 }
 
+/// Check that [`parts`] finds exactly the items of a parenthesized Python expression.
+///
+/// `parts` doesn't parse Python. It takes comparisons for brackets, doesn't know comments,
+/// escapes, triple quotes and quotes inside an f-string, and splits at the commas of a
+/// lambda, a generator or a `yield`. A wrong split moves every later item to another
+/// position. So this function refuses each text in which one of these could occur.
+///
+/// Args:
+/// - `inner`: Source text between the parentheses.
+///
+/// Returns:
+/// True when each top-level comma in `inner` separates two tuple items. False also for many
+/// tuples that `parts` splits correctly, such as one with a dict literal.
+fn splits_exactly(inner: &str) -> bool {
+    !inner.contains(['<', '>', '#', '\\', '{'])
+        && !inner.contains("\"\"\"")
+        && !inner.contains("'''")
+        && !inner
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| matches!(word, "lambda" | "for" | "yield"))
+}
+
 /// Split a trailing balanced delimiter group off an expression (scanning right-to-left
 /// while skipping `'...'`, `"..."`, and `` `...` `` quotes, without escape handling).
 /// For example, `load().get(key())` with `('(', ')')` splits into `("load().get", "key()")`.
@@ -210,6 +232,50 @@ pub(super) fn kept_callable_return(ty: &str) -> Option<Vec<&str>> {
     (is_library_callable(base) && !arms.is_empty()).then_some(arms)
 }
 
+/// Check that every bracket of a resolved type has its partner.
+///
+/// Only then does [`parts`] find the true borders between type arguments. The arrow of a
+/// function type and the text of a `Literal` can contain a bracket that is no delimiter.
+///
+/// Args:
+/// - `ty`: Resolved type or type argument list.
+///
+/// Returns:
+/// True when all brackets are paired and properly nested and `ty` has no quote.
+fn balanced(ty: &str) -> bool {
+    let mut open = vec![];
+    for c in ty.chars() {
+        match c {
+            '[' => open.push(']'),
+            '(' => open.push(')'),
+            '<' => open.push('>'),
+            '{' => open.push('}'),
+            ']' | ')' | '>' | '}' if open.pop() != Some(c) => return false,
+            '\'' | '"' => return false,
+            _ => {}
+        }
+    }
+    open.is_empty()
+}
+
+/// Read the slots of a tuple type with a fixed length.
+///
+/// Args:
+/// - `ty`: Type with already-resolved type arguments.
+///
+/// Returns:
+/// The slot types in order, unions unsplit. `None` for `tuple[T, ...]`, the empty tuple,
+/// every other type, and a tuple whose slot borders are not certain (see [`balanced`]).
+pub(super) fn fixed_tuple(ty: &str) -> Option<Vec<&str>> {
+    let (base, args) = generic(ty)?;
+    let items = parts(args, ',');
+    (matches!(last(base), "tuple" | "Tuple" | "")
+        && !args.is_empty()
+        && balanced(args)
+        && items.get(1) != Some(&"..."))
+    .then_some(items)
+}
+
 /// Project the element type obtained by one step of iteration, destructuring, or indexing.
 ///
 /// Supports `T[]` arrays, fixed tuples (selecting `index` or all positions when `None`),
@@ -217,19 +283,23 @@ pub(super) fn kept_callable_return(ty: &str) -> Option<Vec<&str>> {
 /// key at 0 when `!subscript` and value at 1 when `subscript`), and single-element
 /// containers (`list`, `Sequence`, `Set`, `Iterable`/`Iterator`/`Generator`, `Async*`,
 /// `Array`/`ReadonlyArray`, `Vec`, `Option` — all selecting type argument 0). `Result`
-/// selects type argument `index`, or 0 when `index` is `None`. Splits the selected type
-/// argument on `|`; the item of `T[]` and the positions of a fixed tuple with `index`
-/// `None` are returned as written, unions included.
+/// selects type argument `index`, or 0 when `index` is `None`. Splits every selected type
+/// argument on `|`, also each position of a fixed tuple. Only the item of `T[]` is returned
+/// as written, unions included.
 ///
 /// Args:
-/// - `ty`: Container type with already-resolved type arguments.
+/// - `ty`: Container type with already-resolved type arguments, or `"?budget"`.
 /// - `index`: Position in a fixed tuple or type argument of `Result`. `None` returns every
 ///   tuple position. Other containers ignore it.
 /// - `subscript`: For mappings, `true` selects the value type and `false` selects the key type.
 ///
 /// Returns:
 /// Candidate element types, or `["?"]` for unsupported containers or out-of-range positions.
+/// `"?budget"` stays `"?budget"`, so that a reader still sees why the type is unknown.
 pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<String> {
+    if ty == BUDGET {
+        return vec![ty.into()];
+    }
     if let Some(item) = ty.strip_suffix("[]") {
         return vec![item.into()];
     }
@@ -242,7 +312,11 @@ pub(super) fn element(ty: &str, index: Option<usize>, subscript: bool) -> Vec<St
             if let Some(i) = index {
                 i
             } else {
-                return items.into_iter().map(str::to_owned).collect();
+                return items
+                    .iter()
+                    .flat_map(|item| parts(item, '|'))
+                    .map(str::to_owned)
+                    .collect();
             }
         }
         "dict" | "Dict" | "Mapping" | "MutableMapping" | "Map" | "ReadonlyMap" | "Record"
@@ -465,6 +539,9 @@ struct Lookup<'a> {
     /// Set to `true` whenever a lookup in the current subtree hits a cycle in `active`,
     /// preventing path-dependent partial results from being written to `cache`.
     cycled: bool,
+    /// Set to `true` whenever the depth or visit limit cuts off part of the current subtree.
+    /// The result alone doesn't always show it: a cut receiver can turn into a plain `"?"`.
+    cut: bool,
     /// Optional sink collecting explicit type claims and diagnostic origins.
     evidence: Option<&'a mut Evidence>,
     /// Optional per-file memoization cache shared across queries.
@@ -472,6 +549,15 @@ struct Lookup<'a> {
 }
 
 impl<'a> Lookup<'a> {
+    /// Record in `self.cut` that a limit ended this branch of the lookup.
+    ///
+    /// Returns:
+    /// The marker `"?budget"` for the part that was not looked up.
+    fn cut_off(&mut self) -> String {
+        self.cut = true;
+        BUDGET.into()
+    }
+
     /// Keep a distinct explanation for an uncertain lookup when tracing is enabled.
     /// Skip files without an indexed module.
     ///
@@ -632,7 +718,7 @@ impl<'a> Lookup<'a> {
     /// yields `["list[?]"]`.
     fn infer(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
-            return vec![BUDGET.into()];
+            return vec![self.cut_off()];
         }
         let cache_key = self.cache.is_some().then(|| {
             (
@@ -647,19 +733,23 @@ impl<'a> Lookup<'a> {
             return hit.clone();
         }
         let prev_cycled = self.cycled;
+        let prev_cut = self.cut;
         self.cycled = false;
+        self.cut = false;
         let result = self.infer_uncached(f, scope, expr, depth);
         let hit_cycle = self.cycled;
+        let hit_limit = self.cut;
         self.cycled |= prev_cycled;
+        self.cut |= prev_cut;
         // Skip caching when:
         // 1. A cycle was hit: the result depended on which bindings were already on `active`,
         //    so another entry point could legitimately resolve this expression further.
-        // 2. A nested call (`depth > 0`) hit `?budget`: it may have only run out because the
-        //    outer query already spent most of the 128-visit budget; caching `?budget` would
-        //    poison later top-level lookups that start with a fresh budget.
+        // 2. A nested call (`depth > 0`) hit a limit: it may have only run out because the
+        //    outer query already used most of the visits or of the depth. Caching the partial
+        //    result would poison later top-level lookups that start with a fresh budget.
         if let (Some(key), Some(cache)) = (cache_key, &mut self.cache)
             && !hit_cycle
-            && (depth == 0 || !result.iter().any(|t| t == BUDGET))
+            && (depth == 0 || !hit_limit)
         {
             cache.types.insert(key, result.clone());
         }
@@ -672,9 +762,10 @@ impl<'a> Lookup<'a> {
     /// Handles `await` unwrapping (`Promise`/`Awaitable`/`Coroutine` last type arg), `super`,
     /// adapter projection suffixes (`#0`, `#iter`, `#aiter`), local bindings (with cycle
     /// detection, type-claim recording, and `=` deferred expressions in their original scope),
-    /// list literals, tuple literals (typed as one `list[item]` candidate per item type, without
-    /// positions; an empty one is `tuple[]`), subscripts, stdlib special forms
-    /// (`iter`/`aiter`, `contextlib.closing`/`aclosing`, `copy.copy`/`deepcopy`, `typing.cast`), direct definitions, imported module
+    /// list literals, tuple literals (a Python tuple keeps its positions where they are certain;
+    /// otherwise there is one `list[item]` candidate per item type; an empty one is `tuple[]`),
+    /// subscripts, stdlib special forms (`iter`/`aiter`, `contextlib.closing`/`aclosing`,
+    /// `copy.copy`/`deepcopy`, `typing.cast`), direct definitions, imported module
     /// globals/class attributes, `__call__` on local callables, and dotted member/field lookup
     /// (with `typing.Self`, `ContextManager.__enter__`, `dict` views, and caller-scope
     /// `type_bounds` substitution). Records `"missing callable declaration"` for an unresolved call
@@ -791,7 +882,7 @@ impl<'a> Lookup<'a> {
             let mut out = vec![];
             for value in values {
                 if self.remaining == 0 {
-                    out.push(BUDGET.into());
+                    out.push(self.cut_off());
                     break;
                 }
                 if let Some(x) = value.strip_prefix('=') {
@@ -837,19 +928,46 @@ impl<'a> Lookup<'a> {
             if values.is_empty() {
                 return vec!["tuple[]".into()];
             }
-            let out: Vec<String> = parts(values, ',')
+            let mut items = parts(values, ',');
+            items.retain(|item| !item.is_empty());
+            // In TypeScript this text is a sequence expression, not a tuple. An unpacked
+            // iterable has an unknown length, so no later position is known.
+            let positional = f.language.is_python()
+                && splits_exactly(values)
+                && !items.iter().any(|item| item.starts_with('*'));
+            let types: Vec<Vec<String>> = items
                 .into_iter()
-                .filter(|item| !item.is_empty())
-                .flat_map(|item| {
+                .map(|item| {
                     if let Some(spread) = item.strip_prefix('*') {
                         self.infer(f, scope, spread.trim(), depth + 1)
                             .into_iter()
                             .flat_map(|ty| element(&ty, None, false))
-                            .collect::<Vec<_>>()
+                            .collect()
                     } else {
                         self.infer(f, scope, item, depth + 1)
                     }
                 })
+                .collect();
+            if positional {
+                let slots: Vec<String> = types
+                    .iter()
+                    .map(|slot| {
+                        if slot.is_empty() {
+                            UNKNOWN.into()
+                        } else {
+                            slot.join("|")
+                        }
+                    })
+                    .collect();
+                let tuple = format!("tuple[{}]", slots.join(","));
+                if fixed_tuple(&tuple).is_some_and(|read| read == slots) {
+                    return vec![tuple];
+                }
+            }
+            // Without certain positions every item is a candidate for each of them.
+            let out: Vec<String> = types
+                .into_iter()
+                .flatten()
                 .map(|item| format!("list[{item}]"))
                 .collect();
             return if out.is_empty() {
@@ -1171,19 +1289,20 @@ impl<'a> Lookup<'a> {
 
     /// Resolve a written type annotation in its declaring scope, consuming one budget visit.
     ///
-    /// Expands `|` and `Union[...]` into separate candidates, unwraps single-argument
-    /// wrappers (`Optional`, `Annotated`, `Final`, `ClassVar`, `Required`, `NotRequired` —
-    /// dropping `None` from `Optional[T]` since `dispatch` rules out `None` anyway), maps
-    /// `typeof X` to `type[X]` and `T[]` to `Array[T]`, and drops type arguments on
-    /// indexed classes in `View::bases` (keeping only the base name).
+    /// An indexed class (in `View::bases`) keeps only its base name, also when it is called like
+    /// one of the wrappers below. Otherwise expands `|` and `Union[...]` into separate
+    /// candidates, unwraps single-argument wrappers (`Optional`, `Annotated`, `Final`,
+    /// `ClassVar`, `Required`, `NotRequired` — dropping `None` from `Optional[T]` since
+    /// `dispatch` rules out `None` anyway), and maps `typeof X` to `type[X]` and `T[]` to
+    /// `Array[T]`.
     /// A Python library `Callable[P, R]` becomes `Callable[R]` when every arm of `R` is `None`,
     /// a built-in type or an indexed class; every other `Callable` keeps only its base name.
     ///
-    /// Unless an indexed class has the name, `Readonly[T]` and `Partial[T]` become `T`,
-    /// `NonNullable[T]` becomes `T` without `null`, `undefined` and `None` (`"?"` when nothing
-    /// is left), and `Awaited[T]` becomes the last type argument of a `Promise`, `Awaitable` or
-    /// `Coroutine`, or `T` itself for other types. Preserves arguments on other generic types and
-    /// expands local `type_bounds` and cross-file `type_aliases`.
+    /// `Readonly[T]` and `Partial[T]` become `T`, `NonNullable[T]` becomes `T` without `null`,
+    /// `undefined` and `None` (`"?"` when nothing is left), and `Awaited[T]` becomes the last
+    /// type argument of a `Promise`, `Awaitable` or `Coroutine`, or `T` itself for other types.
+    /// Preserves arguments on other generic types and expands local `type_bounds` and
+    /// cross-file `type_aliases`.
     ///
     /// Args:
     /// - `f`: File containing the annotation.
@@ -1195,7 +1314,7 @@ impl<'a> Lookup<'a> {
     /// Qualified candidate types, union arms, or uncertainty markers (`"?"`, `"?budget"`).
     fn annotation(&mut self, f: &File, scope: &str, text: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
-            return vec![BUDGET.into()];
+            return vec![self.cut_off()];
         }
         self.remaining -= 1;
         let raw_ty = ungroup(text.trim());
@@ -1247,13 +1366,15 @@ impl<'a> Lookup<'a> {
             let name = self.view.resolve(f, scope, base);
             let items = parts(args, ',');
             match last(&name) {
+                // A project class can have the name of a wrapper below.
+                _ if self.view.bases.contains_key(&name) => return vec![name],
                 "Optional" | "Annotated" | "Final" | "ClassVar" | "Required" | "NotRequired" => {
                     return self.annotation(f, scope, items[0], depth + 1);
                 }
-                "Readonly" | "Partial" if !self.view.bases.contains_key(&name) => {
+                "Readonly" | "Partial" => {
                     return self.annotation(f, scope, items[0], depth + 1);
                 }
-                "NonNullable" if !self.view.bases.contains_key(&name) => {
+                "NonNullable" => {
                     let filtered: Vec<String> = self
                         .annotation(f, scope, items[0], depth + 1)
                         .into_iter()
@@ -1267,7 +1388,7 @@ impl<'a> Lookup<'a> {
                         filtered
                     };
                 }
-                "Awaited" if !self.view.bases.contains_key(&name) => {
+                "Awaited" => {
                     return self
                         .annotation(f, scope, items[0], depth + 1)
                         .into_iter()
@@ -1311,7 +1432,6 @@ impl<'a> Lookup<'a> {
                     }
                     return vec![name];
                 }
-                _ if self.view.bases.contains_key(&name) => return vec![name],
                 _ => {}
             }
             let args = items
@@ -1353,7 +1473,7 @@ impl View {
     ///
     /// Returns:
     /// True when `raw` is a known identity/metadata decorator or trusted callable-preserving wrapper.
-    fn preserves_decorator(&self, f: &File, u: &Unit, raw: &str) -> bool {
+    pub(super) fn preserves_decorator(&self, f: &File, u: &Unit, raw: &str) -> bool {
         let name = self.resolve(f, parent(&u.name), raw);
         if matches!(
             self.library_name(&name).unwrap_or(&name),
@@ -1462,6 +1582,7 @@ impl View {
             remaining: 128,
             active: Vec::new(),
             cycled: false,
+            cut: false,
             evidence: None,
             cache: None,
         }
@@ -1483,6 +1604,7 @@ impl View {
             remaining: 128,
             active: Vec::new(),
             cycled: false,
+            cut: false,
             evidence: None,
             cache: None,
         };
@@ -1512,6 +1634,7 @@ impl View {
             remaining: 128,
             active: Vec::new(),
             cycled: false,
+            cut: false,
             evidence: None,
             cache: Some(cache),
         };
@@ -1534,6 +1657,7 @@ impl View {
             remaining: 128,
             active: Vec::new(),
             cycled: false,
+            cut: false,
             evidence: Some(&mut info),
             cache: None,
         };
@@ -1562,6 +1686,22 @@ mod tests {
             parts("A | Callable[[X | Y, Z], B]", '|'),
             ["A", "Callable[[X | Y, Z], B]"]
         );
+    }
+    /// Check that a tuple type gives slots only when each bracket in it is a delimiter.
+    #[test]
+    fn tuple_slots_need_certain_borders() {
+        assert_eq!(
+            fixed_tuple("tuple[a.X|None,Map<b.Y,c.Z>]"),
+            Some(vec!["a.X|None", "Map<b.Y,c.Z>"])
+        );
+        for ty in [
+            "tuple[a.X,...]",
+            "tuple[Literal[a>b,c],a.X]",
+            "[Map<(a:X)=>Y,K>,a.X]",
+            "list[a.X]",
+        ] {
+            assert_eq!(fixed_tuple(ty), None, "{ty}");
+        }
     }
     /// Check that nested calls in both the receiver and arguments survive a suffix split.
     #[test]

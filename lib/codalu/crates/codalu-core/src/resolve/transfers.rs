@@ -8,16 +8,16 @@
 
 use super::indirect;
 use super::protocols::Roles;
-use super::{File, Map, Set, Site, SiteKind, View, bare, last, parent, types};
+use super::{File, Map, Set, Site, SiteKind, View, bare, join, last, parent, types};
 use rayon::prelude::*;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Function ID, or class ID for a generated dataclass constructor, to (parameter position,
-/// parameter name, resolved slot type) entries.
+/// Function ID to (parameter position, parameter name, resolved slot type) entries. The
+/// `__init__` that `@dataclass` generates has no unit and is stored as `<class>.__init__`.
 ///
-/// Function positions count an explicit receiver. Generated constructors have none, and
-/// `usize::MAX` marks their keyword-only fields.
+/// Positions count an explicit receiver, and also the `self` of a generated `__init__`.
+/// `usize::MAX` marks the keyword-only fields of a generated `__init__`.
 pub(super) type Slots = Map<String, Vec<(usize, String, String)>>;
 /// Per-file direct hand-overs `(provider, role, site_index)` and optional budget gap.
 pub(super) type FileTransfers = (Vec<(String, String, usize)>, Option<Value>);
@@ -88,12 +88,28 @@ fn contains_role(expected: &str, roles: &Roles, depth: usize) -> bool {
         .any(|slot| slot != "?" && contains_role(&slot, roles, depth + 1))
 }
 
+/// Split a resolved type into the arms of its union.
+///
+/// Args:
+/// - `ty`: Resolved type, possibly without a union.
+///
+/// Returns:
+/// The arms in order, or `ty` alone.
+fn arms(ty: &str) -> Vec<String> {
+    types::parts(ty, '|')
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Pair a concrete supplied type `given` with a protocol `expected`, recursively
 /// projecting through generic containers (such as `list[Sink]` or `dict[str, Sink]`).
 ///
 /// Container projection uses `types::element(..., None, true)`, which extracts collection
-/// items and mapping values (not mapping keys), stopping at nesting depth 12. Even an
-/// unindexed provider type is recorded so unresolved hand-overs remain visible.
+/// items and mapping values (not mapping keys), stopping at nesting depth 12. Two tuples of
+/// the same fixed length are paired by position. Between all other containers every item of
+/// `given` is paired with every item type of `expected`. Even an unindexed provider type is
+/// recorded so unresolved hand-overs remain visible.
 ///
 /// Args:
 /// - `expected`: Resolved type of the receiving parameter, variable, or return slot.
@@ -119,37 +135,120 @@ fn match_types(
         if depth >= 12 {
             return true;
         }
-        for slot in types::element(expected, None, true) {
-            if slot == "?" {
-                continue;
-            }
-            for value in types::element(given, None, true) {
-                limited |= match_types(&slot, &value, roles, pairs, depth + 1);
+        let groups = match (types::fixed_tuple(expected), types::fixed_tuple(given)) {
+            (Some(slots), Some(values)) if slots.len() == values.len() => slots
+                .into_iter()
+                .zip(values)
+                .map(|(slot, value)| (arms(slot), arms(value)))
+                .collect(),
+            _ => vec![(
+                types::element(expected, None, true),
+                types::element(given, None, true),
+            )],
+        };
+        for (slots, values) in groups {
+            for slot in slots.iter().filter(|slot| *slot != "?") {
+                for value in &values {
+                    limited |= match_types(slot, value, roles, pairs, depth + 1);
+                }
             }
         }
     }
     limited
 }
 
-/// Account for the receiver that a bound call supplies implicitly.
+/// Account for the receiver that a call on an instance or a construction supplies implicitly.
+///
+/// Args:
+/// - `view`: View containing the signature.
+/// - `method`: Method ID from [`View::selected`].
+///
+/// Returns:
+/// One for an initial `self` or `cls` parameter and for a generated `__init__`, which has no
+/// unit. Zero otherwise.
+fn bound_offset(view: &View, method: &str) -> usize {
+    usize::from(view.unit(method).is_none_or(|u| {
+        u.params
+            .first()
+            .is_some_and(|(n, _)| n == "self" || n == "cls")
+    }))
+}
+
+/// Account for the receiver of a Python method called on the class, as in `Foo.put(foo, x)`.
+///
+/// Python supplies the class to a classmethod. Every other method takes all its arguments
+/// from the call, and `__new__` does so on each receiver.
 ///
 /// Args:
 /// - `view`: View containing the signature.
 /// - `method`: Qualified method ID.
 ///
 /// Returns:
-/// One for an initial `self` or `cls` parameter and zero otherwise.
-fn bound_offset(view: &View, method: &str) -> usize {
-    usize::from(
-        view.unit(method)
-            .and_then(|u| u.params.first())
-            .is_some_and(|(n, _)| n == "self" || n == "cls"),
-    )
+/// The number of leading parameters that the call doesn't write. There are two candidates
+/// when a decorator is unknown, because it can decide about the receiver.
+fn class_offsets(view: &View, method: &str) -> &'static [usize] {
+    let Some((path, i)) = view.defs.get(method) else {
+        return &[0];
+    };
+    let file = &view.files[path];
+    let unit = &file.facts.units[*i];
+    let class_method = |raw: &String| {
+        let name = view.resolve(file, parent(&unit.name), raw);
+        matches!(
+            view.library_name(&name),
+            Some("classmethod" | "builtins.classmethod")
+        )
+    };
+    if matches!(last(method), "__init_subclass__" | "__class_getitem__")
+        || unit.decorators.iter().any(class_method)
+    {
+        &[1]
+    } else if unit
+        .decorators
+        .iter()
+        .all(|raw| view.preserves_decorator(file, unit, raw))
+    {
+        &[0]
+    } else {
+        &[0, 1]
+    }
+}
+
+/// Select the written arguments that can fill one positional slot of a call.
+///
+/// An unpacked iterable can supply any number of values. So an argument after one can fill
+/// every slot from its own earliest position on. The unpacked values themselves are left out.
+///
+/// Args:
+/// - `lang`: Language of the calling file.
+/// - `site`: Call with its written arguments.
+/// - `slot`: Position of the slot among the arguments that the call writes.
+///
+/// Returns:
+/// Candidate argument expressions in source order, without keyword arguments.
+fn positional(lang: crate::Language, site: &Site, slot: usize) -> Vec<&str> {
+    let mut earliest = 0;
+    let mut spread = false;
+    let mut out = vec![];
+    for arg in &site.args {
+        match super::calls::parse_call_arg(lang, arg) {
+            super::calls::ParsedArg::Positional(value) => {
+                if earliest == slot || spread && earliest < slot {
+                    out.push(value);
+                }
+                earliest += 1;
+            }
+            super::calls::ParsedArg::Spread(_) => spread = true,
+            super::calls::ParsedArg::Keyword(_, _) => {}
+        }
+    }
+    out
 }
 
 impl View {
-    /// Synthesize protocol-typed parameter slots for a Python class whose constructor is
-    /// generated by `@dataclass` (directly or inherited).
+    /// Synthesize protocol-typed parameter slots for the `__init__` that `@dataclass`
+    /// generates for a Python class. Does nothing for a class that only inherits one or that
+    /// declares its own.
     ///
     /// Mirrors Python's `dataclasses` field ordering: walks the MRO from oldest base forward,
     /// replacing overridden fields in place, resetting `KW_ONLY` per class, skipping
@@ -157,17 +256,18 @@ impl View {
     /// annotation is resolved in its own declaring file.
     ///
     /// Args:
-    /// - `id`: Qualified class being constructed (may be an undecorated subclass of a dataclass).
+    /// - `id`: Qualified class. The slots are stored under its `__init__`, which has no unit.
     /// - `role_names`: Prefilter spellings of protocols, aliases, and type parameters.
-    /// - `slots`: Parameter table to extend. Keyword-only fields store `usize::MAX` as their
-    ///   position so positional arguments never match them.
+    /// - `slots`: Parameter table to extend. Position 0 is `self`. Keyword-only fields store
+    ///   `usize::MAX` as their position so positional arguments never match them.
     fn generated_slots(&self, id: &str, role_names: &Set<String>, slots: &mut Slots) {
-        let Some((base, _)) = indirect::generated_initializer(self, id) else {
+        let init = join(id, "__init__");
+        if self.defs.contains_key(&init) || !indirect::dataclass(self, id).is_some_and(|d| d.init) {
             return;
-        };
+        }
         let mut fields = Vec::new();
         let mut indices = Map::new();
-        for class in self.ancestors(&base).iter().rev() {
+        for class in self.ancestors(id).iter().rev() {
             let Some(record) = indirect::dataclass(self, class) else {
                 continue;
             };
@@ -196,7 +296,7 @@ impl View {
                 }
             }
         }
-        let mut position = 0;
+        let mut position = 1;
         for (field, file, scope, named) in fields {
             let mut ty = field.annotation.trim_matches(['\'', '"']);
             if !field.init || last(bare(ty)) == "ClassVar" {
@@ -212,7 +312,7 @@ impl View {
             if mentions(ty, role_names) {
                 for slot in self.declared(file, scope, ty) {
                     slots
-                        .entry(id.to_owned())
+                        .entry(init.clone())
                         .or_default()
                         .push((index, field.name.clone(), slot));
                 }
@@ -226,8 +326,8 @@ impl View {
     /// - `role_names`: Spellings that can refer to roles, including import aliases.
     ///
     /// Returns:
-    /// Annotated slots by function ID, and by class ID for generated dataclass constructors.
-    /// [`Slots`] says how positions are counted.
+    /// Annotated slots by function ID, including `<class>.__init__` for a generated dataclass
+    /// constructor. [`Slots`] says how positions are counted.
     fn parameter_slots(&self, role_names: &Set<String>) -> Slots {
         let mut slots = Slots::new();
         for (id, (p, i)) in self.defs.iter() {
@@ -253,12 +353,74 @@ impl View {
         slots
     }
 
+    /// Find the member that a class lookup order selects, including a generated `__init__`.
+    ///
+    /// A dataclass whose decorators leave open whether it generates `__init__` adds its own
+    /// and the next one behind it.
+    ///
+    /// Args:
+    /// - `order`: Classes in lookup order.
+    /// - `name`: Member name.
+    ///
+    /// Returns:
+    /// The first declaration of `name`, if any, after the generated `__init__` methods found
+    /// before it. A generated one has the ID `<class>.__init__` and no unit.
+    fn selected<'a>(&self, order: impl IntoIterator<Item = &'a String>, name: &str) -> Vec<String> {
+        let mut out = vec![];
+        for class in order {
+            let mut id = join(class, name);
+            if self.aliases.contains_key(&id) {
+                id = self.expand(&id);
+            }
+            if self.defs.contains_key(&id) {
+                out.push(id);
+                break;
+            }
+            if name == "__init__"
+                && let Some(options) = indirect::dataclass(self, class)
+                && options.init
+            {
+                out.push(join(class, name));
+                if options.definite {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Find the methods that `super().name` or a bare `super(...)` can select.
+    ///
+    /// These are the next declaration of `name` in the lookup order of the enclosing class
+    /// and in the order of each subclass, which can put another class in between.
+    ///
+    /// Args:
+    /// - `f`: File containing the call.
+    /// - `scope`: File-local lexical scope of the call.
+    /// - `name`: Member name, such as `__init__` or `constructor`.
+    ///
+    /// Returns:
+    /// Distinct IDs from [`Self::selected`], empty when no known base class has `name`.
+    fn super_methods(&self, f: &File, scope: &str, name: &str) -> Set<String> {
+        let class = self.enclosing_class(f, scope);
+        let subclasses = self.providers.get(&class).into_iter().flatten();
+        std::iter::once(&class)
+            .chain(subclasses)
+            .filter_map(|receiver| self.linearizations.get(receiver))
+            .flat_map(|order| {
+                let bases = order.iter().skip_while(|c| **c != class).skip(1);
+                self.selected(bases, name)
+            })
+            .collect()
+    }
+
     /// Match written arguments at a call site against protocol-typed parameter slots across
     /// direct calls, class constructors (generated or `__init__`/`constructor`/`__new__`),
-    /// and bound method calls on inferred receivers.
+    /// TypeScript and JavaScript `super(...)` calls, and method calls on inferred receivers.
     ///
-    /// Keyword arguments (`name=expr`) take precedence over positional matching; `*args` and
-    /// `**kwargs` spreads are not unpacked.
+    /// Keyword arguments (`name=expr`) take precedence over positional matching. The values
+    /// of `*args` and `**kwargs` spreads are not unpacked, but a positional argument after a
+    /// spread is a candidate for each slot it can fill.
     ///
     /// Args:
     /// - `f`: File containing the call site.
@@ -270,6 +432,7 @@ impl View {
     ///
     /// Returns:
     /// `(expected_slot_type, argument_expr)` pairs for every matched protocol-typed parameter.
+    /// A parameter has several pairs when a spread leaves open which argument fills it.
     fn arguments<'a>(
         &self,
         f: &File,
@@ -282,31 +445,55 @@ impl View {
         let id = self.callee(f, scope, &site.expr);
         let mut calls = vec![];
         if self.bases.contains_key(&id) {
-            if slots.contains_key(&id) {
-                calls.push((id.clone(), 0));
-            }
             for name in ["__init__", "constructor", "__new__"] {
-                if let Some(method) = self.member(&id, name) {
-                    calls.push((method.clone(), bound_offset(self, &method)));
+                for method in self.selected(self.ancestors(&id).iter(), name) {
+                    let skip = bound_offset(self, &method);
+                    calls.push((method, skip));
                 }
             }
+        } else if f.language.is_js_ts() && site.expr == "super" {
+            let constructors = self.super_methods(f, scope, "constructor");
+            calls.extend(constructors.into_iter().map(|method| (method, 0)));
+        } else if self.unit_kind(&id) == Some("method") {
+            // The callee names the method through its class.
+            let offsets = class_offsets(self, &id);
+            calls.extend(offsets.iter().map(|&skip| (id.clone(), skip)));
         } else {
             calls.push((id, 0));
         }
         let mut pairs = vec![];
         if let Some((receiver, m)) = site.expr.rsplit_once('.') {
-            for raw_class in self.types_cached(cache, f, scope, receiver) {
-                *limited |= raw_class.contains(types::BUDGET);
-                let classes: Vec<&str> = types::unwrap_type_of(self, &raw_class)
-                    .unwrap_or_else(|| vec![raw_class.as_str()]);
-                for class in classes {
-                    if let Some(method) = self.member(class, m) {
-                        calls.push((method.clone(), bound_offset(self, &method)));
+            // Pairs of a method and whether the call names it through its class.
+            let mut methods: Vec<(String, bool)> = vec![];
+            if matches!(receiver, "super()" | "super") {
+                let selected = self.super_methods(f, scope, m);
+                methods.extend(selected.into_iter().map(|method| (method, false)));
+            }
+            if methods.is_empty() {
+                for raw_class in self.types_cached(cache, f, scope, receiver) {
+                    *limited |= raw_class.contains(types::BUDGET);
+                    let class_object = types::unwrap_type_of(self, &raw_class);
+                    let on_class = class_object.is_some();
+                    for class in class_object.unwrap_or_else(|| vec![raw_class.as_str()]) {
+                        let selected = self.selected(self.ancestors(class).iter(), m);
+                        methods.extend(selected.into_iter().map(|method| (method, on_class)));
                     }
+                }
+            }
+            for (method, on_class) in methods {
+                if on_class || m == "__new__" {
+                    let offsets = class_offsets(self, &method);
+                    calls.extend(offsets.iter().map(|&skip| (method.clone(), skip)));
+                } else {
+                    let skip = bound_offset(self, &method);
+                    calls.push((method, skip));
                 }
             }
         }
         for (id, skip) in calls {
+            let shape = self.unit(&id).and_then(|u| u.call_shape.as_ref());
+            let keyword_only =
+                |param: &String| shape.is_some_and(|s| s.kw_only_names.contains(param));
             for (pos, param, slot) in slots.get(&id).into_iter().flatten() {
                 let named = site.args.iter().find_map(|arg| {
                     match super::calls::parse_call_arg(f.language, arg) {
@@ -314,18 +501,15 @@ impl View {
                         _ => None,
                     }
                 });
-                if let Some(arg) = named.or_else(|| {
-                    pos.checked_sub(skip)
-                        .and_then(|i| site.args.get(i).map(|a| a.as_str()))
-                        .filter(|a| {
-                            !matches!(
-                                super::calls::parse_call_arg(f.language, a),
-                                super::calls::ParsedArg::Keyword(_, _)
-                            )
-                        })
-                }) {
-                    pairs.push((slot.clone(), arg));
-                }
+                let candidates = match named {
+                    Some(arg) => vec![arg],
+                    None if *pos == usize::MAX || keyword_only(param) => vec![],
+                    None => pos
+                        .checked_sub(skip)
+                        .map(|slot| positional(f.language, site, slot))
+                        .unwrap_or_default(),
+                };
+                pairs.extend(candidates.into_iter().map(|arg| (slot.clone(), arg)));
             }
         }
         pairs
@@ -407,6 +591,7 @@ impl View {
 
     /// Compute direct typed hand-overs across all project files (in parallel via Rayon) and
     /// populate `transfer_names`, `role_names`, `transfer_slots`, and `file_transfers`.
+    /// Also fills `providers` with the classes below each class.
     ///
     /// Includes type aliases and type bounds in `role_names` so aliased protocol annotations
     /// are not skipped by `mentions`, and includes subclasses of constructor-owning classes
@@ -442,6 +627,18 @@ impl View {
                 names.extend(self.spellings.get(&id).into_iter().flatten().cloned());
             }
         }
+        // `super` needs the subclasses. `assemble_obligations` runs after this scan, builds
+        // the same table and adds the structural matches.
+        let mut subclasses: Map<String, Set<String>> = Map::new();
+        for class in self.bases.keys() {
+            for base in self.ancestors(class).iter() {
+                subclasses
+                    .entry(base.clone())
+                    .or_default()
+                    .insert(class.clone());
+            }
+        }
+        self.providers = Arc::new(subclasses);
         let slots = self.parameter_slots(&names);
         let mut calls: Set<String> = Set::new();
         for id in slots.keys() {
@@ -450,13 +647,16 @@ impl View {
                 _ => id.as_str(),
             };
             calls.insert(last(function).to_owned());
+            if function != id {
+                // A subclass names no class in `super().__init__(...)` and `super(...)`.
+                calls.insert(last(id).to_owned());
+                if last(id) == "constructor" {
+                    calls.insert("super".to_owned());
+                }
+            }
             calls.extend(self.spellings.get(function).into_iter().flatten().cloned());
             if function != id {
-                for class in self
-                    .bases
-                    .keys()
-                    .filter(|c| self.ancestors(c).iter().any(|a| a == function))
-                {
+                for class in self.providers.get(function).into_iter().flatten() {
                     calls.insert(last(class).to_owned());
                     calls.extend(self.spellings.get(class).into_iter().flatten().cloned());
                 }
