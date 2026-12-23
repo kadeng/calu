@@ -501,7 +501,8 @@ def up(
         raise ValueError("the first start needs the owner password")
     env = compose_env(port, owner_password or "")
     mount = mount_of(data)
-    wanted = str(mount) if mount is not None else VOLUME_DATA
+    # `VOLUME_DATA` is only the stored marker; the volume's name follows the project's.
+    wanted = str(mount) if mount is not None else f"volume:{names().volume}"
     existing = container_data()
     if existing is not None and existing != wanted:
         # `docker compose up` would replace that container: a database that sessions may be

@@ -477,16 +477,29 @@ EARLIER_SCHEMA = (
 """The message of `EarlierSchema`."""
 
 
-async def earlier_migrations(conn: psycopg.AsyncConnection) -> list[str]:
-    """Name the applied migrations that calu does not ship under their version any more.
+class NewerSchema(ValueError):
+    """The database was migrated by a newer calu, which ships migrations this one lacks.
+
+    The message says what to do. It is a `ValueError`, so that the `calu` command reports it
+    as one line.
+    """
+
+
+NEWER_SCHEMA = (
+    "this database was migrated by a newer calu than this one, so this calu cannot migrate "
+    "it. `calu upgrade` installs the newer calu; the data in the database is not affected"
+)
+"""The message of `NewerSchema`."""
+
+
+async def _recorded_migrations(conn: psycopg.AsyncConnection) -> dict[int, str]:
+    """Return the names recorded in `schema_migrations` by version, in ascending order.
 
     Args:
         conn: An open connection.
 
     Returns:
-        The names recorded in `schema_migrations` whose version is not shipped, or is
-        shipped under another name (`migrations`); empty for a database without the table
-        and for one set up from the shipped migrations.
+        The names; empty if the table does not exist.
 
     Raises:
         psycopg.Error: On database errors.
@@ -494,10 +507,52 @@ async def earlier_migrations(conn: psycopg.AsyncConnection) -> list[str]:
     cur = await conn.execute("SELECT to_regclass('schema_migrations') IS NOT NULL")
     row = await cur.fetchone()
     if not row or not row[0]:
-        return []
-    shipped = {migration.version: migration.name for migration in migrations()}
+        return {}
     cur = await conn.execute("SELECT version, name FROM schema_migrations ORDER BY version")
-    return [str(name) for version, name in await cur.fetchall() if shipped.get(version) != name]
+    return {int(version): str(name) for version, name in await cur.fetchall()}
+
+
+async def earlier_migrations(conn: psycopg.AsyncConnection) -> list[str]:
+    """Name the applied migrations that calu does not ship under their version any more.
+
+    Args:
+        conn: An open connection.
+
+    Returns:
+        The names recorded in `schema_migrations` whose version is not above the newest
+        shipped one and is not shipped, or is shipped under another name (`migrations`).
+        Empty for a database without the table, for one set up from the shipped migrations,
+        and for one that a newer calu migrated further (`newer_migrations`).
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    shipped = {migration.version: migration.name for migration in migrations()}
+    return [
+        name
+        for version, name in (await _recorded_migrations(conn)).items()
+        if version <= max(shipped) and shipped.get(version) != name
+    ]
+
+
+async def newer_migrations(conn: psycopg.AsyncConnection) -> list[str]:
+    """Name the applied migrations whose version is above the newest one calu ships.
+
+    They come from a newer calu, unless `earlier_migrations` names some too: the replaced
+    migrations had more versions than calu ships now.
+
+    Args:
+        conn: An open connection.
+
+    Returns:
+        The names recorded in `schema_migrations`; empty for a database without the table.
+
+    Raises:
+        psycopg.Error: On database errors.
+    """
+    newest = max(migration.version for migration in migrations())
+    recorded = await _recorded_migrations(conn)
+    return [name for version, name in recorded.items() if version > newest]
 
 
 async def migrate(conn: psycopg.AsyncConnection) -> list[Migration]:
@@ -517,10 +572,14 @@ async def migrate(conn: psycopg.AsyncConnection) -> list[Migration]:
     Raises:
         EarlierSchema: If the database was migrated by a calu whose migrations were replaced
             (`earlier_migrations`); nothing is changed then.
+        NewerSchema: If a newer calu migrated the database further than this one can
+            (`newer_migrations`); nothing is changed then.
         psycopg.Error: If a migration fails; earlier migrations of this call stay applied.
     """
     if await earlier_migrations(conn):
         raise EarlierSchema(EARLIER_SCHEMA)
+    if await newer_migrations(conn):
+        raise NewerSchema(NEWER_SCHEMA)
     await conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations ("
         " version integer PRIMARY KEY,"

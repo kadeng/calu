@@ -13,9 +13,13 @@ a millisecond. A client that opens a connection for every request pays that seco
                                                             work(Db(new))
       work raised a connection error                     ─► the connection is dropped; the
                                                             error is passed on, not retried
+      work ended and the connection is not idle          ─► the connection is dropped; the
+                                                            result or error is passed on
 
 One request uses the connection at a time; the others wait. A statement that was lost with
-its connection is not sent again, because the caller cannot know whether it ran.
+its connection is not sent again, because the caller cannot know whether it ran. A statement
+that timed out can still run on the connection, also when `work` handled the `TimeoutError`
+itself, so the state of the connection decides and not the error.
 
 The connection stays open until a request finds it dead or for another login, until
 `drop`, or until the process ends. `calu serve` and `calu web` hold theirs as long as they run.
@@ -26,6 +30,7 @@ from collections.abc import Awaitable, Callable
 
 import anyio
 import psycopg
+from psycopg import pq
 
 from calu.db.connection import Db, alive
 
@@ -56,14 +61,15 @@ class KeptConnection:
         """Run `work` on the kept connection, or on a new one that is kept afterwards.
 
         Side effects: may close the kept connection and open another (`open_connection`);
-        drops the connection when `work` fails with a connection error.
+        drops the connection when `work` fails with a connection error, and when the
+        connection is not idle after `work` returned, failed or was cancelled.
 
         Args:
             key: What the connection is for: the kept one is reused only for an equal key
                 (the database and the role of the login).
             open_connection: Opens a new connection for this key.
-            work: Called with the connection, wrapped as a `Db`. It must leave the
-                connection idle (no open transaction).
+            work: Called with the connection, wrapped as a `Db`. If it leaves a statement or
+                a transaction open, the connection is not used again.
             fresh: True to open a new connection even if one is kept for the key: a caller
                 that has to prove a password to the database again.
 
@@ -75,8 +81,8 @@ class KeptConnection:
                 connection is dropped first.
             psycopg.InterfaceError: The same, for a connection that was closed under it.
             Exception: Whatever else `open_connection` or `work` raise, unchanged. When
-                `work` raises it, the connection stays kept; when `open_connection` raises
-                it, no connection is kept.
+                `work` raises it, an idle connection stays kept; when `open_connection`
+                raises it, no connection is kept.
         """
         async with self._lock:
             conn = self._conn
@@ -91,6 +97,9 @@ class KeptConnection:
                 # The connection may be broken: the next request opens a new one.
                 await self._close()
                 raise
+            finally:
+                if conn.pgconn.transaction_status != pq.TransactionStatus.IDLE:
+                    await self._close()
 
     async def drop(self) -> None:
         """Close the kept connection, if there is one. Never raises.

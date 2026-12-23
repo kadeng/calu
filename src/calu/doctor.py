@@ -53,7 +53,7 @@ from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, Config, user_env_
 from calu.credentials import CredentialStore
 from calu.db import Db, applied_versions, earlier_migrations, migrations
 from calu.db import place as db_place
-from calu.db.connection import EARLIER_SCHEMA
+from calu.db.connection import EARLIER_SCHEMA, NEWER_SCHEMA, newer_migrations
 from calu.db.connection import open_stored as connect
 from calu.db.target import PasswordAuth
 from calu.harness import registry as harness_registry
@@ -653,9 +653,9 @@ async def database_findings(url: str) -> list[Finding]:
 
     Returns:
         Findings for the connection and for the migrations: current, missing ones, a schema
-        of an earlier calu whose migrations were replaced (`calu db reset`), or a schema
-        that cannot be read. A connection that fails is one finding and the migrations are
-        not checked.
+        of an earlier calu whose migrations were replaced (`calu db reset`), a schema of a
+        newer calu (`calu upgrade`), or a schema that cannot be read. A connection that
+        fails is one finding and the migrations are not checked.
 
     Raises:
         nothing: a failure to connect or to read the migrations is reported as a finding.
@@ -680,6 +680,11 @@ async def database_findings(url: str) -> list[Finding]:
                     Finding("schema", False, "set up by an earlier calu", f"{EARLIER_SCHEMA}."),
                 ]
             applied = await applied_versions(conn)
+            if await newer_migrations(conn):
+                return [
+                    Finding("database", True, "answers", ""),
+                    Finding("schema", False, "migrated by a newer calu", f"{NEWER_SCHEMA}."),
+                ]
         except Exception as exc:
             return [
                 Finding("database", True, "answers", ""),

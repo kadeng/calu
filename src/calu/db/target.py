@@ -22,9 +22,11 @@ The secret has two forms:
 
 - Form 2, written by `calu setup`: a JSON object, `Target.dump()`.
 - Form 1, written by earlier versions and by `calu credential set`: a libpq connection string
-  or URL. It is read as the variant `server`, except the string an earlier `calu db up` wrote
-  (`calu.db.local.owner_url`: a loopback host, the database `calu`, one of calu's three role
-  names and no `require_auth`), which is read as the variant `docker` on the named volume.
+  or URL, and by `Target.dump()` for such a login with parameters that form 2 does not hold
+  (`connect_timeout`, `service`). It is read as the variant `server`, except the string an
+  earlier `calu db up` wrote (`calu.db.local.owner_url`: a loopback host, the database `calu`,
+  one of calu's three role names and no `require_auth`), which is read as the variant `docker`
+  on the named volume.
 """
 
 import json
@@ -228,13 +230,27 @@ class Target(_Model):
                 raise TargetError("IAM authentication needs a host and a user")
 
     def dump(self) -> bytes:
-        """Return the form 2 secret of this target.
+        """Return the secret of this target, in a form that `parse` reads back as it is.
 
         Returns:
-            UTF-8 JSON. It contains the password of a password login. It is meant for
-            `CredentialStore.save` and, in memory, for building a connection; the caller
-            wipes the buffer afterwards.
+            Form 2, UTF-8 JSON. A login with parameters that form 2 does not hold, which
+            only a form 1 secret can have brought in, is returned in form 1. The secret
+            contains the password of a password login. It is meant for `CredentialStore.save`
+            and, in memory, for building a connection; the caller wipes the buffer afterwards.
+
+        Raises:
+            TargetError: If the login has such parameters and form 1 cannot hold the rest of
+                it, for example a changed `docker` block.
         """
+        extra = sorted(set(self.conninfo) - {"user", *INHERITED})
+        if extra:
+            text = self.libpq_string()
+            if type(self).parse(text) != self:
+                raise TargetError(
+                    f"this database login cannot be stored with the parameters {extra}; "
+                    "set it again without them (`calu credential set`)"
+                )
+            return text.encode()
         data = self.model_dump(mode="json", by_alias=True, exclude_none=True)
         return json.dumps({"calu_db": FORMAT, **data}, sort_keys=True).encode()
 
