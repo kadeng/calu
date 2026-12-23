@@ -362,7 +362,7 @@ class GitChanges:
         except OSError as exc:
             raise GitError(f"the working tree could not be copied: {exc}") from exc
         environment = {"GIT_INDEX_FILE": str(index)}
-        self._git(["add", "--update", "--", "."], cwd=top, environment=environment)
+        self._git(["add", "--update"], cwd=top, environment=environment)
         self._git(
             ["update-index", "--add", "--remove", "-z", "--stdin"],
             cwd=top,
