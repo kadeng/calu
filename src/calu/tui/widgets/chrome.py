@@ -20,12 +20,15 @@ from textual.widgets import Static
 
 
 class Picked(Message):
-    """The user clicked something that stands for an agent, a decision or an action.
+    """The user clicked something that stands for an agent, a list entry or an action.
+
+    A click in the side panel posts `PanelList.Act` instead.
 
     Attributes:
         kind: One of these:
 
-            - "agent", "decision" or "follow".
+            - "agent": the tab of an agent.
+            - "follow": the marker for new content below.
             - "card": a letter of the decision card.
             - "option": an option of a question on the card.
             - "answers": the button that sends the answers.
@@ -33,7 +36,7 @@ class Picked(Message):
             - "slash": a line of the command list; the key is the line's index.
             - "checker": a line of the checkers screen's list; the key is the line's index.
             - "cell": a cell of the status bar (`StatusLine`); the key is the cell's name.
-        key: The agent key or the escalation id. For a button of the decision card it is
+        key: The agent key for "agent". For a button of the decision card it is
             `<escalation id>:q<question index>:<letter or option index>`, and the last part
             is "" for "answers" and "decline". It is "" for "follow".
     """
@@ -325,14 +328,14 @@ class Buttons(Static):
             width: The widget's width in columns; 0 or less means "unknown": one line.
         """
         self._laid_for = width
-        lines: list[Text] = [Text()]
+        lines: list[Text] = [Text(no_wrap=True, overflow="crop")]
         spans: list[tuple[int, int, int, str, str]] = []
         for label, kind, key in self._buttons:
             cell = f" {label} "
             line = lines[-1]
             gap = self.GAP if line.plain else 0
             if width > 0 and line.plain and line.cell_len + gap + cell_len(cell) > width:
-                line, gap = Text(), 0
+                line, gap = Text(no_wrap=True, overflow="crop"), 0
                 lines.append(line)
             line.append(" " * gap)
             start = line.cell_len
@@ -390,14 +393,25 @@ class Lines(Static):
         self.update(Group(*lines) if lines else "")
 
     def on_click(self, event: events.Click) -> None:
-        """Select what the clicked line stands for.
+        """Select what the clicked line stands for (`pick`).
+
+        A click on the widget's border or padding selects nothing.
 
         Args:
             event: The click.
         """
-        target = self._targets.get(event.y)
+        offset = event.get_content_offset(self)
+        target = self._targets.get(offset.y) if offset is not None else None
         if target is not None:
-            self.post_message(Picked(*target))
+            self.pick(target)
+
+    def pick(self, target: tuple[str, str]) -> None:
+        """Post `Picked` for the clicked line; a subclass may do something else.
+
+        Args:
+            target: The `(kind, key)` the line stands for.
+        """
+        self.post_message(Picked(*target))
 
 
 class PanelList(Lines, can_focus=True):
@@ -414,7 +428,7 @@ class PanelList(Lines, can_focus=True):
     """Keys that act on the entry under the cursor."""
 
     class Act(Message):
-        """The user pressed a key on an entry of the panel.
+        """The user pressed a key on an entry of the panel, or clicked it (as "enter").
 
         Attributes:
             kind: What the entry is: "decision", "agent", "queue", "held" or "mark".
@@ -549,18 +563,16 @@ class PanelList(Lines, can_focus=True):
         """Hide the cursor."""
         self._draw()
 
-    def on_click(self, event: events.Click) -> None:
-        """Put the cursor on the clicked entry and select it as Enter does.
+    def pick(self, target: tuple[str, str]) -> None:
+        """Put the cursor on the clicked entry and post `Act` as Enter does, not `Picked`.
 
         Args:
-            event: The click.
+            target: The `(kind, key)` of the entry.
         """
-        target = self._targets.get(event.y)
-        if target is not None:
-            self.cursor = target
-            self._placed = True
-            self._draw()
-            self.post_message(self.Act(*target, "enter"))
+        self.cursor = target
+        self._placed = True
+        self._draw()
+        self.post_message(self.Act(*target, "enter"))
 
     def on_key(self, event: events.Key) -> None:
         """Move the cursor, or post the key for the entry under it.

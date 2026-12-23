@@ -18,6 +18,7 @@ from rich.text import Text
 
 pytest.importorskip("textual")
 
+from textual.app import App, ComposeResult
 from textual.pilot import Pilot
 
 from calu.protocol.messages import CLOSE_FELL_BEHIND, CLOSE_TOKEN_REVOKED
@@ -28,7 +29,7 @@ from calu.tui.model import ALL, MAIN, StepBlock, TextBlock
 from calu.tui.screens.confirm import ConfirmScreen
 from calu.tui.screens.detail import DetailScreen
 from calu.tui.screens.text import TextScreen
-from calu.tui.widgets.chrome import AgentTabs, Buttons, KeyLine, Line, Lines
+from calu.tui.widgets.chrome import AgentTabs, Buttons, KeyLine, Line, Lines, Picked
 
 pytestmark = pytest.mark.anyio
 
@@ -1050,7 +1051,8 @@ async def test_the_screens_and_the_command_list_answer_to_the_mouse() -> None:
         await run.pilot.pause()
         listed = run.app.query_one("#slash", Lines).text.splitlines()
         row = next(index for index, line in enumerate(listed) if "/help" in line)
-        await run.pilot.click("#slash", offset=(6, row))
+        # The first row of the widget is its border.
+        await run.pilot.click("#slash", offset=(6, row + 1))
         await run.pilot.pause()
         assert run.composer.strip() == "/help"
 
@@ -1230,3 +1232,61 @@ async def test_the_help_page_says_what_f4_does_without_a_git_program() -> None:
         text = " ".join(page.text.split())
         assert "Left unset, f4 starts gitui, and offers to install it when it is missing." in text
         assert "git diff through" not in text
+
+
+async def test_a_click_on_a_listed_command_completes_that_command() -> None:
+    """The border above the list stands for no command, and each line for its own.
+
+    With a scripted session; nothing is started.
+    """
+    async with running() as run:
+        await run.type("/h")
+        listed = run.app.query_one("#slash", Lines).text.splitlines()
+        names = [line.replace(">", " ").split()[0] for line in listed]
+        assert len(names) >= 2 and names[1].startswith("/")
+        await run.pilot.click("#slash", offset=(6, 0))
+        await run.pilot.pause()
+        assert run.composer == "/h"
+        await run.pilot.click("#slash", offset=(6, 2))
+        await run.pilot.pause()
+        assert run.composer.strip() == names[1]
+
+
+class ButtonsApp(App[None]):
+    """An app that shows nothing but a row of buttons and notes what their clicks post."""
+
+    CSS = "Buttons { height: auto; }"
+
+    def __init__(self) -> None:
+        """Start with nothing picked."""
+        super().__init__()
+        self.picked: list[tuple[str, str]] = []
+
+    def compose(self) -> ComposeResult:
+        """Build the row."""
+        yield Buttons(id="buttons")
+
+    def on_picked(self, message: Picked) -> None:
+        """Note the click."""
+        self.picked.append((message.kind, message.key))
+
+
+async def test_a_button_wider_than_the_terminal_does_not_move_the_ones_below() -> None:
+    """A too wide button is cut to one line, so the next ones are clicked where they are drawn."""
+    app = ButtonsApp()
+    wide = ("own answer: click again", "option", "0")
+    async with app.run_test(size=(20, 10)) as pilot:
+        row = app.query_one(Buttons)
+        for buttons in (
+            [wide, ("send", "answers", "")],
+            [("send", "answers", ""), wide, ("decline", "decline", "")],
+        ):
+            row.show(buttons, "bold")
+            await pilot.pause()
+            assert row.size.height == len(buttons)
+            app.picked.clear()
+            for line, (label, _, _) in enumerate(buttons):
+                assert row.render_line(line).text.strip().startswith(label[:18])
+                await pilot.click(row, offset=(2, line))
+                await pilot.pause()
+            assert app.picked == [(kind, key) for _, kind, key in buttons]

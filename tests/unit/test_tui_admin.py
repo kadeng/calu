@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 
 pytest.importorskip("textual")
@@ -1145,3 +1146,66 @@ async def test_a_stored_mode_the_session_does_not_take_names_the_conversations_o
         assert access.modes == [("enforce", "myproject")]
         assert "still reports track" in run.app.message
         assert "this conversation has a mode of its own" in run.app.message
+
+
+# ------------------------------------------------------------------ a late list of checkers
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_a_list_that_arrives_under_the_open_editor_does_not_change_what_is_saved(
+    listed: bool,
+) -> None:
+    """The text goes to the checker it was opened for, also when the new list lacks it."""
+    checkers = [
+        {"name": name, "version": 1, "instructions": f"Judge the {name}."}
+        for name in ("first", "second", "third")
+    ]
+    answers = [checkers, checkers if listed else [checkers[0], checkers[2]]]
+    release = anyio.Event()
+    asked = 0
+
+    async def load() -> tuple[list[dict[str, Any]], str]:
+        """Answer the first request at once and each later one when the test says so."""
+        nonlocal asked
+        asked += 1
+        if asked > 1:
+            await release.wait()
+        return [dict(checker) for checker in answers[min(asked, 2) - 1]], ""
+
+    async with running("simple_turn") as run:
+        access = FakeAdmin()
+        screen = CheckersScreen(load, access, run.app.palette)
+        run.app.push_screen(screen)
+        await run.pilot.pause()
+        await run.press("r", "down", "e")
+        assert screen.editing and asked == 2
+        release.set()
+        await run.pilot.pause()
+        assert [checker["name"] for checker in screen.checkers] == [
+            checker["name"] for checker in answers[1]
+        ]
+        if listed:
+            assert (screen.current or {})["name"] == "second"
+        await run.press("ctrl+s")
+        assert screen.message == "unchanged; nothing was stored"
+        screen.query_one("#checkers-editor").load_text("New rules.")  # type: ignore[attr-defined]
+        await run.press("ctrl+s")
+        await run.pilot.pause()
+        assert access.saved == [("second", "New rules.")]
+
+
+async def test_a_click_selects_the_checker_on_that_line() -> None:
+    async with running("simple_turn") as run:
+        await command(run, "/checkers")
+        screen = run.app.screen
+        assert isinstance(screen, CheckersScreen)
+        names = [checker["name"] for checker in screen.checkers]
+        assert len(names) == 3
+        for index in (2, 0, 1):
+            # The first row of the list is its padding.
+            await run.pilot.click("#checkers-list", offset=(4, index + 1))
+            await run.pilot.pause()
+            assert (screen.current or {})["name"] == names[index]
+        await run.pilot.click("#checkers-list", offset=(4, 0))
+        await run.pilot.pause()
+        assert (screen.current or {})["name"] == names[1]

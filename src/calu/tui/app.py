@@ -1433,7 +1433,9 @@ class CaluApp(App[None]):
             self.select_tab(block.tool_use_id)
 
     def on_picked(self, message: Picked) -> None:
-        """React to a click in the transcript, a card, the composer header or the panels.
+        """React to a click on one of the widgets that post `Picked`.
+
+        A click in the side panel goes to `on_panel_list_act` instead.
 
         The kinds are: a tab (`agent`), the marker for new content (`follow`), a button of a
         card (`card`, `option`, `answers`, `decline`), the usage cell (opens the usage page)
@@ -1579,7 +1581,7 @@ class CaluApp(App[None]):
         self._render_footer()
 
     def on_panel_list_act(self, message: PanelList.Act) -> None:
-        """Carry out a key pressed on an entry of the side panel.
+        """Carry out a key pressed on an entry of the side panel; a click counts as enter.
 
             decision   enter shows it on the card
             agent      enter or m shows its tab (and aims the composer at it if it takes

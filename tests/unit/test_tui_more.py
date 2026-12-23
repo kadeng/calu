@@ -12,16 +12,22 @@ import pytest
 
 pytest.importorskip("textual")
 
+from rich.cells import cell_len
 from textual import events
+from textual.color import Color
+from textual.message import Message
+from textual.theme import BUILTIN_THEMES
 
 from calu.tui import scenarios, settings
 from calu.tui.app import CaluApp, TuiOptions
+from calu.tui.difftools import Row
 from calu.tui.fake import FakeAdmin, FakeSession, fake_connector
-from calu.tui.model import JoinBlock, StepBlock
+from calu.tui.model import Diff, JoinBlock, StepBlock
 from calu.tui.screens.confirm import ConfirmScreen
-from calu.tui.screens.diff import DiffScreen
+from calu.tui.screens.diff import DiffScreen, row_line
 from calu.tui.screens.text import TextScreen
-from calu.tui.widgets.chrome import PanelList
+from calu.tui.theme import CALU_DARK, DARK_PALETTE, palette_for
+from calu.tui.widgets.chrome import PanelList, Picked
 from tests.unit.test_tui_app import Clock, Running, running
 
 pytestmark = pytest.mark.anyio
@@ -609,3 +615,108 @@ async def test_no_color_draws_the_screen_without_colours(monkeypatch: pytest.Mon
         }
         assert max(spread.values()) <= 8, f"every colour is a grey: {spread}"
         assert any("ESCALATE" in line for line in app.transcript.visible_text())
+
+
+# ------------------------------------------------------------------ wide characters, ANSI themes
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_a_diff_row_of_wide_characters_is_cut_by_columns(split: bool) -> None:
+    def shown(before: str, after: str, cursor: bool = False) -> str:
+        """Render a changed (split) or an added (unified) row at a width of 100."""
+        row = Row("changed" if split else "added", 1 if split else None, 1, before, after)
+        return row_line(row, split, 100, DARK_PALETTE, cursor, False).plain
+
+    plain = shown("x" * 200, "x" * 200)
+    assert cell_len(plain) == 100
+    for text in ("漢" * 200, "x" + "漢" * 200, "\t" + "🙂 " * 90):
+        wide = shown(text, text)
+        assert cell_len(wide) == 100 and wide.endswith("…")
+    if split:
+        for text in ("漢字", "漢" * 200, "x" + "漢" * 200):
+            left = shown(text, "new").split(" │ ")[0]
+            assert cell_len(left) == cell_len(plain.split(" │ ")[0])
+
+
+@pytest.mark.parametrize("size", [(130, 24), (80, 24), (36, 24)])
+async def test_the_cursor_of_a_diff_of_wide_characters_stays_visible(size: tuple[int, int]) -> None:
+    before = "\n".join("漢" * 200 for _ in range(60))
+    after = "\n".join("字" * 200 for _ in range(60))
+    async with running(size=size) as run:
+        screen = DiffScreen([Diff("a.txt", before, after)], "an edit")
+        run.app.push_screen(screen)
+        await run.pilot.pause()
+        assert screen.query_one("#diff-body").size.height == len(screen.rows)
+        await run.press(*["down"] * 40)
+        await run.pilot.pause()
+        scroll = screen.query_one("#diff-scroll")
+        assert scroll.scroll_y <= screen.cursor < scroll.scroll_y + scroll.size.height
+        body = screen.query_one("#diff-body")
+        assert body.render_line(screen.cursor).text.startswith(">")
+
+
+def test_every_builtin_theme_gives_a_palette_of_plain_colours() -> None:
+    for name, theme in BUILTIN_THEMES.items():
+        palette = palette_for(theme.to_color_system().generate())
+        for meaning, value in vars(palette).items():
+            assert re.fullmatch(r"#[0-9A-Fa-f]{6}", value), f"{name}: {meaning} is {value}"
+        light_text = Color.parse(palette.fg).brightness > Color.parse(palette.bg).brightness
+        assert light_text is theme.dark, name
+
+
+def test_a_translucent_colour_of_a_theme_is_replaced() -> None:
+    assert palette_for({"surface": "#11223344"}).surface.lower() == CALU_DARK.surface
+    assert palette_for({"surface": "#112233"}).surface == "#112233"
+
+
+@pytest.mark.parametrize("name", ["ansi-dark", "ansi-light"])
+async def test_the_client_draws_with_an_ansi_theme(name: str) -> None:
+    async with running("showcase") as run:
+        await run.type(f"/theme {name}")
+        await run.press("enter")
+        await run.pilot.pause()
+        assert run.app.theme == name
+        assert any("ESCALATE" in line for line in run.transcript)
+        panel(run).focus()
+        await run.press("j")
+        assert "▸" in panel(run).text, "the cursor is drawn with the theme's highlight"
+
+
+async def test_a_click_in_the_panel_acts_once_as_enter_does() -> None:
+    async with running("showcase") as run:
+        posted: list[tuple[str, ...]] = []
+        shown = panel(run)
+        post = shown.post_message
+
+        def record(message: Message) -> bool:
+            """Note what a click posts, without letting the app act on it."""
+            if isinstance(message, Picked):
+                posted.append((message.kind, message.key))
+            elif isinstance(message, PanelList.Act):
+                posted.append((message.kind, message.key, message.pressed))
+            else:
+                return post(message)
+            return True
+
+        shown.post_message = record  # type: ignore[method-assign]
+        entries = shown.entries()
+        assert {"decision", "agent", "queue"} <= {kind for kind, _ in entries}
+        for entry in entries:
+            posted.clear()
+            line = next(i for i, target in sorted(shown._targets.items()) if target == entry)
+            run.app.query_one("#side").scroll_to(y=line, animate=False)
+            await run.pilot.pause()
+            await run.pilot.click(shown, offset=(4, line))
+            await run.pilot.pause()
+            assert posted == [(*entry, "enter")] and shown.cursor == entry
+
+
+async def test_a_click_on_a_queued_message_keeps_the_focus_in_the_panel() -> None:
+    async with running("escalation") as run:
+        entry = next(entry for entry in panel(run).entries() if entry[0] == "queue")
+        line = next(i for i, target in sorted(panel(run)._targets.items()) if target == entry)
+        await run.pilot.click("#panel-lines", offset=(4, line))
+        await run.pilot.pause()
+        assert isinstance(run.app.screen, TextScreen)
+        await run.press("escape")
+        assert run.app.focused is panel(run)
