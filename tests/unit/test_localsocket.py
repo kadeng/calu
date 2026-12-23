@@ -287,3 +287,55 @@ def test_the_kernel_names_the_user_that_listens_on_a_socket(short: Path):
     assert cli._server_peer(short / "nothing.sock") == (None, None)
     # Without a known database the client says why, and reads no store of this user.
     assert StoreAdmin(unavailable="no database known").problem() == "no database known"
+
+
+@pytest.mark.anyio
+async def test_attach_takes_the_running_session_before_the_stopped_ones_that_still_answer(
+    tmp_path: Path, short: Path, monkeypatch
+):
+    """`calu serve` keeps the sessions another one replaced in their directory, and their
+    sockets answer. Seen on 2026-12-22: "2 sessions match", with one running session."""
+    from calu import cli
+
+    outer, inner = tmp_path / "work", tmp_path / "work" / "sub"
+    inner.mkdir(parents=True)
+    root = short / "calu" / "sessions"
+    monkeypatch.setattr(localsocket, "user_root", lambda *args, **kwargs: root)
+    replaced, running, nearer = (localsocket.path_of(name, root) for name in ("aa", "bb", "cc"))
+
+    async def find(directory: Path, hint: str | None = None) -> str | None:
+        """Look for a session from `directory` as `calu attach` does; return its address."""
+        monkeypatch.chdir(directory)
+        found = await anyio.to_thread.run_sync(cli._local_socket_endpoint, hint)
+        return found and found.address
+
+    async with (
+        served(outer, insecure=True) as first,
+        served(outer, insecure=True) as second,
+        served(inner, insecure=True) as third,
+        anyio.create_task_group() as tg,
+    ):
+        for run, path in ((first, replaced), (second, running), (third, nearer)):
+            tg.start_soon(run.server.listen_local, localsocket.bind(path, owner=ME), path)
+        # The first session ran and was stopped; the third one was never started.
+        await first.session.start(tg)
+        await first.session.stop()
+        # Nothing runs: the choice is the user's, except where one session is the nearest.
+        with pytest.raises(cli.CliError, match="2 sessions match"):
+            await find(outer)
+        assert await find(inner) == f"unix:{nearer}"
+
+        await second.session.start(tg)
+        assert await find(outer) == f"unix:{running}"
+        # A stopped session of a nearer directory does not hide the one that runs.
+        assert await find(inner) == f"unix:{running}"
+        # By its id a stopped session is still reached.
+        assert await find(outer, "cc") == f"unix:{nearer}"
+
+        # Two sessions that run in one directory are still a question for the user.
+        await first.session.start(tg)
+        with pytest.raises(cli.CliError, match="2 sessions match"):
+            await find(outer)
+        await first.session.stop()
+        await second.session.stop()
+        tg.cancel_scope.cancel()

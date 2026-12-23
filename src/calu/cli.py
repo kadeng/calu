@@ -155,6 +155,8 @@ from calu.preflight import (
 from calu.protocol.client import (
     RelayTarget,
     RequestFailed,
+    local_sessions,
+    pick_local_sessions,
     probe,
     relay_base,
     relay_call,
@@ -4087,10 +4089,11 @@ def _local_socket_endpoint(hint: str | None) -> Endpoint | None:
                       sessions of this user (D227)
 
     No database and no password are needed. Each socket that is its owner's alone
-    (`calu.localsocket.listed`) is asked who it is (`calu.protocol.client.probe` without a
-    token; a session that wants one refuses and is skipped). The session is picked as
+    (`calu.localsocket.listed`) is asked who it is (`calu.protocol.client.local_sessions`; a
+    session that wants a token refuses and is skipped). The session is picked as
     `_pick_session` picks one: by `hint`, else by the nearest project directory that holds
-    the current directory.
+    the current directory (`pick_local_sessions`). A stopped session, such as one that
+    another session replaced in its directory, is picked without `hint` only if none runs.
 
     Side effects: one short connection to each listed socket; each session logs it. A socket
     that does not answer (its process died) is skipped.
@@ -4115,38 +4118,18 @@ def _local_socket_endpoint(hint: str | None) -> Endpoint | None:
     if not paths:
         return None
 
-    async def ask_all() -> list[tuple[Path, str, str]]:
-        """Ask each socket for its session id and directory.
-
-        Returns:
-            (socket, session id, directory) of each socket that answered.
-        """
-        found: list[tuple[Path, str, str]] = []
-        for path in paths:
-            try:
-                answer = await probe(f"unix:{path}", "", "calu (finding sessions)")
-            except OSError, RequestFailed, ConnectionError, TimeoutError:
-                continue
-            session_id = str(answer.get("calu_session_id") or path.stem)
-            found.append((path, session_id, str(answer.get("workspace") or "")))
-        return found
-
-    found = asyncio.run(ask_all())
-    if hint:
-        chosen = [entry for entry in found if entry[1].startswith(hint)]
-    else:
-        here = Path.cwd().resolve()
-        inside = [entry for entry in found if entry[2] and _inside(here, entry[2])]
-        deepest = max((len(Path(entry[2]).parts) for entry in inside), default=0)
-        chosen = [entry for entry in inside if len(Path(entry[2]).parts) == deepest]
+    found = asyncio.run(local_sessions(paths, "calu (finding sessions)"))
+    chosen = pick_local_sessions(found, hint, Path.cwd().resolve())
     if not chosen:
         return None
     if len(chosen) > 1:
-        lines = "\n".join(f"    {entry[1]}  {entry[2]}" for entry in chosen)
+        lines = "\n".join(f"    {one.session_id}  {one.directory}" for one in chosen)
         raise CliError(f"{len(chosen)} sessions match; name one with --session <id>:\n{lines}")
-    path, session_id, _directory = chosen[0]
-    pid, uid = _server_peer(path)
-    return Endpoint(f"unix:{path}", "", None, session_id, uid, gone=_pid_gone(pid))
+    [session] = chosen
+    pid, uid = _server_peer(session.socket)
+    return Endpoint(
+        f"unix:{session.socket}", "", None, session.session_id, uid, gone=_pid_gone(pid)
+    )
 
 
 def _server_peer(path: Path) -> tuple[int | None, int | None]:
@@ -5032,10 +5015,12 @@ def _through_relay(tried: Endpoint, answer: dict[str, Any], hint: str | None) ->
     """Choose the session a client attaches to through a `calu serve` relay (D242).
 
         --session given     ──► the one session whose id begins with it
-        one session runs    ──► that one
-        several run         ──► on a terminal: the user picks one from a numbered list;
-                                otherwise an error that lists them
-        none runs           ──► an error that says how to start one
+        one session runs    ──► that one, also if the server holds stopped ones beside it
+        several run         ──► on a terminal: the user picks one from a numbered list of all
+                                sessions; otherwise an error that lists them
+        none runs           ──► the stopped session if the server holds one, a choice as
+                                above if it holds several, else an error that says how to
+                                start one
 
     Side effects: one request to the relay (`relay.sessions`); a prompt on the terminal.
 
@@ -5059,6 +5044,8 @@ def _through_relay(tried: Endpoint, answer: dict[str, Any], hint: str | None) ->
     except (OSError, RequestFailed, ConnectionError) as exc:
         raise CliError(f"cannot list the sessions of {target.address}: {exc}") from exc
     sessions = [entry for entry in (listed or {}).get("sessions") or [] if isinstance(entry, dict)]
+    # The server keeps the sessions it stopped, so that `/start` can start them again.
+    running = [e for e in sessions if e.get("state") not in ("stopped", "failed")] or sessions
     lines = [
         f"    {index}. {entry['calu_session_id']}  {entry.get('state')}"
         + (f" · {entry['open_escalations']} open" if entry.get("open_escalations") else "")
@@ -5072,8 +5059,8 @@ def _through_relay(tried: Endpoint, answer: dict[str, Any], hint: str | None) ->
             raise CliError(
                 f"{what} of {who} start with {hint!r}:\n" + ("\n".join(lines) or "    (none)")
             )
-    elif len(sessions) == 1:
-        chosen = sessions
+    elif len(running) == 1:
+        chosen = running
     elif not sessions:
         raise CliError(
             f"no session runs in the `calu serve` of {who} behind {target.address}. Start "

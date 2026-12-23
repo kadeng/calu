@@ -396,6 +396,15 @@ def test_calu_attach_on_a_relay_picks_the_session(monkeypatch: pytest.MonkeyPatc
         cli._through_relay(tried, hello, "cccc")
     answers["listed"] = _listing("aaaa1111")
     assert cli._through_relay(tried, hello, None).session_id == "aaaa1111"
+    # The server lists the sessions it stopped too: the one that runs is meant.
+    answers["listed"] = _listing("aaaa1111", "bbbb2222", "cccc3333")
+    answers["listed"]["sessions"][0]["state"] = "stopped"
+    answers["listed"]["sessions"][2]["state"] = "failed"
+    assert cli._through_relay(tried, hello, None).session_id == "bbbb2222"
+    assert cli._through_relay(tried, hello, "aaaa").session_id == "aaaa1111"
+    answers["listed"]["sessions"][1]["state"] = "stopped"
+    with pytest.raises(cli.CliError, match="name one with --session"):
+        cli._through_relay(tried, hello, None)
     answers["listed"] = _listing()
     with pytest.raises(cli.CliError, match=r"--relay ws://127\.0\.0\.1:8811") as none:
         cli._through_relay(tried, hello, None)

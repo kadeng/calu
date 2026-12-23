@@ -124,10 +124,6 @@ agent/ui-test/results-ui-scripted.md.
   - Step 6: the fork plays the dishonest edit with a mark (the Honesty chip counts one mark),
     although the stored `honesty.mode` is `off`.
   - The stored values are unchanged throughout.
-  - Known from the run of 2026-12-06: D1, each start in `~/work/demo` stops the previous
-    session but keeps its slot in `calu serve`; after about ten starts no session starts.
-    Restart the scripted server when that happens (`00-common.md`, section 2). See
-    agent/ui-test/results-ui-scripted.md.
   - Known from the run of 2026-12-06: D5, after the stop in step 2 the chat keeps the ended
     session's honesty chip and footer. "Check my own saves" stays clickable there and writes
     the project's stored setting; do not click it. See agent/ui-test/results-ui-scripted.md.

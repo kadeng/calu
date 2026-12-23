@@ -86,7 +86,13 @@ from calu.ide.link import Endpoint, SessionLink
 from calu.ide.presets import model_of, presets
 from calu.ide.question import OpenEngine, QuestionDesk, claude_engine
 from calu.ide.reviewview import ReviewView
-from calu.protocol.client import RequestFailed, first_set, probe
+from calu.protocol.client import (
+    LocalSession,
+    RequestFailed,
+    first_set,
+    local_sessions,
+    pick_local_sessions,
+)
 from calu.protocol.messages import PROTOCOL_VERSION
 from calu.session_requests import SessionRequest
 from calu.store.config import ConfigStore
@@ -605,7 +611,7 @@ class Bridge:
             - Through that connection, closes the open escalations of sessions that are
               gone (`herd.sessions`, `herd.close_gone`).
             - Without a database, connects once to each token-free local socket and counts
-              those sessions instead.
+              the running sessions among them instead.
 
         Args:
             params: Unused.
@@ -657,7 +663,7 @@ class Bridge:
             state["problem"] = error.message
             if error.code == NEEDS_PASSWORD and isinstance(error.data, dict):
                 state["needs"] = error.data.get("needs")
-            running = len(await self._socket_sessions())
+            running = sum(one.running for one in await self._socket_sessions())
         return {
             "findings": [finding_json(finding) for finding in [*local, *programs]],
             "database": state,
@@ -1257,14 +1263,14 @@ class Bridge:
         except ConnectionError as error:
             raise RpcError(NOT_ATTACHED, f"the session did not answer: {error}") from error
 
-    async def _socket_sessions(self) -> list[tuple[Path, str, str]]:
+    async def _socket_sessions(self) -> list[LocalSession]:
         """Ask the local sockets that need no token which sessions they belong to.
 
-        Side effects: one short connection per socket; each session logs it. A socket that
-        does not answer, or that wants a token, is left out.
+        Side effects: one short connection per socket; each session logs it.
 
         Returns:
-            (socket, session id, project directory) per answering session.
+            The sessions that answered (`calu.protocol.client.local_sessions`), stopped ones
+            included.
         """
         if os.geteuid() == 0:
             paths = await anyio.to_thread.run_sync(asuser.as_root, localsocket.listed)
@@ -1272,18 +1278,13 @@ class Bridge:
             paths = await anyio.to_thread.run_sync(
                 localsocket.listed, localsocket.user_root(), os.geteuid()
             )
-        found: list[tuple[Path, str, str]] = []
-        for path in paths:
-            try:
-                answer = await probe(f"unix:{path}", "", "calu ide (finding sessions)")
-            except OSError, RequestFailed, ConnectionError, TimeoutError:
-                continue
-            session_id = str(answer.get("calu_session_id") or path.stem)
-            found.append((path, session_id, str(answer.get("workspace") or "")))
-        return found
+        return await local_sessions(paths, "calu ide (finding sessions)")
 
     async def _find(self, hint: str | None, password: str | None) -> Endpoint:
         """Find the session `ide.attach` means: through a local socket, else the database.
+
+        A stopped session whose socket still answers is found by `hint`, and without it only
+        if none runs (`calu.protocol.client.pick_local_sessions`).
 
         Side effects: connects once to each token-free local socket (each session logs
         that); through the database it closes the open escalations of gone sessions
@@ -1299,26 +1300,19 @@ class Bridge:
         Raises:
             RpcError: `NO_SESSION`, `SEVERAL_SESSIONS`, `NEEDS_PASSWORD` or `NO_DATABASE`.
         """
-        found = await self._socket_sessions()
-        if hint:
-            chosen = [entry for entry in found if entry[1].startswith(hint)]
-        else:
-            inside = [
-                entry
-                for entry in found
-                if entry[2] and self.workspace.is_relative_to(Path(entry[2]))
-            ]
-            deepest = max((len(Path(entry[2]).parts) for entry in inside), default=0)
-            chosen = [entry for entry in inside if len(Path(entry[2]).parts) == deepest]
+        chosen = pick_local_sessions(await self._socket_sessions(), hint, self.workspace)
         if len(chosen) > 1:
             raise RpcError(
                 SEVERAL_SESSIONS,
                 f"{len(chosen)} sessions match; name one by its id",
-                {"sessions": [{"id": entry[1], "directory": entry[2]} for entry in chosen]},
+                {
+                    "sessions": [
+                        {"id": one.session_id, "directory": one.directory} for one in chosen
+                    ]
+                },
             )
         if chosen:
-            path, session_id, _directory = chosen[0]
-            return Endpoint(f"unix:{path}", "", None, session_id)
+            return Endpoint(f"unix:{chosen[0].socket}", "", None, chosen[0].session_id)
 
         async def work(db: Db) -> Endpoint:
             """Pick the session and mint a token for it.

@@ -3950,8 +3950,9 @@ calu start ~/src/other --no-attach                  # another directory; attach 
   in a new session in the folder. Either way, the session that took over stops. calu never
   resumes a stopped session by itself. An editor that reattaches by itself, for example
   after a reload, attaches to the session that runs in its folder instead. Choosing the
-  stopped session in the editor resumes it. The rule counts the calu sessions of this server only. A subagent's worktree
-  is another directory. Other servers, other hosts and plain Claude Code are not affected.
+  stopped session in the editor resumes it. `calu attach` in the directory takes the session
+  that runs there, too. The rule counts the calu sessions of this server only. A subagent's
+  worktree is another directory. Other servers, other hosts and plain Claude Code are not affected.
   The setting `serve.one_session_per_directory` switches the rule off, per project or
   globally ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)).
 
