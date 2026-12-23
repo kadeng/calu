@@ -17,6 +17,9 @@ With `FAKECALU_SCRIPT=<file>` every session plays that script instead (JSON as
 `calu.harness.adapters.fake.runner.FakeScript.load` reads it), for a test that needs its own
 steps, such as a command whose `"writes"` create files in the project.
 
+With `FAKECALU_AGENTS=real` only the checker models are fake, and each session runs on the
+agent that the settings or `--harness` name.
+
 `--sudo` is not passed on to a fake: calu's `--sudo` runs the `calu` of its installation
 again. The same command line is `sudo fakecalu serve --user "$USER" --from-sudo`, which is what
 `calu serve --sudo` builds (`calu.asuser.sudo_command`).
@@ -48,6 +51,10 @@ SCRIPT_ENV = "FAKECALU_SCRIPT"
 """Environment variable that names a script file every session plays."""
 
 
+AGENTS_ENV = "FAKECALU_AGENTS"
+"""Environment variable that keeps the real agents when it is "real"."""
+
+
 def make_runner(spec: SessionSpec) -> FakeRunner:
     """Create the scripted runner of one session for `FakeHarness`.
 
@@ -73,7 +80,8 @@ def main() -> int:
     Returns:
         The exit code of `calu.cli.main`.
     """
-    fakes = {"harness": FakeHarness(make_runner), "checker_models": fake_models()}
+    scripted = None if os.environ.get(AGENTS_ENV) == "real" else FakeHarness(make_runner)
+    fakes = {"harness": scripted, "checker_models": fake_models()}
     calu.cli.serve_sessions = functools.partial(serve, **fakes)
     calu.cli.run_session = functools.partial(run_session, **fakes)
     return calu.cli.main()

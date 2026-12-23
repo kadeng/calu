@@ -7,13 +7,10 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field
 
 from calu.configbase import (
-    _VARIABLE_NAME,
-    CALU_SECRET_ENV,
     DEFAULT_DENY_READ,
-    PROVIDER_KEYS,
     AgentConfig,
     ConfigModel,
     Effort,
@@ -359,48 +356,6 @@ class ClaudeConfig(AgentConfig):
     names it instead."""
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     """Isolation of Bash commands by Claude Code's own sandbox."""
-    pass_env: list[str] = Field(default_factory=list)
-    """Further environment variables, by name, that Claude Code gets from calu's own
-    environment when it runs as another user (`--sudo`, `--user`), e.g. `CALU_TEST_DSN`. Such
-    a Claude Code starts with an environment built from an empty one (PATH, locale, proxies,
-    `ANTHROPIC_*`, `CLAUDE_*` and a few more). Every name listed here is added to it, with the
-    value calu's process has at the session start. A name that is not set there is left out;
-    sudo itself drops most variables before calu starts, so `--sudo` needs
-    `sudo --preserve-env=NAME calu run --user "$USER"` instead. Without `--sudo` or `--user`
-    Claude Code inherits calu's environment anyway, and the list changes nothing. Names
-    only, no patterns. Refused: the checkers' provider keys (`PROVIDER_KEYS`), calu's own
-    secret variables (`CALU_SECRET_ENV`), and, at the session start, every name calu hides
-    from Claude Code (`hidden_env`, the names of calu's env file). Add or remove single names
-    with `calu config add|remove claude.pass_env <NAME>`."""
-
-    @field_validator("pass_env")
-    @classmethod
-    def _passable_names(cls, names: list[str]) -> list[str]:
-        """Accept only plain variable names that are not secrets of calu or of the checkers.
-
-        Args:
-            names: The configured entries.
-
-        Returns:
-            The entries, unchanged.
-
-        Raises:
-            ValueError: If an entry is not a plain variable name (letters, digits and "_",
-                not starting with a digit; so no pattern such as `CALU_*`), or names a
-                provider key of the checkers or a secret variable of calu.
-        """
-        for name in names:
-            if not _VARIABLE_NAME.fullmatch(name):
-                raise ValueError(
-                    f"claude.pass_env holds names of environment variables, and {name!r} is "
-                    'not one: letters, digits and "_", not starting with a digit, no pattern'
-                )
-            if name in PROVIDER_KEYS or name in CALU_SECRET_ENV:
-                raise ValueError(
-                    f"claude.pass_env cannot pass {name} to Claude Code: calu keeps it from "
-                    "Claude Code, because it holds a secret of the checkers or of calu"
-                )
-        return names
 
 
 CLAUDE_PATH_ENV = "CALU_CLAUDE_PATH"

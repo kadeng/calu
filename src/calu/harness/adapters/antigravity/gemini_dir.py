@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from calu import asuser
 from calu.plugins import HONESTY as HONESTY_PLUGIN
 from calu.plugins import plugin_dir
 
@@ -42,7 +43,8 @@ def default_gemini_dir() -> Path:
     """Return calu's directory for `agy` below the user's state directory.
 
     Returns:
-        `$XDG_STATE_HOME/calu/antigravity`, by default `~/.local/state/calu/antigravity`.
+        `$XDG_STATE_HOME/calu/antigravity`, by default `~/.local/state/calu/antigravity`. With
+        calu as root for a user that is below `calu.asuser.state_home`.
     """
     state = os.environ.get("XDG_STATE_HOME")
     base = Path(state).expanduser() if state else Path.home() / ".local" / "state"
@@ -53,12 +55,12 @@ def user_login(home: Path | None = None) -> Path | None:
     """Find the login file that `agy login` wrote.
 
     Args:
-        home: The user's home directory; None uses `Path.home()`.
+        home: The user's home directory; None uses `calu.asuser.home()`.
 
     Returns:
         The first of `TOKEN_FILES` that exists in `~/.gemini/antigravity-cli`, or None.
     """
-    directory = (home or Path.home()) / ".gemini" / "antigravity-cli"
+    directory = (home or asuser.home()) / ".gemini" / "antigravity-cli"
     return next((directory / name for name in TOKEN_FILES if (directory / name).exists()), None)
 
 
@@ -131,12 +133,12 @@ def prepare_gemini_dir(
     Args:
         directory: The directory, which may start with "~"; None uses `default_gemini_dir()`.
         hook_command: Shell command of the hooks; None uses `default_hook_command()`.
-        home: The user's home directory, where the login is; None uses `Path.home()`.
+        home: The user's home directory, where the login is; None uses `calu.asuser.home()`.
 
     Returns:
         The directory.
     """
-    root = default_gemini_dir() if directory is None else directory.expanduser()
+    root = default_gemini_dir() if directory is None else asuser.expanduser(str(directory))
     cli_dir, config_dir = root / "antigravity-cli", root / "config"
     for each in (root, cli_dir, config_dir, config_dir / "skills"):
         each.mkdir(parents=True, exist_ok=True)

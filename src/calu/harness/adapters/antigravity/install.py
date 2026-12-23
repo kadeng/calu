@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from pathlib import Path
+
+from calu import asuser
 
 TESTED_VERSION_PREFIXES: tuple[str, ...] = ("1.6.",)
 """`agy --version` prefixes tested with this adapter."""
@@ -14,18 +15,21 @@ def agy_cli_path(configured: str | None = None) -> str:
     """Locate the `agy` executable on this machine.
 
     Args:
-        configured: Optional explicit path from `antigravity.cli_path`.
+        configured: Optional explicit path from `antigravity.cli_path`; `~` is the home of the
+            user the agent runs as.
 
     Returns:
-        Resolved path to `agy`, or `"agy"` if not found on `PATH`.
+        The configured path; else the `agy` on `PATH`; else `~/.local/bin/agy`, where its
+        installer puts it and where sudo's `PATH` does not look; `"agy"` if there is none.
     """
     if configured:
-        return str(Path(configured).expanduser())
-    return shutil.which("agy") or "agy"
+        return str(asuser.expanduser(configured))
+    installed = asuser.home() / ".local" / "bin" / "agy"
+    return shutil.which("agy") or (str(installed) if installed.is_file() else "agy")
 
 
 def agy_version(executable: str) -> str | None:
-    """Ask `agy --version`, for at most ten seconds.
+    """Ask `agy --version`, for at most ten seconds, as the user the agent runs as.
 
     Args:
         executable: Path to `agy` (`agy_cli_path`).
@@ -35,7 +39,12 @@ def agy_version(executable: str) -> str | None:
     """
     try:
         done = subprocess.run(
-            [executable, "--version"], capture_output=True, text=True, timeout=10, check=True
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+            **asuser.child(),
         )
     except OSError, subprocess.SubprocessError:
         return None

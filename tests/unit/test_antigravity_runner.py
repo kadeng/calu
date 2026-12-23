@@ -14,12 +14,16 @@ from typing import Any
 import anyio
 import pytest
 
+from calu import asuser
 from calu.checkers.model import Step
 from calu.config import Config
 from calu.harness import registry as harness_registry
 from calu.harness.adapters.antigravity import acp_runner
 from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
 from calu.harness.adapters.antigravity.config import AntigravityConfig
+from calu.harness.adapters.antigravity.gemini_dir import TOKEN_FILES, prepare_gemini_dir
+from calu.harness.adapters.antigravity.harness import ANTIGRAVITY_HARNESS as HARNESS
+from calu.harness.adapters.antigravity.install import agy_cli_path
 from calu.harness.api import (
     NOT_FROM_USER,
     Fork,
@@ -30,6 +34,7 @@ from calu.harness.api import (
     SideQuestionFailed,
     StartRefused,
 )
+from calu.launch import RunAs
 from calu.protocol.messages import (
     AgentsUpdate,
     AssistantText,
@@ -469,6 +474,39 @@ async def test_the_environment_and_the_prompt_the_program_gets(
     assert (env["ANTHROPIC_API_KEY"], env["MY_SECRET"]) == ("", "")
     append = {"systemPrompt": {"append": "the briefing"}}
     assert seen["session/new"]["_meta"] == {"antigravity": append}
+
+
+async def test_a_hidden_variable_in_pass_env_refuses_the_start(tmp_path: Path) -> None:
+    """The same as for Claude Code: calu says so instead of leaving the variable out."""
+    config = AntigravityConfig(pass_env=["CALU_TEST_DSN", "XAI_API_KEY"])
+    runner = AntigravityRunner(tmp_path, config, hidden_env=frozenset({"XAI_API_KEY"}))
+    with pytest.raises(StartRefused, match=r"config remove antigravity\.pass_env XAI_API_KEY"):
+        await runner.run(Gate(), _ignore)
+
+
+def test_as_root_agy_and_its_login_are_those_of_the_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sudo's PATH has no `~/.local/bin`, and `Path.home()` is root's home."""
+    root, ada = tmp_path / "root", tmp_path / "ada"
+    for home in (root, ada):
+        login = home / ".gemini" / "antigravity-cli" / TOKEN_FILES[0]
+        login.parent.mkdir(parents=True)
+        login.write_text(home.name)
+    program = ada / ".local" / "bin" / "agy"
+    program.parent.mkdir(parents=True)
+    program.touch()
+    monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert agy_cli_path() == "agy"
+    assert "Run `agy login`" in HARNESS.login_hint("You are not logged in", Config())
+    monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(ada)))
+    assert agy_cli_path() == str(program)
+    assert agy_cli_path("~/other/agy") == str(ada / "other" / "agy")
+    directory = prepare_gemini_dir(tmp_path / "own")
+    assert (directory / "antigravity-cli" / TOKEN_FILES[1]).read_text() == "ada"
+    advice = HARNESS.login_hint("You are not logged in", Config())
+    assert f"sudo -u '#1000' env HOME={ada} {program} login" in advice
 
 
 def test_the_harness_is_registered(tmp_path: Path) -> None:

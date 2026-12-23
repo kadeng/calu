@@ -14,7 +14,8 @@ command, as `agy` 1.6.1 does. What `agy` does was measured on 2026-12-21
     a subagent     has a conversation id of its own; its calls are `<conversation>:<call>` in
                    ACP; a Stop hook runs when it is done
 
-Usage: `python fake_acp_server.py SCRIPT.json`. The script:
+Usage: `python fake_acp_server.py SCRIPT.json [acp --gemini-dir DIR]`. With the second part, which
+is how calu starts `agy`, the hook command is the one in `DIR/config/hooks.json`. The script:
 
     {"session_id": "root", "version": "1.6.1", "models": ["low", "neon"], "levels": ["low"],
      "exit_after_open": false,
@@ -50,10 +51,17 @@ from typing import Any
 HOOK = [sys.executable, "-I", "-m", "calu.harness.adapters.antigravity.hook"]
 
 
+def hook_of(gemini_dir: Path) -> list[str]:
+    """Read the hook command that calu wrote into its directory for `agy`."""
+    (hooks,) = json.loads((gemini_dir / "config" / "hooks.json").read_text("utf-8")).values()
+    return ["/bin/sh", "-c", hooks["PreToolUse"][0]["hooks"][0]["command"]]
+
+
 class Server:
     """One `agy acp` process."""
 
-    def __init__(self, script: dict[str, Any]) -> None:
+    def __init__(self, script: dict[str, Any], hook: list[str]) -> None:
+        self.command = hook
         self.session_id = str(script.get("session_id", "agy-scripted-1"))
         self.version = str(script.get("version", "1.6.1"))
         self.models = list(script.get("models", ["gemini-4-hydrogen-low"]))
@@ -101,7 +109,7 @@ class Server:
             **fields,
         }
         with subprocess.Popen(
-            HOOK, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
         ) as process:
             assert process.stdin is not None and process.stdout is not None
             process.stdin.write(json.dumps(payload))
@@ -277,4 +285,5 @@ class Server:
 
 
 if __name__ == "__main__":
-    Server(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))).serve()
+    hook = hook_of(Path(sys.argv[4])) if sys.argv[2:4] == ["acp", "--gemini-dir"] else HOOK
+    Server(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")), hook).serve()

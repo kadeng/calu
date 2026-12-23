@@ -37,6 +37,7 @@ from typing import Any, Literal, NoReturn
 import anyio
 from anyio.abc import ByteReceiveStream, Process
 
+from calu import asuser
 from calu.acp.peer import Peer
 from calu.checkers.model import Step
 from calu.harness.adapters.antigravity.config import AntigravityConfig
@@ -57,6 +58,7 @@ from calu.harness.api.runner import (
     ToolGate,
     UsageReport,
     Verdict,
+    refuse_hidden_names,
 )
 from calu.harness.api.tools import ToolKind
 from calu.paths import INSIDE_SESSION_ENV
@@ -88,6 +90,7 @@ ANTIGRAVITY_CAPABILITIES = Capabilities(
     images=True,
     partial_text=True,
     thinking=True,
+    run_as_user=True,
 )
 """Baseline capabilities of `AntigravityRunner`. The models are known once a session is open."""
 
@@ -96,6 +99,10 @@ GATE_MARGIN_S = 3600
 
 CHECKER_KEY = "ANTHROPIC_API_KEY"
 """The checkers' key, hidden from `agy` also when it comes from calu's own environment."""
+
+AGY_KEEP = ("AGY_*", "ANTIGRAVITY_*", "CALU_AGY_HOOK_*", INSIDE_SESSION_ENV)
+"""The variables `agy` keeps as another user, besides `calu.launch.BASE_KEEP`: its own
+settings, and what calu sets for it and its hook command."""
 
 STDERR_LINES = 20
 """How many of the last lines `agy` wrote to stderr are named when it ends by itself."""
@@ -376,10 +383,12 @@ class AntigravityRunner:
             raise
 
     async def _start_process(self, hook_env: dict[str, str]) -> Process:
-        """Prepare calu's directory for `agy` and start it.
+        """Prepare calu's directory for `agy` and start it, as the user the agent runs as.
 
         Side effects: writes the directory (`prepare_gemini_dir`); starts the process in the
-        project directory, with `_hidden_env` blanked.
+        project directory, with `_hidden_env` blanked. When calu runs as root for a user, the
+        process gets only the variables that `AGY_KEEP` and `antigravity.pass_env` name, and
+        the `PATH` of the user's login shell (`calu.asuser.agent`).
 
         Args:
             hook_env: The variables that tell the hook command where calu listens.
@@ -388,8 +397,11 @@ class AntigravityRunner:
             The process.
 
         Raises:
-            StartRefused: If the program cannot be started.
+            StartRefused: If the program cannot be started, or `antigravity.pass_env` names a
+                hidden variable.
         """
+        passed = self._config.pass_env
+        refuse_hidden_names("antigravity", passed, self._hidden_env)
         argv = self._command
         if argv is None:
             own = self._config.gemini_dir
@@ -399,9 +411,11 @@ class AntigravityRunner:
             argv = [agy_cli_path(self._config.cli_path), "acp", "--gemini-dir", str(directory)]
             if self._config.sandbox:
                 argv.append("--sandbox")
-        env = {**os.environ, **dict.fromkeys(self._hidden_env, ""), INSIDE_SESSION_ENV: "1"}
+        hidden = dict.fromkeys(self._hidden_env, "")
+        env = {**os.environ, **hidden, **hook_env, INSIDE_SESSION_ENV: "1"}
+        started = await anyio.to_thread.run_sync(asuser.agent, env, (*AGY_KEEP, *passed))
         try:
-            return await anyio.open_process(argv, cwd=self._workspace, env={**env, **hook_env})
+            return await anyio.open_process(argv, cwd=self._workspace, **started)
         except OSError as exc:
             raise StartRefused(f"could not start Antigravity CLI ({argv[0]}): {exc}") from exc
 
@@ -996,7 +1010,7 @@ class AntigravityRunner:
         return self._context_usage
 
     async def usage_report(self) -> UsageReport:
-        """Ask `agy usage --json` for the account's limits; starts no turn.
+        """Ask `agy usage --json` for the limits of the user's account; starts no turn.
 
         Returns:
             The text of its answer, or why there is none.
@@ -1010,7 +1024,14 @@ class AntigravityRunner:
             """
             argv = [agy_cli_path(self._config.cli_path), "usage", "--json"]
             try:
-                done = subprocess.run(argv, capture_output=True, text=True, timeout=15, check=True)
+                done = subprocess.run(
+                    argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=True,
+                    **asuser.child(),
+                )
                 return UsageReport(text=str(json.loads(done.stdout)["response"]).strip())
             except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
                 return UsageReport(problem=f"`agy usage --json` gave no answer: {exc}")

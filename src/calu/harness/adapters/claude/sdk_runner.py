@@ -87,6 +87,7 @@ from calu.harness.api.runner import (
     UsageReport,
     Verdict,
     joined_run,
+    refuse_hidden_names,
 )
 from calu.launch import LAUNCH_ENV, RunAs, claude_path, launcher_path
 from calu.markdown import fence
@@ -548,13 +549,7 @@ class SdkRunner:
         blockers = self._sandbox_blockers()
         if blockers:
             raise StartRefused(" ".join(blockers))
-        hidden = sorted(set(self.config.pass_env) & self.hidden_env)
-        if hidden:
-            raise StartRefused(
-                f"claude.pass_env names {', '.join(hidden)}, which calu hides from Claude Code "
-                "(a checker key, a name of calu's env file or of hidden_env); remove it with "
-                f"`calu config remove claude.pass_env {hidden[0]}`"
-            )
+        refuse_hidden_names("claude", self.config.pass_env, self.hidden_env)
         with anyio.CancelScope() as scope:
             self._cancel = scope
             if self._stop_requested:

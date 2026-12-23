@@ -74,7 +74,12 @@ class BriefingTerms:
 
 @dataclass(frozen=True)
 class SessionSpec:
-    """Parameters needed by `Harness.runner` to construct one `Runner` instance."""
+    """Parameters needed by `Harness.runner` to construct one `Runner` instance.
+
+    `run_as` is the user the agent runs as while calu is root, or None. The process has switched
+    to that user already (`calu.asuser.enter`), so a runner that starts its programs with
+    `calu.asuser.agent` needs nothing more.
+    """
 
     workspace: Path
     config: Config

@@ -33,7 +33,7 @@ LAUNCH_ENV = "CALU_LAUNCH"
 SCRIPT = "calu-claude"
 """Name of the launcher's console script (`pyproject.toml`, `[project.scripts]`)."""
 
-DEFAULT_KEEP = (
+BASE_KEEP = (
     "PATH",
     "LANG",
     "LC_*",
@@ -50,15 +50,21 @@ DEFAULT_KEEP = (
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "NODE_EXTRA_CA_CERTS",
+)
+"""Environment variables every program started as the user keeps, as shell patterns: path,
+locale, terminal, proxies and certificates."""
+
+DEFAULT_KEEP = (
+    *BASE_KEEP,
     "ANTHROPIC_*",
     "CLAUDE_*",
     "CALU_INSIDE_SESSION",
     "TRACEPARENT",
     "TRACESTATE",
 )
-"""Environment variables Claude Code keeps, as shell patterns: what a program needs to run
-(path, locale, proxy, certificates), Claude Code's own settings and login variables, and what
-the Agent SDK and calu set for it. Everything else of calu's environment is dropped, among it
+"""Environment variables Claude Code keeps: `BASE_KEEP`, Claude Code's own settings and login
+variables, and what the Agent SDK and calu set for it. Everything else of calu's environment is
+dropped, among it
 database, AWS and `SUDO_*` variables and the checker keys except `ANTHROPIC_API_KEY`. The
 patterns `ANTHROPIC_*` and `CLAUDE_*` keep every variable of those names. So
 `ANTHROPIC_API_KEY`, the Anthropic checker key, reaches Claude Code when calu's environment has

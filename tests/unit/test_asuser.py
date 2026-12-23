@@ -12,6 +12,7 @@ import argparse
 import getpass
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -98,6 +99,74 @@ def test_a_tilde_is_the_home_of_the_user_calu_works_for(monkeypatch):
         assert asuser.expanduser("~/x") == Path(home) / "x"
         assert {text: asuser.expanduser(text) for text in others} == others
         monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home="/home/ada"))
+
+
+def played_shell(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str) -> None:
+    """Switch to a user whose login shell is a script, without root.
+
+    Args:
+        monkeypatch: Replaces the user, the user database and the start as another user.
+        tmp_path: Where the script is written; also the user's home.
+        script: The shell's lines.
+    """
+    shell = tmp_path / "shell"
+    shell.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    shell.chmod(0o755)
+    monkeypatch.setattr(asuser, "_active", RunAs(uid=1, gid=1, home=str(tmp_path), user="ada"))
+    monkeypatch.setattr(asuser.pwd, "getpwnam", lambda name: SimpleNamespace(pw_shell=str(shell)))
+    real = asuser.child
+    monkeypatch.setattr(
+        asuser, "child", lambda env=None, keep=asuser.CHILD_KEEP: {"env": real(env, keep)["env"]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("script", "path"),
+    [
+        ('PATH="$HOME/my bin:/usr/bin"; echo welcome; eval "$2"', "{home}/my bin:/usr/bin"),
+        ("echo this account is not available; exit 1", None),
+        ("exec sleep 30", None),
+        ("exit 0", None),
+    ],
+    ids=["a profile that prints", "no login", "a shell that hangs", "no answer"],
+)
+def test_the_path_comes_from_the_users_login_shell(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str, path: str | None
+):
+    """A shell that gives none costs at most `LOGIN_SHELL_S`, and calu's own PATH stays."""
+    monkeypatch.setattr(asuser, "LOGIN_SHELL_S", 0.5)
+    played_shell(monkeypatch, tmp_path, script)
+    expected = None if path is None else path.format(home=tmp_path)
+    assert asuser.login_path() == expected
+    started = asuser.agent({"PATH": "/usr/sbin:/usr/bin"})["env"]
+    assert started["PATH"] == (expected or "/usr/sbin:/usr/bin")
+
+
+def test_an_agent_gets_its_own_variables_and_no_others(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Before the switch it gets the environment as it is; after it, what `keep` names."""
+    given = {
+        "PATH": "/usr/bin",
+        "LANG": "C.UTF-8",
+        "AGY_ACCOUNT": "work",
+        "CALU_TEST_DSN": "postgresql://localhost/test",
+        "PGPASSWORD": "secret",
+        "GEMINI_API_KEY": "secret",
+        "MY_SECRET": "",
+        "HOME": "/root",
+    }
+    assert asuser.agent(given, ("AGY_*",)) == {"env": given}
+    played_shell(monkeypatch, tmp_path, "exit 1")
+    assert asuser.agent(given, ("AGY_*", "CALU_TEST_DSN", "GEMINI_*", "MY_SECRET"))["env"] == {
+        "PATH": "/usr/bin",
+        "LANG": "C.UTF-8",
+        "AGY_ACCOUNT": "work",
+        "CALU_TEST_DSN": "postgresql://localhost/test",
+        "HOME": str(tmp_path),
+        "USER": "ada",
+        "LOGNAME": "ada",
+    }
 
 
 def test_no_provider_key_reaches_a_program_started_as_the_user(monkeypatch):

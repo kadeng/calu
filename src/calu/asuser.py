@@ -1,8 +1,8 @@
 """calu as root, everything it does in the project as the unprivileged user.
 
-See agent/records/PLAN.md D206.
+See agent/records/PLAN.md D206 and D363.
 
-When calu runs as root and Claude Code as another user, the project directory belongs to that
+When calu runs as root and the coding agent as another user, the project directory belongs to that
 user. Whatever calu itself does there must not carry root's rights: git runs programs a
 repository configures, and a symbolic link in the project can point at a file only root may
 read. Three things take care of that, all set up by `enter`:
@@ -13,7 +13,9 @@ read. Three things take care of that, all set up by `enter`:
                                         `archive/spikes`)
     programs calu starts (git, ...)  ── uid, gid, groups and an environment built for the
                                         user (`child`)
-    Claude Code                      ── calu's launcher (`calu.launch`)
+    Claude Code                      ── calu's launcher (`calu.launch`), because the Agent SDK
+                                        starts it and not calu
+    another agent and its commands   ── the same as for git, with more variables (`agent`)
 
 The process itself stays root: the user can neither signal nor trace it, nor read its memory.
 What calu keeps for the user outside the project (snapshots, and Claude Code's state for a
@@ -25,6 +27,7 @@ import errno
 import os
 import pwd
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -32,40 +35,25 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from calu.launch import RunAs, environment
+from calu.launch import BASE_KEEP, RunAs, environment
 
 STATE_ROOT = Path("/var/lib/calu")
 """Below it: `claude/<uid>`, the home calu gives Claude Code for a uid without one, and
 `state/<uid>`, calu's own state for that user (the snapshots of the project)."""
 
-CHILD_KEEP = (
-    "PATH",
-    "LANG",
-    "LC_*",
-    "TZ",
-    "TERM",
-    "COLORTERM",
-    "PWD",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "NODE_EXTRA_CA_CERTS",
-    "GIT_*",
-)
+CHILD_KEEP = (*BASE_KEEP, "GIT_*")
 """Environment variables a program calu starts as the user keeps, as shell patterns: what git
-and calu's helper programs need to run (path, locale, terminal, proxies, certificates, git's
-own settings). Unlike Claude Code's `calu.launch.DEFAULT_KEEP`, it keeps no `ANTHROPIC_*` or
+and calu's helper programs need to run (`calu.launch.BASE_KEEP`) and git's own settings.
+Unlike Claude Code's `calu.launch.DEFAULT_KEEP`, it keeps no `ANTHROPIC_*` or
 `CLAUDE_*` variable. Git runs hooks, filters and an fsmonitor that the project configures, and
 Claude can write those. So no key of a model provider may reach these programs."""
 
 SYS_SETGROUPS = {"x86_64": 116, "aarch64": 159}
 """Number of the `setgroups` system call per machine type. The C library's `setgroups` changes
 every thread of the process; the system call changes the calling thread only."""
+
+LOGIN_SHELL_S = 5.0
+"""How long the user's login shell may take to say its `PATH` (`login_path`)."""
 
 _active: RunAs | None = None
 
@@ -382,6 +370,56 @@ def child(env: Mapping[str, str] | None = None, keep: Sequence[str] = CHILD_KEEP
         "extra_groups": list(_active.groups),
         "env": built,
     }
+
+
+def login_path() -> str | None:
+    """Ask the login shell of the user calu works for for its `PATH`.
+
+    sudo gives root a `PATH` of the system's directories only. The programs in the user's home
+    (`~/.local/bin`, a rustup's) are not on it, and an agent needs them.
+
+    Side effect: starts the shell once, as the user, which runs the user's profile.
+
+    Returns:
+        The `PATH`. None if nobody was switched to, for a uid without a name, and if the shell
+        gave none within `LOGIN_SHELL_S`.
+    """
+    if _active is None or _active.user is None:
+        return None
+    try:
+        done = subprocess.run(
+            [pwd.getpwnam(_active.user).pw_shell or "/bin/sh", "-lc", "printenv PATH"],
+            cwd=_active.home,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=LOGIN_SHELL_S,
+            check=True,
+            **child(),
+        )
+    except KeyError, OSError, ValueError, subprocess.SubprocessError:
+        return None
+    # A profile may print something of its own before.
+    return next(iter(done.stdout.splitlines()[-1:]), None) or None
+
+
+def agent(env: Mapping[str, str], keep: Sequence[str] = ()) -> dict[str, Any]:
+    """Return the keyword arguments that start a coding agent, or a command of one.
+
+    Side effect: that of `login_path`; it can block for `LOGIN_SHELL_S`.
+
+    Args:
+        env: The environment the program is to have. An empty value hides a variable.
+        keep: Shell patterns of the variables it keeps after `enter`, besides `BASE_KEEP`.
+
+    Returns:
+        As `child`. After `enter`, `PATH` is the one of the user's login shell if that gave
+        one.
+    """
+    if _active is None:
+        return child(env)
+    path = login_path()
+    return child({**env, **({"PATH": path} if path else {})}, (*BASE_KEEP, *keep))
 
 
 SYSTEM_CONFIG = "/etc"

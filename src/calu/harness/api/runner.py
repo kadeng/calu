@@ -10,7 +10,7 @@ Adapters implement `Runner` (`calu.harness.adapters.claude.sdk_runner.SdkRunner`
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -131,6 +131,26 @@ class StartRefused(Exception):
     The message says what was found and what to do about it. Nothing was started: no agent
     process runs, and no step was taken.
     """
+
+
+def refuse_hidden_names(section: str, names: Sequence[str], hidden: Collection[str]) -> None:
+    """Refuse a start whose `pass_env` names a variable that calu hides from the agent.
+
+    Args:
+        section: The agent's section of the configuration, for example "antigravity".
+        names: Its `pass_env`.
+        hidden: The names calu hides (`SessionSpec.hidden_env`).
+
+    Raises:
+        StartRefused: If a name is in both.
+    """
+    both = sorted(set(names) & set(hidden))
+    if both:
+        raise StartRefused(
+            f"{section}.pass_env names {', '.join(both)}, which calu hides from the agent "
+            "(a checker key, a name of calu's env file or of hidden_env); remove it with "
+            f"`calu config remove {section}.pass_env {both[0]}`"
+        )
 
 
 Priority = Literal["next", "later"]

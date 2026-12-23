@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from calu import asuser
 from calu.config import Config
 from calu.harness.adapters.antigravity.acp_runner import (
     ANTIGRAVITY_CAPABILITIES,
@@ -27,6 +29,26 @@ from calu.harness.api.runner import Runner
 from calu.harness.api.settings import SettingsBridge
 from calu.harness.api.tools import ToolVocabulary
 from calu.reporting import system_prompt_part
+
+
+def _login_advice(config: Config) -> str:
+    """Say how to sign in as the user the agent runs as.
+
+    Args:
+        config: Session configuration.
+
+    Returns:
+        One sentence with the command. With calu as root it is one that root can run for the
+        user, because `agy` looks for the login in that user's home.
+    """
+    run_as = asuser.active()
+    if run_as is None:
+        return "Run `agy login` in a terminal."
+    program = shlex.quote(agy_cli_path(config.antigravity.cli_path))
+    return (
+        f"Run `sudo -u '#{run_as.uid}' env HOME={shlex.quote(run_as.home)} {program} login` in "
+        "a terminal."
+    )
 
 
 class AntigravityHarness:
@@ -104,10 +126,9 @@ class AntigravityHarness:
         Returns:
             Warning text if `text` indicates missing `agy` login, else `""`.
         """
-        _ = config
         lowered = text.lower()
         if any(sign in lowered for sign in ("agy login", "not logged in", "unauthenticated")):
-            return "Antigravity CLI is not signed in. Run `agy login` in a terminal and restart."
+            return f"Antigravity CLI is not signed in. {_login_advice(config)} Then restart."
         return ""
 
     def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
@@ -131,7 +152,7 @@ class AntigravityHarness:
                 f"Antigravity CLI {version} is not a version calu runs (it runs {tested})."
             )
         if user_login() is None:
-            found.append("Antigravity CLI has no login; run `agy login`.")
+            found.append(f"Antigravity CLI has no login. {_login_advice(config)}")
         return found
 
     def start_warnings(
