@@ -21,8 +21,8 @@ Ollama.
   you write. On Claude Code they work alongside auto mode. Antigravity CLI and Pydantic AI
   have no such second judge in a Calu session, so there the checkers also stop what is
   dangerous by itself.
-- **Code honesty enforcement** keeps names and API docs truthful. Calu checks that each
-  function does what its name and docstring say, with no hidden side effects. Because
+- **Code honesty enforcement** makes the code API documentation trustworthy. Calu can ensure
+  that each function does what it says and says what it does, no surprises allowed. Because
   changing a function can invalidate callers' docs, we're also building
   [Codalu](lib/codalu/README.md) to find callers of a changed unit and speed up
   [code honesty](CODE_HONESTY_EXPLAINER.md) reviews (usable standalone too).
