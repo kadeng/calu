@@ -27,7 +27,12 @@ def units(text: str, *binds: str) -> dict[str, UnitText]:
     starts = [number for number, line in enumerate(lines, start=1) if line.startswith("def ")]
     ends = [*(start - 1 for start in starts[1:]), len(lines)]
     outline = [
-        OutlineUnit(lines[start - 1][4:].split("(")[0], start, end)
+        OutlineUnit(
+            lines[start - 1][4:].split("(")[0],
+            start,
+            end,
+            doc="".join("\n".join(lines[start - 1 : end]).split('"""')[1:2]),
+        )
         for start, end in zip(starts, ends, strict=True)
     ]
     return own_texts(text, [OutlineUnit(TOP, 0, 0, binds=frozenset(binds)), *outline])
@@ -171,6 +176,23 @@ def test_a_changed_top_level_line_names_the_units_that_use_what_it_binds() -> No
     ledger.record_verdicts(plan, {TOP: True})
     (change,) = ledger.to_follow(plan, {TOP: None})
     assert (change.name, change.inside, change.promise_changed) == (TOP, ("main",), False)
+
+
+def test_a_word_in_a_doc_comment_is_no_use_of_the_name() -> None:
+    """The changed import binds `shown`. `lists` has the word in its documentation only;
+    `cut` has it in both, and `label` in its default value."""
+    code = (
+        "from lib import shown\n\n\n"
+        'def lists():\n    """Return the rows as they are shown."""\n    return []\n\n\n'
+        'def cut(x):\n    """Return the shown text."""\n    return shown(x)\n\n\n'
+        'def label(show=shown):\n    """Name it."""\n'
+    )
+    after = code.replace("from lib", "from debug")
+    ledger = UnitLedger()
+    plan = ledger.plan(PATH, "s0", units(code, "shown"), units(after, "shown"))
+    ledger.record_verdicts(plan, {TOP: True})
+    (change,) = ledger.to_follow(plan, {TOP: None})
+    assert change.inside == ("cut", "label")
 
 
 def test_an_import_from_elsewhere_that_means_the_same_reaches_nobody() -> None:

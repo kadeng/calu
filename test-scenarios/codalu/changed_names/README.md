@@ -12,10 +12,10 @@ although their own text is the same. codalu says which names a file and a class 
 | `src/query.py` | a line without indentation inside the text `ORDERS`, below an empty line | `orders` |
 | `src/rates.py` | the import behind the name `rate`, and a value inside the attribute `columns` | `gross` for the file; `Table.head` for the class |
 | `src/limits.rs` | the import behind the name `rate`; also the file's documentation | `gross` |
-| `web/limits.ts` | a value inside the object `limits`; also two comments | `fits`, and `line` |
+| `web/limits.ts` | a value inside the object `limits`; also two comments | `fits` |
 
-`line` in `web/limits.ts` doesn't use the object. Its comment holds the word "limits", and Calu
-compares words, so it's judged again without need.
+`line` in `web/limits.ts` doesn't use the object. Its documentation comment holds the word "limits".
+Calu compares words, but leaves the documentation comment out, which codalu gives it.
 
 Calu once compared all words of the changed lines. A reworded comment then sent every function
 of a file to review that held a word such as "the".

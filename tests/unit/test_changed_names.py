@@ -32,8 +32,8 @@ SCENARIO = "codalu/changed_names"
         ("src/query.py", {"": ("orders",)}),
         ("src/rates.py", {"": ("gross",), "Table": ("Table.head",)}),
         ("src/limits.rs", {"": ("gross",)}),
-        # `line` only mentions the word `limits` in its comment, which is the constant's name.
-        ("web/limits.ts", {"": ("fits", "line")}),
+        # `line` only mentions the word `limits` in its documentation comment.
+        ("web/limits.ts", {"": ("fits",)}),
     ],
 )
 async def test_the_units_that_use_a_changed_name_are_found(

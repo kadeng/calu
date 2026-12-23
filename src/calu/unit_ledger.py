@@ -32,14 +32,11 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 
-from calu.unit_texts import ABOVE_STARTS, TOP, UnitText, differing
+from calu.unit_texts import ABOVE_STARTS, NAME, TOP, UnitText, differing
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 """A name in code, for the choice of the changed units a contract question shows: at least
 three characters, so that `i` and `x` connect nothing."""
-
-NAME = re.compile(r"[\w$]+")
-"""A name in code, for the comparison with the names a unit binds."""
 
 HEAD_LINES = 12
 """How many lines of a unit's own text stand for its contract where no model worded one."""
@@ -411,8 +408,8 @@ class UnitLedger:
             kept: The names that mean the same as before.
 
         Returns:
-            Every unit of the plan below it (at any depth) whose own text holds one of
-            `changed_names`, `kept` left out.
+            Every unit of the plan below it (at any depth) whose own text, its documentation
+            comment left out, holds one of `changed_names`, `kept` left out.
         """
         names = changed_names(question.before, question.now, question.binds).difference(kept)
         found: list[str] = []
@@ -420,7 +417,7 @@ class UnitLedger:
             parent = unit.parent
             while parent is not None and parent != question.name:
                 parent = plan.now[parent].parent if parent in plan.now else None
-            if parent == question.name and names & set(NAME.findall(unit.text)):
+            if parent == question.name and names & unit.code_names():
                 found.append(other)
         return tuple(found)
 

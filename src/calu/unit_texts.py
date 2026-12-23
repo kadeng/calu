@@ -30,8 +30,12 @@ imports nothing from calu.
 """
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+
+NAME = re.compile(r"[\w$]+")
+"""A name in code, for the comparison with the names a unit binds."""
 
 TOP = ""
 """The name of the unit that is a file's top level: its lines outside every other unit."""
@@ -155,6 +159,19 @@ class UnitText:
     """The names its own code binds (`OutlineUnit.binds`)."""
     imports: frozenset[str] = frozenset()
     """Those of them that an import alone binds (`OutlineUnit.imports`)."""
+    doc: str = ""
+    """Its documentation comment (`OutlineUnit.doc`). The comment is part of `text` too."""
+
+    def code_names(self) -> set[str]:
+        """Name what the unit's own lines hold outside its documentation comment.
+
+        A comment is prose: a function named `shown` or `text` is not used by every unit
+        whose documentation has that word.
+
+        Returns:
+            The names (`NAME`) that occur more often in `text` than in `doc`.
+        """
+        return set(Counter(NAME.findall(self.text)) - Counter(NAME.findall(self.doc)))
 
 
 def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
@@ -236,6 +253,7 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
             None if name == TOP else parents[name],
             units[name].binds,
             units[name].imports,
+            units[name].doc,
         )
         for name, own in parts.items()
     }
