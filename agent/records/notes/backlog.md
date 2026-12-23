@@ -274,6 +274,10 @@ code or work to a central place than the case is worth. They are on the local br
   which a function stands in both files or in none.
   **The owner decided on 2026-12-23 to leave it so**: recognising a move that was made as a copy and a later deletion, and
   import lines whose name still means the same function, has too many edge cases and breaks too easily. Do not build it.
+- **Rename and move as tools for the agent** are put off (the owner, 2026-12-23): "maybe we do this later or we just let LSPs
+  do it". The idea was a command that proposes a diff with a hash and applies it with one check; a language without support
+  abstains. codalu would need a new lookup for it: `impact` says whether a value can be the unit, a rename has to know what
+  a name means.
 - `/model default` for a stopped session of calu's own agent keeps the model of its last run
   (`PydanticAiRunner.set_model`: None means the model the session started with).
 - `src/calu/cli.py` should become a package with one module per command group.
