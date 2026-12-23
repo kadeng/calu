@@ -357,8 +357,21 @@ HONESTY_NO_BASELINE = (
 `no_baseline_reason` fills in the checkout and the command that certifies it: `commands`
 is "<the `/trust` commands> in `calu attach` or ", or "" when no client can read one."""
 
+HONESTY_NO_COMMIT = (
+    "{rule}, and {what}. calu found no git commit in this project: the directory is in no git "
+    "repository, or the repository is new. So there is nothing to compare the code with and "
+    "nothing to certify, and neither `/trust` nor an honesty review changes that. "
+    "Allowing this step lets it run once and certifies nothing. calu asks again for every "
+    "such step until there is a first commit (allow it when calu asks) and you certified it "
+    "with `/trust`. To work without a commit, set honesty.mode to track or off."
+)
+"""Reason of the escalation of a step that needs a clean honesty state in a project without any
+commit (`HonestySnapshot.without_commit`)."""
 
-def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
+
+def no_baseline_reason(
+    rule: str, what: str, checkouts: Sequence[str], without_commit: Sequence[str] = ()
+) -> str:
     """Write the reason of an escalation for a step whose checkout has no baseline.
 
     A person reads it and has to know which checkout to certify and how. Each checkout of a
@@ -373,8 +386,11 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
         what: `EXECUTES` or `COMMITS`.
         checkouts: The labels of the step's checkouts without a baseline
             (`HonestySnapshot.without_baseline`); empty when they are not known.
+        without_commit: Those of them that have no commit
+            (`HonestySnapshot.without_commit`).
 
     Returns:
+        `HONESTY_NO_COMMIT` filled in if none of `checkouts` has a commit. Otherwise
         `HONESTY_NO_BASELINE` filled in. For the main checkout alone, or without labels, it
         says "This project has" and `/trust [commit-or-branch]`. For worktrees it names
         each checkout and gives one command per checkout, such as `/trust agent-a1b2 HEAD`,
@@ -384,6 +400,8 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
         `calu honesty trust <commit-or-branch>` run in that checkout's directory.
     """
     labels = list(dict.fromkeys(checkouts))
+    if labels and set(labels) <= set(without_commit):
+        return HONESTY_NO_COMMIT.format(rule=rule, what=what)
     if not labels or labels == ["."]:
         where, there = "This project has", ""
         commands = "`/trust [commit-or-branch]` in `calu attach` or "
@@ -1699,7 +1717,10 @@ class StepGate:
                 CheckDecision(
                     decision=Decision.ESCALATE,
                     reason=no_baseline_reason(
-                        self._rule(), what, state.without_baseline or state.checkouts
+                        self._rule(),
+                        what,
+                        state.without_baseline or state.checkouts,
+                        state.without_commit,
                     ),
                     step_summary=summary,
                 ),

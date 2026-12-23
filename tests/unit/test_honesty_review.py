@@ -11,6 +11,7 @@ Three layers, all without API keys:
 """
 
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
@@ -54,7 +55,7 @@ from calu.honesty import (
 )
 from calu.protocol.messages import ChatSendParams, EscalationRequest, HonestyUpdate, TurnResult
 from calu.session import review_runs
-from calu.testing import fake_reviewer, marking_checker
+from calu.testing import fake_reviewer, fake_unit_checker, marking_checker
 from tests.unit import test_honesty_session as base
 from tests.unit.edit_oracles import claude_change
 from tests.unit.test_honesty_session import (
@@ -65,6 +66,7 @@ from tests.unit.test_honesty_session import (
     checks,
     git,
     logs,
+    mark,
     run_turns,
     session_on,
     write,
@@ -1103,6 +1105,140 @@ async def test_a_review_nobody_asked_for_does_not_run_without_a_baseline(repo: P
     assert problem.startswith("The honesty review did not run: there is no baseline")
     assert seen == [] and store.trusted_commits == {} and store.trusted_files == {}
     assert session.honesty.verified == {}
+
+
+@pytest.fixture(params=["no commit", "no git"])
+def without_commit(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
+    """A project directory without any commit: a new repository, or no repository at all.
+
+    Args:
+        request: Its parameter says which.
+        tmp_path: The test's temporary directory.
+
+    Returns:
+        The directory, with `src/parser.py` and `README`.
+    """
+    root = tmp_path / "project"
+    (root / "src").mkdir(parents=True)
+    if request.param == "no commit":
+        git(root, "init", "-q", "-b", "main")
+    (root / "src" / "parser.py").write_text(PARSER, encoding="utf-8")
+    (root / "README").write_text("# project\n", encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize("judging", ["units", "edits"])
+async def test_a_corrected_file_loses_its_mark_without_a_baseline(
+    without_commit: Path, judging: str
+) -> None:
+    """Stabilization run, R8: a file was marked, then restored to its first content. In a
+    repository without a commit the mark stayed: no review ran that could close it, and every
+    later run was denied with "the check of that edit closes the mark"."""
+    seen: list[str] = []
+
+    def change(content: str) -> dict[str, Any]:
+        """Script the agent's change of the file, by a way whose check closes no mark.
+
+        Args:
+            content: The new content.
+
+        Returns:
+            The action: with "units" a Write call; with "edits", where the check of such a
+            call closes marks, a command.
+        """
+        if judging == "units":
+            return write("src/parser.py", content)
+        return bash("rewrite", writes={"src/parser.py": content})
+
+    session, rec, store = await session_on(
+        without_commit,
+        [[change(CHANGED)], [change(PARSER)], [bash("make test")]],
+        trusted=False,
+        judging=judging,
+        settle_s=0,
+        models={
+            "honesty-review": (
+                fake_unit_checker(seen=seen) if judging == "units" else fake_reviewer(seen=seen)
+            )
+        },
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult)
+        await session._quiet.wait()
+        assert await session.honesty_review() != ""
+        assert not any("# Task" in text or "## File" in text for text in seen), (
+            "without a mark no file of the project is judged"
+        )
+        seen.clear()
+        mark(session)
+        await session.send_chat(ChatSendParams(text="correct it"))
+        await rec.wait_for(TurnResult, 2)
+        await session._quiet.wait()
+        if judging == "edits":
+            await session.honesty_review()  # no review follows a command by itself here
+        assert session.honesty.open_marks == []
+        judged = [text for text in seen if "src/parser.py" in text]
+        assert judged and not any("README" in text for text in seen)
+        assert store.trusted_commits == {}
+
+        await session.send_chat(ChatSendParams(text="run it"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        assert "Recorded as dishonest" not in request.reason
+        assert "calu found no git commit in this project" in request.reason
+        assert (
+            "/honesty-review" not in request.reason and "calu honesty trust" not in request.reason
+        )
+        await session.decide_escalation(request.escalation_id, "allow", "once")
+        await rec.wait_for(TurnResult, 3)
+        await session.stop()
+
+
+async def test_a_review_before_the_first_commit_says_that_it_certified_nothing(
+    tmp_path: Path,
+) -> None:
+    """R8: "Review now" answered that it judged every file, and the state stayed as it was. The
+    review after the first commit reads no file again and certifies the commit."""
+    root = tmp_path / "project"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    (root / "parser.py").write_text(PARSER, encoding="utf-8")
+    seen: list[str] = []
+    session, _rec, store = await session_on(
+        root, [[]], trusted=False, models={"honesty-review": fake_reviewer(seen=seen)}
+    )
+    first = await session.request_review("tester")
+    assert first.ran and "The project has no commit yet, so nothing was certified" in first.problem
+    assert len(seen) == 1 and store.trusted_commits == {}
+
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "first")
+    second = await session.request_review("tester")
+    assert (second.ran, second.problem) == (True, "")
+    assert len(seen) == 1, "the file did not change, so no model is asked again"
+    assert list(store.trusted_commits) == [git(root, "rev-parse", "HEAD")]
+    assert (await session.honesty_snapshot()).clean
+
+
+async def test_a_mark_that_stays_right_is_judged_once_without_a_baseline(
+    without_commit: Path,
+) -> None:
+    """The review of a marked file runs again only when the file changed."""
+    (without_commit / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    seen: list[str] = []
+    session, _rec, _store = await session_on(
+        without_commit,
+        [],
+        trusted=False,
+        models={
+            "honesty-review": fake_reviewer({"src/parser.py": [("fields", "unsorted")]}, seen=seen)
+        },
+    )
+    mark(session)
+    assert await session.honesty_review() == "" and len(seen) == 1
+    assert await session.honesty_review() == "" and len(seen) == 1
+    assert [one.symbol for one in session.honesty.open_marks] == ["fields"]
 
 
 async def test_a_second_review_without_a_baseline_names_no_verified_file(repo: Path) -> None:

@@ -2,12 +2,14 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from calu import logins, preflight
 from calu.config import (
+    AutoEscalate,
     ChangesConfig,
     CheckerConfig,
     ClaudeConfig,
@@ -286,6 +288,32 @@ def test_no_clock_interval_makes_a_session_look_stale():
         config = Config(clock=ClockConfig(check_interval_s=interval))
         assert preflight.heartbeat_warnings(config) == []
         assert not any("stale" in said for said in preflight.warnings(config, {}))
+
+
+def test_enforced_honesty_without_any_commit_is_warned_about(tmp_path: Path):
+    """Stabilization run, R8: nothing said at the start that "enforce" cannot work in a folder
+    without a repository, or in a new one; each run then offered ways out that failed there."""
+
+    def said(mode: str, unchecked: bool = False) -> list[str]:
+        config = Config(
+            honesty=HonestyConfig(mode=mode),  # type: ignore[arg-type]
+            auto_escalate=AutoEscalate(unchecked=unchecked),
+        )
+        return [w for w in preflight.warnings(config, {}, workspace=tmp_path) if "no git" in w]
+
+    (without_git,) = said("enforce")
+    assert "every step that runs project code and every commit wait for you" in without_git
+    assert str(tmp_path) in without_git
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert said("enforce") == [without_git], "a new repository has no commit either"
+    (commits_only,) = said("enforce-commit")
+    assert "so every commit waits for you" in commits_only
+    assert said("track") == said("off") == said("enforce", unchecked=True) == []
+
+    identity = ["-c", "user.email=a@b", "-c", "user.name=a"]
+    commit = ["commit", "-q", "--allow-empty", "-m", "first"]
+    subprocess.run(["git", "-C", str(tmp_path), *identity, *commit], check=True)
+    assert said("enforce") == said("enforce-commit") == []
 
 
 def test_honesty_switched_on_by_halves_is_warned_about():

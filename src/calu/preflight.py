@@ -292,6 +292,41 @@ def honesty_warnings(config: Config, checkers: Collection[str] = ()) -> list[str
     return []
 
 
+def commit_warnings(config: Config, workspace: Path | None) -> list[str]:
+    """Warn when code honesty needs a trusted commit in a directory that has no commit.
+
+    `honesty.mode` "enforce" and "enforce-commit" compare the code with a commit that a person
+    or a review certified. In a directory without a git repository, or in a new repository,
+    there is none to certify, so each step that needs a clean state waits for a person.
+
+    Args:
+        config: The session configuration.
+        workspace: The project directory; None is not looked at.
+
+    Returns:
+        One warning that names the directory and the two ways out, or an empty list: with
+        another mode, while no checker runs (`auto_escalate.unchecked`, where nothing is
+        enforced), and when HEAD names a commit.
+    """
+    mode = config.honesty.mode
+    if workspace is None or not mode.startswith("enforce") or config.auto_escalate.unchecked:
+        return []
+    from calu.honesty import GitError, run_git  # imported here: only these modes need it
+
+    try:
+        run_git(workspace, ["rev-parse", "--verify", "--quiet", "HEAD"])
+    except GitError:
+        waits = "every step that runs project code and every commit wait"
+        return [
+            f"honesty.mode is '{mode}', but calu found no git commit in {workspace} to compare "
+            f"the code with, so {waits if mode == 'enforce' else 'every commit waits'} for you. "
+            "`/trust` and an honesty review cannot change that. Make a first commit (allow it "
+            "when calu asks) and certify it with `/trust`, or set honesty.mode to 'track' or "
+            "'off'."
+        ]
+    return []
+
+
 def codalu_warnings(config: Config) -> list[str]:
     """Warn when the settings ask for codalu and no codalu program is in place.
 
@@ -636,6 +671,7 @@ def warnings(
         + change_warnings(config)
         + heartbeat_warnings(config)
         + honesty_warnings(config, checkers)
+        + commit_warnings(config, workspace)
         + codalu_warnings(config)
         + cli_model_warnings(config)
         + lone_checker_warnings(config)

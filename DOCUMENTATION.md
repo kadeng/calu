@@ -5072,6 +5072,7 @@ installation); delete it when you no longer need it. calu never truncates it.
 | `git add ... && git commit` is denied | Calu reviews a commit only as a command line of its own | Claude runs `git add` first, then `git commit` alone; Calu tells Claude to do this |
 | A commit is denied with "`git add -- <path>`" | code honesty: the index holds an older content of a verified file | Claude stages the file and repeats the commit |
 | The first test run under `honesty.mode enforce` waits for you | no trusted commit | `/trust` or `calu honesty trust HEAD` |
+| Every test run under `honesty.mode enforce` waits for you, and there is nothing to certify | the directory is in no git repository, or the repository has no commit yet | let the agent make a first commit, allow it, and certify it with `/trust`; or set `honesty.mode` to `track` or `off` |
 | A passed step still waits for you | the supervision level covers it; or `claude.require_auto_mode` is on and the session is not in auto mode; or Claude Code's own permission check asked for a confirmation | the card names the reason |
 | Many subagents stop at once | one decision is open, and Calu approves no other checked step meanwhile | answer the open decision |
 | The next step waits after the system clock moved backwards | Calu attributes file changes to steps by their times, and a backward jump makes that attribution unreliable | decide the step |
