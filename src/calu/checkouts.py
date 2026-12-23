@@ -426,11 +426,13 @@ class Checkouts:
             path: Absolute, or relative to the session directory.
 
         Returns:
-            The worktree whose root is the nearest parent of `path` (a worktree nested in the
-            main checkout wins over it); else the main checkout if `path` lies in the session
-            directory or in the main checkout's repository; else None (another repository, or
-            no repository at all). A path below `.claude/worktrees/<name>/` that no known
-            worktree covers makes the registry refresh once first (`refresh`).
+            The checkout whose top directory is the nearest parent of `path`. So a worktree
+            nested in the main checkout wins over it, and the main checkout wins over a
+            checkout it is nested in. The main checkout's top directory is that of its
+            repository, or the session directory while git has named none. None if no checkout
+            contains `path` (another repository, or no repository at all). A path below
+            `.claude/worktrees/<name>/` that no known worktree covers makes the registry
+            refresh once first (`refresh`).
         """
         target = _resolved(self.workspace / path)
         found = self._find(target)
@@ -447,14 +449,13 @@ class Checkouts:
         Returns:
             As `of`, without refreshing.
         """
-        inside = [checkout for checkout in self._others if _within(target, checkout.root)]
-        if inside:
-            return max(inside, key=lambda checkout: len(checkout.root.parts))
-        if _within(target, self.workspace) or (
-            self._top is not None and _within(target, self._top)
-        ):
-            return self.main
-        return None
+        # The session directory lies in `_top`, so `_top` covers both when it is known.
+        roots = [(self._top or self.workspace, self.main)]
+        roots += [(checkout.root, checkout) for checkout in self._others]
+        inside = [(root, checkout) for root, checkout in roots if _within(target, root)]
+        if not inside:
+            return None
+        return max(inside, key=lambda pair: len(pair[0].parts))[1]
 
     def _unknown_worktree(self, target: Path) -> bool:
         """Tell whether a path lies below a directory where Claude Code creates worktrees.
