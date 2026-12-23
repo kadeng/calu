@@ -497,6 +497,10 @@ class RecheckUnit:
     it. It is "" when that is not known, because the file is gone or cannot be read. While
     the file keeps this content, the unit keeps its id when `cause` is named again
     (`HonestyState.add_recheck`)."""
+    outdated: bool = False
+    """Only in the plan of a review: True if the file of `cause` has another content now than
+    `cause_content` and the review judges that content too. `after` may then be wrong, for
+    example when the change of `cause` was taken back. The request shows it and says so."""
 
     def label(self) -> str:
         """Render the unit to judge again.
@@ -3737,7 +3741,7 @@ class HonestyState:
         for key in candidates:
             marks = tuple(mark for mark in self.open_marks if mark.path == key)
             mark_ids = self._mark_ids(key)
-            recheck = tuple(unit for unit in self.recheck if unit.path == key)
+            recheck = self._rechecks_shown(key, candidates)
             recheck_ids = tuple(unit.id for unit in recheck)
             held = bool(marks or recheck)
             data = read_regular(self.workspace / key, REVIEW_READ_BYTES)
@@ -3857,6 +3861,30 @@ class HonestyState:
             seen=seen,
             review_required=self.review_required,
         )
+
+    def _rechecks_shown(self, key: str, judged: Collection[str]) -> tuple[RecheckUnit, ...]:
+        """List the units of a file to judge again, as a review shows them.
+
+        Side effects: those of `_content`.
+
+        Args:
+            key: The file.
+            judged: Every file the review judges.
+
+        Returns:
+            The entries of `recheck` for the file. `RecheckUnit.outdated` is set where the
+            changed unit lies in a file of `judged` that has another content now than the
+            one its contract was read from.
+        """
+        shown_units: list[RecheckUnit] = []
+        for unit in self.recheck:
+            if unit.path != key:
+                continue
+            cause = self.key(unit.cause.rpartition(":")[0])
+            now = self._content(cause) if cause in judged and unit.cause_content else None
+            outdated = now is not None and now.sha256 != unit.cause_content
+            shown_units.append(replace(unit, outdated=outdated))
+        return tuple(shown_units)
 
     def _unsettled(self, key: str, present: str) -> bool:
         """Say whether a file differs from its settled content.
