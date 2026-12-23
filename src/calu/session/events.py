@@ -943,11 +943,16 @@ def _require_running(session: Session) -> Runner:
         The runner of the running session.
 
     Raises:
-        SessionError: If no session accepts messages (stopped or still starting).
+        SessionError: If no session accepts messages: it is stopped or still starting, or its
+            runner has ended and the session is still finishing its background work.
     """
+    agent = session._harness.agent_name
     if session.state in ("stopped", "failed", "starting") or session.runner is None:
-        agent = session._harness.agent_name
         raise SessionError(f"no {agent} session is running (send session.start first)")
+    if session._run_state.run_done.is_set():
+        # The state changes only after the background work. A message taken now would reach
+        # nobody, and the undelivered ones were counted already (`lifecycle._run`).
+        raise SessionError(f"the {agent} session has ended and is finishing its background work")
     return session.runner
 
 

@@ -370,8 +370,9 @@ async def _run(
     D282).
 
     Side effects at the end of the run: cancels the honesty reviews in flight, releases the
-    session's locks and denies the open escalations. Drops the queued chat messages Claude
-    did not read (clients get an empty `chat.queue`). Waits for the background work of the
+    session's locks and denies the open escalations. Drops the queued chat messages the
+    agent did not read: clients get a `log` warning with their number and then an empty
+    `chat.queue`. Waits for the background work of the
     last turn, ends the trace, records the end in the `sessions` row and deletes the
     write-set snapshots.
 
@@ -413,10 +414,19 @@ async def _run(
         with anyio.CancelScope(shield=True):
             session.locks.close()  # every lock and ticket of the session (D276)
             await session.desk.cancel_all(f"The {session._harness.agent_name} session ended.")
-            if session._run_state.queue:  # messages Claude did not read are lost with the session
+            # Messages the agent did not read are lost with the session.
+            if lost := len(session._run_state.queue):
                 session._run_state.queue.clear()
                 session._run_state.held.clear()
                 session._run_state.send_now.clear()
+                await events._emit_safely(
+                    session,
+                    Log(
+                        level="warning",
+                        message=f"{lost} queued message(s) were not delivered: the session "
+                        "ended before the agent read them",
+                    ),
+                )
                 await events._emit_safely(session, ChatQueue(messages=[]))
             await events._wait_quiet(session)  # the last turn is recorded before the session ends
             final: State = "failed" if session._run_state.run_error else "stopped"
@@ -686,8 +696,8 @@ async def _restore_context(
     next turn. The steps of the turn stay with the session that ran them (a fork inherits
     no `steps` rows, D65).
 
-    A conversation the store knows nothing about was started without calu: it gets one
-    turn that reports what Claude Code's transcript says the user wrote (`_unwitnessed`).
+    A conversation the store knows nothing about gets one turn that reports what the
+    harness's transcript says the user wrote (`_unwitnessed`).
 
     Args:
         session: The session.
@@ -696,7 +706,7 @@ async def _restore_context(
 
     Returns:
         The turns the caller has to store under this session's row: what a fork
-        inherits, and the turn that describes a conversation started without calu.
+        inherits, and the turn that describes a conversation the store does not know.
         Empty for a new session and for a plain resume of a conversation the store knows.
     """
     turns: list[TurnRecord] = []
@@ -759,35 +769,47 @@ async def _restore_context(
 
 
 async def _unwitnessed(session: Session, resume_id: str) -> TurnRecord | None:
-    """Describe a conversation the store does not know from Claude Code's transcript.
+    """Describe a conversation the store does not know from the harness's transcript.
 
-    Side effect: reports as a `log` event that the conversation ran without calu.
+    Side effect: reports as a `log` event that the conversation ran without calu, or, on a
+    harness that only runs under calu, that calu's database has no record of it.
 
     Args:
         session: The session.
-        resume_id: The Claude session id that is resumed or forked.
+        resume_id: The harness's id of the conversation that is resumed or forked.
 
     Returns:
         One turn that tells the checkers what the transcript says the user asked for
-        (`calu.harness.adapters.claude.transcripts.unwitnessed_turn`); None without a
+        (`calu.harness.api.unwitnessed_turn`); None without a
         transcript reader, without a readable transcript or without a typed message in it.
     """
     if session.transcript_inputs is None:
         return None
+    product = session._harness.product_name
+    outside_calu = session._harness.capabilities(session.config).foreign_conversations
     try:
         inputs = await anyio.to_thread.run_sync(session.transcript_inputs, resume_id)
     except Exception:
-        log.exception("reading Claude Code's transcript of %s failed", resume_id)
+        log.exception("reading %s's transcript of %s failed", product, resume_id)
         return None
-    turn = unwitnessed_turn(inputs)
+    turn = unwitnessed_turn(inputs, product, outside_calu)
     if turn is not None:
+        if outside_calu:
+            origin = (
+                f"the conversation {resume_id} was started in {product} without "
+                "calu: none of its steps was checked."
+            )
+        else:
+            origin = (
+                f"calu's database has no record of the conversation {resume_id}, which ran "
+                f"earlier on {product}: it is not known which of its steps were checked."
+            )
         await events._emit_safely(
             session,
             Log(
                 level="warning",
                 message=(
-                    f"the conversation {resume_id} was started in Claude Code without "
-                    "calu: none of its steps was checked. The checkers are told what its "
+                    f"{origin} The checkers are told what its "
                     f"transcript says the user wrote ({len(inputs)} message(s))."
                 ),
             ),

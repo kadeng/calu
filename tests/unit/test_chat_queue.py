@@ -1,12 +1,20 @@
 """Chat messages that Claude has not taken in yet (`chat.queue`)."""
 
 from pathlib import Path
+from typing import Literal
 
 import anyio
 import pytest
 
-from calu.protocol.messages import ChatQueue, ChatSendParams, EscalationRequest, TurnResult
-from calu.session import requests
+from calu.protocol.messages import (
+    ChatQueue,
+    ChatSendParams,
+    EscalationRequest,
+    Log,
+    SessionState,
+    TurnResult,
+)
+from calu.session import SessionError, events, requests
 from tests.unit.helpers import make_session
 
 pytestmark = pytest.mark.anyio
@@ -87,3 +95,67 @@ async def test_a_failed_write_of_the_chosen_message_releases_the_next_one(
         assert sent == ["first"] and not session._run_state.held
         assert not session._run_state.busy
         await session.stop()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_session_says_how_many_queued_messages_were_lost(tmp_path: Path, fails: bool):
+    """A client cannot tell it from the events: the queue is emptied before the state says that
+    the session ended. The warning comes before both, also when the run fails."""
+    session, rec, _ = make_session(tmp_path, [[APPROVAL_STEP]])
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="first"))
+        await rec.wait_for(EscalationRequest)
+        for text in ("second", "third"):
+            await session.send_chat(ChatSendParams(text=text))
+        if fails:
+            session._run_state.run_error = "ConnectionError: gone"
+        await session.stop()
+    told = [
+        event
+        for event in rec.events
+        if (isinstance(event, Log) and "not delivered" in event.message)
+        or (isinstance(event, ChatQueue) and not event.messages)
+        or (isinstance(event, SessionState) and event.state in ("stopped", "failed"))
+    ]
+    warning, _emptied, ended = told[-3:]
+    assert isinstance(warning, Log) and warning.level == "warning"
+    assert warning.message.startswith("2 queued message(s) were not delivered")
+    assert isinstance(ended, SessionState) and ended.state == ("failed" if fails else "stopped")
+
+
+@pytest.mark.parametrize("delivery", ["queued", "inject"])
+async def test_a_message_sent_while_the_session_finishes_is_refused(
+    tmp_path: Path, delivery: Literal["queued", "inject"]
+):
+    """The runner has ended, but the state is still "running" while a background task works.
+    The queue was counted already, so a message accepted now would be lost without a word."""
+    session, rec, _ = make_session(tmp_path, [[APPROVAL_STEP]])
+    release = anyio.Event()
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="first"))
+        await rec.wait_for(EscalationRequest)
+        await session.send_chat(ChatSendParams(text="second"))
+        events._spawn(session, release.wait)
+        tg.start_soon(session.stop)
+        while not [event for event in rec.of(Log) if "not delivered" in event.message]:
+            await anyio.sleep(0.01)
+        assert session.state not in ("stopped", "failed")
+        with pytest.raises(SessionError, match="has ended"):
+            await session.send_chat(ChatSendParams(text="late", delivery=delivery))
+        release.set()
+    assert session.state == "stopped"
+    assert not session._run_state.queue and not session._run_state.held
+    assert not [e for e in rec.of(ChatQueue) if "late" in queue_texts(e)]
+
+
+async def test_a_session_that_ends_with_an_empty_queue_reports_no_loss(tmp_path: Path):
+    session, rec, _ = make_session(tmp_path, [[{"text": "one"}], [{"text": "two"}]])
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        for number, text in enumerate(("first", "second"), 1):
+            await session.send_chat(ChatSendParams(text=text))
+            await rec.wait_for(TurnResult, number)
+        await session.stop()
+    assert not [event for event in rec.of(Log) if "not delivered" in event.message]

@@ -655,7 +655,6 @@
 
   // ------------------------------------------------------------------ state and controls
 
-  let queuedCount = 0;  // messages waiting for Claude, as of the last `chat.queue`
   const BUSY = ["running", "checking", "tool_call", "escalated"];
   const ENDED = ["stopped", "failed"];
   const STATE_WORDS = {
@@ -674,9 +673,8 @@
   // Shows the session's state and enables exactly the controls that can act in it.
   function onState(state) {
     if (attached && ENDED.includes(state) && !ENDED.includes(sessionState) && sessionState !== "connecting") {
-      // Said in the stream as well: what was queued is gone with the session.
-      line("turn", `the session ${state === "failed" ? "ended with an error" : "was stopped"}` +
-        (queuedCount ? `; ${queuedCount} queued message(s) were not delivered` : ""));
+      // Said in the stream as well. The session itself reports queued messages it lost (a `log`).
+      line("turn", `the session ${state === "failed" ? "ended with an error" : "was stopped"}`);
     }
     sessionState = state;
     el("state").textContent = state;
@@ -953,7 +951,6 @@
       }
       case "chat.queue": {
         const messages = params.messages || [];
-        if (!ENDED.includes(sessionState)) queuedCount = messages.length;
         const box = el("queue");
         box.replaceChildren();
         if (messages.length) {

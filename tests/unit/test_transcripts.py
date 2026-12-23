@@ -10,6 +10,7 @@ import pytest
 from claude_agent_sdk._internal.sessions import _sanitize_path
 
 from calu import herd
+from calu.config import Config
 from calu.context.turns import TurnRecord
 from calu.harness.adapters.claude.transcripts import (
     MAX_INPUTS,
@@ -20,7 +21,9 @@ from calu.harness.adapters.claude.transcripts import (
     unwitnessed_turn,
     user_inputs,
 )
+from calu.harness.adapters.pydantic_ai.archive import PydanticAiArchive
 from calu.protocol.messages import ChatSendParams, Log, SessionHistoryResult, TurnResult
+from tests.unit.test_harness_sessions import session_on
 from tests.unit.test_session import make_session
 
 SESSION = "5dfebbb5-c6e2-4a80-b6ab-664eb3048e8f"
@@ -459,3 +462,55 @@ def test_a_transcript_that_cannot_be_read_is_logged(
     assert user_inputs(SESSION, project) == []
     assert f"reading the transcript of {SESSION} failed" in caplog.text
     assert "Permission denied" in caplog.text
+
+
+def test_the_report_names_the_harness_that_kept_the_conversation():
+    """The text for Claude Code is fixed; another harness is named in its place."""
+    messages = ["fix the parser"]
+    claude, other, own = (
+        unwitnessed_turn(messages),
+        unwitnessed_turn(messages, "Another Agent"),
+        unwitnessed_turn(messages, "Another Agent", outside_calu=False),
+    )
+    assert claude is not None and other is not None and own is not None
+    assert claude.answer_narration == (
+        "This conversation was started in Claude Code without calu and is continued here. "
+        "calu saw none of it: no step of it was checked. According to Claude Code's own "
+        "transcript, which calu cannot verify, the user wrote 1 message(s) in it:\n\n"
+        "    fix the parser"
+    )
+    assert other.answer_narration == claude.answer_narration.replace("Claude Code", "Another Agent")
+    assert own.answer_narration == (
+        "This conversation ran earlier on Another Agent and is continued here. calu's database "
+        "has no record of it, so it is not known which of its steps were checked. According to "
+        "Another Agent's own transcript, which calu cannot verify, the user wrote 1 message(s) "
+        "in it:\n\n    fix the parser"
+    )
+
+
+@pytest.mark.anyio
+async def test_a_lost_record_of_calus_own_agent_is_not_reported_as_claude_code(tmp_path: Path):
+    """calu's own agent runs only under calu: its unknown conversation was not "without calu"."""
+    project = tmp_path / "project"
+    project.mkdir()
+    session, rec, _store = session_on("pydantic_ai", project, [], Config())
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="fix the parser"))
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    conversation = session.session_id
+    assert conversation is not None
+
+    # The database is a new one; the agent's own file of the conversation is still there.
+    session, rec, _store = session_on("pydantic_ai", project, [], Config())
+    archive = PydanticAiArchive(tmp_path / "conversations")
+    session.transcript_inputs = lambda asked: archive.user_inputs(asked, project)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, resume_id=conversation)
+        await session.stop()
+    recent = session.checker_context().recent
+    assert "ran earlier on Pydantic AI" in recent and "fix the parser" in recent
+    (warning,) = [e.message for e in rec.of(Log) if conversation in e.message]
+    assert warning.startswith("calu's database has no record of the conversation")
+    assert "Claude Code" not in recent + warning and "without calu" not in recent + warning
