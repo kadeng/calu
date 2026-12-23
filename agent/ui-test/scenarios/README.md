@@ -124,6 +124,7 @@ scripts for one run. Results do not go into this folder.
 | `11-scripted-gaps.md` | scripted scenarios, written before they were tests; tests since 2026-12-06 (`agent/ui-test/results-scripted-gaps.md`) |
 | `12-codalu-mode-switch.md` | the four values of `honesty.codalu.mode` in the VSCode settings dialog and the web settings form (2026-12-18) |
 | `13-after-the-sweep.md` | failed commands, searches, subagents of our own agent, and what the sweep changed in the clients (2026-12-23) |
+| `14-stabilization.md` | off the happy path: each client, faults, maintenance tasks on popular repositories, Neon (2026-12-23) |
 
 ## Order of a run
 
