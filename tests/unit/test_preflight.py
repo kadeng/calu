@@ -1025,3 +1025,16 @@ def test_without_the_sandbox_nothing_of_calu_or_claude_code_asks_for_bubblewrap(
     # With it on, the same machine is refused.
     (said,) = claude_preflight.sandbox_warnings(Config())
     assert "refuses to start" in said
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_a_settings_file_that_is_not_utf8_is_named(tmp_path: Path, name: str) -> None:
+    """A byte that is no UTF-8 is one more way in which calu cannot read a settings file."""
+    home, workspace = tmp_path / "home", tmp_path / "work"
+    (workspace / ".claude").mkdir(parents=True)
+    (workspace / ".claude" / name).write_bytes(b'{"env": {"A": "\xff"}}')
+    ((label, entries),) = claude_preflight.settings_file_sandbox_findings(Config(), home, workspace)
+    assert label == f".claude/{name}"
+    assert entries == ["the file exists but calu cannot read it as a JSON object"]
+    (blocker,) = claude_preflight.settings_file_sandbox_blockers(Config(), home, workspace)
+    assert f".claude/{name}" in blocker

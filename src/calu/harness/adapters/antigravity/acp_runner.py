@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Literal, NoReturn
 
 import anyio
+from anyio import BrokenResourceError, ClosedResourceError
 from anyio.abc import Process
 
 from calu.acp.peer import Peer
@@ -310,7 +311,10 @@ class AntigravityRunner:
                 try:
                     try:
                         await self._open(resume_id, fork)
-                    except ConnectionError:
+                    except ConnectionError, BrokenResourceError, ClosedResourceError:
+                        # `agy` owes an answer, or takes no further request.
+                        if self._stopped:
+                            return
                         raise await child.ended_by_itself() from None
                     self._ready.set()
                     await self._turn_loop()
@@ -924,6 +928,11 @@ class AntigravityRunner:
     async def usage_report(self) -> UsageReport:
         """Ask `agy usage --json` for the limits of the user's account; starts no turn.
 
+        The command gets the environment of this process with `_hidden_env` blanked. When calu
+        runs as root for a user, the command gets only the variables that `BASE_KEEP`,
+        `AGY_KEEP` and `antigravity.pass_env` name, with the user's own home and name and the
+        `PATH` of the user's login shell (`agy_start`).
+
         Returns:
             The text of its answer, or why there is none.
         """
@@ -935,6 +944,7 @@ class AntigravityRunner:
                 As `usage_report`.
             """
             argv = [agy_cli_path(self._config.cli_path), "usage", "--json"]
+            env = {**os.environ, **dict.fromkeys(self._hidden_env, "")}
             try:
                 done = subprocess.run(
                     argv,
@@ -942,7 +952,7 @@ class AntigravityRunner:
                     text=True,
                     timeout=15,
                     check=True,
-                    **agy_start(os.environ, self._config.pass_env),
+                    **agy_start(env, self._config.pass_env),
                 )
                 return UsageReport(text=str(json.loads(done.stdout)["response"]).strip())
             except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:

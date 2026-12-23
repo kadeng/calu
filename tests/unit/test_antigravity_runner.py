@@ -522,3 +522,64 @@ def test_the_harness_is_registered(tmp_path: Path) -> None:
     config = harness.settings.with_agent(Config(), model="neon", effort="low")
     assert (config.antigravity.model, config.antigravity.effort) == ("neon", "low")
     assert harness.settings.agent(config).report_verbosity == "default"
+
+
+@pytest.mark.parametrize(
+    ("held", "answers_at_end"),
+    [("session/new", False), ("initialize", False), ("initialize", True)],
+)
+async def test_a_stop_during_the_start_is_not_a_failure_of_agy(
+    tmp_path: Path, held: str, answers_at_end: bool
+) -> None:
+    """calu ends the program while it still owes an answer: `run` returns without an error, also
+    if the answer still comes and the next request finds stdin closed."""
+    runner = play(tmp_path, holds=held, answers_at_end=answers_at_end)
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(runner.run, Gate(), _ignore)
+        with anyio.fail_after(10):
+            while not (tmp_path / "held").exists():
+                await anyio.sleep(0.005)
+            await runner.stop()
+    assert runner.session_id is None
+
+
+@pytest.mark.parametrize(
+    "program",
+    [
+        "input()",
+        # It answers `initialize`, but cannot take the request that follows.
+        'import os; input(); os.close(0); print(\'{"id": 1, "result": {}}\')',
+    ],
+)
+async def test_an_end_of_agy_during_the_start_is_still_a_failure(
+    tmp_path: Path, program: str
+) -> None:
+    """Nobody stopped the session, so the error names the program."""
+    runner = AntigravityRunner(
+        tmp_path, AntigravityConfig(), command=[sys.executable, "-c", program]
+    )
+    with anyio.fail_after(10), pytest.raises(RuntimeError, match="ended by itself"):
+        await runner.run(Gate(), _ignore)
+
+
+async def test_the_usage_command_gets_no_hidden_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`agy usage` is started without the names that the session hides from `agy`; the other
+    variables reach it."""
+    program = tmp_path / "agy"
+    names = ["ANTHROPIC_API_KEY", "XAI_API_KEY", "CALU_TEST_SEEN"]
+    program.write_text(
+        f"#!{sys.executable}\nimport json, os\n"
+        f"print(json.dumps({{'response': '|'.join(os.environ.get(n, '') for n in {names})}}))\n",
+        encoding="utf-8",
+    )
+    program.chmod(0o755)
+    for name in names:
+        monkeypatch.setenv(name, f"value of {name}")
+    config = AntigravityConfig(cli_path=str(program))
+    runner = AntigravityRunner(
+        tmp_path, config, hidden_env=frozenset({"ANTHROPIC_API_KEY", "XAI_API_KEY"})
+    )
+    report = await runner.usage_report()
+    assert (report.text, report.problem) == ("||value of CALU_TEST_SEEN", "")

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from typing import Any
 
 import anyio
 import pytest
+from anyio.abc import ByteStream
 
 from calu.checkers.model import Step
 from calu.checkers.rules import Rules
@@ -195,3 +197,83 @@ def test_a_person_is_asked_before_the_agent_writes_hooks_of_its_own(tmp_path: Pa
     )
     outcome = rules.evaluate(step)
     assert outcome.ask and ".agents/hooks.json" in outcome.reason
+
+
+@pytest.mark.parametrize("dies", ["before the request", "handler done", "handler running"])
+async def test_a_hook_command_that_dies_does_not_end_the_server(tmp_path: Path, dies: str) -> None:
+    """`agy` may kill the hook command at any moment. The next command is still answered."""
+    gone = socket.socket(socket.AF_UNIX)
+
+    async def handler(payload: dict[str, Any]) -> dict[str, Any]:
+        """Close the first client during its own request; answer the second."""
+        if payload.get("first"):
+            gone.close()
+            if dies == "handler running":
+                await anyio.sleep_forever()
+        return {"answered": True}
+
+    server = HookServer(handler, socket_dir=tmp_path / "sock")
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(server.serve)
+        path = await server.wait_ready()
+        gone.connect(str(path))
+        request = json.dumps({"token": server.token, "payload": {"first": True}}) + "\n"
+        if dies == "before the request":
+            gone.sendall(request[:10].encode())
+            gone.close()
+        else:
+            gone.sendall(request.encode())
+        with anyio.fail_after(5):
+            while gone.fileno() != -1:
+                await anyio.sleep(0.005)
+            answer = await anyio.to_thread.run_sync(
+                hook.dispatch, json.dumps({"hookEventName": "Stop"}), server.env()
+            )
+        assert answer == {"answered": True}
+        await server.close()
+
+
+@pytest.mark.parametrize("request_arrives", [False, True])
+async def test_a_connection_that_breaks_while_it_is_read_ends_only_itself(
+    request_arrives: bool,
+) -> None:
+    """anyio reports a reset connection as `BrokenResourceError`, also from `receive`: before
+    the request is complete, and while the handler runs, which is then cancelled."""
+    cancelled: list[bool] = []
+
+    async def handler(payload: dict[str, Any]) -> dict[str, Any]:
+        """Wait until it is cancelled."""
+        try:
+            await anyio.sleep_forever()
+        finally:
+            cancelled.append(True)
+        return payload
+
+    server = HookServer(handler)
+    request = json.dumps({"token": server.token, "payload": {}}).encode() + b"\n"
+
+    class Reset(ByteStream):
+        """A stream that breaks after what it still has to give."""
+
+        rest = [request] if request_arrives else []
+
+        async def receive(self, max_bytes: int = 65536) -> bytes:
+            """Give the request, then fail."""
+            await anyio.sleep(0.01)
+            if self.rest:
+                return self.rest.pop()
+            raise anyio.BrokenResourceError
+
+        async def send(self, item: bytes) -> None:
+            """Refuse: nobody is there to answer."""
+            raise AssertionError("an answer was sent")
+
+        async def send_eof(self) -> None:
+            """Do nothing."""
+
+        async def aclose(self) -> None:
+            """Do nothing."""
+
+    with anyio.fail_after(5):
+        await server._handle_connection(Reset())
+    assert cancelled == ([True] if request_arrives else [])

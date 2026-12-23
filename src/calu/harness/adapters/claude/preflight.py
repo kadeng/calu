@@ -566,7 +566,7 @@ def _json_document(path: Path) -> dict[str, object] | None:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    except OSError:
+    except OSError, UnicodeDecodeError:
         return None
     if not text.strip():
         return {}

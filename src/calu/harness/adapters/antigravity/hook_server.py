@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-from anyio import ClosedResourceError, EndOfStream
+from anyio import BrokenResourceError, ClosedResourceError, EndOfStream
 from anyio.abc import ByteStream
 
 from calu.harness.adapters.antigravity.hook import SOCKET_ENV, TOKEN_ENV
@@ -46,15 +46,16 @@ async def _read_json_line(stream: ByteStream) -> tuple[bytes | None, bytes]:
         stream: Connected Unix stream.
 
     Returns:
-        `(line_without_newline, trailing_bytes)` or `(None, b"")` on EOF before a newline or
-        if the line exceeds `MAX_REQUEST_BYTES`. The limit is checked before each chunk, so a
-        line that exceeds it by less than one chunk may still be returned.
+        `(line_without_newline, trailing_bytes)` or `(None, b"")` if the connection ends or
+        breaks before a newline, or if the line exceeds `MAX_REQUEST_BYTES`. The limit is
+        checked before each chunk, so a line that exceeds it by less than one chunk may still
+        be returned.
     """
     buf = bytearray()
     while len(buf) <= MAX_REQUEST_BYTES:
         try:
             chunk = await stream.receive(65536)
-        except EndOfStream, ClosedResourceError, OSError:
+        except EndOfStream, BrokenResourceError, ClosedResourceError, OSError:
             return None, b""
         if not chunk:
             return None, b""
@@ -167,7 +168,8 @@ class HookServer:
 
         A malformed request or a wrong token closes the connection without an answer. A handler
         that raises is logged and answered with `force_ask` for `PreToolUse`, so that `agy` asks
-        calu over ACP, and with `{}` for every other event.
+        calu over ACP, and with `{}` for every other event. A client that is gone, at whatever
+        point, ends only its own connection.
 
         Args:
             stream: Accepted client stream of a hook command.
@@ -202,7 +204,7 @@ class HookServer:
                             chunk = await stream.receive(1)
                             if not chunk:
                                 break
-                    except EndOfStream, ClosedResourceError, OSError:
+                    except EndOfStream, BrokenResourceError, ClosedResourceError, OSError:
                         pass
                     tg.cancel_scope.cancel()
 
@@ -230,5 +232,5 @@ class HookServer:
             reply = (json.dumps(answer_box[0], ensure_ascii=False) + "\n").encode("utf-8")
             try:
                 await stream.send(reply)
-            except ClosedResourceError, BrokenPipeError, OSError:
+            except BrokenResourceError, ClosedResourceError, OSError:
                 pass

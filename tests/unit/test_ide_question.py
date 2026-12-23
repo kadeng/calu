@@ -13,13 +13,24 @@ from typing import Any
 
 import anyio
 import pytest
-from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, ToolUseBlock
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeSDKClient,
+    CLIConnectionError,
+    CLINotFoundError,
+    ResultMessage,
+    StreamEvent,
+    ToolUseBlock,
+)
 
 from calu.config import PROVIDER_KEYS
 from calu.credentials import CredentialStore
 from calu.harness.adapters.claude.question_engine import (
+    NOT_INSTALLED,
+    NOT_STARTED,
     ClaudeEngine,
     lookup_tools,
+    open_session,
     question_options,
 )
 from calu.ide import question as q
@@ -889,3 +900,28 @@ async def test_an_interrupted_answer_is_stopped_not_failed() -> None:
     with pytest.raises(QuestionStopped):
         await engine.ask("x", tell)
     assert client.interrupted
+
+
+@pytest.mark.parametrize(
+    ("error", "told"),
+    [
+        # The SDK raises a plain `Exception` when Claude Code does not answer in time.
+        (Exception("Control request timeout: initialize"), None),
+        (CLIConnectionError("no pipe"), None),
+        (CLINotFoundError("no claude"), NOT_INSTALLED),
+    ],
+)
+async def test_a_session_that_does_not_start_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, told: str | None
+) -> None:
+    """Every error of the start becomes `QuestionFailed` with the text meant for the user."""
+
+    async def connect(self: ClaudeSDKClient, prompt: Any = None) -> None:
+        """Fail as the SDK does."""
+        raise error
+
+    monkeypatch.setattr(ClaudeSDKClient, "connect", connect)
+    with pytest.raises(QuestionFailed) as failed:
+        async with open_session(tmp_path, "haiku", None, None):
+            pass
+    assert str(failed.value) == (told or NOT_STARTED.format(error=error))

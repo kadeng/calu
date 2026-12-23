@@ -19,6 +19,8 @@ is how calu starts `agy`, the hook command is the one in `DIR/config/hooks.json`
 
     {"session_id": "root", "version": "1.6.1", "models": ["low", "neon"], "levels": ["low"],
      "exit_after_open": false,
+     "holds": "session/new",               this request gets no answer; it writes the file "held"
+     "answers_at_end": false,              true: the held request is answered when stdin ends
      "turns": [[ACTION, ...], ...]}        one list per turn that a prompt starts
 
 An action is one of:
@@ -67,6 +69,8 @@ class Server:
         self.models = list(script.get("models", ["gemini-4-hydrogen-low"]))
         self.levels = list(script.get("levels", ["low", "medium", "high"]))
         self.exit_after_open = bool(script.get("exit_after_open", False))
+        self.holds = script.get("holds")
+        self.answers_at_end = bool(script.get("answers_at_end", False))
         self.turns = list(script.get("turns", []))
         self.cwd = os.getcwd()
         self.lock = threading.RLock()
@@ -260,7 +264,8 @@ class Server:
         return {}
 
     def serve(self) -> None:
-        """Handle messages until stdin ends."""
+        """Handle messages until stdin ends; then answer the held one with `answers_at_end`."""
+        held: dict[str, Any] | None = None
         for line in sys.stdin:
             message = json.loads(line)
             method, number = message.get("method"), message.get("id")
@@ -272,6 +277,9 @@ class Server:
                 self.cancelled.set()
             elif method == "session/prompt":
                 self.prompt(number, message["params"])
+            elif method == self.holds:
+                held = message
+                Path("held").touch()
             else:
                 try:
                     result = self.answer(method, message.get("params", {}))
@@ -282,6 +290,9 @@ class Server:
                 if self.exit_after_open and method.startswith("session/"):
                     sys.stderr.write("\nlicence expired\n")
                     return
+        if held is not None and self.answers_at_end:
+            result = self.answer(held["method"], held.get("params", {}))
+            self.send({"id": held["id"], "result": result})
 
 
 if __name__ == "__main__":
