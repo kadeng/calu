@@ -3580,3 +3580,8 @@ later checker sees only the reasons of calu's own denials, never a checker model
 
 **Callers and callees in VSCode** (requirement 135): tried in the desktop with the right click, opening callers of callers, a
 click on a row, a line outside every function. In calu's own repository the first answer takes 6 s, the next 0.5 to 1 s.
+
+## BL. Stabilization run off the happy path (2026-12-23)
+
+Scenarios `agent/ui-test/scenarios/14-stabilization.md`; findings and the six area reports in `stabilization-2026-12-23/`.
+Nothing was fixed.
