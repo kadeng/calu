@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from calu import herd
+from calu.config import CheckerConfig
 from calu.context.turns import TurnRecord
 from calu.db import Db, connect, migrate, migrations, roles
 from calu.setup import setup
@@ -107,6 +108,26 @@ async def test_migration_17_removes_the_mode_shadow_and_its_log(db_url: str) -> 
         ]
         cur = await conn.execute("SELECT to_regclass('public.codalu_shadow')")
         assert await cur.fetchone() == (None,)
+    finally:
+        await conn.close()
+
+
+async def test_a_checker_without_limits_of_its_own_gets_the_documented_ones(db_url: str) -> None:
+    """The defaults of the limit columns of `checker_types` are the ones of `CheckerConfig`,
+    which the settings' documentation names."""
+    limits = ("request_limit", "output_tokens_limit", "max_tokens")
+    conn = await connect(db_url)
+    try:
+        await migrate(conn)
+        cur = await conn.execute(
+            "INSERT INTO checker_types (name, route, instructions, model)"
+            " VALUES ('limits-test', 'command', 'x', 'test:model')"
+            f" RETURNING {', '.join(limits)}"
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        stored = dict(zip(limits, row, strict=True))
+        assert stored == {name: CheckerConfig.model_fields[name].default for name in limits}
     finally:
         await conn.close()
 

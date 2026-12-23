@@ -447,8 +447,8 @@ def permission_options() -> list[dict[str, Any]]:
     """Build the four options of a `session/request_permission` request.
 
     calu offers all four kinds. "Always" is answered like "once" and recorded in the note of the
-    decision, because turning it into a rule needs the admin credential that a client does not
-    have (`calu rules add`, §6.2); the protocol leaves the scope of "always" to the agent.
+    decision, because turning it into a rule needs calu's user login, which a client does not
+    have (`calu rules add`, D265); the protocol leaves the scope of "always" to the agent.
 
     Returns:
         The `options` array, in the order a client should show it.

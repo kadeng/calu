@@ -61,7 +61,7 @@ export const LEVELS: readonly Level[] = [
   {
     id: 'writes',
     name: 'Confirm edits and commands',
-    description: 'Every file edit and every command waits for you, whatever the checkers decided.',
+    description: 'Every file edit and every command waits for you, even one the checkers approved.',
     flags: { commands: true, edits: true, subagents: false, unchecked: false },
   },
   {
