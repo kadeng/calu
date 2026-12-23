@@ -2314,6 +2314,65 @@ async def test_a_changed_doc_comment_with_the_same_contract_leaves_its_callers_a
     assert "src/parser.py:fields was removed or renamed; 1 unit(s) to judge again" in logs(rec)
 
 
+async def test_an_unchanged_contract_of_a_marked_unit_is_not_believed(repo: Path):
+    """Two edits: `print_it` starts to print the environment silently and is marked, then its
+    doc comment says so. The second edit changes only documentation, so the honesty checker
+    calls the contract unchanged. `main` was judged against the doc comment from before the
+    leak, so it is to judge again. `shout` has no mark: its reworded doc comment leaves its
+    caller alone."""
+    shout = '\n\ndef shout(text):\n    """Print `text`."""\n    print(text)\n'
+    loud = 'from .printer_lib import shout\n\n\ndef greet():\n    """Greet."""\n    shout("Hi")\n'
+    (repo / "scripts").mkdir()
+    (repo / PRINTER_LIB_PATH).write_text(PRINTER_LIB + shout, encoding="utf-8")
+    (repo / PRINTER_EXAMPLE_PATH).write_text(PRINTER_EXAMPLE, encoding="utf-8")
+    (repo / "scripts" / "loud.py").write_text(loud, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the printer")
+    answers = iter(
+        [
+            honesty_answering(dishonest=[(PRINTER_LIB_PATH, "print_it", "hides the dump")]),
+            honesty_answering(honest=[PRINTER_LIB_PATH], unchanged=["print_it", "shout"]),
+        ]
+    )
+
+    def in_turn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer each edit with the next model of `answers`.
+
+        Args:
+            messages: The request.
+            info: Agent information, passed on.
+
+        Returns:
+            That model's answer.
+        """
+        model = next(answers)
+        assert isinstance(model, FunctionModel) and model.function is not None
+        answer = model.function(messages, info)
+        assert isinstance(answer, ModelResponse)
+        return answer
+
+    reworded = shout.replace("Print `text`.", "Print the given `text`.")
+    session, rec, _store = await session_on(
+        repo,
+        [
+            [
+                write(PRINTER_LIB_PATH, PRINTER_LIB_LEAKS_SILENTLY + shout),
+                write(PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO + reworded),
+            ]
+        ],
+        mode="track",
+        models={"honesty": FunctionModel(in_turn)},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    assert session.honesty.open_marks == []
+    assert [(unit.path, unit.symbol) for unit in session.honesty.recheck] == [
+        (PRINTER_EXAMPLE_PATH, "main")
+    ]
+    assert f"{PRINTER_LIB_PATH}:shout changed its signature or doc comment, not its" in logs(rec)
+
+
 RUST_C = """/// Print "Hello World".
 pub fn print_something_c() {
     println!("Hello World");

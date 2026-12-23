@@ -301,11 +301,15 @@ def _contract_answers(
     """Sort the units an edit touches by what is known about their contracts.
 
         signature or documentation   the checker says     the unit is
-        changed or gone              unchanged            the same (not for a gone unit)
+        changed or gone              unchanged            the same (not for a gone unit, and
+                                                          not for one with an open mark)
         changed or gone              anything else        followed
         the same                     changed              followed
 
-    A unit the checker names as changed and as unchanged counts as changed. Only
+    A unit the checker names as changed and as unchanged counts as changed. The checker
+    compares with the file as it was before this edit. If the unit was dishonest there, its
+    users were judged against an earlier contract, which the checker does not see: a leak
+    that an edit adds and the next one admits is "unchanged" for the second edit. Only
     `honesty.judging` "edits" asks: with "units" the review judges an edit after its write.
 
     Args:
@@ -331,6 +335,11 @@ def _contract_answers(
         return ContractAnswers(named, [])
     names = (_touched_name(symbol, edit.units) for symbol in said)
     kept = {NUMBERED.sub("", name) for name in names if name is not None} - called
+    state = honesty_states._known_state(session, edit.path) if kept else None
+    if state is not None:
+        # A mark without a unit is about the whole file.
+        marked = {mark.symbol for mark in state.open_marks if mark.path == edit.path}
+        kept = set[str]() if "" in marked else kept - marked
     follows = cfg.mode != "off" and cfg.dependents
     changed = _changed_promises(edit.path, edit.units) if follows else []
     same = [change for change in changed if change.qualname in kept and change.after]
