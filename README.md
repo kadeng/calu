@@ -33,6 +33,11 @@ Ollama.
   follow edits in spectator mode, ask read-only questions about selected code, or drop
   inline review comments straight into the agent's stream.
 
+Most checkers are optional and configurable, and the code honesty checkers are optional too.
+Calu is designed with speed and cost in mind: the checks run on a small, fast model unless you
+choose another one, and you decide which of them your project needs. Nearly all of it can be
+configured, also while a session is running.
+
 ## Quickstart
 
 Calu's sessions run on Linux and WSL2. You need Docker (or an existing PostgreSQL server),
