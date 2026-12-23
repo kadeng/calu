@@ -572,7 +572,8 @@ def _outside(lexed: _Lexed, name: str, member_only: bool) -> set[tuple[int, int]
         if name not in text:
             continue
         if not comment:
-            inner = text.strip("rbfuRBFU").strip("\"'")
+            # The text of an f-string has no quotes, so its first letters are no prefix.
+            inner = re.sub(r"^[rbfuRBFU]*(?=[\"'])", "", text).strip("\"'")
             if inner == name or inner.endswith(f".{name}"):
                 continue
         for offset, line in enumerate(text.split("\n")):

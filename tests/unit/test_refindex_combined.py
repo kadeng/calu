@@ -4,6 +4,7 @@ The judge's model is a function that answers by markers in the request. No model
 """
 
 import re
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -230,3 +231,32 @@ async def test_an_unsure_answer_is_not_kept(tmp_path: Path) -> None:
     assert await judge.judge(UNIT, [place]) == {place: "unsure"}
     assert await judge.judge(UNIT, [place]) == {place: "unsure"}
     assert len(requests) == 2
+
+
+async def test_the_judge_reads_no_file_on_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit's file, the lines around the places and a whole file the judge asks for are
+    all read in a worker thread, so other tasks of the process run meanwhile."""
+    root = project(tmp_path)
+    readers: list[tuple[str, bool]] = []
+    read_bytes = Path.read_bytes
+
+    def recorded(path: Path) -> bytes:
+        """Read the file and note its name and whether the event loop's thread reads it."""
+        readers.append((path.name, threading.get_ident() == loop_thread))
+        return read_bytes(path)
+
+    loop_thread = threading.get_ident()
+    monkeypatch.setattr(Path, "read_bytes", recorded)
+    far = Place("far.py", CONTEXT_LINES + 5, 6, "thing.save(3)")
+    typed = Place("typed.py", 2, 10, "store.save(1)")
+    answers = await MatchJudge(root, judging([])).judge(UNIT, [far, typed])
+    assert answers == {far: "yes", typed: "unsure"}
+    # far.py is read a second time, as a whole.
+    assert readers == [
+        ("store.py", False),
+        ("far.py", False),
+        ("typed.py", False),
+        ("far.py", False),
+    ]

@@ -191,8 +191,9 @@ class MatchJudge:
         """Decide for each place whether it refers to `unit`.
 
         Side effects: model calls for the places without a kept answer; reads the files of
-        the places and of the unit; keeps every yes and no in `cache`. A place that was
-        settled from the whole file is asked about again (see the module docstring).
+        the places and of the unit, in a worker thread; keeps every yes and no in `cache`.
+        A place that was settled from the whole file is asked about again (see the module
+        docstring).
 
         Args:
             unit: The unit.
@@ -204,9 +205,7 @@ class MatchJudge:
         """
         answers: dict[Place, Answer] = dict.fromkeys(places, "unsure")
         wanted: list[Place] = []
-        head = self._unit_text(unit)
-        # A place without its lines stays "unsure" and is not asked about.
-        excerpts = {place: shown for place in places if (shown := self._excerpt(place)) is not None}
+        head, excerpts = await anyio.to_thread.run_sync(self._shown, unit, places)
         keys = {place: self._key(unit, place, shown) for place, shown in excerpts.items()}
         open_places: list[Place] = []
         for place in excerpts:
@@ -250,10 +249,26 @@ class MatchJudge:
         async with anyio.create_task_group() as requests:
             for path in dict.fromkeys(place.path for place in wanted):
                 batch = [place for place in wanted if place.path == path]
-                whole = self._whole(path, batch)
+                whole = await anyio.to_thread.run_sync(self._whole, path, batch)
                 if whole is not None:
                     requests.start_soon(second_round, batch, whole)
         return answers
+
+    def _shown(self, unit: Unit, places: Sequence[Place]) -> tuple[str, dict[Place, str]]:
+        """Read what the first round shows the judge. It blocks while it reads the files.
+
+        Args:
+            unit: The unit.
+            places: The places to judge.
+
+        Returns:
+            The description of the unit (`_unit_text`), and the lines around each place
+            (`_excerpt`). A place whose lines cannot be shown is left out: it stays "unsure"
+            and is not asked about.
+        """
+        head = self._unit_text(unit)
+        excerpts = {place: shown for place in places if (shown := self._excerpt(place)) is not None}
+        return head, excerpts
 
     def _answered(
         self, answers: dict[Place, Answer], key: str, place: Place, answer: Answer

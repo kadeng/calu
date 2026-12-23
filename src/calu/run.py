@@ -1701,8 +1701,8 @@ async def _fork_point(db: Db, options: RunOptions, console: Console) -> Fork | N
                 message=(
                     f"no fork point for turn {turn} of {options.resume_id}: either the database "
                     "knows no conversation with that Claude session id or no such turn in it, "
-                    "or the turn's transcript uuids were not recorded (calu records them from "
-                    "migration 0012 on, and only for turns it saw itself)"
+                    "or the turn's transcript uuids were not recorded (calu records them "
+                    "only for turns it saw itself)"
                 ),
             )
         )
