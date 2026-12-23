@@ -72,7 +72,7 @@ class PydanticAiBase:
 
     @property
     def gate_budget_s(self) -> None:
-        """Nothing limits how long the gate may take: it runs in the same process.
+        """Nothing limits how long the gate may take: the agent waits for it.
 
         Returns:
             None.

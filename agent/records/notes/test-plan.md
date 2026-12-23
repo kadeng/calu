@@ -3442,3 +3442,23 @@ In the root box, and in a second one (`calu-rootbox-2`) that was started with `-
 
 The start of our own agent's process takes 2.4 s, nearly all of it Pydantic AI's import, once per session and only with
 `--user` or `--sudo`.
+
+**A second opinion** by Gemini Neon on `e87115a7`, `29bcb383` and `61f3b78d` (read-only, 2026-12-23) found 16 things; all
+were checked in the code, and all but two led to a change:
+
+| Finding | What became of it |
+|---|---|
+| git got the provider's key in its environment, and a repository can name a program for git to run (`core.fsmonitor`) | `asuser.child` never passes calu's secrets on, with and without root; tested with such a program |
+| When calu died during a tool call, the agent's process waited for good, with the key. One was left from BI1's first run | the reports of a session that is over are dropped; tested by killing a calu |
+| `stop` waited for a process that hangs; a stop during the start raised an error | 10 s, then the process is ended |
+| A program that died while calu worked on its request gave a wrong error; its last words could be missing | both runners: "ended by itself", with the words |
+| The `PATH` of the login shell replaced calu's, which may name a container's tools; a profile without a line end broke it | the user's directories first, then calu's |
+| `agy --version` and `agy usage` did not look where the session does | one start for all three |
+| A model named `*:x` or `calu:x` would have handed all of root's variables over | only letters and digits, and never calu's own |
+| The sandbox hid the home of a uid without a name | only calu's state is hidden |
+| `calu doctor --user` from `/root` said that the sandbox doesn't start | tried in the temporary directory |
+| The libraries were imported as root, with the user's `HOME`, so that Python could store them compiled | the installation compiles them (`--compile-bytecode`; 5 s once, and a start that takes 2.7 s instead of 8); root imports nothing more |
+| The advice about the sandbox named a table and not the setting | corrected |
+| A profile whose shell is `csh` gives no `PATH` | left: calu's own is used then |
+| Two runners repeat a few lines around `StdioChild` | left: what they do in between differs |
+

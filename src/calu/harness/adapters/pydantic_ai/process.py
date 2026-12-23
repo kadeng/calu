@@ -23,18 +23,17 @@ place would be root's.
 | `gate` | a method of `ToolGate`, with a number for `cancel` |
 | `cancel` | nobody waits for that `gate` call now; the answer comes when it has ended |
 
-The process gets one secret, the key of its model's provider, in `run` and never in its
-environment or arguments. The agent's commands run as the same user, so it must not be readable
-for them: it starts as root, clears its "dumpable" flag and becomes the user without an `execve`,
-which would set the flag again (`main`). There is no moment at which it is the user's and
-readable. As root it runs nothing but calu's installation: it only imports the agent, so that
-Python can keep the compiled modules there, which the user could not write.
+The process gets one secret, the key of its model's provider, in `run` and never in its first
+environment or its arguments. The agent's commands run as the same user, so its memory must not be
+readable for them: it starts as root, becomes the user without an `execve` and clears its
+"dumpable" flag, all before it asks for the key (`main`). No program that it starts gets the key
+(`calu.asuser.hide`). As root it runs only the imports of this module, all from calu's
+installation; the agent and its libraries are imported as the user.
 """
 
 from __future__ import annotations
 
-import fnmatch
-import importlib
+import contextlib
 import itertools
 import logging
 import os
@@ -109,6 +108,9 @@ SUBAGENT_RESULT = TypeAdapter(SubagentResult)
 GONE = (ConnectionError, anyio.BrokenResourceError, anyio.ClosedResourceError)
 """What a request raises when the other side has ended."""
 
+STOP_S = 10.0
+"""How long the agent may take to end its turn and store it, before its process is ended."""
+
 
 def provider_environment(model: str, environ: Mapping[str, str]) -> dict[str, str]:
     """Pick the variables that a model's provider needs.
@@ -119,16 +121,14 @@ def provider_environment(model: str, environ: Mapping[str, str]) -> dict[str, st
 
     Returns:
         The provider's key and its other variables, such as `MISTRAL_BASE_URL`; for Bedrock the
-        `AWS_*` variables. No key of another provider.
+        `AWS_*` variables. No key of another provider, and nothing of calu's own.
     """
     prefix = model.partition(":")[0]
     family = {"bedrock": "AWS"}.get(prefix, prefix.partition("-")[0].upper())
-    wanted = (f"{family}_*", *PROVIDER_KEYS_BY_PREFIX.get(prefix, ()))
-    return {
-        name: value
-        for name, value in environ.items()
-        if any(fnmatch.fnmatchcase(name, pattern) for pattern in wanted)
-    }
+    if not family.isalnum() or family == "CALU":
+        return {}
+    keys = PROVIDER_KEYS_BY_PREFIX.get(prefix, ())
+    return {n: v for n, v in environ.items() if n.startswith(f"{family}_") or n in keys}
 
 
 # ---------------------------------------------------------------------------- calu's side
@@ -180,6 +180,8 @@ class AgentProcess(PydanticAiBase):
         self._ready = anyio.Event()
         self._child: StdioChild | None = None
         self._stopped = False
+        self._over = anyio.Event()
+        """Set when the session has ended in the process."""
         self._sending = anyio.Lock()
         """Held while a message is handed over: its report must not overtake the end of `send`."""
         self._gate_calls: dict[int, tuple[anyio.CancelScope, anyio.Event]] = {}
@@ -242,8 +244,9 @@ class AgentProcess(PydanticAiBase):
                         )
                 except GONE:
                     if not self._stopped:
-                        raise child.ended_by_itself() from None
+                        raise await child.ended_by_itself() from None
                 finally:
+                    self._over.set()
                     with anyio.CancelScope(shield=True):
                         await child.end()
                     tasks.cancel_scope.cancel()
@@ -406,21 +409,26 @@ class AgentProcess(PydanticAiBase):
         """Send a message of calu's own; it starts a turn if none runs.
 
         Args:
-            text: The text.
+            text: The text. It is dropped if the process has ended.
         """
-        await self._call("send_note", text=text)
+        with contextlib.suppress(*GONE):
+            await self._call("send_note", text=text)
 
     async def interrupt(self) -> None:
-        """End the running turn; the session goes on."""
-        await self._call("interrupt")
+        """End the running turn; the session goes on. Nothing to do if the process has ended."""
+        with contextlib.suppress(*GONE):
+            await self._call("interrupt")
 
     async def stop(self) -> None:
-        """End the session."""
+        """End the session, and the process if it does not do so within `STOP_S`."""
         self._stopped = True
-        try:
+        if self._child is None:
+            return
+        with anyio.move_on_after(STOP_S), contextlib.suppress(*GONE):
             await self._call("stop")
-        except GONE:
-            pass
+            await self._over.wait()
+        if not self._over.is_set():
+            await self._child.end()
 
     async def side_question(self, question: str, history: Sequence[tuple[str, str]] = ()) -> str:
         """Ask the model a question beside the work (`CodingAgent.side_question`).
@@ -573,7 +581,8 @@ class _Hosted:
             model: Used in place of the model that calu names, by tests; None for that one.
         """
         self._played = model
-        self._runner: PydanticAiRunner
+        self._runner: PydanticAiRunner | None = None
+        self._stopped = False
         self.peer: Peer
 
     async def handle(self, method: str, params: dict[str, Any]) -> Any:
@@ -609,15 +618,23 @@ class _Hosted:
 
         Returns:
             The answer.
+
+        Raises:
+            ConnectionError: If there is no session yet.
         """
         if method == "run":
             return await self._run(**params)
+        self._stopped = self._stopped or method == "stop"
         runner = self._runner
+        if runner is None:
+            if self._stopped:
+                return None  # `_run` sees it
+            raise ConnectionError("the session has not started")
         if method == "send":
             images = [ChatImage.model_validate(image) for image in params["images"]]
             return await runner.send(params["text"], params["priority"], images)
         if method == "set_model":
-            os.environ.update(params["environ"])
+            self._take_secrets(params["environ"])
             return await runner.set_model(params["model"])
         if method == "context_usage":
             usage = await runner.context_usage()
@@ -629,6 +646,15 @@ class _Hosted:
             "side_question": runner.side_question,
         }
         return await plain[method](**params)
+
+    def _take_secrets(self, environ: dict[str, str]) -> None:
+        """Put a provider's variables where its library looks for them, and nowhere else.
+
+        Args:
+            environ: The variables. No program that this process starts gets them.
+        """
+        asuser.hide(environ)
+        os.environ.update(environ)
 
     async def _run(
         self,
@@ -661,8 +687,8 @@ class _Hosted:
             fork: As for `Runner.run`.
             session_id: As for `Runner.run`.
         """
-        os.environ.update(environ)
-        self._runner = runner = PydanticAiRunner(
+        self._take_secrets(environ)
+        runner = PydanticAiRunner(
             Path(workspace),
             PydanticAiConfig.model_validate(config),
             self._played or model,
@@ -670,6 +696,9 @@ class _Hosted:
             hidden_env=frozenset(hidden_env) | environ.keys(),
             storage_root=Path(storage_root),
         )
+        self._runner = runner
+        if self._stopped:
+            return
 
         async def report(event: Event) -> None:
             """Send calu an event and wait until the session has taken it.
@@ -696,30 +725,32 @@ class _Hosted:
 def main(model: Model | None = None) -> None:
     """Become the agent's user and serve calu on stdin and stdout until stdin ends.
 
-    Side effects: changes this process's groups, gid and uid for good; makes its memory
-    unreadable for the user's other processes. Replaces stdin by `/dev/null` and stdout by
-    stderr, so that nothing a library or a command prints gets into the connection.
+    Side effects: replaces stdin by `/dev/null` and stdout by stderr, so that nothing a library
+    or a command prints gets into the connection. Changes this process's groups, gid and uid for
+    good; makes its memory unreadable for the user's other processes.
 
     Args:
         model: Used in place of the model that calu names; for tests.
 
     Raises:
-        SystemExit: With status `REFUSED` if calu's launch record is missing or the user cannot
-            be taken; the reason is on stderr.
+        SystemExit: With status `REFUSED` if calu's launch record is missing, the user cannot be
+            taken or the memory cannot be protected; the reason is on stderr.
     """
-    try:
-        spec = LaunchSpec.parse(os.environ.pop(LAUNCH_ENV, ""))
-        harden_process()
-        importlib.import_module("calu.harness.pydantic_ai.loop")
-        become(spec)
-    except LaunchError as exc:
-        print(exc, file=sys.stderr)
-        raise SystemExit(REFUSED) from None
-    requests = anyio.wrap_file(os.fdopen(os.dup(0), encoding="utf-8"))
-    answers = anyio.wrap_file(os.fdopen(os.dup(1), "w", encoding="utf-8"))
+    requests = anyio.wrap_file(os.fdopen(os.dup(0), encoding="utf-8", errors="replace"))
+    answers = anyio.wrap_file(os.fdopen(os.dup(1), "w", encoding="utf-8", errors="replace"))
     nothing = os.open(os.devnull, os.O_RDONLY)
     os.dup2(nothing, 0)
+    os.close(nothing)
     os.dup2(2, 1)
+    try:
+        become(LaunchSpec.parse(os.environ.pop(LAUNCH_ENV, "")))
+        # After the change of the user, which may set the flag (`fs.suid_dumpable`).
+        problem = "" if harden_process() else "the memory of this process cannot be protected"
+    except LaunchError as exc:
+        problem = str(exc)
+    if problem:
+        print(problem, file=sys.stderr)
+        raise SystemExit(REFUSED)
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
 
     async def write_line(line: str) -> None:

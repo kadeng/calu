@@ -539,7 +539,7 @@ def login_protection(
 
 
 SANDBOX_OFF_ADVICE = (
-    "With the command sandbox of {product} off (`{section}.sandbox`), it is strongly "
+    "With the command sandbox of {product} off ({setting} false), it is strongly "
     "recommended to at least protect calu's logins with a user password "
     "(`calu setup --set-password`) and/or run calu with --sudo, so that calu runs as a more "
     "privileged process than the agent and the agent's commands cannot reach its logins."
@@ -564,7 +564,7 @@ def sandbox_off_warnings(config: Config, protection: LoginProtection | None) -> 
     if harness.settings.sandbox_enabled(config) or (protection is not None and protection.met()):
         return []
     advice = SANDBOX_OFF_ADVICE.format(
-        product=harness.product_name, section=harness.settings.section
+        product=harness.product_name, setting=harness.settings.sandbox_setting
     )
     found: list[str] = []
     if protection is not None and protection.unprotected and not protection.privileged:

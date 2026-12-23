@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from calu import asuser
+from calu.paths import INSIDE_SESSION_ENV
+
+AGY_KEEP = ("AGY_*", "ANTIGRAVITY_*", "CALU_AGY_HOOK_*", INSIDE_SESSION_ENV)
+"""The variables `agy` keeps as another user, besides `calu.launch.BASE_KEEP`: its own
+settings, and what calu sets for it and its hook command."""
 
 TESTED_VERSION_PREFIXES: tuple[str, ...] = ("1.6.",)
 """`agy --version` prefixes tested with this adapter."""
@@ -19,13 +27,27 @@ def agy_cli_path(configured: str | None = None) -> str:
             user the agent runs as.
 
     Returns:
-        The configured path; else the `agy` on `PATH`; else `~/.local/bin/agy`, where its
-        installer puts it and where sudo's `PATH` does not look; `"agy"` if there is none.
+        The configured path; else the `agy` on the agent's `PATH` (`calu.asuser.login_path`);
+        else `~/.local/bin/agy`, where its installer puts it; `"agy"` if there is none.
     """
     if configured:
         return str(asuser.expanduser(configured))
     installed = asuser.home() / ".local" / "bin" / "agy"
-    return shutil.which("agy") or (str(installed) if installed.is_file() else "agy")
+    found = shutil.which("agy", path=asuser.login_path())
+    return found or (str(installed) if installed.is_file() else "agy")
+
+
+def agy_start(environ: Mapping[str, str], pass_env: Sequence[str] = ()) -> dict[str, Any]:
+    """Return the keyword arguments that start `agy` as the user the agent runs as.
+
+    Args:
+        environ: The environment it is to have.
+        pass_env: Names of further variables it keeps as another user.
+
+    Returns:
+        As `calu.asuser.agent`.
+    """
+    return asuser.agent(environ, (*AGY_KEEP, *pass_env))
 
 
 def agy_version(executable: str) -> str | None:
@@ -44,7 +66,7 @@ def agy_version(executable: str) -> str | None:
             text=True,
             timeout=10,
             check=True,
-            **asuser.child(),
+            **agy_start(os.environ),
         )
     except OSError, subprocess.SubprocessError:
         return None

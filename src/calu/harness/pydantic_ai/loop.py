@@ -742,7 +742,10 @@ class CodingAgent:
             event: The event.
         """
         taken = anyio.Event()
-        self._events_in.send_nowait((event, taken))
+        try:
+            self._events_in.send_nowait((event, taken))
+        except anyio.ClosedResourceError, anyio.BrokenResourceError:
+            return  # the session is over, and nobody takes events any more
         await taken.wait()
 
     async def _deliver_events(self, sink: EventSink) -> None:
@@ -751,13 +754,20 @@ class CodingAgent:
         Args:
             sink: Gets the events.
         """
-        async for event, taken in self._events:
-            try:
-                await sink(event)
-            except Exception:
-                log.exception("the event sink failed on %s", event.method)
-            finally:
-                taken.set()
+        try:
+            async for event, taken in self._events:
+                try:
+                    await sink(event)
+                except Exception:
+                    log.exception("the event sink failed on %s", event.method)
+                finally:
+                    taken.set()
+        finally:
+            # Cancelled with the session. A tool call that is being cancelled too still reports
+            # its result, shielded, and must not wait for a sink that is gone.
+            with self._events:
+                while self._events.statistics().current_buffer_used:
+                    self._events.receive_nowait()[1].set()
 
     async def _report_input(self, message: _Message) -> None:
         """Report that the agent has taken a message in; one of the user's continues the goal.

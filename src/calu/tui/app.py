@@ -4476,7 +4476,7 @@ class CaluApp(App[None]):
                 # with that user's home and `~/.local/bin` (where gitui is installed) on the
                 # search path; any other client starts them as itself.
                 started = asuser.child()
-                if "env" in started:
+                if asuser.active() is not None:
                     found = started["env"].get("PATH", "/usr/local/bin:/usr/bin:/bin")
                     started["env"]["PATH"] = f"{gittool.local_bin()}{os.pathsep}{found}"
                 return subprocess.call(list(argv), cwd=cwd, **started)

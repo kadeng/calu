@@ -952,8 +952,8 @@ def test_the_sandbox_off_recommendation_is_shown_unless_it_is_known_to_be_met() 
     strongly recommended. The warning is left out only where that is known to hold."""
     off = Config.model_validate({"claude": {"sandbox": {"enabled": False}}})
     unknown = preflight.sandbox_off_warnings(off, None)
-    advice = preflight.SANDBOX_OFF_ADVICE.format(product="Claude Code", section="claude")
-    assert unknown == [advice]
+    (advice,) = unknown
+    assert "sandbox of Claude Code off (claude.sandbox.enabled false)" in advice
     assert "strongly recommended" in advice and "--sudo" in advice
     assert "a user password (`calu setup --set-password`)" in advice
     # The sandbox on: nothing to recommend, whatever the logins.

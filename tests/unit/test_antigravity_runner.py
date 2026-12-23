@@ -503,6 +503,12 @@ def test_as_root_agy_and_its_login_are_those_of_the_user(
     monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(ada)))
     assert agy_cli_path() == str(program)
     assert agy_cli_path("~/other/agy") == str(ada / "other" / "agy")
+    elsewhere = tmp_path / "nvm" / "agy"
+    elsewhere.parent.mkdir()
+    elsewhere.touch(0o755)
+    monkeypatch.setattr(asuser, "login_path", lambda: str(elsewhere.parent))
+    assert agy_cli_path() == str(elsewhere), "the PATH that the agent gets counts"
+    monkeypatch.setattr(asuser, "login_path", lambda: "")
     directory = prepare_gemini_dir(tmp_path / "own")
     assert (directory / "antigravity-cli" / TOKEN_FILES[1]).read_text() == "ada"
     advice = HARNESS.login_hint("You are not logged in", Config())

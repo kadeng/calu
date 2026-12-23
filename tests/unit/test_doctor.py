@@ -508,11 +508,12 @@ def test_the_claude_cli_runs_as_the_user_calu_works_for(tmp_path: Path, monkeypa
         env = options["env"]
         assert isinstance(env, dict) and "MISTRAL_API_KEY" not in env
         assert env["HOME"] == "/home/ada"
-    # Without a switch nothing changes: no user, no environment of its own.
+    # Without a switch: no user, and still not the checkers' keys.
     monkeypatch.setattr(asuser, "_active", None)
     seen.clear()
     doctor.claude_version()
-    assert "user" not in seen[0] and "env" not in seen[0]
+    env = seen[0]["env"]
+    assert "user" not in seen[0] and isinstance(env, dict) and "MISTRAL_API_KEY" not in env
 
 
 def test_doctor_finds_the_claude_a_session_would_start(
@@ -637,7 +638,7 @@ def test_doctor_reports_the_sandbox_off_recommendation_unless_it_is_met() -> Non
     (on,) = doctor.sandbox_off_findings(True, unknown)
     assert on.ok and on.detail.startswith("on")
     (off,) = doctor.sandbox_off_findings(False, unknown)
-    advice = SANDBOX_OFF_ADVICE.format(product="Claude Code", section="claude")
+    advice = SANDBOX_OFF_ADVICE.format(product="Claude Code", setting="claude.sandbox.enabled")
     assert not off.ok and not off.essential and off.advice == advice
     (met,) = doctor.sandbox_off_findings(False, LoginProtection(True, None, False))
     assert met.ok and met.detail.startswith("off;")

@@ -430,8 +430,8 @@ class SdkRunner:
         """
         self.briefing = briefing
         self.run_as = run_as
-        self._user_path: str | None = None
-        """`calu.asuser.login_path`, from the start on; None while calu is not root."""
+        self._path: str | None = None
+        """`calu.asuser.login_path`, from the start on."""
         self.tool_routes = dict(tool_routes or {})
         self._tools_reported = False
         self.hidden_env = set(hidden_env or ())
@@ -553,7 +553,7 @@ class SdkRunner:
         if blockers:
             raise StartRefused(" ".join(blockers))
         refuse_hidden_names("claude", self.config.pass_env, self.hidden_env)
-        self._user_path = await anyio.to_thread.run_sync(asuser.login_path)
+        self._path = await anyio.to_thread.run_sync(asuser.login_path)
         with anyio.CancelScope() as scope:
             self._cancel = scope
             if self._stop_requested:
@@ -1743,8 +1743,8 @@ class SdkRunner:
         With `run_as`, the launch record for calu's launcher is added (`CALU_LAUNCH`); the
         launcher drops every variable that Claude Code does not need, and the record itself.
         The record keeps the names of `claude.pass_env` besides `calu.launch.DEFAULT_KEEP`, so
-        those variables reach Claude Code with the values of calu's environment. `PATH` is the
-        one of the user's login shell, which `run` asked for it.
+        those variables reach Claude Code with the values of calu's environment. `PATH` is
+        `calu.asuser.login_path`, which `run` has asked for.
 
         Returns:
             Variable name -> value ("" means unset for Claude Code).
@@ -1763,8 +1763,8 @@ class SdkRunner:
             if self.config.pass_env:
                 spec = spec.model_copy(update={"keep": (*spec.keep, *self.config.pass_env)})
             env[LAUNCH_ENV] = spec.dump()
-            if self._user_path:
-                env["PATH"] = self._user_path
+            if self._path:
+                env["PATH"] = self._path
         return env
 
     def _cli_path(self) -> str | None:

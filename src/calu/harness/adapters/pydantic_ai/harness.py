@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -168,7 +169,8 @@ class PydanticAiHarness:
             One sentence per missing thing.
         """
         _ = environ
-        return self._missing(config, Path.cwd())
+        # Any directory shows whether the sandbox starts. The user may not enter calu's own.
+        return self._missing(config, Path(tempfile.gettempdir()))
 
     def start_warnings(
         self,

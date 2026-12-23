@@ -377,14 +377,14 @@ install_calu() {
             umask 022
             env UV_TOOL_DIR="$ROOT_HOME" UV_TOOL_BIN_DIR="$ROOT_BIN" \
                 UV_PYTHON_INSTALL_DIR="$ROOT_HOME/python" UV_CACHE_DIR="$ROOT_HOME/cache" \
-                "$UV" tool install --reinstall --quiet --exclude-newer "$MIN_AGE" "$spec"
+                "$UV" tool install --reinstall --compile-bytecode --quiet --exclude-newer "$MIN_AGE" "$spec"
         )
         rm -rf "$ROOT_HOME/cache"
         # uv leaves lock files that everybody may write; nobody but root may change anything here.
         find "$ROOT_HOME" -perm -o+w -not -type l -exec chmod o-w {} +
     else
         say "installing calu ($spec) for $(id -un)"
-        "$UV" tool install --reinstall --quiet --exclude-newer "$MIN_AGE" "$spec"
+        "$UV" tool install --reinstall --compile-bytecode --quiet --exclude-newer "$MIN_AGE" "$spec"
     fi
 }
 

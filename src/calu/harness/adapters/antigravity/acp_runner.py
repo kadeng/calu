@@ -37,13 +37,12 @@ from typing import Any, Literal, NoReturn
 import anyio
 from anyio.abc import Process
 
-from calu import asuser
 from calu.acp.peer import Peer
 from calu.checkers.model import Step
 from calu.harness.adapters.antigravity.config import AntigravityConfig
 from calu.harness.adapters.antigravity.gemini_dir import PRE_TOOL_TIMEOUT_S, prepare_gemini_dir
 from calu.harness.adapters.antigravity.hook_server import HookServer
-from calu.harness.adapters.antigravity.install import agy_cli_path, is_version_tested
+from calu.harness.adapters.antigravity.install import agy_cli_path, agy_start, is_version_tested
 from calu.harness.api.harness import Capabilities
 from calu.harness.api.runner import (
     NOT_FROM_USER,
@@ -99,10 +98,6 @@ GATE_MARGIN_S = 3600
 
 CHECKER_KEY = "ANTHROPIC_API_KEY"
 """The checkers' key, hidden from `agy` also when it comes from calu's own environment."""
-
-AGY_KEEP = ("AGY_*", "ANTIGRAVITY_*", "CALU_AGY_HOOK_*", INSIDE_SESSION_ENV)
-"""The variables `agy` keeps as another user, besides `calu.launch.BASE_KEEP`: its own
-settings, and what calu sets for it and its hook command."""
 
 _CHILD_ID = re.compile(r'"conversationId"\s*:\s*"([^"]+)"')
 """Where the result of the tool that starts a subagent names the subagent's conversation."""
@@ -314,11 +309,11 @@ class AntigravityRunner:
                     try:
                         await self._open(resume_id, fork)
                     except ConnectionError:
-                        raise child.ended_by_itself() from None
+                        raise await child.ended_by_itself() from None
                     self._ready.set()
                     await self._turn_loop()
                     if not self._stopped:
-                        raise child.ended_by_itself()
+                        raise await child.ended_by_itself()
                 finally:
                     with anyio.CancelScope(shield=True):
                         await child.end()
@@ -334,7 +329,7 @@ class AntigravityRunner:
         Side effects: writes the directory (`prepare_gemini_dir`); starts the process in the
         project directory, with `_hidden_env` blanked. When calu runs as root for a user, the
         process gets only the variables that `AGY_KEEP` and `antigravity.pass_env` name, and
-        the `PATH` of the user's login shell (`calu.asuser.agent`).
+        the `PATH` of the user's login shell (`agy_start`).
 
         Args:
             hook_env: The variables that tell the hook command where calu listens.
@@ -354,12 +349,13 @@ class AntigravityRunner:
             directory = await anyio.to_thread.run_sync(
                 prepare_gemini_dir, Path(own) if own else None
             )
-            argv = [agy_cli_path(self._config.cli_path), "acp", "--gemini-dir", str(directory)]
+            program = await anyio.to_thread.run_sync(agy_cli_path, self._config.cli_path)
+            argv = [program, "acp", "--gemini-dir", str(directory)]
             if self._config.sandbox:
                 argv.append("--sandbox")
         hidden = dict.fromkeys(self._hidden_env, "")
         env = {**os.environ, **hidden, **hook_env, INSIDE_SESSION_ENV: "1"}
-        started = await anyio.to_thread.run_sync(asuser.agent, env, (*AGY_KEEP, *passed))
+        started = await anyio.to_thread.run_sync(agy_start, env, passed)
         try:
             return await anyio.open_process(argv, cwd=self._workspace, **started)
         except OSError as exc:
@@ -934,7 +930,7 @@ class AntigravityRunner:
                     text=True,
                     timeout=15,
                     check=True,
-                    **asuser.child(),
+                    **agy_start(os.environ, self._config.pass_env),
                 )
                 return UsageReport(text=str(json.loads(done.stdout)["response"]).strip())
             except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:

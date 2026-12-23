@@ -77,13 +77,21 @@ class StdioChild:
         self._name = name
         self._stdin = process.stdin
         self._said: deque[str] = deque(maxlen=STDERR_LINES)
+        self._said_all = anyio.Event()
         self.peer = Peer(LineReader(process.stdout).read_line, self._write_line, handle)
 
     async def serve(self) -> None:
-        """Read both output streams until they end; `peer.closed` is set then."""
+        """Read both output streams until they end; `peer.closed` is set then.
+
+        A program that has ended cannot take the answer to its last request. That is an end like
+        any other, and no error.
+        """
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(self._keep_stderr)
-            await self.peer.serve()
+            try:
+                await self.peer.serve()
+            except* anyio.BrokenResourceError, anyio.ClosedResourceError:
+                self.peer.closed.set()
 
     async def _write_line(self, line: str) -> None:
         """Write one message to the program's stdin.
@@ -91,7 +99,7 @@ class StdioChild:
         Args:
             line: The message without its newline.
         """
-        await self._stdin.send(line.encode("utf-8") + b"\n")
+        await self._stdin.send(line.encode("utf-8", errors="replace") + b"\n")
 
     async def _keep_stderr(self) -> None:
         """Read stderr so that its pipe never fills, and keep the last lines."""
@@ -100,13 +108,18 @@ class StdioChild:
         while line := await reader.read_line():
             self._said.append(line)
             log.debug("%s stderr: %s", self._name, line)
+        self._said_all.set()
 
-    def ended_by_itself(self) -> RuntimeError:
+    async def ended_by_itself(self) -> RuntimeError:
         """Word the error for a program that is gone although nobody stopped it.
+
+        Waits a second at most until its last words are read: stdout may end first.
 
         Returns:
             The error, with what the program last wrote to stderr.
         """
+        with anyio.move_on_after(1):
+            await self._said_all.wait()
         said = "\n".join(self._said)
         return RuntimeError(f"{self._name} ended by itself" + (said and f". It last said:\n{said}"))
 
@@ -116,11 +129,12 @@ class StdioChild:
             await self._stdin.aclose()
         except OSError:
             pass
-        for stop, patience in ((self._process.terminate, 3.0), (self._process.kill, 2.0)):
-            with anyio.move_on_after(patience):
+        for stop in (self._process.terminate, self._process.kill, None):
+            with anyio.move_on_after(3.0 if stop == self._process.terminate else 2.0):
                 await self._process.wait()
                 return
-            try:
-                stop()
-            except ProcessLookupError:
-                return
+            if stop is not None:
+                try:
+                    stop()
+                except ProcessLookupError:
+                    pass

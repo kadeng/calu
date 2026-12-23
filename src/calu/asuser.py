@@ -31,7 +31,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +56,8 @@ LOGIN_SHELL_S = 5.0
 """How long the user's login shell may take to say its `PATH` (`login_path`)."""
 
 _active: RunAs | None = None
+_hidden: set[str] = set()
+"""Names of variables that no program gets which this process starts for itself (`hide`)."""
 
 
 class UserError(Exception):
@@ -333,8 +335,17 @@ def expanduser(text: str) -> Path:
         The path, with `~` as `home` and `~name` as that user's home. A name nobody has stays
         as written, and so does a path without a `~`.
     """
-    head, slash, rest = text.partition("/")
-    return Path(f"{home()}{slash}{rest}") if head == "~" else Path(os.path.expanduser(text))
+    head, _, rest = text.partition("/")
+    return home() / rest if head == "~" else Path(os.path.expanduser(text))
+
+
+def hide(names: Iterable[str]) -> None:
+    """Keep variables of this process's environment from the programs it starts (`child`).
+
+    Args:
+        names: The variables, such as the keys that calu's env file brought in.
+    """
+    _hidden.update(names)
 
 
 def child(env: Mapping[str, str] | None = None, keep: Sequence[str] = CHILD_KEEP) -> dict[str, Any]:
@@ -346,24 +357,23 @@ def child(env: Mapping[str, str] | None = None, keep: Sequence[str] = CHILD_KEEP
     Args:
         env: The environment the caller wants the program to have; None means calu's own.
         keep: The shell patterns of the variables the program keeps after `enter`. A caller
-            that starts Claude Code's CLI and needs its login variables passes a wider list;
-            the names in `calu.config.PROVIDER_KEYS` are dropped whatever it holds.
+            that starts Claude Code's CLI and needs its login variables passes a wider list.
 
     Returns:
-        Without `enter`: `{"env": env}` if `env` is given, else nothing, so the program
-        starts as before. After `enter`: `user`, `group`, `extra_groups`, and an `env` built
-        from an empty one: the variables of `env` (or of calu's environment) that match
-        `keep` and are not in `PROVIDER_KEYS`, with `HOME`, `USER` and `LOGNAME` of the user.
+        Without `enter`: `env` with the given variables, or calu's. After `enter`: `user`,
+        `group`, `extra_groups`, and an `env` built from an empty one: the given variables that
+        match `keep`, with `HOME`, `USER` and `LOGNAME` of the user. Never in it, before and
+        after: the names of `hide`, `calu.config.PROVIDER_KEYS` and `CALU_SECRET_ENV`. git runs
+        programs that a repository configures, and an agent can write that configuration.
     """
-    if _active is None:
-        return {} if env is None else {"env": dict(env)}
     # Imported here, so that importing this module does not load `calu.config`.
-    from calu.config import PROVIDER_KEYS
+    from calu.config import CALU_SECRET_ENV, PROVIDER_KEYS
 
-    spec = _active.spec("").model_copy(update={"keep": tuple(keep)})
-    built = environment(spec, os.environ if env is None else env)
-    for name in PROVIDER_KEYS:
-        built.pop(name, None)
+    secret = _hidden | PROVIDER_KEYS | CALU_SECRET_ENV
+    given = {n: v for n, v in (os.environ if env is None else env).items() if n not in secret}
+    if _active is None:
+        return {"env": given}
+    built = environment(_active.spec("").model_copy(update={"keep": tuple(keep)}), given)
     return {
         "user": _active.uid,
         "group": _active.gid,
@@ -372,23 +382,26 @@ def child(env: Mapping[str, str] | None = None, keep: Sequence[str] = CHILD_KEEP
     }
 
 
-def login_path() -> str | None:
-    """Ask the login shell of the user calu works for for its `PATH`.
+def login_path() -> str:
+    """Return the `PATH` for an agent: that of the user's login shell, then calu's own.
 
     sudo gives root a `PATH` of the system's directories only. The programs in the user's home
-    (`~/.local/bin`, a rustup's) are not on it, and an agent needs them.
+    (`~/.local/bin`, a rustup's) are not on it, and an agent needs them. What calu was started
+    with stays behind them: a container may name its tools there.
 
-    Side effect: starts the shell once, as the user, which runs the user's profile.
+    Side effect: with calu as root for a user, starts that user's shell once, as the user, which
+    runs the user's profile.
 
     Returns:
-        The `PATH`. None if nobody was switched to, for a uid without a name, and if the shell
-        gave none within `LOGIN_SHELL_S`.
+        The directories, each once. calu's own `PATH` alone if nobody was switched to, for a uid
+        without a name, and if the shell gave none within `LOGIN_SHELL_S`.
     """
+    own = os.environ.get("PATH", os.defpath)
     if _active is None or _active.user is None:
-        return None
+        return own
     try:
         done = subprocess.run(
-            [pwd.getpwnam(_active.user).pw_shell or "/bin/sh", "-lc", "printenv PATH"],
+            [pwd.getpwnam(_active.user).pw_shell or "/bin/sh", "-lc", "echo; printenv PATH"],
             cwd=_active.home,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -398,9 +411,11 @@ def login_path() -> str | None:
             **child(),
         )
     except KeyError, OSError, ValueError, subprocess.SubprocessError:
-        return None
+        return own
     # A profile may print something of its own before.
-    return next(iter(done.stdout.splitlines()[-1:]), None) or None
+    theirs = done.stdout.splitlines()[-1] if done.stdout else ""
+    parts = [*theirs.split(os.pathsep), *own.split(os.pathsep)]
+    return os.pathsep.join(dict.fromkeys(filter(None, parts)))
 
 
 def agent(env: Mapping[str, str], keep: Sequence[str] = ()) -> dict[str, Any]:
@@ -413,13 +428,11 @@ def agent(env: Mapping[str, str], keep: Sequence[str] = ()) -> dict[str, Any]:
         keep: Shell patterns of the variables it keeps after `enter`, besides `BASE_KEEP`.
 
     Returns:
-        As `child`. After `enter`, `PATH` is the one of the user's login shell if that gave
-        one.
+        Without `enter`: `{"env": env}`. After it, as `child`, with `login_path` as `PATH`.
     """
     if _active is None:
-        return child(env)
-    path = login_path()
-    return child({**env, **({"PATH": path} if path else {})}, (*BASE_KEEP, *keep))
+        return {"env": dict(env)}
+    return child({**env, "PATH": login_path()}, (*BASE_KEEP, *keep))
 
 
 SYSTEM_CONFIG = "/etc"
@@ -431,7 +444,7 @@ SYSTEM_STATE = "/var/lib"
 INSTALL_HINT = (
     "sudo env UV_TOOL_DIR=/usr/local/lib/calu UV_TOOL_BIN_DIR=/usr/local/bin "
     "UV_PYTHON_INSTALL_DIR=/usr/local/lib/calu/python "
-    "uv tool install git+https://github.com/kadeng/calu"
+    "uv tool install --compile-bytecode git+https://github.com/kadeng/calu"
 )
 """How to install calu where only root can change it."""
 

@@ -990,6 +990,7 @@ async def run_session(
         psycopg.Error: If the database cannot be reached at the start or rejects the login.
     """
     hidden = keys.load(database_keys or {})
+    asuser.hide(hidden)
     harden_process()
     if options.run_as is not None:
         # After the checker keys were read as root; from here on, calu's own file access

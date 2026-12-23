@@ -67,7 +67,9 @@ def _hidden_paths(home: Path) -> list[Path]:
         *(home / entry.removeprefix("~/") for entry in DEFAULT_DENY_READ),
         home / ".gemini" / "antigravity-cli",
         Path("/etc/calu"),
-        Path("/var/lib/calu"),
+        # Not all of /var/lib/calu: a uid without a name has its home below it.
+        Path("/var/lib/calu/state"),
+        Path("/var/lib/calu/user-login.json"),
     ]
     found: dict[Path, None] = {}
     for path in named:

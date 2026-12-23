@@ -431,4 +431,5 @@ class ClaudeSettingsBridge(SettingsBridge):
 
 
 CLAUDE_SETTINGS_BRIDGE = ClaudeSettingsBridge("claude")
+CLAUDE_SETTINGS_BRIDGE.sandbox_setting = "claude.sandbox.enabled"
 """Singleton `ClaudeSettingsBridge` instance."""

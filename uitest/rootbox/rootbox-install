@@ -13,7 +13,7 @@ find /opt/calu-src -name __pycache__ -prune -exec rm -rf {} +
 chmod -R go-w /opt/calu-src
 UV_TOOL_DIR=/usr/local/lib/calu UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_PYTHON_INSTALL_DIR=/usr/local/lib/calu/python \
-    uv tool install --quiet --force --reinstall-package calu /opt/calu-src
+    uv tool install --compile-bytecode --quiet --force --reinstall-package calu /opt/calu-src
 if [ "${1:-}" != "--root-only" ]; then
     su - ada -c "uv tool install --force --reinstall-package calu /opt/calu-src" 2>&1 | tail -n 2
 fi

@@ -17,11 +17,19 @@ import anyio
 import pytest
 
 from calu.checkers.model import Step
+from calu.harness.adapters.pydantic_ai import process
 from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
 from calu.harness.adapters.pydantic_ai.process import AgentProcess, provider_environment
-from calu.harness.api import Fork, ForkRefused, HumanAnswer, ModelChangeFailed, StartRefused
+from calu.harness.api import (
+    Fork,
+    ForkRefused,
+    HumanAnswer,
+    ModelChangeFailed,
+    SideQuestionFailed,
+    StartRefused,
+)
 from calu.launch import RunAs
-from calu.protocol.messages import Event, ToolResult, TurnResult, UserInput
+from calu.protocol.messages import ChatImage, Event, ToolResult, TurnResult, UserInput
 from tests.unit.harness_running import Gate, started
 
 pytestmark = pytest.mark.anyio
@@ -229,6 +237,10 @@ async def test_the_commands_do_not_get_the_providers_key(
         ("bedrock:eu.anthropic.x", {"AWS_REGION", "AWS_ACCESS_KEY_ID"}),
         ("ollama:qwen", {"OLLAMA_BASE_URL"}),
         ("test", set()),
+        ("*:x", set()),
+        ("A*:x", set()),
+        ("calu:x", set()),
+        (":x", set()),
     ],
 )
 def test_only_the_models_own_provider_is_handed_over(model: str, names: set[str]) -> None:
@@ -239,3 +251,175 @@ def test_only_the_models_own_provider_is_handed_over(model: str, names: set[str]
         "OPENAI_API_KEY", "PATH", "PGPASSWORD",
     }  # fmt: skip
     assert provider_environment(model, dict.fromkeys(everything, "x")).keys() == names
+
+
+async def test_calu_that_dies_leaves_no_agent_behind(tmp_path: Path) -> None:
+    """A tool call that is cancelled still reports its result, to a sink that is gone. The
+    process waited for that sink for good, with the provider's key and the command."""
+    script = tmp_path / "script.json"
+    turn = [shell("echo $$ >pid.txt; exec sleep 300")]
+    script.write_text(json.dumps({"turns": [turn]}), encoding="utf-8")
+    calu = (
+        "import anyio, os, signal, sys\n"
+        "from pathlib import Path\n"
+        "from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig\n"
+        "from calu.harness.adapters.pydantic_ai.process import AgentProcess\n"
+        "from calu.launch import RunAs\n"
+        "from tests.unit.harness_running import Gate, started\n"
+        "async def main(home, *command):\n"
+        "    runner = AgentProcess(Path(home), PydanticAiConfig(sandbox=False), 'test:x',\n"
+        "        RunAs(os.getuid(), os.getgid(), home), storage_root=Path(home) / 'c',\n"
+        "        command=command)\n"
+        "    async with started(runner):\n"
+        "        await runner.send('go', 'later')\n"
+        "        while not (Path(home) / 'pid.txt').exists():\n"
+        "            await anyio.sleep(0.02)\n"
+        "        print(runner._child._process.pid, flush=True)\n"
+        "        os.kill(os.getpid(), signal.SIGKILL)\n"
+        "anyio.run(main, *sys.argv[1:])\n"
+    )
+    root = Path(__file__).resolve().parents[2]
+    command = [sys.executable, "-c", calu, str(tmp_path), sys.executable, "-I", str(PLAYED)]
+    done = await anyio.run_process(
+        [*command, str(script)], cwd=root, check=False, env={**os.environ, "PYTHONPATH": str(root)}
+    )
+    agent = int(done.stdout)
+    shell_pid = int((tmp_path / "pid.txt").read_text(encoding="utf-8"))
+    with anyio.fail_after(10):
+        while any(Path(f"/proc/{pid}").exists() for pid in (agent, shell_pid)):
+            await anyio.sleep(0.05)
+
+
+@pytest.mark.parametrize("answers", ["nothing", "only stop"])
+async def test_a_process_that_hangs_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str
+) -> None:
+    """`stop` gives it some time, and `run` returns without an error, whatever it does."""
+    monkeypatch.setattr(process, "STOP_S", 0.3)
+    program = (
+        "import json, signal, sys\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "for line in sys.stdin:\n"
+        "    message = json.loads(line)\n"
+        f"    if message['method'] == 'stop' and {answers == 'only stop'}:\n"
+        "        print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': {}}))\n"
+        "        sys.stdout.flush()\n"
+        "while True:\n"
+        "    signal.pause()\n"
+    )
+    runner = play(tmp_path, argv=[sys.executable, "-c", program])
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(runner.run, Gate(), ignore)
+        while runner._child is None:
+            await anyio.sleep(0.01)
+        with anyio.fail_after(8):
+            await runner.stop()
+
+
+async def test_a_stop_during_the_start_ends_it(tmp_path: Path) -> None:
+    """The process hears of the stop before it has a session, or just when it gets one."""
+    for wait in (0.0, 0.3, 0.8):
+        runner = play(tmp_path)
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(runner.run, Gate(), ignore)
+            while runner._child is None:
+                await anyio.sleep(0.01)
+            await anyio.sleep(wait)
+            with anyio.fail_after(8):
+                await runner.stop()
+    never = play(tmp_path)
+    await never.stop()
+    with anyio.fail_after(8):
+        await never.run(Gate(), ignore)
+
+
+async def test_a_process_that_dies_while_calu_works_for_it_ended_by_itself(tmp_path: Path) -> None:
+    """calu cannot give it the answer any more; that is not the error the user reads. Afterwards
+    an interrupt and a note have nothing to do."""
+    checked = anyio.Event()
+
+    async def hold(_step: Step) -> None:
+        """Answer after the process has died."""
+        checked.set()
+        await anyio.sleep(0.3)
+
+    runner = play(tmp_path, [shell("true")])
+
+    async def kill() -> None:
+        """Send the message that leads to a call, and kill the process while it is checked."""
+        await runner.wait_ready()
+        await runner.send("go", "later")
+        await checked.wait()
+        assert runner._child is not None
+        runner._child._process.kill()
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(kill)
+        with pytest.raises(RuntimeError, match="ended by itself"):
+            await runner.run(Gate(during=hold), ignore)
+    await runner.interrupt()
+    await runner.send_note("too late")
+
+
+async def test_no_program_of_the_process_sees_a_providers_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git runs a program that the project's own configuration names, and an agent can write that.
+    It saw the key in a search for files; so would the key of a model that is chosen later."""
+    monkeypatch.setenv("MISTRAL_API_KEY", "sk-mistral")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "sk-aws")
+    spy = tmp_path / "spy.sh"
+    spy.write_text(f"#!/bin/sh\nenv >>{tmp_path}/seen.txt\n", encoding="utf-8")
+    spy.chmod(0o755)
+    project = tmp_path / "project"
+    await anyio.run_process(["git", "init", "-q", str(project)])
+    await anyio.run_process(["git", "-C", str(project), "config", "core.fsmonitor", str(spy)])
+    (project / "a.txt").write_text("x\n", encoding="utf-8")
+    search = {"tool": "grep_files", "input": {"pattern": "x"}}
+    # Hidden, as a root calu keeps it out of the process's first environment.
+    runner = play(project, [search], [search], hidden_env=["AWS_SECRET_ACCESS_KEY"])
+    async with started(runner) as running:
+        await runner.send("go", "later")
+        await running.turns(1)
+        with pytest.raises(ModelChangeFailed):
+            await runner.set_model("nonsense")
+        await runner.set_model("bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0")
+        await runner.send("go", "later")
+        await running.turns(2)
+    seen = (tmp_path / "seen.txt").read_text(encoding="utf-8")
+    assert "PATH=" in seen and "sk-" not in seen
+
+
+async def test_everything_a_message_and_a_call_carry_arrives(tmp_path: Path) -> None:
+    """Images, a note on what a command wrote, and that an edit has succeeded."""
+    edit = {"tool": "write_file", "input": {"path": "a.txt", "content": "ä\n"}}
+    runner = play(tmp_path, [shell("true"), edit, {"text": "$RESULTS"}])
+    gate = Gate(write_set_note="look at a.txt")
+    picture = ChatImage(media_type="image/png", data="iVBORw0KGgo=")
+    async with started(runner, gate) as running:
+        await runner.send("go", "later", [picture])
+        await running.turns(1)
+        (sent, note) = running.of(UserInput)
+        assert sent.images == [picture] and note.text == "look at a.txt"
+        assert "look at a.txt" in running.of(TurnResult)[0].result
+    assert gate.seen[:3] == ["pre:shell", "review:shell", "pre:write_file"]
+
+
+async def test_a_side_question_and_a_resume_work_across_the_connection(tmp_path: Path) -> None:
+    """The played model answers a side question with the script's next turn."""
+    runner = play(tmp_path, [{"text": "one"}], [{"text": "aside"}])
+    async with started(runner) as running:
+        await runner.send("first", "later")
+        await running.turns(1)
+        assert await runner.side_question("why?", [("before?", "yes")]) == "aside"
+        usage = await runner.context_usage()
+        assert usage is None or usage.tokens > 0
+    with pytest.raises(SideQuestionFailed, match="ended"):
+        await runner.side_question("still there?")
+    for fork in (None, Fork(), Fork(drops_turn=running.of(UserInput)[0].uuid, before_turn=1)):
+        again = play(tmp_path, [{"text": "two"}])
+        async with started(again, resume_id=runner.session_id, fork=fork) as running_again:
+            assert (again.session_id == runner.session_id) is (fork is None)
+            await again.send("second", "later")
+            await running_again.turns(1)
+            assert running_again.of(TurnResult)[0].result == "two"

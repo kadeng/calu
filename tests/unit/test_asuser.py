@@ -55,10 +55,23 @@ def test_the_directories_of_a_bare_uid_are_private(tmp_path: Path):
         assert directory.is_dir() and directory.stat().st_mode & 0o777 == 0o700
 
 
-def test_a_program_starts_as_before_while_nothing_was_switched():
+def test_a_program_that_calu_starts_never_gets_calus_secrets(monkeypatch):
+    """git runs programs that the repository configures. They got the checkers' keys through the
+    environment, also where calu is not root."""
+    monkeypatch.setattr(asuser, "_hidden", set())
+    asuser.hide(["FROM_THE_ENV_FILE"])
+    secrets = ["MISTRAL_API_KEY", "CALU_TOKEN", "FROM_THE_ENV_FILE"]
+    for name in secrets:
+        monkeypatch.setenv(name, "secret")
+    monkeypatch.setenv("MY_SETTING", "1")
     assert asuser.active() is None
-    assert asuser.child() == {}
-    assert asuser.child({"A": "1"}) == {"env": {"A": "1"}}
+    started = asuser.child()
+    assert started.keys() == {"env"} and started["env"]["MY_SETTING"] == "1"
+    assert not started["env"].keys() & set(secrets)
+    given = {"A": "1", **dict.fromkeys(secrets, "secret")}
+    assert asuser.child(given) == {"env": {"A": "1"}}
+    monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home="/home/ada"))
+    assert asuser.child(given, keep=("*",))["env"] == {"A": "1", "HOME": "/home/ada"}
 
 
 def test_after_the_switch_a_program_gets_the_user_and_a_built_environment(monkeypatch):
@@ -93,6 +106,9 @@ def test_a_tilde_is_the_home_of_the_user_calu_works_for(monkeypatch):
         "~no-such-user-on-this-machine/x": Path("~no-such-user-on-this-machine/x"),
         "a/~/x": Path("a/~/x"),
     }
+    monkeypatch.setenv("HOME", "/")
+    assert str(asuser.expanduser("~/x")) == "/x"
+    monkeypatch.setenv("HOME", "/root")
     for home in ("/root", "/home/ada"):
         assert asuser.home() == Path(home)
         assert asuser.expanduser("~") == Path(home)
@@ -121,25 +137,28 @@ def played_shell(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str) -
 
 
 @pytest.mark.parametrize(
-    ("script", "path"),
+    ("script", "first"),
     [
-        ('PATH="$HOME/my bin:/usr/bin"; echo welcome; eval "$2"', "{home}/my bin:/usr/bin"),
-        ("echo this account is not available; exit 1", None),
-        ("exec sleep 30", None),
-        ("exit 0", None),
+        ('PATH="$HOME/my bin:/usr/bin"; echo welcome; eval "$2"', "{home}/my bin:"),
+        ('PATH="$HOME/my bin:/usr/bin"; printf welcome; eval "$2"', "{home}/my bin:"),
+        ("echo this account is not available; exit 1", ""),
+        ("exec sleep 30", ""),
+        ("exit 0", ""),
     ],
-    ids=["a profile that prints", "no login", "a shell that hangs", "no answer"],
+    ids=["a profile that prints", "without a line end", "no login", "it hangs", "no answer"],
 )
-def test_the_path_comes_from_the_users_login_shell(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str, path: str | None
+def test_the_users_directories_come_before_calus_own_on_the_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, script: str, first: str
 ):
-    """A shell that gives none costs at most `LOGIN_SHELL_S`, and calu's own PATH stays."""
+    """A container may name its tools in the PATH calu was started with, so nothing of that is
+    lost. A shell that gives no PATH costs at most `LOGIN_SHELL_S`."""
     monkeypatch.setattr(asuser, "LOGIN_SHELL_S", 0.5)
+    monkeypatch.setenv("PATH", "/usr/bin:/opt/tools:/usr/sbin")
+    assert asuser.login_path() == "/usr/bin:/opt/tools:/usr/sbin"
     played_shell(monkeypatch, tmp_path, script)
-    expected = None if path is None else path.format(home=tmp_path)
+    expected = first.format(home=tmp_path) + "/usr/bin:/opt/tools:/usr/sbin"
     assert asuser.login_path() == expected
-    started = asuser.agent({"PATH": "/usr/sbin:/usr/bin"})["env"]
-    assert started["PATH"] == (expected or "/usr/sbin:/usr/bin")
+    assert asuser.agent({"PATH": "not this one"})["env"]["PATH"] == expected
 
 
 def test_an_agent_gets_its_own_variables_and_no_others(
@@ -156,6 +175,7 @@ def test_an_agent_gets_its_own_variables_and_no_others(
         "MY_SECRET": "",
         "HOME": "/root",
     }
+    monkeypatch.setenv("PATH", "/usr/bin")
     assert asuser.agent(given, ("AGY_*",)) == {"env": given}
     played_shell(monkeypatch, tmp_path, "exit 1")
     assert asuser.agent(given, ("AGY_*", "CALU_TEST_DSN", "GEMINI_*", "MY_SECRET"))["env"] == {

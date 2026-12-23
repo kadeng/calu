@@ -1194,6 +1194,7 @@ async def serve(
         psycopg.Error: If the database cannot be reached at the start.
     """
     hidden = keys.load(database_keys or {})
+    asuser.hide(hidden)
     harden_process()
     if options is not None and options.run_as is not None:
         asuser.enter(options.run_as)

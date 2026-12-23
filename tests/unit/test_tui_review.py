@@ -747,10 +747,10 @@ async def test_running_a_program_keeps_the_interrupt_handler(tmp_path: Path) -> 
         probe = "import signal,sys; sys.exit(signal.getsignal(signal.SIGINT) is signal.SIG_IGN)"
         real_call = subprocess.call
 
-        def call(argv: list[str], cwd: str) -> int:
+        def call(argv: list[str], cwd: str, **started: Any) -> int:
             """Note the handler of the client while the program runs."""
             seen.append(signal.getsignal(signal.SIGINT))
-            return real_call(argv, cwd=cwd)
+            return real_call(argv, cwd=cwd, **started)
 
         subprocess.call = call  # type: ignore[assignment]
         try:

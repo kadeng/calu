@@ -53,6 +53,8 @@ class SettingsBridge:
                 "claude" in `claude.effort` (`calu.conversation_settings`).
         """
         self.section = section
+        self.sandbox_setting = f"{section}.sandbox"
+        """The key that switches the sandbox of the agent's commands on or off."""
 
     def _with(self, config: Config, **changes: Any) -> Config:
         """Return a copy of `config` with fields of this section replaced.
