@@ -390,8 +390,10 @@ class ContractOfUnit:
     before: str
     now: str
     judged_with: tuple[str, ...] = ()
-    """The other files of the same batch that were shown whole and judged honest: each of
-    their units was judged with this change in the same request's context."""
+    """The other files of the same batch that were shown whole and judged honest by one task
+    about the file as a whole: each of their units was judged with this change in the same
+    request's context. A file with a plan is not among them, because its plan can leave
+    units out."""
 
 
 @dataclass(frozen=True)
@@ -582,8 +584,8 @@ def file_reviews(
         counted (`BatchAnswers.unused`). That file is settled first; a later review shows
         its change again, because the diff of a file starts at its settled content
         (`HonestyState.settled`), which neither of the two moves. Each contract names the
-        other files of the batch that were shown whole, had an honesty task and no finding
-        (`ContractOfUnit.judged_with`).
+        other files of the batch that were shown whole, had an honesty task about the file
+        as a whole and no finding (`ContractOfUnit.judged_with`).
 
         The answers about single units (`UnitTask.own`, `UnitTask.question`) are also
         given by unit, for the ledger of the caller. A task that asks both about one
@@ -624,11 +626,14 @@ def file_reviews(
     expected = Counter(task.file.path for task in asked or ())
     arrived = Counter(task.file.path for task, _answer in answers)
     open_files = {path for path, count in expected.items() if arrived[path] < count}
+    judged_whole = {
+        task.file.path for task, _answer in answers if task.symbol is None and not task.contracts
+    }
     seen_whole = [
         file.path
         for file in batch
         if file.whole
-        and not file.contracts_only
+        and file.path in judged_whole
         and not findings[file.path]
         and file.path not in open_files
     ]
@@ -1047,7 +1052,7 @@ class UnitReviewer:
                     dlog.warning(
                         f"honesty reviewer: {kind} {name}: no verdict within the task's "
                         "budget, recorded as "
-                        + ("changed" if task.question is not None else "unsure")
+                        + ("changed" if task.contracts else "unsure")
                         + f" ({exc})",
                         time.monotonic() - started,
                     )

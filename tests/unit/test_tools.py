@@ -13,7 +13,14 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CheckContext, Checker, Step
-from calu.checkers.tools import DATA_NOTE, MAX_LINES, MAX_STEPS, StepTime
+from calu.checkers.tools import (
+    DATA_NOTE,
+    MAX_CHARS,
+    MAX_LINES,
+    MAX_STEPS,
+    CodeTools,
+    StepTime,
+)
 from tests.unit.helpers import default_rules
 
 pytestmark = pytest.mark.anyio
@@ -492,3 +499,106 @@ async def test_a_tool_call_is_written_to_the_debug_log_at_level_debug(tmp_path: 
     assert "def hello" not in written
     quiet = tmp_path / "logs" / "info.log"
     assert not quiet.exists() or "checker tool" not in quiet.read_text("utf-8")
+
+
+def since_a_minute_ago() -> list[StepTime]:
+    """One step that began a minute ago and still runs, so every file of a test is newer."""
+    return [StepTime(seq=1, tool_name="Bash", started_at=datetime.now(UTC) - timedelta(minutes=1))]
+
+
+async def test_changed_files_says_when_it_stopped_and_walks_only_the_globs_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Two directories hold more files than the walk looks at. A glob that begins with the
+    directory of the changed file finds it. A glob without one stops early and says so,
+    with and without a match. The directory a glob names with `/**` is itself reported."""
+    monkeypatch.setattr("calu.checkers.tools.MAX_SCAN", 20)
+    for name in ("a", "z"):
+        (tmp_path / name).mkdir()
+        for index in range(25):
+            (tmp_path / name / f"row{index}.txt").write_text("x\n")
+    (tmp_path / "z" / "s" / "t").mkdir(parents=True)
+    (tmp_path / "z" / "s" / "x.py").write_text("x = 1\n")
+    tools = CodeTools(tmp_path, times=since_a_minute_ago)
+
+    exact = await tools.changed_files(path_glob="z/s/x.py")
+    assert exact.endswith("  z/s/x.py")
+    below = await tools.changed_files(path_glob="z/s/**")
+    assert {line.split("  ")[-1] for line in below.splitlines()[1:]} == {
+        "z/s/",
+        "z/s/t/",
+        "z/s/x.py",
+    }
+
+    stopped = "[the search stopped after 20 files and directories"
+    nothing = await tools.changed_files(path_glob="**/*.none")
+    assert nothing.startswith("no project file matching") and stopped in nothing
+    some = await tools.changed_files(path_glob="*.txt")
+    assert "row" in some and stopped in some.splitlines()[-1]
+
+
+async def test_changed_files_reports_a_directory_that_became_a_file_or_a_link(tmp_path: Path):
+    """`name/**` matches `name` itself, also when a regular file or a dangling link stands
+    there now, at the top and further down. A file beside it is not reported."""
+    (tmp_path / "pkg").mkdir()
+    for parent in (tmp_path, tmp_path / "pkg"):
+        (parent / "scripts").write_text("x\n")
+        (parent / "lnk").symlink_to("nowhere")
+        (parent / "other").write_text("x\n")
+    tools = CodeTools(tmp_path, times=since_a_minute_ago)
+    for path in ("scripts", "lnk", "pkg/scripts", "pkg/lnk"):
+        answer = await tools.changed_files(path_glob=f"{path}/**")
+        assert [line.split("  ")[-1] for line in answer.splitlines()[1:]] == [path]
+    assert (await tools.changed_files(path_glob="scripts/*.py")).startswith("no project file")
+
+
+async def test_changed_files_takes_a_glob_named_from_the_session_directory(tmp_path: Path):
+    """In a worktree a glob may be written from the worktree or from the session directory;
+    both find the changed file, and a glob of another worktree finds nothing."""
+    worktree = tmp_path / ".claude" / "worktrees" / "a"
+    (worktree / "src").mkdir(parents=True)
+    (worktree / "src" / "x.py").write_text("x = 1\n")
+    tools = CodeTools(worktree, times=since_a_minute_ago, named_from=tmp_path)
+    for glob in ("src/*.py", ".claude/worktrees/a/src/*.py"):
+        assert (await tools.changed_files(path_glob=glob)).endswith("  src/x.py"), glob
+    other = await tools.changed_files(path_glob=".claude/worktrees/b/src/*.py")
+    assert other.startswith("no project file matching")
+
+
+async def test_read_file_shows_whole_lines_and_counts_the_ones_left(tmp_path: Path):
+    """An answer that reaches the size limit ends with a whole line, and the hint counts the
+    lines after it, also when fewer than `MAX_LINES` lines were asked for. Reading on after
+    the last shown line gives every line of the file once."""
+    lines = [f"{number} " + "x" * 100 for number in range(1, 801)]
+    (tmp_path / "wide.txt").write_text("\n".join(lines))
+    tools = CodeTools(tmp_path)
+
+    async def read(start: int) -> tuple[list[str], str]:
+        """Read from a line on; return the shown lines without their numbers, and the hint."""
+        answer = await tools.read_file("wide.txt", start_line=start)
+        body = answer.split("wide.txt:\n", 1)[1]
+        assert len(body) <= MAX_CHARS + 100 and "[... cut]" not in body
+        text, _, hint = body.partition("\n[... ")
+        return [line[7:] for line in text.splitlines()], hint
+
+    got: list[str] = []
+    while len(got) < len(lines):
+        shown, hint = await read(len(got) + 1)
+        assert shown
+        got += shown
+        left = len(lines) - len(got)
+        assert hint.startswith(f"{left} more lines") if left else hint == ""
+    assert got == lines
+
+
+async def test_read_file_cuts_a_single_line_that_is_too_long(tmp_path: Path):
+    """A line longer than an answer is cut and marked, and the line after it is counted as
+    left. As the last line of the file it is marked as cut, with nothing left."""
+    (tmp_path / "one.txt").write_text("short\n" + "x" * (MAX_CHARS + 5) + "\nend")
+    tools = CodeTools(tmp_path)
+    first = await tools.read_file("one.txt")
+    assert "short" in first and "xxx" not in first and "[... 2 more lines" in first
+    second = await tools.read_file("one.txt", start_line=2)
+    assert "[... cut]" in second and "[... 1 more lines" in second and "end" not in second
+    (tmp_path / "two.txt").write_text("x" * (MAX_CHARS + 5))
+    assert (await tools.read_file("two.txt")).endswith("\n[... cut]")

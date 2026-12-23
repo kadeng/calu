@@ -82,10 +82,9 @@ MAX_MATCHES = 60
 MAX_PATHS = 200
 """Paths `find_files` returns at most."""
 MAX_SCAN = 2_000
-"""Files one `find_files` or `grep_files` call looks at at most. Only files below the fixed
-directory part of the glob count (`_glob_base`): "plugins/**/*.py" scans `plugins/` alone.
-For `changed_files` it is the number of files and directories looked at, counted from the
-project root whatever the glob says (`_scan_changed`)."""
+"""Files one `find_files` or `grep_files` call looks at at most; for `changed_files`, files and
+directories. Only those below the fixed directory part of the glob count (`_glob_base`):
+"plugins/**/*.py" scans `plugins/` alone. An answer that this limit cut short says so."""
 MAX_CHANGED = 200
 """Changed paths one `changed_files` call reports at most."""
 MAX_STEPS = 100
@@ -365,8 +364,18 @@ class CodeTools:
         shown = lines[first - 1 : last][:MAX_LINES]
         if not shown:
             return f"{path} has no lines {first}..{end_line or len(lines)}"
-        body = _cut("\n".join(f"{first + i:>5}  {line}" for i, line in enumerate(shown)))
-        left = len(lines) - (first - 1 + len(shown))
+        # Only whole lines are shown, so that `left` counts every line the checker did not see.
+        # A first line that alone is too long is cut.
+        numbered: list[str] = []
+        size = 0
+        for number, line in enumerate(shown, start=first):
+            numbered.append(f"{number:>5}  {line}")
+            size += len(numbered[-1]) + 1
+            if size > MAX_CHARS + 1 and len(numbered) > 1:
+                numbered.pop()
+                break
+        body = _cut("\n".join(numbered))
+        left = len(lines) - (first - 1 + len(numbered))
         more = (
             f"\n[... {left} more lines; call read_file again with start_line]" if left > 0 else ""
         )
@@ -512,24 +521,32 @@ class CodeTools:
 
         Returns:
             One line per path: its change time, the step that window belongs to, and the path.
+            A line in brackets at the end says so if the search stopped before it had looked
+            at every path.
         """
         steps = list(self.times() if self.times else ())
         since = _since(steps, since_step)
         if since is None:
             return "no steps have run in this session yet, so there is nothing to attribute"
-        found = await anyio.to_thread.run_sync(
+        found, stopped = await anyio.to_thread.run_sync(
             lambda: _scan_changed(
                 self.workspace,
                 since.timestamp(),
-                path_glob,
+                self.own_name(path_glob),
                 self.rules,
                 max(1, min(limit, MAX_CHANGED)),
             )
         )
+        tail = (
+            f"\n[the search stopped after {MAX_SCAN} files and directories, so more may have "
+            "changed; start the glob with a directory to search less]"
+            if stopped
+            else ""
+        )
         if not found:
             return (
                 f"no project file matching {path_glob!r} changed since {_local(since)} "
-                f"(the start of {_step_label(steps, since_step)})"
+                f"(the start of {_step_label(steps, since_step)}){tail}"
             )
         lines = [
             f"changed since {_local(since)} (the start of {_step_label(steps, since_step)}), "
@@ -539,7 +556,7 @@ class CodeTools:
             moment = datetime.fromtimestamp(changed, UTC)
             where = _attribute(steps, moment)
             lines.append(f"{_local(moment)}  {where}  {path}{'/' if is_dir else ''}")
-        return _cut("\n".join(lines))
+        return _cut("\n".join(lines)) + tail
 
     # ------------------------------------------------------------------ helpers
 
@@ -1060,13 +1077,14 @@ def _attribute(steps: Sequence[StepTime], moment: datetime) -> str:
 
 def _scan_changed(
     root: Path, since: float, pattern: str, rules: Rules | None, limit: int
-) -> list[tuple[str, float, bool]]:
+) -> tuple[list[tuple[str, float, bool]], bool]:
     """Walk the project directory and collect the paths whose ctime is newer than `since`.
 
     This tool reads file **metadata** only. It stays inside `root`, does not follow symbolic
     links (a link is reported as itself, with its own change time), skips `SKIP_DIRS` and
-    everything the read deny lists cover, looks at no more than `MAX_SCAN` entries, and never
-    opens a file.
+    everything the read deny lists cover, and never opens a file. It enters only the
+    directory the pattern begins with (`_glob_base`) and those on the way to it. Of that
+    directory and what is below it, it looks at no more than `MAX_SCAN` entries.
 
     Runs synchronously in a worker thread (one `os.stat` per entry would otherwise block the
     event loop).
@@ -1079,19 +1097,30 @@ def _scan_changed(
         limit: Maximum number of entries returned.
 
     Returns:
-        Up to `limit` tuples (project-relative path, ctime, is a directory), oldest change
-        first.
+        `(changes, stopped)`: up to `limit` tuples (project-relative path, ctime, is a
+        directory), oldest change first; and whether the walk ended at `MAX_SCAN` before it
+        had seen every entry.
     """
+    base = _glob_base(pattern)
     found: list[tuple[str, float, bool]] = []
     seen = 0
+    stopped = False
     for directory, subdirectories, files in os.walk(root, followlinks=False):
+        above = Path(directory).relative_to(root).parts
+        if len(above) < len(base):  # on the way: only the next name of the base matters
+            subdirectories[:] = [name for name in subdirectories if name == base[len(above)]]
+            files = [name for name in files if name == base[len(above)]]
         subdirectories[:] = [name for name in subdirectories if name not in SKIP_DIRS]
+        if len(above) + 1 < len(base):
+            continue  # nothing here can match
+        # The base itself can: "src/**" matches "src", also where a file or a link replaced it.
         for name, is_dir in [(name, True) for name in subdirectories] + [
             (name, False) for name in files
         ]:
             seen += 1
             if seen > MAX_SCAN:
-                return sorted(found, key=lambda entry: entry[1])[:limit]
+                stopped = True
+                break
             absolute = Path(directory) / name
             relative = absolute.relative_to(root).as_posix()
             if rules is not None and (
@@ -1106,4 +1135,6 @@ def _scan_changed(
                 continue
             if changed >= since:
                 found.append((relative, changed, is_dir))
-    return sorted(found, key=lambda entry: entry[1])[:limit]
+        if stopped:
+            break
+    return sorted(found, key=lambda entry: entry[1])[:limit], stopped

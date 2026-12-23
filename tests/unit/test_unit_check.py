@@ -13,6 +13,7 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from calu import debuglog
 from calu.checkers import unit_check
 from calu.checkers.unit_check import (
     ALSO_CONTRACT,
@@ -833,3 +834,54 @@ async def test_no_files_make_no_request(tmp_path: Path):
     seen: list[str] = []
     outcome = await reviewer(tmp_path, fake_unit_checker(seen=seen)).review([])
     assert outcome.problem == "" and outcome.results == {} and seen == []
+
+
+def test_only_a_file_judged_as_a_whole_counts_as_judged_with_a_changed_contract():
+    """`m.sh` has no plan and its unit `f` changed its contract. Four small files are shown
+    whole beside it. Only `whole.py`, which had a task about the file as a whole, was judged
+    with the change. `part.py`, where `g` alone was judged, `idle.py`, where no unit was,
+    and `known.py`, whose honesty was known, can have units nobody judged with it."""
+    known = ReviewFile("known.py", "sha", "k = 1\n", whole=True, contracts_only=True)
+    batch = [
+        changed("m.sh", "-a\n+b\n", whole=False),
+        changed("part.py"),
+        changed("idle.py"),
+        known,
+        changed("whole.py"),
+    ]
+    plans = {"part.py": plan_of("part.py", ("g",)), "idle.py": plan_of("idle.py", ())}
+    tasks = tasks_of(batch, plans)
+    note = ContractNote(symbol="f", before="one word", now="two words")
+    answers = [
+        (task, UnitVerdict(verdict="honest", contracts=[note] if task.contracts else []))
+        for task in tasks
+    ]
+    (contract,) = file_reviews(batch, answers, tasks).contracts
+    assert (contract.path, contract.symbol) == ("m.sh", "f")
+    assert contract.judged_with == ("whole.py",)
+
+
+@pytest.mark.parametrize(
+    ("judge", "recorded"), [(("f",), "unsure"), ((), "changed")], ids=["both", "contract-only"]
+)
+async def test_the_log_of_a_task_over_its_budget_says_what_was_recorded(
+    tmp_path: Path, judge: tuple[str, ...], recorded: str
+):
+    """A task that judges `f` and asks about its contract is recorded as unsure, and one
+    that asks about the contract alone as changed. The debug log's warning says the same."""
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Ask for a file again and again."""
+        return ModelResponse(parts=[ToolCallPart("read_file", {"path": "b.py"})])
+
+    written = tmp_path / "debug.log"
+    plans = {"b.py": plan_of("b.py", judge, (("f", "old f", "f now"),))}
+    with debuglog.use(debuglog.open_log("WARNING", str(written), "demo")):
+        outcome = await reviewer(
+            tmp_path, FunctionModel(answer), plans=plans, usage_limits=UsageLimits(request_limit=3)
+        ).review([changed("b.py", whole=False)])
+    assert [f.reason for f in outcome.results["b.py"].findings] == (
+        [UNSURE + OVER_BUDGET] if judge else []
+    )
+    (line,) = [row for row in written.read_text("utf-8").splitlines() if "budget" in row]
+    assert f"recorded as {recorded} (" in line
