@@ -1163,7 +1163,7 @@ async def test_the_todo_list_survives_a_compaction(tmp_path: Path, record: str) 
     async with running(tmp_path, model, compact_at_tokens=20_000) as session:
         await session.runner.send("Read them all.", "later")
         await session.turns(1)
-        told = [event for event in session.of(Log) if event.message == loop.COMPACTED]
+        told = [event for event in session.of(AssistantText) if loop.COMPACTED in event.text]
         assert len(told) >= 2
         assert str(model.seen[-1]).count(repr(SHOWN)[1:-1]) == 1
         cid = session.runner.session_id or ""
@@ -1254,6 +1254,52 @@ class Reader:
         return ModelResponse(parts=[TextPart("Done.")], usage=usage)
 
 
+async def test_another_providers_model_does_not_read_what_the_first_one_thought(
+    tmp_path: Path,
+) -> None:
+    """Pydantic AI would hand it over as text, and Anthropic refuses that as copied reasoning. An
+    answer that was only thinking goes away as a whole. The model's own thinking stays."""
+    seen: list[list[ModelMessage]] = []
+    answers = [
+        ModelResponse([ThinkingPart("secret plan"), TextPart("Hello.")], provider_name="mistral"),
+        ModelResponse([ThinkingPart("own plan"), TextPart("Done.")]),
+        ModelResponse([TextPart("Bye.")]),
+    ]
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Give the next answer."""
+        seen.append(list(messages))
+        return answers[min(len(seen), len(answers)) - 1]
+
+    async with running(tmp_path, model) as session:
+        for turn in (1, 2, 3):
+            await session.runner.send(f"message {turn}", "later")
+            await session.turns(turn)
+        assert "Hello." in str(seen[1]) and "secret plan" not in str(seen[1])
+        assert "own plan" in str(seen[2]) and "secret plan" not in str(seen[2])
+        # A side question goes out on the same conversation.
+        await session.runner.side_question("status?")
+        assert "Hello." in str(seen[3]) and "secret plan" not in str(seen[3])
+
+    only = ModelResponse([ThinkingPart("secret plan")], provider_name="mistral")
+    assert loop.without_foreign_thinking([only], FunctionModel(model)) == []
+
+
+async def test_a_turn_that_fails_says_why(tmp_path: Path) -> None:
+    """A client shows of a failed turn only that it failed, so the reason has a line of its own."""
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Fail."""
+        raise ModelHTTPError(400, "scripted", "the request was refused")
+
+    async with running(tmp_path, model) as session:
+        await session.runner.send("Hello", "later")
+        await session.turns(1)
+        (said,) = [event for event in session.of(Log) if event.level == "error"]
+        assert "the request was refused" in said.message
+        assert session.of(TurnResult)[0].is_error
+
+
 def size(messages: list[ModelMessage]) -> int:
     """Return the length of a conversation's texts and tool results in characters."""
     parts = [part for message in messages for part in message.parts]
@@ -1286,7 +1332,7 @@ async def test_a_turn_that_grows_too_long_is_summed_up_while_it_runs(tmp_path: P
         assert isinstance(summary, CompactionPart) and "THE RECORD" in (summary.content or "")
         assert (summary.content or "").endswith(GO_ON)
         assert isinstance(task, UserPromptPart) and task.content == ["Read them all."]
-        told = [event for event in session.of(Log) if event.message == loop.COMPACTED]
+        told = [event for event in session.of(AssistantText) if loop.COMPACTED in event.text]
         assert len(told) == model.records
 
         await session.runner.send("And now?", "later")

@@ -111,7 +111,33 @@ COMPACTED = (
     "The conversation was compacted because it had grown long: a summary stands in for the older "
     "part, or old tool results were emptied. calu's record of the session keeps everything."
 )
-"""What the user is told after a compaction."""
+"""What the user is told after a compaction, in the chat: every client shows it there."""
+
+
+def without_foreign_thinking(messages: list[ModelMessage], model: Model) -> list[ModelMessage]:
+    """Leave out what models of other providers thought, so that the conversation can go on.
+
+    Only its own provider can take a model's thinking back. Pydantic AI hands the thinking of
+    another provider to a model as text, and Anthropic refused such a conversation as an attempt
+    to copy a model's reasoning. What the models said and did stays.
+
+    Args:
+        messages: The conversation.
+        model: The model that reads it next.
+
+    Returns:
+        The conversation; an answer that was nothing but such thinking is left out.
+    """
+    kept: list[ModelMessage] = []
+    for message in messages:
+        if isinstance(message, ModelResponse) and message.provider_name not in (None, model.system):
+            parts = [part for part in message.parts if not isinstance(part, ThinkingPart)]
+            if not parts:
+                continue
+            message = replace(message, parts=parts)
+        kept.append(message)
+    return kept
+
 
 SIDE_QUESTION_TIMEOUT_S = 120.0
 """How long a side question may take."""
@@ -505,6 +531,7 @@ class CodingAgent:
         end = _TurnEnd("success", "", acted=False, at_limit=False)
         try:
             model = infer_model(resolve_model(self._model))
+            self._history = without_foreign_thinking(self._history, model)
             async with agent.iter(
                 message.content(),
                 model=model,
@@ -521,7 +548,7 @@ class CodingAgent:
                     await self._report_delivered(run)
                     if len(run.compactions) > compactions:
                         compactions = len(run.compactions)
-                        await self._emit(Log(message=COMPACTED))
+                        await self._say(f"*{COMPACTED}*")
                     if Agent.is_call_tools_node(node):
                         await self._report_response(node.model_response)
             end = replace(end, result=run.result.output if run.result else "")
@@ -672,11 +699,13 @@ class CodingAgent:
             await self._report_input(self._steering.pop(key))
 
     async def _report_end(self, end: _TurnEnd) -> None:
-        """Report that a turn is over.
+        """Report that a turn is over, and why if it failed: a client shows only that it did.
 
         Args:
             end: How it ended.
         """
+        if end.subtype == "error":
+            await self._emit(Log(level="error", message=f"The turn failed: {end.result}"))
         await self._emit(
             TurnResult(
                 session_id=self.session_id or "",
@@ -792,11 +821,12 @@ class CodingAgent:
             messages = [*messages, ModelRequest(parts=running)] if running else messages
         text = ""
         try:
+            model = infer_model(resolve_model(self._model))
             with anyio.fail_after(SIDE_QUESTION_TIMEOUT_S):
                 async with self._agent.iter(
                     prompt,
-                    model=infer_model(resolve_model(self._model)),
-                    message_history=messages,
+                    model=model,
+                    message_history=without_foreign_thinking(messages, model),
                     toolsets=await self._toolsets(),
                 ) as run:
                     async for node in run:
