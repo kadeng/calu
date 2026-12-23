@@ -203,6 +203,18 @@
     refresh();
   });
 
+  // ---- a value the browser refuses (3.5 in a field for whole numbers)
+  // The browser then sends nothing and shows its message at the first such field, but only if the
+  // field is visible. A pane that is not shown hides it, and "Save" did nothing without a word. So
+  // the field's pane is shown first: the browser looks for the field after these events.
+  form.addEventListener("invalid", () => {
+    const first = controls.find((el) => el.willValidate && !el.validity.valid);
+    const pane = first?.closest(".st-pane");
+    if (!pane) return;
+    clearSearch();
+    if (pane.id !== active) show(pane.id);
+  }, true); // `invalid` does not bubble
+
   // ---- saving, leaving, the scope and the keyboard
   form.addEventListener("submit", () => {
     leaving = true;

@@ -202,3 +202,30 @@ async def test_discard_without_a_refused_value_stays_on_the_page(
         assert await page.input_value("[name=escalation_timeout_s]") == "60"
         assert not await page.is_visible("#st-save")
         assert await page.evaluate("window.samePage") is True
+
+
+@pytest.mark.parametrize("hidden_by", ["another pane", "the search"])
+async def test_a_value_the_browser_refuses_is_shown_when_it_is_on_a_hidden_pane(
+    stored: dict[str | None, dict[str, Any]], page: Any, hidden_by: str
+) -> None:
+    """Save did nothing and said nothing: a browser cannot point at a field that is hidden."""
+    async with serve(create_app(None)) as base:  # type: ignore[arg-type]
+        await page.goto(f"{base}/settings#arc")
+        days = page.locator("[name='arc.keep_days']")
+        await days.fill("3.5")
+        if hidden_by == "another pane":
+            await page.click(".st-nav a[data-pane=escalation]")
+        else:
+            await page.fill("#st-search", "escalation_timeout_s")
+        assert not await days.is_visible()
+        await page.click("#st-submit")
+        await days.wait_for(state="visible")
+        assert await page.get_attribute(".st-pane.is-active", "id") == "arc"
+        # The browser puts the focus on the field it complains about.
+        await page.wait_for_function("document.activeElement.name === 'arc.keep_days'")
+        assert stored[None] == {}
+
+        await days.fill("21")
+        await save(page)
+        assert "1 change saved" in await page.inner_text(".st-flash")
+    assert stored[None]["arc"]["keep_days"] == 21
