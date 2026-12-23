@@ -10,6 +10,7 @@ same thing.
 """
 
 import json
+import re
 from enum import Enum
 from typing import Any, Literal, Union, get_args, get_origin
 
@@ -135,14 +136,16 @@ def _rows(model: type[BaseModel], prefix: str) -> list[tuple[str, str, str, str]
 
     Returns:
         One (key, type, default, description) tuple per field, in the order the model declares
-        them, a nested model's own fields directly after it.
+        them, a nested model's own fields directly after it. Each paragraph of a description
+        is one line, and a blank line separates two paragraphs.
     """
     rows: list[tuple[str, str, str, str]] = []
     for name, info in model.model_fields.items():
         key = f"{prefix}{name}"
         if key in SKIP:
             continue
-        text = " ".join((info.description or "").split())
+        paragraphs = re.split(r"\n\s*\n", (info.description or "").strip())
+        text = "\n\n".join(" ".join(paragraph.split()) for paragraph in paragraphs)
         rows.append((key, type_name(info.annotation), default_of(info), text))
         annotation = info.annotation
         if isinstance(annotation, type) and issubclass(annotation, BaseModel):
@@ -159,7 +162,8 @@ def setting_rows() -> list[tuple[str, str, str, str]]:
     Returns:
         One (dotted key, type, default, description) tuple per field, nested models included
         and in declaration order. A row for a nested model itself has the model's class name
-        as its type (`type_name`), for example "CheckerConfig".
+        as its type (`type_name`), for example "CheckerConfig". A blank line separates the
+        paragraphs of a description, which have no other line breaks.
     """
     return _rows(Config, "")
 
@@ -169,7 +173,8 @@ def configuration_markdown() -> str:
 
     Returns:
         The content of `docs/CONFIGURATION.md`: the header, then one table of every setting with
-        its type, its default and what it does.
+        its type, its default and what it does. A description is one line in its table cell,
+        without its paragraph breaks.
 
     Example:
         `"claude.model" in configuration_markdown()` is True.
@@ -183,5 +188,5 @@ def configuration_markdown() -> str:
         "|---|---|---|---|",
     ]
     for key, kind, default, text in _rows(Config, ""):
-        lines.append(f"| `{key}` | {kind} | {default} | {text} |")
+        lines.append(f"| `{key}` | {kind} | {default} | {' '.join(text.split())} |")
     return "\n".join(lines) + "\n"

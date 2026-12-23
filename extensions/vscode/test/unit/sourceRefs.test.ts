@@ -1,6 +1,6 @@
 // Source references in chat text become links that open the file at a line.
 import { describe, expect, it } from 'vitest';
-import { fileUrlPath, findSourceRefs, sourceRefHref, splitLine } from '../../src/shared/sourceRefs';
+import { fileUrlPath, findSourceRefs, linkTarget, sourceRefHref, splitLine } from '../../src/shared/sourceRefs';
 import { applyEvents, initialViewState } from '../../src/shared/viewState';
 import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
@@ -147,5 +147,25 @@ describe.skipIf(!BROWSER)('the files a rendered message names', () => {
       // Two files of that name: the name is ambiguous again.
       [['rendered'], ['kept']],
     ]);
+  });
+});
+
+describe('linkTarget', () => {
+  it('keeps an encoded "#", "?" or ":" in the file name and reads the line from the fragment', () => {
+    expect(linkTarget('docs/a%23c.md#L40')).toEqual({ path: 'docs/a#c.md', line: 40 });
+    expect(linkTarget('a%23b.md#section')).toEqual({ path: 'a#b.md' });
+    expect(linkTarget('a%23L7')).toEqual({ path: 'a#L7' });
+    expect(linkTarget('a%3A12%3F#L4-L9')).toEqual({ path: 'a:12?', line: 4 });
+    expect(linkTarget('a%3A12')).toEqual({ path: 'a:12' });
+  });
+
+  it('reads the links of a chat text as before', () => {
+    expect(linkTarget('src/a.py')).toEqual({ path: 'src/a.py' });
+    expect(linkTarget('src/a.py:12:4')).toEqual({ path: 'src/a.py', line: 12 });
+    expect(linkTarget('src/a.py#12')).toEqual({ path: 'src/a.py', line: 12 });
+    expect(linkTarget('src/a.py#L0')).toEqual({ path: 'src/a.py' });
+    expect(linkTarget('a.md#section')).toEqual({ path: 'a.md' });
+    expect(linkTarget('a%20b.md?plain=1#L3')).toEqual({ path: 'a b.md', line: 3 });
+    expect(() => linkTarget('a%E0.md')).toThrow(URIError);
   });
 });

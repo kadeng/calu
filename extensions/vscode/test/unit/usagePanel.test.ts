@@ -47,11 +47,17 @@ describe('usagePanelSections', () => {
   });
 
   it("shows the plan's limits of get_usage without a report time, or why they are missing", () => {
-    const plan = usagePanelSections(parseUsagePanel({ account_limits: [{ type: 'seven_day', utilization: 30 }], subscription: 'max' }), now);
+    const plan = usagePanelSections(parseUsagePanel({ account_limits: [{ type: 'seven_day', utilization: 0.3 }], subscription: 'max' }), now);
     expect(plan[1].title).toBe('Your plan now (max)');
     expect(plan[1].lines[0].text).toBe('weekly: 30% used');
     const missing = usagePanelSections(parseUsagePanel({ account_limits_problem: 'get_usage failed: timeout' }), now);
     expect(missing[1].lines[0]).toEqual({ text: 'get_usage failed: timeout', tone: 'muted' });
+  });
+
+  it('reads the used part as a share, also beyond the end of a limit', () => {
+    const lines = (used: number) =>
+      usagePanelSections(parseUsagePanel({ account_limits: [{ type: 'seven_day', utilization: used }] }), now)[1].lines[0].text;
+    expect([0, 0.004, 1, 1.04, 2].map(lines)).toEqual(['weekly: 0% used', 'weekly: 0% used', 'weekly: 100% used', 'weekly: 104% used', 'weekly: 200% used']);
   });
 
   it('words resets and limit names', () => {

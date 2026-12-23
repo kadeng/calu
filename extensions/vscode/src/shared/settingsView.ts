@@ -442,17 +442,18 @@ export const HONESTY_LINKS = [
 /**
  * Split the description of a choice setting into one text per choice.
  *
- * The description of `honesty.mode` has the form "Introduction. `track`: text.
- * `enforce-commit`: text. `enforce`: text. Closing remark." (with or without the backticks).
- * The introduction is dropped; it alone describes `off`, which has no marker. The closing
- * remark becomes part of the last choice's text.
+ * The description of `honesty.mode` has one paragraph per choice, "`track`: text." (with or
+ * without the backticks), between an introduction and a closing paragraph. Those two belong to
+ * no choice and are not in the result. The introduction alone describes `off`, which has no
+ * marker. An older calu sends the description without its paragraph breaks; the closing remark
+ * is then part of the last choice's text.
  *
  * @param description The setting's description.
  * @param choices The allowed values, e.g. `["off", "track", "enforce-commit", "enforce"]`.
  * @returns For each choice whose marker "<choice>:" occurs in the description (at the start or
- *   after white space, optionally in backticks): the text up to the next choice's marker or
- *   the end of the description, on one line, without backticks and without a trailing
- *   "Default <value>." sentence. Choices without a marker are absent from the result.
+ *   after white space, optionally in backticks): the text up to the next choice's marker, the
+ *   next blank line or the end of the description, on one line, without backticks and without
+ *   a trailing "Default <value>." sentence. Choices without a marker are absent from the result.
  *
  * @example modeSentences("`a`: first. `b`: second. Default `a`.", ["a", "b"]) // {a: "first.", b: "second."}
  */
@@ -470,6 +471,7 @@ export function modeSentences(description: string, choices: readonly string[]): 
     const stop = index + 1 < marks.length ? marks[index + 1].start : description.length;
     result[mark.choice] = description
       .slice(mark.end, stop)
+      .split(/\n\s*\n/, 1)[0]
       .replace(/`/g, '')
       .replace(/\s+/g, ' ')
       .replace(/\s*Default \S+\.?\s*$/, '')

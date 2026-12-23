@@ -218,6 +218,11 @@ describe('modeSentences', () => {
     });
     expect(modeSentences('No markers here.', ['off'])).toEqual({});
   });
+
+  it('ends the text of a choice at the end of its paragraph', () => {
+    const text = 'About `a`.\n\n`a`: one\ntwo.\n \nMore on a.\n\nb: three. `c`: four.\n\nFor all.';
+    expect(modeSentences(text, ['a', 'b', 'c'])).toEqual({ a: 'one two.', b: 'three.', c: 'four.' });
+  });
 });
 
 describe('PendingEdits', () => {

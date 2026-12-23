@@ -123,8 +123,8 @@ function millis(text: string | null): number | null {
 }
 
 /**
- * Describe one limit. A `utilization` above 1 is read as a percentage and shown as it is, so
- * exactly 1 is shown as 100%.
+ * Describe one limit. `utilization` is a share, as the protocol says: 1 is shown as 100%, and
+ * a limit used beyond its end, such as 1.04, as 104%.
  *
  * @param limit The limit.
  * @param now Milliseconds since the epoch to measure ages and resets from.
@@ -134,7 +134,7 @@ function millis(text: string | null): number | null {
 export function usageLimitLine(limit: PanelLimit, now: number, stamped: boolean): UsagePanelLine {
   const parts: string[] = [];
   const bad = limit.status !== '' && limit.status !== 'allowed';
-  if (limit.utilization !== null) parts.push(`${Math.round(limit.utilization <= 1 ? limit.utilization * 100 : limit.utilization)}% used`);
+  if (limit.utilization !== null) parts.push(`${Math.round(limit.utilization * 100)}% used`);
   if (bad) parts.push(limit.status.replace(/_/g, ' '));
   const resets = millis(limit.resetsAt);
   if (resets !== null) parts.push(resetText(Math.floor((resets - now) / 1000)));

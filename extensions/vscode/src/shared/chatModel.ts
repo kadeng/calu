@@ -1107,16 +1107,15 @@ export function usageMeter(usage: ViewState['usage'], working = false): UsageMet
  * Describe one account limit in one line. Only the unit tests call this; the usage panel uses
  * `usageLimitLine` of `usagePanel.ts`.
  *
- * @param limit A rate limit of `ViewState.usage.rateLimits`. A `utilization` up to 1 is read as
- *   a share, a larger one as a percentage.
+ * @param limit A rate limit of `ViewState.usage.rateLimits`. Its `utilization` is a
+ *   share: 1 is 100%.
  * @returns e.g. "five hour: 63% used, allowed, resets 2026-12-07 14:30 UTC" (underscores in the
  *   type and status become spaces); parts that are unknown are left out, "no data" if none is known.
  */
 export function rateLimitLine(limit: { type?: string; status?: string; utilization?: number | null; resets_at?: string | null }): string {
   const parts: string[] = [];
   if (typeof limit.utilization === 'number') {
-    const u = limit.utilization <= 1 ? limit.utilization * 100 : limit.utilization;
-    parts.push(`${Math.round(u)}% used`);
+    parts.push(`${Math.round(limit.utilization * 100)}% used`);
   }
   if (limit.status) parts.push(limit.status.replace(/_/g, ' '));
   if (limit.resets_at) {

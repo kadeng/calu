@@ -1,11 +1,13 @@
 // The cards and rows of the settings dialog as DOM: what a card shows, what it sends, and what
 // survives a rebuild.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IdeModelsResult, IdeTemporaryRule, ModelPreset } from '../../src/bridgeProtocol';
 import { EDITOR_SETTINGS } from '../../src/shared/editorSettings';
 import type { SettingsData, SettingsWebviewMessage } from '../../src/shared/settingsMessages';
 import { rowView } from '../../src/shared/settingsModel';
-import { renderModelsCard, renderRulesCard, renderSpectatorCard, type CardHost, type CardState } from '../../webview/settingsCards';
+import { renderHonestyCard, renderModelsCard, renderRulesCard, renderSpectatorCard, type CardHost, type CardState } from '../../webview/settingsCards';
 import { createRow, failRow, updateRow, type RowHost } from '../../webview/settingsRows';
 
 /** The parts of a DOM element that the settings webview uses. */
@@ -380,5 +382,39 @@ describe('a model row', () => {
     expect(updateRow(handle, view, host)).toBe(handle);
     expect(parent.byId('setting-context.narrator_model-custom').value).toBe('nowhere:model');
     expect(parent.byId('setting-error-context.narrator_model').textContent).toBe('no such model');
+  });
+});
+
+describe('the Honesty card', () => {
+  /** The class and the text of each paragraph and mode of the card, in document order. */
+  const shown = (description: string) => {
+    const { host } = recordingHost();
+    const row = { key: 'honesty.mode', type: '', default: '"off"', default_value: 'off', description, value: 'track', is_set: true, kind: 'choice', choices: ['off', 'track', 'enforce-commit', 'enforce'] };
+    host.view = (key) => (key === row.key ? rowView(row) : undefined);
+    const card = renderHonestyCard(freshState(), host) as unknown as FakeElement;
+    return card
+      .all()
+      .filter((node) => (node.tag === 'p' && node.classList.contains('sub-lead')) || node.tag === 'dt' || node.tag === 'dd')
+      .map((node) => `${node.tag}: ${node.textContent}`);
+  };
+
+  it('shows what applies to every mode above and below the list, not in the entry of a mode', () => {
+    // The text calu sends; `test_settings_links.py` compares this file with `calu.config`.
+    const real = readFileSync(join(__dirname, 'honestyModeDescription.txt'), 'utf8');
+    expect(shown(real)).toEqual([
+      'p: How strictly calu watches code honesty. The default, off, turns it off.',
+      'dt: track',
+      'dd: calu notes which code is dishonest or not checked yet, and shows it. Nothing is blocked.',
+      'dt: enforce-commit',
+      'dd: like track, and a git commit waits until all changed code is checked and honest.',
+      'dt: enforce',
+      'dd: like enforce-commit, and commands that run your code, such as tests, wait too.',
+      'p: Edits are never blocked. See https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md',
+    ]);
+  });
+
+  it('shows a description that names no mode as plain paragraphs', () => {
+    expect(shown('One.\n\nTwo.')).toEqual(['p: One.', 'p: Two.']);
+    expect(shown('')).toEqual([]);
   });
 });

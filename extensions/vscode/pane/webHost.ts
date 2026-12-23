@@ -32,7 +32,7 @@ import { resolveItemAction, workspaceRelative } from '../src/shared/itemMenu';
 import { parseWebviewMessage, type ChatSettings, type HostMessage, type WebviewMessage } from '../src/shared/messages';
 import { buildServerHelp } from '../src/shared/serverCommand';
 import { withoutCodicons } from '../src/shared/sessionPick';
-import { isSourceRef, splitLine } from '../src/shared/sourceRefs';
+import { isSourceRef, linkTarget } from '../src/shared/sourceRefs';
 import { PROMPT_TITLE, promptText } from '../src/shared/unlock';
 import { applyEvent, initialViewState, isKnownFile, own, type ViewEvent, type ViewState } from '../src/shared/viewState';
 import { renderMarkdownHtml } from '../webview/markdown';
@@ -456,8 +456,8 @@ export function startPane(config: PaneConfig): { view: PaneView; host: ChatHost 
           return;
         }
         if ((/^[a-z][a-z0-9+.-]*:/i.test(href) && !isSourceRef(href)) || href.startsWith('#')) return;
-        const { path, line } = splitLine(decodeURIComponent(href.split('?')[0]));
-        await viewFile(path.split('#')[0], line);
+        const { path, line } = linkTarget(href);
+        await viewFile(path, line);
         return;
       }
       case 'showLog':

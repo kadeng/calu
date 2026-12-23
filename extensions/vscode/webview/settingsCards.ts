@@ -26,6 +26,7 @@ import {
   groupPresets,
   HONESTY_LINKS,
   modeSentences,
+  paragraphs,
   presetForModel,
   presetModel,
   roleModelText,
@@ -939,8 +940,9 @@ export function renderSpectatorCard(data: SettingsData, state: CardState, host: 
 // ------------------------------------------------------------------ Honesty
 
 /**
- * Build the Honesty card: the mode as a segmented control with one sentence per mode, and
- * under "Related settings" a link to each setting of `HONESTY_LINKS` that calu lists.
+ * Build the Honesty card: the mode as a segmented control, the description of the setting
+ * (the paragraphs that describe a mode as a list, the others above and below it), and under
+ * "Related settings" a link to each setting of `HONESTY_LINKS` that calu lists.
  *
  * @param state The card state (`errors.honesty`).
  * @param host The dialog; selecting a mode stores `honesty.mode` with `host.commit`.
@@ -968,7 +970,12 @@ export function renderHonestyCard(state: CardState, host: CardHost): HTMLElement
     false,
   );
   add(segments, ...radios);
+  const about: HTMLElement[] = [];
   const list = el('dl', 'modes');
+  for (const paragraph of paragraphs(view.description)) {
+    if (Object.keys(modeSentences(paragraph, modes)).length === 0) about.push(rich('p', 'sub-lead', paragraph));
+    else if (!about.includes(list)) about.push(list);
+  }
   for (const mode of modes) {
     if (!sentences[mode]) continue;
     add(
@@ -988,7 +995,7 @@ export function renderHonestyCard(state: CardState, host: CardHost): HTMLElement
   add(
     section,
     segments,
-    list.childElementCount > 0 ? list : el('p', 'sub-lead', view.description),
+    ...about,
     cardError('honesty', state),
     links.childElementCount > 0 ? add(el('div', 'related'), el('span', 'muted', 'Related settings:'), links) : null,
   );

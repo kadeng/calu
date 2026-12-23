@@ -155,9 +155,10 @@ async def settings_view(db: Db, project: str | None) -> dict[str, Any]:
     Returns:
         `schema` (the JSON Schema of `Config`), `rows` (one per setting of
         `calu.configdoc.setting_rows`: `key`, `type`, `default` (as text), `default_value`
-        (as JSON), `description`, `value` (what is stored in this scope, else what the scope
-        inherits: the global value in a project, else the default), `is_set` (stored in this
-        scope), `inherits` ("global" or "default"), `kind` and `choices` (see `_kind`)),
+        (as JSON), `description` (a blank line separates its paragraphs), `value` (what is
+        stored in this scope, else what the scope inherits: the global value in a project,
+        else the default), `is_set` (stored in this scope), `inherits` ("global" or
+        "default"), `kind` and `choices` (see `_kind`)),
         `checkers` (the definition rows) and `projects` (names). A row of kind "section"
         always has its default as `value` and `is_set` False; what the scope stores is in the
         rows of the section's settings.

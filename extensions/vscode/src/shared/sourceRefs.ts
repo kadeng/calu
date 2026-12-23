@@ -85,7 +85,7 @@ export function sourceRefHref(ref: SourceRef): string {
 /**
  * Parse a link target into a path and a line: "src/a.py:12", "src/a.py#L12", "src/a.py#12".
  *
- * @param target A relative link target as written in Markdown (already URL-decoded).
+ * @param target A relative link target or a part of one. Nothing is decoded here.
  * @returns The path without the line part, and the 1-based line if one is given. A line below 1
  *   is not returned.
  */
@@ -94,6 +94,30 @@ export function splitLine(target: string): { path: string; line?: number } {
   if (!m) return { path: target };
   const line = Number(m[2] ?? m[3]);
   return line >= 1 ? { path: m[1], line } : { path: m[1] };
+}
+
+/**
+ * Read a relative link: which file it names, and at which line. Both hosts open a link with it.
+ *
+ *     "docs/a%23c.md#L40"  -> {path: "docs/a#c.md", line: 40}
+ *     "src/a.py:12"        -> {path: "src/a.py", line: 12}
+ *     "a.md#section"       -> {path: "a.md"}
+ *
+ * The link is split while it is still encoded. So an encoded "?", "#" or ":" belongs to the
+ * file name, and only a plain one starts the query, the fragment or the line.
+ *
+ * @param href A relative link target, percent-encoded as in Markdown (untrusted).
+ * @returns The decoded path without query and fragment, and the 1-based line if the fragment
+ *   ("#L12", "#12", "#L12-L20") or else the end of the path (":12", ":12:4") names one.
+ * @throws URIError if the path has a broken percent-encoding.
+ */
+export function linkTarget(href: string): { path: string; line?: number } {
+  const hash = href.indexOf('#');
+  const file = (hash < 0 ? href : href.slice(0, hash)).split('?')[0];
+  const { line } = splitLine(hash < 0 ? '' : href.slice(hash));
+  if (line !== undefined) return { path: decodeURIComponent(file), line };
+  const target = splitLine(file);
+  return { ...target, path: decodeURIComponent(target.path) };
 }
 
 /**

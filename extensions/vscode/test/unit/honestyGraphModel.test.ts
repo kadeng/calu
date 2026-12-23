@@ -25,7 +25,7 @@ import {
   type GraphNode,
 } from '../../src/shared/honestyGraphModel';
 import { parseWebviewMessage } from '../../src/shared/messages';
-import { splitLine } from '../../src/shared/sourceRefs';
+import { linkTarget } from '../../src/shared/sourceRefs';
 import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /** A node of `honesty.graph` as the session sends it. */
@@ -139,11 +139,11 @@ describe('a node', () => {
 
   it('builds a link that the hosts read back as the same file and line', () => {
     expect(sourceHref('src/app.py', 12)).toBe('src/app.py#L12');
-    for (const path of ['src/app.py', 'Makefile', 'docs/a b#c?.md', 'odd:1/x%20.py']) {
+    for (const path of ['src/app.py', 'Makefile', 'docs/a b#c?.md', 'odd:1/x%20.py', 'a:12']) {
       const href = sourceHref(path, 40);
       // What both hosts do with a relative link (`openLink`).
       expect(/^[a-z][a-z0-9+.-]*:/i.test(href), href).toBe(false);
-      expect(splitLine(decodeURIComponent(href.split('?')[0]))).toEqual({ path, line: 40 });
+      expect(linkTarget(href)).toEqual({ path, line: 40 });
     }
     expect(sourceHref('a.py', 0)).toBe('a.py#L1');
   });
