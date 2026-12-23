@@ -2471,7 +2471,7 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
             lines.append(Text("  " + cut(state.unreviewed_problem, width - 2), palette.red))
     if clean is not None and state.recheck_count:
         lines += [Text(""), Text(f"TO JUDGE AGAIN ({state.recheck_count})", f"bold {palette.fg}")]
-        lines.append(Text("  a unit they use changed its signature or doc comment", palette.muted))
+        lines.append(Text("  a unit they use changed its contract", palette.muted))
         lines += [Text("  " + cut(unit, width - 2), palette.fg) for unit in state.recheck]
         more = state.recheck_count - len(state.recheck)
         if more > 0:

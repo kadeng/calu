@@ -5,7 +5,10 @@ variable ``kept`` of the project to review. The answer outside is ``ruled_out`` 
 inside the parent uses the name for more than a call. Each way in which the function can get out
 is a case of its own here, because one that is missed would hide a caller.
 
-The tests write small projects to temporary directories and start local codalu workers on them.
+The parent can be an anonymous function, such as the callback of a test. For those the projects
+are the scenarios ``typescript/functions_in_callbacks`` and ``rust/functions_in_closures``.
+
+The other tests write small projects to temporary directories. All start local codalu workers.
 The fixture code never runs.
 """
 
@@ -15,7 +18,7 @@ from pathlib import Path
 
 # `scenario` puts the client below `python/` on the path, so it comes first.
 # isort: off
-from scenario import BINARY
+from scenario import BINARY, SCENARIOS
 from codalu import Worker
 # isort: on
 
@@ -205,6 +208,82 @@ class LocalFunctions(unittest.TestCase):
         }
         self.check(files, "src/a.rs", "src/user.rs", RUST_STAYS, "ruled_out")
         self.check(files, "src/a.rs", "src/user.rs", RUST_GETS_OUT, "unknown")
+
+    def in_scenario(self, name, path):
+        """Ask who may use each local function of a file in a checked-in scenario.
+
+        Args:
+            name: The scenario.
+            path: The file.
+
+        Returns:
+            Last name of the function -> (codalu's `confined` entry for it without the module,
+            None if there is none; the answers in the file itself; those in other files). A
+            list of answers has each one once.
+        """
+        found = {}
+        with Worker(BINARY) as worker:
+            view = worker.call("open", root=str(SCENARIOS / name))["view"]
+            outline = worker.call("outline", view=view, path=path)
+            for unit in outline["units"]:
+                if unit["kind"] != "function" or "." not in unit["name"]:
+                    continue
+                target = f"{outline['module']}.{unit['name']}"
+                reply = worker.call("impact", view=view, targets=[target])
+                around = reply["confined"].get(target)
+                here, elsewhere = (
+                    {s["answer"] for s in reply["sites"] if (s["path"] == path) is inside}
+                    for inside in (True, False)
+                )
+                found[unit["name"].rpartition(".")[2]] = (
+                    around and around.removeprefix(f"{outline['module']}."),
+                    sorted(here),
+                    sorted(elsewhere),
+                )
+        return found
+
+    def test_a_function_in_a_callback(self):
+        """One that is only called there can't be reached from outside, in a block or not.
+
+        Each name is also called in another file, as a method and as a parameter.
+        """
+        found = self.in_scenario("typescript/functions_in_callbacks", "store.test.ts")
+        inside, outside = ["reaches"], ["ruled_out"]
+        callbacks = {name: around for name, (around, _here, _elsewhere) in found.items()}
+        test = callbacks["hoisted"]
+        self.assertRegex(test, r"^<local@describe-[0-9a-f]{8}>\.<local@it-[0-9a-f]{8}>$")
+        self.assertEqual(
+            found,
+            {
+                "makeStore": (test.partition(".")[0], inside, outside),
+                "inBlock": (test, inside, outside),
+                "hoisted": (test, inside, outside),
+                "returned": (None, inside, ["unknown"]),
+                "passed": (None, inside, ["unknown"]),
+                "stored": (None, inside, ["unknown"]),
+            },
+        )
+
+    def test_a_function_declared_in_a_block_of_a_script(self):
+        """Without strict mode it is there after the block, and at the top of a file for all."""
+        found = self.in_scenario("typescript/functions_in_callbacks", "legacy.js")
+        self.assertEqual(found["dump"], ("<local@setup>", ["reaches"], ["ruled_out"]))
+        with Worker(BINARY) as worker:
+            root = SCENARIOS / "typescript/functions_in_callbacks"
+            view = worker.call("open", root=str(root))["view"]
+            answers, _here = self.answers(worker, view, "legacy.trace", "user.ts")
+            self.assertEqual(answers, [(17, "unknown"), (18, "unknown")])
+
+    def test_a_function_in_a_closure_of_rust(self):
+        """A `fn` two blocks deep in a closure stays there; one the closure returns gets out."""
+        found = self.in_scenario("rust/functions_in_closures", "src/lib.rs")
+        self.assertEqual(
+            found,
+            {
+                "double": ("doubled.<local@closure>", ["reaches"], ["ruled_out"]),
+                "handle": (None, ["reaches"], ["unknown"]),
+            },
+        )
 
     def test_a_method_of_a_local_class_is_not_a_local_function(self):
         """Its name is an attribute, so any object may carry it out."""

@@ -16,6 +16,16 @@ use super::{File, Map, Set, SiteKind, View, join, last, parent, relative_in, rus
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// What a name means that begins with the ID of both a module and an alias
+/// ([`View::below_module`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BelowModule {
+    /// It names something in the module.
+    Member,
+    /// It can also name a member of what the alias stands for.
+    Unclear,
+}
+
 /// Collect all import, external module-export, default-export, and simple value-alias
 /// bindings from one file, deferring multi-hop expansion until every file's table is populated.
 ///
@@ -550,29 +560,63 @@ impl View {
         gaps
     }
 
-    /// Keep Rust module paths separate from values. A crate can define a
-    /// module `load` and re-export `load::load` as a function called `load`.
-    /// Rewriting the module prefix as a function would expand it forever.
+    /// Decide what a name below an alias means when a module has the same ID as the alias.
+    ///
+    /// `pkg/__init__.py` with `from .persist import persist`, or `src/middleware.ts` with
+    /// `export { persist } from "./middleware/persist"`: `pkg.persist` is the function and also
+    /// the module it comes from. `pkg.persist.save` is then `save` of that module, or a member
+    /// of what the alias stands for. Always rewriting the alias would expand
+    /// `pkg.persist.persist` forever. Rust writes a path below a module and a member of a value
+    /// in two ways, so there the name is always the module's.
     ///
     /// Args:
-    /// - `prefix`: Alias that is also a prefix of the spelling being resolved.
-    /// - `name`: Complete spelling, possibly the alias itself.
+    /// - `prefix`: The alias.
+    /// - `dest`: What it stands for; `""` if that is ambiguous itself.
+    /// - `name`: Complete spelling, longer than `prefix`. No longer prefix of it is an alias.
     ///
     /// Returns:
-    /// True when another path component follows an indexed Rust module.
-    fn rust_module_prefix(&self, prefix: &str, name: &str) -> bool {
-        prefix.len() < name.len()
-            && self.defs.get(prefix).is_some_and(|(path, i)| {
-                self.files[path].language.is_rust()
-                    && self.files[path].facts.units[*i].kind == "module"
-            })
+    /// `None` if the name belongs to what the alias stands for, or no module has this ID.
+    fn below_module(&self, prefix: &str, dest: &str, name: &str) -> Option<BelowModule> {
+        let rest = name.strip_prefix(prefix)?.strip_prefix('.')?;
+        let (path, index) = self.defs.get(prefix)?;
+        let file = &self.files[path];
+        if file.facts.units[*index].kind != "module" {
+            return None;
+        }
+        if file.language.is_rust() {
+            return Some(BelowModule::Member);
+        }
+        if dest.is_empty() {
+            return None;
+        }
+        if name
+            .strip_prefix(dest)
+            .is_some_and(|more| more.is_empty() || more.starts_with('.'))
+        {
+            return Some(BelowModule::Member);
+        }
+        let member = join(prefix, rest.split('.').next().unwrap_or(rest));
+        if !self.defs.contains_key(&member) {
+            return None;
+        }
+        // A function has no members that a definition of the module could be mistaken for. A
+        // class can have one, or inherit it, and so can an object or something unknown.
+        let is_function = self
+            .defs
+            .get(dest)
+            .is_some_and(|(path, i)| self.files[path].facts.units[*i].kind == "function");
+        Some(if is_function {
+            BelowModule::Member
+        } else {
+            BelowModule::Unclear
+        })
     }
 
     /// Expand an alias into all terminal spellings reachable across ambiguous branches,
     /// so reverse lookup can search every candidate without proving dispatch.
     ///
-    /// Stops at out-of-line Rust `impl` methods (`impl_owners`) and Rust module prefixes
-    /// to avoid misrouting through a local import rename, and stops once `seen` exceeds
+    /// Stops at out-of-line Rust `impl` methods (`impl_owners`) and at names below a module
+    /// (`below_module`) to avoid misrouting through a local import rename, and stops once `seen` exceeds
     /// 1,024 distinct spellings (returning partial results with `limited = true`).
     ///
     /// Args:
@@ -610,16 +654,25 @@ impl View {
                     && let Some(dest) = self.module_exports.get(prefix)
                 {
                     matched = true;
-                    if !dest.is_empty() {
+                    let below = self.below_module(prefix, dest, &n);
+                    if below.is_some() {
+                        result.insert(n.clone());
+                    }
+                    if !dest.is_empty() && below != Some(BelowModule::Member) {
                         queue.push((format!("{}{}", dest, &n[prefix.len()..]), None));
                     }
                     break;
                 }
                 if let Some(dest) = self.aliases.get(prefix) {
                     matched = true;
-                    if self.rust_module_prefix(prefix, &n) {
+                    let below = self.below_module(prefix, dest, &n);
+                    if below.is_some() {
                         result.insert(n.clone());
-                    } else if let Some(options) = alternatives.get(prefix) {
+                    }
+                    if below == Some(BelowModule::Member) {
+                        break;
+                    }
+                    if let Some(options) = alternatives.get(prefix) {
                         for choice in options {
                             if choice == prefix {
                                 // The local definition is itself a terminal choice.
@@ -722,9 +775,10 @@ impl View {
     /// Rewrite `n` through `module_exports`, `aliases`, and `module_defaults` (longest matching
     /// prefix at each step), distinguishing ambiguous bindings from cycle/budget exhaustion.
     ///
-    /// Stops immediately on out-of-line Rust `impl` methods (`impl_owners`), Rust module
-    /// prefixes, or a self-alias that points to a real definition in `defs`. An empty alias
-    /// or a self-alias absent from `defs` returns `Some("?")`; exceeding 32 hops returns `None`.
+    /// Stops immediately on out-of-line Rust `impl` methods (`impl_owners`), at a name of a module
+    /// that has the ID of an alias (`below_module`), or at a self-alias that points to a real
+    /// definition in `defs`. An empty alias, a self-alias absent from `defs`, or a name that can
+    /// be the module's or the alias's returns `Some("?")`; exceeding 32 hops returns `None`.
     ///
     /// Args:
     /// - `origin`: Calling module when expanding a lexical reference inside that module,
@@ -756,14 +810,23 @@ impl View {
                     if dest == key {
                         return Some("?".into());
                     }
+                    match self.below_module(key, dest, &cur) {
+                        Some(BelowModule::Member) => return Some(cur),
+                        Some(BelowModule::Unclear) => return Some("?".into()),
+                        None => {}
+                    }
                     cur = format!("{}{}", dest, &cur[key.len()..]);
                     origin = None;
                     rewritten = true;
                     break;
                 }
                 if let Some(a) = self.aliases.get(key) {
-                    if self.rust_module_prefix(key, &cur) || a == key && self.defs.contains_key(key)
-                    {
+                    match self.below_module(key, a, &cur) {
+                        Some(BelowModule::Member) => return Some(cur),
+                        Some(BelowModule::Unclear) => return Some("?".into()),
+                        None => {}
+                    }
+                    if a == key && self.defs.contains_key(key) {
                         return Some(cur);
                     }
                     if a.is_empty() || a == key {

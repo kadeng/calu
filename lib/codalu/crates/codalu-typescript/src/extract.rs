@@ -15,7 +15,7 @@
 //! by [`crate::link_modules`] once the full snapshot is known. All byte spans
 //! refer to the supplied UTF-8 buffer.
 
-use codalu_core::{CallShape, Facts, LintKind, Scope, SiteKind, Unit, join};
+use codalu_core::{CallShape, Facts, LintKind, LocalKind, Scope, SiteKind, Unit, digest, join};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
@@ -79,6 +79,7 @@ pub fn extract(text: &str, path: &Path) -> Facts {
         typed: mode.is_typescript(),
         access: None,
         callback_elem: None,
+        callback_label: None,
         callback_depth: 0,
         valueless: vec![],
         own_exports: vec![],
@@ -88,6 +89,10 @@ pub fn extract(text: &str, path: &Path) -> Facts {
     v.settle_names();
     v.f.finish(text)
 }
+
+/// How many hexadecimal digits of the hash of a call's title a scope's label has. Two titles with
+/// the same digits only get numbers, as two equal titles do.
+const TITLE_HASH_CHARS: usize = 8;
 
 /// Mutation mode active on the exact member expression targeted by an enclosing
 /// assignment, loop, update (`++`/`--`/compound assign), or `delete` operator.
@@ -161,6 +166,9 @@ struct Collector<'s> {
     /// Deferred element expression (`=outer_scope\0recv#iter`) passed into the first unannotated
     /// parameter of an inline collection callback (`items.forEach(x => ...)`).
     callback_elem: Option<String>,
+    /// Label for the scope of the anonymous function that is visited next
+    /// ([`Collector::callback_label_of`]); taken when any function is entered.
+    callback_label: Option<String>,
     /// Nesting depth of anonymous inline callbacks (`function (...) {}` / `x => ...`)
     /// relative to `self.owner`. Zero directly inside a named unit's body (including
     /// nested block, loop, `catch`, and `switch` scopes), so `return` statements record
@@ -502,35 +510,126 @@ impl<'s> Collector<'s> {
         )
     }
 
-    /// Push into a unit or expression-local lexical scope, record `oxc_scope`
+    /// Push into the lexical scope of a unit or of an anonymous function, record `oxc_scope`
     /// in `self.oxc_scopes` when present, and return the prior `(owner, scope)`
     /// pair so the caller can restore it on exit.
     ///
     /// Named functions, methods, and namespaces become both the active `scope`
     /// and `owner`. Classes (and interfaces/structural types) update only `scope`,
-    /// keeping `owner` at the enclosing unit; anonymous callbacks and `for..of`
-    /// loops (`id = None`) allocate a fresh `Scope::Local` while keeping `owner`.
+    /// keeping `owner` at the enclosing unit; an anonymous function (`id = None`) allocates
+    /// a fresh `Scope::Local` while keeping `owner`. Takes `self.callback_label` in any case.
     ///
     /// Args:
-    /// - `id`: Target unit index in `self.f.units`, or `None` for a fresh local scope.
+    /// - `id`: Target unit index in `self.f.units`, or `None` for an anonymous function.
     /// - `oxc_scope`: Oxc `ScopeId` of the entered AST node, if any.
     ///
     /// Returns:
     /// Previous `(owner, scope)` pair to restore after visiting the body.
     fn enter_oxc(&mut self, id: Option<usize>, oxc_scope: Option<ScopeId>) -> (usize, Scope) {
+        let label = self.callback_label.take();
+        let Some(i) = id else {
+            let label = label.as_deref().unwrap_or("function");
+            return self.enter_local(label, LocalKind::Function, oxc_scope);
+        };
         let previous = (self.owner, self.scope);
-        if let Some(i) = id {
-            self.scope = Scope::Unit(i as u32);
-            if self.f.units[i].kind != "class" {
-                self.owner = i;
-            }
-        } else {
-            self.scope = self.f.local_scope(&self.name(""));
+        self.scope = Scope::Unit(i as u32);
+        if self.f.units[i].kind != "class" {
+            self.owner = i;
         }
         if let Some(sid) = oxc_scope {
             self.oxc_scopes.insert(sid, self.scope);
         }
         previous
+    }
+
+    /// Push into a fresh local scope below the current one, keeping `owner`, and record
+    /// `oxc_scope` in `self.oxc_scopes` when present.
+    ///
+    /// Args:
+    /// - `label`: What the scope is ([`Facts::local_scope`]).
+    /// - `kind`: Whether it is a function's.
+    /// - `oxc_scope`: Oxc `ScopeId` of the entered AST node, if any.
+    ///
+    /// Returns:
+    /// Previous `(owner, scope)` pair to restore after visiting the node.
+    fn enter_local(
+        &mut self,
+        label: &str,
+        kind: LocalKind,
+        oxc_scope: Option<ScopeId>,
+    ) -> (usize, Scope) {
+        let previous = (self.owner, self.scope);
+        self.scope = self.f.local_scope(&self.name(""), label, kind);
+        if let Some(sid) = oxc_scope {
+            self.oxc_scopes.insert(sid, self.scope);
+        }
+        previous
+    }
+
+    /// Say whether an argument is an arrow function or a function expression.
+    ///
+    /// Args:
+    /// - `argument`: The argument, possibly in parentheses.
+    ///
+    /// Returns:
+    /// True if so.
+    fn is_function(argument: &Argument) -> bool {
+        argument.as_expression().is_some_and(|e| {
+            matches!(
+                Self::unwrap_parens(e),
+                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+            )
+        })
+    }
+
+    /// Visit one argument of a call; the scope of an anonymous function gets a label of the call
+    /// ([`Self::callback_label_of`]).
+    ///
+    /// Args:
+    /// - `callee`: The called expression.
+    /// - `arguments`: All arguments of the call.
+    /// - `argument`: The one to visit.
+    fn visit_labelled<'a>(
+        &mut self,
+        callee: &Expression<'a>,
+        arguments: &[Argument<'a>],
+        argument: &Argument<'a>,
+    ) {
+        if Self::is_function(argument) {
+            self.callback_label = Some(self.callback_label_of(callee, arguments));
+        }
+        self.visit_argument(argument);
+    }
+
+    /// Label the callbacks of a call with what the call says about them.
+    ///
+    /// Args:
+    /// - `callee`: The called expression.
+    /// - `arguments`: The arguments of the call.
+    ///
+    /// Returns:
+    /// The last name of the callee (`it`, `then`; `each` for `it.each(rows)(...)`), or `call`
+    /// if it has none. When the call has a string among its arguments, a hash of the first one
+    /// follows, so that `it("adds", ...)` and `it("removes", ...)` have labels of their own.
+    fn callback_label_of(&self, callee: &Expression, arguments: &[Argument]) -> String {
+        let mut called = Self::unwrap_parens(callee);
+        while let Expression::CallExpression(call) = called {
+            called = Self::unwrap_parens(&call.callee);
+        }
+        let name = match called {
+            Expression::Identifier(id) => id.name.as_str(),
+            Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+            _ => "call",
+        };
+        let title = arguments.iter().find_map(|argument| match argument {
+            Argument::StringLiteral(text) => text.value.as_str().map(str::to_owned),
+            Argument::TemplateLiteral(text) => Some(self.src(text.span).trim_matches('`').into()),
+            _ => None,
+        });
+        match title {
+            Some(title) => format!("{name}-{}", &digest(title.as_bytes())[..TITLE_HASH_CHARS]),
+            None => name.to_owned(),
+        }
     }
 
     /// Walk a block, loop, `catch`, or `switch` node inside a fresh local
@@ -549,7 +648,7 @@ impl<'s> Collector<'s> {
             && !self.oxc_scopes.contains_key(&sid)
             && !self.scoping.get_bindings(sid).is_empty()
         {
-            let before = self.enter_oxc(None, Some(sid));
+            let before = self.enter_local("block", LocalKind::Block, Some(sid));
             walk_fn(self);
             (self.owner, self.scope) = before;
             return;
@@ -2772,7 +2871,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.visit_expression(&base.expression);
         }
         self.visit_class_keys(&x.body);
-        let before = self.enter_oxc(None, x.scope_id.get());
+        let before = self.enter_local("class", LocalKind::Block, x.scope_id.get());
         self.bounds(x.type_parameters.as_deref());
         self.visit_class_body(&x.body);
         (self.owner, self.scope) = before;
@@ -3447,7 +3546,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let assign_scope = self.name("");
         self.visit_expression(&x.right);
         let rhs_iter = format!("{}#iter", self.expr_key(&x.right));
-        let previous = self.enter_oxc(None, x.scope_id.get());
+        let previous = self.enter_local("for", LocalKind::Block, x.scope_id.get());
         match &x.left {
             ForStatementLeft::VariableDeclaration(decl) => {
                 for d in &decl.declarations {
@@ -3562,20 +3661,13 @@ impl<'a> Visit<'a> for Collector<'_> {
         );
         self.receiver(&x.callee);
         for (idx, arg) in x.arguments.iter().enumerate() {
-            let is_cb = idx == 0
-                && cb_iter.is_some()
-                && arg.as_expression().is_some_and(|e| {
-                    matches!(
-                        Self::unwrap_parens(e),
-                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
-                    )
-                });
+            let is_cb = idx == 0 && cb_iter.is_some() && Self::is_function(arg);
             let prev_cb = if is_cb {
                 self.callback_elem.replace(cb_iter.clone().unwrap())
             } else {
                 None
             };
-            self.visit_argument(arg);
+            self.visit_labelled(&x.callee, &x.arguments, arg);
             if is_cb {
                 self.callback_elem = prev_cb;
             }
@@ -3599,7 +3691,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         );
         self.receiver(&x.callee);
         for arg in &x.arguments {
-            self.visit_argument(arg);
+            self.visit_labelled(&x.callee, &x.arguments, arg);
         }
     }
     /// Record an `instanceof` type guard for `self.owner`, then walk both

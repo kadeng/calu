@@ -11,7 +11,7 @@ use super::{
     matches_target, parent, python_builtin, python_exception, python_exports, relative_in,
     transfers, types, unscoped,
 };
-use crate::{Access, Language};
+use crate::{Access, Language, LocalKind};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
@@ -1124,11 +1124,11 @@ impl View {
     /// - `target`: Qualified ID of the function.
     ///
     /// Returns:
-    /// Qualified ID of the function around it. `None` when `target` may be reached from
-    /// elsewhere or is absent.
+    /// Qualified ID of the function around it, or of the scope of an anonymous one. `None` when
+    /// `target` may be reached from elsewhere or is absent.
     pub fn confined_to(&self, target: &str) -> Option<String> {
-        self.confining_function(target)
-            .map(|_| parent(target).to_owned())
+        let (path, around) = self.confining_function(target)?;
+        Some(join(&self.files[path].module, around))
     }
 
     /// Name the function that a local function never leaves.
@@ -1138,12 +1138,18 @@ impl View {
     /// for more than a call: return it, store it, pass it on. So if every use of the name inside
     /// is a plain call, a `kept()` or `x.kept()` anywhere else is another `kept`.
     ///
+    /// The function around it can be anonymous, such as the callback of a test. A block is no
+    /// function: `if (x) { function kept() {} }` declares `kept` for the code after the block
+    /// too, outside strict mode. So the uses in the whole function around the block count, and a
+    /// function in a block at the top of a file is not local.
+    ///
     /// Args:
     /// - `target`: Qualified ID of the function.
     ///
     /// Returns:
-    /// Path and file-local name of the function around it. `None` when the target is no
-    /// function directly inside a function, and when its value may get out:
+    /// Path and file-local name of the function around it, or of the scope of an anonymous one.
+    /// `None` when the target is no function inside a function, or has a class between the two,
+    /// and when its value may get out:
     /// - a use inside the enclosing function, nested scopes included, is no plain call;
     /// - it has a decorator, a second definition in its scope, or `Unit::leaves_scope`;
     /// - code inside looks locals up by name (`reads_locals`);
@@ -1153,13 +1159,19 @@ impl View {
         let file = &self.files[path];
         let facts = &file.facts;
         let unit = facts.units.get(*index)?;
-        let around = parent(&unit.name);
-        let enclosing = facts.units.iter().find(|u| u.name == around)?;
+        let mut around = parent(&unit.name);
+        while let Some(local) = facts.local_scopes.iter().find(|s| s.name == around)
+            && local.kind == LocalKind::Block
+        {
+            around = parent(around);
+        }
+        let is_function = facts.local_scopes.iter().any(|s| s.name == around)
+            || facts.units.iter().any(|u| {
+                u.name == around
+                    && matches!(u.kind, "function" | "method" | "get" | "set" | "delete")
+            });
         if unit.kind != "function"
-            || !matches!(
-                enclosing.kind,
-                "function" | "method" | "get" | "set" | "delete"
-            )
+            || !is_function
             || unit.leaves_scope
             || !unit.decorators.is_empty()
             || !facts.gaps.is_empty()
@@ -1179,7 +1191,7 @@ impl View {
                 Some(rest) if rest.starts_with(['.', '[']) => false,
                 _ => s.kind != SiteKind::Call || !reads_locals(&self.direct(path, file, s)),
             })
-            .then_some((path.as_str(), enclosing.name.as_str()))
+            .then_some((path.as_str(), around))
     }
 
     /// Collect and classify all candidate impact sites inside one file.

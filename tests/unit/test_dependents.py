@@ -12,6 +12,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from calu import dependents
 from calu.dependents import (
     ParsedFiles,
+    SeenAs,
     contract_changes,
     enclosing,
     enclosing_unit,
@@ -227,6 +228,32 @@ def test_only_code_that_does_something_at_import_is_a_change_of_the_module(
         assert change.what == "changed its code that runs at import"
     script = IMPORT_TIME.replace("    f()\n", "    f()\n    print(dict(os.environ))\n")
     assert contract_changes("pkg/mod.py", IMPORT_TIME, script) == []
+
+
+def test_a_change_says_no_more_than_is_known() -> None:
+    """The words for the log follow from who found the change. A unit that is gone is named as
+    gone, whoever found it."""
+
+    def said(seen_as: SeenAs, name: str = "f", after: str = "now") -> str:
+        """Word one change.
+
+        Args:
+            seen_as: What is known.
+            name: The unit.
+            after: Its contract now.
+
+        Returns:
+            The words.
+        """
+        return dependents.ContractChange("a.py", name, 0, "before", after, seen_as).what
+
+    assert said("promise") == "changed its signature or doc comment"
+    assert said("answer") == "changed its contract (the honesty checker's answer)"
+    assert said("new") == said("new", name="") == "is new"
+    assert said("answer", after="") == said("promise", after="") == "was removed or renamed"
+    assert said("answer", name="") == "changed its code that runs at import"
+    inner = "has the same contract, but binds names that units inside it use"
+    assert said("binds") == said("binds", name="") == inner
 
 
 async def test_the_importers_of_a_module_are_found_by_their_import_statements(

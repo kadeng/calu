@@ -60,7 +60,7 @@ pytestmark = pytest.mark.anyio
 repo = test_honesty_session.repo
 """The fixture of the honesty session tests: `src/parser.py`, `README`, `build/` ignored."""
 
-LOOKED_UP = "changed its signature or doc comment"
+LOOKED_UP = "changed its contract (the honesty checker's answer)"
 """Part of the log line of a lookup of a changed unit's users."""
 
 

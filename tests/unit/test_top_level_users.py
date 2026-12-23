@@ -26,6 +26,7 @@ from calu.unit_texts import TOP
 from tests.unit import test_honesty_session, test_unit_review_sound
 from tests.unit.helpers import Recorder
 from tests.unit.scenarios import scenario_files
+from tests.unit.test_honesty_session import logs
 from tests.unit.test_unit_review_sound import (
     ContractJudge,
     Outlined,
@@ -195,6 +196,73 @@ async def test_a_class_is_still_judged_when_the_contract_of_its_method_changes(
     before: a class promises its methods. The top level of the file is not."""
     tasks, _session, _rec = await judged_after(repo, outlined, "method_changed")
     assert tasks == {(BASKET, "Basket.total"), (BASKET, "Basket")}
+
+
+def rounds_now(path: str, shown: str) -> list[tuple[str, str, str]]:
+    """Say of `fee` alone that its contract changed when its body rounds.
+
+    Args:
+        path: The file.
+        shown: The file's section of the request and the task.
+
+    Returns:
+        One entry with the contract before and now, as a model words it; else none.
+    """
+    asked = shown.rsplit("# Task", 1)[-1]
+    if "round(amount" in asked and "was last judged:" in asked:
+        return [("", "returns the exact fee", "returns the fee in whole cents")]
+    return []
+
+
+def looked_up(rec: Recorder) -> str:
+    """Read from the log for which changed unit the code that uses it was looked up last.
+
+    The first review of a session reads the project's files, and all their units are new to it.
+    The log has to say so of each.
+
+    Args:
+        rec: The session's recorder.
+
+    Returns:
+        The unit and what the log says happened to it.
+    """
+    lines = re.findall(r"^honesty: (.*); \d+ unit\(s\) to judge again", logs(rec), re.MULTILINE)
+    assert [line for line in lines[:-1] if not line.endswith(" is new")] == []
+    return lines[-1]
+
+
+async def test_the_log_does_not_say_that_an_unchanged_signature_changed(
+    repo: Path, outlined: Outlined
+) -> None:
+    """`fee` rounds now, and its signature and doc comment are the same. The model says that
+    the contract changed, so the top level that calls `fee` is judged again. The log says
+    whose answer that is, where it once said that the signature or the doc comment changed."""
+    tasks, _session, rec = await judged_after(
+        repo, outlined, "behaviour_changed", contracts=rounds_now
+    )
+    assert tasks == {(RATES, "fee"), (REPORT, TOP)}
+    assert looked_up(rec) == f"{RATES}:fee changed its contract (the honesty checker's answer)"
+
+
+async def test_the_log_says_that_only_the_units_inside_are_concerned(
+    repo: Path, outlined: Outlined
+) -> None:
+    """The line that binds `LARGE` changes, and the model calls the contract of the file's top
+    level unchanged. `fits` reads `LARGE` and is judged again; nobody outside is."""
+    tasks, _session, rec = await judged_after(
+        repo, outlined, "constant_changed", contracts=lambda _path, _shown: []
+    )
+    assert tasks == {(SIZES, TOP), (SIZES, "fits")}
+    inner = "has the same contract, but binds names that units inside it use"
+    assert looked_up(rec) == f"{SIZES}: {inner}"
+
+
+async def test_the_log_names_new_and_removed_units_as_such(repo: Path, outlined: Outlined) -> None:
+    """`fee` is gone. With codalu deciding, the comparison of the names finds its users, else
+    the lookup of the review."""
+    _tasks, session, rec = await judged_after(repo, outlined, "function_removed")
+    said = "removed, renamed or moved" if codalu_decides(session) else "removed or renamed"
+    assert looked_up(rec) == f"{RATES}:fee was {said}"
 
 
 IMPL = "codalu/impl_block_methods"

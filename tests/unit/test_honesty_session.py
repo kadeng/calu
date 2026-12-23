@@ -2561,9 +2561,8 @@ async def test_in_a_language_calu_does_not_parse_the_checker_names_the_changed_c
         dependents_judge=False,
     )
     await run_turns(session, rec)
-    assert "src/c.rs:c.print_something_c changed its signature or doc comment; 1 unit(s)" in (
-        logs(rec)
-    )
+    said = "changed its contract (the honesty checker's answer); 1 unit(s)"
+    assert f"src/c.rs:c.print_something_c {said}" in logs(rec)
     assert seen and "To judge again: the top level of the file uses src/c.rs:c.print" in seen[0]
     assert "prints a greeting" in seen[0] and "also env" in seen[0]
     assert "## File 1: src/b.rs" in seen[0] and "src/c.rs" not in seen[0].split("## File")[0]

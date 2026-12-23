@@ -5,7 +5,8 @@ the same files as the honesty reviewer (`calu.checkers.honesty_review.HonestyRev
 returns the same kind of result, so either can run an honesty review:
 
     files of the plan
-      -> batches (`honesty_review.batches`)
+      -> batches (`unit_batches`): the files that changed together, and apart from them the
+         ones that are here only because a unit of theirs uses something that changed
       -> per batch one shared text (`honesty_review.batch_prompt`)
       -> tasks (`tasks_of`). For a file with a plan (`calu.unit_ledger.UnitPlan`, made
          from codalu's outline of the file): one per unit to judge, with the unit's own
@@ -422,6 +423,50 @@ class UnitOutcome(ReviewOutcome):
     batch_of: Mapping[str, int] = field(default_factory=dict[str, int])
     """Path -> the number of the batch that showed the file. Units of one batch were
     judged with each other's change in the shared text."""
+
+
+def unit_batches(
+    files: Sequence[ReviewFile], batch_files: int, batch_bytes: int
+) -> list[list[ReviewFile]]:
+    """Split the files of a review into batches for requests about single units.
+
+    Every task of a batch carries the batch's shared text. That is there for the files that
+    changed together: a unit is judged with the changes of the others in view. A file whose
+    text is the settled one is in the review only because a unit of it uses something that
+    changed. It has no change to show, and its own section and its tasks name what changed.
+    So no other task needs its text:
+
+        all files together are small      one batch, as `batches` splits them
+        else, the files that changed      `batches`
+        else, the unchanged files         `batches` with at most `SMALL_SHARED_CHARS`, so a
+                                          longer file is a batch of its own
+
+    In TanStack/query a changed function had 25 users in 19 files, many of them long tests.
+    Each of the 25 requests carried the text of every file of its batch, 2.9 million input
+    tokens in all.
+
+    Args:
+        files: The files for the reviewer.
+        batch_files: As for `batches`.
+        batch_bytes: As for `batches`, for the files that changed.
+
+    Returns:
+        The batches: those of the changed files first, each kind in the given order.
+    """
+    together = batches(files, batch_files, min(batch_bytes, SMALL_SHARED_CHARS))
+    if len(together) <= 1:
+        return together
+    unchanged = [
+        file
+        for file in files
+        if file.earlier is not None and file.earlier == (file.text if file.whole else file.content)
+    ]
+    held = {file.path for file in unchanged}
+    changed = [file for file in files if file.path not in held]
+    return [
+        *batches(changed, batch_files, batch_bytes),
+        *batches(unchanged, batch_files, min(batch_bytes, SMALL_SHARED_CHARS)),
+    ]
 
 
 def tasks_of(
@@ -971,7 +1016,7 @@ class UnitReviewer:
             next review has less to ask, and a large one comes to an end. Never raises,
             except for cancellation from outside.
         """
-        groups = batches(files, self.batch_files, self.batch_bytes)
+        groups = unit_batches(files, self.batch_files, self.batch_bytes)
         if not groups:
             return UnitOutcome()
         # Three agents that send the same request bytes, so they share the provider's

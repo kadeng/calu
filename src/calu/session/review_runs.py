@@ -25,11 +25,11 @@ from calu import debuglog
 from calu.change_queue import ChangeQueue
 from calu.checkers import Step
 from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
-from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses
+from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses, unit_batches
 from calu.checkouts import Checkout, checkout_name
 from calu.config import default_model, use_bedrock_default
 from calu.defaults.instructions import review_instructions, unit_check_instructions
-from calu.dependents import ContractChange
+from calu.dependents import ContractChange, SeenAs
 from calu.honesty import (
     NOTE_PATH_CHARS,
     FileReview,
@@ -57,7 +57,7 @@ from calu.session import (
 )
 from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, log
 from calu.unit_ledger import UnitChange, UnitPlan
-from calu.unit_texts import TOP, own_texts, variants
+from calu.unit_texts import NUMBERED, TOP, own_texts, variants
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -1083,15 +1083,15 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                     )
                 }
             )
+    split = unit_batches if cfg.judging == "units" else batches
+    groups = split(plan.files, cfg.review_batch_files, cfg.review_batch_bytes)
     await events._emit_safely(
         session,
         Log(
             level="info",
             message=(
                 f"honesty: review started: {plan.count} file(s) to judge "
-                f"({len(plan.files)} by the reviewer in "
-                f"{len(batches(plan.files, cfg.review_batch_files, cfg.review_batch_bytes))} "
-                "batch(es), "
+                f"({len(plan.files)} by the reviewer in {len(groups)} batch(es), "
                 f"{len(plan.shortcuts) - len(plan.generated)} with a "
                 "whitespace-only change, "
                 f"{len(plan.generated)} generated (honesty.generated_paths, "
@@ -1386,7 +1386,9 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
     for contract in outcome.contracts:
         # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
         name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", contract.symbol))
-        change = ContractChange(contract.path, name, 0, contract.before or name, contract.now)
+        change = ContractChange(
+            contract.path, name, 0, contract.before or name, contract.now, "answer"
+        )
         read = outcome.results.get(contract.path)
         await _contract_read_from(
             session, change.cause, contract.path, read.sha256 if read is not None else None
@@ -1737,9 +1739,13 @@ async def _follow_unit(
     unit = plan.now.get(change.name)
     if change.promise_changed and unit is not None and unit.parent not in (None, TOP):
         extra.append((plan.path, unit.parent))
-    # A second unit of one name in a file is `name#2`; code refers to it by the name.
-    name = change.name.partition("#")[0]
-    cause = ContractChange(plan.path, name, 0, change.before or name, change.now)
+    # A second unit of one name in a file is `name#2`; code refers to it by the name. The `#`
+    # of a private method of JavaScript, `Basket.#sum`, is part of its name.
+    name = NUMBERED.sub("", change.name)
+    seen_as: SeenAs = "new" if change.name in plan.appeared else "answer"
+    if not change.promise_changed:
+        seen_as = "binds"
+    cause = ContractChange(plan.path, name, 0, change.before or name, change.now, seen_as)
     await _contract_read_from(session, cause.cause, plan.path, read_from)
     return await dependents._judge_dependents(
         session, [cause], judged_units=seen_with, extra=extra, search=change.promise_changed

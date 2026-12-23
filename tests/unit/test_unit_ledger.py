@@ -324,6 +324,20 @@ def test_the_units_that_changed_last_come_first_whatever_their_names() -> None:
     ]
 
 
+def test_a_changed_private_method_is_shown_to_the_unit_that_calls_it() -> None:
+    """The name of a private method of JavaScript begins with `#`, the sign before the number
+    of a second definition. A function inside a property's setter is `Box.size#2.check`."""
+    before = "def caller():\n    this.#sum()\n    check()\n"
+    now = before.replace("check()", "check(1)")
+    ledger = UnitLedger()
+    ledger.note_change("a.ts:Basket.#sum", "a", "b")
+    ledger.note_change("b.py:Box.size#2.check", "a", "b")
+    ledger.note_change("b.py:Box.size#2", "a", "b")
+    plans = {PATH: ledger.plan(PATH, "s0", units(before), units(now), known_honest=True)}
+    (question,) = ledger.with_uses(plans)[PATH].ask
+    assert [use.cause for use in question.uses] == ["b.py:Box.size#2.check", "a.ts:Basket.#sum"]
+
+
 def test_many_changed_units_of_one_name_do_not_push_out_a_newer_one() -> None:
     """More units named `run` changed than a question shows. `foo` changed after all but the
     last of them, so it is shown and the oldest ones are left out."""

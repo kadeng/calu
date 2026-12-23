@@ -389,14 +389,14 @@ pub(super) fn contains_top_type(ty: &str) -> bool {
     false
 }
 
-/// Strip synthetic local-scope markers (`<local@N>`) from recorded origin names so
+/// Strip synthetic local-scope markers (`<local@LABEL>`) from recorded origin names so
 /// user-facing diagnostics and `duck_types` reports name enclosing functions cleanly.
 ///
 /// Args:
 /// - `name`: Raw scope-qualified symbol or variable name.
 ///
 /// Returns:
-/// Origin name with `<local@N>` segments removed.
+/// Origin name with `<local@LABEL>` segments removed.
 fn clean_origin_name(name: &str) -> String {
     if !name.contains("<local@") {
         return name.to_owned();
