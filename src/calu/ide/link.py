@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import anyio
+from websockets.exceptions import WebSocketException
 
 from calu import __version__
 from calu.acp.serve import MAX_RECONNECTS, RECONNECT_WAIT_S, Link
@@ -48,8 +49,9 @@ LONGEST_WAIT_S = 2.0
 
 LOST_UNREACHABLE = "unreachable"
 """`cause` of `ide.link lost`: the last attempt found nothing that answers at the session's
-address (connection refused, a network error, no answer in time). The session's process or
-its `calu serve` stopped, or the network between them is down."""
+address as a session does (connection refused, a network error, no answer in time, no
+WebSocket handshake, or replies that are not a session's). The session's process or its
+`calu serve` stopped, the network between them is down, or another service has the address."""
 
 LOST_REVOKED = "revoked"
 """`cause` of `ide.link lost`: the session closed the connection because the token was
@@ -124,8 +126,8 @@ class SessionLink:
 
         Side effects: sets `started` and, at the end, `ended`; sends `session.event` and
         `ide.link` notifications once `release` was called. Never raises for a connection
-        that fails: the first failure is stored in `error`, a later one ends in `ide.link
-        lost`.
+        that fails, whatever the address is and whatever answers there: the first failure is
+        stored in `error`, a later one ends in `ide.link lost`.
 
         Args:
             after_seq: The sequence number the editor has already seen; 0 for all the
@@ -238,7 +240,16 @@ class SessionLink:
                 if first:
                     self.error = error
                     return
-            except (OSError, ConnectionError, TimeoutError) as error:
+            except Exception as error:
+                if not isinstance(error, (OSError, WebSocketException)):
+                    # A malformed address and a reply that no session sends fail in many ways
+                    # (ValueError, UnicodeError, AttributeError, ...), and none of them may
+                    # end the bridge. The log keeps the original error.
+                    log.warning("connecting to the calu session failed", exc_info=True)
+                    error = ConnectionError(
+                        "the address is malformed, or what answers there is no calu session "
+                        f"({type(error).__name__}: {error})"
+                    )
                 reason = _connect_failure(error)
                 cause = LOST_UNREACHABLE
                 if first:

@@ -8,6 +8,7 @@ and every other one at its end. No output.
 
 import errno
 import fcntl
+import json
 import multiprocessing
 import os
 import signal
@@ -419,3 +420,36 @@ def test_two_spaces_of_one_process_keep_each_others_entries(tmp_path: Path) -> N
     assert state(two).holders == (("a", EXCLUSIVE),)
     one.lock("k").release(hold)
     assert two.lock("k").acquire(EXCLUSIVE, 0, "b") is not None
+
+
+def test_a_wait_behind_a_dead_holder_does_not_block_the_other_locks_of_the_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The holder of "z" ended, and another process is stopped while it holds the flock."""
+    space = FileLockSpace(tmp_path / "locks")
+    monkeypatch.setattr(filelocks, "FLOCK_WAIT_S", 0.3)
+    assert FileLockSpace(space.directory).lock("z").acquire(EXCLUSIVE, 0, "dead") is not None
+    request = space.lock("z").request(EXCLUSIVE, "b")
+    content = json.loads(space.state_path.read_text())
+    content["locks"]["z"][0]["start"] = "0"  # a process with this id and start time is gone
+    space.state_path.write_text(json.dumps(content))
+
+    fd = os.open(space.mutex_path, os.O_RDWR | os.O_CREAT, 0o600)
+    got: list[object] = []
+    waiter = threading.Thread(target=lambda: got.append(request.wait(15)), daemon=True)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        waiter.start()
+        time.sleep(1)  # several prunes find the flock busy
+        helpers = [thread for thread in threading.enumerate() if thread.name == "calu-flock"]
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            space.lock("other").request(SHARED, "c")
+        assert time.monotonic() - started < 2
+        assert helpers == [], "a try of the prune leaves no thread behind"
+        assert not got
+    finally:
+        os.close(fd)
+    waiter.join(5)
+    assert got and got[0] is not None
+    assert state(space, "z").holders == (("b", EXCLUSIVE),)

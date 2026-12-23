@@ -147,8 +147,9 @@ def bedrock_choice(
         "AWS Bedrock",
         f"bedrock:{BEDROCK_FALLBACK_PROFILE}",
         None,
-        "AWS credentials that STS accepts; the account may not list inference profiles, so "
-        "the EU Haiku profile is the one calu has used before -- check it with `calu evals`",
+        "AWS credentials that STS accepts; no EU region listed an active Haiku inference profile "
+        "(or listing failed or is not allowed), so the EU Haiku profile is the one calu has used "
+        "before -- check it with `calu evals`",
     )
 
 

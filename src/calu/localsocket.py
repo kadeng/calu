@@ -94,10 +94,10 @@ def bind(path: Path, owner: int = 0) -> socket.socket:
     are missing, removes a socket file left by an earlier process, creates the socket with
     mode 0600. Both directories are checked whether calu created them or found them. An
     existing `/run/calu` that somebody else owns or may write to is refused before anything
-    is removed or bound in it. If the check of the new socket fails after the bind, the
-    listener is closed and the socket file stays in place. A client refuses it by the same
-    check. The umask of the whole process, all its threads included, is 0177 during the bind
-    and is put back afterwards.
+    is removed or bound in it, and so is a socket directory that grants anything to its group
+    or to others. Nobody else can therefore reach the new socket before it has its mode. If
+    the check of the new socket fails after the bind, the listener is closed and the socket
+    file stays in place. A client refuses it by the same check.
 
     Args:
         path: `path_of(session_id)`.
@@ -117,18 +117,17 @@ def bind(path: Path, owner: int = 0) -> socket.socket:
     # Whoever may write to the outer directory can replace the inner one between this check
     # and the bind, so both are checked before the old socket is removed.
     wrong = _directory_problems(path.parent.parent, owner) + _directory_problems(path.parent, owner)
+    if not wrong and path.parent.lstat().st_mode & PRIVATE:
+        wrong = [f"{path.parent} is open to its group or to others"]
     if wrong:
         raise NotTrusted("; ".join(wrong))
     if path.is_socket():
         path.unlink()
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        # The mask makes the socket private from the moment it exists.
-        before = os.umask(0o177)
-        try:
-            listener.bind(str(path))
-        finally:
-            os.umask(before)
+        # The closed directory keeps the socket private until it has its mode. A umask would
+        # also change the files and directories that other threads create meanwhile.
+        listener.bind(str(path))
         path.chmod(0o600)
         listener.listen()
         wrong = problems(path, owner)

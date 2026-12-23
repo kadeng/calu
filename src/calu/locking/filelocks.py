@@ -18,7 +18,8 @@ state works like this:
 A waiting request polls its entry, at first every millisecond and then up to every
 `POLL_MAX_S`. A change made by its own process wakes it at once. Every `PRUNE_EVERY_S` it also
 checks the entries of its lock, and when one belongs to a process that ended, it removes them;
-so a process killed while it holds a lock does not block the others for long.
+so a process killed while it holds a lock does not block the others for long. When the flock is
+busy at that moment, the next check tries again.
 
 Process ids can only be compared within one process table: one boot of one kernel, one pid
 namespace (the "same" relation of `calu.machine`, D202). The two files are therefore named after
@@ -337,7 +338,8 @@ def _flock(fd: int, deadline: float) -> None:
     thread on a duplicate of `fd` (the same open file description, so the flock is the same),
     while this thread waits until `deadline`. When the time runs out, the helper stays blocked
     until it gets the flock, and then closes its duplicate: once the caller has closed `fd`,
-    that gives the flock back at once.
+    that gives the flock back at once. A `deadline` that has passed tries once and starts no
+    helper.
 
         free ──► taken            busy ──► helper: flock(dup) ──► close(dup) ──► done
                                              caller: wait ≤ deadline ──► taken | TimeoutError
@@ -356,6 +358,11 @@ def _flock(fd: int, deadline: float) -> None:
         return
     except BlockingIOError:
         pass
+    too_long = TimeoutError(
+        errno.ETIMEDOUT, "another process holds the flock of the lock state too long"
+    )
+    if time.monotonic() >= deadline:
+        raise too_long
     duplicate = os.dup(fd)
     done = threading.Event()
     failed: list[OSError] = []
@@ -372,9 +379,7 @@ def _flock(fd: int, deadline: float) -> None:
 
     threading.Thread(target=take, name="calu-flock", daemon=True).start()
     if not done.wait(max(0.0, deadline - time.monotonic())):
-        raise TimeoutError(
-            errno.ETIMEDOUT, "another process holds the flock of the lock state too long"
-        )
+        raise too_long
     if failed:
         raise failed[0]
 
@@ -497,8 +502,10 @@ class FileLockRequest(LockRequest):
                 if now >= next_prune:
                     next_prune = now + PRUNE_EVERY_S
                     if not all(_alive(other) for other in state["locks"].get(key, ())):
-                        with suppress(TimeoutError):  # the flock is busy: next time
-                            space._change(_unchanged, deadline=max(deadline, now + POLL_MAX_S))
+                        # One try without waiting: a wait would keep the space's mutex from
+                        # its other threads. When the flock is busy, the next prune tries again.
+                        with suppress(TimeoutError):
+                            space._change(_unchanged, deadline=now)
                         continue
                 wake = space._wake_of(key)
                 with wake:
@@ -890,7 +897,8 @@ class FileLockSpace(LockSpace):
             change: Changes the state in place and returns a result.
             key: The only lock whose entries `change` touches, or None.
             deadline: The latest moment (`time.monotonic`) to wait for the flock until; None
-                for `FLOCK_WAIT_S` from now.
+                for `FLOCK_WAIT_S` from now. The other threads of the space wait as long. A
+                moment that has passed takes the flock only if it is free.
 
         Returns:
             What `change` returned.

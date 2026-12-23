@@ -6,7 +6,9 @@ expects root; they print nothing.
 """
 
 import os
+import socket
 import tempfile
+import threading
 from collections.abc import Generator
 from pathlib import Path
 
@@ -339,3 +341,38 @@ async def test_attach_takes_the_running_session_before_the_stopped_ones_that_sti
         await first.session.stop()
         await second.session.stop()
         tg.cancel_scope.cancel()
+
+
+def test_a_bind_does_not_change_what_other_threads_create(short: Path, monkeypatch):
+    """The umask belongs to the process, and `calu serve` binds in a worker thread."""
+    created = short / "of-another-thread"
+
+    class Binding(socket.socket):
+        """A socket during whose bind another thread creates a directory."""
+
+        def bind(self, address) -> None:
+            other = threading.Thread(target=created.mkdir)
+            other.start()
+            other.join()
+            super().bind(address)
+
+    expected = short / "before"
+    expected.mkdir()
+    monkeypatch.setattr(localsocket.socket, "socket", Binding)
+    path = localsocket.path_of("s", short / "calu" / "s")
+    listener = localsocket.bind(path, owner=ME)
+    try:
+        assert created.stat().st_mode == expected.stat().st_mode
+        assert path.stat().st_mode & 0o777 == 0o600
+    finally:
+        listener.close()
+
+
+def test_a_socket_directory_open_to_others_is_refused_before_anything_changes(short: Path):
+    path = localsocket.path_of("s", short / "calu" / "s")
+    localsocket.bind(path, owner=ME).close()
+    earlier = path.stat().st_ino
+    path.parent.chmod(0o711)  # not writable, but others could reach a socket in it
+    with pytest.raises(localsocket.NotTrusted, match="open to its group or to others"):
+        localsocket.bind(path, owner=ME)
+    assert path.stat().st_ino == earlier, "the earlier socket is still there"
