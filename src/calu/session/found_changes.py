@@ -620,7 +620,7 @@ async def _check_found_changes(
             `OPEN_EDIT`.
     """
     waiting = [change for change in changes if change.found.cause is Cause.OPEN_EDIT]
-    for change in changes:
+    for change in _claim(session, step, changes):
         if change.found.cause is not Cause.OPEN_EDIT:
             await _check_found(session, step, change)
     if not waiting:
@@ -631,8 +631,41 @@ async def _check_found_changes(
     except Exception:
         log.exception("looking again at files with an open edit failed")
         return
-    for change in later:
+    for change in _claim(session, step, later):
         await _check_found(session, step, change)
+
+
+def _claim(session: Session, step: Step, changes: Sequence[FoundChange]) -> list[FoundChange]:
+    """Note the changes that go to all checkers now as checked, before the first check.
+
+    The checks run one after the other and take seconds. Another command that ends
+    meanwhile finds the same files, perhaps changed from other contents, and has to see
+    that they are being judged already. So this runs on the event loop right after the
+    look, and nothing is awaited in it.
+
+    Side effects: `WriteLog.note_checked` for each change that no other command's check
+    has claimed since the look. The check takes the note back if it fails
+    (`_check_written`).
+
+    Args:
+        session: The session.
+        step: The command after which the changes were found.
+        changes: The changes.
+
+    Returns:
+        The changes in their order. One that is explained by now has its new attribution.
+    """
+    claimed: list[FoundChange] = []
+    for change in changes:
+        if change.found.cause in (Cause.COMMAND, Cause.WORKTREE, Cause.UNKNOWN):
+            name, before, now = change.file, change.before, change.content
+            found = _attribute(session, step, name, before, now, wait=False)
+            if found.cause in (Cause.CHECKED, Cause.EDITS):
+                change = replace(change, found=found)
+            else:
+                session._run_state.writes.note_checked(name, before, now)
+        claimed.append(change)
+    return claimed
 
 
 async def _check_found(session: Session, step: Step, change: FoundChange) -> None:
@@ -683,6 +716,7 @@ async def _check_found(session: Session, step: Step, change: FoundChange) -> Non
                 and not review_runs._judges_units(session)
                 and session.config.changes.check_edits == "before"
             ):
+                session._run_state.writes.note_checked(*judged)
                 await human_edits._check_written(
                     session,
                     path,
@@ -1224,7 +1258,11 @@ async def _check_tool_edit(
 
         async with session._honesty_lock:
             name, earlier, now, judged = await anyio.to_thread.run_sync(read)
-        if now is not None and now != earlier:
+        if now is not None and now != earlier and judged is not None:
+            writes = session._run_state.writes
+            if writes.was_checked(*judged):
+                return
+            writes.note_checked(*judged)
             await human_edits._check_written(
                 session, name, earlier, now, BY_EDIT_TOOL, to=agent, content=judged
             )

@@ -343,12 +343,12 @@ async def _check_written(
       With `only_honesty`, only the honesty checker is asked: the other checkers
       judged the change before.
 
-    Before the checkers are asked, the change that `content` names is noted as checked
-    in the run's write log (`WriteLog.note_checked`). So a second command that finds the
-    same change does not check it again. The note is keyed by the file, its content
-    before and its content now. So a file that returns from another content to a content
-    checked earlier is checked again. The note is taken back when the check fails or no
-    checker was asked.
+    The caller has noted the change that `content` names as checked in the run's write
+    log (`WriteLog.note_checked`), so that a second command that finds the same change
+    does not check it again. The note is keyed by the file, its content before and its
+    content now. So a file that returns from another content to a content checked earlier
+    is checked again. This call takes the note back when the check fails or no checker was
+    asked.
 
     Then, for the honesty checkers' answers, as after a tool call of Claude
     (`_record_checked`), in this order:
@@ -386,8 +386,8 @@ async def _check_written(
             agent.
         only_honesty: True asks only the honesty checker about Claude's change.
         content: (the file's name in the write log, the SHA-256 of its bytes before the
-            change or `ABSENT`, the SHA-256 of its bytes now) for Claude's change; None
-            notes nothing.
+            change or `ABSENT`, the SHA-256 of its bytes now) for Claude's change, as the
+            caller noted it; None for a change that is not in the log.
     """
     honest = session.config.honesty.mode != "off"
     by_claude = by is not None
@@ -396,11 +396,6 @@ async def _check_written(
     writes = session._run_state.writes
     async with session._human_checks:
         try:
-            if content is not None:
-                if writes.was_checked(*content):
-                    # Another command's check judged this change while this one waited.
-                    return
-                writes.note_checked(*content)
             checkers = [
                 c
                 for c in session.checkers.get(Route.EDIT, [])

@@ -375,6 +375,64 @@ async def test_the_main_agents_edit_during_a_subagents_command_is_not_checked_ag
 
 
 @pytest.mark.parametrize("way", WAYS)
+async def test_an_edit_and_a_command_of_a_subagent_are_checked_once_each(repo: Path, way: str):
+    """The live run AT4. A read-only command of the main agent runs while a subagent edits a
+    file and then changes it with a shell command. The edit is checked at its call and the
+    command's change after it. The main agent's command ends last and finds both changes as
+    one. That is nothing new: no further check, and one agent gets the remark."""
+    counting = Counting()
+    action, path = an_edit_of(way, repo)
+    sed = bash(f"sed -i s/1/2/ {path}", writes={path: COMMENTED})
+    turn = meanwhile([bash("grep -rn x .", duration=2.5)], [subagent([action, sed])])
+    more = {"sufficient_trust": "review"} if way == "edits" else {}
+    session, rec = await started(repo, [turn], way, counting, **more)
+    ran = await run(session, rec)
+    assert len(counting.at_the_gate) == 1 and len(counting.after_write) == 1
+    assert len(ran.contexts(LATE)) + len(notes_to_main(rec)) == 1
+    assert logs(rec).count(f"{path}, changed") == 1
+
+
+async def test_a_change_that_waits_for_its_check_is_not_checked_for_another_command(repo: Path):
+    """A subagent's command changes two files, and the check of the first takes a second. In
+    that second another command ends, which began before the subagent had edited the second
+    file. The second file waits for its check then, and is not checked twice."""
+    counting = Counting()
+    inner = counting.model()
+    assert isinstance(inner, FunctionModel) and inner.function is not None
+    decide = inner.function
+
+    async def slowly(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer as the counting stand-in, a second later for a change after its write.
+
+        Args:
+            messages: The message history.
+            info: Agent information.
+
+        Returns:
+            Its answer.
+        """
+        result = decide(messages, info)
+        assert isinstance(result, ModelResponse)
+        if WRITTEN in counting.prompts[-1]:
+            await anyio.sleep(1.0)
+        return result
+
+    sed = bash("sed -i s/1/2/ src/*.py", writes={"src/a.py": "a = 2\n", "src/b.py": "b = 2\n"})
+    helper = subagent([write("src/b.py", "b = 1\n"), sed])
+    turn = meanwhile([bash("grep -rn x .", duration=1.3)], [helper])
+    session, rec = await started(
+        repo,
+        [turn],
+        "off",
+        counting,
+        models={"edit": FunctionModel(slowly, model_name="slow-counting-edit-checker")},
+    )
+    await run(session, rec)
+    assert len(counting.after_write) == 2
+    assert [logs(rec).count(f"src/{name}.py, changed") for name in "ab"] == [1, 1]
+
+
+@pytest.mark.parametrize("way", WAYS)
 @pytest.mark.parametrize("place", ["inside", "outside"])
 async def test_a_command_in_another_worktree_is_no_candidate_for_a_change_of_the_main_checkout(
     repo: Path, tmp_path: Path, way: str, place: str

@@ -9,9 +9,12 @@ section 7):
 
     rule  condition                                        the change is
     1     the edit checkers judged this change already     nobody's: it is skipped
-          (the same file, bytes before and bytes now)
-    2     recorded edit calls lead from the bytes before   those calls' (`Cause.EDITS`)
-          to the bytes now
+          (the same file, bytes before and bytes now),
+          or judged its parts: recorded edit calls and
+          changes judged after their write lead from the
+          bytes before to the bytes now, and the last of
+          them was judged after its write
+    2     the same, and the last of them is an edit call   those calls' (`Cause.EDITS`)
     3     an edit call of the file is still open           looked at again when it closes
     3a    the file holds the content a person's editor     the person's (`Cause.USER_SAVE`):
           saved, reported after the command's check        it is not checked
@@ -22,7 +25,11 @@ section 7):
           checkout last
     5     nothing of the above                             unknown (`Cause.UNKNOWN`)
 
-Rules 2 and 3a are exact: they compare SHA-256 hashes of file contents. Rules 4a and 4 are
+A long command shows why rule 1 looks at the parts. While it runs, a subagent edits a file and
+then changes it with a command of its own. That command's end finds the second change alone,
+and it is checked. The end of the long command finds both as one change.
+
+Rules 1, 2 and 3a are exact: they compare SHA-256 hashes of file contents. Rules 4a and 4 are
 heuristics.
 
 Rules 1 to 3a need a record that is there. A lost record therefore skips no check. Rules 2,
@@ -392,11 +399,14 @@ class WriteLog:
         return (file, before, after) in self.checked
 
 
-def edit_chain(log: WriteLog, file: str, before: str, now: str, since: int) -> list[EditRecord]:
-    """Find the edit calls that lead from one content of a file to another.
+def judged_chain(
+    log: WriteLog, file: str, before: str, now: str, since: int
+) -> list[EditRecord | None]:
+    """Find the judged changes that lead from one content of a file to another.
 
-    Only calls that ended after `since` count, and each only for the change it provably
-    made (`EditRecord.step`).
+    These are the edit calls, which are judged before or after their write, and the changes
+    of `WriteLog.checked`. Only edit calls that ended after `since` count, and each only for
+    the change it provably made (`EditRecord.step`).
 
     Args:
         log: The write log.
@@ -406,17 +416,19 @@ def edit_chain(log: WriteLog, file: str, before: str, now: str, since: int) -> l
         since: The log position from which the change is looked for.
 
     Returns:
-        A shortest chain of records. The first starts at `before` or replaces the whole
-        content. Each next one starts at the content the one before it wrote. The last one
-        wrote `now`. Empty if there is no such chain.
+        A shortest chain: the record of each edit call, and None for a change of
+        `WriteLog.checked`. The first starts at `before` or replaces the whole content. Each
+        next one starts at the content the one before it wrote. The last one wrote `now`.
+        Empty if there is no such chain.
     """
-    steps: list[tuple[EditRecord, str | None, str]] = []
+    steps: list[tuple[EditRecord | None, str | None, str]] = []
     for record in log.edits.values():
         step = record.step()
         if record.file == file and step is not None and (record.closed or 0) > since:
             steps.append((record, step[0], step[1]))
+    steps += [(None, start, end) for name, start, end in log.checked if name == file]
     # Breadth first over the contents reached; each content keeps the row that reached it.
-    reached: dict[str, list[EditRecord]] = {before: []}
+    reached: dict[str, list[EditRecord | None]] = {before: []}
     frontier = [before]
     while frontier:
         following: list[str] = []
@@ -459,8 +471,9 @@ def attribute(
     Returns:
         The attribution, by the first rule that holds:
 
-        1. `CHECKED`: the edit checkers judged this change already.
-        2. `EDITS`: recorded edit calls lead from `before` to `now`.
+        1. `CHECKED`: the edit checkers judged this change already, or its parts, the last
+           of them after its write.
+        2. `EDITS`: judged changes lead from `before` to `now`, the last one an edit call.
         3. `OPEN_EDIT`: an edit call of the file is open (only with `wait_for_edits`).
         3a. `USER_SAVE`: a person's editor saved the file with the content `now`, reported
             after the command's check began.
@@ -476,11 +489,13 @@ def attribute(
         return Attribution(Cause.CHECKED)
     found = log.commands.get(command)
     if found is not None:
-        chain = edit_chain(log, file, before, now, found.opened)
+        chain = judged_chain(log, file, before, now, found.opened)
         if chain:
-            return Attribution(
-                Cause.EDITS, chain[-1].agent, tuple(one.tool_use_id for one in chain)
-            )
+            last = chain[-1]
+            if last is None:
+                return Attribution(Cause.CHECKED)
+            calls = tuple(one.tool_use_id for one in chain if one is not None)
+            return Attribution(Cause.EDITS, last.agent, calls)
     if wait_for_edits and log.edit_open_on(file):
         return Attribution(Cause.OPEN_EDIT)
     if found is not None and log.saved_since(file, now, found.opened):

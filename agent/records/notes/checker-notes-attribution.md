@@ -454,3 +454,14 @@ record. It is checked by nobody, no agent gets a remark, and one `log` line name
 covered: a save through the file sync of `calu ide` (`files.user_edit` comes before the
 write), and a save reported only after the look has attributed the change: that change was
 checked by the rule that decided then.
+
+Added 2026-12-23 (scenario AT4): rule 1 also skips a change whose parts were judged. In the
+live run the main agent's 30 s command ran while three subagents each edited a file and then
+changed it with `sed`. Every `sed` change was checked at the subagent's command. The main
+agent's command ended last and found the edit and the `sed` together as one change, which no
+single record explained, so each file was checked a second time and the remark went to another
+agent. The chain of rule 2 now also follows the changes that were checked after their write
+(`judged_chain`). A command notes all its changes before the first of their checks starts
+(`found_changes._claim`); the notes came one by one, seconds apart. Not changed: while commands
+of several agents overlap, rule 4 still picks the last agent of the worktree, also where the
+command line names the file.
