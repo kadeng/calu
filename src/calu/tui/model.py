@@ -492,8 +492,13 @@ class Agent:
     background: bool = False
     status: str = "running"
     """The session's word for a subagent: running, completed, failed or stopped. An agent the
-    session has not listed counts as running. The result of a foreground subagent's Agent call
-    sets completed or failed before the session's own status arrives."""
+    session has not listed counts as running once an event of it was seen; for one with
+    `status_assumed` the status is the client's own guess. The result of a foreground subagent's
+    Agent call sets completed or failed before the session's own status arrives."""
+    status_assumed: bool = False
+    """True while the stored history is all this client knows of the subagent
+    (`SessionModel.load_history`). The session's list, an event of the subagent or the result
+    of a foreground subagent's Agent call ends it."""
     activity: str = ""
     """What the agent does now: "running", "thinking", "checking", "tool call", "waits for you",
     or "" if no event of it was seen since this client attached. It is also "" for the main
@@ -1232,8 +1237,8 @@ class SessionModel:
               seen since attach" for a subagent.
             - "running N subagents" for an agent whose last call started a subagent, while
               other subagents run in the foreground.
-            - "held by a decision" for an agent whose tool call calu holds back (`held`),
-              also when the user's pause or a spectator is the cause.
+            - For an agent whose tool call calu holds back (`held`): "held by a decision"
+              while another step waits for the user, else "held", as during a pause.
             - Otherwise the derived activity, with the tool name for a check or a tool call.
         """
         if self.open_decisions(agent.key):
@@ -1256,7 +1261,7 @@ class SessionModel:
         if agent.activity in {"checking", "tool call"} and any(
             (step.agent_id or MAIN) == agent.key for step in self.held_steps()
         ):
-            return "held by a decision"
+            return "held by a decision" if self.holding() else "held"
         if agent.activity in {"checking", "tool call"} and agent.last_tool:
             return f"{agent.activity} {agent.last_tool}"
         return agent.activity
@@ -1410,6 +1415,10 @@ class SessionModel:
         all. Otherwise it counts as replayed by its text.
         A line of the client follows the stored blocks and says what they are.
 
+        A subagent known only from the stored steps counts as completed: the session of a
+        resumed conversation does not list the subagents of earlier runs. The session's list
+        of subagents, or a later event of the subagent, replaces that guess.
+
         Precondition: the model holds no blocks (a new or a reset model); otherwise nothing is
         added.
 
@@ -1439,6 +1448,7 @@ class SessionModel:
         for stored in history.steps:
             by_turn.setdefault(stored.turn if stored.turn in known else None, []).append(stored)
         change = Change()
+        listed = set(self.agents)
 
         def add_steps(steps: list[m.StoredStep]) -> None:
             """Add the stored steps that were not replayed.
@@ -1505,6 +1515,8 @@ class SessionModel:
         change.blocks_added.append(len(self.blocks) - 1)
         for agent in self.agents.values():
             agent.unread = False
+            if agent.key not in listed:
+                agent.status, agent.status_assumed = "completed", True
         change.rebuilt = True
         return change
 
@@ -1663,7 +1675,8 @@ class SessionModel:
         """Fold the oldest blocks into one line, so that the model's size stays bounded.
 
         Keeps the newest `BLOCK_LIMIT` blocks. The oldest of them is replaced by a line of
-        the client that names `/history`; everything before it is dropped together with its
+        the client that names `/history` and counts the blocks that are gone, the replaced
+        one included; everything before it is dropped together with its
         entries in the indexes (`_steps`, `_by_agent`, `_streams`, `_with_diffs`). Block ids do
         not change.
         A step that still waits for a decision keeps its entry in `decisions`; only its line
@@ -1677,7 +1690,7 @@ class SessionModel:
         self.blocks.kept[0] = JoinBlock(
             id=first,
             turn=self.blocks.kept[0].turn,
-            text=f"above: {first} older blocks that this view no longer keeps · /history "
+            text=f"above: {first + 1} older blocks that this view no longer keeps · /history "
             "shows the stored steps",
         )
         self._steps = {key: step for key, step in self._steps.items() if step.id > first}
@@ -1837,6 +1850,7 @@ class SessionModel:
         """Record that an agent did something.
 
         Side effects: sets the agent's activity, its unread flag if another tab is selected,
+        the status "running" if its status was only assumed from the stored history,
         and marks the Agent call that started a subagent as updated, because its line shows
         the subagent's progress.
 
@@ -1849,6 +1863,8 @@ class SessionModel:
         """
         agent = self._agent(agent_id)
         agent.activity = activity
+        if agent.status_assumed:
+            agent.status, agent.status_assumed = "running", False
         if tool is not None:
             agent.last_tool = tool
             agent.started_agent = kind == ToolKind.AGENT_START
@@ -1876,7 +1892,7 @@ class SessionModel:
             agent.description = info.description
             agent.subagent_type = info.subagent_type
             agent.background = info.background
-            agent.status = info.status
+            agent.status, agent.status_assumed = info.status, False
         taken: dict[str, int] = {}
         for agent in self.agents.values():
             if agent.key == MAIN:
@@ -2093,8 +2109,13 @@ class SessionModel:
             step.ended = time
             change.blocks_updated.add(step.id)
         started = self.agents.get(event.tool_use_id)
-        if started is not None and not started.background and started.status == "running":
+        if (
+            started is not None
+            and not started.background
+            and (started.status == "running" or started.status_assumed)
+        ):
             started.status = "failed" if event.is_error else "completed"
+            started.status_assumed = False
         self._touch(event.agent_id, "running", change)
 
     def _edit_diff(self, event: m.EditDiff, change: Change) -> None:
