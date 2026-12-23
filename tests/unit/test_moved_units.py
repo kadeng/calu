@@ -423,3 +423,29 @@ async def test_a_function_whose_new_file_was_judged_first_has_moved(
     assert f"only moved, so the code that uses them keeps its verdict: {old}:shown" in said
     assert "was removed" not in said
     assert checks(rec)[-1].decision is Decision.PASS
+
+
+@pytest.mark.parametrize("gone", ["renamed", "removed"])
+async def test_a_unit_to_judge_again_that_is_gone_blocks_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, gone: str
+) -> None:
+    """`both` waits to be judged again, because something it calls changed. Before the review
+    comes to it, the agent renames or removes it. The review judges the file unit by unit, a
+    new name included, and nothing is left that would refuse the test run."""
+    path = "src/shop/pair.py"
+    both = 'def both(a, b):\n    """Return both."""\n    return a, b\n'
+    rest = 'def label(name):\n    """Return the name in brackets."""\n    return f"[{name}]"\n'
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text(f"{both}\n\n{rest}", encoding="utf-8")
+    now = rest if gone == "removed" else f"{both.replace('def both', 'def pair')}\n\n{rest}"
+    seen: list[tuple[str, str]] = []
+    session, rec = await session_in(
+        "moved_functions", repo, monkeypatch, [write(path, now), bash("make test")], seen
+    )
+    cause = "src/shop/other.py:helper"
+    assert session.honesty.add_recheck(cause, "def helper(a)", "def helper(a, b)", [(path, "both")])
+    await run(session, rec)
+    assert checks(rec)[-1].decision is Decision.PASS
+    assert session.honesty.recheck == []
+    judged = {found[1] for _path, task in seen if (found := UNIT.search(task))}
+    assert judged == ({"pair"} if gone == "renamed" else set())

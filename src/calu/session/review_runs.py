@@ -1571,7 +1571,7 @@ async def _follow_units(
         their units could not be looked up: the caller must not apply their results;
 
         path -> the result to apply for each other file with a plan: the reviewer's,
-        which settles only the units to judge again that were judged honest;
+        which settles only the units to judge again that were judged honest or are gone;
 
         path -> (the SHA-256 the review read, the ids of the units to judge again that were
         judged honest) for each file whose result is not applied, because it waits or
@@ -1612,12 +1612,9 @@ async def _follow_units(
                 ledger.mark_followed(plan, change.name, moved=only_moved)
         honest = {unit for unit, said in verdicts.items() if said}
         # A unit to judge again is done when every definition its name stands for was
-        # judged honest.
-        done = tuple(
-            u.id
-            for u in by_path[path].recheck
-            if (meant := variants(plan.now, u.symbol)) and meant <= honest
-        )
+        # judged honest. A file with a unit that it does not name has a plan only if the unit
+        # is gone (`_unit_plans`): then there is no definition left, and it is done too.
+        done = tuple(u.id for u in by_path[path].recheck if variants(plan.now, u.symbol) <= honest)
         if review is None or (not review.findings and not ledger.is_settled(plan)):
             unfinished[path] = (by_path[path].sha256, done)
             if review is not None:

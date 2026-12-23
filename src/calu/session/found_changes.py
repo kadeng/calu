@@ -1336,9 +1336,10 @@ async def _check_command_edits(session: Session, before: StateBefore, step: Step
     command and gets no edit check. It stays unreviewed for the honesty review
     (`agent/records/notes/honesty-worktree-misattribution.md`, F8.1).
 
-    Not checked: a deleted file, a file that is not text or larger than
-    `COMMAND_EDIT_BYTES`, and what goes beyond `COMMAND_EDIT_FILES` files (named in a
-    `log` event). They stay unreviewed, and the honesty review judges them.
+    Not checked: a deleted file, a file with the text of the baseline (a merged commit that is
+    trusted), a file that is not text or larger than `COMMAND_EDIT_BYTES`, and what goes beyond
+    `COMMAND_EDIT_FILES` files (named in a `log` event). They stay unreviewed, and the honesty
+    review judges them.
 
     Checks nothing while `changes.check_command_edits` is off, also when it was switched
     off while the command ran.
@@ -1390,12 +1391,15 @@ async def _check_command_edits(session: Session, before: StateBefore, step: Step
             if data is None or b"\x00" in data or len(data) > COMMAND_EDIT_BYTES:
                 continue
             earlier = honesty_states._state_for_path(session, target).earlier_text(key) or ""
+            text = data.decode("utf-8", errors="replace")
+            if text == earlier:
+                continue  # it came with a trusted commit (a merge), which is the baseline now
             change = _found_change(
                 session,
                 step,
                 key,
                 earlier,
-                data.decode("utf-8", errors="replace"),
+                text,
                 digests.get(key, ABSENT),
                 hashlib.sha256(data).hexdigest(),
                 wait=only is None,

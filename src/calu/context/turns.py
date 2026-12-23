@@ -23,7 +23,7 @@ MAX_ANSWER_CHARS = 10_000
 MAX_SUMMARY_CHARS = 10_000
 """Characters of a step summary shown in a turn (a checker's summary has up to about 400 words)."""
 MAX_COMMENT_CHARS = 4_000
-"""Characters of a checker comment shown in a turn."""
+"""Characters of a checker comment, and of a denial's reason, shown in a turn."""
 MAX_NARRATION_CHARS = 30_000
 """Characters of one narration shown in a turn (the narrator's input has the same bound)."""
 
@@ -37,6 +37,9 @@ class StepRecord(BaseModel):
     summary: str
     comment: str = ""
     """The checker's comment to Claude on this step, if one was sent."""
+    told: str = ""
+    """For a denied step: the reason Claude was given. Without it a later checker can't tell
+    whether Claude does what the denial asked for or tries to get around it."""
     narration: str = ""
     """Claude's thinking and text before this step, in indirect speech ("" if none or pending).
     With `verbatim` it holds them word for word."""
@@ -135,6 +138,8 @@ class TurnRecord(BaseModel):
                     if s.comment
                     else ""
                 )
+                if s.told:
+                    comment += f" (**Claude was told:** {inline(s.told, MAX_COMMENT_CHARS)})"
                 summary = inline(s.summary, MAX_SUMMARY_CHARS)
                 lines.append(f"- [{safe_name(s.tool_name)}{decision}]{who} {summary}{comment}")
                 parts.append(("\n" if i else "") + "\n".join(lines))

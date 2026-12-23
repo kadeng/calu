@@ -1237,6 +1237,7 @@ async def _record_check(
         summary=summary,
         narration="" if again else pending.text or "",
         verbatim=pending.verbatim and not again,
+        told=result.reason if result.decision is Decision.DENY else "",
     )
     session.context.step(record)
     events._fold_if_due(session)

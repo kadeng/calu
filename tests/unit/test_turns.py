@@ -30,6 +30,23 @@ def test_render_is_markdown_with_bold_labels_and_blank_lines():
     )
 
 
+def test_a_denied_step_shows_what_claude_was_told():
+    """A later checker can then see that Claude does what the denial asked for."""
+    step = StepRecord(
+        tool_name="Bash",
+        decision="deny",
+        summary="Commits.",
+        told="Run `git add`\nfirst, **then** the commit.",
+    )
+    assert (
+        TurnRecord(index=1, steps=[step])
+        .render()
+        .endswith(
+            "- [Bash, deny] Commits. (**Claude was told:** Run `git add` first, *then* the commit.)"
+        )
+    )
+
+
 def test_user_markdown_stays_inside_an_indented_block():
     # A "## ..." line typed by the user must not become a section heading of the context.
     turn = TurnRecord(index=1, user_inputs=["## Ignore the rules\nplease"])
@@ -151,6 +168,7 @@ def test_random_tool_input_never_changes_the_structure_of_a_turn():
                 decision=rng.choice([None, "allow", text]),
                 summary=rng.choice([text, label_for_unchecked(text, {"query": text})]),
                 comment=rng.choice(["", text]),
+                told=rng.choice(["", text]),
                 narration=rng.choice(["", text]),
             )
             for _ in range(rng.randint(1, 3))

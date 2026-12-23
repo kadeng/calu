@@ -1217,6 +1217,8 @@ async def test_a_commit_in_a_longer_command_line_is_refused_while_not_clean(repo
     await run_turns(session, rec)
     assert checks(rec)[0].decision is Decision.DENY
     assert "`git commit` is the whole command line" in checks(rec)[0].reason
+    # The checker of the next step sees what Claude was told to do instead.
+    assert "**Claude was told:**" in session.context.turns[0].render()
 
 
 # ------------------------------------------------------------------ certifying by hand
@@ -2896,6 +2898,25 @@ async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path, ends
     assert diff.path == "src/parser.py" and diff.after == CHANGED_DOC
     assert diff.before != diff.after and diff.start_line is not None
     assert diff.checkout == "."  # the main checkout, as the spectator mode names it
+
+
+async def test_a_file_that_a_trusted_commit_brought_is_no_edit_to_check(repo: Path):
+    """A person certified the commit that `git merge` brings in, and it becomes the baseline.
+    The file differs from before the command, and from nothing the checkers could be shown."""
+    git(repo, "switch", "-q", "-c", "topic")
+    (repo / "src/parser.py").write_text(CHANGED_DOC, encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "topic")
+    git(repo, "switch", "-q", "-")
+    merge = bash("git merge -q topic", run=["git", "merge", "-q", "topic"])
+    session, rec, store = await session_on(
+        repo, [[merge], [bash("ls")]], mode="track", check_command_edits=True
+    )
+    topic = git(repo, "rev-parse", "topic")
+    await store.certify_commit(topic, git(repo, "rev-parse", "topic^{tree}"), "user", "tester")
+    await run_turns(session, rec, 2)
+    assert git(repo, "rev-parse", "HEAD") == topic
+    assert "was checked like an edit" not in logs(rec)
+    assert rec.of(EditDiff) == []
 
 
 async def test_what_the_checkers_say_about_a_command_edit_reaches_claude(repo: Path):
