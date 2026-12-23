@@ -54,6 +54,7 @@ While the database gives no answer (an error of any kind, or no answer within
 printed token still attaches unless it was seen revoked, and a minted token cannot attach.
 """
 
+import errno
 import ipaddress
 import json
 import logging
@@ -220,12 +221,17 @@ def _prepare_socket(socket_path: Path) -> None:
     because it may be a shared directory such as `/tmp` whose mode is neither calu's business
     nor changeable. Runs in a worker thread, because it touches the file system.
 
+    A socket is stale if it refuses a connection, because then no process listens on it. A
+    socket that somebody still serves and a file of any other kind stay where they are.
+
     Args:
         socket_path: Where the server will bind.
 
     Raises:
+        FileExistsError: If the path is something other than a socket, or a socket that a
+            process still listens on.
         OSError: If the path is too long for a Unix socket, the directory cannot be created, or
-            the stale socket cannot be removed.
+            an existing socket cannot be tried or removed.
     """
     check_socket_path(socket_path)
     if not socket_path.parent.exists():
@@ -235,8 +241,40 @@ def _prepare_socket(socket_path: Path) -> None:
         socket_path.parent.mkdir(parents=True, exist_ok=True)
         socket_path.parent.chmod(0o700)
     if socket_path.exists():
+        if not socket_path.is_socket():
+            raise FileExistsError(errno.EEXIST, "a file that is no socket exists", str(socket_path))
+        if _is_served(socket_path):
+            raise FileExistsError(
+                errno.EEXIST, "another process still serves this socket", str(socket_path)
+            )
         log.info("replacing the stale socket %s", socket_path)
         socket_path.unlink()
+
+
+def _is_served(socket_path: Path) -> bool:
+    """Tell whether a process listens on a Unix socket, by connecting to it once.
+
+    Side effect: a process that listens sees a connection that is closed at once.
+
+    Args:
+        socket_path: An existing socket file.
+
+    Returns:
+        False if the connection is refused; True if it is accepted or the listener's queue of
+        connections is full.
+
+    Raises:
+        OSError: If the attempt fails for another reason, such as missing access rights.
+    """
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.setblocking(False)  # a full queue then raises instead of waiting
+        try:
+            probe.connect(str(socket_path))
+        except ConnectionRefusedError:
+            return False
+        except BlockingIOError:
+            return True
+    return True
 
 
 def _remove_socket(socket_path: Path) -> None:
@@ -398,7 +436,8 @@ class SessionServer:
         (agent/records/PLAN.md §6). The file system then decides who may connect, where a
         loopback port lets every process on the machine reach the server. The directory is
         created with mode 0700 and the socket itself with 0600, so only this user can reach it.
-        A stale socket from a process that died is replaced.
+        A stale socket from a process that died is replaced; a socket that a process still
+        listens on, and a file that is no socket, are kept and refused.
 
         Side effects: sets `address` once the socket is bound (the port the operating system
         chose if `port` was 0, or `unix:<path>`) and then sets `ready`; with `socket_path`,
@@ -411,6 +450,8 @@ class SessionServer:
             socket_path: Path of a Unix socket to bind instead; None binds TCP.
 
         Raises:
+            FileExistsError: If `socket_path` is a file that is no socket, or a socket that a
+                process still listens on.
             OSError: If the address cannot be bound.
         """
         if socket_path is not None:
@@ -721,9 +762,10 @@ class SessionServer:
 
         Returns:
             `sha` if the last `observe` confirmed it for the store's current session row, else
-            None.
+            None; always None before the first `session.start`, when there is no row.
         """
-        if sha is None or self._confirmed.get(sha) != self.session.store.session_id:
+        row = self.session.store.session_id
+        if sha is None or row is None or self._confirmed.get(sha) != row:
             return None
         return sha
 
@@ -887,6 +929,8 @@ class SessionServer:
             socket_path: Where to bind.
 
         Raises:
+            FileExistsError: If `socket_path` is a file that is no socket, or a socket that a
+                process still listens on. The file stays.
             OSError: If the directory or the socket cannot be created.
         """
         await anyio.to_thread.run_sync(_prepare_socket, socket_path)
@@ -1192,9 +1236,10 @@ class Client:
         dispatch are caught here); only errors of the connection itself and cancellation
         propagate. Notifications (no "id") get no success response.
 
-        Side effects: those of the request (`_dispatch`). Once a `shutdown` request is answered,
-        this method sets `SessionServer.shutdown`, which ends the process, and closes this
-        connection.
+        Side effects: those of the request (`_dispatch`). Once a `shutdown` request is served,
+        this method sets `SessionServer.shutdown`, which ends the process, also when the client
+        has disconnected and its response cannot be sent. With a connected client the order is
+        response, event, close of this connection.
 
         Args:
             text: One received message.
@@ -1212,20 +1257,27 @@ class Client:
             await self._error(None, -32600, "invalid request")
             return
         request_id = message.get("id")
-        method = str(message["method"])
+        method = message["method"]
+        if not isinstance(method, str):
+            await self._error(request_id, -32600, "invalid request: the method is not a string")
+            return
         try:
             result = await self._dispatch(method, message.get("params") or {})
-            if request_id is not None:
-                payload = (
-                    result.model_dump(mode="json") if isinstance(result, BaseModel) else result
-                )
-                await self.send(
-                    json.dumps(
-                        {"jsonrpc": "2.0", "id": request_id, "result": payload}, ensure_ascii=False
+            try:
+                if request_id is not None:
+                    payload = (
+                        result.model_dump(mode="json") if isinstance(result, BaseModel) else result
                     )
-                )
+                    await self.send(
+                        json.dumps(
+                            {"jsonrpc": "2.0", "id": request_id, "result": payload},
+                            ensure_ascii=False,
+                        )
+                    )
+            finally:
+                if method == "shutdown":
+                    self.server.shutdown.set()
             if method == "shutdown":
-                self.server.shutdown.set()
                 # Then close this connection: the close flushes the response above, which the
                 # teardown of the process would otherwise abort and lose. Shielded, so that
                 # the teardown, which cancels this task, does not cut the close short.
@@ -1610,16 +1662,18 @@ class Client:
 
 
 def _method_of(text: str) -> str | None:
-    """Return the "method" of a JSON-RPC message, or None if it cannot be parsed.
+    """Return the "method" of a JSON-RPC message, or None if it has no usable one.
 
     Args:
         text: One received message.
 
     Returns:
-        The "method" value, or None if the message is not a JSON object or has no method.
+        The "method" value, or None if the message is not a JSON object, has no method, or has
+        one that is not a string.
     """
     try:
         message = json.loads(text)
     except json.JSONDecodeError:
         return None
-    return message.get("method") if isinstance(message, dict) else None
+    method = message.get("method") if isinstance(message, dict) else None
+    return method if isinstance(method, str) else None

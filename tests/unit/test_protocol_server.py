@@ -1,5 +1,7 @@
 """The protocol server and client over a real WebSocket: tokens, requests, events, replay."""
 
+import json
+import socket
 import stat
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
@@ -452,7 +454,10 @@ async def test_a_stale_socket_file_is_replaced(tmp_path: Path):
     """A process that died leaves its socket behind; binding must not fail because of it."""
     socket_path = tmp_path / "run" / "stale.sock"
     socket_path.parent.mkdir(parents=True)
-    socket_path.write_text("not a socket any more", encoding="utf-8")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as died:
+        died.bind(str(socket_path))
+        died.listen()
+    assert socket_path.is_socket()
     async with served(tmp_path) as run:
         async with anyio.create_task_group() as tg:
             server = SessionServer(run.session, Bus(), token_hash(new_token()), tg)
@@ -1280,3 +1285,147 @@ async def test_a_spectator_hold_ends_when_its_client_disconnects(tmp_path: Path)
         with anyio.fail_after(5):
             while run.session.spectator.holding():
                 await anyio.sleep(0.01)
+
+
+async def test_a_path_that_is_no_socket_is_refused_and_kept(tmp_path: Path):
+    """`calu run --socket ./notes.txt` must not delete the user's file."""
+    notes = tmp_path / "notes.txt"
+    notes.write_text("my notes", encoding="utf-8")
+    async with served(tmp_path) as run:
+        server = SessionServer(run.session, Bus(), token_hash(new_token()), run.server.task_group)
+        with pytest.raises(FileExistsError), anyio.fail_after(10):
+            await server.listen(socket_path=notes)
+        assert not server.ready.is_set()
+    assert notes.read_text(encoding="utf-8") == "my notes"
+
+
+async def test_a_socket_that_is_still_served_is_refused_and_keeps_its_clients(tmp_path: Path):
+    """A second session on the same path leaves the first one reachable."""
+    socket_path = tmp_path / "s.sock"
+    async with served(tmp_path) as run, anyio.create_task_group() as tg:
+        token = new_token()
+        first = SessionServer(run.session, Bus(), token_hash(token), tg)
+        tg.start_soon(first.listen, "127.0.0.1", 0, socket_path)
+        with anyio.fail_after(10):
+            await first.ready.wait()
+        second = SessionServer(run.session, Bus(), token_hash(new_token()), tg)
+        with pytest.raises(FileExistsError), anyio.fail_after(10):
+            await second.listen(socket_path=socket_path)
+        async with connect(first.address, token, "still here", Events()) as protocol:
+            assert (await protocol.request("state.get"))["workspace"] == str(tmp_path)
+        tg.cancel_scope.cancel()
+
+
+def test_a_socket_whose_queue_is_full_counts_as_served(tmp_path: Path):
+    """A busy process that accepts nothing at the moment is not taken for a dead one."""
+    from calu.protocol.server import _prepare_socket
+
+    path = tmp_path / "busy.sock"
+    waiting: list[socket.socket] = []
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(path))
+        listener.listen(0)
+        try:
+            with pytest.raises(BlockingIOError):
+                while True:
+                    waiting.append(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+                    waiting[-1].setblocking(False)
+                    waiting[-1].connect(str(path))
+            with pytest.raises(FileExistsError):
+                _prepare_socket(path)
+        finally:
+            for peer in waiting:
+                peer.close()
+    assert path.is_socket()
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_a_shutdown_is_served_although_its_client_has_gone(tmp_path: Path, revoked: bool):
+    """The client leaves while the token check of its `shutdown` waits for the database.
+
+    The process still ends, unless the check then finds the token revoked.
+    """
+    from websockets.asyncio.client import connect as ws_connect
+
+    async with served(tmp_path) as run:
+        asked, release = anyio.Event(), anyio.Event()
+
+        async def slow_check(sha: str) -> bool:
+            asked.set()
+            await release.wait()
+            return not revoked
+
+        async with ws_connect(run.address) as connection:
+            await connection.send(
+                json.dumps(
+                    {
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"client": "raw", "token": run.token},
+                    }
+                )
+            )
+            assert "result" in json.loads(await connection.recv())
+            run.server.still_valid = slow_check  # type: ignore[method-assign]
+            await connection.send(json.dumps({"id": 2, "method": "shutdown"}))
+            with anyio.fail_after(10):
+                await asked.wait()
+        with anyio.fail_after(10):  # the server has noticed that the client is gone
+            while any(c._tasks for c in run.server._clients):
+                await anyio.sleep(0.01)
+        assert not run.server.shutdown.is_set()
+        release.set()
+        with anyio.fail_after(10):
+            while run.server._clients:
+                await anyio.sleep(0.01)
+        assert run.server.shutdown.is_set() is not revoked
+
+
+async def test_a_method_that_is_not_a_string_is_an_invalid_request(tmp_path: Path):
+    """Such a message gets an error response, before and after `initialize`, and the
+    connection goes on."""
+    from websockets.asyncio.client import connect as ws_connect
+
+    async with served(tmp_path) as run, ws_connect(run.address) as connection:
+
+        async def ask(request_id: int, method: Any, params: dict[str, Any]) -> dict[str, Any]:
+            await connection.send(
+                json.dumps({"id": request_id, "method": method, "params": params})
+            )
+            with anyio.fail_after(10):
+                return json.loads(await connection.recv())
+
+        early = await ask(1, ["initialize"], {})
+        assert (early["id"], early["error"]["code"]) == (1, -32600)
+        assert "result" in await ask(2, "initialize", {"client": "raw", "token": run.token})
+        for number, method in enumerate((["shutdown"], {"a": 1}, 5, None), start=3):
+            answer = await ask(number, method, {})
+            assert (answer["id"], answer["error"]["code"]) == (number, -32600), method
+        assert "result" in await ask(9, "state.get", {})
+        assert not run.server.shutdown.is_set()
+
+
+async def test_no_token_is_recorded_before_the_first_session_row(tmp_path: Path):
+    """`recorded` returns a hash only for a row the token was confirmed for."""
+    async with served(tmp_path) as run:
+        sha = token_hash(run.token)
+        assert run.store.session_id is None
+        assert run.server.recorded(sha) is None
+        async with client(run, Events()) as protocol:
+            await protocol.request("session.start", {})
+            await protocol.request("chat.send", {"text": "hello"})
+            assert run.server.recorded(sha) == sha
+            assert run.server.recorded("never confirmed") is None
+
+
+def test_the_schema_has_the_results_of_pause_and_conversation_settings():
+    """Both requests return a model, so a client author finds their results in the schema."""
+    from calu.protocol.schema import protocol_schema
+
+    document = protocol_schema()
+    for method, model in (
+        ("pause.set", "PauseInfo"),
+        ("conversation_settings.set", "ConversationSettingsInfo"),
+    ):
+        assert document["results"][method] == {"$ref": f"#/$defs/{model}"}
+        assert model in document["$defs"]
