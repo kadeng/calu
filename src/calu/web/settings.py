@@ -206,11 +206,9 @@ class Field:
     """What was typed when a save refused the field, shown again instead of `value`."""
     meta: str = ""
     """A short fact shown beside the editor, e.g. "8 patterns" or "version 3"."""
-    version: int | str | None = None
-    """For a checker's instructions: the version of the definition the page was built from;
-    for a Markdown setting: `fingerprint` of the value the scope stored then. The form posts
-    it back as `version:<field name>`, and a save is refused when the stored version is
-    another one by then (somebody else saved meanwhile). None for other fields."""
+    version: int | None = None
+    """For a checker's instructions: the version of the definition the page was built from.
+    None for other fields; `seen` is what the page carries for every field."""
     tone: str = ""
     """"allow" or "deny" for a rule list, which colours its editor; else ""."""
     extra_title: str = ""
@@ -239,6 +237,18 @@ class Field:
             True for the kinds in `BLOCK_KINDS`.
         """
         return self.kind in BLOCK_KINDS
+
+    @property
+    def seen(self) -> str:
+        """What the form posts back as `version:<field name>`: the value the page showed.
+
+        `_save_field` leaves a field alone that still has this value, and refuses to replace
+        what somebody else stored in the meantime.
+
+        Returns:
+            The version number of a checker's instructions; else the `fingerprint` of the value.
+        """
+        return str(self.version) if self.version is not None else fingerprint(_comparable(self))
 
     @property
     def text(self) -> str:
@@ -548,6 +558,10 @@ async def _save_field(
 ) -> None:
     """Write one field if the form changed it.
 
+    A form that a page built posts every field, with what the page showed (`Field.seen`). A
+    field that still has that value is left alone, whatever is stored by now. A form without
+    `version:<name>` (a script) is compared with the stored value.
+
     An emptied configuration field stores the setting's empty value (`Field.empty`) only where
     that differs from what the scope inherits. Otherwise, and for a setting without an empty
     value, the stored value is removed and the inherited one applies.
@@ -578,6 +592,12 @@ async def _save_field(
     else:
         new = parse(item.kind, posted[item.name])
     space, _, rest = item.name.partition(":")
+    if space != "prompt":
+        if item.name not in resets and posted.get(f"version:{item.name}") == fingerprint(new):
+            # The page showed this value, so the user changed nothing here. What is stored may
+            # be another one by now, which somebody else set: an old page must not undo it.
+            return
+        _refuse_if_changed_meanwhile(item, posted, new)
     if space == "prompt":
         if not new:
             raise ValueError("the instructions may not be empty")
@@ -608,12 +628,6 @@ async def _save_field(
             raise ValueError("a value is needed")
         if new != item.value:
             checker_changes.setdefault(name, {})[column] = new
-    elif item.name in MARKDOWN and _changed_meanwhile(item, posted, new):
-        raise ValueError(
-            "this text was changed by someone else meanwhile. Your text is kept in the "
-            "editor and nothing was stored. Compare it with the stored text (this page in "
-            "another tab), then save again to replace the stored text with yours"
-        )
     elif (
         item.name in resets
         or (item.name in MARKDOWN and new is None)
@@ -630,10 +644,10 @@ async def _save_field(
 
 
 def fingerprint(value: Any) -> str:
-    """Return a short fingerprint of a stored value, for the conflict check of a save.
+    """Return a short fingerprint of a field's value, to compare what two pages showed.
 
     Args:
-        value: What a scope stores for a setting, or None if it stores nothing.
+        value: A value as `parse` returns it, or None for an empty field.
 
     Returns:
         "unset" for None, else the first 16 hex digits of the SHA-256 of the value as JSON.
@@ -644,25 +658,28 @@ def fingerprint(value: Any) -> str:
     return hashlib.sha256(data).hexdigest()[:16]
 
 
-def _changed_meanwhile(item: Field, posted: Mapping[str, str], new: Any) -> bool:
-    """Tell whether saving a Markdown setting would undo a change made since the page was built.
+def _refuse_if_changed_meanwhile(item: Field, posted: Mapping[str, str], new: Any) -> None:
+    """Refuse a save that would undo a change somebody else made since the page was built.
 
     Args:
         item: The field, built from what the scope stores now.
-        posted: The form; `version:<name>` is the fingerprint the page was built with.
-        new: The parsed posted value.
+        posted: The form; `version:<name>` is the `Field.seen` the page was built with. A form
+            without it (a script) is not checked.
+        new: The parsed posted value, which differs from what the page showed.
 
-    Returns:
-        True if the form changes the value (or resets it) and posted a fingerprint that is
-        not the stored value's any more. A form without a fingerprint (an older page, a
-        script) is not checked.
+    Raises:
+        ValueError: If the stored value is neither what the page showed nor `new`.
     """
     read = posted.get(f"version:{item.name}", "")
-    if not read or read == item.version:
-        return False
-    if new is None:
-        return item.is_set
-    return new != _comparable(item)
+    if not read or read == item.seen or new == _comparable(item):
+        return
+    kept = (
+        "The switch shows the stored value now; set it again if you want yours"
+        if item.kind == "bool"
+        else "Your value is kept in the form. Compare it with the stored one (this page in "
+        "another tab), then save again to replace the stored value with yours"
+    )
+    raise ValueError(f"this was changed by someone else meanwhile, and nothing was stored. {kept}")
 
 
 def _comparable(item: Field) -> Any:
@@ -731,7 +748,8 @@ CHECKER_PANES = {
     "edit": ("Edit checker", "Judges every file edit before it is written."),
     "changeset": (
         "Changeset checker",
-        "Reviews the whole change when Claude commits: complete, in scope, honestly described.",
+        "Reviews the whole change when Claude commits. It stops dangerous, broken or unfinished "
+        "code, large binary files and AI slop.",
     ),
     "subagent-result": (
         "Subagent results",
@@ -1352,7 +1370,6 @@ def _config_field(src: Sources, path: str) -> Field | None:
         base=base,
         is_set=is_set,
         inherits="global" if is_inherited else "default",
-        version=fingerprint(stored if is_set else None) if path in MARKDOWN else None,
         extra_title="What calu puts in front of this text" if fixed else "",
         extra=fixed,
         shipped_note=note,

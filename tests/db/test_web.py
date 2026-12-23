@@ -4,6 +4,7 @@ import dataclasses
 import re
 import socket
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 
 import httpx
 import psycopg
@@ -751,37 +752,144 @@ async def test_an_extra_checker_is_switched_on_and_given_a_model_on_the_page(db_
         await conn.close()
 
 
-async def test_a_markdown_setting_changed_meanwhile_is_not_overwritten(db_url: str) -> None:
-    """D245: a save of the redaction instructions from a page built before another save is
-    refused; the page that reports it carries the new fingerprint, so saving again stores."""
-    from calu.web.settings import fingerprint
+class _SettingsForm(HTMLParser):
+    """Reads what a browser would send for the settings form of a page."""
 
-    key = "traces.redactor_instructions"
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent: dict[str, list[str]] = {}
+        self._inside = False
+        self._text: str | None = None
+        self._select: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Note a control of the form with the value it shows."""
+        held = dict(attrs)
+        name, value = held.get("name") or "", held.get("value") or ""
+        if tag == "form":
+            self._inside = held.get("id") == "st-form"
+        elif not self._inside or "disabled" in held:
+            return
+        elif tag == "textarea":
+            self._text, self.sent[name] = name, [""]
+        elif tag == "select":
+            self._select = name
+        elif tag == "option" and self._select and "selected" in held:
+            self.sent[self._select] = [value]
+        elif tag == "input" and name and held.get("type") not in ("submit", "button"):
+            if held.get("type") in ("checkbox", "radio") and "checked" not in held:
+                return
+            self.sent.setdefault(name, []).append(value)
+
+    def handle_endtag(self, tag: str) -> None:
+        """Leave the control or the form."""
+        if tag == "form":
+            self._inside = False
+        elif tag == "textarea":
+            self._text = None
+        elif tag == "select":
+            self._select = None
+
+    def handle_data(self, data: str) -> None:
+        """Add the text of a text area."""
+        if self._text is not None:
+            self.sent[self._text][0] += data
+
+
+async def _open_settings(client: httpx.AsyncClient) -> dict[str, list[str]]:
+    """Open the settings page.
+
+    Args:
+        client: The browser.
+
+    Returns:
+        Everything the page's form would send if nobody changed anything.
+    """
+    form = _SettingsForm()
+    form.feed((await client.get("/settings")).text)
+    # A browser drops one line break after the opening tag of a text area.
+    return {name: [v.removeprefix("\n") for v in values] for name, values in form.sent.items()}
+
+
+async def test_an_old_settings_page_undoes_no_setting_somebody_else_saved(db_url: str) -> None:
+    """A page that was open while settings changed elsewhere stores only what its user changed.
+
+    Until 2026-12-24 every field was compared with what is stored now. Saving one harmless
+    field in an old tab then switched code honesty and the escalation of commands off again.
+    """
     conn = await connect(db_url)
     try:
         await setup(conn, db_url, "test:model")
         db = Db(conn)
         async with await client_for(db) as client:
-            page = (await client.get("/settings")).text
-            assert f'name="version:{key}" value="{fingerprint(None)}"' in page
-            assert "# What the trace keeps and what it may lose" in area(page, key)
-            await admin.set_setting(db, key, "# Somebody else's\n")
-            refused = await client.post(
-                "/settings", data={key: "# Mine", f"version:{key}": fingerprint(None)}
-            )
-            assert "changed by someone else meanwhile" in refused.text
-            assert (await admin.settings(db))["traces"][key.split(".")[1]] == "# Somebody else's\n"
-            again = await client.post(
-                "/settings",
-                data={key: "# Mine", f"version:{key}": fingerprint("# Somebody else's\n")},
-            )
-            assert again.status_code == 200
-            assert (await admin.settings(db))["traces"]["redactor_instructions"] == "# Mine\n"
-            # Emptying it returns to the text calu ships.
-            await client.post(
-                "/settings", data={key: "", f"version:{key}": fingerprint("# Mine\n")}
-            )
-            assert "redactor_instructions" not in (await admin.settings(db)).get("traces", {})
+            old = await _open_settings(client)
+            assert "honesty.mode" in old and "arc.backlog" in old
+            untouched = await client.post("/settings", data=old)
+            assert "Not saved" not in untouched.text
+            assert await admin.settings(db) == {}, "an unchanged page stores nothing"
+
+            await admin.set_setting(db, "honesty.mode", "enforce")
+            await admin.set_setting(db, "auto_escalate.commands", True)
+            await admin.set_setting(db, "honesty.excluded_paths", ["^gen/"])
+            await admin.replace_rule_list(db, "command-deny", "^make deploy", None)
+            await admin.set_checker(db, "edit", max_tokens=5000)
+            changed = await client.post("/settings", data={**old, "arc.backlog": ["77"]})
+            assert "Not saved" not in changed.text
+            stored = await admin.settings(db)
+            assert stored["arc"] == {"backlog": 77}
+            assert stored["honesty"] == {"mode": "enforce", "excluded_paths": ["^gen/"]}
+            assert stored["auto_escalate"] == {"commands": True}
+            assert [r.pattern for r in await admin.rules(db, rule_list="command-deny")] == [
+                "^make deploy"
+            ]
+            (edit,) = [c for c in await admin.checkers(db) if c.name == "edit"]
+            assert edit.max_tokens == 5000
+    finally:
+        await conn.close()
+
+
+async def test_a_value_changed_on_both_sides_is_refused_and_a_second_save_stores_it(
+    db_url: str,
+) -> None:
+    """Two people changed the same settings: a text, a number, a switch and a Markdown text."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        async with await client_for(db) as client:
+            old = await _open_settings(client)
+            await admin.set_setting(db, "arc.backlog", 50)
+            await admin.set_setting(db, "auto_escalate.commands", True)
+            await admin.set_setting(db, "traces.redactor_instructions", "# Somebody else's\n")
+            mine = {
+                **old,
+                "arc.backlog": ["77"],
+                "traces.redactor_instructions": ["# Mine"],
+                "honesty.mode": ["track"],
+            }
+            refused = await client.post("/settings", data=mine)
+            assert refused.text.count("changed by someone else meanwhile") == 2
+            stored = await admin.settings(db)
+            assert stored["arc"] == {"backlog": 50}, "the other person's value stands"
+            assert stored["traces"]["redactor_instructions"] == "# Somebody else's\n"
+            assert stored["honesty"] == {"mode": "track"}, "a value nobody else changed is stored"
+
+            # The page with the refusal shows what was typed. Saving it again replaces the value.
+            page = _SettingsForm()
+            page.feed(refused.text)
+            assert page.sent["arc.backlog"] == ["77"]
+            await client.post("/settings", data=page.sent)
+            stored = await admin.settings(db)
+            assert stored["arc"] == {"backlog": 77}
+            assert stored["traces"]["redactor_instructions"] == "# Mine\n"
+            assert stored["auto_escalate"] == {"commands": True}
+
+            # Reset removes a value; one that somebody else set after the page was built stays.
+            old = await _open_settings(client)
+            await admin.set_setting(db, "arc.backlog", 88)
+            reset = await client.post("/settings", data={**old, "_reset": ["arc.backlog"]})
+            assert "changed by someone else meanwhile" in reset.text
+            assert (await admin.settings(db))["arc"] == {"backlog": 88}
     finally:
         await conn.close()
 

@@ -376,12 +376,12 @@ def test_the_redaction_instructions_are_an_editor_with_the_shipped_text_and_the_
     title, field = found[0]
     assert title == "Session traces" and field.kind == "markdown"
     assert field.value == default_redaction_instructions() and not field.is_set
-    assert field.extra == redaction_system_part() and field.version == fingerprint(None)
+    assert field.extra == redaction_system_part() and field.seen == fingerprint(field.value)
     stored = Sources(None, {"traces": {"redactor_instructions": "# Ours\n"}}, {}, [], {}, [])
     own = next(
         f for pane in panes(stored) for f in pane.fields if f.name == "traces.redactor_instructions"
     )
-    assert own.is_set and own.value == "# Ours\n" and own.version == fingerprint("# Ours\n")
+    assert own.is_set and own.value == "# Ours\n" and own.seen == fingerprint("# Ours\n")
     assert fingerprint("# Ours\n") != fingerprint("# Ours!\n") != fingerprint(None)
 
 
