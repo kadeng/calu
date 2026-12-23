@@ -361,6 +361,18 @@ def test_a_subagents_tab_is_headed_by_who_it_is_and_what_it_was_asked() -> None:
     assert len(narrow) <= 40 and narrow.startswith(" explore  ·  Explore") and narrow.endswith("…")
 
 
+def test_the_task_of_a_subagent_does_not_depend_on_the_agents_tool() -> None:
+    """calu's own agent calls the field `task`; the session's list names the task for all."""
+    model = SessionModel()
+    given = {"description": "sum up", "task": "Read a.py and sum it up."}
+    feed(model, scenarios.step("a1", "start_subagent", given, "starts one", result=None))
+    info = scenarios.agent_info("a1", "sum up", "", background=False) | {"task": given["task"]}
+    model.apply("agents.update", {"agents": [info]}, NOW)
+    assert plain(render.agent_head(model.agents["a1"], model, view(90)))[1] == (
+        " task  Read a.py and sum it up."
+    )
+
+
 def test_side_questions_are_drawn_as_question_and_answer_and_say_what_they_are() -> None:
     model = SessionModel()
     text = " ".join(plain(render.side_lines(model, view(40))))

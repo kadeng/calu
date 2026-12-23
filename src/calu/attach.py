@@ -708,7 +708,8 @@ class Console:
             }
             if command == "/fork":
                 if not snapshot.get("claude_session_id"):
-                    say("[error] nothing to fork yet: the session has no Claude session id")
+                    agent = snapshot.get("agent_name") or "Claude"
+                    say(f"[error] nothing to fork yet: {agent} has no session id")
                     return
                 # A conversation keeps its own harness, so the request names none.
                 params.update(

@@ -747,12 +747,12 @@ def agent_head(agent: Agent, model: SessionModel, view: View) -> list[Text]:
 
     Args:
         agent: The subagent.
-        model: The model, for the agent's activity and the Agent call that started it.
+        model: The model, for the agent's activity and task.
         view: Width and colours.
 
     Returns:
         A line with name, type, background flag and activity, and a line with the task the
-        agent was started with (the prompt of its Agent call), each cut to the width.
+        agent was started with, each cut to the width.
     """
     palette = view.palette
     activity = model.activity_of(agent)
@@ -765,14 +765,11 @@ def agent_head(agent: Agent, model: SessionModel, view: View) -> list[Text]:
     # A long activity ("checking SubagentHandback") wrapped onto a second line in a real
     # terminal and pushed the task line down.
     head.truncate(view.width, overflow="ellipsis")
-    call = model.step(agent.key)
-    prompt = call.input.get("prompt") if call is not None else None
+    given = model.task_of(agent)
     task = Text.assemble((" task  ", palette.muted))
     task.append(
-        cut(prompt, view.width - 9)
-        if isinstance(prompt, str) and prompt
-        else "not seen by this client",
-        palette.fg if prompt else palette.faint,
+        cut(given, view.width - 9) if given else "not seen by this client",
+        palette.fg if given else palette.faint,
     )
     return [head, task]
 

@@ -473,7 +473,10 @@ async def test_the_slash_list_filters_selects_completes_and_closes() -> None:
         assert run.line("slash").splitlines()[0].startswith(" > /honesty")
         await run.press("ctrl+u")
         await run.type("/nosuch")
-        assert "enter sends it to Claude Code" in run.line("slash")
+        assert "enter sends it to Claude ·" in run.line("slash")
+        run.app.model.agent_name = "Pydantic AI"
+        run.app.render_all()
+        assert "enter sends it to Pydantic AI ·" in run.line("slash")
         await run.press("ctrl+u")
         await run.type("/no$uch")
         assert "no such command" in run.line("slash")

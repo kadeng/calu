@@ -492,6 +492,8 @@ class Agent:
     description: str = ""
     subagent_type: str | None = None
     background: bool = False
+    task: str = ""
+    """What the subagent was asked to do, as the session's list of subagents gives it."""
     status: str = "running"
     """The session's word for a subagent: running, completed, failed or stopped. An agent the
     session has not listed counts as running once an event of it was seen; for one with
@@ -1238,6 +1240,20 @@ class SessionModel:
             return "Custom"
         return next(mode.name for mode in LADDER if mode.id == mode_id)
 
+    def task_of(self, agent: Agent) -> str:
+        """Return the task a subagent was started with.
+
+        Args:
+            agent: The subagent.
+
+        Returns:
+            The task from the session's list. For a subagent the list does not name, one of the
+            stored history, the `prompt` of its Agent call; "" if neither is known.
+        """
+        call = self.step(agent.key)
+        prompt = call.input.get("prompt") if call is not None else None
+        return agent.task or (prompt if isinstance(prompt, str) else "")
+
     def activity_of(self, agent: Agent) -> str:
         """Describe what an agent does now, in a few words.
 
@@ -1915,6 +1931,7 @@ class SessionModel:
             agent.description = info.description
             agent.subagent_type = info.subagent_type
             agent.background = info.background
+            agent.task = info.task
             agent.status, agent.status_assumed = info.status, False
         taken: dict[str, int] = {}
         for agent in self.agents.values():

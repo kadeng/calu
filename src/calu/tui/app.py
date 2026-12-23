@@ -1170,7 +1170,8 @@ class CaluApp(App[None]):
         box.set_class(bool(entries) or unknown, "-shown")
         if unknown:
             words = (
-                " not calu's · enter sends it to Claude Code · /help lists calu's commands"
+                f" not calu's · enter sends it to {self.model.agent_name} · /help lists calu's "
+                "commands"
                 if is_claude_command(text)
                 else " no such command · /help lists them"
             )
@@ -3567,7 +3568,9 @@ class CaluApp(App[None]):
             rest: The first message for Claude, or "".
         """
         if not self.model.claude_session_id:
-            self.flash("nothing to fork yet: the session has no Claude session id", error=True)
+            self.flash(
+                f"nothing to fork yet: {self.model.agent_name} has no session id", error=True
+            )
             return
         self._request_session("fork", rest)
 
@@ -3586,7 +3589,9 @@ class CaluApp(App[None]):
         word, _, prompt = rest.strip().partition(" ")
         last = self.model.turn + 1
         if not self.model.claude_session_id:
-            self.flash("nothing to rewind yet: the session has no Claude session id", error=True)
+            self.flash(
+                f"nothing to rewind yet: {self.model.agent_name} has no session id", error=True
+            )
             return
         if not word.isdigit():
             self.flash(
@@ -5168,9 +5173,9 @@ class CaluApp(App[None]):
             Text(""),
             Text("The task it was given", f"bold {palette.accent}"),
         ]
-        prompt = str(call.input.get("prompt") or "") if call is not None else ""
         body += render.markdown_lines(
-            prompt or "_not seen by this client (the call was made before it attached)_",
+            self.model.task_of(agent)
+            or "_not seen by this client (the call was made before it attached)_",
             width,
             palette,
             self.current_theme.dark,
