@@ -91,3 +91,50 @@ async def test_an_interrupt_keeps_a_decision_that_was_just_made(
     assert [e.decision for e in events if isinstance(e, EscalationResolved)] == [event]
     assert (await store.escalation(int(escalation_id))).state == row
     assert desk.escalations == {} and desk.holding() == ""
+
+
+@pytest.mark.parametrize("by_client", [True, False], ids=["client", "database"])
+@pytest.mark.parametrize(
+    ("tool_name", "decision", "answer", "event", "answered"),
+    [
+        ("AskUserQuestion", "deny", "Postgres", "deny", True),
+        ("AskUserQuestion", "deny", None, "deny", False),
+        ("AskUserQuestion", "allow", None, "allow", False),
+        ("Bash", "deny", "use y", "deny", False),
+    ],
+)
+async def test_the_event_says_whether_a_question_was_answered(
+    tmp_path: Path,
+    by_client: bool,
+    tool_name: str,
+    decision: str,
+    answer: str | None,
+    event: str,
+    answered: bool,
+) -> None:
+    """An answered question and a denied one both end as "deny"; `answered` tells them apart,
+    whether a client decided or an operator in the database. An answer to a step that is no
+    question denies the step and does not count as an answered question."""
+    store = MemorySessionStore()
+    desk, events = desk_with_events(store, tmp_path)
+    step = Step(tool_name=tool_name, tool_input={}, cwd=str(tmp_path))
+    source = "question" if tool_name == "AskUserQuestion" else "checker"
+    async with anyio.create_task_group() as group:
+        group.start_soon(desk.ask, step, "a person decides", source)
+        with anyio.fail_after(5):
+            while not desk.requests():
+                await anyio.lowlevel.checkpoint()
+        (escalation_id,) = desk.escalations
+        if by_client:
+            await desk.decide(escalation_id, decision, "my note", answer=answer)
+        else:
+            assert await store.decide_escalation(
+                int(escalation_id),
+                decision == "allow",
+                answer or "my note",
+                "operator",
+                answered=answer is not None,
+            )
+            desk.note_resolution(int(escalation_id))
+    (resolved,) = [e for e in events if isinstance(e, EscalationResolved)]
+    assert (resolved.decision, resolved.answered) == (event, answered)

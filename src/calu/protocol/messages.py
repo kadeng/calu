@@ -1716,6 +1716,11 @@ class EscalationResolved(Event):
     escalation_id: str
     decision: Literal["allow", "deny", "cancelled"]
     note: str | None = None
+    answered: bool = False
+    """True if the step was a question of the agent and a person answered it: `decision` is then
+    "deny", because the call itself does not run, and `note` is the text the agent received. False
+    for a question that was allowed or denied without an answer, for a step that was no question,
+    also if a person sent an answer for it, and from a session that does not report it."""
 
 
 class StepHeld(Event):

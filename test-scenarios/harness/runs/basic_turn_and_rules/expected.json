@@ -248,6 +248,7 @@
       "tool_use_id": "fake-tool-t0000001-6"
     },
     {
+      "answered": false,
       "decision": "allow",
       "escalation_id": "6",
       "event": "escalation.resolved",

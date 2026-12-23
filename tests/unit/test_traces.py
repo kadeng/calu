@@ -349,7 +349,10 @@ def test_a_question_of_the_agent_is_rendered_with_its_options_and_its_answer():
                 ],
             ),
             EscalationResolved(
-                escalation_id="3", decision="deny", note="The user answered: Postgres"
+                escalation_id="3",
+                decision="deny",
+                note="The user answered: Postgres",
+                answered=True,
             ),
         ],
         resolved_by="operator",
@@ -1394,3 +1397,32 @@ async def test_settle_says_no_when_the_file_cannot_be_created(tmp_path: Path):
         writer.feed(UserInput(text="hello"))
         assert not await writer.settle(5)
         await writer.close()
+
+
+@pytest.mark.parametrize(
+    ("decision", "note", "expected"),
+    [
+        (
+            "deny",
+            "The user denied this step.",
+            "### Escalation 3: denied\n\nDecided by: `operator`\n\n"
+            "Note:\n> The user denied this step.\n\n",
+        ),
+        ("allow", None, "### Escalation 3: allowed\n\nDecided by: `operator`\n\n"),
+        ("cancelled", None, "### Escalation 3: ended without a decision\n\n"),
+    ],
+)
+def test_a_question_nobody_answered_is_not_headed_answered(decision, note, expected):
+    renderer = TraceRenderer(narrated=False)
+    request = EscalationRequest(
+        escalation_id="3",
+        tool_use_id="q1",
+        tool_name="AskUserQuestion",
+        tool_input={},
+        reason="Claude asks the user.",
+        rendered="",
+        questions=[{"question": "Which database?", "header": "DB", "options": []}],
+    )
+    rendered(renderer, [request])
+    resolved = EscalationResolved(escalation_id="3", decision=decision, note=note)
+    assert rendered(renderer, [resolved], resolved_by="operator") == expected

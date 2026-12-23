@@ -34,6 +34,7 @@ import anyio
 from calu.checkers import Step
 from calu.checkers.render import render_step
 from calu.harness.api import HumanAnswer
+from calu.harness.api.tools import ToolKind
 from calu.protocol.messages import EscalationRequest, EscalationResolved, Event, Log, StepHeld
 from calu.store import SessionStore
 
@@ -510,6 +511,7 @@ class EscalationDesk:
                         else (answer.note or None)
                         if answer.allow
                         else answer.message,
+                        answered=esc.outcome == "answered" and decoded.kind is ToolKind.QUESTION,
                     )
                 )
                 await self._refresh_state()

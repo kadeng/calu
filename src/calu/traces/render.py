@@ -385,9 +385,8 @@ class TraceRenderer:
         """Agent id (None: the main agent) -> its open block of the narrated form."""
         self._thinking: dict[str | None, _PendingThinking] = {}
         """Agent id (None: the main agent) -> its thinking block not written yet (plain form)."""
-        self._escalations: dict[str, tuple[str | None, bool]] = {}
-        """Id of an open escalation -> (the agent of its step, whether it is a question of the
-        agent)."""
+        self._escalations: dict[str, str | None] = {}
+        """Id of an open escalation -> the agent of its step (None: the main agent)."""
 
     def render(self, event: Event, resolved_by: str = "") -> list[Block]:
         """Return the blocks that `event` adds to the trace.
@@ -791,7 +790,7 @@ class TraceRenderer:
         """
         call = self._call(event.tool_use_id, event.tool_name)
         number = one_line(event.escalation_id, 40)
-        self._escalations[event.escalation_id] = (event.agent_id, bool(event.questions))
+        self._escalations[event.escalation_id] = event.agent_id
         if event.questions:
             heading = f"escalation {number}: Claude asks the user ({call})"
         else:
@@ -805,6 +804,9 @@ class TraceRenderer:
     def _resolved(self, event: EscalationResolved, resolved_by: str) -> Block:
         """Render the end of an escalation.
 
+        A question of the agent is headed "answered" only if a person answered it. A question
+        that was allowed or denied without an answer is headed like any other step.
+
         Args:
             event: The event.
             resolved_by: Who decided, or "".
@@ -812,11 +814,10 @@ class TraceRenderer:
         Returns:
             The block: the outcome in the heading; who decided, and the note quoted.
         """
-        agent_id, question = self._escalations.pop(event.escalation_id, (None, False))
-        answered = question and event.decision != "cancelled"
+        agent_id = self._escalations.pop(event.escalation_id, None)
         outcome = (
             "answered"
-            if answered
+            if event.answered
             else {
                 "allow": "allowed",
                 "deny": "denied",
@@ -828,7 +829,7 @@ class TraceRenderer:
             who = one_line(resolved_by)
             parts.append(f"Decided by: `{who}`" if who else "Decided by: not recorded")
         if event.note and event.note.strip():
-            label = "Answer, as Claude received it" if answered else "Note"
+            label = "Answer, as Claude received it" if event.answered else "Note"
             parts.append(f"{label}:\n{quote(event.note)}")
         number = one_line(event.escalation_id, 40)
         return Block(
