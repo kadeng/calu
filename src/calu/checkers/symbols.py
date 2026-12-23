@@ -14,6 +14,8 @@ nothing is imported or run. Other languages yield nothing.
 """
 
 import ast
+import copy
+import re
 from dataclasses import dataclass
 
 type Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
@@ -37,11 +39,13 @@ class ChangedDefinition:
     line: int
     """The line of its `def` or `class` keyword in the file after the edit (1-based)."""
     header: str
-    """Its source from the first decorator to the line before its body, after the edit."""
+    """Its source from the first decorator up to its body, after the edit. For a body on the
+    header's last line (`def f(a): return a`), that is the text before the body."""
     docstring: str | None
     """Its docstring after the edit, cleaned as `ast.get_docstring` does; None if it has none."""
     header_changed: bool
-    """Whether its decorators, name, parameters, bases or return annotation changed."""
+    """Whether its decorators, name, parameters, type parameters, bases or return annotation
+    changed, or whether it is a function, an async function or a class."""
     docstring_changed: bool
     body_changed: bool
     """Whether its code changed, the docstring and nested definitions aside."""
@@ -78,6 +82,10 @@ def changed_definitions(before: str, after: str, path: str) -> list[ChangedDefin
     edit that adds it shows all of it. A change inside a nested definition counts for the
     nested one only, so a method's change does not also list its class.
 
+    Of several definitions with one name (`if`/`else` alternatives, a property's getter and
+    setter) the last one stands for the name. A change in an earlier one counts for the
+    definition around them; at the top level of the file it is not listed.
+
     Args:
         before: The file's content before the edit.
         after: The file's content after the edit.
@@ -97,11 +105,11 @@ def changed_definitions(before: str, after: str, path: str) -> list[ChangedDefin
         new_tree = ast.parse(after)
     except SyntaxError, ValueError, RecursionError:
         return []
-    lines = after.splitlines()
+    lines = _source_lines(after)
     found: list[ChangedDefinition] = []
     for name, node in _definitions(new_tree).items():
         earlier = old.get(name)
-        if earlier is None or type(earlier) is not type(node):
+        if earlier is None:
             continue
         header_changed = _header_key(node) != _header_key(earlier)
         docstring = ast.get_docstring(node)
@@ -109,13 +117,12 @@ def changed_definitions(before: str, after: str, path: str) -> list[ChangedDefin
         body_changed = _body_key(node) != _body_key(earlier)
         if not (header_changed or docstring_changed or body_changed):
             continue
-        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
         found.append(
             ChangedDefinition(
                 name=name,
                 kind="class" if isinstance(node, ast.ClassDef) else "function",
                 line=node.lineno,
-                header="\n".join(lines[first - 1 : node.body[0].lineno - 1]) or lines[first - 1],
+                header=_header_text(lines, node),
                 docstring=docstring,
                 header_changed=header_changed,
                 docstring_changed=docstring_changed,
@@ -166,23 +173,6 @@ def parsed_definitions(source: str, path: str) -> tuple[ast.Module, dict[str, De
         return None
 
 
-def contract_text(source: str, node: Definition) -> tuple[str, str | None]:
-    """Cut the header of a definition out of its file and read its docstring.
-
-    Args:
-        source: The file's content.
-        node: A definition of that file (`parsed_definitions`).
-
-    Returns:
-        (the decorators and the signature or class line as written, the cleaned docstring or
-        None if it has none).
-    """
-    lines = source.splitlines()
-    first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-    header = "\n".join(lines[first - 1 : node.body[0].lineno - 1]) or lines[first - 1]
-    return header, ast.get_docstring(node)
-
-
 def definition_lines(source: str, path: str) -> dict[str, int] | None:
     """Map the functions, methods and classes of a Python file to the lines they start on.
 
@@ -226,6 +216,55 @@ def _definitions(tree: ast.AST, prefix: str = "") -> dict[str, Definition]:
     return found
 
 
+def _source_lines(source: str) -> list[str]:
+    """Split a Python file into the lines that the syntax tree counts.
+
+    `str.splitlines` also splits at a form feed and at other characters that end no line in
+    Python, so its line numbers can differ from those of the tree.
+
+    Args:
+        source: The file's content.
+
+    Returns:
+        The lines without their line ends.
+    """
+    return re.split(r"\r\n|\r|\n", source)
+
+
+def _first_line(node: ast.stmt) -> int:
+    """Return the line a statement starts on, its decorators included.
+
+    Args:
+        node: A statement.
+
+    Returns:
+        The 1-based line.
+    """
+    if isinstance(node, DEFINITIONS):
+        return min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    return node.lineno
+
+
+def _header_text(lines: list[str], node: Definition) -> str:
+    """Cut the header of a definition out of its file.
+
+    Args:
+        lines: The file's lines (`_source_lines`).
+        node: A definition of that file.
+
+    Returns:
+        The text from the first decorator up to the body, as written, without trailing
+        whitespace. A body that starts on a line of the header is left out.
+    """
+    body = node.body[0]
+    end = _first_line(body) - 1
+    header = lines[_first_line(node) - 1 : end]
+    if end == body.lineno - 1:  # else the body starts with a decorator, on a line of its own
+        # The column counts UTF-8 bytes.
+        header.append(lines[end].encode()[: body.col_offset].decode())
+    return "\n".join(header).rstrip()
+
+
 def _header_key(node: Definition) -> str:
     """Render what a definition's header says, independent of layout.
 
@@ -235,11 +274,9 @@ def _header_key(node: Definition) -> str:
     Returns:
         A text that is equal for two headers that differ only in formatting.
     """
-    if isinstance(node, ast.ClassDef):
-        parts = [*node.decorator_list, *node.bases, *node.keywords]
-        return node.name + "|" + "|".join(ast.dump(part) for part in parts)
-    parts = [*node.decorator_list, node.args, *([node.returns] if node.returns else [])]
-    return type(node).__name__ + node.name + "|" + "|".join(ast.dump(part) for part in parts)
+    header = copy.copy(node)
+    header.body = []
+    return ast.dump(header)
 
 
 def _body_key(node: Definition) -> str:
@@ -250,7 +287,9 @@ def _body_key(node: Definition) -> str:
 
     Returns:
         A text that is equal for two bodies that differ only in formatting, comments, the
-        docstring, or the inside of a nested definition (which is a definition of its own).
+        docstring, or the inside of a nested definition, also one inside an `if`, `try` or
+        `with` block. Of nested definitions with the same name only the last is left out this
+        way, the one `_definitions` keeps; the others belong to this body.
     """
     body: list[ast.stmt] = list(node.body)
     if (
@@ -260,10 +299,34 @@ def _body_key(node: Definition) -> str:
         and isinstance(body[0].value.value, str)
     ):
         body = body[1:]
-    return "|".join(
-        f"<{type(part).__name__} {part.name}>" if isinstance(part, DEFINITIONS) else ast.dump(part)
-        for part in body
-    )
+    nested = {id(definition) for definition in _definitions(node).values()}
+    return "|".join(ast.dump(_without_definitions(part, nested)) for part in body)
+
+
+def _without_definitions(node: ast.AST, nested: set[int]) -> ast.AST:
+    """Replace chosen definitions in a statement by their names.
+
+    Args:
+        node: A statement or a part of one, such as an `except` clause. It is not changed.
+        nested: The `id` of each definition to replace.
+
+    Returns:
+        For a definition of `nested`, a syntax node with only its name. For an expression,
+        `node` itself. Otherwise a copy in which the definitions of `nested`, at any depth, are
+        replaced this way.
+    """
+    if isinstance(node, DEFINITIONS) and id(node) in nested:
+        return ast.Name(f"<definition {node.name}>")
+    if isinstance(node, ast.expr):
+        return node
+    result = copy.copy(node)
+    for name, value in ast.iter_fields(node):
+        if isinstance(value, list):
+            parts = [
+                _without_definitions(p, nested) if isinstance(p, ast.AST) else p for p in value
+            ]
+            setattr(result, name, parts)
+    return result
 
 
 def _and(words: list[str]) -> str:

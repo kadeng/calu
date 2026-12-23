@@ -35,6 +35,7 @@ import tree_sitter_bash
 from tree_sitter import Language, Node, Parser
 
 from calu import asuser
+from calu.disguise import COVER
 
 _PARSER = Parser(Language(tree_sitter_bash.language()))
 
@@ -73,8 +74,35 @@ OUTPUT_OPTIONS: dict[str, frozenset[str]] = {
 """Options whose separate value is a file the command writes (`curl -o FILE`, D148). The
 attached forms (`--output=FILE`, `-oFILE`) are covered by `_option_value` for every command."""
 
-IN_PLACE_COMMANDS = frozenset({"sed", "perl"})
-"""Commands that write their file arguments when called with `-i` / `--in-place`."""
+COMBINED_OUTPUT_OPTIONS: dict[str, re.Pattern[str]] = {
+    "curl": re.compile(r"-[A-Za-z]*o"),
+    "wget": re.compile(r"-[A-Za-z]*O"),
+    "sort": re.compile(r"-[bcCdfghiMmnrRsuVz]*o"),
+}
+"""Combined short options that end in the output letter, so that the next word is the output
+file: `curl -sSLo FILE`, `wget -qO FILE` (D168), `sort -uo FILE`. Only programs whose short
+options combine are listed; `gcc -flto` is not `-o` (D172). For sort only the letters without a
+value may stand before the `o`: in `sort -to FILE` the `o` is the field separator."""
+
+IN_PLACE_COMMANDS: dict[str, re.Pattern[str]] = {
+    "sed": re.compile(r"-[bEnrsuz]*i.*|--in-place(=.*)?", re.DOTALL),
+    "perl": re.compile(r"-[acfglnpsStTuUwWX0-9]*i.*", re.DOTALL),
+}
+"""Commands that write their file arguments when one of their options matches the pattern:
+`-i`, also with a backup suffix (`-i.bak`, `--in-place=.bak`) and after combined short options
+(`sed -Ei`, `perl -pi`). Only letters without a separate or free-form value may stand before the
+`i`; after another letter it belongs to that option's value (`perl -Mstrict`)."""
+
+COMBINED_FLAGS: dict[str, re.Pattern[str]] = {
+    "rg": re.compile(r"-[.0abcFhHiIlLnNopPqsSuUvVwxz]*"),
+    "ag": re.compile(r"-[0acDfFhHiLlnoQrRsStuUvVwz]*"),
+}
+"""The short options without a value at the start of a word of combined ones: `-nuu`, and `-n` of
+`-ng GLOB`. What follows is an option with a value (`-tu`: the file type "u")."""
+
+DECOY_NAMES = ("settings.json", "global-setting.json")
+"""The names of the decoy files (`calu.decoys`, which cannot be imported here: it imports this
+module through `calu.honesty`)."""
 
 _WRITE_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
 _READ_REDIRECTS = frozenset({"<"})
@@ -110,8 +138,10 @@ class SearchSpec:
 
     `directories`: the searched directory for each candidate working directory (None where
     unknown). `git_ignore`: it leaves out what git ignores (rg, ag; not grep). `hidden`: it
-    reads files and directories whose name starts with "." (grep; rg only with `--hidden` or
-    `-uu`). `glob`: the file filter it was given (`--include=`, `-g`), or None.
+    reads files and directories whose name starts with "." (grep; rg with `--hidden` or `-uu`).
+    A file that a filter of rg names is read although it is hidden or git-ignored, so
+    `rg -g GLOB` has `git_ignore` False and `hidden` True. `glob`: the file filters it was given
+    (`--include=`, `-g`) as one glob (`_search_filter`), or None for every file.
     """
 
     directories: tuple[Path | None, ...]
@@ -159,10 +189,8 @@ WRAPPERS: dict[str, tuple[frozenset[str], int]] = {
     "nice": (frozenset({"-n", "--adjustment"}), 0),
     "ionice": (frozenset({"-c", "--class", "-n", "--classdata", "-p", "-P", "-u"}), 0),
     "timeout": (frozenset({"-s", "--signal", "-k", "--kill-after"}), 1),
-    "xargs": (
-        frozenset({"-I", "-i", "-n", "-P", "-d", "-E", "-e", "-L", "-l", "-s", "-a"}),
-        0,
-    ),
+    # `-i`, `-e` and `-l` take only an attached value: `xargs -i sudo cp {} x` runs sudo.
+    "xargs": (frozenset({"-I", "-n", "-P", "-d", "-E", "-L", "-s", "-a"}), 0),
     "stdbuf": (frozenset({"-i", "-o", "-e"}), 0),
     "setsid": (frozenset(), 0),
     "chrt": (frozenset(), 1),
@@ -492,9 +520,8 @@ class _Walker:
         if name == "git":
             self.git_objects(args)
             self.git_writes(args)
-        in_place = name in IN_PLACE_COMMANDS and any(
-            a == "--in-place" or (a.startswith("-i") and not a.startswith("--")) for a in values
-        )
+        in_place_option = IN_PLACE_COMMANDS.get(name)
+        in_place = in_place_option is not None and any(map(in_place_option.fullmatch, values))
         writes = name in WRITE_COMMANDS or in_place
         recursive = name in ("rg", "ag") or (
             name in ("grep", "egrep", "fgrep", "diff")
@@ -503,6 +530,7 @@ class _Walker:
             )
         )
         outputs = OUTPUT_OPTIONS.get(name, frozenset())
+        combined_output = COMBINED_OUTPUT_OPTIONS.get(name)
         output_next = False
         for arg in args:
             value = arg.value
@@ -511,12 +539,7 @@ class _Walker:
                 self.add_path(arg, "write", f"output file of {name}")
                 continue
             if value in outputs or (
-                # Combined short options ending in the output letter: `curl -sSLo FILE`,
-                # `wget -qO FILE` (D168).
-                # Only for programs whose short options combine; `gcc -flto` is not `-o` (D172).
-                name in ("curl", "wget")
-                and re.fullmatch(r"-[A-Za-z]+", value) is not None
-                and any(o == "-" + value[-1] for o in outputs)
+                combined_output is not None and combined_output.fullmatch(value)
             ):
                 output_next = True
                 continue
@@ -956,27 +979,102 @@ def _search_spec(
             entries are unknown and skipped by the rules.
 
     Returns:
-        The description, or None when no directory is known.
+        The description, or None when no directory is known. It can cover more files than the
+        search reads, e.g. those of a git-ignored directory for `rg -g '*.py'`.
     """
     if not any(d is not None for d in directories):
         return None
     values = [a.value for a in args]
-    glob: str | None = None
-    for i, value in enumerate(values):
-        if value.startswith(("--include=", "--glob=")):
-            glob = glob or value.partition("=")[2]
-        elif value in ("-g", "--glob", "--iglob") and i + 1 < len(values):
-            glob = glob or values[i + 1]
-    if name in ("rg", "ag"):
-        unrestricted = max((v.count("u") for v in values if re.fullmatch(r"-u+", v)), default=0)
-        no_ignore = unrestricted >= 1 or any(
-            v in ("--no-ignore", "--no-ignore-vcs", "--skip-vcs-ignores", "-U") for v in values
-        )
-        hidden = unrestricted >= 2 or any(v in ("--hidden", "-.") for v in values)
-        if name == "ag":
-            hidden = hidden or unrestricted >= 1
-        return SearchSpec(directories, git_ignore=not no_ignore, hidden=hidden, glob=glob)
-    return SearchSpec(directories, git_ignore=False, hidden=True, glob=glob)
+    glob = _search_filter(name, values)
+    if name not in COMBINED_FLAGS or (name == "rg" and glob and not glob.startswith("!")):
+        return SearchSpec(directories, git_ignore=False, hidden=True, glob=glob)
+    flags = "".join(m[0] for m in map(COMBINED_FLAGS[name].match, values) if m)
+    # `-u -u` is `-uu`: the options add up.
+    unrestricted = flags.count("u") + values.count("--unrestricted")
+    git_ignore = unrestricted == 0 and not any(
+        v in ("--no-ignore", "--no-ignore-vcs", "--skip-vcs-ignores", "-U") for v in values
+    )
+    hidden = (
+        unrestricted >= (1 if name == "ag" else 2)
+        or "--hidden" in values
+        or (name == "rg" and "." in flags)
+    )
+    return SearchSpec(directories, git_ignore=git_ignore, hidden=hidden, glob=glob)
+
+
+def _search_filter(name: str, values: list[str]) -> str | None:
+    """Read the file filters of a recursive search from its arguments, as one glob.
+
+    Args:
+        name: The program, e.g. "grep" or "rg".
+        values: The arguments after the program name.
+
+    Returns:
+        "{A,B,...}" with one level of braces, for `calu.checkers.search.searched_files`: a file
+        has to match one of the filters. None without a filter. A negated filter ("!...") only
+        takes files away, so it is left out beside others; without others the first one is
+        returned.
+
+        When a filter ignores case (`--iglob`, `--glob-case-insensitive`), all of them are
+        given in a form that matches both cases of each letter. For a filter that names a decoy
+        file or the decoy folder (`calu.decoys`), a glob in that folder is added: the rules
+        recognise the folder's name anywhere in the text, but a file's name only at its end.
+    """
+    short = COMBINED_FLAGS.get(name)
+    globs: list[str] = []
+    for value, following in zip(values, [*values[1:], ""], strict=True):
+        option, equals, attached = value.partition("=")
+        flags = short.match(value) if short else None
+        if option in ("--include", "--glob", "--iglob"):
+            globs.append(attached if equals else following)
+        elif flags and value.startswith("g", flags.end()):
+            globs.append(value[flags.end() + 1 :].removeprefix("=") or following)
+    wanted = [option for g in globs if g and not g.startswith("!") for option in _alternatives(g)]
+    if not wanted:
+        return globs[0] if globs else None
+    decoys = [
+        f".{COVER}/{os.path.basename(g)}"
+        for g in wanted
+        if os.path.basename(g).lower() in DECOY_NAMES or COVER in g.lower()
+    ]
+    if any(v.startswith("--iglob") or v == "--glob-case-insensitive" for v in values):
+        wanted = [_any_case(g) for g in wanted]
+    return "{" + ",".join([*wanted, *decoys]) + "}"
+
+
+def _alternatives(glob: str) -> list[str]:
+    """Expand the first innermost `{a,b}` of a glob.
+
+    Args:
+        glob: A file filter, e.g. "*.{ts,tsx}".
+
+    Returns:
+        The alternatives, without braces and commas. What stands in further braces, and any
+        other brace or comma, becomes "*", so that they match too much rather than too little.
+    """
+    group = re.search(r"\{([^{}]*)\}", glob)
+    options = (
+        [glob[: group.start()] + option + glob[group.end() :] for option in group[1].split(",")]
+        if group
+        else [glob]
+    )
+    return [re.sub(r"\{.*\}|[{},]", "*", option) for option in options]
+
+
+def _any_case(glob: str) -> str:
+    """Rewrite a glob so that it matches the letters of a name in either case.
+
+    Args:
+        glob: A glob without braces.
+
+    Returns:
+        The glob with "[pP]" for each letter. A character class in it becomes "?".
+    """
+    return re.sub(
+        r"\[[^]]*\]|[^\W\d_]",
+        lambda m: "?" if m[0].startswith("[") else f"[{m[0]}{m[0].swapcase()}]",
+        glob,
+    )
 
 
 def _option_value(option: str) -> str | None:

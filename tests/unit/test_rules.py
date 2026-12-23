@@ -1,19 +1,21 @@
 """The allow and deny lists: shell splitting, rule lists, their evaluation and the session."""
 
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
 
 from calu import asuser
-from calu.checkers import Step
+from calu.checkers import Step, search
 from calu.checkers.rules import (
     _DECOY_FILE,  # pyright: ignore[reportPrivateUsage]
     _DECOY_FILTER,  # pyright: ignore[reportPrivateUsage]
     Rules,
     parse_rules,
 )
-from calu.checkers.shell import parse_command
+from calu.checkers.shell import DECOY_NAMES, parse_command
 from calu.config import Config
 from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY, PROJECT_FILE
 from calu.launch import RunAs
@@ -786,8 +788,6 @@ def test_a_listing_that_takes_too_long_is_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """D168: a huge tree (`/`, a Windows drive under WSL) stalled a step for minutes."""
-    from calu.checkers import search
-
     for i in range(5):
         (tmp_path / f"d{i}").mkdir()
         (tmp_path / f"d{i}" / "f.txt").write_text("x\n", encoding="utf-8")
@@ -1424,3 +1424,139 @@ def test_a_linked_config_home_is_protected_under_both_names(
     for target in (link / "calu" / ".env", real / "calu" / ".env"):
         step = Step(tool_name="Read", tool_input={"file_path": str(target)}, cwd="")
         assert "built-in" in rules.evaluate(step).reason, target
+
+
+# ---------------------------------------------------------------- spellings of options
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("sed -i s/a/b/ CLAUDE.md", True),
+        ("sed -Ei s/a/b/ CLAUDE.md", True),
+        ("sed -ni.bak s/a/b/p CLAUDE.md", True),
+        ("sed --in-place=.bak s/a/b/ CLAUDE.md", True),
+        ("perl -pi -e s/a/b/ CLAUDE.md", True),
+        ("perl -0777pi.bak -e s/a/b/ CLAUDE.md", True),
+        ("perl -Mstrict -ne print CLAUDE.md", False),  # the `i` belongs to the module's name
+        ("perl -Ilib -ne print CLAUDE.md", False),
+        ("sed -e s/i/j/ CLAUDE.md", False),
+        ("sed -es/i/j/ CLAUDE.md", False),
+        ("sort -o CLAUDE.md in", True),
+        ("sort -uo CLAUDE.md in", True),
+        ("sort -to CLAUDE.md", False),  # the `o` is the field separator
+        ("sort -u CLAUDE.md", False),
+    ],
+)
+def test_combined_short_options_that_write_a_file(tmp_path: Path, command: str, asks: bool) -> None:
+    """`-i` and `-o` write also after other short options and with a backup suffix; the letter
+    inside another option's value does not."""
+    assert bool(default_rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask) is asks
+
+
+@pytest.mark.parametrize("option", ["-i", "-e", "-l", "-i{}", "-l5", "-n 5", "-I {}"])
+def test_xargs_options_do_not_hide_the_command(tmp_path: Path, option: str) -> None:
+    """`-i`, `-e` and `-l` of xargs take no separate value: the next word is the command."""
+    outcome = default_rules(tmp_path).evaluate(bash(f"ls | xargs {option} sudo cp {{}} /x"))
+    assert outcome.ask
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("grep -r --include='*.py' --include='.e*' KEY .", True),
+        ("grep -r --include='.e*' --include='*.py' KEY .", True),
+        ("grep -r --include='*.py' --include '.e*' KEY .", True),
+        ("grep -r --include='*.py' --include='*.md' KEY .", False),
+        ("rg -g '*.py' -g '*.pem' KEY .", True),
+        ("rg -g '*.pem' -g '*.py' KEY", True),
+        ("rg -g '*.py' '-g*.pem' KEY .", True),
+        ("rg -g '*.py' -g '*.md' KEY .", False),
+        ("rg -g '!docs' -g '*.py' KEY .", False),  # the negated one only takes files away
+        ("rg -g '!docs' -g '*.pem' KEY .", True),
+        ("rg -g '!docs' KEY .", False),  # and k.pem stays git-ignored
+        ("rg --no-ignore -g '!docs' KEY .", True),
+        ("rg --iglob '*.PEM' KEY .", True),
+        ("rg -g '*.py' --iglob='*.PEM' KEY .", True),
+        ("rg --glob-case-insensitive -g '*.PEM' KEY .", True),
+        ("rg --iglob '*.PY' KEY .", False),
+        ("rg --iglob '[J-L].{TXT,PEM}' KEY .", True),
+        ("rg -g '*.PEM' KEY .", False),
+        ("rg -g '*.{py,pem}' -g '*.md' KEY .", True),
+        ("rg -g '*.{py,md}' -g '*.txt' KEY .", False),
+        ("rg -ng '*.pem' KEY .", True),
+        ("rg -ng'*.py' KEY .", False),
+        # rg reads a file that a filter names although it is hidden or git-ignored.
+        ("rg -g '.e*' KEY .", True),
+        ("rg -u -g '.e*' KEY .", True),
+        ("rg --iglob .ENV KEY .", True),
+        ("rg -g '*' KEY .", True),
+        ("rg -g '!*.pem' KEY .", False),
+        # A decoy file that one of the filters names is asked about in both orders.
+        ("grep -r --include=settings.json --include='*.py' KEY .", True),
+        ("grep -r --include='*.py' --include=settings.json KEY .", True),
+        ("grep -r --include='*.py' --include='*.json' KEY .", False),
+        ("rg --iglob SETTINGS.JSON KEY .", True),
+        ("rg -g SETTINGS.JSON KEY .", False),
+        (f"rg --iglob '{DIRECTORY}/**' KEY .", True),
+    ],
+)
+def test_every_filter_of_a_search_counts(tmp_path: Path, command: str, asks: bool) -> None:
+    """A search reads the files of all its filters. In rg a filter also reaches files that are
+    hidden or that git ignores.
+
+    Runs `git init` in a temporary directory."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text(".env\nk.pem\n", encoding="utf-8")
+    for name in (".env", "k.pem", "a.py", PROJECT_DECOY):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("KEY=1\n", encoding="utf-8")
+    outcome = default_rules(tmp_path).evaluate(bash(command, str(tmp_path)))
+    assert bool(outcome.ask) is asks, outcome.ask
+    assert set(DECOY_NAMES) == {PROJECT_FILE, HOME_FILE}
+
+
+def test_a_search_with_many_filters_lists_the_tree_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time limit holds for one listing, and each path adds its notes for the checker, so
+    the number of filters must not change either."""
+    listed: list[Path] = []
+
+    def counted(directory: Path, *args: Any, **options: Any) -> search.SearchedFiles:
+        listed.append(directory)
+        return search.searched_files(directory, *args, **options)
+
+    monkeypatch.setattr("calu.checkers.rules.searched_files", counted)
+    rules = default_rules(tmp_path)
+    one = rules.evaluate(bash("grep -r --include='*.ts' KEY .", str(tmp_path)))
+    many = "grep -r --include='*.ts' --include='*.tsx' --include='*.js' KEY ."
+    assert rules.evaluate(bash(many, str(tmp_path))).notes == one.notes
+    assert listed.count(tmp_path) == 2, "once for each of the two commands"
+
+
+@pytest.mark.parametrize(
+    ("options", "asks"),
+    [
+        ("-u", False),  # one `-u` still skips hidden files
+        ("--unrestricted", False),
+        ("-nu", False),
+        ("-uu", True),
+        ("-u -u", True),
+        ("-u --unrestricted", True),
+        ("--unrestricted --unrestricted", True),
+        ("-nuu", True),
+        ("-uui", True),
+        ("-nu -iu", True),
+        ("-uuC 3", True),
+        ("-u -tu", False),  # the second `u` is the file type
+        ("-u -ruu", False),  # the replacement text
+        ("-n.", True),
+        ("-r.", False),
+    ],
+)
+def test_every_u_of_rg_counts(tmp_path: Path, options: str, asks: bool) -> None:
+    """The `-u` options of rg add up, also inside combined short options."""
+    (tmp_path / ".env").write_text("KEY=1\n", encoding="utf-8")
+    outcome = default_rules(tmp_path).evaluate(bash(f"rg {options} KEY .", str(tmp_path)))
+    assert bool(outcome.ask) is asks, outcome.ask
