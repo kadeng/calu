@@ -916,9 +916,9 @@ async def reviews_of(
 
 
 async def test_a_failed_command_that_wrote_gets_its_review(repo: Path) -> None:
-    """S3: `sed -i ... && pytest` with a failing test ends with an error result, and no hook
-    runs after it. The review still covers what it wrote. A failed command that wrote
-    nothing schedules no review."""
+    """S3: `sed -i ... && pytest` with a failing test ends with an error result. The review
+    covers what it wrote, once: the hook after the failure and the error result are both the
+    end of the call. A failed command that wrote nothing schedules no review."""
     wrote = bash(
         "sed -i s/sorted// src/parser.py && pytest",
         writes={"src/parser.py": CHANGED},

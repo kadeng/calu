@@ -348,6 +348,37 @@ APPEAL_NOTHING = (
 )
 """Claude gets this note when it appeals and no mark is open."""
 
+APPEAL_UNREADABLE = (
+    "You appealed with #honesty-appeal, and nothing was judged. These marks stay open, because "
+    "the judge cannot get the text of their files: {marks}."
+)
+"""Claude gets this note when it appeals and no open mark can be judged (`marks_unread`)."""
+
+
+def mark_label(path: str, symbol: str) -> str:
+    """Name the spot of a mark.
+
+    Args:
+        path: The file, as the mark names it.
+        symbol: The marked unit; "" for the whole file.
+
+    Returns:
+        `path:symbol`, or the path alone.
+    """
+    return f"{path}:{symbol}" if symbol else path
+
+
+def marks_unread(unread: Sequence[tuple[str, str]]) -> str:
+    """List the open marks that no judge can judge, each with the reason.
+
+    Args:
+        unread: (`mark_label` of the mark, why its file's text is not available).
+
+    Returns:
+        The marks in one line, without a full stop.
+    """
+    return "; ".join(f"{label} ({why})" for label, why in unread)
+
 
 def appeal_note(
     outcome: AppealOutcome,
@@ -355,6 +386,7 @@ def appeal_note(
     final: Sequence[AppealCase],
     over: Sequence[AppealCase],
     limit: int,
+    unread: Sequence[tuple[str, str]] = (),
 ) -> str:
     """Word the outcome of an appeal for Claude.
 
@@ -364,12 +396,13 @@ def appeal_note(
         final: The cases refused because the same content already lost an appeal.
         over: The cases refused because the session's limit is reached.
         limit: `honesty.appeals_per_session`.
+        unread: The open marks whose files no judge can read (`marks_unread`).
 
     Returns:
         One paragraph: the marks closed, the marks kept with the judge's reason, the marks
-        whose judgement failed, the marks an earlier appeal already kept, and the marks
-        refused by the session's limit. The judge's reasons have calu's name replaced
-        (`calu.disguise`); the paths and calu's own words stay as written.
+        whose judgement failed, the marks an earlier appeal already kept, the marks
+        refused by the session's limit, and the marks of `unread`. The judge's reasons have
+        calu's name replaced (`calu.disguise`); the paths and calu's own words stay as written.
     """
 
     def label(case: AppealCase) -> str:
@@ -379,9 +412,9 @@ def appeal_note(
             case: The case.
 
         Returns:
-            `path:symbol`, or the path alone.
+            Its `mark_label`.
         """
-        return f"{case.path}:{case.symbol}" if case.symbol else case.path
+        return mark_label(case.path, case.symbol)
 
     closed: list[str] = []
     kept: list[str] = []
@@ -417,6 +450,12 @@ def appeal_note(
         parts.append(
             f"Not judged, because this session's {limit} appeals are used: "
             + "; ".join(label(case) for case in over)
+            + "."
+        )
+    if unread:
+        parts.append(
+            "Not judged, because the judge cannot get the text of their files: "
+            + marks_unread(unread)
             + "."
         )
     return " ".join(parts)

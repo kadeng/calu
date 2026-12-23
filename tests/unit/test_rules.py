@@ -698,6 +698,31 @@ def test_designsync_uploads_meet_the_read_deny_list(tmp_path: Path) -> None:
     assert not rules.evaluate(sync({"method": "list_projects"})).ask
 
 
+def test_an_upload_of_more_files_than_the_rules_can_list_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checker learns that a protected file may be among those not looked at. A protected
+    file that was found asks as before, without the note."""
+    from calu.checkers import search
+
+    found: list[Path] = [tmp_path / "a.html"]
+    monkeypatch.setattr(
+        "calu.checkers.rules.searched_files",
+        lambda *_args, **_options: search.SearchedFiles(found, complete=False),
+    )
+    step = Step(
+        tool_name="DesignSync",
+        tool_input={"method": "finalize_plan", "localDir": "."},
+        cwd=str(tmp_path),
+    )
+    outcome = default_rules(tmp_path).evaluate(step)
+    assert not outcome.ask and not outcome.allowed
+    assert ["too many files" in note for note in outcome.notes] == [True]
+    found.append(tmp_path / "server.pem")
+    outcome = default_rules(tmp_path).evaluate(step)
+    assert outcome.ask and not outcome.notes
+
+
 def test_discarding_a_worktrees_changes_asks(tmp_path: Path) -> None:
     """D165: like `git reset --hard`, `ExitWorktree(remove, discard_changes)` loses work."""
     rules = default_rules(tmp_path)

@@ -2855,16 +2855,24 @@ async def command_edit_turns(session: Session, rec: Recorder, wait_for: str) -> 
         await session.stop()
 
 
-async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path):
+@pytest.mark.parametrize("ends", [{}, {"fails": "after-writes"}], ids=["succeeds", "fails"])
+async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path, ends: dict[str, Any]):
     """With `changes.check_command_edits`, the file a `sed` rewrote goes to the checkers of
-    edits after the command. The honesty checker finds it honest, so it is verified and not
+    edits after the command, also when the command then failed (`sed -i ... && pytest`). The
+    honesty checker finds it honest, so it is verified and not
     unreviewed any more; the code that uses the unit whose doc comment changed is to judge
     again. Claude gets no remark, and nobody is asked."""
     with_caller(repo)
     session, rec, _store = await session_on(
         repo,
         [
-            [bash("sed -i s/sorted./x/ src/parser.py", writes={"src/parser.py": CHANGED_DOC})],
+            [
+                bash(
+                    "sed -i s/sorted./x/ src/parser.py",
+                    writes={"src/parser.py": CHANGED_DOC},
+                    **ends,
+                )
+            ],
             [bash("ls")],
         ],
         mode="track",

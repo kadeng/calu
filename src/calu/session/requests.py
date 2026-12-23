@@ -118,8 +118,11 @@ async def review_write_set(session: Session, step: Step) -> str:
     # The command has run and its change stands or was undone: the honesty state follows
     # before the agent goes on.
     await honesty_gate._apply_honesty(session, step.tool_use_id or "", ok=True)
-    # The files the command changed are checked like edits, next to Claude's next step.
-    events._spawn(session, partial(found_changes._check_command_edits, session), step)
+    # The files the command changed are checked like edits, next to Claude's next step. The
+    # check takes the state from before the command along: the result of a failed command
+    # drops what is still kept of it (`_apply_honesty`), and may arrive before the check runs.
+    before = found_changes._take_state_before(session, step.tool_use_id or "")
+    events._spawn(session, partial(found_changes._check_command_edits, session, before), step)
     return note
 
 

@@ -27,6 +27,7 @@ helpers), because a checker treats calu's own lines and the user's words as auth
 import difflib
 import json
 import re
+import stat
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +57,13 @@ MAX_CHARS = 200_000
 """Upper bound for a rendered command, diff or tool input; longer text is cut, which makes the
 step one a checker cannot approve (`render_step_cut`). An ordinary new file of a thousand lines
 fits; the limit keeps one step from filling a checker's context window."""
+
+UNREADABLE_BEFORE = (
+    "The file exists, and its present content cannot be read as UTF-8 text. This write replaces "
+    "all of it; the diff shows only the new content."
+)
+"""What a checker reads in place of "The file is new (or empty)." when a whole-file write
+replaces content that the diff cannot show."""
 
 OUTSIDE = " (OUTSIDE THE WORKSPACE)"
 """Suffix of a displayed path that is not inside the workspace (`_display_path`)."""
@@ -211,6 +219,23 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def _has_content(path: Path) -> bool:
+    """Tell whether a path is a regular file that is not empty (opens nothing).
+
+    Args:
+        path: The file; a symbolic link is followed.
+
+    Returns:
+        True if it is; False for an empty or missing file, for anything else than a regular
+        file, and if the path cannot be looked at.
+    """
+    try:
+        found = path.stat()
+    except OSError:
+        return False
+    return stat.S_ISREG(found.st_mode) and found.st_size > 0
+
+
 def _unified_diff(before: str, after: str, label: str) -> str:
     """Return a unified diff (3 lines of context) between two texts.
 
@@ -301,7 +326,8 @@ def _edited_contents(step: Step, file_path: Path) -> tuple[str, str] | None:
     an edit produces (design section 4.2). A whole-file write carrying `Step.prior_text` uses
     that text without reading disk. For an existing file that cannot be read as UTF-8, partial
     edits return None rather than treating the unreadable file as empty; a whole-file write
-    returns "" as the current content, as for a missing file.
+    returns "" as the current content, as for a missing file (`render_step_cut` then says that
+    existing content is replaced).
 
     Args:
         step: The tool call.
@@ -515,7 +541,8 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
         if contents is not None:
             before, after = contents
             if not before:
-                lines.append("The file is new (or empty).")
+                hidden = step.prior_text is None and _has_content(resolved)
+                lines.append(UNREADABLE_BEFORE if hidden else "The file is new (or empty).")
             # The diff's file label is a short form; the line "File:" above holds the name.
             diff = _unified_diff(before, after, inline(shown_path, 1000).replace(" ", "_"))
             unseen = block("Diff:", "diff", diff, "diff")

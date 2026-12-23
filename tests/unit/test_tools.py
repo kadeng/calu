@@ -242,6 +242,20 @@ async def test_changed_files_attributes_a_change_to_the_step_that_was_running(tm
     assert "src/new.py" in only_new and "app.py" not in only_new
 
 
+async def test_a_long_session_names_the_oldest_step_it_still_knows(tmp_path: Path):
+    """The session keeps only its recent steps. Both tools say where their knowledge begins,
+    for the whole session and for a step that is no longer kept."""
+    root = project(tmp_path)
+    kept = StepTime(seq=301, tool_name="Edit", started_at=datetime.now(UTC) - timedelta(minutes=1))
+    told = await call_tool(root, "step_times", {}, times=[kept])
+    assert told.startswith("1 steps since step 301 (Edit), the oldest step kept;")
+    begins = "the start of step 301 (Edit), the oldest step kept: earlier changes are not listed"
+    for since in (0, 100):
+        assert begins in await call_tool(root, "changed_files", {"since_step": since}, times=[kept])
+    asked = await call_tool(root, "changed_files", {"since_step": 301}, times=[kept])
+    assert "(the start of step 301 (Edit))" in asked
+
+
 async def test_changed_files_needs_a_step_to_compare_with(tmp_path: Path):
     answer = await call_tool(project(tmp_path), "changed_files", {}, times=[])
     assert "nothing to attribute" in answer

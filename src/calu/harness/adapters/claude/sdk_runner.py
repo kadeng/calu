@@ -191,10 +191,10 @@ the replay. An image can be several megabytes, so beyond this number the images 
 pending text are dropped (the text itself stays pending); its `UserInput` then has no images.
 Claude Code has received the images already in any case (`send`)."""
 REVIEW_HOOK_TIMEOUT_S = 24 * 3600
-"""Timeout of three hooks: the PostToolUse hook for `Agent` and `Task` and the SubagentStop
-hook, which review a subagent's result, and the PostToolUse hook for Bash, which reviews what
-the command wrote. Each may wait for a human, because an escalated result is decided inside
-the hook."""
+"""Timeout of the hooks that review: the PostToolUse hook for `Agent` and `Task` and the
+SubagentStop hook, which review a subagent's result, and the PostToolUse and PostToolUseFailure
+hooks for Bash, which review what the command wrote. Each may wait for a human, because an
+escalated result is decided inside the hook."""
 
 
 def fork_turn(fork: Fork | None) -> str:
@@ -1238,7 +1238,11 @@ class SdkRunner:
         async def post_command(
             input_data: Any, tool_use_id: str | None, context: Any
         ) -> dict[str, Any]:
-            """PostToolUse hook for Bash: review what the command wrote (agent/records/PLAN.md D31).
+            """PostToolUse and PostToolUseFailure hook for Bash: review what the command wrote.
+
+            Claude Code calls PostToolUse only after a command that succeeded. A command that
+            failed may have written files before (`sed -i ... && pytest`), so its hook does the
+            same (agent/records/PLAN.md D31, D365). A call that was denied calls neither.
 
             Claude waits while this runs, so the review may measure the write set, ask a checker
             and even wait for a human; the matcher therefore gets `REVIEW_HOOK_TIMEOUT_S`. A
@@ -1474,6 +1478,13 @@ class SdkRunner:
                         hooks=[post_edit],  # type: ignore[list-item]
                         timeout=HOOK_TIMEOUT_S,
                     ),
+                ],
+                "PostToolUseFailure": [
+                    HookMatcher(
+                        matcher="Bash",
+                        hooks=[post_command],  # type: ignore[list-item]
+                        timeout=REVIEW_HOOK_TIMEOUT_S,
+                    )
                 ],
                 "SubagentStop": [
                     HookMatcher(

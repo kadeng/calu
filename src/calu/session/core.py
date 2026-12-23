@@ -380,9 +380,9 @@ class Session:
         self._contents_before: dict[str, dict[Path, dict[str, str]]] = {}
         """Tool call id of a shell command -> checkout root -> the files of that checkout of
         the command when its check began, each with the SHA-256 of its content
-        (`_contents_now`). The command's end reads it (`_apply_honesty`) and takes it
-        (`_check_command_edits`). At most `COMMAND_EDIT_CALLS` entries are kept; the oldest
-        goes first."""
+        (`_contents_now`). The command's end reads it (`_apply_honesty`) and takes it for
+        the check of the changed files (`_take_state_before`). At most `COMMAND_EDIT_CALLS`
+        entries are kept; the oldest goes first."""
         self._edit_before: dict[str, tuple[Path, str, str | None]] = {}
         """Tool call id of an edit of the edit tools while `changes.check_edits` is "after"
         -> its file, the file's text before the edit, and the agent that made the call,
@@ -476,10 +476,10 @@ class Session:
         the honesty state leave it out (`_excluded_of`)."""
         self._appeal_running = False
         """Whether an appeal has not ended yet."""
-        self._appeal_nothing_told = False
-        """Whether the main agent was told that it appealed with no mark open
-        (`APPEAL_NOTHING`) since the last appeal that had a mark to judge. `_appeal` sends
-        that note once. It stays silent at later markers until an appeal with marks runs."""
+        self._appeal_nothing_told = ""
+        """The note the main agent got last because its appeal had no mark to judge
+        (`APPEAL_NOTHING`, `APPEAL_UNREADABLE`), "" since an appeal had one. `_appeal` does not
+        send the same note twice in a row."""
         self.pause = Pause(partial(events._emit_safely, self))
         """The user's pause (`pause.set`): approved checked calls wait while it lasts
         (`calu.pause`); it outlives runs."""

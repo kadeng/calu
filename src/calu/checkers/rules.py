@@ -775,6 +775,11 @@ class Rules:
                         f"{call.name} may upload any file of `{self.display(path)}`, which holds "
                         f"{shown} -- files the read deny list protects."
                     )
+                elif not listed.complete:
+                    outcome.notes.append(
+                        f"`{self.display(path)}` holds too many files to check each against the "
+                        f"read deny list; decide whether {call.name} may upload them."
+                    )
         return outcome
 
     def _recursive_search_allowed(self, used: ShellPath, outcome: RuleOutcome) -> bool:

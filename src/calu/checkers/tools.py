@@ -477,13 +477,17 @@ class CodeTools:
 
         Returns:
             One line per step: its number, tool, local and UTC time, how long it took and what
-            the checker of that step said it does.
+            the checker of that step said it does. The first line counts the steps and names
+            the oldest one if earlier steps are no longer kept.
         """
         steps = list(self.times() if self.times else ())
         if not steps:
             return "no steps have run in this session yet"
         shown = steps[-max(1, min(limit, MAX_STEPS)) :]
-        lines = [f"{len(steps)} steps so far; the last {len(shown)}, oldest first:"]
+        begin = "so far"
+        if steps[0].seq > 1:
+            begin = f"since {steps[0].label()}, the oldest step kept"
+        lines = [f"{len(steps)} steps {begin}; the last {len(shown)}, oldest first:"]
         for step in shown:
             took = (
                 f"{(step.finished_at - step.started_at).total_seconds():.1f} s"
@@ -515,6 +519,8 @@ class CodeTools:
 
         Args:
             since_step: Report changes from the start of that step on; 0 means the whole session.
+                In a long session only the recent steps are kept: then the report begins at the
+                oldest step kept, and its first line names that step.
             path_glob: Only paths matching this glob, e.g. "src/**/*.py".
             limit: Maximum number of paths to report, oldest change first, at most 200. A
                 limit below 1 reports one path.
@@ -1044,12 +1050,15 @@ def _step_label(steps: Sequence[StepTime], since_step: int) -> str:
         since_step: The requested sequence number, or 0.
 
     Returns:
-        The step's label, or "the session" for 0 and for a number that is not among `steps`.
-        `_since` then means the start of the oldest kept step.
+        The step's label. For 0 and for a number that is not among `steps`, for which `_since`
+        returns the start of the oldest kept step: "the session" if that is step 1, else that
+        step's label with the words that it is the oldest one kept.
     """
     for step in steps:
         if since_step > 0 and step.seq == since_step:
             return step.label()
+    if steps and steps[0].seq > 1:
+        return f"{steps[0].label()}, the oldest step kept: earlier changes are not listed"
     return "the session"
 
 

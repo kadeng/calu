@@ -37,8 +37,8 @@ Each user message starts the next scripted turn; when the script is exhausted, t
     {"tool": "Bash", "writes": {...},                 ... the approved call writes those files
      "fails": "after-writes"}                         and then fails, as `sed -i ... && pytest`
                                                       with a failing test does: an error
-                                                      result, and no hook after the call
-                                                      (`tool_succeeded`, `review_write_set`)
+                                                      result; a failed Bash call is reviewed
+                                                      too (`review_write_set`)
     {"tool": "Bash", "input": {...}, "duration": 2}   ... the approved call takes that many
                                                       seconds; an interrupt during them ends it
                                                       with an error result and writes nothing
@@ -887,7 +887,8 @@ class FakeRunner:
         A scripted command stands in this way for one that edits files
         (`sed -i`, a formatter, a script). After an allowed call that neither
         fails nor is interrupted, it calls `gate.tool_succeeded` and `gate.review_write_set`,
-        as the PostToolUse hook does. That review may undo a change. A note the review
+        as the PostToolUse hook does; after a Bash call that fails, `gate.review_write_set`,
+        as the PostToolUseFailure hook does. That review may undo a change. A note the review
         returns is sent as `UserInput` with the source `NOT_FROM_USER`.
 
         Args:
@@ -916,6 +917,8 @@ class FakeRunner:
             if action["fails"] == "after-writes":
                 _write_files(cwd, action.get("writes") or {})
             content, is_error = str(action.get("result", "The tool call failed.")), True
+            if name == "Bash":  # as the PostToolUseFailure hook does
+                note = await gate.review_write_set(step)
         elif allowed and action.get("duration") and await self._cut_short(action["duration"]):
             content, is_error = INTERRUPTED_TOOL_RESULT, True
         elif allowed:
