@@ -4031,20 +4031,22 @@ class CaluApp(App[None]):
         Args:
             command: The command a choice runs, with the value as its argument.
             values: Per value: the argument, the name shown and a line of help.
-            now: The argument of the present value; None or an unknown one marks none.
+            now: The argument of the present value. One that `values` does not have (a custom
+                level, plan mode, or None: not known) gets an entry that does nothing.
             hint: The text in the empty search field.
         """
-        self.search_commands(
-            [
-                (
-                    f"{name}  (now)" if value == now else name,
-                    partial(self.run_command, command, value),
-                    text,
-                )
-                for value, name, text in sorted(values, key=lambda entry: entry[0] != now)
-            ],
-            placeholder=hint,
-        )
+        entries: list[tuple[str, Callable[[], None], str]] = [
+            (
+                f"{name}  (now)" if value == now else name,
+                partial(self.run_command, command, value),
+                text,
+            )
+            for value, name, text in sorted(values, key=lambda entry: entry[0] != now)
+        ]
+        if all(value != now for value, _, _ in values):
+            stays = "stays unless you choose another entry"
+            entries.insert(0, (f"{now or 'not known'}  (now)", lambda: None, stays))
+        self.search_commands(entries, placeholder=hint)
 
     def _cmd_level(self, rest: str) -> None:
         """Set the supervision level, or list the levels (`/level [name]`).

@@ -29,6 +29,7 @@ pytest.importorskip("textual")
 
 from textual.app import SuspendNotSupported
 
+from calu.config import AutoEscalate
 from calu.protocol.client import RequestFailed
 from calu.protocol.messages import CLOSE_FELL_BEHIND, CLOSE_TOKEN_REVOKED
 from calu.tui import render, scenarios, start
@@ -1135,6 +1136,22 @@ async def test_enter_on_a_list_that_just_opened_keeps_the_present_value(command:
         await run.press("enter")
         await run.pilot.pause(0.2)
         assert chosen == [(command, now)]
+
+
+async def test_enter_keeps_a_level_or_mode_that_the_list_does_not_offer() -> None:
+    """A custom level and plan mode are on no list: its first entry was then another value."""
+    async with running("simple_turn") as run:
+        run.app.model.auto_escalate = AutoEscalate(commands=True)
+        run.app.model.permission_mode = "plan"
+        chosen: list[tuple[str, str]] = []
+        open_list = run.app.run_command
+        run.app.run_command = lambda *words: chosen.append(words)  # type: ignore[method-assign]
+        for command in ("level", "mode"):
+            open_list(command)
+            await run.pilot.pause(0.3)
+            await run.press("enter")
+            await run.pilot.pause(0.2)
+        assert chosen == []
 
 
 async def test_the_level_without_checkers_needs_a_yes() -> None:
