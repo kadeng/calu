@@ -752,6 +752,10 @@ async def test_a_file_content_is_trusted_by_hash_on_the_command_line(project, ca
     said = capsys.readouterr().out
     assert "trusted file contents (" in said and sha[:12] in said and "gen.py" in said
 
+    # `calu honesty trusted` prints the first 12 digits.
+    assert await run(["honesty", "untrust", "--file", sha[:12]]) == 0
+    assert await run(["honesty", "trust", "--file", "gen.py"]) == 0
+    capsys.readouterr()
     assert await run(["honesty", "untrust", "--file", "gen.py"]) == 0
     assert "1 trusted file content(s) removed" in capsys.readouterr().out
     assert await run(["honesty", "untrust", "--file", sha]) == 1

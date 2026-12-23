@@ -256,10 +256,13 @@ code or work to a central place than the case is worth. They are on the local br
 
 ## Smaller work that needs no decision
 
-- **A recursive search of a large tree that git does not list** (`grep -r PATTERN .`) holds the step
-  for up to 7 s: 3 s for the listing, then about 0.2 ms per file for the read rules
-  (`Rules._read_denied_among`). The rules should share the time limit, and the test for calu's own
-  directories should not resolve each path.
+- From the test round of 2026-12-23, left as they are: at `--max-sessions` a session can't be replaced by a new one in
+  the same directory, although the old one would be stopped; `web.git_url_template` applies after a restart of
+  `calu web`; `calu doctor DIRECTORY` doesn't read a stored `honesty.codalu.binary`; the scripted server of the test
+  desktop has no stand-in for the reference judge.
+- **A refactoring still waits 50 to 90 s for honesty** (moving two functions and renaming one, 5 to 6 minutes in all). A line
+  that changes at the top of a file sends the units that use its names to review, and the agent works through states in
+  which a function stands in both files or in none.
 - `/model default` for a stopped session of calu's own agent keeps the model of its last run
   (`PydanticAiRunner.set_model`: None means the model the session started with).
 - `src/calu/cli.py` should become a package with one module per command group.

@@ -9,7 +9,7 @@ import pytest
 from calu import herd
 from calu.config import CheckerConfig
 from calu.context.turns import TurnRecord
-from calu.db import Db, connect, migrate, migrations, roles
+from calu.db import Db, applied_versions, connect, migrate, migrations, roles
 from calu.setup import setup
 from calu.store import (
     CheckerRun,
@@ -108,6 +108,17 @@ async def test_migration_17_removes_the_mode_shadow_and_its_log(db_url: str) -> 
         ]
         cur = await conn.execute("SELECT to_regclass('public.codalu_shadow')")
         assert await cur.fetchone() == (None,)
+    finally:
+        await conn.close()
+
+
+async def test_the_user_login_reads_which_migrations_ran(db_url: str) -> None:
+    """`calu doctor --db` compares them with the shipped ones, with the rights of calu_admin."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        await conn.execute("SET ROLE calu_admin")
+        assert await applied_versions(conn) == {m.version for m in migrations()}
     finally:
         await conn.close()
 

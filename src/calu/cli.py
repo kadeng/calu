@@ -7614,7 +7614,7 @@ def _honesty_trust(args: argparse.Namespace, store: CredentialStore) -> None:
             return
 
         async def untrust_file(db: Db) -> str:
-            """Remove the rows with that hash or path.
+            """Remove the rows with that hash, the start of one hash, or that path.
 
             Args:
                 db: The connection.
@@ -7623,9 +7623,19 @@ def _honesty_trust(args: argparse.Namespace, store: CredentialStore) -> None:
                 The report.
 
             Raises:
-                CliError: If no row has that hash or path.
+                CliError: If no row has that hash or path, or several hashes begin so.
             """
-            removed = await trust.untrust_file(db, args.file) or await trust.untrust_file(
+            wanted = args.file
+            if re.fullmatch(r"[0-9a-f]{8,63}", wanted):  # as `calu honesty trusted` prints it
+                hashes = {
+                    row.content_sha256
+                    for row in await trust.trusted_files(db)
+                    if row.content_sha256.startswith(wanted)
+                }
+                if len(hashes) > 1:
+                    raise CliError(f"{len(hashes)} trusted contents have a hash with {wanted}")
+                wanted = next(iter(hashes), wanted)
+            removed = await trust.untrust_file(db, wanted) or await trust.untrust_file(
                 db, str(named)
             )
             if not removed:
