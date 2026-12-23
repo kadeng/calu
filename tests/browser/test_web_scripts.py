@@ -405,3 +405,40 @@ async def test_a_numbered_list_keeps_its_numbers_across_blank_lines_and_code(
         ["OL", 3, 2],
         ["UL", None, 1],
     ]
+
+
+async def test_the_arc_page_shows_bidirectional_controls_as_signs(page: Any, base: str) -> None:
+    """The page drew a line of a channel in another order than it was written."""
+    line = {"at": "2026-12-23T10:00:00+00:00", "sender": "conv-a", "nick": "back\u202eend"}
+    snapshot = {
+        "enabled": True,
+        "channel": "#dev",
+        "topic": "to\u2066pic",
+        "channels": [{"name": "#dev", "unread": 0}],
+        "messages": [
+            {**line, "id": 1, "kind": "say", "to": "", "text": "\u202eabc"},
+            {**line, "id": 2, "kind": "join", "to": "", "text": "\u202djoined"},
+        ],
+        "members": [
+            {
+                "nick": "a\u200fb",
+                "kind": "agent",
+                "state": "idle",
+                "where": "/w\u202e",
+                "wake": "all",
+            }
+        ],
+    }
+
+    async def answer(route: Any) -> None:
+        """Answer the page's poll with the snapshot."""
+        await route.fulfill(json=snapshot)
+
+    await page.route("**/api/arc*", answer)
+    await page.goto(f"{base}/arc/dev")
+    await page.wait_for_selector("#arc-messages li")
+    messages = await page.locator("#arc-messages li").all_text_contents()
+    assert messages[0].endswith("<back⟦RLO⟧end> ⟦RLO⟧abc")
+    assert messages[1].endswith("* back⟦RLO⟧end ⟦LRO⟧joined")
+    assert await page.text_content("#arc-topic") == "#dev: to⟦LRI⟧pic"
+    assert await page.text_content("#arc-members") == "a⟦RLM⟧b idle/w⟦RLO⟧ · wake all"

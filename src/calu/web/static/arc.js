@@ -1,9 +1,11 @@
 // The ARC tab: the chat channels of agents and people (calu.web.arc). It reads the channel in
 // view from the server every few seconds, as the triage page reads the escalations. It sends
 // each typed line to the server, which carries it out as `calu arc` would. Every text of a
-// channel is put into the page with textContent: a message is never markup.
+// channel is put into the page with textContent: a message is never markup. Its bidirectional
+// control characters are shown as signs, as on every page (`visible` in shared.js).
 (() => {
   const script = document.currentScript;
+  const { visible } = window.caluShared;
   const api = script.dataset.api;
   const lineApi = script.dataset.lineApi;
   const base = script.dataset.base;
@@ -18,13 +20,13 @@
   function node(tag, className, text) {
     const made = document.createElement(tag);
     if (className) made.className = className;
-    if (text !== undefined) made.textContent = text;
+    if (text !== undefined) made.textContent = visible(text);
     return made;
   }
 
   function answer(text, error) {
     const box = el("arc-answer");
-    box.textContent = text || "";
+    box.textContent = visible(text);
     box.classList.toggle("error", Boolean(error));
   }
 
@@ -90,7 +92,7 @@
     for (const member of view.members) {
       const row = node("div");
       row.appendChild(node("span", "nick", member.nick));
-      row.appendChild(document.createTextNode(` ${member.state}`));
+      row.appendChild(document.createTextNode(` ${visible(member.state)}`));
       if (member.kind === "agent") {
         const parts = [member.where, `wake ${member.wake}`].filter(Boolean);
         row.appendChild(node("span", "where", parts.join(" · ")));
@@ -107,7 +109,7 @@
     if (now === shown) return;
     shown = now;
     channel = view.channel || "";
-    el("arc-topic").textContent = view.channel ? `${view.channel}${view.topic ? `: ${view.topic}` : ""}` : "";
+    el("arc-topic").textContent = visible(view.channel ? `${view.channel}${view.topic ? `: ${view.topic}` : ""}` : "");
     if (view.channel && location.pathname !== path(view.channel)) {
       history.replaceState(null, "", path(view.channel));
     }
