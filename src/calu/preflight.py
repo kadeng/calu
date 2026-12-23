@@ -12,6 +12,7 @@ which the runner does not start a session at all
 
 import os
 import shutil
+import stat
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +45,15 @@ SANDBOX_ENTRY_REMEDY = (
     "with claude.setting_sources."
 )
 """What to do about a settings file's sandbox entries; the same in the warning and the refusal."""
+
+
+OTHER_ROLE_COSTS = {
+    "honesty reviewer": "the honesty review verifies no code",
+    "honesty appeal judge": "appeals against honesty marks are not judged",
+    "trace redaction agent": "the session trace holds a note in place of each withheld block",
+}
+"""What a missing key costs for the roles of `configured_models` that are neither checkers nor
+write context for them (`key_warnings`)."""
 
 
 def configured_models(config: Config) -> dict[str, str]:
@@ -99,8 +109,9 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
         environ: The environment to inspect; None uses `os.environ`.
 
     Returns:
-        One warning per provider with a missing key, naming the variable, the affected roles
-        and the env file to put the key in. Empty if all keys are present.
+        One warning per provider with a missing key, naming the variable, the affected roles,
+        the env file to put the key in and what does not work until then. Empty if all keys
+        are present.
     """
     env = os.environ if environ is None else environ
     roles_by_provider: dict[str, list[str]] = {}
@@ -116,6 +127,7 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
         # What a missing key costs depends on the role. A checker that cannot answer escalates
         # its step. A narrator or a summarizer that cannot answer only leaves the checkers with
         # less context, so "every check ... escalates" is said for the checkers alone.
+        # `OTHER_ROLE_COSTS` has the remaining roles.
         # The roles are already named in the sentence above, so the consequence does not
         # repeat them; it names the narrator and the summarizer by what they produce.
         produces = {"narrator": "the narration", "summarizer": "the folded summary"}
@@ -127,6 +139,7 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
             subject = " and ".join(missing)
             verb = "stays" if len(missing) == 1 else "stay"
             consequence.append(f"{subject} {verb} empty, so the checkers see less context")
+        consequence += [cost for role, cost in OTHER_ROLE_COSTS.items() if role in roles]
         warnings.append(
             f"{' or '.join(keys)} is not set, but {prefix!r} models are configured for: "
             f"{', '.join(sorted(roles))}. Put the key in {user_env_file()} or in calu's "
@@ -472,8 +485,8 @@ class LoginProtection:
     """Names of the credential store's entries stored without a password; None if the store
     could not be read or holds no `user` entry (nothing is known then)."""
     published: bool | None = None
-    """Whether the password of `calu_admin` is published with the place file, in it or in the
-    login file next to it (`published_admin_login`); None if not checked."""
+    """Whether a user other than root can read the password of `calu_admin`, in the place file or
+    in the login file next to it (`published_admin_login`); None if not checked."""
 
     def met(self) -> bool:
         """Tell whether the recommendation of requirement 42 is known to be met.
@@ -500,11 +513,12 @@ def published_admin_login(path: Path | None = None) -> bool:
         path: The place file; None is `calu.db.place.default_path()`.
 
     Returns:
-        True if a trusted place file exists and a password of `calu_admin` goes with it. That
-        password is then readable by the users the file is shared with: the user who ran
+        True if a trusted place file exists, a password of `calu_admin` goes with it, and the
+        file with the password is shared with a user other than root: the user who ran
         `sudo calu setup`, or every user for a place file of before D279. False if the place
-        file is missing, cannot be trusted (no client reads it then) or has no password, or
-        if this process may not read the login file.
+        file is missing, cannot be trusted (no client reads it then) or has no password, if
+        this process may not read the login file, or if only root can read it (`calu setup`
+        by root without `sudo`).
     """
     from calu.db import place  # imported here: `calu.db` loads psycopg
 
@@ -512,7 +526,15 @@ def published_admin_login(path: Path | None = None) -> bool:
         shared = place.read(path)
     except place.PlaceError:
         return False
-    return bool(getattr(shared.auth, "password", ""))
+    if not getattr(shared.auth, "password", ""):
+        return False
+    if place.holds_password(path):
+        return True
+    try:
+        login = place.login_path(path).stat()
+    except OSError:
+        return False  # removed since it was read
+    return login.st_uid != 0 or bool(login.st_mode & (stat.S_IRGRP | stat.S_IROTH))
 
 
 def login_protection(

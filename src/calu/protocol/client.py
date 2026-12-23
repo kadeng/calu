@@ -7,8 +7,8 @@
 `request` sends a JSON-RPC request and waits for its response; events arrive at the `on_event`
 callback as `(method, params)` in the order the session sent them. The client sends `initialize`
 itself (with the token) and subscribes to the events, so a caller only sends the requests it
-needs. `params["seq"]` numbers the events; `last_seq` holds the highest one received, which a
-reconnecting client passes as `after_seq`.
+needs. `params["seq"]` numbers the events; `last_seq` holds the highest one
+passed to the callback, which a reconnecting client passes as `after_seq`.
 
 When the connection ends, `closed` is set and `close_code` and `close_reason` say why. The
 session closes a connection itself with `CLOSE_FELL_BEHIND` (the client did not read its events
@@ -23,7 +23,7 @@ Used by `calu attach` and its terminal clients, `calu acp`, `calu ide`, `calu we
 import json
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 import anyio
 from websockets.asyncio.client import ClientConnection, unix_connect
 from websockets.asyncio.client import connect as ws_connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
 
 from calu import asuser, localsocket
 from calu.protocol.messages import CLOSE_FELL_BEHIND, MAX_FRAME_BYTES, RELAY_SESSION_PATH
@@ -82,7 +82,7 @@ class ProtocolClient:
         self.connection = connection
         self.on_event = on_event
         self.last_seq = 0
-        """Highest sequence number received so far."""
+        """Highest sequence number passed to `on_event` so far."""
         self.closed = anyio.Event()
         """Set when the connection has ended, whoever ended it."""
         self.close_code: int | None = None
@@ -99,6 +99,10 @@ class ProtocolClient:
         """The result of the `initialize` request, once `connect` has sent it."""
         self.complete = True
         """Whether the replayed events continued without a gap (`events.subscribe`)."""
+        self._subscribe_id: int | None = None
+        """The id of the `events.subscribe` request, once `subscribe` was called."""
+        self._replayed = anyio.Event()
+        """Set when `subscribe` has delivered the replayed events."""
         self._next_id = 1
         self._pending: dict[int, tuple[anyio.Event, list[dict[str, Any]]]] = {}
 
@@ -145,6 +149,30 @@ class ProtocolClient:
         if "error" in response:
             raise RequestFailed(response["error"])
         return response.get("result")
+
+    async def subscribe(self, after_seq: int) -> None:
+        """Send `events.subscribe` and wait until the replayed events are delivered.
+
+        The session sends live events right after its answer. The reader task therefore reads
+        no further message until the replayed events went to `on_event` (`_dispatch`).
+
+        Side effects: calls `on_event` for each replayed event; sets `complete`. Call it once
+        per connection. After an error, one of `on_event` included, nothing more is read from
+        the connection: the caller closes it.
+
+        Args:
+            after_seq: Sequence number the client has already seen; 0 for a new client.
+
+        Raises:
+            RequestFailed: If the session answered with an error.
+            ConnectionError: If the connection closed before the response arrived.
+        """
+        self._subscribe_id = self._next_id
+        replay = await self.request("events.subscribe", {"after_seq": after_seq})
+        for event in replay.get("events", []):
+            await self._deliver(event)
+        self.complete = bool(replay.get("complete", True))
+        self._replayed.set()
 
     async def _read(self) -> None:
         """Read messages until the connection closes, dispatching responses and events.
@@ -195,6 +223,9 @@ class ProtocolClient:
     async def _dispatch(self, message: dict[str, Any]) -> None:
         """Deliver one received message to the waiting request or to `on_event`.
 
+        After the answer to `subscribe` it returns only when the replayed events are delivered,
+        so that no later message is read before.
+
         Args:
             message: The decoded message.
         """
@@ -207,7 +238,18 @@ class ProtocolClient:
             done, box = waiting
             box.append(message)
             done.set()
+            if request_id == self._subscribe_id:
+                await self._replayed.wait()
             return
+        await self._deliver(message)
+
+    async def _deliver(self, message: dict[str, Any]) -> None:
+        """Pass one event to `on_event` and raise `last_seq` to its number.
+
+        Args:
+            message: The event with "method" and "params". One without a method is logged and
+                dropped.
+        """
         method = message.get("method")
         if not method:
             log.warning("ignoring a message without method or id")
@@ -277,6 +319,10 @@ async def _open(address: str) -> AsyncGenerator[ClientConnection]:
 
     Raises:
         OSError: If the address cannot be reached.
+        ConnectionError: If what answers there does not complete the WebSocket handshake: it
+            closes the connection first, as an SSH tunnel does whose far end has no listener,
+            or it is another program, which may also redirect to an address that is no
+            WebSocket.
         localsocket.NotTrusted: If a root-owned socket fails the check (`localsocket.problems`).
     """
     if address.startswith(UNIX_PREFIX):
@@ -290,10 +336,16 @@ async def _open(address: str) -> AsyncGenerator[ClientConnection]:
             )
         else:
             connecting = unix_connect(str(path), "ws://localhost/", max_size=MAX_FRAME_BYTES)
-        async with connecting as connection:
-            yield connection
-        return
-    async with ws_connect(address, max_size=MAX_FRAME_BYTES) as connection:
+    else:
+        connecting = ws_connect(address, max_size=MAX_FRAME_BYTES)
+    async with AsyncExitStack() as stack:
+        try:
+            connection = await stack.enter_async_context(connecting)
+        except (InvalidHandshake, InvalidURI, ValueError) as exc:
+            # websockets follows a redirect itself. It raises `InvalidURI` for one to http://
+            # and `ValueError` for one that leads away from a Unix socket. `address` itself
+            # was parsed above, outside this `try`.
+            raise ConnectionError(f"no calu session answered at {address}: {exc}") from exc
         yield connection
 
 
@@ -309,8 +361,8 @@ async def connect(
     """Connect to a session, authenticate and subscribe to its events.
 
     On entry the client sends `initialize` with the token and `events.subscribe` with
-    `after_seq`; the replayed events of the subscription reach `on_event` before this returns.
-    On exit the connection is closed.
+    `after_seq`; the replayed events of the subscription reach `on_event` before this returns
+    and before any live event. On exit the connection is closed.
 
     Args:
         address: The address that `calu run` printed: `ws://127.0.0.1:8765`, or `unix:<path>`
@@ -327,7 +379,8 @@ async def connect(
     Raises:
         OSError: If the address cannot be reached.
         RequestFailed: If the token is refused.
-        ConnectionError: If the session closes the connection during the handshake.
+        ConnectionError: If no session answers at the address, or the session closes the
+            connection during the handshake.
     """
     async with _open(address) as connection:
         protocol = ProtocolClient(connection, on_event)
@@ -339,12 +392,7 @@ async def connect(
                         "initialize",
                         {"client": client, "client_version": client_version, "token": token},
                     )
-                    replay = await protocol.request("events.subscribe", {"after_seq": after_seq})
-                    for event in replay.get("events", []):
-                        await protocol._dispatch(
-                            {"method": event["method"], "params": event["params"]}
-                        )
-                    protocol.complete = bool(replay.get("complete", True))
+                    await protocol.subscribe(after_seq)
                     yield protocol
                 finally:
                     tg.cancel_scope.cancel()
@@ -374,7 +422,8 @@ async def probe(address: str, token: str, client: str, timeout_s: float = 3.0) -
     Raises:
         OSError: If the address cannot be reached.
         RequestFailed: If the session refuses the token.
-        ConnectionError: If the session closes the connection before it answers.
+        ConnectionError: If no session answers at the address, or the session closes the
+            connection before it answers.
         TimeoutError: If the session does not answer within `timeout_s`.
     """
 
@@ -423,7 +472,8 @@ async def snapshot(address: str, token: str, client: str, timeout_s: float = 3.0
     Raises:
         OSError: If the address cannot be reached.
         RequestFailed: If the session refuses the token or the request.
-        ConnectionError: If the session closes the connection before it answers.
+        ConnectionError: If no session answers at the address, or the session closes the
+            connection before it answers.
         TimeoutError: If the session does not answer within `timeout_s`.
     """
 
@@ -606,7 +656,8 @@ async def relay_call(
         OSError: If the relay cannot be reached.
         RequestFailed: If the relay refuses the token or the request (a server that refused
             to start a session: code -32000 with the server's reason).
-        ConnectionError: If the relay closes the connection before it answers.
+        ConnectionError: If no relay answers at the address, or the relay closes the
+            connection before it answers.
         TimeoutError: If there is no answer within `timeout_s`.
     """
 
