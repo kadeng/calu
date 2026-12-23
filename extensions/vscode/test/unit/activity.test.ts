@@ -25,7 +25,7 @@ describe('activity line', () => {
   });
 
   it('keeps every animated label within the fixed label column', () => {
-    const labels = [...ACTIVITY_VERBS.map((v) => `${v}…`), WAITING_LABEL];
+    const labels = [...ACTIVITY_VERBS.map((v) => `${v}…`), WAITING_LABEL, CHECKING_LABEL];
     for (const label of labels) expect(label.length).toBeLessThan(LABEL_COLUMN_CH);
   });
 

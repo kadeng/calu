@@ -53,7 +53,11 @@ export type AgentKey = string;
 /** The main agent's key in `ViewState.items`. */
 export const MAIN: AgentKey = 'main';
 
-/** Maximum number of items kept per agent; older items (and what only they reference) are dropped. */
+/**
+ * Maximum number of items kept per agent; older items (and what only they reference) are
+ * dropped. A subagent's instructions and the turns restored from calu's record (`applyHistory`)
+ * do not count and stay; `MAX_HISTORY_ENTRIES` limits the latter.
+ */
 export const MAX_ITEMS_PER_AGENT = 1000;
 
 /** Maximum stored length of a tool result and of each string inside a tool input. */
@@ -363,15 +367,17 @@ export type Item =
 /**
  * What is known about one subagent beyond `AgentInfo`: the task it was given (from the input of
  * the Agent/Task `tool.use` that launched it) and what it returned (that call's `tool.result`).
+ * For a subagent of another harness the entry is made when the launching call returns, without
+ * description, type and task: those are in its `AgentInfo`.
  */
 export interface SubagentView {
   /** The subagent's id (= the launching tool call's id, = its key in `items`). */
   agentId: string;
   description: string;
   subagentType: string | null;
-  /** True if it was launched with `run_in_background`. */
+  /** True if it was launched with `run_in_background`, or listed as a background subagent. */
   background: boolean;
-  /** The launch prompt (Markdown); not cut. */
+  /** The launch prompt (Markdown); not cut. "" if the launch was not read (see above). */
   task: string;
   /**
    * The launching call's result, cut to `MAX_AGENT_RESULT_TEXT`. For a foreground subagent this
@@ -1315,9 +1321,10 @@ function confirmComment(state: ViewState, message: { text: string; turn: number;
 
 /**
  * Append an item to an agent's list (copy-on-write). Above `MAX_ITEMS_PER_AGENT`, the oldest
- * items are dropped. So are the tools and escalations that only they referenced. A leading
- * "launch" item (subagent instructions) is always kept as the first item. An unknown subagent
- * key gets a placeholder agent (see `ensureAgent`), so its tab exists.
+ * items are dropped. So are the tools and escalations that only they referenced. What stands
+ * above the agent's own items is always kept and does not count: a leading "launch" item
+ * (subagent instructions), or the restored turns with their two dividers (`applyHistory`). An
+ * unknown subagent key gets a placeholder agent (see `ensureAgent`), so its tab exists.
  *
  * @param state The current state (not modified).
  * @param key The list to append to; created if missing.
@@ -1329,16 +1336,11 @@ function appendItem(state: ViewState, key: AgentKey, item: DistributiveOmit<Item
   let next: ViewState = { ...state, nextId: state.nextId + 1 };
   next = ensureAgent(next, key);
   if (list.length > MAX_ITEMS_PER_AGENT) {
-    const head = list[0].kind === 'launch' ? [list[0]] : [];
-    const body = list.slice(head.length);
-    const keep = MAX_ITEMS_PER_AGENT - head.length;
-    const dropped = body.slice(0, body.length - keep);
+    const start = list[0].kind === 'launch' ? 1 : list.findIndex((i) => i.kind === 'divider' && i.mark === 'history-end') + 1;
+    const dropped = list.splice(start, Math.max(0, list.length - start - MAX_ITEMS_PER_AGENT));
     next = dropReferenced(next, dropped);
-    next = { ...next, items: withEntry(next.items, key, [...head, ...body.slice(-keep)]) };
-  } else {
-    next = { ...next, items: withEntry(next.items, key, list) };
   }
-  return next;
+  return { ...next, items: withEntry(next.items, key, list) };
 }
 
 /**
@@ -1483,7 +1485,7 @@ function ensureTool(state: ViewState, id: string, agentKey: AgentKey, name: stri
 }
 
 /**
- * Tell whether a tool starts a subagent.
+ * Tell whether a tool is Claude Code's for starting a subagent, whose input `recordLaunch` reads.
  *
  * @param name The tool name from `tool.use`.
  * @returns True for "Agent" and "Task" (the older name of the same tool).
@@ -1566,11 +1568,11 @@ function recordLaunch(state: ViewState, toolUseId: string, input: unknown): View
  * Record what the launching call of a subagent returned.
  *
  * @param state The current state (not modified).
- * @param toolUseId The id of the Agent/Task tool call.
+ * @param toolUseId The id of the launching call, on any harness.
  * @param content The result text (cut to `MAX_AGENT_RESULT_TEXT`).
  * @param isError Whether the call failed.
  * @returns The new state; `subagents[toolUseId]` exists afterwards (with an empty task if the
- *   launch was not seen).
+ *   launch was not seen or is another harness's; `background` then comes from `agents`).
  */
 function recordAgentResult(state: ViewState, toolUseId: string, content: string, isError: boolean): ViewState {
   const previous: SubagentView = own(state.subagents, toolUseId) ?? {
@@ -1585,10 +1587,11 @@ function recordAgentResult(state: ViewState, toolUseId: string, content: string,
 }
 
 /**
- * Clear the `pending` flag of every open escalation (used when the bridge or the connection to
- * the session is lost). The cards stay open: the steps still wait in the session, and a
- * decision that was on its way is not known to have arrived. The view shows them as "connection
- * lost" while `isAttached` is false; the next attach says what is open then.
+ * Clear the `pending` flag of every open escalation and drop the answer stored with it (used when
+ * the bridge or the connection to the session is lost). The cards stay open: the steps still
+ * wait in the session, and a decision or an answer that was on its way is not known to have
+ * arrived. If an answer did arrive, the note of `escalation.resolved` has it. The view shows the
+ * cards as "connection lost" while `isAttached` is false; the next attach says what is open then.
  *
  * @param state The current state (not modified).
  * @returns The new state; the same object if no open escalation was pending.
@@ -1596,7 +1599,9 @@ function recordAgentResult(state: ViewState, toolUseId: string, content: string,
 function unpendEscalations(state: ViewState): ViewState {
   let escalations = state.escalations;
   for (const e of Object.values(state.escalations)) {
-    if (e.status === 'open' && e.pending) escalations = withEntry(escalations, e.key, { ...e, pending: false });
+    if (e.status !== 'open' || !e.pending) continue;
+    const { answer: _answer, ...rest } = e;
+    escalations = withEntry(escalations, e.key, { ...rest, pending: false });
   }
   return escalations === state.escalations ? state : { ...state, escalations };
 }
@@ -2094,7 +2099,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
         ...old!,
         result: { content: truncate(content), isError: Boolean(e.is_error) },
       }));
-      const launched = isAgentLaunch(own(next.tools, e.tool_use_id)?.name) || Boolean(own(next.subagents, e.tool_use_id));
+      const launched = startsAgent(own(next.tools, e.tool_use_id)!) || Boolean(own(next.subagents, e.tool_use_id));
       return launched ? recordAgentResult(next, e.tool_use_id, content, Boolean(e.is_error)) : next;
     }
     case 'step.held': {
@@ -2480,7 +2485,7 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
 export const HISTORY_START_TEXT = 'Earlier in this conversation';
 
 /** Text of the divider below the recorded turns. */
-export const HISTORY_END_TEXT = 'From calu\'s record: messages, steps and answers, without thinking and diffs';
+export const HISTORY_END_TEXT = 'From calu\'s record: messages, steps and answers, without diffs';
 
 /**
  * Put the recorded turns of the conversation above the transcript (reducer case `ui.history`).

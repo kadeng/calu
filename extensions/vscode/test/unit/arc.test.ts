@@ -49,7 +49,12 @@ describe('messageParts', () => {
       text: '* frontend waves',
       classes: ['person', 'me'],
     });
-    expect(messageParts(message('join', 'agent', 'joined'), time).classes).toEqual(['agent', 'event']);
+    expect(messageParts(message('join', 'agent', 'joined'), time)).toEqual({
+      time: '10:02',
+      nick: '',
+      text: '* frontend joined',
+      classes: ['agent', 'event'],
+    });
   });
 
   it('shows a direct message with its recipient, marked as direct', () => {

@@ -1,7 +1,7 @@
 // The recorded conversation of a session as transcript entries, and its place in the view state.
 import { describe, expect, it } from 'vitest';
 import { MAX_HISTORY_ENTRIES, historyEntries, type Covered } from '../../src/shared/history';
-import { HISTORY_START_TEXT, MAIN, applyEvent, applyEvents, initialViewState, own, type ViewEvent, type ViewState } from '../../src/shared/viewState';
+import { HISTORY_END_TEXT, HISTORY_START_TEXT, MAIN, MAX_ITEMS_PER_AGENT, applyEvent, applyEvents, initialViewState, own, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
 /**
  * Shorthand for a reducer event.
@@ -273,5 +273,35 @@ describe('ui.history', () => {
     const s = applyEvent(forked([]), ev('ui.history', { session_id: 's2', history: { turns } }));
     expect(s.items[MAIN][0]).toMatchObject({ kind: 'divider' });
     expect((s.items[MAIN][0] as { text: string }).text).toMatch(/^Earlier in this conversation \(\d+ older turns are not shown\)$/);
+  });
+
+  it('keeps the restored turns when new items arrive, and drops only the oldest new ones', () => {
+    const steps = [{ turn: 1, tool_use_id: 'old', tool_name: 'Bash', tool_input: { command: 'ls' }, decision: 'pass' }];
+    const turns = Array.from({ length: MAX_ITEMS_PER_AGENT }, (_, i) => ({ index: i + 1, user_inputs: [`m${i + 1}`], answer: 'ok', ended_at: 'x' }));
+    const restored = applyEvent(forked([]), ev('ui.history', { session_id: 's2', history: { turns, steps } }));
+    const record = restored.items[MAIN];
+    expect(record.length).toBeGreaterThan(MAX_ITEMS_PER_AGENT);
+
+    const next = applyEvent(restored, ev('user.input', { text: 'next' }));
+    expect(next.items[MAIN].slice(0, -1)).toEqual(record);
+    expect(next.items[MAIN].at(-1)).toMatchObject({ kind: 'user', text: 'next' });
+
+    // The session's own items keep their own limit, also below the restored ones.
+    const use = ev('tool.use', { tool_use_id: 'new', name: 'Bash', input: { command: 'ls' } });
+    const texts = Array.from({ length: MAX_ITEMS_PER_AGENT }, (_, i) => ev('assistant.text', { text: `t${i}` }));
+    const full = applyEvents(next, [use, ...texts]);
+    expect(full.items[MAIN].slice(0, record.length)).toEqual(record);
+    expect(full.items[MAIN]).toHaveLength(record.length + MAX_ITEMS_PER_AGENT);
+    expect(full.items[MAIN][record.length]).toMatchObject({ kind: 'assistant', text: 't0' });
+    expect(own(full.tools, 'new')).toBeUndefined();
+    expect(own(full.tools, 'old')).toBeDefined();
+  });
+
+  it('shows recorded thinking, and the divider does not say it is missing', () => {
+    const history = { turns: [{ index: 1, user_inputs: ['go'], steps: [], answer: 'done' }], texts: [{ turn: 1, kind: 'thinking', text: 'Hm.' }] };
+    const main = applyEvent(forked([]), ev('ui.history', { session_id: 's2', history })).items[MAIN];
+    expect(main.map((i) => i.kind)).toContain('thinking');
+    expect(main.at(-1)).toMatchObject({ kind: 'divider', mark: 'history-end', text: HISTORY_END_TEXT });
+    expect(HISTORY_END_TEXT).not.toContain('thinking');
   });
 });

@@ -208,6 +208,29 @@ describe('questions of the agent', () => {
     expect(s.escalations.q).toMatchObject({ status: 'deny', pending: false, note: null });
     expect(s.escalations.q.answer).toBeUndefined();
   });
+
+  it('forgets an answer that was on its way when the connection was lost', () => {
+    const asked = applyEvents(initialViewState(), [
+      ev('ui.attached', { session_id: 's1', snapshot: { state: 'escalated', workspace: '/w' }, events: [] }),
+      request('q', { tool_name: 'AskUserQuestion', questions }),
+      ev('ui.decisionPending', { escalation_key: 'q', answer: 'A' }),
+      ev('ui.link', { state: 'lost', message: 'gone' }),
+    ]);
+    expect(asked.escalations.q).toMatchObject({ status: 'open', pending: false });
+    expect(asked.escalations.q).not.toHaveProperty('answer');
+    const again = applyEvent(
+      asked,
+      ev('ui.attached', { session_id: 's1', resumed: true, snapshot: { state: 'escalated', workspace: '/w', escalations: [request('q').params] }, events: [] }),
+    );
+    // Another client declines it: the session never received "A".
+    const declined = applyEvent(again, ev('escalation.resolved', { escalation_id: 'q', decision: 'deny', note: 'The user denied this step.' }));
+    expect(declined.escalations.q).toMatchObject({ status: 'deny' });
+    expect(declined.escalations.q.answer).toBeUndefined();
+    // If the answer did arrive, the note says so.
+    const note = 'The user answered your question: A\nThe AskUserQuestion call itself was not run; this is the answer. Carry on with it.';
+    const arrived = applyEvent(again, ev('escalation.resolved', { escalation_id: 'q', decision: 'deny', note }));
+    expect(arrived.escalations.q).toMatchObject({ status: 'answered', answer: 'A' });
+  });
 });
 
 describe('subagents', () => {
@@ -260,6 +283,30 @@ describe('subagents', () => {
       ev('tool.result', { tool_use_id: 't', content: 'a' }),
     ]);
     expect(Object.keys(s.subagents)).toEqual([]);
+  });
+
+  it('records what a subagent of another harness returned, by the kind of the call', () => {
+    const run = (name: string, input: Record<string, unknown>, background: boolean) =>
+      applyEvents(initialViewState(), [
+        ev('tool.use', { tool_use_id: 't1', name, kind: 'agent_start', input }),
+        ev('agents.update', { agents: [{ agent_id: 't1', description: 'Read a.py', background, status: 'running', task: 'Read it.' }] }),
+        ev('tool.result', { tool_use_id: 't1', content: 'answer' }),
+      ]);
+    const own = run('start_subagent', { description: 'Read a.py', task: 'Read it.' }, false);
+    expect(own.subagents.t1).toMatchObject({ background: false, result: { content: 'answer', isError: false, final: true } });
+    expect(own.agents.map((a) => a.agent_id)).toEqual(['t1']);
+    // Antigravity's subagents work in the background: the call returns before they are done.
+    const antigravity = run('invoke_subagent', { Role: 'Read a.py', Prompt: 'Read it.' }, true);
+    expect(antigravity.subagents.t1).toMatchObject({ background: true, result: { content: 'answer', final: false } });
+  });
+
+  it('opens no tab for a refused call that was to start a subagent of another harness', () => {
+    const s = applyEvents(initialViewState(), [
+      ev('tool.use', { tool_use_id: 't1', name: 'start_subagent', kind: 'agent_start', input: { description: 'd', task: 'x' } }),
+      ev('tool.result', { tool_use_id: 't1', content: 'denied', is_error: true }),
+    ]);
+    expect(s.agents).toEqual([]);
+    expect(s.items.t1).toBeUndefined();
   });
 });
 
