@@ -58,8 +58,12 @@ HONESTY_NOTICE = (
 steps (the owner, 2026-11-26)."""
 
 
-MARKER_OPEN = "The honesty review you asked for with #do-honesty-review ran. {state}"
-"""The note after such a review when the state is not clean; `state` names what is left."""
+MARKER_OPEN = (
+    "The honesty review you asked for with #do-honesty-review ran. When it ended, the state "
+    "was not clean: {state}"
+)
+"""The note after such a review when the state is not clean; `state` names what was left at the
+review's end (see `MARKER_CLEAN`)."""
 
 
 MARKER_NOT_RUN = "You asked for an honesty review with #do-honesty-review. {problem}"
