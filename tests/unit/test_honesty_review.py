@@ -46,6 +46,7 @@ from calu.honesty import (
     HonestyState,
     Reviewed,
     ReviewFile,
+    marked_excerpts,
     not_text,
     resolve_commit,
     whitespace_only,
@@ -855,6 +856,13 @@ def test_a_large_marked_file_is_shown_as_its_diff_with_the_marked_definitions(
     state.record([CodeMark(path="big.py", symbol="", reason="all of it")], [], "edit")
     (whole,) = state.review_plan(300).files
     assert whole.whole and whole.excerpts == ""
+
+
+def test_a_form_feed_does_not_shift_the_shown_definition() -> None:
+    """The lines of a marked definition are Python's, which ends no line at a form feed: the
+    reviewer sees the marked function whole, and nothing of the one above it."""
+    text = "import os\n\x0c\ndef one():\n    return 1\n\n\ndef two():\n    return 2\n"
+    assert marked_excerpts(text, "a.py", ["two"]) == "# lines 7-8: two\ndef two():\n    return 2"
 
 
 async def test_a_review_over_its_time_fails(tmp_path: Path) -> None:

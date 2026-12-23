@@ -1,6 +1,14 @@
 """Tests of `calu.unit_texts`. They read no file."""
 
-from calu.unit_texts import TOP, OutlineUnit, differing, own_texts, variants
+from calu.unit_texts import (
+    TOP,
+    OutlineUnit,
+    code_lines,
+    differing,
+    edited_units,
+    own_texts,
+    variants,
+)
 
 SAMPLE = """\
 import os
@@ -38,6 +46,27 @@ def test_every_line_of_the_file_is_in_exactly_one_own_text() -> None:
         if not line.startswith("[unit ")
     ]
     assert sorted(kept) == sorted(SAMPLE.splitlines())
+
+
+def test_lines_are_numbered_at_line_feeds_only() -> None:
+    """A form feed, a line separator, a next-line character and a lone carriage return stay
+    inside their line. The carriage return of a Windows line end is left out."""
+    odd = "b\N{LINE SEPARATOR}c\x85d\re"
+    assert code_lines(f"a\x0c\n{odd}\r\nf\n") == ["a\x0c", odd, "f"]
+    assert code_lines("a\n\n") == ["a", ""] and code_lines("") == []
+
+
+def test_a_form_feed_moves_no_line_into_another_unit() -> None:
+    """codalu's outline counts line feeds only. The changed line belongs to `one` with a form
+    feed above it too, and `two` and the top level are unchanged."""
+    text = "import os\n\x0c\ndef one():\n    return 1\ndef two():\n    return 2\n"
+    outline = [OutlineUnit("one", 3, 4), OutlineUnit("two", 5, 6)]
+    before = own_texts(text, outline)
+    assert before["one"].text == "def one():\n    return 1"
+    assert before["two"].text == "def two():\n    return 2"
+    after = text.replace("return 1", "return os.remove('x')")
+    edited = edited_units(text, after, outline, outline)
+    assert [unit.name for unit in edited.touched] == ["one"]
 
 
 def test_a_unit_s_own_text_leaves_out_the_units_inside_it_and_names_them() -> None:

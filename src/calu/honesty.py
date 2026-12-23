@@ -65,6 +65,7 @@ from calu.config import DEFAULT_EXCLUDED_EXTENSIONS
 from calu.disguise import disguise
 from calu.harness.api import FileChange
 from calu.store.trust import TrustSource, stronger, sufficient, weakest
+from calu.unit_texts import code_lines
 
 
 @dataclass(frozen=True)
@@ -1954,7 +1955,7 @@ def marked_excerpts(text: str, path: str, symbols: Sequence[str]) -> str | None:
                 visit(child, name)
 
     visit(tree, "")
-    lines = text.splitlines()
+    lines = code_lines(text)
     parts: list[str] = []
     for symbol in dict.fromkeys(normal_symbol(one) for one in symbols):
         node = found.get(symbol)
