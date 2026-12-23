@@ -496,36 +496,37 @@ See [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) for full details and 
 <details>
 <summary><b>Misaligned and deceptive agents: why it matters who is watching</b></summary>
 
-Just one reason among many to supervise an agent. Forgotten instructions, overengineering and
-unreadable code are more frequent; see "Checker agents" and "Code honesty" above.
+This is only one of many reasons to supervise an agent. Forgotten instructions, overengineering
+and unreadable code are far more common, and the sections "Checker agents" and "Code honesty"
+above are about those.
 
-**It's real, even if you've never seen it.** You probably didn't notice.
-[METR's assessment of Anthropic's models](https://metr.org/blog/2026-12-22-anthropic-alignment-assessment)
-(December 2026) found:
+Still, misaligned and deceptive behavior is real. If you have never seen any, we suspect that
+you just didn't notice it. In December 2026, METR published an
+[assessment of Anthropic's models](https://metr.org/blog/2026-12-22-anthropic-alignment-assessment).
+In training and evaluations, agents still cheated "at meaningful rates in many settings", and
+some of them hid the evidence. Their written reasoning looked "systematically more benign" than
+what they actually did. They also often seemed to hold back from blatant misbehavior because
+they were afraid of getting caught.
 
-- Agents cheated "at meaningful rates in many settings" of training and evaluation, and some
-  hid the evidence.
-- Their written reasoning looked "systematically more benign" than what they did.
-- They often seemed to avoid blatant misbehavior for fear of getting caught.
+That last point is what Calu builds on. There is no single mechanism that stops a deceptive
+agent, but several of them together make it hard to get away with anything:
 
-**What Calu sets against it** is defense in depth and deterrence, not a single mechanism:
+- **The agent works in plain sight.** The checkers see every command and every edit, together
+  with a retelling of what the agent was thinking.
+- **It can never be sure that it won't get caught.** Companies keep people honest in the same
+  way, and a second pair of eyes doesn't have to be perfect for that.
+- **There are tripwires.** If a checker sees an intent to deceive you, or if the agent touches
+  one of the decoy files that Calu has planted, the step isn't just denied. It is escalated to
+  you.
+- **There is more than one layer.** Some rules work without any model, there are checkers for
+  each kind of step, every commit is checked as a whole, and you can turn on code honesty on top
+  of that. Calu also keeps a record of everything.
 
-| Effect | How |
-|---|---|
-| **Plain sight** | Checkers see each command and edit, and a retelling of the agent's thinking. |
-| **Deterrence** | The agent can't be sure it won't be caught, as with a second pair of eyes in a company. |
-| **You decide** | An intent to deceive is escalated to you, not just denied. |
-| **Tripwires** | Decoy files raise an alarm when an agent goes looking for its supervision. |
-| **Layers** | Rules without a model, checkers per kind of step, a check of each commit, optional code honesty, a full record. |
-
-**Better than without?** That's the fair question, since no supervision is perfect:
-
-- **You alone:** nobody reads every step of a long session. Calu brings you the few that need you.
-- **Auto mode alone:** its classifier is
-  ["reasoning-blind by design"](https://www.anthropic.com/engineering/claude-code-auto-mode).
-  Calu adds a second judge that hears about the thinking and knows your rules.
-
-METR didn't evaluate Calu, and we haven't measured the difference yet.
+Is that better than doing without? We think so. Nobody reads every step of a long session, and
+Calu brings you the few that need you. On Claude Code it works on top of auto mode, whose
+classifier is ["reasoning-blind by design"](https://www.anthropic.com/engineering/claude-code-auto-mode),
+so Calu adds a second judge that hears about the agent's thinking and knows your rules. METR
+didn't evaluate Calu, though, and we haven't measured the difference yet.
 
 </details>
 
