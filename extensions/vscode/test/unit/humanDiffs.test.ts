@@ -31,6 +31,14 @@ describe('SaveReports', () => {
     expect(reports.line('a.py', null)).toContain('no reason given');
     expect(reports.line('a.py', 'nonsense')).toBeNull();
   });
+
+  it('says "again" only after a save that was not recorded', () => {
+    const recorded = { enabled: true, recorded: true, file: 'agent/x.tmp.diff' };
+    const reports = new SaveReports();
+    expect(reports.line('a.py', recorded)).toBe('[calu] your saves are recorded as diffs: a.py in agent/x.tmp.diff');
+    expect(reports.line('a.py', { enabled: false, reason: 'off' })).toContain('off');
+    expect(reports.line('a.py', recorded)).toBe('[calu] your saves are recorded as diffs again: a.py in agent/x.tmp.diff');
+  });
 });
 
 describe('enableOffer', () => {

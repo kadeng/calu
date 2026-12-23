@@ -22,7 +22,7 @@ export type ShownState = GraphState | 'settled';
 /** The word, the glyph and the meaning of each state. The glyph tells the state without colour. */
 export const STATE_TEXTS: Record<ShownState, { word: string; glyph: string; meaning: string }> = {
   dishonest: { word: 'dishonest', glyph: '✕', meaning: 'A checker, a review or a person marked it: it does not do what its name and documentation say.' },
-  recheck: { word: 'to judge again', glyph: '?', meaning: 'A unit it uses changed its signature or documentation.' },
+  recheck: { word: 'to judge again', glyph: '?', meaning: 'A unit it uses changed its signature or documentation, or a name it uses now means another unit.' },
   changed: { word: 'changed', glyph: 'Δ', meaning: 'It changed and nobody verified it yet.' },
   caller: { word: 'caller', glyph: '↑', meaning: 'It uses a dishonest unit and is itself unchanged. This blocks nothing.' },
   honest: { word: 'honest', glyph: '✓', meaning: 'It is shown because a unit to judge again uses it.' },

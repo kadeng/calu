@@ -124,6 +124,32 @@ def test_the_graph_holds_what_is_not_clean_with_the_strongest_state(tmp_path: Pa
     assert {node.id: node.state for node in clean_cause.nodes}["parser.py:fields"] == "honest"
 
 
+def test_a_unit_to_judge_again_names_both_possible_causes(tmp_path: Path) -> None:
+    """A recheck entry does not say whether a contract changed or a name means another unit
+    now, so the texts of both nodes name both. Here `f` of `a.py` is an import that names
+    another module than before: no contract changed. `a.py` defines no `f`, so the cause is
+    shown on the file. An entry for a module's own code names the module."""
+    (tmp_path / "a.py").write_text("from new import f\n", "utf-8")
+    (tmp_path / "app.py").write_text("from a import f\n\n\ndef main():\n    f()\n", "utf-8")
+    rebound = RecheckUnit(7, "app.py", "main", "a.py:f", "def f(): ...", "def f(x): ...")
+    graph = build_graph(tmp_path, state(recheck=(rebound,)), lambda _path: None)
+    assert {node.id: (node.state, node.detail) for node in graph.nodes} == {
+        "app.py:main": (
+            "recheck",
+            "Uses f. The contract of f changed, or the name means another unit now.",
+        ),
+        "a.py": ("honest", "f: Its contract changed, or its name means another unit now."),
+    }
+    module = RecheckUnit(8, "app.py", "main", "a.py:", "", "run()")
+    graph = build_graph(tmp_path, state(recheck=(module,)), lambda _path: None)
+    assert {node.id: node.detail for node in graph.nodes} == {
+        "app.py:main": (
+            "Uses a.py. The contract of a.py changed, or the name means another unit now."
+        ),
+        "a.py": "Its contract changed, or its name means another unit now.",
+    }
+
+
 def test_a_mark_on_a_unit_that_is_gone_is_shown_on_the_file(tmp_path: Path) -> None:
     """A symbol the file does not define, and a mark on the whole file, give a file node."""
     (tmp_path / "parser.py").write_text(AFTER, "utf-8")

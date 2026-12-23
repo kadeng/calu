@@ -45,8 +45,11 @@ export interface HumanDiffParams {
  *     line("a.py", {enabled: false, reason: "off"})                    -> "... a.py not recorded: off"
  *     line("b.py", {enabled: false, reason: "off"})                    -> null
  *     line("a.py", {enabled: true, recorded: true, file: "agent/..."}) -> "... recorded as diffs again: a.py in agent/..."
+ *
+ * The word "again" is there only if an earlier save was not recorded.
  */
 export class SaveReports {
+  /** The outcome of the previous answer; null before the first one. */
   private last: string | null = null;
 
   /**
@@ -61,8 +64,9 @@ export class SaveReports {
     const a = typeof answer === 'object' && answer !== null ? (answer as { recorded?: unknown; file?: unknown; reason?: unknown }) : {};
     const outcome = a.recorded === true ? 'recorded' : typeof a.reason === 'string' && a.reason ? a.reason : 'no reason given';
     if (outcome === this.last) return null;
+    const again = this.last === null ? '' : ' again';
     this.last = outcome;
-    if (outcome === 'recorded') return `[calu] your saves are recorded as diffs again: ${path} in ${typeof a.file === 'string' ? a.file : '?'}`;
+    if (outcome === 'recorded') return `[calu] your saves are recorded as diffs${again}: ${path} in ${typeof a.file === 'string' ? a.file : '?'}`;
     return `[calu] your save of ${path} was not recorded as a diff: ${outcome} (further saves with the same outcome are not logged)`;
   }
 }

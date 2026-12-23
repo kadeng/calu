@@ -120,7 +120,10 @@ export class Pane implements vscode.Disposable {
    * @param deps What the group got from `extension.ts`.
    * @param shared The password prompt and store of all panes.
    * @param first True for the first pane. It reads the session the window attached before
-   *   requirement 85 (`LEGACY_SESSION_KEY`) if its folder has none stored yet.
+   *   requirement 85 (`LEGACY_SESSION_KEY`) if its folder has none stored yet. If it has a
+   *   folder, it also removes that key from the workspace state, so that a session the user
+   *   detached from does not come back from there. A session read from it is stored under
+   *   the folder's key.
    */
   constructor(
     readonly folder: vscode.WorkspaceFolder | undefined,
@@ -158,6 +161,8 @@ export class Pane implements vscode.Disposable {
       // attached in the end, the chat asks with the "reattach-failed" card.
       remembered || undefined,
     );
+    // Without a folder the old key is the pane's own (`sessionKey`) and stays.
+    if (first && key !== LEGACY_SESSION_KEY) void deps.workspaceState.update(LEGACY_SESSION_KEY, undefined);
     this.host.start();
     if (folder) void bridge.ensureStarted().catch(() => {});
   }

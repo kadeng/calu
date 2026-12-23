@@ -117,6 +117,8 @@ describe('graphNotice', () => {
     const graph = graphOf([raw('a.py:f', 'changed'), raw('b.py:g', 'related')], [{ source: 'a.py:f', target: 'b.py:g' }]);
     expect(graph.nodes.map((n) => n.state)).toEqual(['changed', 'related']);
     expect(STATE_TEXTS.related.meaning).toContain('This blocks nothing.');
+    // A unit is also judged again when an import or a base class changed under a name it uses.
+    expect(STATE_TEXTS.recheck.meaning).toBe('A unit it uses changed its signature or documentation, or a name it uses now means another unit.');
     // Nothing to settle by hand on it; a person can still mark it.
     expect(nodeMenu(graph.nodes[1]).map((item) => item.label)).toEqual(['Mark as dishonest…', 'Open the source']);
     // It leaves without a ghost when the changed unit it stood next to is gone.

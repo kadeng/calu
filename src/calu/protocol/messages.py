@@ -449,11 +449,12 @@ class HonestyGraphNode(BaseModel):
     """The short name to show: `parse`, `Parser.parse`, or the file's name."""
     kind: Literal["unit", "file"]
     state: Literal["dishonest", "recheck", "changed", "caller", "honest", "related"]
-    """`dishonest`: an open mark. `recheck`: it uses a unit whose signature or doc comment
-    changed and is to be judged again. `changed`: its file changed and nobody verified it.
-    `caller`: it uses a dishonest unit and is itself unchanged; this blocks nothing.
-    `honest`: the unit whose changed contract caused a `recheck`. `related`: it is unchanged,
-    and it uses a changed unit or a changed or dishonest unit uses it; this blocks nothing."""
+    """`dishonest`: an open mark. `recheck`: it is to be judged again, because the contract
+    of a unit it uses changed or a name it uses means another unit now. `changed`: its file
+    changed and nobody verified it. `caller`: it uses a dishonest unit and is itself
+    unchanged; this blocks nothing. `honest`: the unit or name whose change caused a
+    `recheck`. `related`: it is unchanged, and it uses a changed unit or a changed or
+    dishonest unit uses it; this blocks nothing."""
     detail: str = ""
     """Text for a hover: the reason of a mark, what changed, or what the unit uses."""
     reviewing: bool = False

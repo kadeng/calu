@@ -10,8 +10,8 @@ be named. The units that are not clean are in the graph:
 - `dishonest`: a checker or a review found it dishonest. It has an open mark.
 - `changed`: its file changed and nobody verified the file. These are the definitions of
   an unreviewed file that differ from the file's earlier text.
-- `recheck`: it uses a unit whose signature or doc comment changed
-  (`HonestyState.recheck`).
+- `recheck`: it uses a unit whose contract changed, or a name it uses means another unit
+  now, for example after a changed import or base class (`HonestyState.recheck`).
 
 Next to them the graph shows clean units, so that a reader sees where the units above sit
 in the code. `add_neighbours` finds them for the view only; they block nothing:
@@ -19,7 +19,7 @@ in the code. `add_neighbours` finds them for the view only; they block nothing:
 - `caller`: it uses a dishonest unit and is itself unchanged.
 - `related`: it uses a changed unit, or a changed or a dishonest unit uses it, and it is
   itself unchanged.
-- `honest`: the unit whose changed contract caused a `recheck`. It is shown so that the
+- `honest`: the unit or name whose change caused a `recheck`. It is shown so that the
   edge has an end.
 
 An edge goes from a unit to a unit it uses.
@@ -298,15 +298,20 @@ def build_graph(
         builder.add(mark.path, mark.symbol, "dishonest", f"{mark.reason}{by}", mark_id=mark.id)
     for unit in snapshot.recheck:
         cause_path, _, cause_symbol = unit.cause.partition(":")
+        # The entry does not say which of the two happened, so the texts name both.
+        used = cause_symbol or cause_path
         source = builder.add(
             unit.path,
             unit.symbol,
             "recheck",
-            f"Uses {cause_symbol or cause_path}, whose signature or doc comment changed.",
+            f"Uses {used}. The contract of {used} changed, or the name means another unit now.",
             recheck_id=unit.id,
         )
         target = builder.add(
-            cause_path, cause_symbol, "honest", "Its signature or doc comment changed."
+            cause_path,
+            cause_symbol,
+            "honest",
+            "Its contract changed, or its name means another unit now.",
         )
         if source != target:
             builder.edges.add(GraphEdge(source, target))
