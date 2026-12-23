@@ -877,8 +877,9 @@ class EscalationDesk:
 
         Side effects: forgets the steps that `expect_ask` counted, wakes the held calls, and
         ends the pending reviews of foreground subagent results with the outcome "interrupted"
-        (their rows are cancelled). Other open escalations stay; their `ask` calls end when
-        Claude Code cancels them.
+        (their rows are cancelled). One that already has its answer, but whose `ask` has not
+        returned yet, keeps that answer. Other open escalations stay; their `ask` calls end
+        when Claude Code cancels them.
         """
         # The interrupt cancels the hooks, so no `ask` follows for the verdicts they carried.
         self._asking.clear()
@@ -887,6 +888,8 @@ class EscalationDesk:
         # hooks that wait for them may not be cancelled by Claude Code, so they are ended here,
         # as cancelled: no note is sent to Claude. Background subagents keep running.
         for esc_id, esc in list(self.escalations.items()):
+            if esc.answer is not None:
+                continue  # decided already: its own `ask` finishes it
             if esc.step.tool_name == "SubagentResult" and not esc.step.tool_input.get("background"):
                 self.escalations.pop(esc_id, None)
                 esc.answer = HumanAnswer(

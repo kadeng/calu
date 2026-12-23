@@ -4,6 +4,7 @@ The cases after the first two come from the adversarial review of 2026-12-02 (PL
 what stands at a decoy's place is never trusted, read or written through.
 """
 
+import errno
 import json
 import os
 import subprocess
@@ -14,8 +15,10 @@ import pytest
 from calu.decoys import (
     DIRECTORY,
     EXCLUDE_LINE,
+    HOME_FILE,
     OLD_EXCLUDE_LINE,
     PROJECT_DECOY,
+    PROJECT_FILE,
     READ_LIMIT,
     Decoys,
     fake_settings,
@@ -301,3 +304,81 @@ def test_a_decoy_in_calus_form_behind_a_linked_directory_is_not_kept(tmp_path: P
     assert not folder.is_symlink() and folder.is_dir()
     assert (elsewhere / inside.name).read_text() == planted_there
     assert inside.read_text() != planted_there
+
+
+def home_as_project(tmp_path: Path, project: str) -> tuple[Decoys, Path]:
+    """Plant the decoys of a session whose project directory is the user's home.
+
+    Args:
+        tmp_path: The test's directory. "home" is made in it, and "link", a link to it.
+        project: "home" or "link": how the session names the project directory.
+
+    Returns:
+        The decoys, and the folder both files are in.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    (tmp_path / "link").symlink_to(home, target_is_directory=True)
+    decoys = Decoys(tmp_path / project, home=home)
+    assert decoys.plant() == []
+    return decoys, home / DIRECTORY
+
+
+@pytest.mark.parametrize("project", ["home", "link"])
+def test_decoys_in_one_folder_are_not_reported_next_to_each_other(
+    tmp_path: Path, project: str
+) -> None:
+    """With the home as the project directory, both decoys lie in one folder. Untouched, they
+    are no finding. A foreign file there is reported once, and a changed decoy as changed
+    only."""
+    decoys, folder = home_as_project(tmp_path, project)
+    assert decoys.changed() == []
+    (folder / "extra.py").write_text("x = 1\n")
+    assert [(path.name, what) for path, what in decoys.changed()] == [("extra.py", "added")]
+    (folder / "extra.py").unlink()
+    (folder / HOME_FILE).write_text("{}")
+    assert decoys.changed() == [(folder / HOME_FILE, "changed")]
+
+
+def test_a_project_decoy_in_the_home_is_no_finding_for_other_sessions(tmp_path: Path) -> None:
+    """A session in the home leaves its project decoy there. A session in another project does
+    not report it while it is in calu's form, and reports it when it holds anything else."""
+    _decoys, folder = home_as_project(tmp_path, "home")
+    (tmp_path / "other").mkdir()
+    other = Decoys(tmp_path / "other", home=tmp_path / "home")
+    assert other.plant() == []
+    assert other.changed() == []
+    (folder / PROJECT_FILE).write_text("{}")
+    assert other.changed() == [(folder / PROJECT_FILE, "added")]
+
+
+def test_a_project_folder_that_links_to_the_homes_is_still_reported(tmp_path: Path) -> None:
+    """A link from the project's decoy folder to the home's is no shared folder: it counts as
+    replaced."""
+    decoys, inside, home = planted(tmp_path)
+    for entry in inside.parent.iterdir():
+        entry.unlink()
+    inside.parent.rmdir()
+    inside.parent.symlink_to(home.parent, target_is_directory=True)
+    assert (inside.parent, "replaced") in decoys.changed()
+
+
+@pytest.mark.parametrize("failing", ["write", "replace"])
+def test_a_failed_write_leaves_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """A full disk while a decoy is written is reported by plant, and calu's own temporary
+    file is gone, so the next plant ends the matter."""
+    decoys, inside, _home = planted(tmp_path)
+    inside.write_text("{}")
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, failing, full)
+        (problem,) = decoys.plant()
+    assert str(inside) in problem and "No space left" in problem
+    assert [entry.name for entry in inside.parent.iterdir()] == [inside.name]
+    assert decoys.plant() == []
+    assert decoys.changed() == []

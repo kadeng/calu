@@ -688,3 +688,47 @@ def test_doctor_reports_the_sandbox_off_recommendation_unless_it_is_met() -> Non
     assert not off.ok and not off.essential and off.advice == advice
     (met,) = doctor.sandbox_off_findings(False, LoginProtection(True, None, False))
     assert met.ok and met.detail.startswith("off;")
+
+
+@pytest.mark.parametrize(
+    ("status", "ok"), [(429, True), (500, True), (503, True), (401, False), (403, False)]
+)
+def test_a_provider_that_cannot_answer_now_does_not_make_the_key_bad(status: int, ok: bool) -> None:
+    """A rate limit or an outage says nothing about the key; a refusal does."""
+    import httpx
+
+    transport = httpx.MockTransport(lambda _request: httpx.Response(status, json={}))
+    with httpx.Client(transport=transport) as client:
+        (found,) = doctor.key_validity_findings({"ANTHROPIC_API_KEY": "sk-ant-x"}, client)
+    assert found.ok is ok
+    assert found.detail.startswith("not checked" if ok else "ANTHROPIC_API_KEY is refused")
+    assert str(status) in found.detail
+
+
+def test_aws_that_cannot_be_reached_does_not_make_the_credentials_bad() -> None:
+    """Without network, or with an answer that never comes, the credentials were not judged.
+    An answer of STS that refuses them still is a refusal."""
+    from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
+
+    class Session:
+        """Stands in for a boto3 session and for its STS client."""
+
+        def __init__(self, error: Exception) -> None:
+            self.error = error
+
+        def get_credentials(self) -> object:
+            return object()
+
+        def client(self, _name: str) -> Session:
+            return self
+
+        def get_caller_identity(self) -> NoReturn:
+            raise self.error
+
+    url = "https://sts.amazonaws.com"
+    for error in (EndpointConnectionError(endpoint_url=url), ReadTimeoutError(endpoint_url=url)):
+        (found,) = doctor.aws_findings(lambda error=error: Session(error))
+        assert found.ok and found.detail == f"not checked: {type(error).__name__} reaching AWS"
+    expired = ClientError({"Error": {"Code": "ExpiredToken"}}, "GetCallerIdentity")
+    (refused,) = doctor.aws_findings(lambda: Session(expired))
+    assert not refused.ok and "ExpiredToken" in refused.detail

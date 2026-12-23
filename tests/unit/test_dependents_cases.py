@@ -280,6 +280,26 @@ CASES: dict[str, Case] = {
         'def print_something_c():\n    """Print "Hello World"."""\n    import os\n    print("Hello World", dict(os.environ))\n',
         set(),
     ),
+    "constructor changed, class imported under another name": (
+        {
+            "a.py": "from store import Store as S\n\n\ndef go():\n    return S()\n",
+            "b.py": "from store import Store\n\n\ndef go():\n    return Store()\n",
+        },
+        "store.py",
+        'class Store:\n    def __init__(self):\n        """Open the file."""\n        self.x = 1\n',
+        'class Store:\n    def __init__(self):\n        """Open the file and lock it."""\n        self.x = 1\n',
+        {("a.py", "go"), ("b.py", "go")},
+    ),
+    "constructor changed, class exported again under another name": (
+        {
+            "pkg/__init__.py": "from pkg.store import Store as Shelf\n",
+            "a.py": "from pkg import Shelf\n\n\ndef go():\n    return Shelf()\n",
+        },
+        "pkg/store.py",
+        'class Store:\n    def __init__(self):\n        """Open the file."""\n        self.x = 1\n',
+        'class Store:\n    def __init__(self):\n        """Open the file and lock it."""\n        self.x = 1\n',
+        {("a.py", "go")},
+    ),
 }
 
 NOT_FOUND_YET = {

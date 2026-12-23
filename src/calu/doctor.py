@@ -1367,7 +1367,8 @@ def key_validity_findings(
 
     Returns:
         One finding per key that is set: accepted, rejected with the provider's reason, or not
-        reachable (which is not called a bad key, since it may be the network). Providers whose
+        checked. A key is not checked when the provider cannot be reached, limits the rate
+        (429) or has an error of its own (5xx); that is not called a bad key. Providers whose
         key is not set are left out; `key_findings` reports those.
     """
     import httpx
@@ -1398,6 +1399,16 @@ def key_validity_findings(
             if answer.status_code == 200:
                 found.append(Finding(name, True, f"{variable} is accepted"))
                 continue
+            if answer.status_code == 429 or answer.status_code >= 500:
+                found.append(
+                    Finding(
+                        name,
+                        True,
+                        f"not checked: the provider answered {answer.status_code}",
+                        "This says nothing about the key. Try again later.",
+                    )
+                )
+                continue
             found.append(
                 Finding(
                     name,
@@ -1427,11 +1438,15 @@ def aws_findings(session_factory: Callable[[], Any] | None = None) -> list[Findi
 
     Returns:
         One finding when boto3 finds credentials: accepted (with the account's last four
-        digits) or refused with AWS's reason. [] when boto3 is missing or finds none -- not
+        digits), refused with AWS's reason, or not checked because AWS could not be reached,
+        which is not called a refusal. [] when boto3 is missing or finds none -- not
         every installation uses AWS, and `calu run` warns when a Bedrock model is configured
         without them.
     """
     try:
+        from botocore.exceptions import ConnectionError as NoConnection
+        from botocore.exceptions import HTTPClientError
+
         if session_factory is None:
             from boto3.session import Session
 
@@ -1443,6 +1458,15 @@ def aws_findings(session_factory: Callable[[], Any] | None = None) -> list[Findi
         return []
     try:
         account = str(session.client("sts").get_caller_identity().get("Account", ""))
+    except (NoConnection, HTTPClientError) as exc:
+        return [
+            Finding(
+                "aws credentials",
+                True,
+                f"not checked: {type(exc).__name__} reaching AWS",
+                "The network decides this one, not the credentials.",
+            )
+        ]
     except Exception as exc:
         return [
             Finding(

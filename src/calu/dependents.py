@@ -485,7 +485,8 @@ async def find_dependents(
     name = change.qualname.rsplit(".", 1)[-1]
     # Each round searches for the unit under one name; an import at the top level of a
     # file that binds it under another name adds a round for that name (`ALIAS_ROUNDS`).
-    rounds: list[tuple[list[Unit], str]] = [(targets, name)]
+    # The first name is that of the target, which is the class for a method such as `__init__`.
+    rounds: list[tuple[list[Unit], str]] = [(targets, targets[0].name)]
     # The definition lines of the changed unit, for the files calu does not parse.
     own_lines = {(target.path, target.line) for target in targets if target.line}
     aliased: set[tuple[str, str]] = set()
@@ -517,7 +518,7 @@ async def find_dependents(
                     )
                 known = files[place.path]
                 if known is None:
-                    if place.text.startswith((*COMMENT_STARTS, *IMPORT_STARTS)):
+                    if _is_comment(place.text) or place.text.startswith(IMPORT_STARTS):
                         # A comment only mentions the unit, and an import does not rely on
                         # what it does; for a parsed language the word search and
                         # `_in_import` see to that.
@@ -657,11 +658,14 @@ def _imports(tree: ast.Module, line: int, importer: str, module: Sequence[str]) 
     return False
 
 
-COMMENT_STARTS = ("//", "*", "/*", "--", ";", "%", '"""', "'''", "# ", "#!")
-"""How a line begins that is a comment in most languages, or the quotes of a docstring.
-`_name_line` skips such lines, and
-`find_dependents` does not count them as a use in a file calu cannot parse. "#" counts only
-before a space or "!", because `#include` and `#[derive]` are code."""
+COMMENT_STARTS = ("//", "/*", "--", ";", "%", '"""', "'''", "# ", "#!")
+"""How a line begins that is a comment in most languages, or the quotes of a docstring
+(`_is_comment`). "#" counts only before a space or "!", because `#include` and `#[derive]` are
+code."""
+
+STAR_COMMENT = re.compile(r"\*+(\s|/|$)")
+"""How a line inside a block comment begins: stars, then white space, a slash or the end of the
+line. A star right before a name (`*total += step(3);`) writes through a pointer, which is code."""
 
 IMPORT_STARTS = (
     "import ", "from ", "use ", "pub use ", "#include", "using ", "extern crate ", "require ",
@@ -669,6 +673,22 @@ IMPORT_STARTS = (
 )  # fmt: skip
 """How a line begins that only imports or declares a module in common languages: such a
 line names a unit without relying on what it does."""
+
+
+def _is_comment(text: str) -> bool:
+    """Tell whether a line of a file calu cannot parse looks like a comment.
+
+    `_name_line` skips such lines, and `find_dependents` does not count them as a use.
+
+    Args:
+        text: The line, without white space at its start.
+
+    Returns:
+        True if it begins like a comment or a docstring (`COMMENT_STARTS`), or like a line
+        inside a block comment (`STAR_COMMENT`). A statement written with a space after its
+        star (`* p = f();`) cannot be told from the latter and also gives True.
+    """
+    return text.startswith(COMMENT_STARTS) or STAR_COMMENT.match(text) is not None
 
 
 def _name_line(root: Path, path: str, name: str) -> int:
@@ -696,7 +716,7 @@ def _name_line(root: Path, path: str, name: str) -> int:
         return 0
     word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
     for number, line in enumerate(code_lines(data.decode("utf-8", errors="replace")), start=1):
-        if not line.lstrip().startswith(COMMENT_STARTS) and word.search(line):
+        if not _is_comment(line.lstrip()) and word.search(line):
             return number
     return 0
 
