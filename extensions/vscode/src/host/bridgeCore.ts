@@ -8,7 +8,7 @@
  *                                             |                               |
  *                        calu not found ------+--> missing                    |
  *                        launch/initialize error --> error   unexpected end --> exited
- *     running --stop()--> stopped        exited/error/missing --ensureStarted()/restart()--> starting
+ *     running/starting --stop()--> stopped        exited/error/missing --ensureStarted()/restart()--> starting
  *
  *     request(method, params) ──► calu ide
  *         error -32010, interactive ──► one prompt for the calu user password (shared by
@@ -213,6 +213,8 @@ export class BridgeCore {
   private readonly passwordCheckEmitter = new Emitter<boolean>();
   private running: Running | undefined;
   private starting: Promise<IdeInitializeResult> | undefined;
+  /** How often `stop` or `dispose` was called: a start that finds another number ends itself. */
+  private stops = 0;
   private currentStatus: BridgeStatus = 'stopped';
   /** The value of `locked` that `onLockedChange` reported last. */
   private reportedLocked = false;
@@ -285,7 +287,8 @@ export class BridgeCore {
    * @returns The `ide.initialize` result.
    * @throws (rejects) Error if the launcher fails (`status` "missing" or "error"),
    *   `ide.initialize` fails, or the bridge ends before the start is finished (both `status`
-   *   "error"). The message is on `onStatus` and in the log.
+   *   "error"). The message is on `onStatus` and in the log. Also if `stop` or `dispose` was
+   *   called during the start; the status is then left to them.
    */
   ensureStarted(): Promise<IdeInitializeResult> {
     if (this.running && this.initializeResult && this.currentStatus === 'running') {
@@ -293,11 +296,18 @@ export class BridgeCore {
     }
     // An error that `startBridge` does not turn into a status itself must not leave the view
     // at "Starting calu…" for ever.
-    this.starting ??= this.startBridge()
-      .catch((error: unknown) => (this.currentStatus === 'starting' ? this.fail('error', `Cannot start calu: ${errorText(error)}`) : Promise.reject(error)))
-      .finally(() => {
-        this.starting = undefined;
-      });
+    if (!this.starting) {
+      const stops = this.stops;
+      const starting = this.startBridge()
+        .catch((error: unknown) =>
+          this.currentStatus === 'starting' && this.stops === stops ? this.fail('error', `Cannot start calu: ${errorText(error)}`) : Promise.reject(error),
+        )
+        .finally(() => {
+          // After a stop, the field may already hold the next start.
+          if (this.starting === starting) this.starting = undefined;
+        });
+      this.starting = starting;
+    }
     return this.starting;
   }
 
@@ -416,17 +426,29 @@ export class BridgeCore {
 
   /**
    * Stop the bridge: send `ide.shutdown`, then end the connection (`Launched.end`). If no bridge
-   * runs, only the status is set to "stopped". Postcondition: `status === "stopped"`. Sessions
-   * keep running: they belong to `calu serve`, not to the bridge.
+   * runs, only the status is set to "stopped". A start that is under way fails; if its launcher
+   * is still opening the connection, `stop` does not wait for it, and the connection is ended as
+   * soon as it is open. Postcondition: `status === "stopped"`. Sessions keep running: they belong
+   * to `calu serve`, not to the bridge.
    *
    * @returns A promise that resolves once the bridge is gone (never rejects).
    */
   async stop(): Promise<void> {
-    const running = this.running;
-    if (!running) {
-      this.setStatus('stopped');
-      return;
-    }
+    this.stops += 1;
+    const { running, starting } = this;
+    if (running) await this.shutDown(running);
+    // `ensureStarted` must open a new connection from now on, not wait for the stopped start.
+    if (this.starting === starting) this.starting = undefined;
+    this.setStatus('stopped');
+  }
+
+  /**
+   * Send `ide.shutdown` and end the connection (body of `stop`).
+   *
+   * @param running The bridge to stop.
+   * @returns A promise that resolves once the bridge is gone (never rejects).
+   */
+  private async shutDown(running: Running): Promise<void> {
     running.stopping = true;
     const timeout = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
     try {
@@ -436,15 +458,16 @@ export class BridgeCore {
     }
     await running.link.end();
     await Promise.race([running.ended, timeout(STOP_TIMEOUT_MS)]);
-    this.setStatus('stopped');
   }
 
   /**
-   * End the bridge without the shutdown handshake and release the emitters.
+   * End the bridge without the shutdown handshake and release the emitters. A connection that
+   * is still being opened is ended as soon as it is open.
    *
    * @returns Nothing.
    */
   dispose(): void {
+    this.stops += 1;
     if (this.running) {
       this.running.stopping = true;
       this.running.link.kill();
@@ -458,19 +481,29 @@ export class BridgeCore {
   /**
    * Open the connection, run `ide.initialize`, warn on a protocol version mismatch, send the
    * remembered password with `ide.unlock` (`unlockWithStored`), and set the status to "running"
-   * (body of `ensureStarted`).
+   * (body of `ensureStarted`). After a `stop` or `dispose` it ends a connection that opened
+   * meanwhile and rejects without touching the status.
    *
    * @returns The `ide.initialize` result.
    * @throws (rejects) See `ensureStarted`.
    */
   private async startBridge(): Promise<IdeInitializeResult> {
+    const stops = this.stops;
+    const fail = (status: BridgeStatus, message: string): never => {
+      if (this.stops !== stops) throw new Error('The start of calu was stopped.');
+      return this.fail(status, message);
+    };
     this.setStatus('starting');
     let running: Running;
     try {
       running = await this.connect();
     } catch (error) {
-      if (error instanceof LaunchError) return this.fail(error.status, error.message);
-      return this.fail('error', `Cannot start calu: ${errorText(error)}`);
+      if (error instanceof LaunchError) return fail(error.status, error.message);
+      return fail('error', `Cannot start calu: ${errorText(error)}`);
+    }
+    if (this.stops !== stops) {
+      running.link.kill();
+      throw new Error('The start of calu was stopped.');
     }
     this.running = running;
     let result: IdeInitializeResult;
@@ -489,10 +522,10 @@ export class BridgeCore {
     } catch (error) {
       running.stopping = true;
       running.link.kill();
-      return this.fail('error', `calu ide did not initialize: ${errorText(error)}`);
+      return fail('error', `calu ide did not initialize: ${errorText(error)}`);
     }
     await this.unlockWithStored(running);
-    if (this.running !== running) return this.fail('error', 'calu ide ended while it started.');
+    if (this.running !== running || this.stops !== stops) return fail('error', 'calu ide ended while it started.');
     this.setStatus('running', undefined, result.bridge_version);
     return result;
   }

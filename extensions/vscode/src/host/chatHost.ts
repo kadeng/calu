@@ -1051,7 +1051,10 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * Start a session that continues the attached conversation from before one of its turns.
+   * Start a session that continues the attached conversation from before one of its turns. The
+   * attached session stops when the new one starts, if the same server runs it and
+   * `serve.one_session_per_directory` is on (the default). "Rewind" says so in its confirmation,
+   * "Fork from here" only in its tooltip.
    *
    * @param turn The turn as the view counted it.
    * @param uuid Claude Code's id of the user message, if known.
@@ -1076,8 +1079,8 @@ export class ChatHost implements Disposable {
       const yes = await this.ui.confirm(
         'calu: rewind to before this message?',
         'A new session starts that continues the conversation from before that turn. Files are not ' +
-          `reverted: what ${state.session.agent.name} changed since then stays on disk. The current session keeps running; ` +
-          'you can switch back to it in the session menu.',
+          `reverted: what ${state.session.agent.name} changed since then stays on disk. The current session stops when the new one starts, ` +
+          `unless serve.one_session_per_directory is off. /start ${conversation} takes its conversation up again.`,
         'Rewind',
       );
       if (!yes) return;

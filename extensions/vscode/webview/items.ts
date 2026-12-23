@@ -301,7 +301,9 @@ function renderUser(item: Extract<Item, { kind: 'user' }>, ctx: Ctx): HTMLElemen
   });
   const fork = iconButton('fork', 'Fork from here', 'forkHere', {
     ...data,
-    title: 'Fork from here: a new session continues from before this turn; this one keeps running',
+    title:
+      'Fork from here: a new session continues from before this turn (files are not reverted). ' +
+      'This session stops when the new one starts, unless serve.one_session_per_directory is off.',
   });
   // The first message of the conversation has nothing before it to go back to.
   const first = ctx.view.turnBase !== null && item.turn <= 1;

@@ -84,8 +84,9 @@ export function relativePathOf(uri: vscode.Uri, folderPath: string): string {
  *
  * @param original URI of the original document.
  * @returns "HEAD", "index", ... for `git:` URIs (a missing ref reads as "index"; a `git:` URI
- *   whose query names no file path gives `undefined`); "edit:<tool_use_id>" for Claude's edits;
- *   `undefined` otherwise.
+ *   whose query names no file path gives `undefined`); "edit:<tool_use_id>" for Claude's edits
+ *   and for a file a shell command changed (then the id of the command's call); `undefined`
+ *   otherwise.
  */
 export function refOf(original: vscode.Uri): string | undefined {
   if (original.scheme === 'git') {
@@ -93,7 +94,8 @@ export function refOf(original: vscode.Uri): string | undefined {
     return q ? describeGitRef(q.ref) : undefined;
   }
   const diff = parseDiffUri(original);
-  return diff ? `edit:${diff.toolUseId}` : undefined;
+  // The key of a command's diff is "<tool_use_id>\n<path>" (`diffKey`); the ref is one line.
+  return diff ? `edit:${diff.toolUseId.split('\n', 1)[0]}` : undefined;
 }
 
 /**

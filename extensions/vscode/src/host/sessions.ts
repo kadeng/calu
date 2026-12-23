@@ -374,7 +374,8 @@ export class Sessions {
    * @param automatic As for `reattach`; sent as `ide.attach {automatic: true}`.
    * @returns True if that session, or the session that resumed it, is attached. False
    *   otherwise: `lastAttachedId` stays, `reattachFailure` records why (null for a locked
-   *   bridge, `reattachProblem`), `noServer` is set for "no-server", and `onChanged` is called.
+   *   bridge, `reattachProblem`), `noServer` becomes true for "no-server" and false
+   *   for "refused" (a server answered), and `onChanged` is called.
    */
   private async reattachSession(session: string, afterSeq: number, automatic: boolean): Promise<boolean> {
     const notice = setTimeout(
@@ -405,6 +406,7 @@ export class Sessions {
       const problem = reattachProblem(errorCode(error));
       this.reattachFailure = problem ? { sessionId: session, problem, detail: errorText(error) } : null;
       if (problem === 'no-server') this.noServer = true;
+      else if (problem === 'refused') this.noServer = false;
       this.onChanged();
       return false;
     }
@@ -631,8 +633,9 @@ export class Sessions {
    * Ask the server for a session (`ide.start`) and attach to it. While the request waits, the
    * chat view shows it (`ui.starting`: at once, and after `SLOW_START_MS` with the hint that no
    * server may be running) and the platform shows progress. On error -32013 (no server
-   * answered) the server help is shown; a request the user took back (`cancelStart`) ends
-   * without an error message (a log line only).
+   * answered) the server help is shown, on any other the error; `noServer` says which it was. A
+   * request the user took back (`cancelStart`) ends without an error message (a log line only)
+   * and leaves `noServer` as it was.
    *
    * @param params The params of `ide.start`.
    * @param title What is being done, e.g. "Starting a session" (shown while waiting).
@@ -656,9 +659,9 @@ export class Sessions {
         return false;
       }
       this.ui.log(`[calu] start failed: ${errorText(error)}`);
-      if (errorCode(error) === BridgeError.NO_SERVER) {
-        this.noServer = true;
-        this.onChanged();
+      this.noServer = errorCode(error) === BridgeError.NO_SERVER;
+      this.onChanged();
+      if (this.noServer) {
         await this.showServerHelp(`${errorText(error)}`);
       } else {
         this.ui.error(`calu: the session was not started: ${errorText(error)}`);
