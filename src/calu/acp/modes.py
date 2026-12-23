@@ -82,7 +82,7 @@ LADDER: tuple[Mode, ...] = (
     Mode(
         "writes",
         "Confirm edits and commands",
-        "Every file edit and every command waits for a human, whatever the checkers decided.",
+        "Every file edit and every command waits for a human, even one the checkers approved.",
         AutoEscalate(commands=True, edits=True),
     ),
     Mode(
@@ -125,7 +125,7 @@ SWITCH_NAMES: dict[str, tuple[str, str]] = {
 CUSTOM_MODE = Mode(
     CUSTOM,
     "Custom",
-    "A combination set outside the editor, with `calu config set` or the web interface.",
+    "A combination of the switches that none of the other modes stands for.",
     AutoEscalate(),
 )
 """Shown only while it is the current mode; `settings_for` refuses it as a target."""
@@ -218,8 +218,8 @@ def settings_for(mode_id: str) -> AutoEscalate:
     """
     if mode_id == CUSTOM:
         raise ValueError(
-            "'custom' says that the categories were set outside the editor; it cannot be chosen. "
-            "Pick one of the other modes, or set the categories with calu."
+            "'custom' stands for a combination of the switches that is not one of the modes; it "
+            "cannot be chosen. Pick one of the other modes, or set the categories with calu."
         )
     for mode in LADDER:
         if mode.id == mode_id:

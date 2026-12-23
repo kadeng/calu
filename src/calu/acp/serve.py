@@ -196,7 +196,8 @@ async def bridge(address: str, token: str, link: Link, adapter: Adapter, peer: P
                         await first_set(peer.closed, client.closed)
                         if client.last_seq > after_seq:
                             reconnects = 0
-                        after_seq = client.last_seq
+                        if client.last_seq:  # 0: this connection brought no event
+                            after_seq = client.last_seq
                         reason = client.describe_close()
                         again = client.fell_behind and reconnects < MAX_RECONNECTS
                 except (OSError, RequestFailed) as error:

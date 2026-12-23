@@ -102,12 +102,21 @@ intent in the note, because a rule row needs calu's user login (D265), which a s
 does not have (§6.2). The note is part of the audit trail, so the choice is not lost.
 """
 
-ALWAYS_HINT = (
-    "[calu allowed this step only. Your choice to remember it is recorded with the escalation, "
-    "but a standing rule is a database row that needs the admin credential, which an editor "
-    "does not have: add it with `calu rules add command-allow '<pattern>'`.]"
-)
-"""What the editor is told after an "always" choice, because calu answered it like "once".
+ALWAYS_HINTS: dict[str, str] = {
+    "allow": (
+        "[calu allowed this step only. Your choice to remember it is recorded with the "
+        "escalation, but a standing rule is a database row that needs calu's user login, which "
+        "an editor does not have: add it with `calu rules add command-allow '<pattern>'`.]"
+    ),
+    "deny": (
+        "[calu denied this step only. Your choice to remember it is recorded with the "
+        "escalation, but a standing rule is a database row that needs calu's user login, which "
+        "an editor does not have. `calu rules add command-deny '<pattern>'` makes every "
+        "matching command wait for a person.]"
+    ),
+}
+"""calu decision -> what the editor is told after an "always" choice, because calu answered it
+like "once".
 
 A person who presses a button labelled "remember" and is asked the same thing again next time
 would reasonably think calu is broken. Saying it at the moment of the choice costs one line.
@@ -254,7 +263,10 @@ class Adapter:
         already has a session, opens the permission dialogs that are not open yet. With
         `complete` False (events were lost while the adapter was reconnecting) and a session
         that is not working, the waiting prompts are answered, because the `turn.result` that
-        would have ended them may be among the lost events.
+        would have ended them may be among the lost events. For the same reason an escalation
+        the snapshot no longer lists then counts as resolved and is not asked again. One whose
+        `escalation.request` is newer than the snapshot (its `seq` is above `last_seq`) stays
+        open.
 
         Args:
             snapshot: The result of `state.get`.
@@ -262,12 +274,27 @@ class Adapter:
         """
         self.state = str(snapshot.get("state", self.state))
         self._read_auto(snapshot)
-        for request in snapshot.get("escalations") or ():
-            if isinstance(request, dict):
-                self._remember(request)
+        if not complete and "escalations" in snapshot:
+            self._drop_ended(snapshot)
+        self._remember_open(snapshot)
         self._ask_open()
         if not complete and self.state in ("idle", "stopped", "failed"):
             self.finish_turns("end_turn")
+
+    def _drop_ended(self, snapshot: dict[str, Any]) -> None:
+        """Mark the open escalations that ended before a `state.get` snapshot as resolved.
+
+        Args:
+            snapshot: The result of `state.get`, with its `escalations`.
+        """
+        listed = {str(request.get("escalation_id", "")) for request in snapshot["escalations"]}
+        last_seq = int(snapshot.get("last_seq") or 0)
+        for escalation_id, params in list(self._open.items()):
+            # The `seq` is 0 if the entry came from an earlier snapshot that was taken before the
+            # request event was published. The escalation is then older than this snapshot.
+            if escalation_id not in listed and int(params.get("seq") or 0) <= last_seq:
+                self._resolved.add(escalation_id)
+                del self._open[escalation_id]
 
     def finish_turns(self, reason: acp.StopReason) -> None:
         """Answer every waiting `session/prompt`.
@@ -900,6 +927,10 @@ class Adapter:
                 parts.append("every file is unreviewed")
             elif info.unreviewed_count:
                 parts.append(f"{info.unreviewed_count} unreviewed file(s)")
+            if info.recheck_count:
+                parts.append(
+                    f"{info.recheck_count} unit(s) to judge again because code they use changed"
+                )
             if info.review_required:
                 parts.append("an honesty review is required")
             if info.review_running:
@@ -1218,7 +1249,9 @@ class Adapter:
             # "Always" was answered like "once" (see `DECISIONS`). The person clicked a button
             # that says "remember", so they are told what really happened, in the editor, at the
             # moment they chose; otherwise they find out by being asked again.
-            await self._update(acp.message_chunk("agent_message_chunk", f"{ALWAYS_HINT}\n", None))
+            await self._update(
+                acp.message_chunk("agent_message_chunk", f"{ALWAYS_HINTS[decision]}\n", None)
+            )
 
     def _question_content(self, call_id: str, question: str) -> list[dict[str, Any]]:
         """Add an escalation's question to its tool call's content, once.
