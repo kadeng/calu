@@ -969,7 +969,7 @@ describe('the notification of a step that waits', () => {
       await new Promise((r) => setTimeout(r, 5));
     };
     const ask = (id: string, tool_input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-      event('escalation.request', { escalation_id: id, tool_name: 'Bash', tool_input, reason: 'r', ...extra });
+      event('escalation.request', { escalation_id: id, tool_name: 'Bash', tool_input, reason: '', ...extra });
     const decided = () => setup.bridge.requests.filter((r) => r.params.method === 'escalation.decide').map((r) => r.params.params);
     return { ...setup, shown, flashed, event, ask, decided };
   }
@@ -983,8 +983,13 @@ describe('the notification of a step that waits', () => {
     await ask('5', { command: 'ls', dangerouslyDisableSandbox: true });
     await ask('6', { command: 'echo [ls](command:x)' });
     await ask('7', { file_path: 'src/a.py', old_string: 'a', new_string: 'b' }, { tool_name: 'Edit', subject: 'src/a.py' });
+    // Why a person is asked belongs to the decision too.
+    await ask('8', { command: './run.sh' }, { reason: 'It runs outside the sandbox.' });
+    await ask('9', { command: './run.sh' }, { reason: 'long '.repeat(60) });
     expect(shown[0]).toEqual({ text: 'calu: approval needed: Bash: git push origin main', buttons: ['Allow', 'Deny', 'Open'] });
-    expect(shown.slice(1).map((n) => n.buttons)).toEqual(Array(6).fill(['Deny', 'Open']));
+    expect(shown.slice(1, 7).map((n) => n.buttons)).toEqual(Array(6).fill(['Deny', 'Open']));
+    expect(shown[7]).toEqual({ text: 'calu: approval needed: Bash: ./run.sh — It runs outside the sandbox.', buttons: ['Allow', 'Deny', 'Open'] });
+    expect(shown[8].buttons).toEqual(['Deny', 'Open']);
     expect(shown[1].text).toBe('calu: approval needed: Bash: make rm -rf /');
     expect(shown[2].text.endsWith('x…')).toBe(true);
     expect(shown[3].text).toContain('⟦RLO⟧');

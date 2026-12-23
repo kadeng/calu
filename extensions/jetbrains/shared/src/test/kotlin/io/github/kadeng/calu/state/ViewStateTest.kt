@@ -135,6 +135,24 @@ class ApplyEventTest {
     }
 
     @Test
+    fun `keeps a refusal when the empty result after it passes`() {
+        fun check(decision: String) = ev("check.result", "tool_use_id" to "t9", "tool_name" to "Agent", "route" to "subagent", "decision" to decision)
+        fun after(vararg decisions: String) = decisions.fold(initialViewState()) { s, d -> applyEvent(s, check(d)) }.tools["t9"]?.check?.decision
+        assertEquals("DENY", after("DENY", "PASS"))
+        assertEquals("DENY", after("PASS", "DENY"))
+        assertEquals("ALLOW", after("DENY", "ALLOW"))
+    }
+
+    @Test
+    fun `shows a model that another client chose`() {
+        fun changed(vararg settings: Pair<String, Any?>) =
+            applyEvent(initialViewState(), ev("conversation_settings.changed", "settings" to jo(*settings), "client" to "web")).session.model
+        assertEquals("haiku", changed("model" to "haiku"))
+        assertEquals(null, changed("model" to null))
+        assertEquals(initialViewState().session.model, changed("honesty_mode" to "track"))
+    }
+
+    @Test
     fun `creates a placeholder when check result comes first`() {
         val s = applyEvent(initialViewState(), ev("check.result", "tool_use_id" to "t9", "tool_name" to "Bash", "route" to "command", "decision" to "DENY"))
         assertEquals("Bash", s.tools["t9"]?.name)

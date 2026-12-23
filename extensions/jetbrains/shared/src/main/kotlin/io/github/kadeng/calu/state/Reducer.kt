@@ -423,6 +423,14 @@ private fun reduceSession(state: ViewState, method: String, p: JsonObject): View
         state.copy(autoEscalate = AutoEscalateFlags(commands = s.bool("commands"), edits = s.bool("edits"), subagents = s.bool("subagents"), unchecked = s.bool("unchecked")))
     }
     "permission_mode.changed" -> p.str("mode")?.takeIf { it.isNotEmpty() }?.let { state.copy(permissionMode = it) } ?: state
+    "conversation_settings.changed" -> {
+        val settings = p["settings"] as? JsonObject
+        if (settings != null && "model" in settings) {
+            state.copy(session = state.session.copy(model = settings.str("model")?.takeIf { it.isNotEmpty() }))
+        } else {
+            state
+        }
+    }
     "honesty.update" -> state.copy(honesty = parseHonesty(p))
     "usage.update" ->
         if (p["rate_limits"].isArr()) state.copy(usage = state.usage.copy(rateLimits = parseRateLimits(p["rate_limits"]))) else state
@@ -515,17 +523,20 @@ private fun onCheckResult(state: ViewState, p: JsonObject): ViewState {
     if (toolUseId != null) {
         val toolName = p["tool_name"].jsString()
         next = ensureTool(next, toolUseId, key, toolName)
+        val check = ToolCheck(
+            route = route,
+            decision = decision,
+            reason = p.str("reason") ?: "",
+            summary = p.str("step_summary") ?: "",
+            comment = p.str("comment") ?: "",
+            checkerRoute = checkerRoute,
+            judged = judgedOf(p),
+        )
         next = updateTool(next, toolUseId) { old ->
             (old ?: ToolView(toolUseId, key, toolName)).copy(
-                check = ToolCheck(
-                    route = route,
-                    decision = decision,
-                    reason = p.str("reason") ?: "",
-                    summary = p.str("step_summary") ?: "",
-                    comment = p.str("comment") ?: "",
-                    checkerRoute = checkerRoute,
-                    judged = judgedOf(p),
-                ),
+                // After a refused report of a subagent, calu passes the empty result that ends
+                // it; the row goes on showing the refusal.
+                check = old?.check?.takeIf { decision == "PASS" && it.decision == "DENY" } ?: check,
                 honesty = parseHonestyResult(p) ?: old?.honesty,
                 gitHead = p.str("git_head") ?: old?.gitHead,
             )

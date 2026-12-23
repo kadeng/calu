@@ -188,6 +188,12 @@ def test_a_word_in_a_doc_comment_is_no_use_of_the_name() -> None:
         'def label(show=shown):\n    """Name it."""\n'
     )
     after = code.replace("from lib", "from debug")
+    # codalu gives the value of the text: the `n` before `shown` is a line feed there. The
+    # comment then stands nowhere word for word, and every name of the unit counts.
+    odd = OutlineUnit("odd", 1, 3, doc="A line,\nshown")
+    raw = 'def odd(x):\n    """A line,\\nshown"""\n    return shown(x)\n'
+    assert "shown" in own_texts(raw, [odd])["odd"].code_names()
+
     ledger = UnitLedger()
     plan = ledger.plan(PATH, "s0", units(code, "shown"), units(after, "shown"))
     ledger.record_verdicts(plan, {TOP: True})

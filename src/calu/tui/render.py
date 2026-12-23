@@ -146,6 +146,10 @@ class _PanelCode(CodeBlock):
         )
 
 
+_PARSER = MarkdownIt("commonmark", {"html": False}).enable(["strikethrough", "table"])
+"""Parses the transcript's Markdown (`_TranscriptMarkdown`); it keeps no state between texts."""
+
+
 class _TranscriptMarkdown(Markdown):
     """Rich's Markdown with left-aligned headings, code blocks on a background and HTML as text.
 
@@ -169,8 +173,7 @@ class _TranscriptMarkdown(Markdown):
         """
         super().__init__("", code_theme=code_theme, hyperlinks=False)
         self.markup = markup
-        parser = MarkdownIt("commonmark", {"html": False}).enable(["strikethrough", "table"])
-        self.parsed = parser.parse(markup)
+        self.parsed = _PARSER.parse(markup)
 
 
 @dataclass

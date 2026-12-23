@@ -30,7 +30,6 @@ imports nothing from calu.
 """
 
 import re
-from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -169,9 +168,17 @@ class UnitText:
         whose documentation has that word.
 
         Returns:
-            The names (`NAME`) that occur more often in `text` than in `doc`.
+            The names (`NAME`) in `text` without the lines of `doc`. All names of `text` if a
+            line of `doc` does not stand there word for word, in order: codalu gives the
+            comment's value, and an escape in the file reads differently.
         """
-        return set(Counter(NAME.findall(self.text)) - Counter(NAME.findall(self.doc)))
+        rest, at = self.text, 0
+        for line in filter(None, map(str.strip, self.doc.splitlines())):
+            at = rest.find(line, at)
+            if at < 0:
+                return set(NAME.findall(self.text))
+            rest = f"{rest[:at]} {rest[at + len(line) :]}"
+        return set(NAME.findall(rest))
 
 
 def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:

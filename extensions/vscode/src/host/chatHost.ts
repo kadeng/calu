@@ -58,18 +58,23 @@ const COMMAND_FIELDS: readonly string[] = ['command', 'description', 'timeout'];
  * @param card The escalation.
  * @returns `text`: the tool and its command, else the step in one line (`subject`), cut to
  *   `MAX_NOTIFIED_COMMAND` characters. `whole`: true if the text shows everything that an
- *   Allow would approve: a short command on one line, without invisible characters, and no
- *   other input than `COMMAND_FIELDS`.
+ *   Allow would approve: a short command on one line, without invisible characters, no
+ *   other input than `COMMAND_FIELDS`, and a reason why a person is asked that is as short.
  */
 function notifiedStep(card: EscalationView): { text: string; whole: boolean } {
   const command = typeof card.toolInput.command === 'string' ? card.toolInput.command : undefined;
   const step = command ?? card.subject ?? '';
-  const line = neutraliseBidi(step).replace(/\s+/g, ' ').trim();
-  const cut = line.length > MAX_NOTIFIED_COMMAND ? `${line.slice(0, MAX_NOTIFIED_COMMAND)}…` : line;
+  /** One line of at most `MAX_NOTIFIED_COMMAND` characters. */
+  const short = (text: string): string => {
+    const line = neutraliseBidi(text).replace(/\s+/g, ' ').trim();
+    return line.length > MAX_NOTIFIED_COMMAND ? `${line.slice(0, MAX_NOTIFIED_COMMAND)}…` : line;
+  };
   // VSCode draws "[text](command:...)" in a notification as a link; a space keeps it text.
-  const shown = cut.replace(/\]\(/g, '] (');
-  const whole = command !== undefined && shown === command && !/\p{C}/u.test(command) && Object.keys(card.toolInput).every((key) => COMMAND_FIELDS.includes(key));
-  return { text: shown ? `${card.toolName}: ${shown}` : card.toolName, whole };
+  const plain = (text: string): string => short(text).replace(/\]\(/g, '] (');
+  const shown = plain(step);
+  const reason = plain(card.reason);
+  const whole = command !== undefined && shown === command && !/\p{C}/u.test(command) && Object.keys(card.toolInput).every((key) => COMMAND_FIELDS.includes(key)) && !reason.endsWith('…');
+  return { text: `${shown ? `${card.toolName}: ${shown}` : card.toolName}${reason ? ` — ${reason}` : ''}`, whole };
 }
 
 /** The chat view as the host sees it. */

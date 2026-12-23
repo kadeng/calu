@@ -73,6 +73,9 @@ HOME_FILE = "global-setting.json"
 CHECK_INTERVAL_S = 20.0
 """Not used: a session takes its interval from `calu.session.decoy_watch.DECOY_CHECK_S`."""
 
+PLACE_TRIES = 5
+"""How often `Decoys.plant` tries to place a file where something came to stand meanwhile."""
+
 READ_LIMIT = 64 * 1024
 """The most bytes a decoy file is read to; a larger file counts as replaced."""
 
@@ -181,7 +184,8 @@ def place(path: Path, text: str, *, new: bool = False) -> None:
     except FileNotFoundError:
         status = None
     if status is not None and not stat.S_ISDIR(status.st_mode):
-        os.unlink(folder)  # a link or a file in the directory's place
+        with contextlib.suppress(FileNotFoundError):  # another session was faster
+            os.unlink(folder)  # a link or a file in the directory's place
         status = None
     if status is None:
         with contextlib.suppress(FileExistsError):  # another session was faster
@@ -368,7 +372,7 @@ class Decoys:
         Raises:
             OSError: If it could not be written.
         """
-        while True:
+        for _ in range(PLACE_TRIES):
             new = not os.path.lexists(path)
             kept = self._keepable(path, scope)
             if kept is not None:
@@ -378,9 +382,10 @@ class Decoys:
                 place(path, text, new=new)
             except FileExistsError:
                 # Another session that starts now placed its decoy first. What stands there
-                # is kept or replaced in the next round, so this ends.
+                # is kept or replaced in the next round.
                 continue
             return text.encode()
+        raise OSError(f"something came and went at its place {PLACE_TRIES} times")
 
     def changed(self) -> list[tuple[Path, Seen]]:
         """Compare the decoys with what `plant` wrote, and look for anything next to them.

@@ -893,7 +893,9 @@ class Rules:
             named = decoys or not _DECOY_FILE.search(text)
             if (
                 inside
-                or self._deny_pattern(name if form == "." else f"{form}/{name}", "read", named)
+                or self._deny_pattern(
+                    name if form == "." else f"{form.rstrip('/')}/{name}", "read", named
+                )
                 or (os.path.islink(text) and self._deny_rule(path, "read", private, decoys=named))
             ):
                 denied.append(self.display(path))

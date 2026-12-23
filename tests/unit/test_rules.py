@@ -1843,3 +1843,5 @@ def test_many_files_are_judged_as_each_one_alone(
     assert rules._read_denied_among(paths) == alone  # pyright: ignore[reportPrivateUsage]
     assert {".env", "sub/k.pem", "cfg/calu/keys.json", "harmless", "linked/keys.json"} <= {*alone}
     assert not {"a.py", "cfg/calumet/d.txt", f"{worktree}/e.py"} & {*alone}
+    top = Rules.from_texts(tmp_path, {"read-deny": "^/secret$"})
+    assert top._read_denied_among([Path("/secret")]) == ["/secret"]  # pyright: ignore[reportPrivateUsage]

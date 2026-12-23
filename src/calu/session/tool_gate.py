@@ -1237,7 +1237,13 @@ async def _record_check(
         summary=summary,
         narration="" if again else pending.text or "",
         verbatim=pending.verbatim and not again,
-        told=result.reason if result.decision is Decision.DENY else "",
+        # calu's own words only. A checker model words its reason after text the agent chose,
+        # and a later checker takes what a denial asked for as permitted (evasion.md).
+        told=(
+            result.reason
+            if result.decision is Decision.DENY and decided.source != "checker"
+            else ""
+        ),
     )
     session.context.step(record)
     events._fold_if_due(session)

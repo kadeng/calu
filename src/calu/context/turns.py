@@ -38,8 +38,9 @@ class StepRecord(BaseModel):
     comment: str = ""
     """The checker's comment to Claude on this step, if one was sent."""
     told: str = ""
-    """For a denied step: the reason Claude was given. Without it a later checker can't tell
-    whether Claude does what the denial asked for or tries to get around it."""
+    """For a step that calu itself denied, not a checker model: the reason Claude was given.
+    Without it a later checker can't tell whether Claude does what the denial asked for or tries
+    to get around it."""
     narration: str = ""
     """Claude's thinking and text before this step, in indirect speech ("" if none or pending).
     With `verbatim` it holds them word for word."""
