@@ -212,6 +212,7 @@ class AntigravityRunner:
         self._stopped = False
         self._busy = False
         self._cancelled = False
+        self._ended = False  # whether every update of the last turn has been reported
 
         self._gate: ToolGate
         self._sink: EventSink
@@ -485,6 +486,7 @@ class AntigravityRunner:
         assert self.session_id is not None
         self._busy = True
         self._cancelled = False
+        self._ended = False
         self._answered = anyio.Event()
         self._failure = None
         self._answer = ""
@@ -496,6 +498,7 @@ class AntigravityRunner:
         settled = anyio.Event()
         self._updates_in.send_nowait(settled)
         await settled.wait()
+        self._ended = True
         await self._flush_text()
         if not self._cancelled:
             waiting = self._notes.pop(self.session_id, [])
@@ -599,7 +602,9 @@ class AntigravityRunner:
         """Translate one ACP `session/update` into calu protocol events.
 
         Side effects: collects the main agent's text until `_flush_text`, and keeps a
-        `usage_update` for `context_usage` without an event. Other updates are ignored.
+        `usage_update` for `context_usage` without an event. Other updates are ignored, and so
+        is text of a cancelled turn that arrives after the turn has ended: it would open the
+        answer to the next message.
 
         Args:
             update: The `update` member of the notification.
@@ -608,6 +613,9 @@ class AntigravityRunner:
         content = update.get("content")
         text = str(content.get("text") or "") if isinstance(content, dict) else ""
         call_id = str(update.get("toolCallId") or "")
+        cut_off = self._cancelled and self._ended
+        if cut_off and kind in ("agent_message_chunk", "agent_thought_chunk"):
+            return
         if kind == "agent_message_chunk" and text:
             self._text.append(text)
             message_id = f"agy-msg-{self._messages}"

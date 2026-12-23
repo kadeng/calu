@@ -31,6 +31,7 @@ from calu.harness.api import Runner, ToolCall, ToolKind
 from calu.protocol.messages import (
     AgentInfo,
     AgentsUpdate,
+    AssistantDelta,
     AssistantText,
     AssistantThinking,
     EscalationResolved,
@@ -154,6 +155,16 @@ def _open_debug_log(session: Session) -> debuglog.DebugLog:
     return opened
 
 
+STARTS_WORK = (UserInput, AssistantText, AssistantDelta, AssistantThinking, ToolUse)
+"""The events that show the agent at work: somebody wrote to it, it writes, or it calls a tool.
+
+They mark the session busy until the turn's result. No other event does. The end of a tool call
+can arrive after the result of its turn (Antigravity CLI reports a command that an interrupt
+killed that late), as can news about subagents, limits or the log. When such an event marked the
+session busy, no result followed that would have ended it. Every later message of the user waited
+for good."""
+
+
 async def _on_runner_event(session: Session, event: Event) -> None:
     """Update context, state and store from a runner event, then forward it to the clients.
 
@@ -182,10 +193,9 @@ async def _on_runner_event(session: Session, event: Event) -> None:
     among the events (`Statusbar.note`). At level DEBUG the debug log gets a line with
     how long the call ran (`_note_call_result`).
 
-    Two kinds of events are exceptions. A `PermissionModeChanged` is not forwarded as it
-    came: the clients are told only if the mode is new (`_note_permission_mode`), and the
-    busy flag and the state stay as they are. `UsageUpdate` and `Log` events are forwarded
-    but do not mark the session busy.
+    Only the events of `STARTS_WORK` mark the session busy. A `PermissionModeChanged` is not
+    forwarded as it came: the clients are told only if the mode is new
+    (`_note_permission_mode`).
 
     Args:
         session: The session.
@@ -349,11 +359,10 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 await found_changes._tell_late(session)
                 # So does a channel message that may wake the session, if it is still idle.
                 await arc_link._arc_wake(session)
-            elif not isinstance(event, (UsageUpdate, Log)):
-                # A report about the account's limits is no work of Claude, nor is a
-                # diagnostic line: the one that follows a switch of the permission mode
-                # between turns left the session "running" without a turn.
+            elif isinstance(event, STARTS_WORK):
                 await _mark_busy(session)
+            elif not isinstance(event, (UsageUpdate, Log)):
+                await _refresh_state(session)
 
 
 async def _after_event(session: Session, event: Event) -> None:

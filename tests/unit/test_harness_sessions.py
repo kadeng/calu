@@ -33,8 +33,11 @@ from calu.protocol.messages import (
     ChatImage,
     ChatQueue,
     ChatSendParams,
+    CheckResult,
     EscalationRequest,
     HonestyUpdate,
+    SessionState,
+    ToolResult,
     TurnResult,
     UserInput,
 )
@@ -255,6 +258,39 @@ async def test_a_message_sent_into_the_turn_is_no_longer_listed_as_waiting(
         await session.stop()
     taken = [(event.text, event.source, len(event.images)) for event in recorder.of(UserInput)]
     assert taken == [("go", "user", 0), ("also this", "user", 1)]
+
+
+async def test_what_an_interrupted_command_still_reports_keeps_no_message_waiting(
+    project: Path,
+) -> None:
+    """`agy` answers a cancelled prompt first and reports the killed command after it.
+
+    Until 2026-12-24 that late report counted as new work of the agent. The session stayed
+    "running" for good, and every message of the user waited for the end of a turn that never
+    came (stabilization run, area 6, 2 of 3 interrupts).
+    """
+    long = {
+        "tool": "run_command",
+        "input": {"CommandLine": "sleep 100"},
+        "runs_until_cancelled": True,
+    }
+    session, recorder, _store = session_on("antigravity", project, [long])
+    async with anyio.create_task_group() as tasks:
+        await session.start(tasks)
+        await session.send_chat(ChatSendParams(text="go"))
+        await recorder.wait_for(CheckResult)
+        await anyio.sleep(0.3)  # the command runs now
+        await session.interrupt()
+        await recorder.wait_for(ToolResult)
+        await anyio.sleep(0.3)  # the late text has arrived as well
+        assert recorder.of(SessionState)[-1].state == "idle"
+        await session.send_chat(ChatSendParams(text="go on"))
+        await recorder.wait_for(TurnResult, count=2)
+        await session.stop()
+    ended = recorder.of(TurnResult)
+    assert [event.text for event in recorder.of(UserInput)] == ["go", "go on"]
+    assert ended[0].subtype == "interrupted" and ended[1].subtype == "success"
+    assert ended[1].result == "", "the cut-off words are no part of the next answer"
 
 
 @pytest.mark.parametrize("name", HARNESSES)

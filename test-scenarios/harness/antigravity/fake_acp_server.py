@@ -32,7 +32,10 @@ An action is one of:
     {"stderr": "..."}                      writes to stderr as it is
     {"tool": "name", "input": {...}, "result": "...", "writes": {"path": "content"},
      "is_error": false, "call_id": "c1", "agent": "<conversation of a subagent>",
-     "skip_hook": false}                   skip_hook: the PreToolUse hook does not run
+     "skip_hook": false,                   skip_hook: the PreToolUse hook does not run
+     "runs_until_cancelled": false}        true: the call runs until an interrupt. `agy` answers
+                                           the prompt then, and reports the end of the call and
+                                           a last text after the answer
     {"stop": "<conversation>"}             the Stop hook of a subagent
     {"fail": "message"}                    ends the turn; the prompt is answered with this error
 
@@ -79,6 +82,7 @@ class Server:
         self.calls = 0
         self.requests: dict[int, tuple[threading.Event, list[Any]]] = {}
         self.notes: list[str] = []
+        self.late: list[Any] = []  # what an interrupted call still reports after the answer
         self.prompts: list[str] = []
 
     # ---------------------------------------------------------------- Messages
@@ -152,6 +156,10 @@ class Server:
             prompt, self.running = self.running, None
             reason = "cancelled" if self.cancelled.is_set() else "end_turn"
             self.send({"id": prompt, "result": {"stopReason": reason}})
+        time.sleep(0.05)
+        for late in self.late:
+            late()
+        self.late.clear()
 
     def act(self, action: dict[str, Any]) -> None:
         """Carry out one action."""
@@ -207,6 +215,12 @@ class Server:
         answer = self.ask("session/request_permission", asked) or {}
         if answer.get("outcome", {}).get("optionId") != "allow_once":
             end("failed", "the user rejected the tool call")
+            return
+        if action.get("runs_until_cancelled"):
+            self.cancelled.wait(30)
+            words = {"type": "text", "text": "The command was cut off."}
+            self.late.append(lambda: end("failed", "Command was terminated by signal."))
+            self.late.append(lambda: self.update("agent_message_chunk", content=words))
             return
         for path, content in action.get("writes", {}).items():
             target = Path(self.cwd, path)
