@@ -13,11 +13,15 @@ it awaits the call, reports a failure to the clients and counts it:
                                                      ▼
                               a second `log` error, and the session is stopped (once)
 
+`attempt_later` queues a write that nobody waits for: what the runner's events report. One task
+of the run makes those writes in order, so that the clients see the events also while the
+database is away and its statements wait.
+
 Guarantees:
 
-- `attempt`, `attempt_value`, `failed` and `add_step` never raise because the store failed. A
-  step is checked also when its row could not be written. Its history is lost then, and it
-  does not appear in `step_times`.
+- `attempt`, `attempt_later`, `attempt_value`, `failed` and `add_step` never raise because the
+  store failed. A step is checked also when its row could not be written. Its history is lost
+  then, and it does not appear in `step_times`.
 - Every failed write is reported as a `log` error and counted. Only a store call that succeeds
   resets the count: a write, or a read through `attempt_value` (agent/records/PLAN.md D59).
 - The stop after too many failures is started once and in a task of its own, because the
@@ -27,10 +31,10 @@ The recorder also builds the rows that need more than the caller's arguments: th
 of a tool call (`add_step`, which also notes when the step started, for `step_times`) and the
 `checker_runs` row of one checker call (`checker_run`, `add_checker_run`).
 
-Where the state is: the count of failures, the mark that a stop was started, the step times and
-the row ids of single calls are fields of the session's `calu.run_state.RunState`, which the
-recorder gets through a callable, because `Session.start` replaces the object. The recorder
-holds no reference to the session.
+Where the state is: the count of failures, the mark that a stop was started, the queued writes,
+the step times and the row ids of single calls are fields of the session's
+`calu.run_state.RunState`, which the recorder gets through a callable, because `Session.start`
+replaces the object. The recorder holds no reference to the session.
 """
 
 import logging
@@ -38,6 +42,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
+
+import anyio
 
 from calu.checkers import Checker, CheckOutcome, Step
 from calu.checkers.tools import StepTime
@@ -113,6 +119,59 @@ class Recorder:
             await self.failed(what, exc)
         else:
             self._run().store_failures = 0
+
+    async def attempt_later(self, what: str, write: Callable[[], Awaitable[None]]) -> None:
+        """Queue a store write that the caller must not wait for; never raises.
+
+        A statement waits without a limit while the database is away (`calu.db.Db`). The
+        runner's events must not wait with it: a turn that has ended, or that a person
+        interrupted, would stay "running" for the clients until the database is back. The
+        writes about such events are queued here. One task of the run makes them one after
+        another, in the order of the calls. Without a run's task group the write is awaited.
+
+        A write that has to come before something else happens, such as the row of a step that
+        is about to be checked, does not belong here.
+
+        Side effects: starts the task if the queue was empty. Each write has the side effects
+        of `attempt`.
+
+        Args:
+            what: What is attempted, for the message of a failure.
+            write: Makes the store call. It is called when its turn has come, so its arguments
+                must not change until then.
+        """
+        run = self._run()
+        if run.tg is None:
+            await self.attempt(what, write())
+            return
+        run.later.append((what, write))
+        if len(run.later) == 1:
+            run.later_done = anyio.Event()
+            run.tg.start_soon(self._write_later, run, run.later_done)
+
+    async def _write_later(self, run: RunState, done: anyio.Event) -> None:
+        """Make the queued writes of a run until none is left (the task of `attempt_later`).
+
+        If the task is cancelled (the end of the process), the writes that are left are dropped.
+
+        Args:
+            run: The run whose writes these are.
+            done: Set at the end, whatever ends the task.
+        """
+        try:
+            while run.later:
+                what, write = run.later[0]
+                await self.attempt(what, write())
+                run.later.popleft()
+        finally:
+            run.later.clear()
+            done.set()
+
+    async def written(self) -> None:
+        """Wait until every write queued by `attempt_later` in the current run was attempted."""
+        run = self._run()
+        if run.later and run.later_done is not None:
+            await run.later_done.wait()
 
     async def attempt_value[T](self, what: str, call: Awaitable[T]) -> T | None:
         """Await a store call that has a result, and report its failure; never raises.

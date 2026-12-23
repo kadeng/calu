@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import itertools
 from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -233,6 +234,14 @@ class RunState:
     clock_alarm: str | None = None  # a backward clock jump no human has answered yet (D32)
     store_failures: int = 0  # database writes that failed in a row (D59)
     stopping: bool = False  # a stop was already started, so it is not started twice
+    later: deque[tuple[str, Callable[[], Awaitable[None]]]] = field(
+        default_factory=deque[tuple[str, Callable[[], Awaitable[None]]]]
+    )
+    """The database writes that run beside the runner's events, oldest first, each with what it
+    records (`calu.recorder.Recorder.attempt_later`). The first one may be running."""
+    later_done: anyio.Event | None = None
+    """Set when `later` is empty again; a new one is made for each first entry of `later`. None
+    until then."""
 
     @classmethod
     def before_first_run(cls) -> RunState:

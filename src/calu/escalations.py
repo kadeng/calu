@@ -23,7 +23,7 @@ through its constructor.
 
 import itertools
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -874,14 +874,20 @@ class EscalationDesk:
         self._asking.clear()
         self._wake_held()
 
-    async def turn_interrupted(self) -> None:
+    def turn_interrupted(self) -> list[int]:
         """End what an interrupt of Claude's turn leaves without a caller.
 
+        It does not wait for the database, so that the interrupt does not either: the caller
+        passes the result to `cancel_interrupted`.
+
         Side effects: forgets the steps that `expect_ask` counted, wakes the held calls, and
-        ends the pending reviews of foreground subagent results with the outcome "interrupted"
-        (their rows are cancelled). One that already has its answer, but whose `ask` has not
-        returned yet, keeps that answer. Other open escalations stay; their `ask` calls end
-        when Claude Code cancels them.
+        ends the pending reviews of foreground subagent results with the outcome "interrupted".
+        One that already has its answer, but whose `ask` has not returned yet, keeps that
+        answer. Other open escalations stay; their `ask` calls end when Claude Code cancels
+        them.
+
+        Returns:
+            The `escalations` rows of the reviews it ended; they are still open.
         """
         # The interrupt cancels the hooks, so no `ask` follows for the verdicts they carried.
         self._asking.clear()
@@ -889,6 +895,7 @@ class EscalationDesk:
         # Pending reviews of foreground subagent results belong to the interrupted turn. The
         # hooks that wait for them may not be cancelled by Claude Code, so they are ended here,
         # as cancelled: no note is sent to Claude. Background subagents keep running.
+        rows: list[int] = []
         for esc_id, esc in list(self.escalations.items()):
             if esc.answer is not None:
                 continue  # decided already: its own `ask` finishes it
@@ -900,7 +907,17 @@ class EscalationDesk:
                 esc.outcome = "interrupted"
                 esc.done.set()
                 if esc.db_id is not None:
-                    await self._close_row(esc.db_id, "the turn was interrupted")
+                    rows.append(esc.db_id)
+        return rows
+
+    async def cancel_interrupted(self, rows: Sequence[int]) -> None:
+        """Cancel the rows of the reviews that `turn_interrupted` ended. Never raises.
+
+        Args:
+            rows: What `turn_interrupted` returned.
+        """
+        for db_id in rows:
+            await self._close_row(db_id, "the turn was interrupted")
 
 
 def _render_safely(step: Step, workspace: Path) -> str:
