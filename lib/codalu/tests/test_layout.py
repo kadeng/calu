@@ -1035,3 +1035,60 @@ class Layout(Scenario):
                     [{"path": path, "cause": "nested checkout skipped"} for path in skipped],
                     name,
                 )
+
+    def test_crate_reference_follows_a_moved_symbol(self):
+        """A `crate::` name in a configuration file is linked again when its symbol moves.
+
+        ``entry`` moves from the library to the binary, and ``both`` stays in the two crates,
+        so its gap has to remain in both versions.
+        """
+        r = self.compare_scenario(
+            "config/crate_reference_moves_between_library_and_binary",
+            ["crate.entry", "binary.entry", "crate.both"],
+            gaps={"conf.yaml": "ambiguous Rust crate reference"},
+        )
+        moved = [({"path": "conf.yaml", "key_path": "moved"}, "reaches")]
+        for target, old, expected in [
+            ("crate.entry", True, moved),
+            ("binary.entry", False, moved),
+        ]:
+            self.assertEqual(
+                [(s["owner"], s["answer"]) for s in r.sites(target, old=old)], expected
+            )
+        for old in (True, False):
+            self.assertEqual(
+                [(g["path"], g["name"], g["cause"]) for g in r.bindings[old]["coverage_gaps"]],
+                [("conf.yaml", "crate.both", "ambiguous Rust crate reference")],
+            )
+
+    def test_crate_reference_after_the_binary_is_removed(self):
+        """Without a second crate the old link to the binary is gone, not kept."""
+        r = self.compare_scenario(
+            "config/crate_reference_after_binary_is_removed", ["binary.entry", "crate.entry"]
+        )
+        site = [({"path": "conf.json", "key_path": "target"}, "reaches")]
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("binary.entry", old=True)], site
+        )
+        self.assertEqual([(s["owner"], s["answer"]) for s in r.sites("crate.entry")], site)
+
+    def test_nested_binary_leaves_the_root_crates_modules(self):
+        """Only the ``main.rs`` beside the crate's own ``lib.rs`` moves modules to ``binary``."""
+        r = self.compare_scenario(
+            "rust/nested_binary_with_a_module_named_like_the_crates",
+            ["crate.cli.f", "binary.args.parse", "crate.tools.x.cli.g"],
+            outline=["src/cli.rs", "src/args.rs", "tools/x/cli.rs"],
+        )
+        self.assertEqual(
+            {path: o["module"] for path, o in r.outlines.items()},
+            {
+                "src/cli.rs": "crate.cli",
+                "src/args.rs": "binary.args",
+                "tools/x/cli.rs": "crate.tools.x.cli",
+            },
+        )
+        self.assert_calls(r, "crate.cli.f", [("crate.user.go", "reaches")])
+        self.assert_calls(r, "binary.args.parse", [("binary.main", "reaches")])
+        # Without a configured root for tools/x codalu takes its main.rs for the module
+        # `crate.tools.x.main`, whose `mod cli` it doesn't find: the call stays open.
+        self.assert_calls(r, "crate.tools.x.cli.g", [("crate.tools.x.main.main", "unknown")])

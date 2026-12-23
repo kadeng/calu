@@ -652,14 +652,16 @@ impl Layout {
     /// dependency declarations from configured `search_roots`.
     ///
     /// For Rust files, `test_roots` entries receive a `tests.` prefix (stripping
-    /// any leading `crate.`), `main.rs` sitting alongside `lib.rs` (along with
-    /// child modules declared solely by `main.rs`, such as `mod cli;`) uses
-    /// `"binary"`, and `bin/*.rs` / `bin/*/main.rs` binaries isolate under
+    /// any leading `crate.`), a crate's root `main.rs` sitting alongside `lib.rs`
+    /// (along with child modules declared solely by `main.rs`, such as `mod cli;`)
+    /// uses `"binary"`, and `bin/*.rs` / `bin/*/main.rs` binaries isolate under
     /// `bin.<name>` unless `bin.rs` / `bin/mod.rs` exists in that crate.
     /// Relative shared `search_roots` resolve against `checkout`; per-project
     /// `search_roots` resolve against `checkout/<project.root>` and take
     /// priority over shared roots.
     ///
+    /// Without projects, the links of configuration files are cleared so that
+    /// [`Layout::link`] sets them anew.
     /// In multi-project mode, files are partitioned by owning project, per-view
     /// link and export tables are cleared, Python dependencies are loaded per project
     /// (suppressing `"missing dependency declaration"` gaps that another
@@ -781,8 +783,12 @@ impl Layout {
             }
         }
         // Reassign `main.rs`-only child modules (`mod cli;` declared in `src/main.rs`
-        // and not in the sibling `src/lib.rs`) from `crate.<m>` to `binary.<m>`.
+        // and not in the sibling `src/lib.rs`) from `crate.<m>` to `binary.<m>`. A nested
+        // `main.rs` is an ordinary module of the crate, so its children are not at `crate.<m>`.
         for main_path in &binaries {
+            if files[main_path].module != "binary" {
+                continue;
+            }
             let Some(group) = rust_group.get(main_path).cloned() else {
                 continue;
             };
@@ -821,6 +827,13 @@ impl Layout {
             }
         }
         if self.projects.is_empty() {
+            // `link` keeps the links a configuration file has, so those of the previous
+            // view have to go: the symbol they name may have moved to another crate.
+            for (path, file) in files.iter_mut() {
+                if config::supported(path) && !file.links.is_empty() {
+                    Arc::make_mut(file).links.clear();
+                }
+            }
             return dependencies::python(files, &shared, gaps, pool);
         }
         let mut groups: Map<String, Files> = Map::new();

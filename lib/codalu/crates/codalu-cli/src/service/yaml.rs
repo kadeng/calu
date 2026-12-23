@@ -393,11 +393,11 @@ impl Walker<'_> {
                 if !is_target && value.contains("${") {
                     parent_interps.push(path.to_owned());
                 }
-                if is_target
+                let unresolved = is_target
                     && (value.trim().is_empty()
                         || value.contains("${")
-                        || value.trim().contains(char::is_whitespace))
-                {
+                        || value.trim().contains(char::is_whitespace));
+                if unresolved {
                     self.facts.gaps.push(format!("unresolved target at {path}"));
                 }
                 if !is_target && !value.contains(['.', ':']) {
@@ -418,6 +418,10 @@ impl Walker<'_> {
                     path,
                     is_target,
                 );
+                // A value such as `my-pkg.mod.run` or `42` is no name `scalar` records.
+                if is_target && !unresolved && self.facts.sites.len() == first {
+                    self.facts.gaps.push(format!("unresolved target at {path}"));
+                }
                 if is_target && let Some(targets) = parent_targets {
                     targets.extend(first..self.facts.sites.len());
                 }
@@ -541,9 +545,9 @@ impl Walker<'_> {
 /// to [`config::broken`].
 ///
 /// These cases append to `facts.gaps` while keeping all other valid sites:
-/// - a `_target_` value that is empty, contains whitespace or `${`, is a
-///   collection, or is an alias that does not resolve (any other `_target_` value
-///   that is not a name or source path, such as `my-func`, yields neither site nor gap),
+/// - a `_target_` value that is empty, contains whitespace or `${`, yields no site
+///   (such as `my-pkg.mod.run`, `my-func` or `42`), is a collection, or is an alias
+///   that does not resolve,
 /// - cyclic aliases, aliases to an anchor of an earlier document, and merge
 ///   values that are not mappings,
 /// - invalid scalar spans, and

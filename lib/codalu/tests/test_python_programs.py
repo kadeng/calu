@@ -990,3 +990,31 @@ def completions(prefix: str) -> list[str]:
             {source[s["start"] : s["end"]] for s in sites if s["kind"] == "reference"},
             {"Inner", "models.Inner", "Renamed"},
         )
+
+    def test_accessors_added_to_an_inherited_property(self):
+        """`@x.setter` and `@x.deleter` extend a property that began as `@Base.x.<accessor>`."""
+        r = self.compare_scenario(
+            "python/accessors_added_to_an_inherited_property",
+            ["base.A.x", "app.B.x#2", "app.C.x", "app.C.x#2", "app.C.x#3"],
+            outline=["app.py"],
+        )
+        self.assertEqual(
+            {
+                u["name"]: u["kind"]
+                for u in r.outlines["app.py"]["units"]
+                if u["name"][:2] in {"B.", "C.", "D.", "E."}
+            },
+            {
+                "B.x": "set",
+                "B.x#2": "delete",
+                "C.x": "get",
+                "C.x#2": "set",
+                "C.x#3": "delete",
+                "D.x": "get",
+                "E.y": "method",
+            },
+        )
+        self.assertEqual(r.answers("app.C.x#2", answer="reaches"), {"app.write": "reaches"})
+        self.assertEqual(r.answers("app.B.x#2", answer="reaches"), {"app.remove": "reaches"})
+        self.assertEqual(r.answers("app.C.x", answer="reaches"), {"app.read": "reaches"})
+        self.assertEqual(r.obligations(), {("app.C.x", "base.A.x"), ("app.D.x", "base.A.x")})

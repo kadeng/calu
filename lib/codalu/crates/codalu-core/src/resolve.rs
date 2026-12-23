@@ -1254,79 +1254,98 @@ impl View {
         }
         // Pass 2: recognize `@<prop>.setter`, `@<prop>.deleter`, and `@<prop>.getter` when
         // `<prop>` resolves to an indexed property getter on this class, an ancestor, or a
-        // referenced class (`@Base.prop.setter`).
-        let mut accessors = Map::new();
-        for (id, (path, idx)) in self.defs.iter() {
-            let file = &self.files[path];
-            if !file.language.is_python() {
-                continue;
-            }
-            let u = &file.facts.units[*idx];
-            if u.kind != "method" || u.decorators.is_empty() {
-                continue;
-            }
-            let scope = parent(&u.name);
-            let owner_class = self.declaring_type(id);
-            for dec in &u.decorators {
-                let Some((base, suffix)) = dec.rsplit_once('.') else {
+        // referenced class (`@Base.prop.setter`), or to an accessor of this class. An accessor
+        // found in one round can be the `<prop>` of another, so repeat until none is added.
+        loop {
+            let mut accessors = Map::new();
+            for (id, (path, idx)) in self.defs.iter() {
+                let file = &self.files[path];
+                if !file.language.is_python() {
                     continue;
-                };
-                let target_kind = match suffix {
-                    "setter" => "set",
-                    "deleter" => "delete",
-                    "getter" => "get",
-                    _ => continue,
-                };
-                let is_prop_ref = if let Some((owner_expr, prop_name)) = base.rsplit_once('.') {
-                    let owner_id = self.resolve(file, scope, owner_expr);
-                    self.readable_member(&owner_id, prop_name)
-                        .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
-                        || self.defs.get(&owner_id).is_some_and(|(op, oi)| {
-                            let of = &self.files[op].facts;
-                            let oclass = &of.units[*oi].name;
-                            of.types.get(&join(oclass, prop_name)).is_some_and(|vals| {
-                                vals.iter().any(|v| {
-                                    v.strip_prefix('=')
-                                        .and_then(|e| e.split_once('(').map(|p| p.0))
-                                        .is_some_and(|cal| {
-                                            let r = self.resolve(&self.files[op], oclass, cal);
-                                            matches!(
-                                                self.library_name(&r).unwrap_or(&r),
-                                                "property" | "builtins.property"
-                                            )
-                                        })
-                                })
-                            })
+                }
+                let u = &file.facts.units[*idx];
+                if self.unit_kind(id) != Some("method") || u.decorators.is_empty() {
+                    continue;
+                }
+                let scope = parent(&u.name);
+                let owner_class = self.declaring_type(id);
+                // A read skips a setter or deleter, but `@x.deleter` can follow `@Base.x.setter`.
+                let own_accessor = |name: &str| {
+                    let prefix = join(owner_class, name);
+                    self.defs
+                        .range(prefix.clone()..)
+                        .map(|(n, _)| n)
+                        .take_while(|n| n.starts_with(&prefix))
+                        .any(|n| {
+                            parent(n) == owner_class
+                                && last(n) == name
+                                && matches!(self.unit_kind(n), Some("get" | "set" | "delete"))
                         })
-                } else {
-                    self.readable_member(owner_class, base)
-                        .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
-                        || self.unit_kind(&self.resolve(file, scope, base)) == Some("get")
-                        || file
-                            .facts
-                            .types
-                            .get(&join(scope, base))
-                            .is_some_and(|vals| {
-                                vals.iter().any(|v| {
-                                    v.strip_prefix('=')
-                                        .and_then(|e| e.split_once('(').map(|p| p.0))
-                                        .is_some_and(|cal| {
-                                            let r = self.resolve(file, scope, cal);
-                                            matches!(
-                                                self.library_name(&r).unwrap_or(&r),
-                                                "property" | "builtins.property"
-                                            )
-                                        })
+                };
+                for dec in &u.decorators {
+                    let Some((base, suffix)) = dec.rsplit_once('.') else {
+                        continue;
+                    };
+                    let target_kind = match suffix {
+                        "setter" => "set",
+                        "deleter" => "delete",
+                        "getter" => "get",
+                        _ => continue,
+                    };
+                    let is_prop_ref = if let Some((owner_expr, prop_name)) = base.rsplit_once('.') {
+                        let owner_id = self.resolve(file, scope, owner_expr);
+                        self.readable_member(&owner_id, prop_name)
+                            .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
+                            || self.defs.get(&owner_id).is_some_and(|(op, oi)| {
+                                let of = &self.files[op].facts;
+                                let oclass = &of.units[*oi].name;
+                                of.types.get(&join(oclass, prop_name)).is_some_and(|vals| {
+                                    vals.iter().any(|v| {
+                                        v.strip_prefix('=')
+                                            .and_then(|e| e.split_once('(').map(|p| p.0))
+                                            .is_some_and(|cal| {
+                                                let r = self.resolve(&self.files[op], oclass, cal);
+                                                matches!(
+                                                    self.library_name(&r).unwrap_or(&r),
+                                                    "property" | "builtins.property"
+                                                )
+                                            })
+                                    })
                                 })
                             })
-                };
-                if is_prop_ref {
-                    accessors.insert(id.clone(), target_kind);
-                    break;
+                    } else {
+                        own_accessor(base)
+                            || self
+                                .readable_member(owner_class, base)
+                                .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
+                            || self.unit_kind(&self.resolve(file, scope, base)) == Some("get")
+                            || file
+                                .facts
+                                .types
+                                .get(&join(scope, base))
+                                .is_some_and(|vals| {
+                                    vals.iter().any(|v| {
+                                        v.strip_prefix('=')
+                                            .and_then(|e| e.split_once('(').map(|p| p.0))
+                                            .is_some_and(|cal| {
+                                                let r = self.resolve(file, scope, cal);
+                                                matches!(
+                                                    self.library_name(&r).unwrap_or(&r),
+                                                    "property" | "builtins.property"
+                                                )
+                                            })
+                                    })
+                                })
+                    };
+                    if is_prop_ref {
+                        accessors.insert(id.clone(), target_kind);
+                        break;
+                    }
                 }
             }
-        }
-        if !accessors.is_empty() {
+            if accessors.is_empty() {
+                break;
+            }
             Arc::make_mut(&mut self.resolved_kinds).extend(accessors);
         }
     }
