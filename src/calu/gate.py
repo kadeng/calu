@@ -143,7 +143,7 @@ from typing import Protocol
 import anyio
 import anyio.to_thread
 
-from calu import debuglog
+from calu import asuser, debuglog
 from calu.checkers import (
     CheckContext,
     CheckDecision,
@@ -2057,7 +2057,7 @@ class StepGate:
             The path relative to the workspace, with "/"; None for a path outside it.
         """
         try:
-            path = (cwd / Path(raw.removeprefix("file://")).expanduser()).resolve()
+            path = (cwd / asuser.expanduser(raw.removeprefix("file://"))).resolve()
             return path.relative_to(self._workspace.resolve()).as_posix()
         except OSError, ValueError, RuntimeError:
             return None

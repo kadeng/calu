@@ -83,6 +83,23 @@ def test_after_the_switch_a_program_gets_the_user_and_a_built_environment(monkey
     }
 
 
+def test_a_tilde_is_the_home_of_the_user_calu_works_for(monkeypatch):
+    """Only `~` alone or before a `/` changes with the switch; another user's home does not."""
+    monkeypatch.setenv("HOME", "/root")
+    me = getpass.getuser()
+    others = {
+        f"~{me}/x": Path(asuser.resolve(me).home) / "x",
+        "~no-such-user-on-this-machine/x": Path("~no-such-user-on-this-machine/x"),
+        "a/~/x": Path("a/~/x"),
+    }
+    for home in ("/root", "/home/ada"):
+        assert asuser.home() == Path(home)
+        assert asuser.expanduser("~") == Path(home)
+        assert asuser.expanduser("~/x") == Path(home) / "x"
+        assert {text: asuser.expanduser(text) for text in others} == others
+        monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home="/home/ada"))
+
+
 def test_no_provider_key_reaches_a_program_started_as_the_user(monkeypatch):
     """git runs hooks and filters Claude can write: the checker keys must not reach them."""
     user = RunAs(uid=1000, gid=1000, home="/home/ada", user="ada")

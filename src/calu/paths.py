@@ -98,8 +98,7 @@ def calu_private_paths(environ: Mapping[str, str] | None = None) -> list[str]:
     from calu import asuser
 
     home = Path.home()
-    run_as = asuser.active()
-    claude_home = home if run_as is None else Path(run_as.home)
+    claude_home = asuser.home()
     directories = calu_private_dirs(environ, home)
     if claude_home != home:
         directories = [

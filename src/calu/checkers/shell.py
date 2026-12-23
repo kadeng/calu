@@ -34,6 +34,8 @@ from typing import Literal
 import tree_sitter_bash
 from tree_sitter import Language, Node, Parser
 
+from calu import asuser
+
 _PARSER = Parser(Language(tree_sitter_bash.language()))
 
 WRITE_COMMANDS = frozenset(
@@ -342,7 +344,8 @@ def parse_command(command: str, cwd: Path, home: Path | None = None) -> ParsedCo
     Args:
         command: The command line, possibly with several lines, pipes and substitutions.
         cwd: The directory the command starts in; relative paths resolve against it.
-        home: The home directory for `~` and `$HOME` (default: `Path.home()`).
+        home: The home directory for `~` and `$HOME` (default: `calu.asuser.home()`, the
+            agent's).
 
     Returns:
         The simple commands and paths. Example: `parse_command("ls && rm -rf b", Path("/w"))`
@@ -352,7 +355,7 @@ def parse_command(command: str, cwd: Path, home: Path | None = None) -> ParsedCo
     Raises:
         UnicodeEncodeError: `command` holds a lone surrogate, which has no UTF-8 encoding.
     """
-    walker = _Walker(command.encode("utf-8"), cwd, home if home is not None else Path.home())
+    walker = _Walker(command.encode("utf-8"), cwd, home if home is not None else asuser.home())
     tree = _PARSER.parse(walker.source)
     walker.visit(tree.root_node)
     walker.result.directories = [cwd for cwd in walker.cwds if cwd is not None]

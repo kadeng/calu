@@ -25,6 +25,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from calu import asuser
 from calu.checkers.shell import parse_command
 from calu.harness.api import FileRead, ToolCall, ToolKind
 
@@ -133,8 +134,7 @@ def _changed_directory(here: Path, arguments: Sequence[str], start: Path) -> Pat
     targets = [word for word in arguments if not word.startswith("-")]
     if not targets:
         return here
-    target = Path(targets[0]).expanduser()
-    target = target if target.is_absolute() else here / target
+    target = here / asuser.expanduser(targets[0])
     return target.resolve() if target.is_dir() else here if here.is_dir() else start
 
 
@@ -240,8 +240,7 @@ def _existing_file(word: str, here: Path) -> Path | None:
     if not word or word.startswith("-"):
         return None
     try:
-        path = Path(word).expanduser()
-        path = path if path.is_absolute() else here / path
+        path = here / asuser.expanduser(word)
         return path.resolve() if path.is_file() else None
     except OSError, RuntimeError, ValueError:
         return None

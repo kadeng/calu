@@ -1488,8 +1488,9 @@ class IgnoredFiles:
             run_git(root, ["config", "--type=path", "--get", "core.excludesFile"], accept=(0, 1))
         ).strip()
         if not own:
-            home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-            own = os.path.join(home, "git", "ignore")
+            # As root, git runs without calu's XDG_CONFIG_HOME (`asuser.child`).
+            given = os.environ.get("XDG_CONFIG_HOME") if asuser.active() is None else None
+            own = os.path.join(given or asuser.home() / ".config", "git", "ignore")
         sources = (*found, own)
         with self._lock:
             self._sources[base] = (entry, sources)

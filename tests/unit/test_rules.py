@@ -5,6 +5,7 @@ from pathlib import Path
 import anyio
 import pytest
 
+from calu import asuser
 from calu.checkers import Step
 from calu.checkers.rules import (
     _DECOY_FILE,  # pyright: ignore[reportPrivateUsage]
@@ -15,6 +16,7 @@ from calu.checkers.rules import (
 from calu.checkers.shell import parse_command
 from calu.config import Config
 from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY, PROJECT_FILE
+from calu.launch import RunAs
 from calu.protocol.messages import (
     AutoEscalate,
     ChatSendParams,
@@ -103,6 +105,31 @@ class TestRuleFiles:
     def test_unknown_list_makes_every_checked_call_ask(self, tmp_path: Path):
         rules = Rules.from_rows(tmp_path, [("command-maybe", "^ls$", 1)])
         assert "unknown rule list" in rules.evaluate(bash("ls")).reason
+
+    @pytest.mark.parametrize(
+        "step",
+        [
+            bash("cat ~/.ssh/id_rsa"),
+            bash('cat "$HOME/.ssh/id_rsa"'),
+            bash("cd ~ && cat .ssh/id_rsa"),
+            read("~/.ssh/id_rsa"),
+            Step(tool_name="mcp__fs__read_file", tool_input={"path": "~/.ssh/id_rsa"}, cwd=""),
+        ],
+        ids=["tilde", "variable", "after-cd", "read-tool", "mcp-tool"],
+    )
+    def test_as_root_the_home_directory_is_the_agents(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Step
+    ):
+        """With `calu serve --sudo`, `~` is what the agent's shell makes of it. calu read it as
+        root's home, so a rule about the user's files did not see them."""
+        root, ada = tmp_path / "root", tmp_path / "ada"
+        for home in (root, ada):
+            (home / ".ssh").mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(root))
+        rules = Rules.from_rows(tmp_path / "project", [("read-deny", f"^{ada}/", 1)])
+        assert not rules.evaluate(step).ask, "nobody was switched to: root's own file"
+        monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home=str(ada)))
+        assert "read-deny#1" in rules.evaluate(step).reason
 
     @pytest.mark.parametrize("kind", ["Read", "Write"])
     def test_built_in_rule_survives_empty_lists(self, tmp_path: Path, kind: str):

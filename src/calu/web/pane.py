@@ -37,6 +37,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from calu import asuser
 from calu.acp.peer import Peer, RpcError
 from calu.acp.serve import DRAIN_S
 from calu.ide.access import INVALID_PARAMS
@@ -134,7 +135,7 @@ def pane_workspace(given: str | None) -> Path:
     """
     if not given:
         return Path.cwd()
-    path = Path(given).expanduser()
+    path = asuser.expanduser(given)
     if not path.is_absolute() or not path.is_dir():
         raise ValueError(f"{given!r} is not an absolute path of a directory on this machine")
     return path.resolve()

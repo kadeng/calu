@@ -256,10 +256,9 @@ def home_directory() -> Path:
     """Return the home directory of the user Claude runs as.
 
     Returns:
-        The home of the user `calu.asuser.enter` switched to; else this process's home.
+        `calu.asuser.home()`. A function of its own, so that the tests can replace it here.
     """
-    switched = asuser.active()
-    return Path(switched.home) if switched is not None else Path.home()
+    return asuser.home()
 
 
 @dataclass

@@ -325,6 +325,30 @@ def active() -> RunAs | None:
     return _active
 
 
+def home() -> Path:
+    """Return the home directory of the user calu works for, which is the agent's.
+
+    Returns:
+        The home of the user `enter` switched to; otherwise `Path.home()`, which after `enter`
+        is still root's.
+    """
+    return Path.home() if _active is None else Path(_active.home)
+
+
+def expanduser(text: str) -> Path:
+    """Expand a leading `~` the way a shell of the agent does.
+
+    Args:
+        text: A path as the agent or a setting writes it.
+
+    Returns:
+        The path, with `~` as `home` and `~name` as that user's home. A name nobody has stays
+        as written, and so does a path without a `~`.
+    """
+    head, slash, rest = text.partition("/")
+    return Path(f"{home()}{slash}{rest}") if head == "~" else Path(os.path.expanduser(text))
+
+
 def child(env: Mapping[str, str] | None = None, keep: Sequence[str] = CHILD_KEEP) -> dict[str, Any]:
     """Return the keyword arguments that start a program as the user calu works for.
 

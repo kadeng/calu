@@ -200,9 +200,7 @@ def local_bin() -> Path:
     Returns:
         The directory; it need not exist.
     """
-    user = asuser.active()
-    home = Path(user.home) if user is not None else Path.home()
-    return home / ".local" / "bin"
+    return asuser.home() / ".local" / "bin"
 
 
 RELEASE_ARCH = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}

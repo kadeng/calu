@@ -29,12 +29,10 @@ def claude_home() -> Path:
     """Return the home directory Claude Code of a session reads its user settings from.
 
     Returns:
-        The home of the user `calu.asuser.enter` switched to (`RunAs.home`), or `Path.home()`
-        while calu works as the user it runs as. Under `--user` calu runs as root, so
-        `Path.home()` would name root's home, not the one Claude Code gets.
+        `calu.asuser.home()`. Under `--user` calu runs as root, so `Path.home()` would name
+        root's home, not the one Claude Code gets.
     """
-    run_as = asuser.active()
-    return Path.home() if run_as is None else Path(run_as.home)
+    return asuser.home()
 
 
 def sandbox_warnings(config: Config) -> list[str]:

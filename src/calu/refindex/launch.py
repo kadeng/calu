@@ -126,8 +126,7 @@ def sandbox_prefix(root: Path) -> list[str]:
     """
     # `calu_private_paths` writes "~" for the home of the user the program runs as; bubblewrap
     # does not expand it, so the absolute path is built here.
-    run_as = asuser.active()
-    home = Path.home() if run_as is None else Path(run_as.home)
+    home = asuser.home()
     hidden: list[str] = []
     for path in calu_private_paths():
         directory = home / path[2:] if path.startswith("~/") else Path(path)

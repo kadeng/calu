@@ -200,8 +200,8 @@ def _named_directory(named: str) -> Path:
 
     Returns:
         The path. A leading `~` alone or before `/` is replaced by the home directory of the
-        bridge's user. Whether the directory exists is not looked at: the server that starts
-        the session decides.
+        user the bridge works for. Whether the directory exists is not looked at: the server
+        that starts the session decides.
 
     Raises:
         RpcError: `INVALID_PARAMS` for a relative path, which includes `~name` for another
@@ -209,7 +209,7 @@ def _named_directory(named: str) -> Path:
             server's than the one its beginning matches; and for a NUL character.
     """
     home = named == "~" or named.startswith("~/")
-    directory = Path.home() / named[2:] if home else Path(named)
+    directory = asuser.expanduser(named) if home else Path(named)
     if "\x00" in named or ".." in directory.parts or not directory.is_absolute():
         raise RpcError(
             INVALID_PARAMS,

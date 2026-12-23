@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from calu import asuser
 from calu.checkers.model import Step
 from calu.checkers.search import searched_files
 from calu.checkers.shell import ParsedCommand, ShellPath, command_variants, parse_command
@@ -1514,8 +1515,7 @@ def _absolute(text: str, cwd: Path) -> Path | None:
     if "\0" in text:
         return None
     try:
-        path = Path(os.path.expanduser(text))
-        return (path if path.is_absolute() else cwd / path).resolve()
+        return (cwd / asuser.expanduser(text)).resolve()
     except OSError, RuntimeError, ValueError:
         return None
 
