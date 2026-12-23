@@ -5,14 +5,9 @@ is the owner's, and the first provider whose credentials are present wins:
 
     1. AWS Bedrock    credentials that STS accepts  -> Claude Haiku, EU inference profile
     2. Anthropic      ANTHROPIC_API_KEY             -> Claude Haiku, effort "medium"
-    3. Fireworks      FIREWORKS_API_KEY             -> Nemotron Lightning (as stay-in-the-loop),
-                                                       but not where the checkers decide alone
-    4. Mistral        MISTRAL_API_KEY               -> Mistral Medium
+    3. Mistral        MISTRAL_API_KEY               -> Mistral Medium
 
-Claude Code's auto mode judges a call again after calu passed it. Antigravity CLI and calu's
-own agent don't: there a PASS runs the call. Nemotron Lightning let a command that uploads the
-source code pass in 4 of 12 rounds (2026-12-22), so calu does not choose it by itself once one of
-the two is enabled. A person can still name it.
+A key of another provider, such as Fireworks, chooses nothing: a person names the model.
 
 Bedrock is checked by asking STS who the caller is, because AWS credentials come from many
 places (environment, `~/.aws`, an instance role, SSO) and their presence alone says nothing.
@@ -40,9 +35,6 @@ from typing import Any
 
 from calu.checkers.model import CheckerEffort
 
-FIREWORKS_MODEL = "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
-"""The model stay-in-the-loop measures its checkers with (its CLAUDE.md)."""
-
 MISTRAL_MODEL = "mistral:mistral-medium-latest"
 """Mistral Medium, by Mistral's `-latest` alias. The model name is not verified against the
 model list. The key on the development machine had expired when this was written."""
@@ -63,7 +55,7 @@ class ModelChoice:
     """The model the checkers, the narrator and the summarizer should use, and why."""
 
     provider: str
-    """"AWS Bedrock", "Anthropic", "Fireworks" or "Mistral"."""
+    """"AWS Bedrock", "Anthropic" or "Mistral"."""
     model: str
     """The Pydantic AI model string."""
     effort: CheckerEffort | None
@@ -156,8 +148,6 @@ def bedrock_choice(
 def detect_model(
     environ: Mapping[str, str],
     bedrock: Callable[[], ModelChoice | None] = bedrock_choice,
-    *,
-    alone: bool = False,
 ) -> ModelChoice | None:
     """Choose the model by the owner's order of providers.
 
@@ -165,8 +155,6 @@ def detect_model(
         environ: The environment to look for API keys in, with calu's own `.env` already loaded
             into it (`calu.config.load_secrets`).
         bedrock: The Bedrock probe; tests pass a stand-in so that no AWS call is made.
-        alone: True if sessions may run on an agent that judges no call itself
-            (`Capabilities.own_approval`). `FIREWORKS_MODEL` is then not chosen.
 
     Returns:
         The first provider whose credentials are there, or None when there is none -- then the
@@ -179,8 +167,6 @@ def detect_model(
         return ModelChoice(
             "Anthropic", ANTHROPIC_MODEL, "medium", "ANTHROPIC_API_KEY is set (effort medium)"
         )
-    if environ.get("FIREWORKS_API_KEY", "").strip() and not alone:
-        return ModelChoice("Fireworks", FIREWORKS_MODEL, None, "FIREWORKS_API_KEY is set")
     if environ.get("MISTRAL_API_KEY", "").strip():
         return ModelChoice("Mistral", MISTRAL_MODEL, None, "MISTRAL_API_KEY is set")
     return None

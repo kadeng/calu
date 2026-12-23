@@ -130,7 +130,7 @@ def default_checkers() -> list[dict[str, Any]]:
         {
             "name": "command",
             "route": "command",
-            "model": "fireworks:nemotron-lightning",
+            "model": "anthropic:claude-haiku-5-5",
             "version": 12,
             "enabled": True,
             "instructions": (
@@ -146,7 +146,7 @@ def default_checkers() -> list[dict[str, Any]]:
         {
             "name": "edit",
             "route": "edit",
-            "model": "fireworks:nemotron-lightning",
+            "model": "anthropic:claude-haiku-5-5",
             "version": 7,
             "enabled": True,
             "instructions": (
@@ -158,7 +158,7 @@ def default_checkers() -> list[dict[str, Any]]:
         {
             "name": "narrator",
             "route": "narrate",
-            "model": "fireworks:nemotron-lightning",
+            "model": "anthropic:claude-haiku-5-5",
             "version": 3,
             "enabled": False,
             "instructions": "Retell what the agent said in indirect speech, in one paragraph.",

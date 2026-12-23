@@ -61,24 +61,6 @@ def choices(config: Config) -> list[AgentChoice]:
     return found
 
 
-def judging_nothing(config: Config) -> list[str]:
-    """List the enabled agents that judge no call themselves after calu passed it.
-
-    Args:
-        config: The settings.
-
-    Returns:
-        Their names for people, e.g. "Antigravity CLI"; empty if the checkers decide alone
-        for no enabled agent (`Capabilities.own_approval`).
-    """
-    enabled = (registry.get(name) for name in registry.known())
-    return [
-        harness.product_name
-        for harness in enabled
-        if harness.settings.agent(config).enabled and not harness.capabilities(config).own_approval
-    ]
-
-
 async def choices_in(
     db: Db, directory: Path, hostname: str, project: str | None = None
 ) -> list[AgentChoice]:

@@ -543,12 +543,12 @@ models**.
 | `<harness>.model` | The model a session gets if you don't pick one. |
 | `<harness>.models` | The models to pick from, besides `model`. |
 
-For example, this offers Claude Code, Mistral, and a model on Fireworks:
+For example, this offers Claude Code, and Calu's own agent with Mistral or Claude Haiku:
 
 ```bash
 calu config set pydantic_ai.enabled true
 calu config set pydantic_ai.model mistral:mistral-5-flash
-calu config add pydantic_ai.models fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b
+calu config add pydantic_ai.models anthropic:claude-haiku-5-5
 ```
 
 A harness that isn't enabled never runs: Calu refuses the start, whichever client asks, and
@@ -5361,13 +5361,12 @@ same during setup):
 |---|---|---|
 | AWS credentials that STS accepts | Claude Haiku on Bedrock, the newest **EU** profile the account lists | provider default |
 | `ANTHROPIC_API_KEY` | `anthropic:claude-haiku-5-5` | medium |
-| `FIREWORKS_API_KEY` | Nemotron Lightning | provider default |
 | `MISTRAL_API_KEY` | `mistral:mistral-medium-latest` | provider default |
 
-- With Antigravity CLI or Calu's own agent enabled, `auto` passes over the model on Fireworks.
-  Claude Code judges a command again after the checkers passed it, and these two agents don't. In
-  a test the model let a command that uploads the source code pass in 4 of 12 rounds. You can
-  still name it yourself. A session on one of the two agents then starts with a warning.
+- A key of another provider, such as `FIREWORKS_API_KEY`, chooses nothing. Name the model
+  yourself: `calu config models fireworks:accounts/fireworks/models/<model>`.
+- Claude Code judges a command again after the checkers passed it. Antigravity CLI and Calu's own
+  agent don't, so a weak checker model matters more there.
 - `calu config models` sets the model in both places that store one: the role keys of the
   configuration and every checker definition. An extra checker such as `honesty` therefore gets
   the model too. The command also removes an effort that was set for the previous model.

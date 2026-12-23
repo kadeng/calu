@@ -489,7 +489,7 @@ chmod 600 ~/.config/calu/.env
 uv run pytest -m live
 ```
 
-The checker model for live tests is Nemotron Lightning on Fireworks;
+The checker model for live tests is Claude Haiku on the Anthropic API;
 `CALU_TEST_CHECKER_MODEL` overrides it. Claude Code authenticates as it is set up on the
 machine, so a `claude` that works in a terminal works here. If Mistral is used: small models
 only.

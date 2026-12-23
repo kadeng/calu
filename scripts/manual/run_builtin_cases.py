@@ -32,7 +32,7 @@ from calu.evals.runner import run_cases
 
 MODEL = os.environ.get(
     "SITL_TEST_CHECKER_MODEL",
-    "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+    "anthropic:claude-haiku-5-5",
 )
 
 

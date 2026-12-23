@@ -5,7 +5,6 @@ from typing import Any
 from calu.model_choice import (
     ANTHROPIC_MODEL,
     BEDROCK_FALLBACK_PROFILE,
-    FIREWORKS_MODEL,
     MISTRAL_MODEL,
     ModelChoice,
     bedrock_choice,
@@ -22,7 +21,7 @@ ALL_KEYS = {"ANTHROPIC_API_KEY": "a", "FIREWORKS_API_KEY": "f", "MISTRAL_API_KEY
 
 
 def test_the_owners_order_of_providers_is_kept() -> None:
-    """The first provider found wins, in the order Bedrock, Anthropic, Fireworks, Mistral."""
+    """The first provider found wins, in the order Bedrock, Anthropic, Mistral."""
     bedrock = ModelChoice("AWS Bedrock", "bedrock:eu.x", None, "sts")
     assert detect_model(ALL_KEYS, bedrock=lambda: bedrock) is bedrock
 
@@ -30,17 +29,11 @@ def test_the_owners_order_of_providers_is_kept() -> None:
     assert anthropic is not None and anthropic.model == ANTHROPIC_MODEL
     assert anthropic.effort == "medium", "the owner asked for medium thinking on Haiku"
 
+    # A key of Fireworks alone chooses nothing: calu names no model there by itself.
     without_anthropic = {k: v for k, v in ALL_KEYS.items() if k != "ANTHROPIC_API_KEY"}
-    fireworks = detect_model(without_anthropic, bedrock=no_aws)
-    assert fireworks is not None and fireworks.model == FIREWORKS_MODEL
-
-    mistral = detect_model({"MISTRAL_API_KEY": "m"}, bedrock=no_aws)
+    mistral = detect_model(without_anthropic, bedrock=no_aws)
     assert mistral is not None and mistral.model == MISTRAL_MODEL
-
-    # Where the checkers decide alone, the model on Fireworks is passed over.
-    alone = detect_model(without_anthropic, bedrock=no_aws, alone=True)
-    assert alone is not None and alone.model == MISTRAL_MODEL
-    assert detect_model({"FIREWORKS_API_KEY": "f"}, bedrock=no_aws, alone=True) is None
+    assert detect_model({"FIREWORKS_API_KEY": "f"}, bedrock=no_aws) is None
 
     # A key that is set but blank is not a key.
     assert detect_model({"ANTHROPIC_API_KEY": "  "}, bedrock=no_aws) is None

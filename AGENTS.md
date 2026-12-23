@@ -235,7 +235,7 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
   Python files and the documents (`tests/unit/test_disguise.py`). The name of the root box's
   user `carol` only looks like it and stays.
 - Tests that need a real `claude` or model API keys are marked `live`; tests that need the
-  database are marked `db`. Live checker tests use Nemotron Lightning on Fireworks; if Mistral
+  database are marked `db`. Live checker tests use Claude Haiku, never Nemotron (requirement 137); if Mistral
   is used, small models only, never Mistral Medium or Large.
 - Solve the general mechanism, not the test fixture. Do not hardcode symbol names, path
   prefixes, segment counts, or substring checks on raw source text when the symbol table,

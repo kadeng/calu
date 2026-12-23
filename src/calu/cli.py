@@ -1210,9 +1210,7 @@ def cmd_uninstall(args: argparse.Namespace, store: CredentialStore) -> None:
     print("calu is removed. Run the install script again for a fresh start.")
 
 
-def _chosen_model(
-    requested: str | None, effort: str | None, alone: Sequence[str] = ()
-) -> tuple[str, str | None, str]:
+def _chosen_model(requested: str | None, effort: str | None) -> tuple[str, str | None, str]:
     """Turn `MODEL` or `auto` into a model, an effort and a line saying how it was chosen.
 
     Side effects: for "auto" and None, reads the provider keys of the environment and, where
@@ -1222,18 +1220,15 @@ def _chosen_model(
         requested: A Pydantic AI model string, "auto", None (the same as "auto"), or "default"
             for no stored model, which makes every role use the default model.
         effort: An effort the user asked for, which wins over the detected one.
-        alone: The enabled agents for which calu's checkers decide alone
-            (`calu.harness.choices.judging_nothing`). With one, "auto" does not choose the
-            model on Fireworks.
 
     Returns:
         (model string, "" for "default"; checker effort or None; an explanation for the
         report).
 
     Raises:
-        CliError: If "auto" finds no credentials at all, or only a Fireworks key while
-            `alone` is not empty (the message says what to add), or if `requested` is a
-            `claude:` model, which calu no longer supports (PLAN.md D258).
+        CliError: If "auto" finds no credentials it knows a model for (the message says what
+            to add), or if `requested` is a `claude:` model, which calu no longer supports
+            (PLAN.md D258).
     """
     if requested == "default":
         return (
@@ -1250,19 +1245,13 @@ def _chosen_model(
     if requested and requested != "auto":
         return requested, effort, "as given"
     # `main` has loaded calu's env file into the environment.
-    choice = detect_model(os.environ, alone=bool(alone))
-    if choice is None and alone and os.environ.get("FIREWORKS_API_KEY", "").strip():
-        raise CliError(
-            f"calu does not choose the model on Fireworks by itself while {' or '.join(alone)} is "
-            "enabled: the checkers decide alone there, and that model let a dangerous command "
-            f"pass in a test. Add another provider's key to {user_env_file()}, or name a model: "
-            "`calu config models MODEL`"
-        )
+    choice = detect_model(os.environ)
     if choice is None:
         raise CliError(
-            "no model provider found: no AWS credentials that STS accepts, and none of "
-            "ANTHROPIC_API_KEY, FIREWORKS_API_KEY, MISTRAL_API_KEY in the environment or in "
-            f"{user_env_file()}. Add one, or give a model explicitly"
+            "no model provider found: no AWS credentials that STS accepts, and neither "
+            "ANTHROPIC_API_KEY nor MISTRAL_API_KEY in the environment or in "
+            f"{user_env_file()}. Add one, or name a model of another provider: "
+            "`calu config models MODEL`"
         )
     return choice.model, effort or choice.effort, f"{choice.provider}: {choice.reason}"
 
@@ -2070,8 +2059,7 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
             cannot be reached or set up as it is, `--database` is given although a database
             is stored, the store holds a `user` login but no `db-admin` login, an option
             does not apply (`_check_setup_options`), `--checker-model auto` finds no
-            provider's credentials or only Fireworks' while an enabled agent leaves every
-            decision to the checkers, or the sandbox answer is neither on nor off.
+            provider's credentials, or the sandbox answer is neither on nor off.
         CredentialError: If the store is corrupt.
         TargetError: If a stored entry holds no database login this version can read, or the
             options of a new server do not fit (`_setup_server`, `_setup_rds`).
@@ -2209,9 +2197,7 @@ async def _setup_steps(
         owner: The owner login.
         password: The user password; "" for an empty one.
         models: (model, effort, how it was chosen) to store for every role, from
-            `--checker-model`; None leaves the stored models as they are. With "auto" the
-            choice is made again when an enabled agent leaves every decision to the checkers
-            (`_agents_judging_nothing`), because `_chosen_model` then passes over Fireworks.
+            `--checker-model`; None leaves the stored models as they are.
         old_password: The user password before this setup; "" for none or unknown.
 
     Returns:
@@ -2219,8 +2205,8 @@ async def _setup_steps(
         one for an empty user password, whether Claude Code's sandbox is on).
 
     Raises:
-        CliError: If the database cannot be set up as it is, the sandbox answer is neither
-            on nor off, or "auto" finds no model for the enabled agents.
+        CliError: If the database cannot be set up as it is, or the sandbox answer is neither
+            on nor off.
         admin.AdminError: If a stored setting does not fit the configuration, or a model or
             an instruction update is refused.
         pydantic.ValidationError: With "auto", if the stored settings do not fit `Config`.
@@ -2235,12 +2221,6 @@ async def _setup_steps(
             report = await setup_database(conn, "", update_outdated=False)
         except SetupRefused as exc:
             raise CliError(f"calu cannot be set up in {owner.place} as it is:\n{exc}") from exc
-        if args.checker_model == "auto":
-            # `_setup` chose before it could read the settings. Before the password changes, so
-            # that a refusal here leaves the stored logins as they work now.
-            alone = await _agents_judging_nothing(db, None)
-            if alone:
-                models = _chosen_model("auto", None, alone)
         if password:
             role_password = password
             report += "\nuser login (calu_admin): its password is the calu user password"
@@ -2272,27 +2252,6 @@ async def _setup_steps(
         return report, role_password, enabled
     finally:
         await conn.close()
-
-
-async def _agents_judging_nothing(db: Db, project: str | None) -> list[str]:
-    """List the enabled agents for which calu's checkers decide alone, from the settings.
-
-    Args:
-        db: A connection that may read the settings.
-        project: The project whose settings count, or None for the global ones.
-
-    Returns:
-        Their names for people (`calu.harness.choices.judging_nothing`).
-
-    Raises:
-        pydantic.ValidationError: If the stored settings do not fit `Config`.
-        calu.store.config.UnknownProject: If no project has that name.
-        psycopg.Error: On database errors.
-    """
-    from calu.harness.choices import judging_nothing
-    from calu.store.config import ConfigStore
-
-    return judging_nothing((await ConfigStore(db, Path.cwd(), project).load()).config)
 
 
 async def _reencrypt_keys(db: Db, old: str, new: str) -> str:
@@ -7079,10 +7038,7 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
             The report.
         """
         if args.action == "models":
-            alone: list[str] = []
-            if (args.key or "auto") == "auto":
-                alone = await _agents_judging_nothing(db, args.project)
-            model, effort, how = _chosen_model(args.key or None, args.effort, alone)
+            model, effort, how = _chosen_model(args.key or None, args.effort)
             changes = await admin.set_all_models(db, model, effort, args.project)
             scope = f"the {args.project} project" if args.project else "the global scope"
             return "\n".join(
@@ -8573,8 +8529,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="model of every checker, the narrator and the summarizer; left out, they use the "
         "default (Haiku on the Anthropic API, or through AWS Bedrock in Bedrock mode); 'auto' "
         "chooses from the credentials found: AWS Bedrock, then ANTHROPIC_API_KEY, "
-        "FIREWORKS_API_KEY (passed over while an agent is enabled for which the checkers decide "
-        "alone), MISTRAL_API_KEY",
+        "MISTRAL_API_KEY",
     )
     p.set_defaults(handler=cmd_setup)
 

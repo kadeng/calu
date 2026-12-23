@@ -33,8 +33,8 @@ os.environ["CALU_PLACE_FILE"] = "/nonexistent/calu-tests/database.json"
 # many times. Tests use PostgreSQL's default; the one test of the rounds removes this.
 os.environ["CALU_SCRAM_ITERATIONS"] = "4096"
 
-LIVE_CHECKER_MODEL = "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
-"""Default checker model of live tests: follows instructions far better than Mistral Small."""
+LIVE_CHECKER_MODEL = "anthropic:claude-haiku-5-5"
+"""Default checker model of live tests: the model calu's checkers use by default."""
 
 
 def _selects_live(config: pytest.Config) -> bool:
@@ -108,7 +108,7 @@ def fresh_cli_state() -> Iterator[None]:
 
 @pytest.fixture
 def checker_test_model() -> str:
-    """The checker model for live tests: `CALU_TEST_CHECKER_MODEL` or Nemotron Lightning.
+    """The checker model for live tests: `CALU_TEST_CHECKER_MODEL` or Claude Haiku.
 
     Skips the test if no key of the model's provider is set. Mistral models: small ones only
     (see AGENTS.md, never Medium or Large).

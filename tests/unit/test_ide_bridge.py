@@ -34,7 +34,6 @@ from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.ide import presets as ide_presets
 from calu.ide.access import Access
 from calu.ide.database import SEVERAL_SESSIONS
-from calu.model_choice import FIREWORKS_MODEL
 from calu.protocol.schema import protocol_schema
 from calu.protocol.server import SessionServer
 from calu.session import Session
@@ -374,13 +373,11 @@ async def test_the_presets_need_no_database_and_hold_no_large_mistral_model(
         "bedrock-haiku",
         "bedrock-sonnet",
         "bedrock-eu-haiku",
-        "fireworks-nemotron",
         "mistral-small",
     ]
     assert by_id["default"]["model"] == ""
     assert by_id["anthropic-haiku"]["model"] == "anthropic:claude-haiku-5-5"
     assert by_id["bedrock-eu-haiku"]["model"] == BEDROCK_EU_HAIKU
-    assert by_id["fireworks-nemotron"]["model"] == FIREWORKS_MODEL
     assert "small" in by_id["mistral-small"]["model"]
     for preset in answer["presets"]:
         assert set(preset) == {"id", "label", "group", "model", "note"}

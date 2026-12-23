@@ -22,7 +22,6 @@ from calu.db.target import Target
 from calu.harness.adapters.claude import preflight as claude_preflight
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.herd import STALE_AFTER_S
-from calu.model_choice import FIREWORKS_MODEL
 
 
 def test_sandbox_settings_document_matches_the_spike():
@@ -342,10 +341,10 @@ def test_a_removed_claude_model_is_reported_once():
     assert "command checker, edit checker" in together
 
 
-def test_nemotron_is_warned_about_where_the_checkers_decide_alone():
+def test_a_weak_model_is_warned_about_where_the_checkers_decide_alone():
     """Claude Code judges a command again after a PASS; the two other agents do not. Another
     model on the same provider is no reason for a warning."""
-    weak = CheckerConfig(model=FIREWORKS_MODEL)
+    weak = CheckerConfig(model=preflight.WEAK_ALONE)
     assert preflight.lone_checker_warnings(Config(command_checker=weak)) == []
     for name in ("antigravity", "pydantic_ai"):
         config = Config(harness=name, command_checker=weak)

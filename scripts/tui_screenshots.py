@@ -94,7 +94,7 @@ CHECKED = {
         {
             "checker_name": "command-checker",
             "checker_version": 7,
-            "model": "fireworks:nemotron-lightning",
+            "model": "anthropic:claude-haiku-5-5",
             "decision": "escalate",
             "reason": "A force push rewrites the history of main; the user asked for a rename"
             " and a test run, not for publishing.",

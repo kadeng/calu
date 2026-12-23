@@ -1,8 +1,7 @@
 """The model presets an editor offers for "use one model for everything".
 
     calu.web.settings.MODEL_OPTIONS ─┐
-    calu.config.BEDROCK_EU_HAIKU  ───┼──► PRESETS ──► `ide.models.presets` ──► the editor
-    calu.model_choice.FIREWORKS_MODEL┘
+    calu.config.BEDROCK_EU_HAIKU  ───┴──► PRESETS ──► `ide.models.presets` ──► the editor
 
 The editor shows what `presets` returns and holds no model name of its own, so a model that
 changes here changes in every editor. Every preset's model is one of the models the web
@@ -14,7 +13,6 @@ The list holds small and medium-priced models only; of Mistral's models only the
 from dataclasses import asdict, dataclass
 
 from calu.config import BEDROCK_EU_HAIKU
-from calu.model_choice import FIREWORKS_MODEL
 from calu.web.settings import MODEL_OPTIONS
 
 DEFAULT_ID = "default"
@@ -104,13 +102,6 @@ PRESETS: tuple[Preset, ...] = (
         "AWS Bedrock",
         BEDROCK_EU_HAIKU,
         _BEDROCK_NOTE + " Uses the EU inference profile, so requests stay in EU regions.",
-    ),
-    Preset(
-        "fireworks-nemotron",
-        "Fireworks · Nemotron Lightning 3.5",
-        "Fireworks",
-        FIREWORKS_MODEL,
-        "Needs FIREWORKS_API_KEY in calu's env file (~/.config/calu/.env).",
     ),
     Preset(
         "mistral-small",

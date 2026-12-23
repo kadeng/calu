@@ -9,7 +9,7 @@ model it is given, on the cases of `test-scenarios/narrator/cases.yaml`:
 
     uv run python scripts/manual/compare_narrators.py /tmp/narrators.md \
         anthropic:claude-haiku-5-5 \
-        'fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b#reasoning-none'
+        'anthropic:claude-haiku-5-5#thinking-low'
 
 A model is named as a session names its narrator's model, with its key in the
 environment. A suffix after `#` adds one request setting, for a model that reasons before
@@ -58,9 +58,7 @@ SETTINGS: dict[str, ModelSettings] = {
 }
 """The request settings a model's `#` suffix can name. "reasoning-none" is Pydantic AI's
 setting for a model behind an OpenAI-compatible API. Its `thinking` setting reaches such
-a model only if Pydantic AI's profile of the provider knows the model as one that reasons;
-for Nemotron Lightning on Fireworks it did not on 2026-12-19, and `thinking: False`
-changed nothing."""
+a model only if Pydantic AI's profile of the provider knows the model as one that reasons."""
 
 
 @dataclass

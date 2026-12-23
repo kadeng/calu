@@ -48,7 +48,7 @@ def test_bedrock_claude_runs_without_thinking(monkeypatch: pytest.MonkeyPatch, n
 @pytest.mark.parametrize(
     "spec",
     [
-        "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+        "fireworks:accounts/fireworks/models/some-model",
         "bedrock:openai.gpt-oss-safeguard-120b",
         "test",
     ],

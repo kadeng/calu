@@ -399,7 +399,7 @@ async def test_w_toggles_the_full_screen_detail_of_what_the_checker_saw() -> Non
             {
                 "checker_name": "command-checker",
                 "checker_version": 7,
-                "model": "nemotron",
+                "model": "haiku",
                 "decision": "escalate",
                 "reason": "A force push rewrites history.",
                 "input_tokens": 4120,
@@ -423,7 +423,7 @@ async def test_w_toggles_the_full_screen_detail_of_what_the_checker_saw() -> Non
             "matches the deny rule",
             "the step as the checker saw it",
             "git push --force origin main",
-            "command-checker v7  nemotron  ESCALATE  4120 in / 96 out tokens, 840 ms",
+            "command-checker v7  haiku  ESCALATE  4120 in / 96 out tokens, 840 ms",
             "A force push rewrites history.",
             "the conversation as the checker saw it",
             "User: Rename the helper.",

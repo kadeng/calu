@@ -96,15 +96,6 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
-        "Fireworks",
-        (
-            (
-                "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
-                "Nemotron Lightning 3.5 30B",
-            ),
-        ),
-    ),
-    (
         "Mistral",
         (
             ("mistral:mistral-small-2603", "Mistral Small 4"),

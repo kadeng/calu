@@ -1487,6 +1487,8 @@ broken down or extended. Derived requirements and design decisions belong in
     language, but the commit checker can even deny it (with a recommendation). The commit checker
     should not deny harmless maintenance tasks. It should deny committing incomplete or obviously
     broken code or adding large binary content unless the user explicitly asked for it."
+137. No Nemotron (stated 2026-12-24): "We should not use Nemotron for anything anymore, including
+    testing." "Use Haiku instead"
 
 ## Soft goals and priorities
 

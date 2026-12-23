@@ -15,7 +15,7 @@ from calu import cli, logins, session_requests
 from calu.credentials import CredentialStore
 from calu.db import local as local_db
 from calu.db.target import PasswordAuth, Target, from_fields
-from calu.model_choice import FIREWORKS_MODEL
+from calu.model_choice import detect_model
 from calu.setup import SetupRefused
 
 SERVER = from_fields("db.example.org", 5432, "calu", "owner", PasswordAuth(password="o"))
@@ -526,16 +526,18 @@ def test_a_claude_cli_model_is_refused_as_a_checker_model() -> None:
     )
 
 
-def test_auto_asks_for_a_model_where_only_fireworks_is_left_and_the_checkers_decide_alone(
+def test_auto_asks_for_a_model_where_only_fireworks_has_a_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """With Antigravity enabled and a Fireworks key alone, `auto` chooses nothing and says
-    which agent is the reason. The model may still be named."""
-    monkeypatch.setattr(cli, "detect_model", lambda _environ, alone: None)
+    """calu knows no model of its own on Fireworks; the message says how to name one."""
+    for name in ("ANTHROPIC_API_KEY", "MISTRAL_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FIREWORKS_API_KEY", "not-a-key")
-    with pytest.raises(cli.CliError, match="while Antigravity CLI is enabled"):
-        cli._chosen_model("auto", None, ["Antigravity CLI"])
-    assert cli._chosen_model(FIREWORKS_MODEL, None, ["Antigravity CLI"])[0] == FIREWORKS_MODEL
+    monkeypatch.setattr(cli, "detect_model", lambda env: detect_model(env, bedrock=lambda: None))
+    with pytest.raises(cli.CliError, match="calu config models MODEL"):
+        cli._chosen_model("auto", None)
+    named = "fireworks:accounts/fireworks/models/some-model"
+    assert cli._chosen_model(named, None)[0] == named
 
 
 def test_serve_with_web_hands_its_child_the_login_through_a_pipe(
@@ -842,90 +844,3 @@ def test_the_web_child_asks_for_its_parents_signal_again_after_the_switch_to_the
     assert run_cli(monkeypatch, store, ["web"], "") == 1
     assert "stop here" in capsys.readouterr().err
     assert done == ["switched"]
-
-
-@pytest.mark.parametrize(
-    ("alone", "stored"),
-    [([], FIREWORKS_MODEL), (["Antigravity CLI"], "mistral:other")],
-)
-def test_setup_with_auto_passes_over_fireworks_where_the_checkers_decide_alone(
-    monkeypatch: pytest.MonkeyPatch, store: CredentialStore, alone: list[str], stored: str
-) -> None:
-    """`calu setup --checker-model auto` on a database in use chooses as `calu config models
-    auto` does: it reads which agents are enabled."""
-    done, models = _setup_with_fireworks(monkeypatch, alone, "mistral:other")
-    args = cli.build_parser().parse_args(["setup", "--checker-model", "auto"])
-    first = cli._chosen_model("auto", None)
-    assert first[0] == FIREWORKS_MODEL
-    asyncio.run(cli._setup_steps(args, store, SERVER, "upw", first))
-    assert models == [stored]
-    assert done == ["password"]
-
-
-def test_setup_with_auto_and_only_fireworks_is_refused_before_the_password_changes(
-    monkeypatch: pytest.MonkeyPatch, store: CredentialStore
-) -> None:
-    done, models = _setup_with_fireworks(monkeypatch, ["Antigravity CLI"], None)
-    monkeypatch.setenv("FIREWORKS_API_KEY", "not-a-key")
-    args = cli.build_parser().parse_args(["setup", "--checker-model", "auto"])
-    first = cli._chosen_model("auto", None)
-    with pytest.raises(cli.CliError, match="while Antigravity CLI is enabled"):
-        asyncio.run(cli._setup_steps(args, store, SERVER, "upw", first))
-    assert done == [] and models == []
-    # A model given by name is stored as it is.
-    args = cli.build_parser().parse_args(["setup", "--checker-model", FIREWORKS_MODEL])
-    asyncio.run(
-        cli._setup_steps(args, store, SERVER, "upw", cli._chosen_model(FIREWORKS_MODEL, None))
-    )
-    assert models == [FIREWORKS_MODEL]
-
-
-def _setup_with_fireworks(
-    monkeypatch: pytest.MonkeyPatch, alone: list[str], other: str | None
-) -> tuple[list[str], list[str]]:
-    """Let `_setup_steps` run without a database, with a key for Fireworks.
-
-    Args:
-        monkeypatch: Used for the replacements.
-        alone: The enabled agents for which the checkers decide alone.
-        other: The model found when Fireworks is passed over; None for none.
-
-    Returns:
-        (a list that gets "password" when the role's password is set, the models stored).
-    """
-    done: list[str] = []
-    models: list[str] = []
-    _refusing_database(monkeypatch)
-
-    async def set_up(conn: Any, model: str, update_outdated: bool = True) -> str:
-        return "set up"
-
-    async def agents(db: Any, project: str | None) -> list[str]:
-        assert project is None
-        return alone
-
-    async def password(conn: Any, value: str) -> None:
-        done.append("password")
-
-    async def sandbox(db: Any, choice: bool | None) -> tuple[bool, str]:
-        return True, "sandbox on"
-
-    async def updates(db: Any, choice: bool | None) -> list[str]:
-        return []
-
-    async def set_models(db: Any, model: str, effort: str | None = None) -> list[str]:
-        models.append(model)
-        return []
-
-    def detect(_environ: Any, alone: bool = False) -> Any:
-        model = other if alone else FIREWORKS_MODEL
-        return model and SimpleNamespace(model=model, effort=None, provider="P", reason="r")
-
-    monkeypatch.setattr(cli, "setup_database", set_up)
-    monkeypatch.setattr(cli, "_agents_judging_nothing", agents)
-    monkeypatch.setattr(cli, "set_user_password", password)
-    monkeypatch.setattr(cli, "_apply_sandbox_choice", sandbox)
-    monkeypatch.setattr(cli, "_offer_instruction_updates", updates)
-    monkeypatch.setattr(cli.admin, "set_all_models", set_models)
-    monkeypatch.setattr(cli, "detect_model", detect)
-    return done, models

@@ -34,7 +34,6 @@ from calu.config import (
 from calu.configbase import NetworkPolicy
 from calu.credentials import CredentialError, CredentialStore
 from calu.harness import registry as harness_registry
-from calu.model_choice import FIREWORKS_MODEL
 
 SANDBOX_TOOLS = ("bwrap", "socat")
 """Programs that Claude Code's Linux sandbox needs (`agent/records/notes/spike-results.md`, Q1a)."""
@@ -411,6 +410,10 @@ def cli_model_warnings(config: Config) -> list[str]:
     ]
 
 
+WEAK_ALONE = "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
+"""A checker model that let dangerous commands pass where no one else judges them."""
+
+
 def lone_checker_warnings(config: Config) -> list[str]:
     """Warn when a weak checker model decides alone.
 
@@ -419,11 +422,11 @@ def lone_checker_warnings(config: Config) -> list[str]:
 
     Returns:
         One warning if the agent judges no call itself after calu passed it
-        (`Capabilities.own_approval`) and the command checker runs on
-        `calu.model_choice.FIREWORKS_MODEL`; else [].
+        (`Capabilities.own_approval`) and the command checker runs on `WEAK_ALONE`, which calu
+        chose by itself until 2026-12-24, so an installation may still hold it; else [].
     """
     harness = harness_registry.get(config.harness)
-    if harness.capabilities(config).own_approval or config.command_checker.model != FIREWORKS_MODEL:
+    if harness.capabilities(config).own_approval or config.command_checker.model != WEAK_ALONE:
         return []
     return [
         f"{harness.product_name} judges no command itself, so calu's checkers decide alone, and "
