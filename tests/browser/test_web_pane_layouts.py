@@ -425,6 +425,13 @@ async def test_the_pane_works_in_each_layout(
         await dialog.wait_for(timeout=10_000)
         text = await dialog.inner_text()
         assert "+    return f'Hello, {name}!'" in text, text
+        # Every line of the diff is visible, the two blank context lines included.
+        lines = await frame.evaluate(
+            "() => [...document.querySelectorAll('.pane-text.diff .pane-line')]"
+            ".map((line) => [line.textContent, line.getBoundingClientRect().height])"
+        )
+        assert [text for text, _height in lines].count(" ") == 2, lines
+        assert min(height for _text, height in lines) > 8, lines
         await shots.take(page, "4-diff")
         await fits(frame, ".pane-dialog")
         await page.keyboard.press("Escape")

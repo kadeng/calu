@@ -111,7 +111,9 @@
   user-select: none;
 }
 .pane-code { padding-right: 8px; }
-.pane-text.diff .pane-line { padding: 0 8px; }
+/* A diff line is the row's own text. A flex box draws no text of white space only, and a
+   blank context line of the diff would be missing. */
+.pane-text.diff .pane-line { display: block; padding: 0 8px; }
 .pane-line.file { color: var(--vscode-descriptionForeground); font-weight: 600; }
 .pane-line.hunk { color: var(--vscode-charts-blue); }
 .pane-line.added { background: color-mix(in srgb, var(--vscode-charts-green) 18%, transparent); }
