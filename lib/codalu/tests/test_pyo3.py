@@ -498,3 +498,12 @@ struct Point { FIELD: i32 }
                 )
                 exports = r.outlines["lib.rs"]["python_exports"]
                 self.assertEqual(exports["Point." + field]["name"], name)
+
+    def test_a_class_name_outside_ascii(self):
+        """A letter outside ASCII beside or inside a class name is a part of the identifier."""
+        target = "crate.Öl.new"
+        r = self.compare_scenario("cross-language/pyo3_non_ascii_class_name", [target])
+        self.assertEqual(
+            [(s["owner"], s["kind"], s["answer"]) for s in r.sites(target, path="app.py")],
+            [("app.the_class", "construct", "unknown")],
+        )

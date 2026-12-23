@@ -253,6 +253,35 @@ fn explicit(a: Amount) { a.serialize(); }
         self.assertIn(("crate.glob_ok.GlobFmt.fmt", "std.fmt.Display.fmt"), obs)
         self.assertNotIn(("crate.glob_mixed.MixedFmt.fmt", "std.fmt.Display.fmt"), obs)
 
+    def test_prelude_traits_beside_std_globs(self):
+        """A glob of `std` doesn't hide the traits of the prelude; any other glob may."""
+        impls = {
+            "crate.direct.Foo.fmt": "std.fmt.Display.fmt",
+            "crate.direct.Foo.clone": "std.clone.Clone.clone",
+            "crate.direct.Foo.default": "std.default.Default.default",
+            "crate.direct.Foo.drop": "std.ops.Drop.drop",
+            "crate.two_globs.Bar.from": "std.convert.From.from",
+            "crate.two_globs.Bar.next": "std.iter.Iterator.next",
+            # A trait imported by its name is known, whatever globs stand beside the import.
+            "crate.named_import.Named.fmt": "std.fmt.Display.fmt",
+            "crate.local_trait.Own.clone": "crate.local_trait.Clone.clone",
+            "crate.edited.Late.clone": "std.clone.Clone.clone",
+        }
+        # The trait of `project_glob` is `crate.traits.Clone`. codalu records no obligation for
+        # an `impl` in the file of its type whose trait comes from a glob of the project; what
+        # counts here is that it isn't taken for the prelude's `Clone`.
+        unclassified = [
+            "crate.project_glob.Mine.clone",
+            "crate.direct.Foo.unheard",
+            "crate.unknown_glob.Theirs.clone",
+            "crate.either_import.Either.clone",
+        ]
+        r = self.compare_scenario("rust/prelude_traits_beside_std_globs", [*impls, *unclassified])
+        # The two states differ in the import of the module `edited` only: a name, then a glob.
+        for old in (True, False):
+            self.assertEqual(r.obligations(old=old), set(impls.items()))
+        self.assertEqual(r.answers("crate.direct.Foo.default"), {"crate.direct.boot": "reaches"})
+
 
 class IncludedFiles(Scenario):
     """Separate the contents of an embedded file from a reference to a declaration."""

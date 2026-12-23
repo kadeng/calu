@@ -563,3 +563,97 @@ def report(rows: Series):
             self.assertEqual(
                 [(s["owner"], s["answer"]) for s in sites], [("local.start", "unknown")]
             )
+
+    def test_module_global_behind_factories(self):
+        """Unannotated factories and module globals that lead to each other in any order.
+
+        `a.MODEL` is a global, `b.get` returns it, `d.SECOND` holds what `b.get` returned and
+        `aa.again` returns that. `late.fill` assigns the same to a global of its module. The
+        callers are in files that name neither the class nor `a.MODEL`. They reach the globals as an
+        attribute of the module, by an import, and by an import that another module passes on.
+        `a.OTHER` holds an object of another class, so its callers are not reported.
+        """
+        target = "a.Net.forward"
+        r = self.project_scenario("python/module_global_behind_factories", [target])
+        for old in (True, False):
+            self.assertEqual(
+                sorted(
+                    (s["owner"], s["expression"], s["answer"]) for s in r.sites(target, old=old)
+                ),
+                [
+                    ("a", "Net", "reaches"),
+                    ("c.use", "get()", "unknown"),
+                    ("d_use.use_imported", "SECOND", "unknown"),
+                    ("e.use_again", "chain.again()", "unknown"),
+                    ("hub_use.use_filled", "LATE", "unknown"),
+                    ("hub_use.use_renamed", "model", "unknown"),
+                    ("late_use.use_late", "late.LATE", "unknown"),
+                ],
+            )
+
+    def test_initializers_of_globals_behind_factories(self):
+        """A global of unknown type may hold a module when its initializer names a source of one.
+
+        Every global has a name of its own and one file that calls it, so no global makes the
+        file of another one relevant. The globals are plain numbers before the edit. The calls
+        inside the initializers are left out of the comparison.
+        """
+        statements = {
+            "{} = get().eval()": "",
+            "{} = get().to('cuda')": "",
+            "{} = torch.compile(get())": "",
+            "{} = get() if __debug__ else None": "",
+            "{} = None or get()": "",
+            "{} = [get()]": "[0]",
+            "{} = {{'a': get()}}": "['a']",
+            "{}: Any = get()": "",
+            "{}: t.Any = get()": "",
+            "{} = MODEL.eval()": "",
+            "{} = MODEL if __debug__ else None": "",
+            "with get() as {}: pass": "",
+        }
+        known = ["{} = 2", "{}: int = len(str(get()))", "{} = OTHER", "{}: Other = get_other()"]
+        header = (
+            "import typing as t\nfrom typing import Any\nimport torch\n"
+            "from a import MODEL, OTHER, Other\nfrom b import get, get_other\n"
+        )
+        before = {
+            "a.py": (
+                "import torch.nn as nn\n\n\nclass Net(nn.Module):\n"
+                "    def forward(self, x):\n        return x\n\n\n"
+                "class Other:\n    def __call__(self, x):\n        return x\n\n\n"
+                "MODEL = Net()\nOTHER = Other()\n"
+            ),
+            "b.py": (
+                "from a import MODEL, OTHER\n\n\ndef get():\n    return MODEL\n\n\n"
+                "def get_other():\n    return OTHER\n"
+            ),
+        }
+        edits, expected = {}, []
+        for i, (statement, index) in enumerate([*statements.items(), *((k, "") for k in known)]):
+            name = f"G{i}"
+            before[f"m{i}.py"] = f"{header}{name} = 1\n"
+            edits[f"m{i}.py"] = f"{header}{statement.format(name)}\n"
+            before[f"use{i}.py"] = (
+                f"import m{i}\nfrom m{i} import {name} as g\n\n\n"
+                f"def attribute(x):\n    return m{i}.{name}{index}(x)\n\n\n"
+                f"def imported(x):\n    return g{index}(x)\n"
+            )
+            if statement in statements:
+                expected += [
+                    (f"use{i}.attribute", f"m{i}.{name}{index}", "unknown"),
+                    (f"use{i}.imported", f"g{index}", "unknown"),
+                ]
+        deps = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        copy_scenario("python/module_global_behind_factories/deps", deps)
+        target = "a.Net.forward"
+        r = self.compare(before, edits, [target], settings={"search_roots": [str(deps)]})
+        for old, sites in ((True, []), (False, sorted(expected))):
+            self.assertEqual(
+                sorted(
+                    (s["owner"], s["expression"], s["answer"])
+                    for s in r.sites(target, old=old)
+                    if s["path"].startswith("use")
+                ),
+                sites,
+            )

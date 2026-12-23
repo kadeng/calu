@@ -32,6 +32,10 @@ PYTHON_STAYS = {
     "calls itself": "def outer():\n    def kept(n): return n and kept(n - 1)\n    kept(3)\n",
     "its result is used": "def outer():\n    def kept(): return ''\n    return kept().strip()\n",
     "awaited": "async def outer():\n    async def kept(): pass\n    await kept()\n",
+    "beside another function of inspect": (
+        "import inspect\ndef outer(f):\n    def kept(): pass\n    kept()\n"
+        "    return inspect.signature(f)\n"
+    ),
     "in a method": "class C:\n    def m(self):\n        def kept(): pass\n        kept()\n",
 }
 PYTHON_GETS_OUT = {
@@ -64,6 +68,25 @@ PYTHON_GETS_OUT = {
     "an aliased eval": (
         "from builtins import eval as run\n\n\n"
         "def outer(text):\n    def kept(): pass\n    kept()\n    return run(text)\n"
+    ),
+    "sys._getframe()": (
+        "import sys\ndef outer():\n    def kept(): pass\n    kept()\n    return sys._getframe()\n"
+    ),
+    "sys._current_frames()": (
+        "import sys\ndef outer():\n    def kept(): pass\n    kept()\n"
+        "    return sys._current_frames()\n"
+    ),
+    "inspect.trace()": (
+        "import inspect\ndef outer():\n    def kept(): pass\n    kept()\n"
+        "    return inspect.trace()\n"
+    ),
+    "inspect.getouterframes(), imported under another name": (
+        "from inspect import getouterframes as callers\ndef outer(f):\n    def kept(): pass\n"
+        "    kept()\n    return callers(f)\n"
+    ),
+    "inspect.getinnerframes(), of an aliased module": (
+        "import inspect as i\ndef outer(tb):\n    def kept(): pass\n    kept()\n"
+        "    return i.getinnerframes(tb)\n"
     ),
     "defined twice": (
         "def outer(a):\n    if a:\n        def kept(): pass\n"
