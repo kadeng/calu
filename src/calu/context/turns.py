@@ -38,7 +38,8 @@ class StepRecord(BaseModel):
     comment: str = ""
     """The checker's comment to Claude on this step, if one was sent."""
     told: str = ""
-    """For a step that calu itself denied, not a checker model: the reason Claude was given.
+    """For a step that calu itself denied, not a checker model and not for the state of code
+    honesty, which changes: the reason Claude was given.
     Without it a later checker can't tell whether Claude does what the denial asked for or tries
     to get around it."""
     narration: str = ""

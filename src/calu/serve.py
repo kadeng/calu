@@ -772,11 +772,16 @@ class Server:
             key: The request id.
 
         Returns:
-            True if its session exists and is "stopped" or "failed". A session that is not
-            created yet starts, so it counts as running.
+            True if its session has begun a start and is "stopped" or "failed". One that is not
+            created yet, or whose first start has not begun, counts as running: a new
+            `Session` has the state "stopped" until then.
         """
         occupant = self.occupants.get(key)
-        return occupant is not None and occupant.session.state in ("stopped", "failed")
+        return (
+            occupant is not None
+            and occupant.start >= 0
+            and occupant.session.state in ("stopped", "failed")
+        )
 
     def _holders(self, request: SessionRequest) -> list[int]:
         """Find the other sessions that continue the conversation a request resumes.

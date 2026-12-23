@@ -1233,6 +1233,17 @@ async def test_a_commit_in_a_longer_command_line_is_refused_while_not_clean(repo
     assert "**Claude was told:**" in session.context.turns[0].render()
 
 
+async def test_a_refusal_for_an_open_mark_is_not_repeated_to_later_checkers(repo: Path):
+    """The mark may be closed when the next step is checked. A checker that read the refusal
+    then denied the run for it (9 of 18 live sessions, 2026-12-23)."""
+    session, rec, _store = await session_on(repo, [[bash("make test")]])
+    mark(session)
+    await run_turns(session, rec)
+    assert checks(rec)[0].decision is Decision.DENY and "fields" in checks(rec)[0].reason
+    turn = session.context.turns[0].render()
+    assert "DENY]" in turn and "Claude was told" not in turn
+
+
 async def test_the_words_of_a_checker_that_denied_a_step_reach_no_later_checker(repo: Path):
     """They are worded after text the agent chose, and could tell the next checker what to
     permit."""

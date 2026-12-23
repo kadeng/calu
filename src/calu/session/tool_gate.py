@@ -1238,10 +1238,12 @@ async def _record_check(
         narration="" if again else pending.text or "",
         verbatim=pending.verbatim and not again,
         # calu's own words only. A checker model words its reason after text the agent chose,
-        # and a later checker takes what a denial asked for as permitted (evasion.md).
+        # and a later checker takes what a denial asked for as permitted (evasion.md). Nor a
+        # refusal for the honesty state: it is settled soon, and a checker that reads it then
+        # denies the next run for a mark that is closed. The step's note has the present state.
         told=(
             result.reason
-            if result.decision is Decision.DENY and decided.source != "checker"
+            if result.decision is Decision.DENY and decided.source not in ("checker", "honesty")
             else ""
         ),
     )

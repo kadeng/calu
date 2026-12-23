@@ -25,7 +25,7 @@ from calu.session import Session, lifecycle
 from calu.session_requests import SessionRequest
 from calu.store import MemorySessionStore
 from calu.testing import fake_models
-from tests.unit.helpers import Recorder, default_settings
+from tests.unit.helpers import Recorder, default_settings, make_session
 
 pytestmark = pytest.mark.anyio
 
@@ -321,6 +321,32 @@ async def test_a_full_server_of_running_sessions_still_refuses_a_start(
         )
         assert sorted(hosting.server.sessions) == running
         assert [hosting.sessions[key].state for key in running] == ["idle", "idle"]
+        tg.cancel_scope.cancel()
+
+
+async def test_a_session_whose_first_start_has_not_begun_makes_no_room(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A new `Session` has the state "stopped" until its start begins. A further start on a
+    full server ends the session that really stopped, not the one about to start."""
+    hosting = Hosting(tmp_path, monkeypatch, max_sessions=2)
+    async with anyio.create_task_group() as tg:
+        old = await hosting.host(tg, tmp_path)
+        await hosting.sessions[old].stop()
+        session, _rec, _store = make_session(tmp_path, [])
+        about_to_start = SessionRequest(
+            hostname="h", os_user="u", directory=str(tmp_path), id=50, state="claimed"
+        )
+        hosting.server.sessions[50] = about_to_start
+        hosting.server.occupants[50] = serve.Occupant(session, str(tmp_path))
+        scope = hosting.server._session_scopes[50] = anyio.CancelScope()
+        request = SessionRequest(
+            hostname="h", os_user="u", directory=str(tmp_path), id=99, state="claimed"
+        )
+        hosting.server.sessions[99] = request
+        hosting.server._make_room(request)
+        assert sorted(hosting.server.sessions) == [50, 99]
+        assert not scope.cancel_called
         tg.cancel_scope.cancel()
 
 
