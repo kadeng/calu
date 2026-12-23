@@ -354,9 +354,11 @@ class GitChanges:
             index = self._scratch / "index"
             own = Path(os.fsdecode(self._git(["rev-parse", "--git-path", "index"]).rstrip(b"\n")))
             index.unlink(missing_ok=True)
-            # The copy knows which files are unchanged, so git hashes only the others.
+            # The copy knows which files are unchanged, so git hashes only the others. It keeps
+            # the time of the original: git reads a file again whose own time is not older than
+            # the index, because a quick change of the same length shows in nothing else.
             if (self.directory / own).exists():
-                shutil.copyfile(self.directory / own, index)
+                shutil.copy2(self.directory / own, index)
         except OSError as exc:
             raise GitError(f"the working tree could not be copied: {exc}") from exc
         environment = {"GIT_INDEX_FILE": str(index)}

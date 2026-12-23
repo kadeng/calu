@@ -178,6 +178,23 @@ def test_a_snapshot_keeps_what_was_shown_while_the_agent_goes_on(
         changes.content(shown.new)
 
 
+def test_a_change_of_the_same_length_in_the_same_moment_is_found(
+    repo: Path, changes: GitChanges
+) -> None:
+    """The file has the size and the time it had when it was committed, and the index is not
+    newer. git then compares the contents, and so must the snapshot, whose index is a copy. The
+    moment is a past one: git marks a file that is as new as the index it writes."""
+    git(repo, "config", "core.trustctime", "false")
+    (repo / "a.txt").write_text("one\n")
+    moment = (repo / "a.txt").stat().st_mtime_ns - 10**10
+    os.utime(repo / "a.txt", ns=(moment, moment))
+    commit(repo, "base")
+    (repo / "a.txt").write_text("two\n")
+    os.utime(repo / "a.txt", ns=(moment, moment))
+    os.utime(repo / ".git" / "index", ns=(moment, moment))
+    assert [file.path for file in changes.changed(None).files] == ["a.txt"]
+
+
 def test_a_commit_is_compared_with_its_first_parent(repo: Path, changes: GitChanges) -> None:
     (repo / "a.txt").write_text("one\n")
     root = commit(repo, "root")
