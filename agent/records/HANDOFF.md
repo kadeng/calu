@@ -26,28 +26,30 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-22): all work is in `main`, and with "units" no edit waits for honesty
+## NOW (2026-12-23): the full test run is done, and what it found is fixed
 
-The branches are gone, on GitHub and here. A file with every branch as it was that day is
-`~/projects/calu3-branches-2026-12-22.bundle` (`git fetch` reads it). The ideas of
-`feature/review-context-and-diagnostics` are built (requirement 127, PLAN D361,
-`agent/records/notes/review-ideas.md`); how it works is `change-review-design.md`, section 17, and
-the runs are in `test-plan.md`, section BG.
+`test-plan.md`, section BH, has the run and every defect. The Android app reviews commits and
+uncommitted changes (requirement 129, D362, `android-review-design.md`). How the review of honesty works
+since 2026-12-22 is `change-review-design.md`, section 17.
 
-1. **Not done yet: a run in the desktop** of the smoke scenarios with "units" (SM1, SM2, SM6) and
-   of MS6. They passed on the branch before it was merged (`test-plan.md` AV3, AV10).
-2. **Next: our own agent** (requirement 122): subagents are missing. The `SubAgents` of
+1. **Next: our own agent** (requirement 122): subagents are missing. The `SubAgents` of
    `pydantic-ai-harness` can start a copy of our agent (`include_self`), but what we pass per run
-   doesn't get there: the compaction and the MCP servers. The UI test of compaction, Claude Code's
-   settings, the todo list, side questions and goals (D355 to D357, `test-plan.md` BD) is open too.
-   What is built of it is in `main`.
+   doesn't get there: the compaction and the MCP servers. Everything else of D355 to D357 was tried in
+   VSCode and the pane with Haiku and Mistral (BH).
+2. Waiting for the owner: Q37, Q38, and whether `#do-honesty-review` should count only on a line of
+   its own, like `#honesty-appeal` does now (D293 says "anywhere in the text").
 
 **On hold: the folding of `honesty.judging` "edits" and "units" (D359).** Don't start it, and don't
 prepare it in other work, unless the owner clearly says to start (requirement 125).
 
-- **`main` has new commit hashes since 2026-12-22**, and is pushed. Before anyone pushes from
-  another clone, that clone has to be reset to `origin/main`. Commit hashes that the records name
-  from before are the old ones.
+- The desktops: `calu-uitest-3` runs the scripted server, `calu-uitest-4` a real one. A new container can't
+  mount `/proc` in bubblewrap: set `claude.sandbox.weaker_nested_sandbox` for the project, or
+  `claude.sandbox.enabled` off, before a live scenario.
+- Subagents in git worktrees must not use `git stash`: all worktrees share it, and two entries in it
+  are the owner's.
+- **`main` has new commit hashes since 2026-12-22.** Before anyone pushes from another clone, that
+  clone has to be reset to `origin/main`. A file with every branch as it was that day is
+  `~/projects/calu3-branches-2026-12-22.bundle`.
 - An installed codalu has to be built again (protocol version 2), and `calu setup` runs migration
   0017.
 

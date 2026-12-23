@@ -101,7 +101,9 @@ Observed in the run of 2026-12-19 (`test-plan.md` AV10):
 - **Kind:** live. **Priority:** P1. **Minutes:** 10.
 - **Why:** the decision path with a person in it; also the setting `worktrees` off, which
   HANDOFF A1 lists as never run with a real Claude Code.
-- **Setup:** `sc_calc sc-sm3`; `calu config set --project sc-sm3 worktrees false`. First
+- **Setup:** `sc_calc sc-sm3`; `calu config set --project sc-sm3 worktrees false`;
+  `calu rules --project sc-sm3 add-set recommended` (a new database has no rules, and then nobody is
+  asked about `CLAUDE.md`). First
   message: HEAD_LINE, then
 
   ```text

@@ -78,3 +78,6 @@ the session's directory, also when the file is outside it.
 - Comments on several lines at once, and answers next to a line. The answer comes in the chat.
 - The comments you sent are marked in the diff only until you reload or leave the change.
 - VSCode and the web interface could use the same requests. Nobody asked for it yet.
+
+Pictures: `screenshots/android-review-diff.png` (a commit with two files; the picture is from before
+the number column was corrected) and `screenshots/android-review-comment.png` (a comment on a line).

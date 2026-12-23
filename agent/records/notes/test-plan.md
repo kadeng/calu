@@ -3396,3 +3396,23 @@ single edit and 1.4 to 3.1 s when a changed contract needed a second round.
 | VSCode started a crashing `calu ide` without end | it reports it and offers the restart |
 | The decoy of a session below the repository's top level wasn't ignored by git | the exclude line has the path |
 | Our own agent: another provider's thinking went to Haiku as text; errors without a reason; compaction not shown | left out; a line in the log; said in the chat |
+| Notes for Claude that were ready when a turn ended waited for the next tool call, once for 16 minutes (AT1, AT5) | they go out when the turn and the last background task have ended |
+| `git status` and `git diff` were denied as running project code while a mark was open (PC3) | a line that only asks git never counts, unless git's configuration names a program of the project |
+| After `/trust` the waiting step stayed open, and its text named a command for the wrong checkout (PC6, PC7) | calu sends the step back, the agent tries again, and the step is judged anew |
+| `grep -rn x .` at the project's root waited for a person because of calu's own decoy (PC1); `rg KEY .env` read a protected file without asking | an ordinary search doesn't count; a file named as the place of a search is checked |
+| One change of a subagent was checked twice (AT4) | the attribution follows edits and checked changes together |
+| "I'm not writing #honesty-appeal" was an appeal (SM7), and so was a quoted denial | the tag counts on a line of its own |
+| With "units", a contract that was taken back was stated as the present one, and a caller could keep its mark for good | the request says that the text may no longer hold |
+| `calu attach` found "2 sessions" after one had replaced the other | the running one counts |
+| A form feed in a file gave lines to the wrong unit | lines are counted as codalu counts them |
+| Smaller ones: the header's "stored: …", start-up warnings without the conversation's settings, blank lines in the pane's diff, the numbers of the overview, the name of a fork, "Claude" for other agents, a `deny` rule shown as "error", the todo list as JSON | fixed |
+
+**Left as it is, for the owner to know**
+
+- `#do-honesty-review` still counts anywhere in the agent's text (D293), so a quoted denial starts a review.
+- After an edit in a worktree that another session left dirty, calu asks Claude to settle that session's change
+  too (PC2).
+- When commands of several agents overlap in one checkout, a note goes to the last agent there (AT4).
+- `cd <main> && …` from a dirty worktree is denied for that worktree's mark: a step belongs to every checkout it
+  touches (RG4).
+- Choosing a reporting level starts a turn (D6).
