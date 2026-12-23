@@ -116,8 +116,15 @@ def test_survey_tells_the_four_states_apart() -> None:
     )
 
 
+NEW_PROTOCOL = cli.codalu_binary.PROTOCOL_VERSION + 1
+"""The codalu protocol of the calu the fake upgrade installs; the running process has another."""
+
+
 def upgrade_with(
-    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    argv: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    protocol: int | None = NEW_PROTOCOL,
 ) -> tuple[FakeDocker, list[str]]:
     """Run `calu upgrade` with fakes: this machine's install record names the fork at main,
     the new calu reports NEW, the download returns a made-up script.
@@ -130,6 +137,7 @@ def upgrade_with(
     (tmp_path / upgrade.RECORD_NAME).write_text(f"source={FORK}\nref=main\n")
     (tmp_path / upgrade.RECORD_NAME).chmod(0o644)
     monkeypatch.setattr(cli, "_installed_version_line", lambda: NEW)
+    monkeypatch.setattr(cli, "_installed_protocol_version", lambda: protocol)
     fetched: list[str] = []
 
     def fetch(url: str) -> str:
@@ -177,7 +185,7 @@ def test_upgrade_copies_this_machines_codalu_program_into_the_container_again(
 ) -> None:
     """A new installation in a container has no codalu program. When this machine's calu
     has one, the upgrade copies it into `up` after the installer ran there and puts it
-    into calu's package with the protocol version this calu speaks. The stopped container
+    into calu's package with the protocol version the new calu speaks. The stopped container
     gets nothing."""
     registry_of_four()
     program = tmp_path / "codalu"
@@ -186,7 +194,7 @@ def test_upgrade_copies_this_machines_codalu_program_into_the_container_again(
     docker, _fetched = upgrade_with(["--containers"], tmp_path, monkeypatch)
     commands = [args for args, _stdin in docker.seen]
     install = next(index for index, args in enumerate(commands) if "--source" in args)
-    version = str(cli.codalu_binary.PROTOCOL_VERSION)
+    version = str(NEW_PROTOCOL)
     script = containers.codalu_script("/usr/local/lib/calu")
     assert commands[install + 1 : install + 3] == [
         ["docker", "cp", str(program), "up:/usr/local/lib/calu/codalu.new"],
@@ -251,3 +259,32 @@ def test_an_empty_answer_on_a_terminal_installs(
     monkeypatch.setattr("builtins.input", lambda shown: "")
     docker, _ = upgrade_with([], tmp_path, monkeypatch)
     assert [args[5] for args, _ in docker.seen if "--source" in args] == ["up"]
+
+
+def test_a_new_calu_that_does_not_say_its_protocol_gets_no_codalu_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The installer still runs; the program is not copied with a guessed version."""
+    registry_of_four()
+    program = tmp_path / "codalu"
+    program.write_text("")
+    monkeypatch.setattr(cli.codalu_binary, "locate", lambda setting: program)
+    docker, _ = upgrade_with(["--containers"], tmp_path, monkeypatch, protocol=None)
+    commands = [args for args, _stdin in docker.seen]
+    assert any("--source" in args for args in commands)
+    assert not any(args[:2] == ["docker", "cp"] for args in commands)
+    assert "does not say which codalu protocol" in capsys.readouterr().out
+
+
+def test_the_protocol_version_is_the_one_of_the_installation_at_the_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer comes from `<prefix>/bin/python`; a failure or other output is None."""
+    monkeypatch.setattr("sys.prefix", str(tmp_path))
+    assert cli._installed_protocol_version() is None, "there is no such Python"
+    python = tmp_path / "bin" / "python"
+    python.parent.mkdir()
+    for script, expected in (("echo 41", 41), ("echo 41; exit 1", None), ("echo what", None)):
+        python.write_text(f"#!/bin/sh\n{script}\n")
+        python.chmod(0o755)
+        assert cli._installed_protocol_version() == expected

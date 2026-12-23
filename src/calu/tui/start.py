@@ -55,6 +55,10 @@ class TuiExit:
     closed_by: str = "the session"
     """Who closed the connection, when `message` is set and `lost` is not: the session, or
     the relay of a `calu serve` (`calu.attach.closer`)."""
+    calu_session_id: str | None = None
+    """The id of the session's row as the session last reported it: another one than at the
+    attach if the session was stopped and started again meanwhile. None if the session never
+    reported one."""
 
 
 SUPPORTED = ((8, 2), (9, 0))
@@ -280,4 +284,5 @@ def run_tui(
         switch_to=app.switch_to,
         lost=app.link.lost,
         closed_by=app.link.closed_by,
+        calu_session_id=model.calu_session_id,
     )

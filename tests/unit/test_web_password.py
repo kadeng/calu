@@ -11,6 +11,7 @@ import anyio
 import pytest
 
 from calu import cli
+from calu.credentials import CredentialStore
 from calu.db.target import Target
 from calu.web import password as web_password
 
@@ -151,3 +152,30 @@ def test_the_pane_line_carries_no_secret() -> None:
     line = cli._pane_line("calu.localhost", 8800, "https")
     assert line.startswith("chat pane: https://calu.localhost:8800/pane ")
     assert "token" not in line and "asks for the password" in line
+
+
+def test_set_password_with_sudo_is_the_one_of_roots_installation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`calu web --sudo --set-password` runs again as root before it asks for a password."""
+    done: list[str] = []
+
+    class Replaced(Exception):
+        """Stands for the process image that sudo replaced."""
+
+    def again(args: object) -> None:
+        done.append("sudo")
+        raise Replaced
+
+    monkeypatch.setattr(cli, "_run_again_through_sudo", again)
+    monkeypatch.setattr(cli, "_set_web_password", lambda: done.append("stored"))
+    parse = cli.build_parser().parse_args
+    monkeypatch.setattr("os.geteuid", lambda: 1000)
+    with pytest.raises(Replaced):
+        cli.cmd_web(parse(["web", "--sudo", "--set-password"]), cast(CredentialStore, None))
+    assert done == ["sudo"]
+    # Without `--sudo`, and in the process sudo started, the password is stored.
+    cli.cmd_web(parse(["web", "--set-password"]), cast(CredentialStore, None))
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    cli.cmd_web(parse(["web", "--sudo", "--set-password"]), cast(CredentialStore, None))
+    assert done == ["sudo", "stored", "stored"]

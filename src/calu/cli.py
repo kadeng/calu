@@ -531,7 +531,8 @@ def ask(prompt: str, default: str | None, flag: str) -> str:
     Args:
         prompt: The question without the default, e.g. "Port on 127.0.0.1".
         default: What an empty answer means; None if an answer is required.
-        flag: The command-line option that gives the answer, for the error message.
+        flag: The command-line option that gives the answer, for the error message; "" when
+            there is none, which needs a `default`.
 
     Returns:
         The answer. Without a terminal nothing is asked: the default is returned.
@@ -553,7 +554,7 @@ def ask(prompt: str, default: str | None, flag: str) -> str:
         print(file=sys.stderr)
         raise CliError(
             f"Not done: the input ended at the question {prompt!r}. Run the command again "
-            f"to answer it, or give {flag}"
+            "to answer it" + (f", or give {flag}" if flag else "")
         ) from None
     if not answer:
         raise CliError(f"{prompt.lower()} must not be empty")
@@ -1993,7 +1994,11 @@ def _convert_old_store(
     if args.no_password:
         return owner, bytearray()
     if old and not args.set_password:
-        answer = ask("Keep that password as your calu user password? yes/no", "yes", "")
+        answer = ask(
+            "Keep that password as your calu user password? yes/no",
+            "yes",
+            "--set-password or --no-password",
+        )
         if answer.lower() in ("yes", "y"):
             return owner, bytearray(old.encode())
     return owner, _choose_user_password(False, local=owner.docker is not None)
@@ -2011,6 +2016,7 @@ def cmd_setup(args: argparse.Namespace, store: CredentialStore) -> None:
         CredentialError: If the store is corrupt.
         TargetError: As `_setup`.
         admin.AdminError: As `_setup`.
+        pydantic.ValidationError: As `_setup`.
         local_db.DockerError: If docker fails.
         psycopg.Error: On database errors.
     """
@@ -2048,7 +2054,8 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
     Without `--checker-model` no model is stored: every checker, the narrator and the
     summarizer then use the default model (`calu.config.default_model`), and a database that
     is already set up keeps its models. `--checker-model M` sets M for every role;
-    `--checker-model auto` picks one from the credentials this machine has.
+    `--checker-model auto` picks one from the credentials this machine has, as
+    `calu config models auto` does.
 
     A new user password stops every login that used the old one: a running `calu serve` or
     `calu web` cannot reconnect after its connection drops and needs a restart.
@@ -2063,11 +2070,13 @@ def _setup(args: argparse.Namespace, store: CredentialStore) -> None:
             cannot be reached or set up as it is, `--database` is given although a database
             is stored, the store holds a `user` login but no `db-admin` login, an option
             does not apply (`_check_setup_options`), `--checker-model auto` finds no
-            provider's credentials, or the sandbox answer is neither on nor off.
+            provider's credentials or only Fireworks' while an enabled agent leaves every
+            decision to the checkers, or the sandbox answer is neither on nor off.
         CredentialError: If the store is corrupt.
         TargetError: If a stored entry holds no database login this version can read, or the
             options of a new server do not fit (`_setup_server`, `_setup_rds`).
         admin.AdminError: As `_setup_steps`.
+        pydantic.ValidationError: As `_setup_steps`.
         local_db.DockerError: If docker fails.
         psycopg.Error: On database errors.
     """
@@ -2159,7 +2168,8 @@ def _finish_local_start(owner: Target) -> None:
     """Start the local container an earlier setup stored but did not get running.
 
     An earlier setup may have stored the owner login and then failed to start the container
-    (docker missing, the port taken): that first start is finished now.
+    (docker missing, the port taken): that first start is finished now. The new container
+    gets the restart policy of the stored setting (`local_db.set_restart`).
 
     Args:
         owner: The owner login.
@@ -2175,6 +2185,7 @@ def _finish_local_start(owner: Target) -> None:
         and not local_db.initialized(block.data)
     ):
         local_db.up(block.port, owner.auth.password, block.data)
+        local_db.set_restart(block.stop_with_server)
         print(f"local database initialized in {block.data}")
 
 
@@ -2193,12 +2204,14 @@ async def _setup_steps(
     they stay as they are, unusable, and the report says so.
 
     Args:
-        args: Parsed arguments (`sandbox`, `update_instructions`).
+        args: Parsed arguments (`checker_model`, `sandbox`, `update_instructions`).
         store: The credential store, for a generated password of `calu_admin` to keep.
         owner: The owner login.
         password: The user password; "" for an empty one.
         models: (model, effort, how it was chosen) to store for every role, from
-            `--checker-model`; None leaves the stored models as they are.
+            `--checker-model`; None leaves the stored models as they are. With "auto" the
+            choice is made again when an enabled agent leaves every decision to the checkers
+            (`_agents_judging_nothing`), because `_chosen_model` then passes over Fireworks.
         old_password: The user password before this setup; "" for none or unknown.
 
     Returns:
@@ -2206,10 +2219,11 @@ async def _setup_steps(
         one for an empty user password, whether Claude Code's sandbox is on).
 
     Raises:
-        CliError: If the database cannot be set up as it is, or the sandbox answer is
-            neither on nor off.
+        CliError: If the database cannot be set up as it is, the sandbox answer is neither
+            on nor off, or "auto" finds no model for the enabled agents.
         admin.AdminError: If a stored setting does not fit the configuration, or a model or
             an instruction update is refused.
+        pydantic.ValidationError: With "auto", if the stored settings do not fit `Config`.
         psycopg.Error: On database errors.
     """
     conn = await open_stored(owner)
@@ -2217,10 +2231,16 @@ async def _setup_steps(
         db = Db(conn)
         fresh = not await _has_checker_types(db)
         try:
-            new_types_model = models[0] if models is not None else ""
-            report = await setup_database(conn, new_types_model, update_outdated=False)
+            # New checker types get no model here: `set_all_models` below sets every type's.
+            report = await setup_database(conn, "", update_outdated=False)
         except SetupRefused as exc:
             raise CliError(f"calu cannot be set up in {owner.place} as it is:\n{exc}") from exc
+        if args.checker_model == "auto":
+            # `_setup` chose before it could read the settings. Before the password changes, so
+            # that a refusal here leaves the stored logins as they work now.
+            alone = await _agents_judging_nothing(db, None)
+            if alone:
+                models = _chosen_model("auto", None, alone)
         if password:
             role_password = password
             report += "\nuser login (calu_admin): its password is the calu user password"
@@ -2252,6 +2272,27 @@ async def _setup_steps(
         return report, role_password, enabled
     finally:
         await conn.close()
+
+
+async def _agents_judging_nothing(db: Db, project: str | None) -> list[str]:
+    """List the enabled agents for which calu's checkers decide alone, from the settings.
+
+    Args:
+        db: A connection that may read the settings.
+        project: The project whose settings count, or None for the global ones.
+
+    Returns:
+        Their names for people (`calu.harness.choices.judging_nothing`).
+
+    Raises:
+        pydantic.ValidationError: If the stored settings do not fit `Config`.
+        calu.store.config.UnknownProject: If no project has that name.
+        psycopg.Error: On database errors.
+    """
+    from calu.harness.choices import judging_nothing
+    from calu.store.config import ConfigStore
+
+    return judging_nothing((await ConfigStore(db, Path.cwd(), project).load()).config)
 
 
 async def _reencrypt_keys(db: Db, old: str, new: str) -> str:
@@ -2990,6 +3031,32 @@ def _installed_version_line() -> str:
     return lines[-1].strip() if lines else ""
 
 
+def _installed_protocol_version() -> int | None:
+    """Ask the calu installed at this process's prefix which codalu protocol it speaks.
+
+    After `install.sh` replaced the installation, the constant this process imported is the
+    old calu's.
+
+    Side effect: runs `<sys.prefix>/bin/python`, which imports the installed `calu`.
+
+    Returns:
+        Its `calu.codalu.binary.PROTOCOL_VERSION`; None when it cannot be asked.
+    """
+    code = "from calu.codalu.binary import PROTOCOL_VERSION; print(PROTOCOL_VERSION)"
+    try:
+        done = subprocess.run(
+            [str(Path(sys.prefix) / "bin" / "python"), "-I", "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    said = done.stdout.strip()
+    return int(said) if done.returncode == 0 and said.isdigit() else None
+
+
 def _upgrade_containers(
     args: argparse.Namespace,
     source: str,
@@ -3006,14 +3073,16 @@ def _upgrade_containers(
     terminal the answer is no).
     On yes each gets step 3 of the join: `install.sh` of the new commit, run as root in the
     container. Then steps 3b and 3c copy this machine's codalu program into the new
-    installation, if this machine's calu has one (`containers.codalu_steps`); a failure of
-    these two is said and stops nothing. A `calu serve` that runs there keeps the old code
+    installation, if this machine's calu has one (`containers.codalu_steps`), and check it
+    against the protocol version of the new calu; a failure of these two is said and stops
+    nothing, and so is a new calu that does not say its version, for which nothing is
+    copied. A `calu serve` that runs there keeps the old code
     until the person restarts that server in its tmux session, which the output says; the
     container keeps running.
 
-    Side effects: runs `<prefix>/bin/calu --version` (`_installed_version_line`), docker
-    commands, one download of `install.sh` per container upgraded, the installer in each,
-    and rewrites the registry.
+    Side effects: runs `<prefix>/bin/calu --version` (`_installed_version_line`) and
+    `<prefix>/bin/python` (`_installed_protocol_version`), docker commands, one download of
+    `install.sh` per container upgraded, the installer in each, and rewrites the registry.
 
     Args:
         args: Parsed arguments of `calu upgrade` (`containers`, `no_containers`).
@@ -3076,6 +3145,9 @@ def _upgrade_containers(
             "`calu container join NAME` installs it there later"
         )
         return
+    program = codalu_binary.locate("")
+    # Without a program nothing is checked, so any number does.
+    protocol = _installed_protocol_version() if program is not None else 0
     failed: list[str] = []
     for result in outdated:
         name = result.entry.name
@@ -3083,9 +3155,14 @@ def _upgrade_containers(
             installer = fetch(containers.installer_url(source, commit))
             step = containers.install_step(name, source, commit, installer)
             # The new installation has no codalu program; the host's is copied again.
-            copies, without = containers.codalu_steps(
-                name, codalu_binary.locate(""), codalu_binary.PROTOCOL_VERSION
-            )
+            if protocol is None:
+                copies: list[containers.Step] = []
+                without = (
+                    "the new calu does not say which codalu protocol it speaks, so the codalu "
+                    "program is not copied; a session there judges every changed file whole"
+                )
+            else:
+                copies, without = containers.codalu_steps(name, program, protocol)
             containers.carry_out(containers.Plan(steps=(step, *copies)), docker, print)
             if without:
                 print(f"calu upgrade: Docker container {name}: {without}")
@@ -3111,6 +3188,34 @@ def _upgrade_containers(
         )
 
 
+def _first_message(args: argparse.Namespace) -> str | None:
+    """Read the first message of `calu run` and `calu start`.
+
+    Args:
+        args: Parsed arguments (`prompt`, `prompt_file`).
+
+    Returns:
+        The message, or None for none. The text of a file is stripped.
+
+    Raises:
+        CliError: If `--prompt` and `--prompt-file` are both given, or the prompt file cannot
+            be read, is not UTF-8 or holds nothing but white space.
+    """
+    if args.prompt is not None and args.prompt_file:
+        raise CliError("--prompt and --prompt-file exclude each other; give one of them")
+    if not args.prompt_file:
+        return args.prompt
+    try:
+        prompt = Path(args.prompt_file).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CliError(f"cannot read {args.prompt_file}: {exc}") from exc
+    if not prompt:
+        # An empty first message would start a session that waits, which is not what a
+        # file of instructions was meant for (a wrong file, or one not written yet).
+        raise CliError(f"{args.prompt_file}: the file is empty")
+    return prompt
+
+
 def _workspace_and_prompt(args: argparse.Namespace) -> tuple[Path, str | None]:
     """Read the project directory and the first message of `calu run` and `calu start`.
 
@@ -3122,25 +3227,12 @@ def _workspace_and_prompt(args: argparse.Namespace) -> tuple[Path, str | None]:
         file comes without surrounding white space.
 
     Raises:
-        CliError: If the directory does not exist, `--prompt` and `--prompt-file` are both
-            given, or the prompt file cannot be read or holds nothing but white space.
+        CliError: If the directory does not exist, or as `_first_message`.
     """
     workspace = Path(args.directory).resolve()
     if not workspace.is_dir():
         raise CliError(f"{workspace} is not a directory")
-    if args.prompt is not None and args.prompt_file:
-        raise CliError("--prompt and --prompt-file exclude each other; give one of them")
-    prompt = args.prompt
-    if args.prompt_file:
-        try:
-            prompt = Path(args.prompt_file).read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            raise CliError(f"cannot read {args.prompt_file}: {exc}") from exc
-        if not prompt:
-            # An empty first message would start a session that waits, which is not what a
-            # file of instructions was meant for (a wrong file, or one not written yet).
-            raise CliError(f"{args.prompt_file}: the file is empty")
-    return workspace, prompt
+    return workspace, _first_message(args)
 
 
 def _check_conversation_choice(args: argparse.Namespace) -> None:
@@ -3572,7 +3664,9 @@ def _die_with_parent() -> None:
     """Ask the kernel to send this (child) process SIGTERM when its parent dies.
 
     Runs in the child between fork and exec (`subprocess.Popen(preexec_fn=...)`); Linux only
-    (`prctl(PR_SET_PDEATHSIG)`). A failure leaves the child without that signal: serve's own
+    (`prctl(PR_SET_PDEATHSIG)`). The kernel forgets the request when the process changes its
+    file-system user or group, so `cmd_web` calls this again after `_become_client_of`. A
+    failure leaves the child without that signal: serve's own
     `_stop_web_child` still ends it on every orderly exit.
     """
     import ctypes
@@ -3765,14 +3859,14 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
 
     Args:
         args: Parsed arguments (`relay`, `token`, `directory`, `prompt`, `prompt_file`,
-            `resume`, `fork`, `fork_before_turn`, `model`, `effort`, `project`, `no_attach`,
-            `plain`, `thinking`).
+            `resume`, `fork`, `fork_before_turn`, `model`, `harness`, `effort`, `project`,
+            `no_attach`, `plain`, `thinking`).
         store: The credential store (only for the client that attaches).
 
     Raises:
-        CliError: If the directory is not absolute, the options contradict each other, the
-            prompt file cannot be read, the relay cannot be reached or refuses the token, or
-            the server did not start the session.
+        CliError: If the directory is not absolute, the options contradict each other, the prompt
+            file cannot be used (`_first_message`), the relay cannot be reached or refuses the
+            token, or the server did not start the session.
     """
     _check_conversation_choice(args)
     if args.fork_before_turn is not None and not args.resume:
@@ -3781,19 +3875,12 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
         raise CliError(
             "with --relay the directory is one on the server's machine: give its absolute path"
         )
-    if args.prompt is not None and args.prompt_file:
-        raise CliError("--prompt and --prompt-file exclude each other; give one of them")
-    prompt = args.prompt
-    if args.prompt_file:
-        try:
-            prompt = Path(args.prompt_file).read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            raise CliError(f"cannot read {args.prompt_file}: {exc}") from exc
+    prompt = _first_message(args)
     checked = _reach(Endpoint(relay_base(args.relay), args.token or ""), pick=False)
     relay = checked.relay
     if relay is None:
         raise CliError(f"{args.relay} is a session's address, not the relay of a `calu serve`")
-    params = {
+    params: dict[str, Any] = {
         "kind": "resume" if args.resume else "fork" if args.fork else "new",
         "directory": args.directory,
         "claude_session_id": args.resume or args.fork,
@@ -3803,6 +3890,9 @@ def _start_through_relay(args: argparse.Namespace, store: CredentialStore) -> No
         "effort": args.effort,
         "project": args.project,
     }
+    if args.harness is not None:
+        # Only when given: an older server does not know the field.
+        params["harness"] = args.harness
     print("[session] asked the server through its relay …", flush=True)
     try:
         _hello, started = asyncio.run(
@@ -4798,7 +4888,8 @@ def _attach(
                     _revoke(store, endpoint.token_id, may_ask=False)
                 endpoint, after_seq = following, 0
                 given = given and endpoint.relay is not None
-            print("\n".join(tui_start.exit_lines(ended, _again(endpoint, given))))
+            again = _again(endpoint, given, ended.calu_session_id)
+            print("\n".join(tui_start.exit_lines(ended, again)))
             code = ended.code
         else:
             while True:
@@ -4856,25 +4947,31 @@ def _following(store: CredentialStore, endpoint: Endpoint, session_id: str) -> E
     return _find_endpoint(store, session_id, "calu attach")
 
 
-def _again(endpoint: Endpoint, given: bool) -> str:
+def _again(endpoint: Endpoint, given: bool, now: str | None = None) -> str:
     """Say which command attaches to the same session again, after the client ended.
 
     Args:
-        endpoint: The session the client showed last.
+        endpoint: The session the client showed last, as it was found before the attach.
         given: Whether the address came from the command line.
+        now: The session id the client saw last. A session that was stopped and started again
+            has another one than `endpoint`. None if the client saw none.
 
     Returns:
-        `calu attach` for a session of this directory; the address (the relay's with
-        `--session`) and a token placeholder for one given on the command line.
+        For a session found on this machine: `calu attach --session ID` with the id `now`,
+        else that of `endpoint`, or `calu attach` when neither is known. Through a relay: the
+        relay's address and `--session` with the id of `endpoint`, because a relay keeps the
+        id a session had at its first start. For an address given on the command line: that
+        address. The last two begin with a token placeholder if the client had a token.
     """
+    token = "CALU_TOKEN=<the same token> " if endpoint.token else ""
     if endpoint.relay is not None:
-        again = f"calu attach {endpoint.relay.address} --session {endpoint.session_id}"
-        return ("CALU_TOKEN=<the same token> " if endpoint.token else "") + again
-    if not given:
-        return "calu attach"
-    return ("CALU_TOKEN=<the same token> " if endpoint.token else "") + (
-        f"calu attach {endpoint.address}"
-    )
+        return f"{token}calu attach {endpoint.relay.address} --session {endpoint.session_id}"
+    if given:
+        return f"{token}calu attach {endpoint.address}"
+    # The id also where `calu attach` alone found the session: another one may run in the
+    # directory by now, and a client may have switched to a session of another directory.
+    session_id = now or endpoint.session_id
+    return f"calu attach --session {session_id}" if session_id else "calu attach"
 
 
 RELAY_CLIENT = (
@@ -5805,7 +5902,7 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
     D279) instead, and that password may be empty, in which case the browser is asked for
     none. Nothing secret is printed. There are no accounts (agent/records/PLAN.md Q4), so
     reach it from another machine through an SSH tunnel. `--set-password` only chooses the
-    web password and ends.
+    web password and ends; with `--sudo` it is the one of root's installation.
 
     The address it prints names the host `calu.localhost` (`calu.web.app.WEB_HOST_NAME`), not
     the bound address: the server answers to no other name, so that the browser keeps the
@@ -5824,8 +5921,9 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
         CliError: If the web dependencies are missing, the address is not a loopback IP
             address (a host name, even `localhost`, is refused too), the port is not between
             1 and 65535 or is taken on 127.0.0.1 or ::1, there is no user login (`_user_target`),
-            `--tls-cert`/`--tls-key` cannot be used (`_tls_files`), or no web password was
-            chosen where one is needed (or its file cannot be read).
+            `--tls-cert`/`--tls-key` cannot be used (`_tls_files`), no web password was
+            chosen where one is needed (or its file cannot be read), the `calu serve` that
+            started this process ended meanwhile, or `--sudo` cannot run calu again.
         psycopg.Error: On database errors.
     """
     try:
@@ -5837,6 +5935,8 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
             f"`uv tool install --reinstall calu` (or `uv sync` in a clone). {exc}"
         ) from exc
     if args.set_password:
+        if args.sudo and os.geteuid() != 0:
+            _run_again_through_sudo(args)
         _set_web_password()
         return
     try:
@@ -5861,10 +5961,16 @@ def cmd_web(args: argparse.Namespace, store: CredentialStore) -> None:
         typed_password = "user" in _typed
     # Read before the switch to the user: as root it is root's (`/etc/calu`).
     web_password = _load_web_password()
+    parent = os.getppid()
     if run_as is not None:
         # As root for a user (`calu web --sudo`): the login was read from root's store and
         # stays in this process's memory; from here on the process touches files as the user.
         _become_client_of(run_as)
+        if args.login_fd is not None:
+            # The switch cleared the signal that ends this child with its server.
+            _die_with_parent()
+            if os.getppid() != parent:
+                raise CliError("the `calu serve` that started this web interface has ended")
     # Read as the user the interface works for: the certificate and key are theirs.
     tls = _tls_files(args.tls_cert, args.tls_key)
     scheme = "https" if tls else "http"
@@ -6461,7 +6567,10 @@ def cmd_token(args: argparse.Namespace, store: CredentialStore) -> None:
                 raise CliError(f"{args.session!r} is not a token id") from exc
             if not await herd.revoke_token(db, token_id):
                 raise CliError(f"token {token_id} is unknown or already revoked")
-            return f"token {token_id} revoked; a client that is still connected keeps its session"
+            return (
+                f"token {token_id} revoked; a client still connected with it is disconnected "
+                "within seconds"
+            )
         rows = await herd.list_tokens(db, args.session)
         report = "\n".join(row.line() for row in rows) if rows else "no client tokens"
         if args.session is None:
@@ -6734,12 +6843,14 @@ def cmd_project(args: argparse.Namespace, store: CredentialStore) -> None:
 
     Raises:
         CliError: If there is no user login, the directory does not exist, or `network` was
-            asked for without a name.
+            asked for without a name or a policy.
         CredentialError: If the credential store is corrupt (a wrong password is a CliError).
         admin.AdminError: If the project to add exists already, or the project of `network`
             is unknown.
         psycopg.Error: On database errors.
     """
+    if args.action == "network" and not (args.name and args.network):
+        raise CliError("calu project network needs --name and a --network policy")
     name = args.name
     directory: Path | None = None
     if args.action == "add" and (args.directory or not name):
@@ -6756,22 +6867,19 @@ def cmd_project(args: argparse.Namespace, store: CredentialStore) -> None:
 
         Returns:
             The report.
-
-        Raises:
-            CliError: If `network` was asked for without a project name.
         """
         if args.action == "list":
             rows = await admin.projects(db)
             return "\n".join(row.line() for row in rows) or "no projects"
         if args.action == "network":
-            if not name:
-                raise CliError("calu project network needs --name and a --network policy")
             changed = await admin.set_network_policy(db, name, args.network)
             return (
                 f"project {changed.name!r} now has network {changed.network_policy}; a running "
                 "session applies it when it next starts"
             )
-        row = await admin.add_project(db, name or "", args.git_remote, args.network)
+        row = await admin.add_project(
+            db, name or "", args.git_remote, args.network or DEFAULT_NETWORK_POLICY
+        )
         if directory is not None:
             await register_directory(db, row.name, directory, socket.gethostname())
         report = [
@@ -6971,13 +7079,9 @@ def cmd_config(args: argparse.Namespace, store: CredentialStore) -> None:
             The report.
         """
         if args.action == "models":
-            from calu.harness.choices import judging_nothing
-            from calu.store.config import ConfigStore
-
             alone: list[str] = []
             if (args.key or "auto") == "auto":
-                config = (await ConfigStore(db, Path.cwd(), args.project).load()).config
-                alone = judging_nothing(config)
+                alone = await _agents_judging_nothing(db, args.project)
             model, effort, how = _chosen_model(args.key or None, args.effort, alone)
             changes = await admin.set_all_models(db, model, effort, args.project)
             scope = f"the {args.project} project" if args.project else "the global scope"
@@ -8453,7 +8557,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="model of every checker, the narrator and the summarizer; left out, they use the "
         "default (Haiku on the Anthropic API, or through AWS Bedrock in Bedrock mode); 'auto' "
         "chooses from the credentials found: AWS Bedrock, then ANTHROPIC_API_KEY, "
-        "FIREWORKS_API_KEY, MISTRAL_API_KEY",
+        "FIREWORKS_API_KEY (passed over while an agent is enabled for which the checkers decide "
+        "alone), MISTRAL_API_KEY",
     )
     p.set_defaults(handler=cmd_setup)
 
@@ -8496,7 +8601,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="serve the clients on a Unix socket instead of a local TCP port; without a PATH,"
         " $XDG_RUNTIME_DIR/calu/<pid>.sock. The file system then decides who may connect",
     )
-    p.add_argument("--model", help="Claude model alias or id (overrides the configuration)")
+    p.add_argument(
+        "--model",
+        help="model of the coding agent: an alias or id for Claude Code, else a model of the "
+        "chosen harness (overrides the configuration)",
+    )
     p.add_argument(
         "--harness",
         help="coding harness adapter name (overrides the `harness` configuration setting)",
@@ -8630,7 +8739,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="with --resume: branch the conversation off before turn N instead of continuing it",
     )
-    p.add_argument("--model", help="Claude model alias or id (overrides the configuration)")
+    p.add_argument(
+        "--model",
+        help="model of the coding agent: an alias or id for Claude Code, else a model of the "
+        "chosen harness (overrides the configuration)",
+    )
     p.add_argument(
         "--harness",
         help="coding harness adapter name (overrides the `harness` configuration setting)",
@@ -8966,10 +9079,9 @@ def build_parser() -> argparse.ArgumentParser:
     project.add_argument(
         "--network",
         choices=list(admin.NETWORK_POLICIES),
-        default=DEFAULT_NETWORK_POLICY,
         help=(
-            f"network policy of the sandbox (default: {DEFAULT_NETWORK_POLICY}; 'none' reaches "
-            "nothing, 'proxy' the project's allowed_domains, 'full' every domain)"
+            f"network policy of the sandbox (default for add: {DEFAULT_NETWORK_POLICY}; "
+            "'none' reaches nothing, 'proxy' the project's allowed_domains, 'full' every domain)"
         ),
     )
     project.set_defaults(handler=cmd_project)

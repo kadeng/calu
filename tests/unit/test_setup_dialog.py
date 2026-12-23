@@ -302,3 +302,29 @@ def test_setup_warns_about_the_sandbox_only_where_it_matters(
     # As root the store is root's alone and sessions run with --sudo.
     monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
     assert cli.sandbox_setup_notes(False, store) == []
+
+
+@pytest.mark.parametrize("stops", [True, False])
+def test_setup_that_finishes_a_failed_first_start_applies_the_stop_setting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stops: bool
+) -> None:
+    """The first start failed, so its container never got the policy; the second run sets it,
+    after the container exists."""
+    calls: list[object] = []
+    monkeypatch.setattr(local, "up", lambda port, pw, data: calls.append("up"))
+    monkeypatch.setattr(local, "set_restart", calls.append)
+    data = str(local.prepare_data_dir(tmp_path / "pgdata"))
+    cli._finish_local_start(local.owner_target("owner-pw", 5599, data, stops))
+    assert calls == ["up", stops]
+
+
+def test_a_finished_first_start_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[object] = []
+    monkeypatch.setattr(local, "up", lambda port, pw, data: calls.append("up"))
+    monkeypatch.setattr(local, "set_restart", calls.append)
+    monkeypatch.setattr(local, "initialized", lambda data: True)
+    data = str(local.prepare_data_dir(tmp_path / "pgdata"))
+    cli._finish_local_start(local.owner_target("owner-pw", 5599, data, True))
+    assert calls == []
