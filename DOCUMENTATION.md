@@ -1251,6 +1251,11 @@ calu attach --plain    # the line client
 calu web               # prints the address of the web interface
 ```
 
+**`calu run --batch` is for scripts.** The session ends when the agent is done. The command exits
+with 0 if the agent's last turn ended without an error. It exits with 1 and prints the reason on
+stderr if that turn failed, for example because the model does not exist or the agent has no login.
+The same holds when the input comes from a pipe.
+
 **Try the four decisions.** Calu has a template of *test triggers*: texts that make a checker
 answer in a known way ([test triggers](#test-triggers)). Load it into the checkers you want to
 try, and remove it again afterwards:

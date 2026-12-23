@@ -195,6 +195,23 @@ async def test_an_unattended_run_waits_for_claude_codes_background_tasks():
     assert "2 background task(s) still running" in str(format_event(TurnResult(background_tasks=2)))
 
 
+async def test_the_error_of_the_last_turn_is_kept_for_the_end_of_the_run():
+    """Stabilization run, R10: `calu run --batch` with an unknown model exited with 0 and printed
+    only "[stopped]". The session itself is fine then: Claude Code ends the turn with an error
+    whose subtype is "success"."""
+    watched = Watched()
+    assert watched.idle.turn_error == ""
+    missing = "There's an issue with the selected model (nosuchmodel).\nIt may not exist."
+    await watched.idle(TurnResult(is_error=True, result=missing))
+    assert watched.idle.turn_error == " ".join(missing.split())
+    # An error without a text still has a name.
+    await watched.idle(TurnResult(is_error=True, subtype="error_max_turns"))
+    assert watched.idle.turn_error == "error_max_turns"
+    # The turn that ends last decides: a follow-up turn that worked, or an interrupt.
+    await watched.idle(TurnResult(subtype="interrupted", result="stopped by the user"))
+    assert watched.idle.turn_error == ""
+
+
 async def test_a_failed_session_also_ends_the_wait():
     watched = Watched()
     await watched.to("failed")

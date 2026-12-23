@@ -713,6 +713,10 @@ class IdleSignal:
         self.unfinished = False
         """True once a bounded wait ended the run while a message was still queued; the run
         then exits with a non-zero code."""
+        self.turn_error = ""
+        """What the agent reported as the error of the turn that ended last, on one line, e.g.
+        that the model does not exist or that no login is there; "" if that turn ended without
+        an error. An interrupted turn is no error."""
 
     async def __call__(self, event: Event) -> None:
         """Note what only events tell, and wake a waiting `wait`.
@@ -722,6 +726,7 @@ class IdleSignal:
         """
         if isinstance(event, TurnResult):
             self._background = event.background_tasks
+            self.turn_error = one_line(event.result) or event.subtype if event.is_error else ""
         elif isinstance(event, SessionState):
             self._note(event.state)
         else:
@@ -1003,7 +1008,7 @@ async def run_session(
         0 if the session ended normally, 1 if it failed or could not start (the reason was
         printed): among others an unknown `--project`, an unknown `--harness`, or a fork point
         that does not exist. Also 1 if the pickup timeout ended the run while a message was
-        still waiting for the agent.
+        still waiting for the agent, or if an unattended run ended after a turn that failed.
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login.
@@ -1056,8 +1061,9 @@ async def run_from(
         on_session: Called with the session once it is created, or None.
 
     Returns:
-        0 if the session ended normally. 1 if it failed or could not start, and also if the
-        pickup timeout ended the run while a message was still waiting for the agent.
+        0 if the session ended normally. 1 if it failed or could not start, if the pickup
+        timeout ended the run while a message was still waiting for the agent, and if an
+        unattended run ended after a turn that failed.
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login,
@@ -1215,7 +1221,9 @@ async def _run(
 
     Returns:
         0 if the session ended normally. 1 if it failed or could not start, and also if the
-        pickup timeout ended the run while a message was still waiting for the agent.
+        pickup timeout ended the run while a message was still waiting for the agent. An
+        unattended run (without `interactive`, or whose stdin ended) also returns 1, and prints
+        the agent's reason, if its last turn ended with an error (`IdleSignal.turn_error`).
 
     Raises:
         psycopg.Error: On database errors while choosing the project, loading the settings,
@@ -1575,6 +1583,12 @@ async def _run(
                         await _until_done(idle, server, bus)
                     else:
                         await idle.wait()
+                    if idle.turn_error:
+                        # The terminal does not show the conversation, so this is the only
+                        # place where whoever started the run learns that nothing was done.
+                        agent = chosen_harness.agent_name
+                        say(f"calu: {agent}'s last turn failed: {idle.turn_error}", error=True)
+                        failed = True
         except SessionError as exc:
             say(f"calu: {exc}", error=True)
             failed = True

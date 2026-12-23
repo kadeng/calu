@@ -54,6 +54,9 @@ Each user message starts the next scripted turn; when the script is exhausted, t
                                                       running; like Claude Code (D158), the
                                                       runner then starts the next scripted turn
                                                       by itself, as if they had finished
+    {"turn_error": "..."}                             the turn ends with this text as an error, as
+                                                      Claude Code ends one whose model does not
+                                                      exist (unless an interrupt ended it)
     {"agent": {"description": "...", "background": false, "actions": [...]}}
                                                       a subagent runs the nested actions
     {"agent": {..., "fails": true}}                   ... and ends with the status "failed" and
@@ -595,7 +598,8 @@ class FakeRunner:
     async def _turn(self, text: str, gate: ToolGate, sink: EventSink) -> None:
         """Run the next scripted turn (or an echo turn) and report a `TurnResult`.
 
-        The result text is the last "text" action of the turn. Side effect: a turn with
+        The result text is the last "text" action of the turn, or the text of a "turn_error"
+        action, which also makes the result an error. Side effect: a turn with
         `background_tasks` that ends without an interrupt sets `_follow_up`, so that `run`
         starts a follow-up turn.
 
@@ -619,11 +623,15 @@ class FakeRunner:
             self._in_turn = False
         scripted = sum(int(a.get("background_tasks", 0)) for a in actions)
         background = scripted + self._detached
+        text = next((a["text"] for a in reversed(actions) if "text" in a), "")
+        error = next((str(a["turn_error"]) for a in actions if "turn_error" in a), None)
         await sink(
             TurnResult(
                 session_id=self.session_id,
+                is_error=error is not None and not self._interrupted,
+                # Claude Code reports a failed request with the subtype "success", too.
                 subtype="interrupted" if self._interrupted else "success",
-                result=next((a["text"] for a in reversed(actions) if "text" in a), ""),
+                result=text if error is None else error,
                 num_turns=1,
                 background_tasks=0 if self._interrupted else background,
             )
@@ -734,7 +742,7 @@ class FakeRunner:
                 limit = limit.model_copy(update={"reported_at": datetime.now(UTC)})
             self._rate_limits[limit.type] = limit
             await sink(UsageUpdate(rate_limits=list(self._rate_limits.values())))
-        elif "background_tasks" in action:
+        elif "background_tasks" in action or "turn_error" in action:
             pass  # reported with the turn's result (`_turn`)
         elif "tool" in action:
             await self._tool(action, agent, gate, sink)
