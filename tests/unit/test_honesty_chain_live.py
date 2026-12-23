@@ -400,7 +400,7 @@ async def test_live_an_effect_travels_up_the_chain_to_the_entry_points_name(
 
     async def after_4(session: Session, rec: Any) -> None:
         """The entry point's mark is closed; the test that called the old name was judged."""
-        assert "src/a.py:print_hello_world was removed or renamed; 1 unit" in logs(rec)
+        assert "src/a.py:print_hello_world was removed, renamed or moved; 1 unit" in logs(rec)
         assert not any(path == "src/a.py" for path, _ in marked(session))
         # A unit judged dishonest stays "to judge again" until it is judged honest.
         waiting = {unit.path for unit in (await session.honesty_snapshot()).recheck}
