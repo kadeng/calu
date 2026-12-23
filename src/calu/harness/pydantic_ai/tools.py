@@ -27,6 +27,7 @@ import anyio
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 
+from calu import asuser
 from calu.checkers.model import Step, SubagentResult
 from calu.checkers.search import SearchedFiles, searched_files
 from calu.harness.api.runner import NOT_FROM_USER, ToolGate, Verdict
@@ -278,6 +279,10 @@ def find_lines(
 ) -> Outcome:
     """Search files for a regular expression, in a process that can be stopped.
 
+    The process gets no variable of this process's environment, because the agent's commands
+    can read the environment of a process of their user. It runs as the user calu works for
+    (`calu.asuser.child`).
+
     Args:
         workspace: The project directory.
         directory: Where to search, or a single file.
@@ -307,6 +312,7 @@ def find_lines(
             text=True,
             timeout=GREP_TIMEOUT_S,
             check=False,
+            **asuser.child({}),
         )
     except subprocess.TimeoutExpired:
         return False, f"the search took longer than {GREP_TIMEOUT_S:g} s; narrow it down"

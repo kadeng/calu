@@ -330,6 +330,30 @@ def test_a_regular_expression_without_an_end_is_stopped(
     assert not done and "longer than 1 s" in said
 
 
+def test_the_search_process_gets_no_variable_of_this_process(
+    searched: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent's commands could read them there. Among them are keys that `asuser.child` alone
+    lets through: `ANTHROPIC_API_KEY` and names calu knows nothing about."""
+    names = ("ANTHROPIC_API_KEY", "MISTRAL_API_KEY", "AWS_SECRET_ACCESS_KEY", "PROBE_PLAIN")
+    for name in names:
+        monkeypatch.setenv(name, "x")
+    script = tmp_path / "names.py"
+    script.write_text(
+        "import json, os\n"
+        f"print(json.dumps(['ran', *(n for n in {names!r} if n in os.environ)]))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(tools.grep_child, "__file__", str(script))
+    assert find_lines(searched, ".", "", "TOKEN") == (True, "ran")
+
+
+def test_the_search_finds_files_whose_names_are_not_ascii(tmp_path: Path) -> None:
+    """The search process has no locale variable and still opens these files."""
+    (tmp_path / "gr\u00f6\u00dfe.txt").write_text("TOKEN \u00fc\n", encoding="utf-8")
+    assert find_lines(tmp_path, ".", "", "\u00fc$") == (True, "gr\u00f6\u00dfe.txt:1:TOKEN \u00fc")
+
+
 # ---------------------------------------------------------------------------- Adapter
 
 

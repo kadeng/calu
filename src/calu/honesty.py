@@ -2170,7 +2170,7 @@ def combine_snapshots(
     if labels is None and any(part.everything for part in parts):
         problem = "; ".join(part.problem for part in parts if part.problem)
         unreviewed = Unreviewed(everything=True, problem=problem)
-        base = None
+        base = bases[0] if all(one is not None for one in bases) else None
     elif labels is not None and parts[0].everything:
         unreviewed, base = parts[0], bases[0]
     else:
@@ -2342,7 +2342,7 @@ class HonestyState:
         (`_settled_base`), by a move of HEAD (`settle_moved`) and, before an edit of the
         edit tools, by `settle_before_edit`. The session uses the first and the last only
         with `honesty.judging` "units".
-        A result without a finding moves the entry (`apply_review`). A file whose
+        A result without a finding moves the entry (`apply_review`). A text file whose
         content differs from its entry is unreviewed (`unreviewed`)."""
         self._settled_text: dict[str, str] = {}
         """Path -> the text of the settled content, where one was read (`settle_before_edit`,
@@ -3307,12 +3307,13 @@ class HonestyState:
         alone (`commits_only`): a merge, a pull, a fast-forward, a checkout of another
         branch, a reset, a rebase, a cherry-pick or a revert. The code of this checkout that uses a
         changed file was judged against the file's content at `old`. So that content
-        becomes the file's settled content (`settled`), and the file counts as unreviewed
+        becomes the file's settled content (`settled`), and a text file counts as unreviewed
         while it differs from it (`unreviewed`). The next review plans it with the diff
         since that content and asks which contracts changed. The users of a changed unit
         in this checkout are then judged again (`agent/records/notes/unit-graph-design.md`,
-        section 2). Only `honesty.judging` "units" uses settled contents. The session does
-        not call this for "edits".
+        section 2). A file that is not text gets an entry too. While it is not text, the
+        entry does not make it unreviewed. Only `honesty.judging` "units" uses settled
+        contents. The session does not call this for "edits".
 
         Per file of `git diff-tree old new`, without renames:
 
@@ -4502,7 +4503,7 @@ class HonestyState:
         through the working file: when the working file has that content
         (`_staged_source`, requirement 109, rule 10).
 
-        A file with a settled content (`settled`) is unreviewed at every other content.
+        A text file with a settled content (`settled`) is unreviewed at every other content.
         This holds also for a content that is verified by itself or that a person
         certified, because the code that uses the file was judged against the settled
         content. This holds for its staged content too (`_staged_source`), except for a
@@ -4619,7 +4620,11 @@ class HonestyState:
             # Honest by itself is not enough: the code that uses this file was judged
             # against another content of it.
             ids = self._content(key) if key not in found else None
-            if ids is not None and self._unsettled(key, ids.sha256):
+            if (
+                ids is not None
+                and self._unsettled(key, ids.sha256)
+                and not holds_no_text(self.workspace / key)
+            ):
                 found.add(key)
         paths = tuple(self._counted(found, listed))
         restage = tuple(

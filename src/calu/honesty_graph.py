@@ -610,8 +610,11 @@ def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, 
         (dotted name, what changed) for each definition that changed or is new. A new class
         is named once, without its methods. The result is [("", ...)] for the whole file. That
         is the case for a file that is not Python, a symbolic link, too large, unreadable or does
-        not parse, for a file without an earlier text, and for a file whose change is outside
-        every definition.
+        not parse, for a file without an earlier text, and for a file in which no definition
+        is new or known to have changed. The last case names the definitions the file lost, a
+        removed class without its methods. If it lost none, the change is outside every
+        definition or one that `changed_definitions` does not report, such as a change in the
+        first of two top-level functions with one name.
     """
     text = read_text(root, path)
     if text is None:
@@ -630,7 +633,11 @@ def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, 
     found += [
         (name, "New.") for name in new if not any(name.startswith(other + ".") for other in new)
     ]
-    return found or [("", "The file changed outside its functions and classes.")]
+    if found:
+        return found
+    gone = sorted(name for name in earlier if name not in now)
+    gone = [name for name in gone if not any(name.startswith(other + ".") for other in gone)]
+    return [("", f"Removed: {', '.join(gone)}." if gone else "The file changed.")]
 
 
 def per_file(graph: HonestyGraph) -> HonestyGraph:

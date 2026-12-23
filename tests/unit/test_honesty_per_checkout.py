@@ -2703,3 +2703,24 @@ def test_the_changes_of_a_step_name_each_withdrawn_content_once() -> None:
     _add_changes(total, MarkChanges(withdrawn=["b", "a", "b"]))
     _add_changes(total, MarkChanges(withdrawn=["c", "c"]))
     assert total.withdrawn == ["a", "b", "c"]
+
+
+def test_a_moved_file_that_is_not_text_is_not_unreviewed(repo: Path) -> None:
+    """A move of HEAD adds `new.npy` and changes `old.npy` and `src/parser.py`. All three get a
+    settled content. No review can read the first two, so only the text file is unreviewed,
+    although all three are at the baseline's content."""
+    (repo / "old.npy").write_bytes(b"\x93NUMPY\x00one")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "data")
+    old = git(repo, "rev-parse", "HEAD")
+    (repo / "old.npy").write_bytes(b"\x93NUMPY\x00two")
+    (repo / "new.npy").write_bytes(b"\x93NUMPY\x00new")
+    (repo / "src" / "parser.py").write_text(FIELDS_NEW, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "more data")
+    new = git(repo, "rev-parse", "HEAD")
+    state = HonestyState(repo)
+    state.baseline = Baseline(new, git(repo, "rev-parse", "HEAD^{tree}"), "user")
+    assert not state.unreviewed()
+    assert state.settle_moved(old, new, 100) == 3
+    assert state.unreviewed().paths == ("src/parser.py",)

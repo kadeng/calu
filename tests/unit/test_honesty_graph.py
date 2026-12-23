@@ -364,3 +364,40 @@ def test_a_large_graph_is_reduced_to_one_node_per_file(tmp_path: Path) -> None:
     assert graph.by_file and (node.id, node.kind, node.count) == ("many.py", "file", MAX_NODES + 5)
     assert node.state == "dishonest" and len(node.mark_ids) == MAX_NODES + 5
     assert per_file(graph).nodes == graph.nodes
+
+
+def test_a_removed_definition_is_named_when_nothing_else_changed(tmp_path: Path) -> None:
+    """The file lost a function, or also a class with its methods. A class that lost a method
+    is a changed class, so it is named itself."""
+    keep = "def g():\n    return 1\n"
+    path = tmp_path / "a.py"
+    path.write_text(keep, "utf-8")
+    assert changed_units(tmp_path, "a.py", "def f():\n    return 2\n\n\n" + keep) == [
+        ("", "Removed: f.")
+    ]
+    lost = "class C:\n    def m(self):\n        return 2\n\n\ndef f():\n    return 2\n\n\n"
+    assert changed_units(tmp_path, "a.py", lost + keep) == [("", "Removed: C, f.")]
+    kept_class = "class C:\n    def a(self):\n        return 1\n"
+    path.write_text(kept_class, "utf-8")
+    before = kept_class + "\n    def b(self):\n        return 2\n"
+    assert changed_units(tmp_path, "a.py", before) == [
+        ("C", "The body changed; the class line did not; it has no docstring.")
+    ]
+
+
+def test_a_change_no_definition_is_known_for_is_not_placed_outside_them(tmp_path: Path) -> None:
+    """A change in the first of two functions with one name is not reported by name, so the text
+    says no more than that the file changed. The same text stands for a change that is outside
+    every definition. A function that became a class is reported by name."""
+    keep = "def g():\n    return 1\n"
+    path = tmp_path / "a.py"
+    first, last = "def f():\n    return 1\n\n\n", "def f():\n    return 2\n\n\n"
+    path.write_text(first.replace("1", "3") + last + keep, "utf-8")
+    assert changed_units(tmp_path, "a.py", first + last + keep) == [("", "The file changed.")]
+    path.write_text("class f:\n    pass\n\n\n" + keep, "utf-8")
+    before = "def f():\n    pass\n\n\n" + keep
+    assert changed_units(tmp_path, "a.py", before) == [
+        ("f", "The class line changed; the body did not; it has no docstring.")
+    ]
+    path.write_text("X = 1\n\n\n" + keep, "utf-8")
+    assert changed_units(tmp_path, "a.py", keep) == [("", "The file changed.")]

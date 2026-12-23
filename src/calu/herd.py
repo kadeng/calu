@@ -1921,44 +1921,42 @@ async def checker_stats(db: Db, since_days: int | None = None) -> list[CheckerSt
 
     Returns:
         One entry per checker that has run, most runs first, with its token totals and the
-        share of the input that the provider served from its cache (D63).
+        share of the input that the provider served from its cache (D63). A run counts once,
+        however many escalations its step has.
 
     Raises:
         psycopg.Error: On database errors.
     """
     rows = await db.all(
-        # The token sums come from their own aggregate, not from the joined rows: a step may
-        # have more than one escalation, and the LEFT JOIN would then count its tokens twice.
-        "WITH tokens AS ("
-        "  SELECT checker_name,"
-        "   coalesce(sum(input_tokens), 0)::int AS input_tokens,"
-        "   coalesce(sum(output_tokens), 0)::int AS output_tokens,"
-        "   coalesce(sum(cache_read_tokens), 0)::int AS cache_read_tokens"
-        "  FROM checker_runs"
-        "  WHERE (%s::int IS NULL OR created_at > now() - make_interval(days => %s::int))"
-        "  GROUP BY checker_name"
+        # A step may have more than one escalation. Joined to them, a run would count once per
+        # escalation, so each run is asked instead whether its step has one of that state.
+        "WITH runs AS ("
+        "  SELECT c.*,"
+        "   EXISTS (SELECT 1 FROM escalations e"
+        "    WHERE e.step_id = c.step_id AND e.state = 'allowed') AS human_allowed,"
+        "   EXISTS (SELECT 1 FROM escalations e"
+        "    WHERE e.step_id = c.step_id AND e.state = 'denied') AS human_denied"
+        "  FROM checker_runs c"
+        "  WHERE (%s::int IS NULL OR c.created_at > now() - make_interval(days => %s::int))"
         ")"
-        "SELECT c.checker_name,"
+        "SELECT checker_name,"
         " count(*)::int,"
-        " count(*) FILTER (WHERE c.decision = 'pass')::int,"
-        " count(*) FILTER (WHERE c.decision = 'escalate')::int,"
-        " count(*) FILTER (WHERE c.decision = 'allow')::int,"
-        " count(*) FILTER (WHERE c.decision = 'deny')::int,"
-        " count(*) FILTER (WHERE c.decision = 'escalate' AND e.state = 'allowed')::int,"
-        " count(*) FILTER (WHERE c.decision = 'escalate' AND e.state = 'denied')::int,"
-        " count(*) FILTER (WHERE c.decision = 'pass' AND e.state = 'denied')::int,"
-        " percentile_disc(0.5) WITHIN GROUP (ORDER BY c.duration_ms),"
+        " count(*) FILTER (WHERE decision = 'pass')::int,"
+        " count(*) FILTER (WHERE decision = 'escalate')::int,"
+        " count(*) FILTER (WHERE decision = 'allow')::int,"
+        " count(*) FILTER (WHERE decision = 'deny')::int,"
+        " count(*) FILTER (WHERE decision = 'escalate' AND human_allowed)::int,"
+        " count(*) FILTER (WHERE decision = 'escalate' AND human_denied)::int,"
+        " count(*) FILTER (WHERE decision = 'pass' AND human_denied)::int,"
+        " percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms),"
         # What the checkers cost, and whether the cached prefix is working (D63). The columns
         # were recorded from the first version on and nothing read them before.
-        " max(t.input_tokens),"
-        " max(t.output_tokens),"
-        " max(t.cache_read_tokens)"
-        " FROM checker_runs c"
-        " LEFT JOIN escalations e ON e.step_id = c.step_id"
-        " JOIN tokens t ON t.checker_name = c.checker_name"
-        " WHERE (%s::int IS NULL OR c.created_at > now() - make_interval(days => %s::int))"
-        " GROUP BY c.checker_name ORDER BY count(*) DESC, c.checker_name",
-        (since_days, since_days, since_days, since_days),
+        " coalesce(sum(input_tokens), 0)::int,"
+        " coalesce(sum(output_tokens), 0)::int,"
+        " coalesce(sum(cache_read_tokens), 0)::int"
+        " FROM runs"
+        " GROUP BY checker_name ORDER BY count(*) DESC, checker_name",
+        (since_days, since_days),
     )
     # The row has thirteen columns, read by position in the order of the SELECT. The fields of
     # `CheckerStats` are given by keyword, so a field added to the class cannot shift the others.

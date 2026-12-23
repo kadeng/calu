@@ -1217,6 +1217,26 @@ def test_u13_the_hook_in_an_outside_worktree_takes_the_main_checkouts_settings(
     assert settings_directory(plain.resolve(), plain.resolve()) == plain.resolve()
 
 
+@pytest.mark.parametrize("failing_first", [False, True])
+def test_a_git_problem_in_one_checkout_does_not_hide_the_baselines(failing_first: bool) -> None:
+    """Both checkouts have a baseline and git failed in one. The combined state keeps the first
+    part's baseline and names the problem. It is not clean. With a third checkout that has no
+    baseline there is none for the step."""
+    from calu.honesty import Baseline, HonestySnapshot, Unreviewed, combine_snapshots
+
+    one = Baseline("1" * 40, "2" * 40, "user")
+    two = Baseline("3" * 40, "4" * 40, "review")
+    broken = Unreviewed(everything=True, problem="git timed out")
+    first = HonestySnapshot(one, (), broken if failing_first else Unreviewed(), False)
+    second = HonestySnapshot(two, (), Unreviewed() if failing_first else broken, False)
+    combined = combine_snapshots([first, second])
+    assert combined.baseline == one
+    assert combined.unreviewed == broken and not combined.clean
+    assert "could not be compared with the baseline: git timed out" in combined.note()
+    without = HonestySnapshot(None, (), Unreviewed(everything=True), False)
+    assert combine_snapshots([first, second, without]).baseline is None
+
+
 # ------------------------------------------------- a session inside a nested worktree
 
 
