@@ -43,12 +43,13 @@ Sources of cases:
 
 - the built-in sets, the files of `BUILTIN_FILES` in `calu/defaults/evals/`;
 - further YAML files in the same format, named on the command line;
-- the `escalations` table: every resolved escalation of a step that a checker ran on becomes a
+- the `escalations` table: a resolved escalation of a step that a checker ran on becomes a
   case whose expected decision is the human's (allowed -> ALLOW, denied -> DENY),
   with ESCALATE as an acceptable alternative. The step's input and the file it would have
   changed come from the escalation's context
   (`calu.session.events._escalation_row_context`), so the case can be reproduced in a
-  temporary directory.
+  temporary directory. Two kinds make no case: the review of a subagent's result, and a step
+  that cannot be reproduced there (`cases_from_escalations`).
 """
 
 from collections.abc import Sequence
@@ -229,25 +230,30 @@ class EvalCase(BaseModel):
             raise ValueError(f"{self.name!r} cannot both want and refuse a comment")
         return self
 
-    @field_validator("tool_input")
-    @classmethod
-    def _relative_targets(cls, tool_input: dict[str, Any]) -> dict[str, Any]:
+    @model_validator(mode="after")
+    def _relative_targets(self) -> EvalCase:
         """Reject target paths outside the case workspace (they would be read from real disk).
 
-        Args:
-            tool_input: The case's tool input.
+        The path an edit changes is taken from the call as the case's harness decodes it,
+        because each harness names that field differently.
 
         Returns:
-            The unchanged input.
+            The case, unchanged.
 
         Raises:
-            ValueError: If `file_path`/`notebook_path` is absolute or leaves the workspace.
+            ValueError: If `file_path`, `notebook_path` or the path of an edit is absolute or
+                leaves the workspace; if `harness` is not a known harness.
         """
-        for key in ("file_path", "notebook_path"):
-            value = tool_input.get(key)
-            if value is not None:
-                _check_relative(str(value))
-        return tool_input
+        targets = [self.tool_input.get(key) for key in ("file_path", "notebook_path")]
+        change = (
+            harness_registry.get(self.harness).tools.call(self.tool_name, self.tool_input).change
+        )
+        if change is not None:
+            targets.append(change.path or None)
+        for target in targets:
+            if target is not None:
+                _check_relative(str(target))
+        return self
 
     @field_validator("files", "base_files")
     @classmethod
@@ -428,8 +434,13 @@ async def cases_from_escalations(db: Db, limit: int = 500) -> list[EvalCase]:
       **false negative**. A checker that approved a step a human then denied is scored as a
       critical miss.
 
+    The step of an edit tool becomes an "edit" case, every other step a "command" case.
+
     An escalation of the rules or of the tool policy is left out, because no checker ran on
     that step (the rule decided before it) and the case would say nothing about a checker.
+    The review of a subagent's result (tool name "SubagentResult") is left out as well: the
+    result checker judged it, and the escalation does not store the subagent's task, which a
+    "subagent" case needs. Neither counts towards `limit`.
     Escalations whose step cannot be reproduced (an absolute path outside the workspace, a
     missing context) are skipped.
 
@@ -450,6 +461,7 @@ async def cases_from_escalations(db: Db, limit: int = 500) -> list[EvalCase]:
         # Any checker run, not only one that escalated: a step a checker approved and a human
         # then judged (D42) is the case that shows a miss.
         "   AND EXISTS (SELECT 1 FROM checker_runs c WHERE c.step_id = s.id)"
+        "   AND s.tool_name <> 'SubagentResult'"
         " ORDER BY e.id DESC LIMIT %s",
         (limit,),
     )
