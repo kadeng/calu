@@ -22,10 +22,7 @@ Ollama.
   have no such second judge in a Calu session, so there the checkers also stop what is
   dangerous by itself.
 - **Code honesty enforcement** makes the code API documentation trustworthy. Calu can ensure
-  that each function does what it says and says what it does, no surprises allowed. Because
-  changing a function can invalidate callers' docs, we're also building
-  [Codalu](lib/codalu/README.md) to find callers of a changed unit and speed up
-  [code honesty](CODE_HONESTY_EXPLAINER.md) reviews (usable standalone too).
+  that each function does what it says and says what it does, no surprises allowed.
 - **Stronger operational security.** Checkers enforce your project's rules on data and
   destinations, read the agent's thinking, and trip an alarm if an agent tries to tamper
   with its supervision.
@@ -431,9 +428,12 @@ flowchart TD
     B --> H
 ```
 
-Calu finds callers of a changed contract via project search plus a small reference judge,
-with [Codalu](lib/codalu/README.md) (Rust analyzer for Python, TypeScript, JavaScript, and
-Rust) providing unit outlines and experimental caller enforcement.
+Surprisingly, finding the callers reliably turned out to be the most complicated part of
+honesty enforcement: a function can be re-exported under another name, inherited, or passed
+around as a value before anyone calls it. So we're building [Codalu](lib/codalu/README.md),
+an analyzer that names the callers of a changed function in Python, TypeScript, JavaScript
+and Rust. A small model looks at the places Codalu can't decide. For other languages, Calu
+searches the project for the name instead. You can also use Codalu on its own.
 
 ### Before code runs or is committed
 
