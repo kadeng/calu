@@ -104,7 +104,7 @@ here.
 | `auto_escalate.commands` | bool | `false` | Every command waits for a human, even one the command checker approved. |
 | `auto_escalate.edits` | bool | `false` | Every file edit waits for a human, even one the edit checker approved. |
 | `auto_escalate.subagents` | bool | `false` | Every subagent's final result waits for a human, even an accepted one. |
-| `auto_escalate.unchecked` | bool | `false` | No checker runs: a step the rules do not stop passes to Claude Code's own decision. calu's rule lists and built-in rules still apply. |
+| `auto_escalate.unchecked` | bool | `false` | No checker runs: a step the rules do not stop passes to Claude Code's own decision; an agent without an approval of its own runs it. calu's rule lists and built-in rules still apply. |
 | `unsupervised` | Unsupervised | see below | This section decides what happens to tool calls that start work calu does not supervise, in Anthropic's cloud or after the session (see `Unsupervised`). By default a PASS of such a call is escalated. |
 | `unsupervised.remote` | one of `escalate`, `deny`, `allow`, `pass` | `"escalate"` | This field covers a subagent with isolation "remote" and any call of `RemoteTrigger`. Such work runs in Anthropic's cloud, and calu does not see its tool calls. |
 | `unsupervised.persistent` | one of `escalate`, `deny`, `allow`, `pass` | `"escalate"` | This field covers a durable `CronCreate` job and any write of `.claude/scheduled_tasks.json`. Claude Code runs the prompts of that file on its own at its next start, also when calu does not run it. |

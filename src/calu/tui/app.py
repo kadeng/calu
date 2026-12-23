@@ -4256,7 +4256,11 @@ class CaluApp(App[None]):
                 "agents",
                 ", ".join(f"{a.label} ({model.activity_of(a)})" for a in model.agents.values()),
             ),
-            ("honesty", f"{model.honesty_mode}, {len(model.marks)} open marks"),
+            (
+                "honesty",
+                f"{model.honesty_mode}, {len(model.marks)} open marks"
+                + (f", {render.NOT_ENFORCED}" if model.honesty_unenforced() else ""),
+            ),
             ("connection", model.connection.status),
         ]
         body = [

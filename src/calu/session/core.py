@@ -39,7 +39,7 @@ from calu.decoys import Decoys
 from calu.dependents import ContractChange
 from calu.escalations import EscalationDesk
 from calu.file_reads import ReadRange
-from calu.gate import StepGate
+from calu.gate import StepGate, unchecked_reason
 from calu.harness import registry as harness_registry
 from calu.harness.api import EventSink, Fork, GateResult, Harness, HumanAnswer, Runner, TurnText
 from calu.honesty import HonestyMark, HonestySnapshot, HonestyState, Verified, read_regular
@@ -527,6 +527,9 @@ class Session:
             keep_changeset=partial(tool_gate._keep_changeset, self),
             honesty=partial(honesty_gate._gate_honesty, self),
             honesty_review=partial(review_runs._gate_review, self),
+            unchecked_reason=lambda: unchecked_reason(
+                self._harness.product_name, requests._capabilities(self).own_approval
+            ),
             reviews_task=partial(subagents._reviews_task, self),
             review_task=partial(subagents._review_task, self),
             checker_root=partial(honesty_states._step_root, self),

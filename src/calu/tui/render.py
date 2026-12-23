@@ -2204,6 +2204,8 @@ def panel_lines(
     notes = honesty_notes(model, palette)
     if model.honesty_mode != "off" or model.marks or notes:
         lines.append(_section("HONESTY", len(model.marks), view, model.honesty_mode))
+        if model.honesty_unenforced():
+            lines.append(Text(" " + cut(NOT_ENFORCED, width - 2), palette.orange))
         for mark_entry in model.marks:
             spot = (
                 f"{mark_entry.path}:{mark_entry.symbol}" if mark_entry.symbol else mark_entry.path
@@ -2286,6 +2288,11 @@ def panel_lines(
     if usage.background_tasks:
         lines.append(figure("bg tasks", f"{usage.background_tasks} still running"))
     return lines, targets
+
+
+NOT_ENFORCED = "not enforced (Unchecked)"
+"""What stands beside an enforcing honesty mode while no checker runs
+(`SessionModel.honesty_unenforced`); the chat of the editors uses the same words."""
 
 
 def honesty_notes(model: SessionModel, palette: Palette) -> list[tuple[str, str]]:
@@ -2389,6 +2396,8 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
         return Text.assemble((f"{name:<10}", palette.muted), (value, style or palette.fg))
 
     about_mode = meaning.get(model.honesty_mode, "not a mode this client knows")
+    if model.honesty_unenforced():
+        about_mode = f"{NOT_ENFORCED}: no checker and no honesty review runs"
     lines = [row("mode", f"{model.honesty_mode} · {about_mode}")]
     off = model.honesty_mode == "off"
     if clean is None and not off:

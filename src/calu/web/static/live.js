@@ -285,11 +285,17 @@
     }
   }
 
+  // Whether no checker runs (the level "Unchecked"), as the session last reported it, and the
+  // honesty state it last sent. An enforcing honesty mode stops nothing while no checker runs.
+  let unchecked = false;
+  let honesty = null;
+
   // Draws the code honesty card anew; without a state, or with the mode "off", there is none.
   // The code honesty state is the session's, in memory: it arrives with the snapshot and with
   // every `honesty.update`. Certifying HEAD, asking for a review and clearing a mark are
   // requests to the session.
   function renderHonesty(info) {
+    honesty = info;
     const box = el("marks");
     box.replaceChildren();
     if (!info || !info.mode || info.mode === "off") return;
@@ -298,7 +304,9 @@
     card.className = "card";
     card.id = "honesty";
     const title = document.createElement("h3");
-    title.textContent = `Code honesty (${info.mode}): ${info.clean ? "clean" : "not clean"}`;
+    const idle = unchecked && ["enforce", "enforce-commit"].includes(info.mode);
+    title.textContent = `Code honesty (${info.mode}${idle ? ", not enforced (Unchecked)" : ""}): ` +
+      (info.clean ? "clean" : "not clean");
     card.appendChild(title);
     const state = document.createElement("div");
     state.className = "row";
@@ -697,11 +705,21 @@
     if (agents.size) renderAgents();
   }
 
-  // The three categories whose steps always wait for the user (`auto_escalate`).
+  // The three categories whose steps always wait for the user (`auto_escalate`), and a line
+  // that says so while no checker runs. Who decides then depends on the session's agent
+  // (`own_approval`); a session that does not report it is an older one, which ran Claude Code.
+  let ownApproval = true;
   function renderSupervision(settings) {
     for (const box of document.querySelectorAll("#supervision input")) {
       box.checked = Boolean((settings || {})[box.value]);
     }
+    unchecked = Boolean((settings || {}).unchecked);
+    const note = el("level-note");
+    note.hidden = !unchecked;
+    note.textContent = "Supervision level: Unchecked. No checker runs, and " +
+      (ownApproval ? "the agent decides by itself." : "the agent has no approval of its own: nobody judges its steps.") +
+      " calu's rules still ask you.";
+    renderHonesty(honesty);
   }
   for (const box of document.querySelectorAll("#supervision input")) {
     box.onchange = () => {
@@ -906,7 +924,7 @@
       case "check.result": {
         // A PASS that nobody judged (the level without checkers) reads UNJUDGED, not PASS.
         const shown = params.decision === "PASS" && params.judged === false ? "UNJUDGED" : String(params.decision);
-        line("check", `${params.route} checker: ${params.step_summary || ""}`,
+        line("check", `${params.route} ${shown === "UNJUDGED" ? "step" : "checker"}: ${params.step_summary || ""}`,
              params.comment || params.reason || "",
              { className: `decision ${shown.toLowerCase()}`, text: shown },
              agent);
@@ -1061,7 +1079,8 @@
       for (const info of data.snapshot.agents || []) { agents.set(info.agent_id, info); numberOf(info.agent_id); }
       for (const request of data.snapshot.escalations || []) addEscalation(request);
       onState(data.snapshot.state);
-      renderHonesty(data.snapshot.honesty);
+      honesty = data.snapshot.honesty;
+      ownApproval = data.snapshot.capabilities?.own_approval !== false;
       renderSupervision(data.snapshot.auto_escalate);
       renderChoices(data.snapshot.capabilities, data.snapshot.model);
       renderPermission(data.snapshot.permission_mode, null);

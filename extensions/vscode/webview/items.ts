@@ -488,7 +488,7 @@ function renderTool(tool: ToolView | undefined, ctx: Ctx): HTMLElement {
       actionButton(tool.check.decision, 'toggleTool', {
         class: `chip decision ${decision}`,
         'data-id': tool.toolUseId,
-        title: `${checkerLabel(tool.check.route)}: ${tool.check.decision}${tool.check.reason ? ` — ${oneLine(tool.check.reason, 200)}` : ''}. Click for the reason.`,
+        title: `${checkerLabel(tool.check.route, tool.check.decision)}: ${tool.check.decision}${tool.check.reason ? ` — ${oneLine(tool.check.reason, 200)}` : ''}. Click for the reason.`,
       }),
     );
   }
@@ -688,7 +688,7 @@ function toolBody(tool: ToolView, ctx: Ctx): HTMLElement {
     const kind = decisionKind(tool.check.decision);
     const check = el('div', `check ${kind}`);
     const line = el('div', 'check-line');
-    line.append(el('span', `chip decision ${kind}`, tool.check.decision), el('span', 'check-who', checkerLabel(tool.check.route)));
+    line.append(el('span', `chip decision ${kind}`, tool.check.decision), el('span', 'check-who', checkerLabel(tool.check.route, tool.check.decision)));
     if (tool.check.checkerRoute) {
       line.append(actionLink("Open this checker's instructions", 'editChecker', { 'data-route': tool.check.checkerRoute }));
     }

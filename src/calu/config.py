@@ -261,8 +261,9 @@ class AutoEscalate(ConfigModel):
     subagents: bool = False
     """Every subagent's final result waits for a human, even an accepted one."""
     unchecked: bool = False
-    """No checker runs: a step the rules do not stop passes to Claude Code's own decision.
-    calu's rule lists and built-in rules still apply."""
+    """No checker runs: a step the rules do not stop passes to Claude Code's own decision; an
+    agent without an approval of its own runs it. calu's rule lists and built-in rules still
+    apply."""
 
 
 class WebConfig(ConfigModel):

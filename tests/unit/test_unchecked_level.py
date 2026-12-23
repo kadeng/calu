@@ -1,5 +1,6 @@
 """The supervision level "unchecked": no checker runs, calu's rules still apply (requirement 53)."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import anyio
@@ -7,7 +8,9 @@ import pytest
 
 from calu.checkers import Step
 from calu.config import AutoEscalate, ChangesConfig, Config
-from calu.gate import UNCHECKED_REASON
+from calu.gate import unchecked_reason
+from calu.harness.adapters.fake.harness import FakeHarness
+from calu.harness.adapters.fake.runner import FAKE_CAPABILITIES, FakeRunner, FakeScript
 from calu.harness.api import Verdict
 from calu.protocol.messages import (
     ChatSendParams,
@@ -17,9 +20,11 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.session import claude_notes
+from calu.session import Session, claude_notes
 from calu.session.subagents import RESULT_UNCHECKED
-from tests.unit.helpers import make_session
+from calu.store import MemorySessionStore
+from calu.testing import fake_models
+from tests.unit.helpers import Recorder, default_settings, make_session
 from tests.unit.test_gate import bash, racing_store
 from tests.unit.test_result_checker import agent_turn, result_checks
 from tests.unit.test_rules import run_one
@@ -27,6 +32,9 @@ from tests.unit.test_rules import run_one
 pytestmark = pytest.mark.anyio
 
 UNCHECKED = Config(auto_escalate=AutoEscalate(unchecked=True))
+
+UNCHECKED_REASON = unchecked_reason("Claude Code", own_approval=True)
+"""The reason in a session of `make_session`, which runs as Claude Code's."""
 
 
 async def test_a_command_the_checker_would_deny_passes_without_a_checker(tmp_path: Path) -> None:
@@ -47,6 +55,36 @@ async def test_a_command_the_checker_would_deny_passes_without_a_checker(tmp_pat
     (step,) = store.steps.values()
     assert not step.checker_runs
     assert step.decision is not None and step.decision.decision == "pass"
+
+
+async def test_the_reason_says_who_decides_on_the_harness_in_use(tmp_path: Path) -> None:
+    """An agent without its own approval runs the step: the reason names no Claude Code."""
+    script = FakeScript(turns=[[{"tool": "Bash", "input": {"command": "python3 run.py"}}]])
+    capabilities = replace(FAKE_CAPABILITIES, own_approval=False)
+    rec = Recorder()
+    session = Session(
+        tmp_path,
+        default_settings(tmp_path, UNCHECKED),
+        MemorySessionStore(),
+        lambda: FakeRunner(script, tmp_path, capabilities=capabilities),
+        rec,
+        checker_models=fake_models(),
+        snapshot_root=tmp_path.parent / f"{tmp_path.name}-snapshots",
+        harness=FakeHarness.from_script(
+            script, capabilities=capabilities, product_name="Antigravity CLI"
+        ),
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    (result,) = rec.of(CheckResult)
+    assert (result.decision, result.judged) == ("PASS", False)
+    assert result.reason == (
+        "No checker ran: the supervision level is unchecked (auto_escalate.unchecked). "
+        "Antigravity CLI has no approval of its own, so nobody judged this step."
+    )
 
 
 async def test_an_edit_the_checker_would_escalate_passes(tmp_path: Path) -> None:

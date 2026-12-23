@@ -1240,6 +1240,15 @@ class SessionModel:
             return "Custom"
         return next(mode.name for mode in LADDER if mode.id == mode_id)
 
+    def honesty_unenforced(self) -> bool:
+        """Tell whether the honesty mode would stop steps and does not.
+
+        Returns:
+            True in the modes "enforce" and "enforce-commit" while no checker runs
+            (`auto_escalate.unchecked`): no honesty review runs then either.
+        """
+        return self.auto_escalate.unchecked and self.honesty_mode in {"enforce", "enforce-commit"}
+
     def task_of(self, agent: Agent) -> str:
         """Return the task a subagent was started with.
 
@@ -1656,6 +1665,7 @@ class SessionModel:
             case m.AutoEscalateChanged():
                 self.auto_escalate = AutoEscalate.model_validate(event.settings.model_dump())
                 change.status = True
+                change.honesty = True  # whether the honesty mode is enforced depends on the level
                 if time is not None and not self.own_level_change:
                     change.notices.append(Notice(f"supervision level changed: {self.level()}"))
                 self.own_level_change = False

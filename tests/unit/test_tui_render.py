@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("textual")
 
+from calu.config import AutoEscalate
 from calu.harness import registry
 from calu.protocol.messages import HonestyInfo
 from calu.tui import render, scenarios
@@ -658,6 +659,27 @@ def test_a_review_that_still_runs_is_shown_with_honesty_off() -> None:
     ended = honesty_model(mode="off")
     panel = plain(render.panel_lines(ended, view(60), Capabilities())[0])
     assert not any("HONESTY" in line or "review" in line for line in panel)
+
+
+def test_an_enforcing_mode_without_checkers_is_shown_as_not_enforced() -> None:
+    """At the level Unchecked no checker and no review runs, so the mode stops nothing."""
+    for mode in ("enforce", "enforce-commit"):
+        model = honesty_model(mode=mode)
+        assert not model.honesty_unenforced()
+        assert "not enforced" not in "\n".join(plain(render.honesty_page(model, view())))
+        model.auto_escalate = AutoEscalate(unchecked=True)
+        assert model.honesty_unenforced()
+        panel = plain(render.panel_lines(model, view(34), Capabilities())[0])
+        title = next(at for at, line in enumerate(panel) if line.startswith(f"HONESTY (0)  {mode}"))
+        assert panel[title + 1] == " not enforced (Unchecked)"
+        page = plain(render.honesty_page(model, view()))
+        assert page[0].startswith(f"mode      {mode} · not enforced (Unchecked): ")
+    # The other modes never stop a step, with and without checkers.
+    for mode in ("off", "track"):
+        model = honesty_model(mode=mode)
+        model.auto_escalate = AutoEscalate(unchecked=True)
+        assert not model.honesty_unenforced()
+        assert "not enforced" not in "\n".join(plain(render.honesty_page(model, view())))
 
 
 def test_the_honesty_page_says_why_every_file_counts_as_unreviewed() -> None:

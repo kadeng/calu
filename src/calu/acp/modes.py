@@ -50,6 +50,13 @@ CUSTOM = "custom"
 """Mode id for a combination of switches that is not on `LADDER`."""
 
 
+UNCHECKED_ABOUT = (
+    "No checker runs: Claude Code decides by itself, and an agent without an approval of its "
+    "own runs every step. calu's rules still ask a human."
+)
+"""What the level without checkers means, on every harness (`Capabilities.own_approval`)."""
+
+
 @dataclass(frozen=True)
 class Mode:
     """One rung of the ladder: a mode id with the switches it stands for."""
@@ -64,7 +71,7 @@ LADDER: tuple[Mode, ...] = (
     Mode(
         "unchecked",
         "Unchecked / Claude Code only",
-        "No checker runs: Claude Code decides by itself. calu's rules still ask a human.",
+        UNCHECKED_ABOUT,
         AutoEscalate(unchecked=True),
     ),
     Mode(
@@ -117,7 +124,7 @@ SWITCH_NAMES: dict[str, tuple[str, str]] = {
     ),
     "auto_escalate_unchecked": (
         "Run no checkers",
-        "No checker runs: Claude Code decides by itself. calu's rules still ask a human.",
+        UNCHECKED_ABOUT,
     ),
 }
 """Boolean config option id -> (name, description) the client shows."""
