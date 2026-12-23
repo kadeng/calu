@@ -6,12 +6,18 @@ the rest as in production, its validation against `Config` included.
 
 from typing import Any, cast
 
+import httpx
+import psycopg
 import pytest
+from psycopg.types.string import StrDumper
 
 pytest.importorskip("starlette", reason="the web interface's packages are missing: uv sync")
 
+import calu.web.arc as web_arc
+import calu.web.settings as web_settings
 from calu import admin, temp_rules
 from calu.db import Db
+from calu.web.app import create_app
 from calu.web.settings import Field, Saved, Sources, panes, save
 
 pytestmark = pytest.mark.anyio
@@ -148,3 +154,42 @@ async def test_a_stored_null_of_a_markdown_setting_shows_the_shipped_text(scopes
     assert (field.value, field.is_set, field.base) == (shipped, True, "# Ours\n")
     assert await save(DB, "demo", {"honesty.rules": ""}) == Saved(count=1)
     assert shown(scopes, "honesty.rules", "demo").value == "# Ours\n"
+
+
+@pytest.mark.parametrize("path", ["/settings?project=%00", "/api/arc?channel=a%00b"])
+async def test_a_null_character_in_a_request_is_a_bad_request(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """PostgreSQL has no text with a null character: such an address ended in a 500."""
+
+    async def query(_db: object, value: str | None, *_: object, **__: object) -> None:
+        """Fail as psycopg does when it writes the value into a statement."""
+        StrDumper(str).dump(value or "")
+        raise AssertionError("the value can be stored")
+
+    monkeypatch.setattr(web_settings, "load", query)
+    monkeypatch.setattr(web_arc, "_client", query)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(DB)), base_url="http://127.0.0.1"
+    ) as client:
+        answer = await client.get(path)
+    assert answer.status_code == 400
+    if path.startswith("/api/"):
+        assert answer.json()["ok"] is False and "NUL" in answer.json()["message"]
+    else:
+        assert "Bad request" in answer.text and "NUL" in answer.text
+
+
+async def test_a_value_the_database_itself_refuses_stays_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A statement of calu's that the server refuses is a defect of calu, not of the request."""
+
+    async def query(*_: object, **__: object) -> None:
+        """Fail as a statement with a wrong cast does."""
+        raise psycopg.errors.InvalidTextRepresentation("invalid input syntax for type uuid")
+
+    monkeypatch.setattr(web_settings, "load", query)
+    transport = httpx.ASGITransport(app=create_app(DB), raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        assert (await client.get("/settings")).status_code == 500

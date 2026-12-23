@@ -433,6 +433,7 @@ def create_app(
         exception_handlers={
             psycopg.OperationalError: _database_down,
             TimeoutError: _database_down,
+            psycopg.DataError: _unstorable,
             psycopg.errors.UndefinedTable: _schema_too_old,
             psycopg.errors.UndefinedColumn: _schema_too_old,
         },
@@ -3111,6 +3112,34 @@ def _login_was_changed(exc: Exception) -> bool:
     text = str(exc)
     refused = getattr(exc, "code", None) == "28P01" or "password authentication failed" in text
     return refused and f'"{USER_ROLE}"' in text
+
+
+async def _unstorable(request: Request, exc: Exception) -> Response:
+    """Answer a request that holds a value no statement can carry, such as a null character.
+
+    Registered for `psycopg.DataError`. psycopg raises it itself, without an SQLSTATE, before it
+    sends such a value; what is wrong is then the request. An error the server reported has an
+    SQLSTATE and is a defect of calu's statement.
+
+    Args:
+        request: The request.
+        exc: What the statement raised.
+
+    Returns:
+        Status 400: `{"ok": false, "error": "bad request", "message": ...}` for the paths under
+        `/api/`, the "bad request" page otherwise.
+
+    Raises:
+        psycopg.DataError: `exc` itself, if the server reported it.
+    """
+    if getattr(exc, "sqlstate", None) is not None:
+        raise exc
+    message = f"The request holds a value the database cannot store: {exc}."
+    if request.url.path.startswith("/api/"):
+        return JSONResponse(
+            {"ok": False, "error": "bad request", "message": message}, status_code=400
+        )
+    return _bad(request, message)
 
 
 async def _schema_too_old(request: Request, exc: Exception) -> Response:
