@@ -225,11 +225,11 @@ async def test_the_sandbox_off_advice_follows_what_protects_the_logins_of_a_root
 ) -> None:
     """D239 (2), D265 (2) with real root: `sudo calu setup --no-password`, `--user` sessions.
 
-    After the setup with an empty user password a user other than root can read the user
-    login (`calu_admin`, D279: in `user-login.json`), so the setup itself and a `--user`
-    session both show the recommendation and say why. `calu setup --set-password` with a user
-    password removes that file; then neither shows it: calu runs as root and Claude Code as
-    another user.
+    The setup with an empty user password writes the user login to `user-login.json` (D279).
+    Run by root itself, only root can read that file, and nothing is recommended. Run through
+    `sudo`, the file is the calling user's: the setup and a `--user` session both show the
+    recommendation and say why. `calu setup --set-password` with a user password removes that
+    file; then neither shows it: calu runs as root and Claude Code as another user.
 
     Side effects (root box only): the place file (kept and restored by `real_place_file`);
     the test database's roles; `/var/lib/calu/{state,claude}/<uid>`.
@@ -250,6 +250,15 @@ async def test_the_sandbox_off_advice_follows_what_protects_the_logins_of_a_root
         assert code == 0, said.out + said.err
         return said.err
 
+    monkeypatch.delenv("SUDO_UID", raising=False)
+    warned = await anyio.to_thread.run_sync(lambda: setup("--no-password", "--no-sandbox"))
+    kept = place.login_path().stat()
+    assert (kept.st_uid, kept.st_mode & 0o077) == (0, 0), "root's alone"
+    assert ADVICE_START not in warned
+    assert ADVICE_START not in _run_fakecalu(project, config, state, script)
+
+    monkeypatch.setenv("SUDO_UID", str(OTHER_UID))
+    monkeypatch.setenv("SUDO_GID", str(OTHER_UID))
     warned = await anyio.to_thread.run_sync(lambda: setup("--no-password", "--no-sandbox"))
     assert not json.loads(real_place_file.read_text()).get("admin_password")
     assert place.login_path().is_file(), "D279: the password is in a file of its own"
