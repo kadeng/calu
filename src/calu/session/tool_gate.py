@@ -95,6 +95,17 @@ DECISION_NOTE_TEMPLATE = (
 in the checkers' context. `decision` is "allowed" or "denied"."""
 
 
+SENT_BACK_LABEL = "Commit_certified"
+"""The tool name of the record that says that a waiting step was sent back (`_ask`)."""
+
+
+SENT_BACK = (
+    "the {tool} step that waited for a certified commit did not run and was not refused. "
+    "Its checkout has a trusted commit now, and calu asked the agent to try the step again"
+)
+"""What the checkers and the clients read about such a step."""
+
+
 QUESTION_ANSWER_TEMPLATE = (
     "[The user's answer to a question Claude asked in this turn]\n{questions}\n\n"
     "The user's answer:\n{answer}"
@@ -1411,7 +1422,10 @@ async def _ask(session: Session, step: Step) -> Asked:
     Side effects: as `ask`. A human's decision about the escalation of a backward clock
     jump clears the clock alarm; every other ending of that escalation leaves it. A note
     or an answer the human gives enters Claude's context as user input, and an allowed
-    call counts as running.
+    call counts as running. A step that is sent back because its commit is certified now
+    (`honesty_gate._send_back_certified`) gets a `log` event and a record among the steps
+    of the turn, so that the checkers do not take the repeated step for a way around a
+    refusal.
 
     Args:
         session: The session.
@@ -1436,6 +1450,20 @@ async def _ask(session: Session, step: Step) -> Asked:
         # detected since then has another reason and stays.
         session._run_state.clock_alarm = None
     note = asked.answer.note.strip()
+    if asked.outcome == "cancelled" and note == honesty_gate.CERTIFIED_RETRY:
+        tool = safe_name(step.tool_name)
+        session.context.step(
+            StepRecord(
+                tool_name=SENT_BACK_LABEL,
+                agent_id=step.agent_id,
+                summary=SENT_BACK.format(tool=tool),
+            )
+        )
+        events._fold_if_due(session)
+        await events._emit_safely(
+            session,
+            Log(level="info", message=f"honesty: {SENT_BACK.format(tool=tool)}"),
+        )
     if note and asked.outcome in ("allowed", "denied"):
         # The note is the user's own text, and Claude acts on it ("not there, write it to
         # X instead"). Without it the checkers see Claude follow an instruction nobody

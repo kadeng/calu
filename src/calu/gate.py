@@ -339,8 +339,8 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
     Args:
         rule: The start of the reason, which names the rule (`StepGate._rule`).
         what: `EXECUTES` or `COMMITS`.
-        checkouts: The labels of the step's checkouts (`HonestySnapshot.checkouts`); empty
-            when they are not known.
+        checkouts: The labels of the step's checkouts without a baseline
+            (`HonestySnapshot.without_baseline`); empty when they are not known.
 
     Returns:
         `HONESTY_NO_BASELINE` filled in. For the main checkout alone, or without labels, it
@@ -376,6 +376,27 @@ def no_baseline_reason(rule: str, what: str, checkouts: Sequence[str]) -> str:
     return HONESTY_NO_BASELINE.format(
         rule=rule, what=what, where=where, commands=commands, there=there
     )
+
+
+NO_BASELINE = "no_baseline"
+"""The source of an escalation that exists only because a checkout has no trusted commit
+(`Decided.source`). The session sends such a step back to its agent once a person has
+certified a commit there (`calu.session.honesty_gate._send_back_certified`)."""
+
+
+def _honesty_source(stopped: CheckDecision, state: HonestySnapshot | None) -> str:
+    """Name the source of a decision of `StepGate._needs_clean`.
+
+    Args:
+        stopped: The decision, a DENY or an ESCALATE.
+        state: The honesty state it was made from.
+
+    Returns:
+        `NO_BASELINE` for an escalation without a baseline, otherwise "honesty".
+    """
+    if stopped.decision is Decision.ESCALATE and state is not None and state.baseline is None:
+        return NO_BASELINE
+    return "honesty"
 
 
 def _plain_name(name: str) -> str:
@@ -471,7 +492,8 @@ class Decided:
 
     `source` is who decided: "rules", "policy", "checker", "auto", "held", "changeset" (the
     deterministic refusal of a compound commit line, or of a commit whose diff calu could not read),
-    "honesty" (the honesty state stops a step that executes project code or commits), "clock",
+    "honesty" (the honesty state stops a step that executes project code or commits),
+    `NO_BASELINE` (it waits only because a checkout has no trusted commit), "clock",
     "question", "internal" or "unchecked" (no checker ran, because `auto_escalate.unchecked`
     is on, or because `changes.check_edits` "after" checks an edit after its write). `rules`
     is what the allow and deny lists found ("deny", "allow", "unlisted") or None for a tool the
@@ -1391,7 +1413,8 @@ class StepGate:
             # without a model call; otherwise the honesty review decides.
             stopped, state = await self._needs_clean(step, state, COMMITS, label, budget)
             if stopped is not None:
-                return Decided(route=route, decision=stopped, source="honesty", rules=rules)
+                source = _honesty_source(stopped, state)
+                return Decided(route=route, decision=stopped, source=source, rules=rules)
             unclean = state is not None and not state.clean
         if plain_commit and self._checks_changesets():
             change = await self._changeset(cwd, command)
@@ -1478,7 +1501,7 @@ class StepGate:
             if decision.decision is not Decision.ESCALATE:
                 stopped, state = await self._needs_clean(step, state, EXECUTES, summary, budget)
                 if stopped is not None:
-                    decision, source = stopped, "honesty"
+                    decision, source = stopped, _honesty_source(stopped, state)
             elif (state := await self._honesty(step)) is None or state.clean:
                 # A review of the edits before this command ran beside the checkers and verified
                 # them. The checkers' escalation stands as it is.
@@ -1626,7 +1649,9 @@ class StepGate:
             return (
                 CheckDecision(
                     decision=Decision.ESCALATE,
-                    reason=no_baseline_reason(self._rule(), what, state.checkouts),
+                    reason=no_baseline_reason(
+                        self._rule(), what, state.without_baseline or state.checkouts
+                    ),
                     step_summary=summary,
                 ),
                 state,

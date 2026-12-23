@@ -810,7 +810,7 @@ class AntigravityRunner:
         if decision.verdict is Verdict.ASK:
             answer = await self._gate.ask(step)
             if answer.cancelled:
-                return "Cancelled."
+                return answer.message or "Cancelled."
             if not answer.allow:
                 return answer.message or answer.note or "The user refused the call."
             self._queue_note(answer.note, conversation, shown=False)

@@ -2682,7 +2682,8 @@ concerned.
 - Reading, searching, editing, git and formatting are not stopped. **Editing is never
   blocked**: fixing dishonest code is an edit.
 - While the state is not clean, a commit must be a command line of its own.
-- A person's allow on such an escalation lets the step run once and certifies nothing.
+- A person's allow on such an escalation lets the step run once and certifies nothing. Once you
+  certify a commit instead, the step goes back to Claude, which tries it again.
 - The case "only the index is behind a verified file" is common after a denied commit: Claude
   corrected the working file and the file was verified, and git's index still holds the content
   from before the correction.
@@ -3765,7 +3766,12 @@ certified in one of these ways:
 - `calu honesty trust <branch>` in a terminal inside the worktree, or
   `calu honesty trust --file PATH`.
 
-After the certification the waiting step runs. Other checkouts are not affected.
+After a commit is certified, Calu settles the escalation itself, whichever client or terminal
+the certification came from. The waiting step doesn't run: Calu sends it back to Claude with the
+note that the checkout has a trusted commit now, and asks Claude to try it again. The repeated
+step is checked anew. A step that uses several checkouts goes back once each of them has a
+trusted commit. A step that waits for another reason, such as a file only you can certify or a
+checker's question, stays open until you decide about it. Other checkouts are not affected.
 
 The pre-commit hook of the session traces (`calu traces finalize --staged`) runs for commits in
 every worktree. In a worktree outside the project directory it finds the main checkout through

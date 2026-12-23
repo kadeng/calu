@@ -354,7 +354,7 @@ async def gated(
             if name == "ask_user" and answer.answer:
                 return True, answer.answer
             if answer.cancelled:
-                return False, "The call was cancelled."
+                return False, answer.message or "The call was cancelled."
             if not answer.allow:
                 return False, f"The user refused the call: {answer.message or answer.note}"
             remarks.append(answer.note)

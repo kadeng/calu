@@ -63,8 +63,10 @@ from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,
     EscalationRequest,
+    EscalationResolved,
     HonestyReviewResult,
     Log,
+    ToolResult,
     TurnResult,
 )
 from calu.session import (
@@ -1918,15 +1920,17 @@ def add_worktree(root: Path, where: str) -> tuple[Path, str]:
 
 
 async def certify_while_waiting(
-    session: Session, rec: Any, certify: Any, expected: int = 1
+    session: Session, rec: Any, certify: Any, expected: int = 1, *, declines: bool = True
 ) -> EscalationRequest:
-    """Run two turns: in the first a step waits for a person, who certifies and declines it.
+    """Run two turns: in the first a step waits for a person, who certifies what it needs.
 
     Args:
         session: The session, whose script has two turns.
         rec: Its event recorder.
         certify: Called while the step waits; it certifies what the step needs.
         expected: How many escalations the first turn opens.
+        declines: Whether the person then declines the step. Without it the step has to stop
+            waiting by itself, or the first turn never ends and this raises TimeoutError.
 
     Returns:
         The escalation of the waiting step.
@@ -1937,7 +1941,10 @@ async def certify_while_waiting(
         await session.send_chat(ChatSendParams(text="go"))
         waiting.append((await rec.wait_for(EscalationRequest, expected))[0])
         await certify()
-        await session.decide_escalation(waiting[0].escalation_id, "deny", "certified; try again")
+        if declines:
+            await session.decide_escalation(
+                waiting[0].escalation_id, "deny", "certified; try again"
+            )
         await rec.wait_for(TurnResult, 1)
         await session.send_chat(ChatSendParams(text="again"))
         await rec.wait_for(TurnResult, 2)
@@ -2100,8 +2107,9 @@ async def test_trust_of_a_worktree_lets_its_waiting_step_run(repo: Path, where: 
     """No commit is trusted. A code run in a worktree waits for a person, and the reason
     names the worktree and `/trust <worktree> HEAD`. The person types exactly that command
     in `calu attach`. Its console parses the command and sends the request, and the
-    worktree's HEAD is certified. The same step then runs. The main checkout is unaffected:
-    it still has no baseline."""
+    worktree's HEAD is certified. Nobody decides about the step: it goes back to the agent
+    without having run, and passes when the agent tries it again. The main checkout is
+    unaffected: it still has no baseline."""
     place, name = add_worktree(repo, where)
     session, rec, store = await session_on(
         repo,
@@ -2134,13 +2142,118 @@ async def test_trust_of_a_worktree_lets_its_waiting_step_run(repo: Path, where: 
         (typed,) = re.findall(r"`(/trust [^`]+)`", reason)
         await Console(Forward()).line(typed)  # type: ignore[arg-type]
 
-    asked = await certify_while_waiting(session, rec, certify)
+    asked = await certify_while_waiting(session, rec, certify, declines=False)
     assert f"`/trust {name} HEAD`" in asked.reason
     assert sent == [{"rev": "HEAD", "checkout": name}]
+    (ended,) = rec.of(EscalationResolved)
+    assert ended.decision == "cancelled", "a certification is no decision about the step"
+    first, second = rec.of(ToolResult)
+    assert first.is_error and "Try it again" in first.content and not second.is_error
+    assert "did not run and was not refused" in session.context.recent(), "for the checkers"
     assert decisions(rec) == ["ESCALATE", "PASS"]
     assert set(store.trusted_commits) == {git(place, "rev-parse", "HEAD")}
     assert session.honesty.snapshot().baseline is None, "the main checkout got a baseline"
     assert session._states[place.resolve()].snapshot().clean  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_a_certification_in_a_terminal_sends_the_waiting_step_back(repo: Path) -> None:
+    """`calu honesty trust` in another process writes the record, and the database announces
+    it (`trust_changed`). The session does not wait for its next step to look: the step that
+    waits goes back. An announcement that some commit lost its trust releases nothing."""
+    place, _name = add_worktree(repo, "nested")
+    session, rec, store = await session_on(
+        repo,
+        [[bash("make test", cwd=str(place))], [bash("make test", cwd=str(place))]],
+        trusted=False,
+    )
+
+    async def certify() -> None:
+        """Announce a removal, then record the commit as another process does."""
+        session.trust_changed({"table": "trusted_commits", "action": "remove"})
+        await wait_quiet(session)
+        assert rec.of(EscalationResolved) == [], "nothing was certified"
+        head, tree = (git(place, "rev-parse", name) for name in ("HEAD", "HEAD^{tree}"))
+        await store.certify_commit(head, tree, "user", "someone in a terminal")
+        session.trust_changed({"table": "trusted_commits", "action": "add"})
+
+    await certify_while_waiting(session, rec, certify, declines=False)
+    assert decisions(rec) == ["ESCALATE", "PASS"]
+
+
+async def test_a_step_in_two_worktrees_waits_until_both_are_certified(repo: Path) -> None:
+    """The shell stands in one worktree and changes into another, and neither has a trusted
+    commit. The reason names both. Certifying one releases nothing; certifying the second
+    does."""
+    one, _ = add_worktree(repo, "nested")
+    two = repo / ".claude/worktrees/wt2"
+    git(repo, "worktree", "add", "-q", "-b", "wt2", str(two))
+    git(two, "commit", "-q", "--allow-empty", "-m", "two")
+    command = bash(f"cd {two} && make test", cwd=str(one))
+    session, rec, _store = await session_on(repo, [[command], [command]], trusted=False)
+
+    async def certify() -> None:
+        """Certify one worktree after the other."""
+        await session.trust(checkout="wt2", client="tester")
+        await wait_quiet(session)
+        assert rec.of(EscalationResolved) == []
+        await session.trust(checkout="wt", client="tester")
+
+    asked = await certify_while_waiting(session, rec, certify, declines=False)
+    assert "(worktree wt, worktree wt2)" in asked.reason
+    assert decisions(rec) == ["ESCALATE", "PASS"]
+
+
+@pytest.mark.parametrize("stands_in", ["the main checkout", "a certified worktree"])
+async def test_the_reason_names_only_the_worktree_without_a_trusted_commit(
+    repo: Path, stands_in: str
+) -> None:
+    """The live runs PC6 and PC7. The shell stands in a checkout with a trusted commit and
+    changes into a worktree with a history of its own, which has none. The reason names that
+    worktree and its command alone. It named a plain `/trust`, which certifies the main
+    checkout, when the step's checkouts were all the session had used; and it offered the
+    certified worktree as well when the shell stood there."""
+    place = repo / ".claude/worktrees/fresh"
+    git(repo, "worktree", "add", "-q", "--detach", str(place))
+    git(place, "checkout", "-q", "--orphan", "own-history")
+    (place / "root.txt").write_text("own\n", encoding="utf-8")
+    git(place, "add", "-A")
+    git(place, "commit", "-q", "-m", "root")
+    cwd = repo
+    if stands_in == "a certified worktree":
+        cwd = repo / ".claude/worktrees/done"
+        git(repo, "worktree", "add", "-q", "--detach", str(cwd))
+    command = bash(f"cd {place} && make test", cwd=str(cwd))
+    session, rec, _store = await session_on(repo, [[command], [command]])
+
+    async def certify() -> None:
+        """Type the one command the reason offers."""
+        await session.trust(checkout="fresh", client="tester")
+
+    asked = await certify_while_waiting(session, rec, certify, declines=False)
+    assert re.findall(r"`(/trust[^`]*)`", asked.reason) == ["/trust fresh HEAD"]
+    assert "The worktree fresh has no trusted commit" in asked.reason
+    assert decisions(rec) == ["ESCALATE", "PASS"]
+
+
+async def test_a_step_a_checker_escalated_stays_open_after_a_certification(repo: Path) -> None:
+    """The worktree has no trusted commit, and the command checker wants a person to decide.
+    The certification settles only the first of the two, so the step goes on waiting."""
+    place, name = add_worktree(repo, "nested")
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test", cwd=str(place))], [{"text": "Fine."}]],
+        trusted=False,
+        models={"command": marking_checker(decision="ESCALATE", executes=["make test"])},
+    )
+
+    async def certify() -> None:
+        """Certify the worktree and look at the step afterwards."""
+        await session.trust(checkout=name, client="tester")
+        await wait_quiet(session)
+        assert rec.of(EscalationResolved) == [], "a person still has to decide"
+
+    await certify_while_waiting(session, rec, certify)
+    assert [ended.decision for ended in rec.of(EscalationResolved)] == ["deny"]
 
 
 @pytest.mark.parametrize("where", ["nested", "outside"])
