@@ -77,16 +77,16 @@ async def test_plain_text_is_sent_as_a_chat_message():
 
 async def test_commands_become_requests():
     con, client = console({"session.start": {"claude_session_id": "c1"}})
-    await con.line("/start")
     await con.line("/start resume-me")
+    await con.line("/start new")
     await con.line("/stop")
     await con.line("/interrupt")
     await con.line("/inject later")
     await con.line("/allow 7 go ahead")
     await con.line("/deny 8")
     assert client.sent == [
-        ("session.start", {}),
         ("session.start", {"resume_id": "resume-me"}),
+        ("session.start", {}),
         ("session.stop", {}),
         ("interrupt", {}),
         ("chat.send", {"text": "later", "delivery": "inject"}),
@@ -97,6 +97,56 @@ async def test_commands_become_requests():
         ("escalation.decide", {"escalation_id": "8", "decision": "deny", "note": None}),
     ]
     assert not con.quit.is_set()
+
+
+async def test_a_bare_start_takes_the_stopped_conversation_up_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`/stop`, then `/start` in the line client resumes the session's conversation, as in the
+    full-screen client (test run SM5, where it began an empty one). The first `/start` of a
+    session that had no conversation yet resumes nothing."""
+    from tests.unit.test_protocol_server import Events, client, served
+
+    async with served(tmp_path, [[{"text": "stored"}]]) as run, client(run, Events()) as protocol:
+        resumed: list[str | None] = []
+        start = run.session.start
+
+        async def recording(tg: Any, resume_id: str | None = None, *args: Any) -> None:
+            """Note what the session is asked to resume, then start it.
+
+            Args:
+                tg: The task group that runs the session.
+                resume_id: The conversation to resume.
+                *args: The model and the effort.
+            """
+            resumed.append(resume_id)
+            await start(tg, resume_id, *args)
+
+        monkeypatch.setattr(run.session, "start", recording)
+        con = Console(protocol)
+        await con.line("/start")
+        await con.line("Remember the codeword HERON-17.")
+        with anyio.fail_after(20):
+            while not run.session.context.turns or run.session.state != "idle":
+                await anyio.sleep(0.01)
+        await con.line("/stop")
+        await con.line("/start")
+        assert resumed == [None, "fake-session"]
+
+
+async def test_a_start_begins_a_new_conversation_when_asked_or_when_there_is_none() -> None:
+    """`/start new` resumes nothing although the session has a conversation. A bare `/start`
+    of a session without one sends no id."""
+    con, client = console({"state.get": {"claude_session_id": "c1"}})
+    await con.line("/start")
+    await con.line("/start new")
+    assert [params for method, params in client.sent if method == "session.start"] == [
+        {"resume_id": "c1"},
+        {},
+    ]
+    con, client = console({"state.get": {"claude_session_id": None}})
+    await con.line("/start")
+    assert client.sent == [("state.get", {}), ("session.start", {})]
 
 
 async def test_an_escalation_id_may_be_written_as_the_full_screen_client_shows_it():

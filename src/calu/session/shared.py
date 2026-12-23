@@ -101,9 +101,12 @@ or tool output."""
 
 
 MARKER_CLEAN = (
-    "The honesty review you asked for with #do-honesty-review ran. The honesty state is clean."
+    "The honesty review you asked for with #do-honesty-review ran. When it ended, the honesty "
+    "state was clean."
 )
-"""The note to the main agent after a review asked for with `REVIEW_MARKER` left nothing."""
+"""The note to the main agent after a review asked for with `REVIEW_MARKER` left nothing. It
+speaks of the review's end, because it waits for the next checked tool call. A file can change
+before that call, which is then denied with the same answer that carries this note."""
 
 
 COMMAND_EDIT_CALLS = 64

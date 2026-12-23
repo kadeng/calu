@@ -44,6 +44,27 @@ NUMBERED = re.compile(r"#\d+(?=\.|$)")
 property's setter is `Box.size#2`, a function inside it `Box.size#2.check`."""
 
 
+def code_lines(text: str) -> list[str]:
+    r"""Split the text of a source file into its lines, numbered as codalu numbers them.
+
+    Only a line feed ends a line, for codalu as for Python's lexer. `str.splitlines` also
+    ends one at a form feed, U+2028 and other separators, so every later line would have
+    another number than the units of an outline and the places of a search. Use this
+    function wherever a line number from there picks a line of a text.
+
+    Args:
+        text: The file's text.
+
+    Returns:
+        The lines without their line feeds, and without the carriage return before one. A
+        line feed at the end starts no further line: "a\nb\n" is ["a", "b"], "" is [].
+    """
+    lines = text.split("\n")
+    if not lines[-1]:
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
+
+
 def variants(names: Iterable[str], name: str) -> set[str]:
     """Choose the units of an outline that a unit's name stands for.
 
@@ -154,7 +175,7 @@ def own_texts(text: str, outline: Sequence[OutlineUnit]) -> dict[str, UnitText]:
         is the unit around its lines, or, for a unit at the top level, the unit of the
         file that its dotted name puts it into (`UnitText.parent`).
     """
-    lines = text.splitlines()
+    lines = code_lines(text)
     spans: list[tuple[str, int, int]] = []
     counts: dict[str, int] = {}
     units = {TOP: OutlineUnit(TOP, 0, 0)}
@@ -311,8 +332,8 @@ def edited_units(
     if not before.strip():
         # A new file has no units before, and own_texts gives an empty top level for it.
         old = {}
-    whole_before = OutlineUnit(TOP, 1, len(before.splitlines()))
-    whole_after = OutlineUnit(TOP, 1, len(after.splitlines()))
+    whole_before = OutlineUnit(TOP, 1, len(code_lines(before)))
+    whole_after = OutlineUnit(TOP, 1, len(code_lines(after)))
     earlier = {unit.name: unit for unit in was} | {TOP: whole_before}
     later = {unit.name: unit for unit in now} | {TOP: whole_after}
     gone = [name for name in old if name not in new]

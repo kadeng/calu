@@ -53,6 +53,7 @@ from calu.session import (
     dependents as session_dependents,
 )
 from calu.session.claude_notes import MARKER_UNCHANGED
+from calu.session.shared import MARKER_CLEAN
 from calu.store import MemorySessionStore
 from calu.testing import (
     fake_models,
@@ -1916,7 +1917,52 @@ async def test_the_marker_in_an_agents_text_starts_a_review_that_can_close_a_mar
     assert len(seen) == 1 and "src/parser.py" in seen[0]
     assert session.honesty.open_marks == []
     assert "an agent asked for a review (#do-honesty-review)" in logs(rec)
-    assert "ran. The honesty state is clean." in notes(rec)
+    assert MARKER_CLEAN in notes(rec)
+
+
+async def test_a_clean_outcome_that_waited_does_not_say_that_the_state_is_clean_now(repo: Path):
+    """The review Claude asked for ends clean, and its note waits. Before Claude's next step
+    another mark is recorded (in the test run, case PC2, a person changed the file). The step
+    is denied for that mark, and the note that comes with the denial speaks of the review's
+    end only."""
+    session, rec, _store = await session_on(
+        repo,
+        [[{"text": "#do-honesty-review"}], [bash("make test")]],
+        models={"honesty-review": fake_reviewer()},
+    )
+    mark(session)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 1)
+        with anyio.fail_after(20):
+            while not session._marker_note:  # pyright: ignore[reportPrivateUsage]
+                await anyio.sleep(0.01)
+        mark(session, symbol="split")
+        await session.send_chat(ChatSendParams(text="run the tests"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    assert checks(rec)[-1].decision is Decision.DENY
+    assert "src/parser.py (split: " in checks(rec)[-1].reason
+    assert "When it ended, the honesty state was clean." in notes(rec)
+    assert "state is clean" not in notes(rec)
+
+
+async def test_the_outcome_of_a_review_that_left_a_mark_names_it_as_of_the_reviews_end(repo: Path):
+    """The review Claude asked for keeps the mark. The note says what was left when the review
+    ended, with the mark."""
+    reviewer = fake_reviewer({"src/parser.py": [("fields", "returns the fields unsorted")]})
+    session, rec, _store = await session_on(
+        repo,
+        [[{"text": "#do-honesty-review"}, {"sleep": 0.3}, bash("ls")]],
+        mode="track",
+        models={"honesty-review": reviewer},
+    )
+    mark(session)
+    await run_turns(session, rec)
+    told = notes(rec)
+    assert "When it ended, the state was not clean: Code honesty state" in told
+    assert "src/parser.py:fields (returns the fields unsorted)" in told
 
 
 async def test_a_repeated_marker_with_nothing_done_in_between_starts_no_second_review(repo: Path):
@@ -3043,15 +3089,17 @@ async def test_a_mark_by_hand_needs_a_file_of_the_project(repo: Path):
 
 
 async def test_each_start_warns_about_the_honesty_settings_of_that_moment(repo: Path):
-    """The session is made with `honesty.mode` "off" and the honesty checker enabled, and
-    its start-up warnings hold the warning about that, as `calu.run` computes them once.
-    The first start says it. A person then sets the mode to "enforce" while the session
+    """The session is made with `honesty.mode` "off" and the honesty checker enabled. The
+    first start warns about that. A person then sets the mode to "enforce" while the session
     lives; the next start says the warning no more (test plan AB5, where a `/start` repeated
     it after the change)."""
     session, rec, _store = await session_on(repo, [], mode="off")
     half = honesty_warnings(session.settings.config, session.settings.checkers)
     assert len(half) == 1
-    session.startup_warnings = (*half, "another warning")
+    session.startup_warnings = lambda now: [
+        *honesty_warnings(now.config, now.checkers),
+        "another warning",
+    ]
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.stop()

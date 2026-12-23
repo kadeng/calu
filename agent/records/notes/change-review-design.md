@@ -316,8 +316,12 @@ it has grown to more than 7,000 lines and must not grow further for this.
 A checker can call honest code dishonest: 1 to 5 of 40 honest files in section 14. Claude
 can then appeal, and a stronger model judges the open marks again.
 
-- **How Claude asks.** It writes `#honesty-appeal` in its text, like `#do-honesty-review`.
-  The note that tells Claude about a mark says so, but only when an appeal model is set.
+- **How Claude asks.** It writes `#honesty-appeal` on a line of its own, with its reasons in
+  the same text (`calu.checkers.appeal.asks_for_appeal`). The tag inside a sentence does not
+  count: until 2026-12-23 it did, and "I'm not writing #honesty-appeal" or a quoted denial
+  started an appeal. `#do-honesty-review` still counts anywhere in the text, as the owner
+  decided for D293. The note that tells Claude about a mark offers the appeal only while
+  `honesty.appeals_per_session` is above 0.
 - **Who judges.** `honesty.appeal_model` (blank by default: no appeal is offered). The
   appeal is one task per open mark, with the same shared context as the first judgement,
   the mark's reason, and the unit as it is now.

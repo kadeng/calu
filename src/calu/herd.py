@@ -1769,13 +1769,17 @@ class StepStats:
     steps: int
     """Steps recorded in the window."""
     rules_allowed: int
-    """Steps every part of which was allow-listed, so no checker ran: the free path."""
+    """Steps without a checker of which every part was allow-listed: the free path. This and
+    the next three count the steps no checker ran on, by what the lists said about them, and
+    add up to `steps - checked`."""
     rules_denied: int
-    """Steps a deny rule matched, so no checker ran either."""
+    """Steps without a checker that a deny rule matched."""
     rules_unlisted: int
-    """Steps the lists cover but did not settle, which is what a checker is for."""
+    """Steps without a checker that the lists cover but did not settle: a person or calu itself
+    decided, for example because of an open honesty mark."""
     rules_silent: int
-    """Steps of a tool the lists do not cover at all (`calu.gate._rules_outcome` returns None)."""
+    """Steps without a checker that have no outcome of the lists: a tool the lists do not cover
+    (`calu.gate._rules_outcome` returns None), or a step that is not decided yet."""
     checked: int
     """Steps at least one checker ran on, which are the only ones that cost tokens."""
     median_gate_ms: int | None
@@ -1818,6 +1822,7 @@ class StepStats:
             f"{self.steps} step(s): {self.checked} went to a checker, "
             f"{self.steps - self.checked} ({share * 100:.0f}%) did not -- "
             f"{self.rules_allowed} allow-listed, {self.rules_denied} denied by a rule, "
+            f"{self.rules_unlisted} that no rule settled, "
             f"{self.rules_silent} of a tool the lists do not cover"
         ]
         if self.median_gate_ms is not None:
@@ -1870,10 +1875,10 @@ async def step_stats(db: Db, since_days: int | None = None) -> StepStats:
         f"  WHERE {window.format(col='st.created_at')}"
         ")"
         "SELECT count(*)::int,"
-        " count(*) FILTER (WHERE rules_outcome = 'allow')::int,"
-        " count(*) FILTER (WHERE rules_outcome = 'deny')::int,"
-        " count(*) FILTER (WHERE rules_outcome = 'unlisted')::int,"
-        " count(*) FILTER (WHERE rules_outcome IS NULL)::int,"
+        " count(*) FILTER (WHERE NOT checked AND rules_outcome = 'allow')::int,"
+        " count(*) FILTER (WHERE NOT checked AND rules_outcome = 'deny')::int,"
+        " count(*) FILTER (WHERE NOT checked AND rules_outcome = 'unlisted')::int,"
+        " count(*) FILTER (WHERE NOT checked AND rules_outcome IS NULL)::int,"
         " count(*) FILTER (WHERE checked)::int,"
         # The delay is measured on steps nobody was asked about: with an escalation it would
         # measure how fast the person answered, which the next query reports separately.

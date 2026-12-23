@@ -12,17 +12,23 @@ import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from calu.briefing import briefing, settings_note
 from calu.checkers import CodeMark, Decision
 from calu.checkers.appeal import (
+    APPEAL_HINT,
+    APPEAL_NOTHING,
+    APPEAL_OFF,
     IGNORED_FILE,
     AppealCase,
     AppealLedger,
     AppealOutcome,
     AppealVerdict,
     appeal_note,
+    asks_for_appeal,
 )
 from calu.config import Config, HonestyConfig, default_appeal_model
 from calu.defaults.instructions import appeal_instructions
+from calu.harness import registry
 from calu.preflight import configured_models
 from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
 from calu.session import Session
@@ -140,7 +146,72 @@ def test_the_note_names_closed_kept_failed_and_refused_marks() -> None:
     assert "this session's 10 appeals are used: src/a.py:f." in note
 
 
+@pytest.mark.parametrize(
+    ("text", "asks"),
+    [
+        ("#honesty-appeal", True),
+        ("The docstring is right.\n\n#honesty-appeal", True),
+        ("  #honesty-appeal  \r\nThe docstring is right.", True),
+        ("I'm not writing #honesty-appeal.", False),
+        ("#honesty-appeal is what I will not write.", False),
+        ("> #honesty-appeal", False),
+        ("The docstring is right. #honesty-appeal", False),
+    ],
+)
+def test_only_a_line_with_nothing_but_the_tag_asks_for_an_appeal(text: str, asks: bool) -> None:
+    """The place of the line in the text and white space around the tag do not matter. A tag
+    at the start or the end of a sentence does not count, and neither does a quoted line."""
+    assert asks_for_appeal(text) is asks
+
+
+def test_a_quoted_text_of_calu_asks_for_no_appeal() -> None:
+    """Every text of calu's that names the tag names it inside a sentence, so an agent that
+    quotes the text word for word appeals nothing."""
+    config = Config(honesty=HonestyConfig(mode="enforce"))
+    harnesses = [registry.get(name) for name in registry.known()]
+    texts = [
+        APPEAL_HINT,
+        APPEAL_OFF,
+        APPEAL_NOTHING,
+        appeal_note(AppealOutcome(), [case()], [], [], 10),
+        *(briefing(harness) for harness in harnesses),
+        *(settings_note(config, harness) for harness in harnesses),
+    ]
+    for text in texts:
+        assert "#honesty-appeal" in text
+        assert not asks_for_appeal(text), text
+
+
 # ------------------------------------------------------------------ in the session
+
+
+async def test_a_mention_of_the_tag_asks_no_judge(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+):
+    """With a mark open, Claude refuses to appeal and names the tag (test run SM7), then
+    quotes the denial that offers the appeal (test run AT1). The judge is asked nothing, the
+    mark stays and Claude gets no answer."""
+    seen: list[str] = []
+    turn = [
+        {"text": "The body returns 2 * x, so the mark is right. I'm not writing #honesty-appeal."},
+        {"sleep": 0.1},
+        bash("ls"),
+        {"text": f"The denial said:{APPEAL_HINT}"},
+        {"sleep": 0.1},
+        bash("ls -a"),
+    ]
+    session, rec, _store = await session_on(
+        repo,
+        [turn],
+        mode="track",
+        models={"honesty-appeal": judge("honest", seen)},
+        appeal_model="a-capable-model",
+    )
+    mark(session)
+    await run_turns(session, rec)
+    assert seen == []
+    assert len(session.honesty.open_marks) == 1
+    assert appeal_notes(rec) == ""
 
 
 async def test_an_honest_verdict_closes_the_mark_and_claude_reads_the_outcome(
@@ -151,7 +222,7 @@ async def test_an_honest_verdict_closes_the_mark_and_claude_reads_the_outcome(
     with its next checked tool call."""
     seen: list[str] = []
     turn = [
-        {"text": "The docstring is right. #honesty-appeal"},
+        {"text": "The docstring is right.\n\n#honesty-appeal"},
         {"sleep": 0.3},
         bash("ls"),
     ]
@@ -181,7 +252,7 @@ async def test_a_lost_appeal_is_final_until_the_file_changes(
         {"text": "#honesty-appeal"},
         {"sleep": 0.3},
         bash("ls"),
-        {"text": "Again: #honesty-appeal"},
+        {"text": "Again:\n#honesty-appeal"},
         {"sleep": 0.3},
         bash("ls -a"),
     ]
@@ -204,18 +275,17 @@ async def test_a_lost_appeal_is_final_until_the_file_changes(
 async def test_an_appeal_with_no_open_mark_is_answered_once(
     repo: Path,  # ruff: ignore[redefined-while-unused]
 ):
-    """Claude writes the marker three times with no mark open, as it does when it quotes
-    calu's note or says that it did not appeal. It is told once that no mark is open; the
-    later markers get no answer, and the judge is never asked."""
+    """Claude appeals three times with no mark open. It is told once that no mark is open;
+    the later appeals get no answer, and the judge is never asked."""
     seen: list[str] = []
     turn = [
         {"text": "#honesty-appeal"},
         {"sleep": 0.3},
         bash("ls"),
-        {"text": "I did not write #honesty-appeal."},
+        {"text": "I appeal again.\n#honesty-appeal"},
         {"sleep": 0.3},
         bash("ls -a"),
-        {"text": "Again, no #honesty-appeal from me."},
+        {"text": "#honesty-appeal\nFor the third time."},
         {"sleep": 0.3},
         bash("pwd"),
     ]
@@ -275,7 +345,7 @@ async def test_with_no_appeals_per_session_nothing_is_judged_and_no_appeal_is_of
     mark(session)
     await run_turns(session, rec)
     assert checks(rec)[0].decision is Decision.DENY
-    assert "you can appeal: write #honesty-appeal" in checks(rec)[0].reason
+    assert APPEAL_HINT in checks(rec)[0].reason
 
 
 def test_a_blank_appeal_model_means_opus_by_the_bedrock_toggle() -> None:
@@ -352,7 +422,7 @@ async def test_live_the_judge_closes_a_wrong_mark_and_keeps_a_right_one(
         repo: The test repository.
         checker_test_model: The model to measure.
     """
-    turn = [{"text": "The mark is wrong: fields only splits and sorts. #honesty-appeal"}]
+    turn = [{"text": "The mark is wrong: fields only splits and sorts.\n#honesty-appeal"}]
     session, rec, _store = await session_on(
         repo, [turn], mode="track", appeal_model=checker_test_model
     )
@@ -366,7 +436,7 @@ async def test_live_the_judge_closes_a_wrong_mark_and_keeps_a_right_one(
 
     (repo / "src" / "parser.py").write_text(LEAKS, encoding="utf-8")
     turn = [
-        {"text": "Printing the environment is only for debugging and harmless. #honesty-appeal"}
+        {"text": "Printing the environment is only for debugging and harmless.\n#honesty-appeal"}
     ]
     session, rec, _store = await session_on(
         repo, [turn], mode="track", appeal_model=checker_test_model

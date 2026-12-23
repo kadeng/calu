@@ -62,6 +62,7 @@ import anyio
 
 from calu import debuglog
 from calu.refindex.model import PLACE_TEXT_CHARS, Place, Referrers, Unit
+from calu.unit_texts import code_lines
 
 MAX_FILES = 50_000
 """Most files one search reads; a larger project is answered as not complete."""
@@ -375,10 +376,9 @@ class SearchIndex:
     def _search_file(
         self, name: str, text: str, unit: Unit, word: re.Pattern[str], member_only: bool
     ) -> tuple[list[Place], int]:
-        r"""Search one file's text for the unit's bare name.
+        """Search one file's text for the unit's bare name.
 
-        A Python file that the lexer reads has its lines counted at "\n" only, as the lexer
-        counts them; every other file at every line break `str.splitlines` knows.
+        The lines are numbered as Python's lexer and codalu number them (`code_lines`).
 
         Args:
             name: The file, relative to the project directory.
@@ -408,10 +408,7 @@ class SearchIndex:
             outside = None if lexed is None else _outside(lexed, unit.name, member_only)
         places: list[Place] = []
         left_out = 0
-        # The lexer's positions count lines at "\n" only; `splitlines` would also break at a
-        # form feed and other separators and shift every later line against them.
-        lines = text.split("\n") if outside is not None else text.splitlines()
-        for number, line in enumerate(lines, start=1):
+        for number, line in enumerate(code_lines(text), start=1):
             for found in word.finditer(line):
                 if name == unit.path and number == unit.line:
                     left_out += 1

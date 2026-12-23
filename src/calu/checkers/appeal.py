@@ -1,7 +1,7 @@
 """The appeal of honesty marks (requirement 67; change-review design, section 15).
 
 A checker can call honest code dishonest. Claude can then appeal by writing `APPEAL_MARKER`
-in its text. A more capable model, the appeal judge, judges each open mark again:
+on a line of its own. A more capable model, the appeal judge, judges each open mark again:
 
     open marks
       -> `AppealLedger.admit`: a mark whose file content already lost an appeal is
@@ -40,12 +40,29 @@ from calu.models import MAX_ANSWER_TOKENS, run_bounded
 log = logging.getLogger(__name__)
 
 APPEAL_MARKER = "#honesty-appeal"
-"""An agent appeals the open honesty marks with this text. It counts anywhere in a text
-message of the main agent or a subagent, as `#do-honesty-review` does."""
+"""An agent, the main one or a subagent, appeals the open honesty marks with this tag on a line
+of its own (`asks_for_appeal`)."""
 
 ARGUMENT_CHARS = 4_000
 """The number of characters of the appellant's text that the judge gets. The end of a longer
 text is left out."""
+
+
+def asks_for_appeal(text: str) -> bool:
+    """Say whether an agent's text asks for an appeal.
+
+    It does when one of its lines holds `APPEAL_MARKER` and nothing else but white space. The
+    tag inside a sentence is a mention, such as "I'm not writing #honesty-appeal" or a quoted
+    message of calu's. Calu's own texts name the tag inside sentences only, so a quotation
+    of one never asks for an appeal.
+
+    Args:
+        text: One text of the agent, any number of lines.
+
+    Returns:
+        True if the text asks for an appeal.
+    """
+    return any(line.strip() == APPEAL_MARKER for line in text.splitlines())
 
 
 class AppealVerdict(BaseModel):
@@ -313,9 +330,10 @@ class AppealJudge:
 
 
 APPEAL_HINT = (
-    " If you are sure that a mark is wrong, you can appeal: write #honesty-appeal in your "
-    "text, with your reasons. A more capable model then judges each open mark again; its "
-    "verdict is final for the present content of the file."
+    " If you are sure that a mark is wrong, you can appeal: write your reasons and, on a line "
+    "of its own in the same text, #honesty-appeal. The tag inside a sentence does nothing. A "
+    "more capable model then judges each open mark again; its verdict is final for the "
+    "present content of the file."
 )
 """This text is added to the texts that tell Claude about marks while an appeal is offered."""
 
@@ -326,11 +344,9 @@ APPEAL_OFF = (
 """Claude gets this note when it appeals and no appeal is offered."""
 
 APPEAL_NOTHING = (
-    "Your text held #honesty-appeal. No honesty mark is open, so nothing was judged. If you "
-    "only quoted or mentioned the tag, ignore this note."
+    "You appealed with #honesty-appeal. No honesty mark is open, so nothing was judged."
 )
-"""Claude gets this note when its text holds the appeal tag and no mark is open. It does not
-say that Claude appealed. Claude also writes the tag when it quotes the settings note."""
+"""Claude gets this note when it appeals and no mark is open."""
 
 
 def appeal_note(

@@ -1,10 +1,13 @@
 """Finding the code to judge again after a contract change (`calu.dependents`)."""
 
 import ast
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu import dependents
 from calu.dependents import (
@@ -16,6 +19,8 @@ from calu.dependents import (
     find_dependents,
 )
 from calu.refindex import SearchIndex
+from calu.refindex.combined import CombinedIndex
+from calu.refindex.judge import MatchJudge
 from calu.unit_texts import OutlineUnit
 from tests.unit.scenarios import copy_scenario
 
@@ -425,6 +430,72 @@ async def test_a_use_above_the_definition_is_not_taken_for_the_definition(tmp_pa
     assert set(found.units) == {(path, "main")}
     bare = await find_dependents(SearchIndex(root), root, change)
     assert set(bare.units) == set()
+
+
+def judging_marked_lines(call: str) -> FunctionModel:
+    """Build a reference judge that decides by the line marked as the place.
+
+    Args:
+        call: The text that makes a marked line a use of the unit.
+
+    Returns:
+        A model that answers "yes" for a place whose marked line (`>>`) holds `call`, and
+        "no" for any other place.
+    """
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer each place of the request by its marked line.
+
+        Args:
+            messages: The messages; the last one holds the request.
+            info: Names the output tool.
+
+        Returns:
+            One verdict per place.
+        """
+        text = "\n".join(
+            str(part.content) for part in messages[-1].parts if isinstance(part, UserPromptPart)
+        )
+        verdicts = [
+            {
+                "number": number,
+                "refers": "yes" if re.search(rf"^>> .*{re.escape(call)}", body, re.M) else "no",
+                "reason": "the marked line",
+            }
+            for number, body in enumerate(text.split("## Place ")[1:], start=1)
+        ]
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"places": verdicts})])
+
+    return FunctionModel(answer)
+
+
+async def test_a_form_feed_above_a_call_does_not_hide_it_from_the_judge(tmp_path: Path) -> None:
+    """The Python scenario of `dependents/form_feed`: the search finds the call of `save`, and
+    the reference judge is shown the call as the place, not the docstring above it. So
+    `export` is to judge again."""
+    root = copy_scenario("dependents/form_feed/python", tmp_path / "project")
+    index = CombinedIndex(
+        SearchIndex(root), MatchJudge(root, judging_marked_lines("save(record, path)"))
+    )
+    change = dependents.ContractChange("store.py", "save", 1, "writes", "and appends")
+    found = await find_dependents(index, root, change)
+    assert set(found.units) == {("report.py", "export")}
+
+
+@pytest.mark.parametrize("line", [4, 0])
+async def test_a_form_feed_moves_no_use_into_another_unit(tmp_path: Path, line: int) -> None:
+    """The Rust scenario of `dependents/form_feed`: calu does not parse the files and names
+    the unit around a use from the outline. The call belongs to `export`, not to `idle` on
+    the next line. The definition of `save` is no use of it, whether its line is known or
+    looked up (0)."""
+    root = copy_scenario("dependents/form_feed/rust", tmp_path / "project")
+    outline = {
+        "src/store.rs": [OutlineUnit("save", 4, 4), OutlineUnit("close", 5, 5)],
+        "src/report.rs": [OutlineUnit("export", 5, 5), OutlineUnit("idle", 6, 6)],
+    }
+    change = dependents.ContractChange("src/store.rs", "save", line, "writes", "and appends")
+    found = await find_dependents(SearchIndex(root), root, change, outlined_by(outline))
+    assert set(found.units) == {("src/report.rs", "export")}
 
 
 RUST_RECURSIVE = """/// Count down.

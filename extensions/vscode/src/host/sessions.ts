@@ -39,7 +39,7 @@ import { BUSY_TEXT, BusyTracker, attachText } from '../shared/busy';
 import { reattachProblem, type ReattachProblem } from '../shared/hints';
 import type { ServerHelp } from '../shared/serverCommand';
 import { buildSessionPicks, derivedSessionName, validateSessionName, type SessionChoice, type SessionPick } from '../shared/sessionPick';
-import type { ViewEvent } from '../shared/viewState';
+import { sessionTitle, type ViewEvent } from '../shared/viewState';
 import { errorCode, errorText, type BridgeCore } from './bridgeCore';
 
 /** Milliseconds a session request waits before the chat says that no server may be running. */
@@ -595,7 +595,9 @@ export class Sessions {
   }
 
   /**
-   * Ask where to cut a stored conversation, then start a fork of it.
+   * Ask where to cut a stored conversation of the workspace, then start a fork of it, named
+   * "fork of <folder>" after the workspace folder: `ide.sessions` gives no name for a stored
+   * conversation, and a session without a name is shown by its folder.
    *
    * @param claudeSessionId The conversation to fork.
    * @returns A promise that resolves when the fork started, failed or was cancelled.
@@ -607,10 +609,11 @@ export class Sessions {
       validate: (value) => (value.trim() === '' || /^[1-9]\d*$/.test(value.trim()) ? undefined : 'Enter a turn number, or nothing.'),
     });
     if (turn === undefined) return;
-    await this.start(
-      { kind: 'fork', claude_session_id: claudeSessionId, ...(turn.trim() ? { fork_before_turn: Number(turn.trim()) } : {}) },
-      'Forking the conversation',
-    );
+    const directory = this.bridge.initializeResult?.workspace ?? '';
+    const name = derivedSessionName('fork', sessionTitle({ id: claudeSessionId, name: '', directory }));
+    // calu takes the turn with the kind "resume" only (`ide.start`).
+    const cut = turn.trim() ? { kind: 'resume' as const, fork_before_turn: Number(turn.trim()) } : { kind: 'fork' as const };
+    await this.start({ ...cut, claude_session_id: claudeSessionId, name }, 'Forking the conversation');
   }
 
   /**

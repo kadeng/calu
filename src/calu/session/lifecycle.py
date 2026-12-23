@@ -9,6 +9,7 @@ out. `_resume_after_end` resumes a conversation whose run Claude Code ended on i
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Literal, cast, get_args
@@ -21,7 +22,6 @@ from calu.config import EMPTY_CHAT_SUMMARY, Effort
 from calu.context import TurnRecord
 from calu.harness.api import UNSET, Fork, ForkRefused, Runner, unwitnessed_turn
 from calu.logfile import one_line
-from calu.preflight import honesty_warnings
 from calu.protocol.messages import ChatQueue, Log, State
 from calu.session import (
     codalu_link,
@@ -116,11 +116,12 @@ async def start(
     when a client chose them, not at this start.
 
     Restores the turns and the chat summary of the resumed session from the database.
-    Emits `startup_warnings` as `log` warnings; the honesty ones come from the settings of
-    now. Forgets which settings note the main agent got (`_settings_told`) and in which
-    checkouts the agents of an earlier run worked (`_agent_checkouts`). Starts with an
-    empty write log (`RunState.writes`). Gives the remarks that wait for a subagent of an
-    earlier run to the main agent (`_settle_remarks`).
+    Asks `startup_warnings` about the settings of this run, the conversation's own
+    included, and emits the answers as `log` warnings. Forgets which settings note the main
+    agent got (`_settings_told`) and in which checkouts the agents of an earlier run worked
+    (`_agent_checkouts`). Starts with an empty write log (`RunState.writes`). Gives the
+    remarks that wait for a subagent of an earlier run to the main agent
+    (`_settle_remarks`).
 
     Places the decoy files while `built_in_rules.decoys` is on (`_plant_decoys`): one in
     the decoy folder of the project, excluded from git, and one in the decoy folder in the
@@ -263,11 +264,10 @@ async def start(
     # The baseline of this run: the nearest trusted ancestor of HEAD as it is now.
     session._trust_stale = True
     await session.announce_honesty()
-    current = honesty_warnings(session.config, session.settings.checkers)
-    for warning in session.startup_warnings:
-        if warning not in session._honesty_warned_at_creation:
-            await session.emit(Log(level="warning", message=warning))
-    for warning in current:
+    # In a worker thread: some checks start a program (`agy --version`, a test of bubblewrap)
+    # or ask AWS, and the other sessions of `calu serve` go on meanwhile.
+    of_this_run = replace(session.settings, config=session.config)
+    for warning in await anyio.to_thread.run_sync(session.startup_warnings, of_this_run):
         await session.emit(Log(level="warning", message=warning))
     session._permission_mode = None  # the new run reports its own
     runner = session.runner = session.runner_factory()

@@ -1210,6 +1210,9 @@ export class ChatHost implements Disposable {
    *
    * Side effects:
    *   - Calls `ui.sessionEvent` and dispatches the event to the chat view.
+   *   - When the session reports another honesty mode, reads the stored mode again
+   *     (`loadStoredHonesty`): the session follows a change of the stored settings, whoever
+   *     made it, and the header compares the two.
    *   - On `turn.result`, and on `usage.update` at most every `USAGE_REFRESH_MS`, asks the
    *     session for its usage (`usage.get`, via `refreshUsage`).
    *   - Shows a notification for an escalation (unless the notification mode is "off") and, in
@@ -1225,7 +1228,10 @@ export class ChatHost implements Disposable {
    */
   private onSessionEvent(method: string, params: Record<string, unknown>): void {
     this.ui.sessionEvent(method, params);
+    const honestyMode = this.chat.state.honesty?.mode;
     this.dispatch({ method, params });
+    const attached = this.sessions.attachedId;
+    if (attached && this.chat.state.honesty?.mode !== honestyMode) void this.loadStoredHonesty(attached);
     const mode = this.ui.notificationMode();
     if (method === 'escalation.request' && mode !== 'off' && this.chatUnseen()) void this.announceEscalation(params);
     if (method === 'turn.result') {

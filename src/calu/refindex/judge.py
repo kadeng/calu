@@ -58,6 +58,7 @@ from calu.defaults.instructions import reference_judge_instructions
 from calu.markdown import fence
 from calu.models import run_bounded
 from calu.refindex.model import Place, Unit
+from calu.unit_texts import code_lines
 
 log = logging.getLogger(__name__)
 
@@ -334,7 +335,8 @@ class MatchJudge:
             limit: The largest file, in bytes, that is read; None for `EXCERPT_FILE_BYTES`.
 
         Returns:
-            The lines; None if the file cannot be read or is over the limit.
+            The lines, numbered as the places are (`code_lines`); None if the file cannot be
+            read or is over the limit.
         """
         try:
             data = (self.root / path).read_bytes()
@@ -342,7 +344,7 @@ class MatchJudge:
             return None
         if len(data) > (EXCERPT_FILE_BYTES if limit is None else limit):
             return None
-        return data.decode("utf-8", errors="replace").splitlines()
+        return code_lines(data.decode("utf-8", errors="replace"))
 
     def _unit_text(self, unit: Unit) -> str:
         """Describe the unit for the judge: its name, its file and the start of its definition.

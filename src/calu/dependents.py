@@ -75,6 +75,7 @@ from pathlib import Path
 
 from calu.checkers.symbols import changed_definitions, definition_lines, parsed_definitions
 from calu.refindex import Place, ReferenceIndex, Unit
+from calu.unit_texts import code_lines
 
 type DEFINITION = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 """A syntax node that names a unit."""
@@ -678,7 +679,7 @@ def _name_line(root: Path, path: str, name: str) -> int:
     if len(data) > MAX_SOURCE_BYTES:
         return 0
     word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
-    for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), start=1):
+    for number, line in enumerate(code_lines(data.decode("utf-8", errors="replace")), start=1):
         if not line.lstrip().startswith(COMMENT_STARTS) and word.search(line):
             return number
     return 0

@@ -1035,21 +1035,24 @@ async def test_step_stats_say_how_many_steps_were_free_and_how_long_the_gate_too
         await step(4, "deny", checked=False)  # a rule denied it: also no model call
         escalated = await step(5, "unlisted", checked=True)
         await step(6, "unlisted", checked=True)
+        await step(7, None, checked=True)  # such a tool sent to a checker by the tool policy
+        await step(8, "unlisted", checked=False)  # denied for an open honesty mark
 
         stats = await herd.step_stats(db)
-        assert stats.steps == 6
-        assert (stats.rules_allowed, stats.rules_denied, stats.rules_unlisted) == (2, 1, 2)
+        assert stats.steps == 8
+        # Only the steps no checker ran on are told apart by what the lists said.
+        assert (stats.rules_allowed, stats.rules_denied, stats.rules_unlisted) == (2, 1, 1)
         assert stats.rules_silent == 1
-        assert stats.checked == 2
-        assert stats.free_share == pytest.approx(4 / 6)
+        assert stats.checked == 3
+        assert stats.free_share == pytest.approx(5 / 8)
         assert stats.median_gate_ms is not None and stats.median_gate_ms >= 0
         assert stats.slowest_gate_ms is not None
         assert stats.median_wait_s is None, "nothing was escalated yet"
         assert stats.resolved == 0
 
         first, delay = stats.lines()  # nothing to say about people yet, so no third line
-        assert "6 step(s): 2 went to a checker, 4 (67%) did not" in first
-        assert "2 allow-listed, 1 denied by a rule" in first
+        assert "8 step(s): 3 went to a checker, 5 (62%) did not" in first
+        assert "2 allow-listed, 1 denied by a rule, 1 that no rule settled, 1 of a tool" in first
         assert "calu's own delay per step" in delay
         assert "no human waiting time" in delay
 
