@@ -340,6 +340,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 await requests._release_held(session)
                 # A note that arrived during the turn's last moments has no tool call
                 # left to travel with: it starts a turn, unless a queued message did.
+                # While a background task runs, the end of the last one does this.
                 await found_changes._tell_late(session)
                 # So does a channel message that may wake the session, if it is still idle.
                 await arc_link._arc_wake(session)
@@ -716,6 +717,10 @@ async def _tracked(session: Session, func: Callable[..., Awaitable[None]], *args
     The task runs with the run's debug log as the current one (`debuglog.use`), also
     when a client's request started it.
 
+    Side effects: the task's own; lowers `_pending` and, after the last task, sets
+    `_quiet`. A note for Claude that waited for the last task then starts a turn
+    (`found_changes._tell_late`).
+
     Args:
         session: The session.
         func: The coroutine function to run.
@@ -728,6 +733,7 @@ async def _tracked(session: Session, func: Callable[..., Awaitable[None]], *args
         session._pending -= 1
         if session._pending <= 0:
             session._quiet.set()
+    await found_changes._tell_late(session)
 
 
 async def _wait_quiet(session: Session) -> None:

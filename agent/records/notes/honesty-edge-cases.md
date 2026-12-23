@@ -435,4 +435,5 @@ the save that corrects the doc closes the mark and makes `print_something_b` to 
 
 Limits: a save outside an attached editor is not seen; an editor that heard "not enabled"
 sends nothing for a minute, so the first saves after the setting was switched on can be
-missed; a mark from a save counts for the notice Claude gets after dishonest steps.
+missed. A mark from a save doesn't count for the notice Claude gets after dishonest steps
+(changed 2026-12-23: the notice can start a turn, and a save of the user must not).

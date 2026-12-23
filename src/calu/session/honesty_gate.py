@@ -1209,7 +1209,8 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
     file at the content they judged, and that verification is stored in the database with
     the source "check" unless the file carries an open mark; the marks whose code is gone
     are closed; and a plain commit made in a clean state is certified (`_certify`). A step
-    that opened marks is counted for the notice to Claude (`_count_dishonest`).
+    that opened marks is counted for the notice to Claude (`_count_dishonest`); a save of
+    the user is not.
 
     Side effects: changes `self.honesty`, may write to the database, emits a `log` event
     that names what changed and `honesty.update`. Never raises: if applying fails, a
@@ -1252,7 +1253,8 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
                         ),
                     )
         await claude_notes._report_marks(session, changes)
-        _count_dishonest(session, changes)
+        if not pending.by_user:
+            _count_dishonest(session, changes)
     except Exception as exc:
         log.exception("applying a step's result to the honesty state failed")
         # An edit concerns the checkout of its file, a command any of them.

@@ -82,6 +82,9 @@ class PendingHonesty:
     """The definitions ("path:dotted.name") whose signature or doc comment the edit changes
     while, by the honesty checker of the edit, their contract stays as it was. The code that
     uses them keeps its status; the session only logs them."""
+    by_user: bool = False
+    """True for a save of the user (`calu.session.human_edits._check_written`): its marks do
+    not count for the notice that asks Claude to settle the open marks."""
 
 
 @dataclass(frozen=True)

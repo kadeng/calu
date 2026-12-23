@@ -2770,7 +2770,7 @@ before it is written. Calu therefore checks it afterwards. With `honesty.mode` o
 | Who checks | Every checker of edits, the honesty checker included. Each sees the change since the file was last verified |
 | What a checker can do | Nothing is undone. A comment, a refusal or a dishonest unit becomes a note that Claude reads with one of its next tool calls. The honesty checker's marks are opened and closed as after an edit, and an honest file counts as verified |
 | When a checker escalates | An ESCALATE of the edit checker opens an escalation, and you decide. The change stays written either way: "allow" accepts it, "deny" tells Claude to undo it. A checker that only wants Claude to ask you something says so in a comment instead |
-| When Claude's turn has ended | The check can end after Claude's turn. Calu then starts a turn with the note, as a message marked as Calu's own, not yours. It does so at most three times in a row; after that the notes wait for your next message |
+| When Claude's turn has ended | The check can end after Claude's turn, or Claude makes no further tool call that could carry the note. Calu then starts a turn with all waiting notes, once its checks and reviews in the background have ended. The message is marked as Calu's own, not yours. It does so at most three times in a row; after that the notes wait for your next message |
 | Switch | `changes.check_command_edits` (on by default; earlier versions called it `honesty.check_command_edits`, and a stored value moves with the update) |
 
 With `honesty.mode` `off`, the same switch applies and three things differ:

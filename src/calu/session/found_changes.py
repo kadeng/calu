@@ -732,8 +732,14 @@ async def _tell_late(session: Session) -> None:
     the note until the user writes again, and Claude may have reported success
     meanwhile (requirement 71).
 
-    This method does nothing unless the session is idle and a note waits. Otherwise it
-    sends the notes as one message of calu's own (`ClaudeRunner.send_note`), which
+    Two places call it: the end of a turn (`events._on_runner_event`) and the end of
+    every background task (`events._tracked`). It does nothing unless a note waits, the
+    session is idle, no background task is left and no message of the user is held. So
+    the notes go out together, once, when the turn and the last background task have
+    both ended, in whichever order. The narration of a turn's last words is such a task
+    and usually ends after the turn.
+
+    It sends the notes as one message of calu's own (`ClaudeRunner.send_note`), which
     starts a turn. The message says that it is not from the user, and the runner
     reports it with `NOT_FROM_USER`, so no checker takes it for the user's words.
 
@@ -755,6 +761,8 @@ async def _tell_late(session: Session) -> None:
     """
     runner = session.runner
     if runner is None or session._run_state.run_done.is_set() or session.state != "idle":
+        return
+    if session._pending or session._run_state.held:
         return
     marker = "" if session._marker_note == MARKER_CLEAN else session._marker_note
     # A remark that waits for a running subagent starts no turn.
@@ -1012,9 +1020,8 @@ async def _check_dirty_edits(
       content of it is checked, and the watch of the decoys escalates it too;
     - the files beyond `COMMAND_EDIT_FILES` (a `log` event names the first).
 
-    Side effects: as `_dirty_look` and `_check_found_changes`. After the changes were
-    checked, the waiting notes start a turn if the session is idle (`_tell_late`). It
-    returns without that when the changed files cannot be found (logged). Never raises.
+    Side effects: as `_dirty_look` and `_check_found_changes`. When the changed files
+    cannot be found, that is logged and nothing is checked. Never raises.
 
     Args:
         session: The session.
@@ -1105,7 +1112,6 @@ async def _check_dirty_edits(
             continue
         kept.append(change)
     await _check_found_changes(session, step, kept, again)
-    await _tell_late(session)
 
 
 async def _note_edit_before(session: Session, step: Step) -> None:
@@ -1174,8 +1180,7 @@ async def _check_tool_edit(
     Not checked either: a file whose text equals the text before, for example after an
     edit that took an earlier edit back. The checkers would get an empty diff.
 
-    Side effects: as `_check_written`. At its end, if the session is idle, the waiting
-    notes start a turn (`_tell_late`). Never raises.
+    Side effects: as `_check_written`. Never raises.
 
     Args:
         session: The session.
@@ -1225,7 +1230,6 @@ async def _check_tool_edit(
             )
     except Exception:
         log.exception("checking an edit after its write failed")
-    await _tell_late(session)
 
 
 async def _check_command_edits(session: Session, step: Step) -> None:
@@ -1271,10 +1275,8 @@ async def _check_command_edits(session: Session, step: Step) -> None:
     Does nothing while `changes.check_command_edits` is off.
 
     Side effects: as `_check_found_changes`; takes the command's entry of
-    `_contents_before` or `_dirty_before`. After the changes were checked, the waiting
-    notes start a turn if the session is idle (`_tell_late`). It returns without that
-    when it has nothing to look at (no entry, or the setting off) and when the changed
-    files cannot be found (logged). Never raises.
+    `_contents_before` or `_dirty_before`. When the changed files cannot be found, that
+    is logged and nothing is checked. Never raises.
 
     Args:
         session: The session.
@@ -1376,4 +1378,3 @@ async def _check_command_edits(session: Session, step: Step) -> None:
             ),
         )
     await _check_found_changes(session, step, files, again)
-    await _tell_late(session)
