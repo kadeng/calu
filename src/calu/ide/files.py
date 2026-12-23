@@ -197,10 +197,11 @@ def has_plain_name(path: str) -> bool:
 
     Returns:
         False for a path with a control character, a backslash, bytes that are not UTF-8,
-        an empty, `.` or `..` segment, or a length above `MAX_PATH_BYTES` (a segment above
-        `MAX_SEGMENT_BYTES`); True otherwise.
+        an empty, `.` or `..` segment, a start that reads as a drive letter (`a:`),
+        or a length above `MAX_PATH_BYTES` (a segment above `MAX_SEGMENT_BYTES`); True
+        otherwise.
     """
-    if not path or "\\" in path:
+    if not path or "\\" in path or _DRIVE.match(path):
         return False
     if any(unicodedata.category(char) in ("Cc", "Cs") for char in path):
         return False

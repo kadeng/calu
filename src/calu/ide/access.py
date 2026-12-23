@@ -346,9 +346,9 @@ class Access:
         Raises:
             RpcError: `NEEDS_PASSWORD` if the login needs a password that is missing or
                 wrong; `NO_DATABASE` if no login is stored, the place file names no usable
-                database, or the database cannot be reached or refuses; `INVALID_PARAMS` if
-                `work` raised `admin.AdminError`. An `RpcError` that `work` raises passes
-                through.
+                database, or the database cannot be reached, refuses or does not answer a
+                statement in time; `INVALID_PARAMS` if `work` raised `admin.AdminError`.
+                An `RpcError` that `work` raises passes through.
         """
         login, typed = await self._login(password)
         return await self._run(login, typed, work, start_local)
@@ -522,8 +522,9 @@ class Access:
             NeedsPassword: If the database refuses a typed password (`calu.logins.refused`,
                 which calls a blank one blank).
             RpcError: `NO_DATABASE` if the database cannot be reached, refuses a stored
-                login (`calu.logins.outdated`) or refuses a statement; `INVALID_PARAMS` if
-                `work` raised `admin.AdminError`.
+                login (`calu.logins.outdated`), refuses a statement or does not answer one in
+                time (`work` raised `TimeoutError`, as `Db` does); `INVALID_PARAMS` if `work`
+                raised `admin.AdminError`.
         """
 
         async def opened() -> psycopg.AsyncConnection:
@@ -568,6 +569,11 @@ class Access:
                     wipe(login)
         except admin.AdminError as error:
             raise RpcError(INVALID_PARAMS, str(error)) from error
+        except TimeoutError as error:
+            log.info("a database request took too long", exc_info=True)
+            raise RpcError(
+                NO_DATABASE, f"the database did not answer in time: {_first_line(error)}"
+            ) from error
         except psycopg.Error as error:
             log.info("a database request failed", exc_info=True)
             raise RpcError(NO_DATABASE, f"the database refused: {_first_line(error)}") from error

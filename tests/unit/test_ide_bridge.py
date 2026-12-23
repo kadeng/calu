@@ -17,11 +17,12 @@ import tempfile
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
 
-from calu import __version__, doctor, logins
+from calu import __version__, doctor, logins, session_requests
 from calu.bus import Bus
 from calu.config import BEDROCK_EU_HAIKU
 from calu.credentials import CredentialStore
@@ -29,6 +30,7 @@ from calu.db import place as db_place
 from calu.db.target import Target
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.ide import presets as ide_presets
+from calu.ide.access import Access
 from calu.ide.database import SEVERAL_SESSIONS
 from calu.model_choice import FIREWORKS_MODEL
 from calu.protocol.schema import protocol_schema
@@ -562,3 +564,64 @@ def test_a_bridge_of_root_for_a_user_works_for_that_user(
     monkeypatch.setattr(asuser, "_active", None)
     monkeypatch.setattr(ide_bridge.getpass, "getuser", lambda: "runner")
     assert ide_bridge._os_user() == "runner"
+
+
+@pytest.mark.parametrize(
+    ("state", "ends_as"),
+    [("pending", "withdrawn"), ("claimed", "failed"), ("started", "started")],
+)
+async def test_a_cancelled_start_is_also_taken_back_from_a_server_that_claimed_it(
+    tmp_path: Path,
+    store: CredentialStore,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    ends_as: str,
+):
+    """A cancel withdraws a pending request and marks a claimed one failed, which makes
+    `calu serve` stop the session. An outcome the server wrote first is left as it is."""
+    row = {"state": "pending"}
+    waiting = anyio.Event()
+
+    async def read(_access: Access, work: Any, *_args: Any) -> Any:
+        return await work(None)
+
+    async def file(_db: Any, _wanted: Any) -> int:
+        return 7
+
+    async def wait_for(_db: Any, _request_id: int, *_waits: Any) -> None:
+        row["state"] = state
+        waiting.set()
+        await anyio.sleep_forever()
+
+    async def withdraw(_db: Any, request_id: int) -> bool:
+        assert request_id == 7
+        if row["state"] != "pending":
+            return False
+        row["state"] = "withdrawn"
+        return True
+
+    async def finish(
+        _db: Any, request_id: int, outcome: str, session_id: str | None = None, message: str = ""
+    ) -> bool:
+        assert (request_id, session_id) == (7, None) and message
+        if row["state"] != "claimed":
+            return False
+        row["state"] = outcome
+        return True
+
+    monkeypatch.setattr(Access, "read", read)
+    for stand_in in (file, wait_for, withdraw, finish):
+        monkeypatch.setattr(session_requests, stand_in.__name__, stand_in)
+    async with bridged(tmp_path, store) as editor:
+
+        async def start() -> None:
+            with pytest.raises(Failed) as taken_back:
+                await editor.request("ide.start", {"kind": "new", "prompt": "work"})
+            assert taken_back.value.code == -32018
+
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(start)
+                await waiting.wait()
+                assert await editor.request("ide.start.cancel") == {"cancelled": 1}
+    assert row["state"] == ends_as

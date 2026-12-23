@@ -119,6 +119,26 @@ def kind_of(mode: int) -> str:
     return "device"
 
 
+def is_absent(path: Path) -> bool:
+    """Say whether nothing is at a path.
+
+    Args:
+        path: The absolute path; links on the way are followed, a link at the path itself
+            is not.
+
+    Returns:
+        True only if the operating system says that the path does not exist. False also if
+        it refuses to look, for example because of a denied permission: a file may be there.
+    """
+    try:
+        path.lstat()
+    except FileNotFoundError, NotADirectoryError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def signature(status: os.stat_result) -> Signature:
     """Take the signature of a file from its status.
 
@@ -213,6 +233,19 @@ class Place:
             with contextlib.suppress(OSError):
                 os.close(descriptor)
         self.owned = []
+
+    def keep_parent(self) -> None:
+        """Close every descriptor this place opened except `parent`.
+
+        Side effect: `chain` is emptied, because its descriptors are closed; `prune` and
+        `remove_created` do nothing afterwards.
+        """
+        for descriptor in self.owned:
+            if descriptor != self.parent:
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
+        self.owned = [descriptor for descriptor in self.owned if descriptor == self.parent]
+        self.chain = []
 
     def remove_created(self) -> None:
         """Remove the directories this resolution created, if they are empty.
@@ -564,15 +597,21 @@ class Tree:
 
         Returns:
             "missing" (also when a directory on the way does not exist, or is a link or
-            another non-directory), or a value of `kind_of`.
+            another non-directory); "unreadable" if the operating system refuses to look,
+            for example because of a denied permission, so that a file may still be there;
+            or a value of `kind_of`.
         """
         try:
             with self._placed(path) as place:
                 if place.parent < 0:
                     return "missing"
                 status = os.stat(place.name, dir_fd=place.parent, follow_symlinks=False)
-        except OSError, RpcError:
+        except FileNotFoundError, NotADirectoryError:
             return "missing"
+        except OSError:
+            return "unreadable"
+        except RpcError as error:
+            return "unreadable" if error.code == IO_ERROR else "missing"
         return kind_of(status.st_mode)
 
     def read(self, path: str, offset: int, length: int) -> dict[str, Any]:
@@ -942,7 +981,8 @@ class Tree:
             The listing: the paths git lists (or the walk finds), without the excluded ones.
             In the "all" scope a tracked file that was deleted is still listed; in the dirty
             scope such files are in `missing` instead. `missing` also holds the selected
-            paths at which nothing is.
+            paths at which nothing is. A path the operating system refuses to look at is
+            not in `missing`, because a file may be there.
 
         Raises:
             RpcError: `NO_MANIFEST` with `data.reason`: "git" if a git call failed,
@@ -983,10 +1023,10 @@ class Tree:
         excluded = self.excluded
         paths = [path for path in paths if not is_excluded(path, excluded)]
         there: list[str] = []
-        missing = [path for path in selected if not os.path.lexists(self.root / path)]
+        missing = [path for path in selected if is_absent(self.root / path)]
         if scope == "dirty":
             for path in paths:
-                (there if os.path.lexists(self.root / path) else missing).append(path)
+                (missing if is_absent(self.root / path) else there).append(path)
             paths = there
         return Listing(head=head, git=git, paths=paths, missing=sorted(set(missing)))
 
@@ -1031,7 +1071,9 @@ class Tree:
                     if len(directories) >= MAX_OPEN_DIRECTORIES:
                         self._close_all(directories)
                     try:
-                        directories[directory] = self.place(path)
+                        opened = self.place(path)
+                        opened.keep_parent()
+                        directories[directory] = opened
                     except RpcError:
                         directories[directory] = None
                 place = directories[directory]

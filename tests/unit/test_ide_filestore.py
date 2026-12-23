@@ -6,6 +6,7 @@ comparison with the base, and what is left behind after a failure.
 
 import hashlib
 import os
+import resource
 import socket
 import subprocess
 from collections.abc import Iterator
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 
 from calu.acp.peer import RpcError
-from calu.ide import files
+from calu.ide import files, filestore
 from calu.ide.files import HashCache, clean_path
 from calu.ide.filestore import MISSING, Tree, check_base
 
@@ -562,3 +563,90 @@ def test_the_case_rule_of_the_file_system_is_probed_without_writing(root: Path, 
     sensitive = tree.case_sensitive()
     assert sorted(p.name for p in root.iterdir()) == before
     assert sensitive is not (root / "rEADME.MD").exists()
+
+
+def test_a_file_named_like_a_drive_letter_is_skipped(root: Path, tree: Tree):
+    (root / "src").mkdir()
+    for name in ("a:notes.txt", "ab:c.txt", "src/a:b.txt"):
+        (root / name).write_bytes(b"x")
+    described, skipped, _signatures = tree.describe(tree.listing().paths, False)
+    assert sorted(entry["path"] for entry in described) == ["ab:c.txt", "src/a:b.txt"]
+    assert skipped == [{"path": "a:notes.txt", "reason": "unsupported-name"}]
+
+
+def test_many_deep_directories_are_described_with_few_descriptors(root: Path, tree: Tree):
+    """A call keeps one descriptor per directory, not one per segment of its path."""
+    paths = [
+        f"mod/src/main/java/org/example/app/p{number}/{name}"
+        for number in range(filestore.MAX_OPEN_DIRECTORIES + 20)
+        for name in ("A.java", "B.java", "sub/C.java")
+    ]
+    paths += ["mod/src/top.txt", "gone/deep/x.txt", "root.txt"]
+    for path in paths:
+        if not path.startswith("gone"):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(path.encode())
+    before = len(os.listdir("/proc/self/fd"))
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    limit = max(map(int, os.listdir("/proc/self/fd"))) + filestore.MAX_OPEN_DIRECTORIES + 30
+    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+    try:
+        described, skipped, _signatures = tree.describe(paths, False)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+    assert skipped == []
+    assert {entry["path"]: entry["sha256"] for entry in described} == {
+        path: sha(path.encode()) for path in paths if path != "gone/deep/x.txt"
+    }
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every directory")
+def test_a_file_in_a_directory_that_cannot_be_read_is_not_missing(root: Path, tree: Tree):
+    (root / "mod" / "src").mkdir(parents=True)
+    (root / "mod" / "src" / "a.py").write_bytes(b"a")
+    (root / "link").symlink_to("mod")
+    assert tree.kind("mod/src/a.py") == "file"
+    assert tree.kind("mod/src/gone.py") == "missing"
+    assert tree.kind("no/such/a.py") == "missing"
+    assert tree.kind("mod/src/a.py/below") == "missing"
+    assert tree.kind("link/src/a.py") == "missing"
+    try:
+        for mode in (0o000, 0o400):  # neither opened nor searched; opened but not searched
+            (root / "mod" / "src").chmod(mode)
+            assert tree.kind("mod/src/a.py") == "unreadable"
+            assert tree.kind("mod/gone.py") == "missing"
+    finally:
+        (root / "mod" / "src").chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every directory")
+@pytest.mark.parametrize("mode", [0o000, 0o400])
+@pytest.mark.parametrize("with_git", [True, False])
+def test_a_manifest_calls_only_absent_files_missing(
+    root: Path, tree: Tree, with_git: bool, mode: int
+):
+    locked = root / "locked"
+    locked.mkdir()
+    (locked / "kept.txt").write_bytes(b"kept")
+    (root / "deleted.txt").write_bytes(b"deleted")
+    if with_git:
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", ".")
+        git(root, "commit", "-q", "-m", "first")
+    (root / "deleted.txt").unlink()
+    selected = ["deleted.txt", "locked/kept.txt", "root.txt/below", "never/there.txt"]
+    (root / "root.txt").write_bytes(b"a file")
+    locked.chmod(mode)
+    try:
+        assert tree.listing("all", selected).missing == [
+            "deleted.txt",
+            "never/there.txt",
+            "root.txt/below",
+        ]
+        if with_git:
+            assert tree.listing("dirty").missing == ["deleted.txt"]
+    finally:
+        locked.chmod(0o755)
+    (locked / "kept.txt").unlink()
+    assert "locked/kept.txt" in tree.listing("all", selected).missing

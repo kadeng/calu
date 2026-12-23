@@ -1020,8 +1020,8 @@ class Bridge:
         Side effects: writes a `session_requests` row for this host and OS user, and for
         the workspace or the directory the request names, and waits for its outcome; sets
         the session's name if one was given; mints a client token; detaches from the session
-        attached before. `_request_session` says when the row is withdrawn, and when a
-        session starts although nobody waits for it any more.
+        attached before. `_request_session` says when the row is withdrawn, and what
+        becomes of the session if nobody waits for it any more.
 
         Args:
             params: `kind` ("new", "resume" or "fork"; default "new"), `claude_session_id`
@@ -1096,10 +1096,13 @@ class Bridge:
         session's name if one is given; mints a client token; detaches from the session
         attached before. The row is withdrawn if no server claims it in time, and if the
         editor goes away or sends `ide.start.cancel` before a server claimed it. A claimed
-        request cannot be withdrawn: the server still starts its session, which then runs
-        with nobody attached. Holds `_attaching` from the filing of the request to the
-        end of the attach, so `ide.attach` and `ide.detach` wait during the whole wait for the
-        server. `ide.start.cancel` does not take that lock and ends the wait.
+        request cannot be withdrawn. If the editor goes away or cancels then, the request is
+        marked failed, and the server stops the session it was starting. The session runs on
+        with nobody attached if the server has already recorded "started", or if marking the
+        request fails or takes more than 5 seconds, which is not reported. Holds `_attaching`
+        from the filing of the request to the end of the attach, so `ide.attach` and
+        `ide.detach` wait during the whole wait for the server. `ide.start.cancel` does not
+        take that lock and ends the wait.
 
         Args:
             wanted: The request.
@@ -1147,11 +1150,14 @@ class Bridge:
                     self._start_waits.remove(waiting)
             except anyio.get_cancelled_exc_class():
                 # The editor went away or cancelled: take the request back, so that a server
-                # does not start a session nobody waits for. This has no effect on a request
-                # that a server has already claimed.
+                # does not start a session nobody waits for. If a server has claimed it, mark
+                # it failed: `calu serve` stops a session whose start it cannot record.
                 with anyio.CancelScope(shield=True), anyio.move_on_after(5):
                     with contextlib.suppress(Exception):
-                        await session_requests.withdraw(db, request_id)
+                        if not await session_requests.withdraw(db, request_id):
+                            await session_requests.finish(
+                                db, request_id, "failed", message="the requester took it back"
+                            )
                 raise
             except session_requests.NoServer:
                 raise RpcError(
@@ -1199,8 +1205,10 @@ class Bridge:
 
         - No server has claimed the `session_requests` row: the row is withdrawn, and no
           session starts.
-        - A server has claimed it: the row can no longer be withdrawn. The server goes on with
-          the start, and the session then runs with nobody attached (`calu sessions` lists it).
+        - A server has claimed it: the row is marked failed, and the server stops the session
+          it was starting.
+        - The server has recorded "started", but the wait is still reading the row: the row
+          stays as it is, and the session runs with nobody attached (`calu sessions` lists it).
         - The wait has already returned the server's outcome: the request is no longer counted
           here and is not affected. After a successful start it names the session if a name was
           given, mints a token and attaches.

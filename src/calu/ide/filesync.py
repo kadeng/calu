@@ -976,10 +976,11 @@ class FileSync:
         Side effects: holds the write lock; one listing, one `lstat` per file, and a read
         of every file whose signature changed. A changed file whose content is the known
         one is not reported. A file that the scan no longer finds, whether it is deleted or
-        still listed, is reported as deleted only if nothing is at its path any more. A
-        listed path that is skipped now, and was not skipped for the same reason at the scan
-        before, is reported in `skipped`. The editor
-        can then list it at once, without waiting for its next full comparison. Examples:
+        still listed, is reported as deleted only if nothing is at its path any more. A file
+        whose path cannot be looked at now keeps its last known state, so that a later scan
+        reports what became of it. A listed path that is skipped now, and was not skipped
+        for the same reason at the scan before, is reported in `skipped`. The editor can
+        then list it at once, without waiting for its next full comparison. Examples:
 
         - a new file above the size limit
         - a file that grew above the size limit
@@ -1031,6 +1032,8 @@ class FileSync:
                     lambda: {path: tree.kind(path) for path in gone}
                 )
                 for path in gone:
+                    if kinds[path] == "unreadable":
+                        continue
                     _signature, digest = self._known.pop(path)
                     if kinds[path] == "missing":
                         tree.cache.forget(path)

@@ -453,3 +453,13 @@ def test_the_capabilities_name_what_the_specification_defines():
         "git",
     )
     assert [files.PATH_REFUSED, files.NO_MANIFEST] == [-32030, -32039]
+
+
+def test_a_name_that_starts_like_a_drive_letter_cannot_be_named():
+    """`clean_path` refuses such a path, so a listing must not offer it."""
+    for name in ("a:notes.txt", "Z:/b.txt"):
+        assert not has_plain_name(name)
+        assert reason_of(name) == "outside"
+    for name in ("src/a:b.txt", "ab:c.txt", "1:c.txt"):
+        assert has_plain_name(name)
+        assert clean_path(name) == name

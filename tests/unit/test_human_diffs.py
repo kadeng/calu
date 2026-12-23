@@ -320,3 +320,29 @@ def test_claude_writes_into_the_directory_meet_a_built_in_rule(tmp_path: Path):
     assert marker in asks("Bash", command)
     assert marker not in asks("Write", {"file_path": "agent/notes.md", "content": "x"})
     assert marker not in asks("Read", {"file_path": inside["file_path"]})
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("x = 1\n\x0c\ny = 1\nz = 1\n", "x = 1\n\x0c\ny = 1\nz = 2\n"),
+        ("s = 'a\u2028b'\nz = 1\n", "s = 'a\u2028b'\nz = 2\n"),
+        ("s = 'a\rb'\nz = 1\n", "s = 'a\rb'\nz = 2\n"),
+        ("a\x0cb\nlast\x0c", "a\x0cb\nend\x85of"),
+    ],
+    ids=["form-feed-line", "line-separator", "lone-carriage-return", "no-last-newline"],
+)
+def test_only_a_newline_ends_a_line_of_the_diff(tmp_path: Path, before: str, after: str):
+    """Characters that `str.splitlines` also splits at stay inside their line, and git turns
+    the old text into exactly the new one with the recorded diff."""
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "a.txt").write_bytes(before.encode())
+    git(project, "init", "-q")
+    file = human_diffs.record(project, "d", saved("a.txt", before, after))
+    assert file is not None
+    assert file.read_bytes().count(b"No newline at end of file") == (
+        0 if before.endswith("\n") else 2
+    )
+    git(project, "apply", str(file))
+    assert (project / "a.txt").read_bytes() == after.encode()
