@@ -153,7 +153,7 @@ async def test_root_without_a_named_user_starts_no_session(
         check=False,
     )
     assert done.returncode == 1
-    assert "say which user Claude Code runs as" in done.stderr
+    assert "say which user the agent runs as" in done.stderr
     assert (project / "greeter.py").read_text() == GREETER
 
 

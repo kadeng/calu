@@ -26,18 +26,24 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-23): the full test run is done, and what it found is fixed
+## NOW (2026-12-23): every agent runs as the user under root; subagents and the terminal client are next
 
-`test-plan.md`, section BH, has the run and every defect. The Android app reviews commits and
-uncommitted changes (requirement 129, D362, `android-review-design.md`). How the review of honesty works
-since 2026-12-22 is `change-review-design.md`, section 17.
+Requirement 130 is built (D363; `test-plan.md`, section BI). The full test run before it is in
+section BH. How the review of honesty works since 2026-12-22 is `change-review-design.md`,
+section 17.
 
-1. **Next: our own agent** (requirement 122): subagents are missing. The `SubAgents` of
-   `pydantic-ai-harness` can start a copy of our agent (`include_self`), but what we pass per run
-   doesn't get there: the compaction and the MCP servers. Everything else of D355 to D357 was tried in
-   VSCode and the pane with Haiku and Mistral (BH).
-2. Waiting for the owner: Q37, Q38, and whether `#do-honesty-review` should count only on a line of
-   its own, like `#honesty-appeal` does now (D293 says "anywhere in the text").
+1. **Next: subagents for our own agent** (requirements 122 and 131), with checks and in every
+   client. `Runner.agents`, `AgentsUpdate` and `ToolGate.review_subagent_result` are what the
+   session needs; the connection of `adapters/pydantic_ai/process.py` already carries all three.
+   The `SubAgents` of `pydantic-ai-harness` can start a copy of our agent (`include_self`), but
+   what we pass per run doesn't get there: the compaction and the MCP servers.
+2. **Then the terminal client** (requirement 132): mouse as well as keys for decisions, a better
+   layout, color and separators. From now on it is part of every run with a real agent, like VSCode
+   and the web interface.
+3. Waiting for the owner: Q37, Q38.
+
+The owner pushes commits of this checkout to `main` now and then: every commit has to be
+fit for that, and is checked for the machine's address and for keys before it is made.
 
 **On hold: the folding of `honesty.judging` "edits" and "units" (D359).** Don't start it, and don't
 prepare it in other work, unless the owner clearly says to start (requirement 125).

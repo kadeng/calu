@@ -99,7 +99,7 @@ from calu import (
     temp_rules,
 )
 from calu import keys as db_keys
-from calu.acp import serve_acp
+from calu.acp.serve import serve_acp
 from calu.arc import cli as arc_cli
 from calu.arc.model import ArcError
 from calu.attach import attach, unreachable
@@ -3183,7 +3183,7 @@ def _run_as(args: argparse.Namespace, prepare: bool = True) -> RunAs | None:
     if args.user is None:
         if root:
             raise CliError(
-                "calu runs as root, so say which user Claude Code runs as: --user NAME, or "
+                "calu runs as root, so say which user the agent runs as: --user NAME, or "
                 "--user UID[:GID] for a user without a name or home directory on this "
                 "machine (as in a container); root itself only as --user root"
             )
@@ -3200,7 +3200,7 @@ def _run_as(args: argparse.Namespace, prepare: bool = True) -> RunAs | None:
             )
         if not root:
             raise CliError(
-                "--user needs calu to run as root: only root can start Claude Code as another user"
+                "--user needs calu to run as root: only root can start an agent as another user"
             )
         if prepare:
             asuser.prepare(run_as)
@@ -3229,7 +3229,7 @@ def _run_again_through_sudo(args: argparse.Namespace) -> None:
             sudo cannot be executed.
     """
     if args.user is not None:
-        raise CliError("--sudo runs Claude Code as you; it takes no --user")
+        raise CliError("--sudo runs the agent as you; it takes no --user")
     executable = Path(sys.executable).parent / "calu"
     problems = asuser.writable_by_others(
         [executable, Path(sys.executable), Path(asuser.__file__).parent]
@@ -8437,15 +8437,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--user",
         metavar="NAME|UID[:GID]",
-        help="as root: the user Claude Code runs as, and whose rights calu's own work in the "
+        help="as root: the user the agent runs as, and whose rights calu's own work in the "
         "project has. A number is a uid without a name or home directory on this machine "
-        "(calu gives Claude Code a state directory); root itself only when named",
+        "(calu gives the agent a home directory); root itself only when named",
     )
     p.add_argument(
         "--sudo",
         action="store_true",
         help="started as an ordinary user who has sudo: run calu again as root through sudo, "
-        "with Claude Code as you. Needs an installation only root can change",
+        "with the agent as you. Needs an installation only root can change",
     )
     p.add_argument("--from-sudo", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--secure", action="store_true", help=SECURE_HELP)
@@ -8479,15 +8479,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--user",
         metavar="NAME|UID[:GID]",
-        help="as root: the user Claude Code runs as, and whose rights calu's own work in the "
+        help="as root: the user the agent runs as, and whose rights calu's own work in the "
         "project has. A number is a uid without a name or home directory on this machine "
-        "(calu gives Claude Code a state directory); root itself only when named",
+        "(calu gives the agent a home directory); root itself only when named",
     )
     p.add_argument(
         "--sudo",
         action="store_true",
         help="started as an ordinary user who has sudo: run calu again as root through sudo, "
-        "with Claude Code as you. Needs an installation only root can change",
+        "with the agent as you. Needs an installation only root can change",
     )
     p.add_argument("--from-sudo", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--secure", action="store_true", help=SECURE_HELP)
@@ -8799,7 +8799,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--user",
         metavar="NAME|UID[:GID]",
-        help="as root: also check what Claude Code would find as this user (its home "
+        help="as root: also check what an agent would find as this user (its home "
         "directory, its settings, the sandbox, calu's installation)",
     )
     p.add_argument(
@@ -9219,7 +9219,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument(
         "--user",
         metavar="NAME",
-        help="also an unprivileged user for Claude Code (default: root only)",
+        help="also an unprivileged user for the agent (default: root only)",
     )
     q.add_argument("--uid", type=int, help="its uid (default: the folder's owner, or yours)")
     q.add_argument("--gid", type=int, help="its gid (default: as the uid)")
@@ -9250,7 +9250,7 @@ def build_parser() -> argparse.ArgumentParser:
         help='calu serve in the container\'s tmux session "calu": start, --status, --stop',
     )
     q.add_argument("name", help="the container")
-    q.add_argument("--user", metavar="USER", help="the user Claude Code runs as (start)")
+    q.add_argument("--user", metavar="USER", help="the user the agent runs as (start)")
     q.add_argument("--projects", metavar="DIR", help="the projects directory (start)")
     serve_choice = q.add_mutually_exclusive_group()
     serve_choice.add_argument("--status", action="store_true", help="what the session holds")

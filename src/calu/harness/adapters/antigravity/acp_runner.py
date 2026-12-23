@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Literal, NoReturn
 
 import anyio
-from anyio.abc import ByteReceiveStream, Process
+from anyio.abc import Process
 
 from calu import asuser
 from calu.acp.peer import Peer
@@ -61,6 +61,7 @@ from calu.harness.api.runner import (
     refuse_hidden_names,
 )
 from calu.harness.api.tools import ToolKind
+from calu.harness.stdio import StdioChild
 from calu.paths import INSIDE_SESSION_ENV
 from calu.protocol.messages import (
     AgentInfo,
@@ -90,7 +91,6 @@ ANTIGRAVITY_CAPABILITIES = Capabilities(
     images=True,
     partial_text=True,
     thinking=True,
-    run_as_user=True,
 )
 """Baseline capabilities of `AntigravityRunner`. The models are known once a session is open."""
 
@@ -103,9 +103,6 @@ CHECKER_KEY = "ANTHROPIC_API_KEY"
 AGY_KEEP = ("AGY_*", "ANTIGRAVITY_*", "CALU_AGY_HOOK_*", INSIDE_SESSION_ENV)
 """The variables `agy` keeps as another user, besides `calu.launch.BASE_KEEP`: its own
 settings, and what calu sets for it and its hook command."""
-
-STDERR_LINES = 20
-"""How many of the last lines `agy` wrote to stderr are named when it ends by itself."""
 
 _CHILD_ID = re.compile(r'"conversationId"\s*:\s*"([^"]+)"')
 """Where the result of the tool that starts a subagent names the subagent's conversation."""
@@ -181,43 +178,6 @@ def _blocks(text: str, images: Sequence[ChatImage]) -> list[dict[str, Any]]:
     ]
 
 
-class _LineReader:
-    """Reads the lines of a child's output stream that hold something."""
-
-    def __init__(self, stream: ByteReceiveStream) -> None:
-        """Create a reader over `stream`.
-
-        Args:
-            stream: Child process byte stream.
-        """
-        self._stream = stream
-        self._buf = bytearray()
-
-    async def read_line(self) -> str:
-        """Read the next line that is not blank.
-
-        A blank line is skipped, because "" means the end of the stream to the callers
-        (`calu.acp.peer.ReadLine`).
-
-        Returns:
-            The line without its newline; "" at the end of the stream.
-        """
-        while True:
-            end = self._buf.find(b"\n")
-            if end != -1:
-                line = self._buf[:end].decode("utf-8", errors="replace").rstrip()
-                del self._buf[: end + 1]
-                if line:
-                    return line
-                continue
-            try:
-                self._buf.extend(await self._stream.receive(65536))
-            except anyio.EndOfStream, anyio.ClosedResourceError:
-                rest = self._buf.decode("utf-8", errors="replace").rstrip()
-                self._buf.clear()
-                return rest
-
-
 class AntigravityRunner:
     """`Runner` implementation driving `agy acp`, with a hook and ACP's strict mode as gates."""
 
@@ -261,8 +221,7 @@ class AntigravityRunner:
         self._sink: EventSink
         self._peer: Peer
         self._tasks: anyio.abc.TaskGroup
-        self._proc: Process | None = None
-        self._stderr: deque[str] = deque(maxlen=STDERR_LINES)
+        self._child: StdioChild | None = None
 
         self._turns: deque[tuple[str, Literal["user", "system"], Sequence[ChatImage]]] = deque()
         self._notes: dict[str, list[tuple[str, bool]]] = {}
@@ -346,36 +305,23 @@ class AntigravityRunner:
                 self._tasks = tasks
                 tasks.start_soon(hooks.serve)
                 await hooks.wait_ready()
-                proc = self._proc = await self._start_process(hooks.env())
-                assert proc.stdin is not None and proc.stdout is not None
-                assert proc.stderr is not None
-                stdin = proc.stdin
-
-                async def write_line(line: str) -> None:
-                    """Write one JSON-RPC line to `agy acp`'s stdin.
-
-                    Args:
-                        line: Serialized JSON-RPC line without trailing newline.
-                    """
-                    await stdin.send((line + "\n").encode("utf-8"))
-
-                reader = _LineReader(proc.stdout)
-                peer = self._peer = Peer(reader.read_line, write_line, self._on_acp_inbound)
-                tasks.start_soon(peer.serve)
-                tasks.start_soon(self._keep_stderr, proc.stderr)
+                process = await self._start_process(hooks.env())
+                child = self._child = StdioChild(process, "Antigravity CLI", self._on_acp_inbound)
+                self._peer = child.peer
+                tasks.start_soon(child.serve)
                 tasks.start_soon(self._report_updates)
                 try:
                     try:
                         await self._open(resume_id, fork)
                     except ConnectionError:
-                        raise self._ended_by_itself() from None
+                        raise child.ended_by_itself() from None
                     self._ready.set()
                     await self._turn_loop()
                     if not self._stopped:
-                        raise self._ended_by_itself()
+                        raise child.ended_by_itself()
                 finally:
                     with anyio.CancelScope(shield=True):
-                        await self._end_process(proc)
+                        await child.end()
                     tasks.cancel_scope.cancel()
         except* Exception as group:
             if len(group.exceptions) == 1:
@@ -418,28 +364,6 @@ class AntigravityRunner:
             return await anyio.open_process(argv, cwd=self._workspace, **started)
         except OSError as exc:
             raise StartRefused(f"could not start Antigravity CLI ({argv[0]}): {exc}") from exc
-
-    async def _keep_stderr(self, stream: ByteReceiveStream) -> None:
-        """Read the child's stderr so that its pipe never fills, and keep the last lines.
-
-        Args:
-            stream: Child stderr byte stream.
-        """
-        reader = _LineReader(stream)
-        while line := await reader.read_line():
-            self._stderr.append(line)
-            log.debug("agy stderr: %s", line)
-
-    def _ended_by_itself(self) -> RuntimeError:
-        """Word the error for an `agy` that is gone although nobody stopped it.
-
-        Returns:
-            The error, with what the program last wrote to stderr.
-        """
-        said = "\n".join(self._stderr)
-        return RuntimeError(
-            "Antigravity CLI ended by itself" + (f". It last said:\n{said}" if said else "")
-        )
 
     async def _open(self, resume_id: str | None, fork: Fork | None) -> None:
         """Do the ACP handshake and open, resume or fork the conversation.
@@ -516,26 +440,6 @@ class AntigravityRunner:
             except Exception as exc:
                 said = f"Antigravity CLI refused {name} {value!r} and keeps its own: {exc}"
                 await self._emit(Log(level="warning", message=said))
-
-    async def _end_process(self, proc: Process) -> None:
-        """Close the child's stdin, and stop it if it does not end within three seconds.
-
-        Args:
-            proc: The child process.
-        """
-        if proc.stdin is not None:
-            try:
-                await proc.stdin.aclose()
-            except OSError:
-                pass
-        for stop, patience in ((proc.terminate, 3.0), (proc.kill, 2.0)):
-            with anyio.move_on_after(patience):
-                await proc.wait()
-                return
-            try:
-                stop()
-            except ProcessLookupError:
-                return
 
     # ------------------------------------------------------------------ Turns
 
@@ -983,8 +887,8 @@ class AntigravityRunner:
         self._stopped = True
         await self.interrupt()
         self._wake.set()
-        if self._proc is not None:
-            await self._end_process(self._proc)
+        if self._child is not None:
+            await self._child.end()
 
     async def side_question(
         self, question: str, history: Sequence[tuple[str, str]] = ()

@@ -18,7 +18,9 @@ With `FAKECALU_SCRIPT=<file>` every session plays that script instead (JSON as
 steps, such as a command whose `"writes"` create files in the project.
 
 With `FAKECALU_AGENTS=real` only the checker models are fake, and each session runs on the
-agent that the settings or `--harness` name.
+agent that the settings or `--harness` name. If `FAKECALU_PLAYED=<file>` is set too, the
+process of calu's own agent plays that script
+(`test-scenarios/harness/pydantic_ai/played_agent.py`; only from the checkout).
 
 `--sudo` is not passed on to a fake: calu's `--sudo` runs the `calu` of its installation
 again. The same command line is `sudo fakecalu serve --user "$USER" --from-sudo`, which is what
@@ -42,6 +44,7 @@ import fake_server  # uitest/fake_server.py: the scenarios and their runner
 import calu.cli
 from calu.harness.adapters.fake.harness import FakeHarness
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
+from calu.harness.adapters.pydantic_ai import harness, process
 from calu.harness.api import SessionSpec
 from calu.run import run_session
 from calu.serve import serve
@@ -53,6 +56,15 @@ SCRIPT_ENV = "FAKECALU_SCRIPT"
 
 AGENTS_ENV = "FAKECALU_AGENTS"
 """Environment variable that keeps the real agents when it is "real"."""
+
+
+PLAYED_ENV = "FAKECALU_PLAYED"
+"""Environment variable that names the script of calu's own agent."""
+
+PLAYED_AGENT = (
+    Path(__file__).resolve().parents[2] / "test-scenarios/harness/pydantic_ai/played_agent.py"
+)
+"""The process of calu's own agent with a played model."""
 
 
 def make_runner(spec: SessionSpec) -> FakeRunner:
@@ -75,12 +87,15 @@ def main() -> int:
     """Run `calu` with the scripted runner and the fake checker models.
 
     Side effect: replaces `calu.cli.serve_sessions` and `calu.cli.run_session` for this
-    process.
+    process, and with `PLAYED_ENV` the command of calu's own agent.
 
     Returns:
         The exit code of `calu.cli.main`.
     """
     scripted = None if os.environ.get(AGENTS_ENV) == "real" else FakeHarness(make_runner)
+    if script := os.environ.get(PLAYED_ENV):
+        command = (sys.executable, "-I", str(PLAYED_AGENT), script)
+        harness.AgentProcess = functools.partial(process.AgentProcess, command=command)  # type: ignore[misc]
     fakes = {"harness": scripted, "checker_models": fake_models()}
     calu.cli.serve_sessions = functools.partial(serve, **fakes)
     calu.cli.run_session = functools.partial(run_session, **fakes)

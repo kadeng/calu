@@ -245,7 +245,7 @@ def test_without_root_only_the_own_user_can_be_named():
 
 def test_as_root_the_user_must_be_named(monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    with pytest.raises(CliError, match="say which user Claude Code runs as"):
+    with pytest.raises(CliError, match="say which user the agent runs as"):
         _run_as(options())
     # Root itself, when named: one user, as without the option.
     assert _run_as(options("--user", "0")) is None

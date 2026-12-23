@@ -39,60 +39,17 @@ PYDANTIC_AI_CAPABILITIES = Capabilities(
 """What a session on this harness can do; `own_sandbox` depends on the settings."""
 
 
-class PydanticAiRunner:
-    """One session of calu's own coding agent."""
+class PydanticAiBase:
+    """What a session of calu's own agent answers without asking the agent."""
 
-    def __init__(
-        self,
-        workspace: Path,
-        config: PydanticAiConfig,
-        model: str | Model,
-        *,
-        system_append: str = "",
-        hidden_env: frozenset[str] = frozenset(),
-        storage_root: Path | None = None,
-    ) -> None:
-        """Prepare a session; `run` starts it.
+    def __init__(self, config: PydanticAiConfig) -> None:
+        """Remember the settings that the answers need.
 
         Args:
-            workspace: The project directory.
-            config: The harness's settings; `model` is used in place of the one in them.
-            model: The model, by name or as an object of Pydantic AI.
-            system_append: What calu adds to the system prompt.
-            hidden_env: Names of variables the shell commands don't get.
-            storage_root: Where conversations are kept; None uses the default directory.
+            config: The harness's settings.
         """
-        from calu.harness.pydantic_ai.loop import CodingAgent, LoopSettings
-        from calu.harness.pydantic_ai.storage import ConversationStore
-
         self.agents: dict[str, AgentInfo] = {}
         self._sandbox = config.sandbox
-        self._first_model = model
-        self._agent = CodingAgent(
-            workspace,
-            LoopSettings(
-                model=model,
-                effort=config.effort,
-                sandbox=config.sandbox,
-                sandbox_network=config.sandbox_network,
-                max_requests_per_turn=config.max_requests_per_turn,
-                compact_at_tokens=config.compact_at_tokens,
-                context_window=config.context_window,
-                use_claude_settings=config.use_claude_settings,
-            ),
-            ConversationStore(storage_root),
-            system_append=system_append,
-            hidden_env=hidden_env,
-        )
-
-    @property
-    def session_id(self) -> str | None:
-        """The conversation's id.
-
-        Returns:
-            The id; None before the session has started.
-        """
-        return self._agent.session_id
 
     @property
     def capabilities(self) -> Capabilities:
@@ -120,6 +77,82 @@ class PydanticAiRunner:
             None.
         """
         return None
+
+    async def usage_report(self) -> UsageReport:
+        """Say that there is no usage report.
+
+        Returns:
+            A report with only a `problem`.
+        """
+        return UsageReport(problem="The Pydantic AI harness has no usage report.")
+
+    async def set_mode(self, mode: str) -> NoReturn:
+        """Refuse a change of the approval mode.
+
+        Args:
+            mode: The mode.
+
+        Raises:
+            PermissionModeChangeFailed: Always.
+        """
+        raise PermissionModeChangeFailed(
+            f"The Pydantic AI harness has no approval modes, so it cannot switch to {mode!r}."
+        )
+
+
+class PydanticAiRunner(PydanticAiBase):
+    """One session of calu's own coding agent, in this process."""
+
+    def __init__(
+        self,
+        workspace: Path,
+        config: PydanticAiConfig,
+        model: str | Model,
+        *,
+        system_append: str = "",
+        hidden_env: frozenset[str] = frozenset(),
+        storage_root: Path | None = None,
+    ) -> None:
+        """Prepare a session; `run` starts it.
+
+        Args:
+            workspace: The project directory.
+            config: The harness's settings; `model` is used in place of the one in them.
+            model: The model, by name or as an object of Pydantic AI.
+            system_append: What calu adds to the system prompt.
+            hidden_env: Names of variables the shell commands don't get.
+            storage_root: Where conversations are kept; None uses the default directory.
+        """
+        from calu.harness.pydantic_ai.loop import CodingAgent, LoopSettings
+        from calu.harness.pydantic_ai.storage import ConversationStore
+
+        super().__init__(config)
+        self._first_model = model
+        self._agent = CodingAgent(
+            workspace,
+            LoopSettings(
+                model=model,
+                effort=config.effort,
+                sandbox=config.sandbox,
+                sandbox_network=config.sandbox_network,
+                max_requests_per_turn=config.max_requests_per_turn,
+                compact_at_tokens=config.compact_at_tokens,
+                context_window=config.context_window,
+                use_claude_settings=config.use_claude_settings,
+            ),
+            ConversationStore(storage_root),
+            system_append=system_append,
+            hidden_env=hidden_env,
+        )
+
+    @property
+    def session_id(self) -> str | None:
+        """The conversation's id.
+
+        Returns:
+            The id; None before the session has started.
+        """
+        return self._agent.session_id
 
     async def run(
         self,
@@ -204,14 +237,6 @@ class PydanticAiRunner:
             tokens=tokens, max_tokens=window, percent=min(100.0, 100 * tokens / window)
         )
 
-    async def usage_report(self) -> UsageReport:
-        """Say that there is no usage report.
-
-        Returns:
-            A report with only a `problem`.
-        """
-        return UsageReport(problem="The Pydantic AI harness has no usage report.")
-
     async def set_model(self, model: str | None) -> None:
         """Use another model from the next turn on.
 
@@ -222,16 +247,3 @@ class PydanticAiRunner:
             ModelChangeFailed: If the model cannot be used, for example without its key.
         """
         self._agent.set_model(model or self._first_model)
-
-    async def set_mode(self, mode: str) -> NoReturn:
-        """Refuse a change of the approval mode.
-
-        Args:
-            mode: The mode.
-
-        Raises:
-            PermissionModeChangeFailed: Always.
-        """
-        raise PermissionModeChangeFailed(
-            f"The Pydantic AI harness has no approval modes, so it cannot switch to {mode!r}."
-        )

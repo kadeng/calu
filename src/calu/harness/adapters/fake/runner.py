@@ -164,7 +164,6 @@ FAKE_CAPABILITIES = Capabilities(
     thinking=True,
     foreign_conversations=False,
     code_questions=False,
-    run_as_user=True,
     own_sandbox=False,
     slash_commands=("/compact", "/clear", "/context", "/cost"),
 )

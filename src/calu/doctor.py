@@ -532,7 +532,7 @@ def user_findings(run_as: RunAs, state_root: Path = asuser.STATE_ROOT) -> list[F
         user = Finding(
             "session user",
             True,
-            f"{who} ({identity}); Claude Code's home is {home}"
+            f"{who} ({identity}); the agent's home is {home}"
             + ("" if exists else ", which calu creates at the first run"),
         )
     else:
@@ -540,7 +540,7 @@ def user_findings(run_as: RunAs, state_root: Path = asuser.STATE_ROOT) -> list[F
             "session user",
             home.is_dir(),
             f"{who} ({identity}); home {home}" + ("" if home.is_dir() else " does not exist"),
-            "Claude Code keeps its login and its conversations in that user's home "
+            "The agent keeps its login and its conversations in that user's home "
             "directory; a number (`--user UID`) names a user without one.",
             essential=True,
         )

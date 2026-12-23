@@ -1449,7 +1449,25 @@ broken down or extended. Derived requirements and design decisions belong in
     in a diff and comment on that, which then enters the chat with the harness."
 130. calu as root and the agent as the user, for every agent (stated 2026-12-23): "work on
     enabling running calu serve as root, harness as user for antigravity and pydantic_ai as well (
-    antigravity first )"
+    antigravity first )". Later that day: "Just to ensure we understood each other correctly: For
+    the pydantic AI harness, when calu runs as root and we have --user, then the pydantic AI
+    harness runs in a separate process as that user, right?"
+131. Subagents for calu's own agent, after requirement 130 (stated 2026-12-23; see 122): "Once the
+    root/user separation works, add subagent support to the pydantic AI harness ( of course with
+    checking and UI support ). I think pydantic AI already can do subagents easily, but we need to
+    ensure our hooks and UI work for them, too, of course."
+132. The terminal client is tested like the other clients, and gets better to use (stated
+    2026-12-23): "did we test the TUI besides VSCode and the web UI everytime as well? It's
+    important it works, too. Besides, I think the TUI could be better / more user friendly and have
+    better layout. I think textual and others can have better UI than that. At the moment one needs
+    to press certain keys to approve/deny things, why not *also* allow to use the mouse? Also, color
+    and separators could be used for better effect."
+133. The first section of the README (stated 2026-12-23): it "should mention ( after the bulleted
+    list ) that most checkers are optional and configurable and code honesty checkers are optional,
+    and that it's designed with speed and cost in mind. It's all configurable to a high degree, at
+    runtime." Codalu "does not belong in the first section, it's an implementation detail. Mention
+    codalu in the section about code honesty, mention that surprisingly "finding the callers"
+    reliably turns out to be the most complicated part of honesty enforcement."
 
 ## Soft goals and priorities
 

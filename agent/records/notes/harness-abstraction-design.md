@@ -227,7 +227,6 @@ ChatGPT plan, for one).
 | `images`, `partial_text`, `thinking` | yes | chat input, streaming |
 | `foreign_conversations` | yes | `calu list-sessions`, resume of a conversation started without calu |
 | `code_questions` | yes | "Ask Claude About This" |
-| `run_as_user` | yes | `--user`, `--sudo`, root's `calu serve` |
 | `own_sandbox` | yes | the "Sandbox:" line, the sandbox findings |
 | `slash_commands` | `/compact`, `/clear`, `/context`, `/cost` | the clients' command lists |
 
@@ -764,7 +763,8 @@ second harness:
 
 - one `calu serve` runs sessions of different harnesses side by side. The start request,
   the relay's start, the session rows and the snapshot carry the harness's name, and the
-  server checks `run_as_user` per request instead of once for the process;
+  server checked per request whether the agent can run as another user, until all of them could
+  (D363);
 - ARC's run and member rows show each member's harness and model;
 - the member key stays the conversation id; the texts that say "another Claude session"
   and "Claude, this session's agent," take the agent's name from the harness.

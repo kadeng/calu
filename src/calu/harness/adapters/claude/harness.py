@@ -72,7 +72,6 @@ CLAUDE_CAPABILITIES = Capabilities(
     thinking=True,
     foreign_conversations=True,
     code_questions=True,
-    run_as_user=True,
     own_sandbox=True,
     slash_commands=("/compact", "/clear", "/context", "/cost"),
 )

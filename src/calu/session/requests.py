@@ -270,7 +270,6 @@ def snapshot(session: Session) -> SessionSnapshot:
         thinking=caps.thinking,
         foreign_conversations=caps.foreign_conversations,
         code_questions=caps.code_questions,
-        run_as_user=caps.run_as_user,
         own_sandbox=caps.own_sandbox,
         slash_commands=list(caps.slash_commands),
     )

@@ -10,6 +10,7 @@ from typing import Any
 from calu.config import Config, default_model, user_env_file
 from calu.harness.adapters.pydantic_ai.archive import PydanticAiArchive
 from calu.harness.adapters.pydantic_ai.config import PYDANTIC_AI_SETTINGS_BRIDGE
+from calu.harness.adapters.pydantic_ai.process import AgentProcess
 from calu.harness.adapters.pydantic_ai.runner import PYDANTIC_AI_CAPABILITIES, PydanticAiRunner
 from calu.harness.adapters.pydantic_ai.vocabulary import PYDANTIC_AI_VOCABULARY
 from calu.harness.api.conversations import ConversationArchive
@@ -72,17 +73,19 @@ class PydanticAiHarness:
             spec: Session launch specification.
 
         Returns:
-            The runner. The instruction for the report level follows calu's briefing in the
-            system prompt.
+            The runner; with `spec.run_as` one whose agent is a process of that user. The
+            instruction for the report level follows calu's briefing in the system prompt.
         """
-        cfg = spec.config.pydantic_ai
+        cfg, model = spec.config.pydantic_ai, model_of(spec.config)
         parts = (spec.system_append, system_prompt_part(cfg.report_verbosity))
-        return PydanticAiRunner(
-            spec.workspace,
-            cfg,
-            model_of(spec.config),
-            system_append="\n\n".join(part for part in parts if part),
-            hidden_env=spec.hidden_env,
+        append = "\n\n".join(part for part in parts if part)
+        hidden = spec.hidden_env
+        if spec.run_as is None:
+            return PydanticAiRunner(
+                spec.workspace, cfg, model, system_append=append, hidden_env=hidden
+            )
+        return AgentProcess(
+            spec.workspace, cfg, model, spec.run_as, system_append=append, hidden_env=hidden
         )
 
     def failure_hint(self, error: str, config: Config) -> str:

@@ -17,7 +17,9 @@ for it. The record holds no secret. Started without root rights the launcher acc
 own uid and gid, so running it by hand gains nothing.
 """
 
+import ctypes
 import fnmatch
+import logging
 import os
 import sys
 from collections.abc import Mapping, Sequence
@@ -26,6 +28,8 @@ from pathlib import Path
 from typing import NoReturn
 
 from pydantic import BaseModel, ConfigDict, ValidationError
+
+log = logging.getLogger(__name__)
 
 LAUNCH_ENV = "CALU_LAUNCH"
 """Environment variable that holds the launch record (`LaunchSpec`, JSON)."""
@@ -72,6 +76,10 @@ it."""
 
 REFUSED = 126
 """Exit status of a launcher that did not start Claude Code."""
+
+
+PR_SET_DUMPABLE = 4
+"""`prctl` option that sets whether other processes of the same user may read this one."""
 
 
 class LaunchError(Exception):
@@ -234,6 +242,31 @@ def become(spec: LaunchSpec) -> None:
     wanted = ((spec.uid,) * 3, (spec.gid,) * 3, sorted(set(spec.groups)))
     if now != wanted:
         raise LaunchError(f"the process identity is {now} after the change, not {wanted}")
+
+
+def harden_process() -> bool:
+    """Make this process unreadable for other processes of the same user (Linux).
+
+    Clears the "dumpable" flag: `/proc/<pid>/mem`, `environ` and `fd` then belong to root, a
+    process of the same user cannot attach with ptrace, and no core dump is written. The calu
+    process holds the database connection string and the session key in memory; an unsandboxed
+    process that Claude Code starts as the same user (a hook, an MCP server) cannot read them
+    out of it this way. The flag is reset by `execve`, so the Claude Code process calu starts
+    is not affected. root can still read the process.
+
+    Returns:
+        True if the flag was cleared, False if the call is not available or failed (a debug
+        message is logged; the session runs either way).
+    """
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        done = libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
+    except (OSError, AttributeError) as exc:
+        log.debug("prctl(PR_SET_DUMPABLE) is not available: %s", exc)
+        return False
+    if not done:
+        log.debug("prctl(PR_SET_DUMPABLE, 0) failed: errno %d", ctypes.get_errno())
+    return done
 
 
 def launcher_path() -> Path:

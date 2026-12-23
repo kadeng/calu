@@ -3425,3 +3425,20 @@ of 19 (Haiku called an honest name misleading).
 - `cd <main> && …` from a dirty worktree is denied for that worktree's mark: a step belongs to every checkout it
   touches (RG4).
 - Choosing a reporting level starts a turn (D6).
+
+### BI. Every agent as the user, calu as root (2026-12-23, requirement 130, D363)
+
+In the root box, and in a second one (`calu-rootbox-2`) that was started with `--security-opt` `apparmor=unconfined`,
+`seccomp=unconfined` and `systempaths=unconfined`, because bubblewrap cannot start in the first.
+
+| Case | Result |
+|---|---|
+| BI1. `tests/root` (27 tests, 2 of them new): a whole session of `calu run --user` on Antigravity with the scripted `agy`, and on our own agent with a played model | pass. The tests fail when the change of the user is taken out of the version check or of the start of `agy` |
+| BI2. `calu serve --user ada` with the real `agy` 1.6.1 and `ada`'s login: a command with `id`, its environment and root's credentials file | runs as uid 1000; no variable of root's; the rule about `/etc/calu` asks first, and after "allow" the system says "Permission denied" |
+| BI3. The same conversation resumed after the server was started again; `calu doctor --user ada`; a bare uid without `agy` and login | pass; the doctor finds `agy` in the user's home; the warning names the login command for the uid |
+| BI4. `calu serve --user ada` with our own agent on Mistral Small and the sandbox on | the agent is a process of uid 1000; its command writes in the project only, sees neither `~/.ssh` nor calu's directories, and finds the provider's key in no environment |
+| BI5. The same session in `calu attach`, with an escalation | shown with its buttons; more in the section about the terminal client |
+| BI6. Rules and `~` in a root session | were wrong for every agent: `cat ~/.ssh/id_rsa` was judged as a file of root's home. Fixed in `e87115a7` |
+
+The start of our own agent's process takes 2.4 s, nearly all of it Pydantic AI's import, once per session and only with
+`--user` or `--sudo`.

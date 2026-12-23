@@ -31,7 +31,8 @@ class AntigravityConfig(AgentConfig):
     """How much the agent reports while it works: `default`, `technical`, or `detailed`."""
 
     cli_path: str | None = None
-    """Path to the `agy` executable; None searches `PATH`."""
+    """Path to the `agy` executable; None searches `PATH`, then `~/.local/bin`, where its installer
+    puts it. `~` is the home of the user the agent runs as."""
 
     sandbox: bool = False
     """Pass `--sandbox` to `agy acp`, so that its shell commands run in Antigravity's own

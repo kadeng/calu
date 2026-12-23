@@ -42,7 +42,6 @@ session's status (`STATUS_EVENTS`) and one line per error; the tracebacks go to 
 
 import concurrent.futures
 import contextvars
-import ctypes
 import dataclasses
 import functools
 import logging
@@ -84,7 +83,7 @@ from calu.db.notify import ARC_CHANGED, ARC_MESSAGE
 from calu.harness import registry as harness_registry
 from calu.harness.api import Fork, Harness, SessionSpec
 from calu.harness.choices import choices
-from calu.launch import RunAs
+from calu.launch import RunAs, harden_process
 from calu.protocol.messages import (
     ArcMessage,
     AssistantText,
@@ -199,9 +198,6 @@ class ReloadHold:
             return before
         return None
 
-
-PR_SET_DUMPABLE = 4
-"""`prctl` option that sets whether other processes of the same user may read this one."""
 
 Serving = Callable[[str, str], Awaitable[None]]
 """Called with the WebSocket address and the client token once the protocol server listens."""
@@ -941,31 +937,6 @@ async def read_lines_until(
     return ended
 
 
-def harden_process() -> bool:
-    """Make this process unreadable for other processes of the same user (Linux).
-
-    Clears the "dumpable" flag: `/proc/<pid>/mem`, `environ` and `fd` then belong to root, a
-    process of the same user cannot attach with ptrace, and no core dump is written. The calu
-    process holds the database connection string and the session key in memory; an unsandboxed
-    process that Claude Code starts as the same user (a hook, an MCP server) cannot read them
-    out of it this way. The flag is reset by `execve`, so the Claude Code process calu starts
-    is not affected. root can still read the process.
-
-    Returns:
-        True if the flag was cleared, False if the call is not available or failed (a debug
-        message is logged; the session runs either way).
-    """
-    try:
-        libc = ctypes.CDLL(None, use_errno=True)
-        done = libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
-    except (OSError, AttributeError) as exc:
-        log.debug("prctl(PR_SET_DUMPABLE) is not available: %s", exc)
-        return False
-    if not done:
-        log.debug("prctl(PR_SET_DUMPABLE, 0) failed: errno %d", ctypes.get_errno())
-    return done
-
-
 async def run_session(
     url: str | bytearray,
     options: RunOptions,
@@ -1259,13 +1230,6 @@ async def _run(
     settings = dataclasses.replace(
         settings, config=settings.config.model_copy(update={"harness": chosen_harness.name})
     )
-    if options.run_as is not None and not chosen_harness.capabilities(settings.config).run_as_user:
-        say(
-            f"calu: {chosen_harness.product_name} does not support running as another user "
-            "(--user / --sudo); nothing was started",
-            error=True,
-        )
-        return 1
     from calu.briefing import briefing
     from calu.protocol.server import SessionServer
     from calu.session import Session, SessionError

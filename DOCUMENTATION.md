@@ -62,7 +62,7 @@ To contribute to Calu itself, start at [AGENTS.md](AGENTS.md); how Calu is teste
 - [Several sessions and the herd](#several-sessions-and-the-herd)
 - [ARC: chat channels for agents and people](#arc-chat-channels-for-agents-and-people)
 - [From another machine](#from-another-machine)
-- [Calu as root, Claude Code as another user](#calu-as-root-claude-code-as-another-user)
+- [Calu as root, the agent as another user](#calu-as-root-the-agent-as-another-user)
 - [In a dev container](#in-a-dev-container)
 - [Developing Calu inside Calu](#developing-calu-inside-calu)
 - [Troubleshooting](#troubleshooting)
@@ -111,7 +111,7 @@ client. Two ways to install it:
 
 | Install | Command | Use it when |
 |---|---|---|
-| **For the machine, as root** (recommended) | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| sudo bash` | Calu runs as root and the coding agent as you (`--sudo`): the operating system keeps the agent away from Calu's logins and checker keys ([Calu as root](#calu-as-root-claude-code-as-another-user)) |
+| **For the machine, as root** (recommended) | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| sudo bash` | Calu runs as root and the coding agent as you (`--sudo`): the operating system keeps the agent away from Calu's logins and checker keys ([Calu as root](#calu-as-root-the-agent-as-another-user)) |
 | For your own user | `curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh \| bash` | no root on the machine, or a container where you are the only user; the sandbox then keeps the agent's commands away from Calu's files |
 
 - **What the script does.** [install.sh](install.sh) lists its steps at the top, one function
@@ -234,11 +234,10 @@ machine or per server — a single `calu serve` runs sessions of all enabled har
 side. Only Claude Code is enabled at first. [Choosing a harness](#coding-harnesses) says how
 to enable the others and how to pick one for a session.
 
-Only Claude Code can run as another user than Calu. With `calu serve --sudo`, the root
-arrangement, a session on one of the other two is refused, so install Calu for your own user
-if you want them ([step 1](#step-1-install-calu)). Its keys are then in
-`~/.config/calu/.env`; a root installation reads `/etc/calu/.env` instead, and neither reads
-the other's file.
+All three work in both installations. With `calu serve --sudo` the agent runs as you, so its
+own login is yours too: sign in as yourself, not as root. The key for Calu's own agent belongs
+beside the checkers' keys, in `/etc/calu/.env` for a root installation and in
+`~/.config/calu/.env` for your own; neither reads the other's file.
 
 #### Claude Code (`--harness claude`, default)
 
@@ -411,8 +410,8 @@ Code.
 ### Step 4: start the server and a client
 
 ```bash
-cd ~/projects && calu serve --sudo --web     # the root installation: Claude Code sessions
-cd ~/projects && calu serve --web            # your own installation: all three harnesses
+cd ~/projects && calu serve --sudo --web     # the root installation: the agents run as you
+cd ~/projects && calu serve --web            # your own installation
 ```
 
 The server starts sessions in its projects directory and below (`--projects DIR`, default:
@@ -519,9 +518,9 @@ can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
 
 | Harness (`--harness`) | Runtime | Credentials | Sandbox | Key differences |
 |---|---|---|---|---|
-| `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `--user`/`--sudo`, `/btw` side questions, IDE code questions, foreign transcript import. |
-| `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `--user`/`--sudo`, `/btw`, or code questions yet. |
-| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). Keeps a todo list, works towards a `/goal`, and answers `/btw` side questions. No subagents or `--user`/`--sudo` yet. |
+| `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `/btw` side questions, IDE code questions, foreign transcript import. |
+| `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `/btw` or code questions yet. |
+| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). Keeps a todo list, works towards a `/goal`, and answers `/btw` side questions. No subagents yet. |
 
 **Which harnesses and models there are to choose from**
 
@@ -3906,7 +3905,7 @@ per-session choice, not a server-wide setting: one `calu serve` serves every har
 cd ~/src && calu serve          # in a terminal of its own, or under tmux or a service unit
 calu serve --projects ~/src     # the same from another directory
 calu serve --web                # also the web interface, as a child of the server
-calu serve --sudo --web         # the same in the root arrangement (Claude Code sessions)
+calu serve --sudo --web         # the same in the root arrangement
 ```
 
 With `--web` (port `--web-port`, default 8800) the server starts `calu web` as its child: the
@@ -3973,7 +3972,7 @@ calu start ~/src/other --no-attach                  # another directory; attach 
 | `--max-sessions N` | how many sessions run at once (default 10). Stopped sessions do not count towards that limit. The server keeps at most N sessions in all, though. A start beyond that ends stopped sessions for good, those started longest ago first. Their conversations stay. "Resume" or `calu start --resume` continues them |
 | `--idle-timeout MINUTES` | end a session that has been idle that long with no client attached; its conversation stays and `calu start --resume` continues it. Default: never |
 | `--relay-port N`, `--no-relay` | set the relay port (`0`: any free one), or switch the relay off |
-| `--user`, `--sudo`, `--secure`, `--insecure` | see [Calu as root](#calu-as-root-claude-code-as-another-user) |
+| `--user`, `--sudo`, `--secure`, `--insecure` | see [Calu as root](#calu-as-root-the-agent-as-another-user) |
 
 The server prints one line when a session is requested, one when it starts and one when it
 ends. Each line names the directory and the request's number.
@@ -4326,15 +4325,15 @@ CALU_TOKEN=<the token it printed> calu attach ws://127.0.0.1:41235
 | a client on the session's own machine (`calu attach` without an address) | the client does not retry; it reports "the session ended: its process is gone" |
 | the web interface | its page reconnects the same way |
 
-## Calu as root, Claude Code as another user
+## Calu as root, the agent as another user
 
-This section describes the arrangement in which Calu runs as root and Claude Code as an
+This section describes the arrangement in which Calu runs as root and the coding agent as an
 unprivileged user, so that the operating system separates the two. Read it when the sandbox
 is off, when you want a stronger separation than the sandbox, or when Calu runs as root in a
 container.
 
-**The default arrangement:** Calu and Claude Code run as the same user. The sandbox and
-Calu's own precautions keep Claude's commands away from Calu's credentials.
+**The default arrangement:** Calu and the agent run as the same user. The sandbox and Calu's
+own precautions keep the agent's commands away from Calu's credentials.
 
 **The root arrangement:**
 
@@ -4342,11 +4341,21 @@ Calu's own precautions keep Claude's commands away from Calu's credentials.
  root:           calu serve / calu run     credentials and checker keys in /etc/calu
                       │                    state in /var/lib/calu
                       ▼ starts
- user (you, ada, uid 1000):   Claude Code and every command it runs
+ user (you, ada, uid 1000):   the agent and every command it runs
 ```
 
-Claude Code and its commands then cannot read Calu's credentials or checker keys, cannot
+The agent and its commands then cannot read Calu's credentials or checker keys, cannot
 signal or trace the Calu process, and cannot change Calu's installation.
+
+| Agent | What runs as the user |
+|---|---|
+| Claude Code | `claude`, started by Calu's launcher `calu-claude` |
+| Antigravity CLI | `agy`, looked for on Calu's `PATH` and then in `~/.local/bin` of the user, with that user's `agy login` |
+| Calu's own agent | a process of its own with the whole agent: its file tools, its commands and their sandbox, its MCP servers. It gets one key from Calu, that of its model's provider, and its memory can't be read by its commands |
+
+An agent starts with an environment built from an empty one: the `PATH` of the user's login
+shell, locale, proxies and its own variables. `<section>.pass_env`, for example
+`antigravity.pass_env`, adds others by name.
 
 ### Quick start with sudo
 
@@ -4359,7 +4368,7 @@ curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo 
 sudo calu setup              # 2. the database and root's logins in /etc/calu (one user password)
 calu doctor --sudo .         # 3. check the arrangement; starts nothing
 calu login --sudo            # 4. only if Claude Code is not logged in for you yet
-calu serve --sudo            # 5. calu as root, Claude Code as you (--web: the web interface too)
+calu serve --sudo            # 5. calu as root, the agent as you (--web: the web interface too)
 calu attach --sudo           # 6. the client runs as root; it opens files and starts programs as you
 calu web --sudo              #    the web interface runs as root; it reads and writes files as you
 ```
@@ -4374,19 +4383,19 @@ calu web --sudo              #    the web interface runs as root; it reads and w
 ### As root directly: --user
 
 ```bash
-calu run --user ada                 # as root: Claude Code runs as the user ada
+calu run --user ada                 # as root: the agent runs as the user ada
 calu run --user 1000                # as root in a container: uid 1000, which has no name there
 calu serve --user 1000:1000         # the same for a server and all its sessions
 ```
 
 | `--user` value | Meaning |
 |---|---|
-| a name | a user of this machine; Claude Code uses that user's home, login and conversations |
-| a number | a uid that needs neither a name nor a home directory (a container with a mounted project). Claude Code gets `/var/lib/calu/claude/<uid>` as its home; mount a volume there to keep the login and the conversations. Files written in the project belong to that uid |
+| a name | a user of this machine; the agent uses that user's home, login and conversations |
+| a number | a uid that needs neither a name nor a home directory (a container with a mounted project). The agent, whichever it is, gets `/var/lib/calu/claude/<uid>` as its home; mount a volume there to keep the login and the conversations. Files written in the project belong to that uid |
 | `UID:GID` | names the group as well |
 | `root` | everything runs as root, as one user. Such a session has no socket for root clients, and every client must present a token |
 
-- **`--user` is required when Calu runs as root**, so that Claude Code never runs as root by
+- **`--user` is required when Calu runs as root**, so that no agent ever runs as root by
   accident.
 - Calu's own work in the project (git for its snapshots, the files a checker reads) is done
   with that user's rights too. Calu therefore does not follow a symbolic link in the project to
@@ -4464,6 +4473,10 @@ calu login --logout          # end it
 Without a login Claude Code falls back to `ANTHROPIC_API_KEY` from its environment, which
 sudo does not pass on.
 
+Antigravity CLI's login is the user's own `agy login`. For a bare uid, run it as that uid with
+the home Calu gives it: `sudo -u '#1000' env HOME=/var/lib/calu/claude/1000 agy login`. Calu
+says the exact command when the login is missing.
+
 ### Changing settings from your own account
 
 A user without root can change settings with the calu user password: `calu setup` gives the
@@ -4516,9 +4529,10 @@ Calu chooses the database in this order:
 - **Stopping.** Ctrl-C and SIGTERM (`kill`, `docker stop`, a service manager) stop `calu run`
   and `calu serve` cleanly: Calu cancels the open escalations, sets the state in the sessions'
   database rows to "stopped" and removes the sessions' sockets.
-- **`PATH` under `--sudo`.** Claude Code starts with the `PATH` sudo gives Calu (its
-  `secure_path`), not with your shell's. A command of Claude may therefore miss a program
-  that is installed in your home directory (`~/.local/bin`, a Node version manager).
+- **`PATH` under `--sudo`.** sudo gives Calu a `PATH` of its own (`secure_path`). Calu asks your
+  login shell for yours at every session start and gives that one to the agent. A program that
+  only an interactive shell finds, because `~/.bashrc` and not `~/.profile` adds it, is still
+  missing (some Node version managers). A bare uid has no login shell and gets sudo's `PATH`.
 - **Not yet supported:** the RDS variant of the database together with `--user`.
 
 ## In a dev container
@@ -4813,8 +4827,8 @@ calu run .
   reachable server the database tests are skipped ("test database not reachable"), and a
   quiet `pytest -q` shows them only as `s`.
 - **The variable reaches Claude's commands** in the default arrangement, where Claude Code
-  inherits the environment of `calu run`. With `--sudo` or `--user`, Claude Code starts with
-  an environment built from an empty one, and only the names in `claude.pass_env` join it.
+  inherits the environment of `calu run`. With `--sudo` or `--user`, an agent starts with
+  an environment built from an empty one, and only the names in its `pass_env` join it.
   Without that setting the tests use their default (`127.0.0.1:55432`, the `caludb` service
   of `docker-compose.yml`). sudo drops the variable as well, so start Calu through sudo
   yourself and keep it there:
@@ -4951,7 +4965,7 @@ installation); delete it when you no longer need it. calu never truncates it.
 | `calu serve` refuses to start before asking for a password | the projects directory is `/`, hidden, or a system directory | serve a directory under `/home`, `/srv`, `/opt` |
 | `calu run --sudo` refuses | a non-root user can change Calu's installation | install Calu for root ([quick start](#quick-start-with-sudo)) |
 | Claude Code is not signed in under `--sudo` or `--user` | the login belongs to another user, and sudo does not pass `ANTHROPIC_API_KEY` on | `calu login --sudo`, or `calu login --user <uid>` |
-| A command of Claude does not find a program under `--sudo` | `PATH` is sudo's `secure_path` | install the program system-wide |
+| A command of the agent does not find a program under `--sudo` | your login shell's `PATH` does not have it | add its directory in `~/.profile`, or install the program system-wide |
 
 **During a session**
 
@@ -5378,7 +5392,7 @@ the option the stored value stays.
 
 **With the sandbox off**, protect the logins with a user password (the default of `calu setup`;
 `calu setup --set-password` puts one back after `--no-password`) or run Calu with `--sudo` ([Calu as
-root](#calu-as-root-claude-code-as-another-user)), or both. While the sandbox is off, `calu
+root](#calu-as-root-the-agent-as-another-user)), or both. While the sandbox is off, `calu
 setup`, every session start and `calu doctor --db` print a warning. They print none only when
 both of these conditions hold:
 

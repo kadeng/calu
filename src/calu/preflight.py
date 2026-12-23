@@ -539,21 +539,13 @@ def login_protection(
 
 
 SANDBOX_OFF_ADVICE = (
-    "With Claude Code's sandbox off (claude.sandbox.enabled false), it is strongly "
+    "With the command sandbox of {product} off (`{section}.sandbox`), it is strongly "
     "recommended to at least protect calu's logins with a user password "
     "(`calu setup --set-password`) and/or run calu with --sudo, so that calu runs as a more "
-    "privileged process than Claude Code and Claude's commands cannot reach its logins."
+    "privileged process than the agent and the agent's commands cannot reach its logins."
 )
 """The recommendation of requirement 42, the same at setup, at a session's start and in
-`calu doctor`."""
-
-OTHER_SANDBOX_OFF_ADVICE = (
-    "With the command sandbox of {product} off ({section}.sandbox false), the agent's "
-    "commands run with your full rights. It is strongly recommended to protect calu's logins "
-    "with a user password (`calu setup --set-password`), so that a command cannot use them."
-)
-"""The same recommendation for a harness that runs as calu's own user, where `--sudo` is no
-way out."""
+`calu doctor`; `sandbox_off_warnings` fills in the agent."""
 
 
 def sandbox_off_warnings(config: Config, protection: LoginProtection | None) -> list[str]:
@@ -565,18 +557,15 @@ def sandbox_off_warnings(config: Config, protection: LoginProtection | None) -> 
 
     Returns:
         [] when the sandbox is on or the recommendation is known to be met
-        (`LoginProtection.met`); otherwise `SANDBOX_OFF_ADVICE` (`OTHER_SANDBOX_OFF_ADVICE`
-        for a harness that cannot run as another user), followed by what was found against
-        it: the entries without a password, a published user login.
+        (`LoginProtection.met`); otherwise `SANDBOX_OFF_ADVICE`, followed by what was found
+        against it: the entries without a password, a published user login.
     """
     harness = harness_registry.get(config.harness)
     if harness.settings.sandbox_enabled(config) or (protection is not None and protection.met()):
         return []
-    advice = SANDBOX_OFF_ADVICE
-    if not harness.capabilities(config).run_as_user:
-        advice = OTHER_SANDBOX_OFF_ADVICE.format(
-            product=harness.product_name, section=harness.settings.section
-        )
+    advice = SANDBOX_OFF_ADVICE.format(
+        product=harness.product_name, section=harness.settings.section
+    )
     found: list[str] = []
     if protection is not None and protection.unprotected and not protection.privileged:
         found.append(f"stored without a password: {', '.join(protection.unprotected)}")

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import anyio
 
+from calu import asuser
 from calu.configbase import CALU_SECRET_ENV, DEFAULT_DENY_READ, PROVIDER_KEYS
 from calu.paths import INSIDE_SESSION_ENV, calu_private_dirs
 
@@ -58,14 +59,15 @@ def _hidden_paths(home: Path) -> list[Path]:
         home: The user's home directory.
 
     Returns:
-        calu's own directories, `DEFAULT_DENY_READ`, the login of Antigravity CLI and
-        `/etc/calu`, as far as they exist, and what they link to.
+        calu's own directories, also those of a calu that runs as root, `DEFAULT_DENY_READ` and
+        the login of Antigravity CLI, as far as they exist, and what they link to.
     """
     named = [
         *calu_private_dirs(),
         *(home / entry.removeprefix("~/") for entry in DEFAULT_DENY_READ),
         home / ".gemini" / "antigravity-cli",
         Path("/etc/calu"),
+        Path("/var/lib/calu"),
     ]
     found: dict[Path, None] = {}
     for path in named:
@@ -86,7 +88,7 @@ def sandbox_prefix(workspace: Path, *, network: bool, home: Path | None = None) 
     Args:
         workspace: The project directory, writable and the working directory.
         network: Whether the command reaches the network.
-        home: The user's home directory; None uses `Path.home()`.
+        home: The user's home directory; None uses `calu.asuser.home()`.
 
     Returns:
         The arguments up to and including "--".
@@ -94,7 +96,7 @@ def sandbox_prefix(workspace: Path, *, network: bool, home: Path | None = None) 
     project = str(workspace.resolve())
     argv = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     argv += ["--bind", project, project]
-    for path in _hidden_paths(home or Path.home()):
+    for path in _hidden_paths(home or asuser.home()):
         if str(path) == project:
             continue
         hide = ["--tmpfs"] if path.is_dir() else ["--ro-bind", "/dev/null"]
@@ -108,7 +110,7 @@ def sandbox_prefix(workspace: Path, *, network: bool, home: Path | None = None) 
 def sandbox_problem(workspace: Path, *, network: bool) -> str:
     """Say why bubblewrap cannot start the sandbox of a project on this machine.
 
-    Side effect: starts `true` in that sandbox, for at most ten seconds.
+    Side effect: starts `true` in that sandbox, for at most ten seconds and as the agent's user.
 
     Args:
         workspace: The project directory.
@@ -121,7 +123,9 @@ def sandbox_problem(workspace: Path, *, network: bool) -> str:
         return "bubblewrap (`bwrap`) is not installed"
     argv = [*sandbox_prefix(workspace, network=network), "/bin/true"]
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=10, check=False)
+        done = subprocess.run(
+            argv, capture_output=True, text=True, timeout=10, check=False, **asuser.child()
+        )
     except (OSError, subprocess.SubprocessError) as exc:
         return str(exc)
     return "" if done.returncode == 0 else f"bubblewrap failed: {done.stderr.strip()}"

@@ -637,6 +637,7 @@ def test_doctor_reports_the_sandbox_off_recommendation_unless_it_is_met() -> Non
     (on,) = doctor.sandbox_off_findings(True, unknown)
     assert on.ok and on.detail.startswith("on")
     (off,) = doctor.sandbox_off_findings(False, unknown)
-    assert not off.ok and not off.essential and off.advice == SANDBOX_OFF_ADVICE
+    advice = SANDBOX_OFF_ADVICE.format(product="Claude Code", section="claude")
+    assert not off.ok and not off.essential and off.advice == advice
     (met,) = doctor.sandbox_off_findings(False, LoginProtection(True, None, False))
     assert met.ok and met.detail.startswith("off;")

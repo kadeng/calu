@@ -1,12 +1,16 @@
 """What every runner must do alike (T4, `harness-abstraction-design.md` sections 3.1 & 8).
 
 Runs contracts of `calu.harness.api.Runner` against the runners that can play a script: `fake`,
-`antigravity` with a scripted ACP server, `pydantic_ai` with a scripted model. What only one of
+`antigravity` with a scripted ACP server, `pydantic_ai` with a scripted model, inside calu and as
+a process of its own. What only one of
 them does is in `test_antigravity_runner.py` and `test_pydantic_ai_harness.py`. Writes only
 inside `tmp_path`.
 """
 
 import json
+import os
+import runpy
+import shlex
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,6 +25,7 @@ from calu.harness.adapters.antigravity.acp_runner import AntigravityRunner
 from calu.harness.adapters.antigravity.config import AntigravityConfig
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.harness.adapters.pydantic_ai.config import PydanticAiConfig
+from calu.harness.adapters.pydantic_ai.process import AgentProcess
 from calu.harness.adapters.pydantic_ai.runner import PydanticAiRunner
 from calu.harness.api import (
     NOT_FROM_USER,
@@ -29,6 +34,7 @@ from calu.harness.api import (
     Runner,
     Verdict,
 )
+from calu.launch import RunAs
 from calu.protocol.messages import (
     AssistantText,
     Event,
@@ -139,69 +145,51 @@ def _build_antigravity_runner(workspace: Path, turns: list[list[dict[str, Any]]]
     )
 
 
-def _build_pydantic_ai_runner(workspace: Path, turns: list[list[dict[str, Any]]]) -> Runner:
-    """Build a `PydanticAiRunner` backed by a scripted `FunctionModel` (no paid API calls)."""
-    import shlex
+_PLAYED_AGENT = _FAKE_ACP_SERVER.parents[1] / "pydantic_ai" / "played_agent.py"
 
-    from pydantic_ai.messages import (
-        ModelMessage,
-        ModelResponse,
-        TextPart,
-        ToolCallPart,
-    )
-    from pydantic_ai.models.function import AgentInfo as PaiAgentInfo
-    from pydantic_ai.models.function import FunctionModel
 
-    turn_idx = -1
-    step_idx = 0
+def _translate_turn_for_pydantic_ai(turn: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Map generic Claude-shaped contract turn entries to the `shell` tool of calu's own agent.
 
-    def _next_response(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
-        nonlocal turn_idx, step_idx
-        _ = info
-        last = messages[-1]
-        is_tool_return = last.kind == "request" and any(
-            getattr(p, "part_kind", "") in ("tool-return", "retry-prompt") for p in last.parts
-        )
-        if not is_tool_return:
-            turn_idx += 1
-            step_idx = 0
-        if turn_idx >= len(turns):
-            return ModelResponse(parts=[TextPart("done")])
-        script = turns[turn_idx]
-        parts: list[Any] = []
-        while step_idx < len(script):
-            item = script[step_idx]
-            step_idx += 1
-            if "text" in item:
-                parts.append(TextPart(str(item["text"])))
-            elif "tool" in item:
-                inp = item.get("input") or {}
-                writes = item.get("writes")
-                if isinstance(writes, dict) and writes:
-                    # Run real `shell` producing exact requested file bytes so both
-                    # `ToolKind.COMMAND` gating and exact content assertions are exercised.
-                    cmds = [
-                        f"printf %s {shlex.quote(str(content))} > {shlex.quote(str(rel))}"
-                        for rel, content in writes.items()
-                    ]
-                    cmd = " && ".join(cmds)
-                else:
-                    cmd = str(inp.get("command", ""))
-                parts.append(
-                    ToolCallPart(
-                        tool_name="shell",
-                        args={"command": cmd},
-                        tool_call_id=f"pai-call-{turn_idx}-{step_idx}",
-                    )
+    Its tools really run, so a command that is to write a file writes it itself.
+    """
+    out: list[dict[str, Any]] = []
+    for item in turn:
+        if "tool" in item:
+            line = str(item.get("input", {}).get("command", ""))
+            if writes := item.get("writes"):
+                line = " && ".join(
+                    f"printf %s {shlex.quote(str(content))} > {shlex.quote(str(rel))}"
+                    for rel, content in writes.items()
                 )
-                break
-        return ModelResponse(parts=parts or [TextPart("")])
+            item = {"tool": "shell", "input": {"command": line}}
+        out.append(item)
+    return out
 
+
+def _build_pydantic_ai_runner(workspace: Path, turns: list[list[dict[str, Any]]]) -> Runner:
+    """Build a `PydanticAiRunner` whose model plays the turns."""
+    played = runpy.run_path(str(_PLAYED_AGENT))["played"]
     return PydanticAiRunner(
         workspace,
         PydanticAiConfig(sandbox=False),
-        FunctionModel(_next_response),
+        played([_translate_turn_for_pydantic_ai(turn) for turn in turns]),
         storage_root=workspace / ".pai_store",
+    )
+
+
+def _build_agent_process(workspace: Path, turns: list[list[dict[str, Any]]]) -> Runner:
+    """Build an `AgentProcess` that runs as the tests' own user, with the same played model."""
+    script = workspace / ".pai_contract_script.json"
+    played = [_translate_turn_for_pydantic_ai(turn) for turn in turns]
+    script.write_text(json.dumps({"turns": played}), encoding="utf-8")
+    return AgentProcess(
+        workspace,
+        PydanticAiConfig(sandbox=False),
+        "test:played",
+        RunAs(uid=os.getuid(), gid=os.getgid(), home=str(workspace)),
+        storage_root=workspace / ".pai_store",
+        command=[sys.executable, "-I", str(_PLAYED_AGENT), str(script)],
     )
 
 
@@ -209,6 +197,7 @@ HARNESS_BUILDERS: list[tuple[str, RunnerBuilder]] = [
     ("fake", _build_fake_runner),
     ("antigravity", _build_antigravity_runner),
     ("pydantic_ai", _build_pydantic_ai_runner),
+    ("pydantic_ai as a process", _build_agent_process),
 ]
 
 

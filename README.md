@@ -45,9 +45,9 @@ an API key for the checkers (Anthropic by default), and one of the three agents:
 Code or an Antigravity CLI that is signed in as your user, or just a model provider's key
 for Calu's own.
 
-There are two ways to run Calu, and your choice decides which agents you can use.
+There are two ways to run Calu, and all three agents work in both.
 
-### For Claude Code: Calu as root, the agent as you
+### Recommended: Calu as root, the agent as you
 
 The operating system then keeps the agent away from Calu's logins and keys.
 
@@ -56,16 +56,14 @@ The operating system then keeps the agent away from Calu's logins and keys.
 curl -fsSL https://raw.githubusercontent.com/kadeng/calu/main/install.sh | sudo bash -s -- --with-sandbox
 
 # 2. Give the checkers their API key: add the line ANTHROPIC_API_KEY=sk-ant-... to this file.
+#    Calu's own agent finds the key of its provider here too, e.g. MISTRAL_API_KEY=...
 sudoedit /etc/calu/.env
 
 # 3. Start the server and the web interface. It asks for your sudo password, then for the password from step 1.
 cd ~/projects && calu serve --sudo --web
 ```
 
-### For all three agents: Calu as your own user
-
-Antigravity CLI and Calu's own agent can't run as another user than Calu yet, so they need
-this one. The same server runs Claude Code sessions too.
+### Without root: Calu as your own user
 
 ```bash
 # 1. Install the sandbox tools and Calu.
@@ -78,26 +76,32 @@ echo 'MISTRAL_API_KEY=...' >> ~/.config/calu/.env
 
 # 3. Start the server and the web interface.
 cd ~/projects && calu serve --web
-
-# 4. In a second terminal, enable the agents you want besides Claude Code.
-calu config set antigravity.enabled true
-calu config set pydantic_ai.enabled true
-
-# 5. Start a session with one of them.
-calu start ~/projects/api
-calu start ~/projects/web --harness antigravity
-calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
 ```
 
 On Ubuntu 23.10 and later, `bubblewrap` also needs an AppArmor profile, which the install
 script writes when it runs as root with `--with-sandbox`. `calu doctor` tells you whether the
 sandbox works.
 
+### Choose your agents
+
+Only Claude Code is enabled at first. In a second terminal:
+
+```bash
+# Enable the others you want.
+calu config set antigravity.enabled true
+calu config set pydantic_ai.enabled true
+
+# Start a session with one of them.
+calu start ~/projects/api
+calu start ~/projects/web --harness antigravity
+calu start ~/projects/ml --harness pydantic_ai --model mistral:mistral-5-flash
+```
+
 | Agent | Before its first session |
 |---|---|
 | Claude Code | Run `claude` once in the project folder: sign in, and trust the folder. |
 | Antigravity CLI | Install `agy` (Calu runs version 1.6.x and refuses others), then `agy login`. |
-| Calu's own agent | Put your provider's key into `~/.config/calu/.env`, as above. |
+| Calu's own agent | Put your provider's key beside the checkers' key, as above. |
 
 ### Then
 
@@ -237,16 +241,16 @@ Calu ships three coding harnesses behind one abstract interface (`calu.harness.a
 
 | Harness | `--harness` | How it runs | Strengths & caveats |
 |---|---|---|---|
-| **Claude Code** (default) | `claude` | Runs the real headless `claude` CLI | Keeps your Claude models, skills, subagents, MCP servers, `CLAUDE.md`, auto mode, and Bash sandbox. Supports `--user`/`--sudo` OS-user isolation, `/btw` side questions, and IDE code questions. |
-| **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp`. A hook asks Calu before each tool call, and `agy`'s own permission request asks a second time, so a hook that fails lets nothing through. | Uses your `agy` login, but settings of its own, so your `~/.gemini` stays as it is. You can switch models live and watch subagents. Runs `agy` 1.6.x only. No `--user`/`--sudo` and no `/btw` side questions yet. |
-| **Calu's own agent** | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | Works with models of `anthropic:`, `openai:`, `mistral:`, `bedrock:`, `fireworks:`, and a local `ollama:`. Its shell commands run in a bubblewrap sandbox without network, and you can fork a conversation at any turn. If you like, it takes over the MCP servers and the `deny` and `ask` rules from your Claude Code. Keeps a todo list, works towards a `/goal`, and answers `/btw` side questions. No subagents or `--user`/`--sudo` yet. |
+| **Claude Code** (default) | `claude` | Runs the real headless `claude` CLI | Keeps your Claude models, skills, subagents, MCP servers, `CLAUDE.md`, auto mode, and Bash sandbox. Supports `/btw` side questions and IDE code questions. |
+| **Antigravity CLI (`agy`)** | `antigravity` | Runs `agy acp`. A hook asks Calu before each tool call, and `agy`'s own permission request asks a second time, so a hook that fails lets nothing through. | Uses your `agy` login, but settings of its own, so your `~/.gemini` stays as it is. You can switch models live and watch subagents. Runs `agy` 1.6.x only. No `/btw` side questions yet. |
+| **Calu's own agent** | `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | Works with models of `anthropic:`, `openai:`, `mistral:`, `bedrock:`, `fireworks:`, and a local `ollama:`. Its shell commands run in a bubblewrap sandbox without network, and you can fork a conversation at any turn. If you like, it takes over the MCP servers and the `deny` and `ask` rules from your Claude Code. Keeps a todo list, works towards a `/goal`, and answers `/btw` side questions. No subagents yet. |
 
 Only Claude Code is enabled at first; `calu config set antigravity.enabled true` and
 `calu config set pydantic_ai.enabled true` add the other two. You choose the harness per
 session, when VSCode or the web interface asks, or with `--harness` on the command line. One
-`calu serve` that runs as your own user hosts all three side by side
-(under `--sudo` only Claude Code), and resumed or forked conversations always stay on the
-harness they started on.
+`calu serve` hosts all three side by side, and with `--sudo` or `--user` each of them runs as
+you while Calu runs as root. Resumed or forked conversations always stay on the harness they
+started on.
 
 See [Coding harnesses](DOCUMENTATION.md#coding-harnesses) for the full feature matrix.
 

@@ -56,7 +56,7 @@ ALLOWED: dict[str, dict[str, str]] = {
         "calu/ide/database.py": "the editor's settings",
     },
     "harness": {
-        "calu/asuser.py": "running as another user is a feature of Claude Code",
+        "calu/asuser.py": "Claude Code's conversations are in the user's home",
         "calu/launch.py": "it starts Claude Code",
         "calu/doctor.py": "its findings about Claude Code",
         "calu/herd.py": "conversations started outside calu exist only for Claude Code",

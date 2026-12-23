@@ -692,7 +692,6 @@ export interface HarnessCapabilities {
   own_sandbox?: boolean;
   partial_text?: boolean;
   rate_limits?: boolean;
-  run_as_user?: boolean;
   side_questions?: boolean;
   slash_commands?: string[];
   subagents?: boolean;
@@ -1186,6 +1185,7 @@ export interface StepRecord {
   narration?: string;
   summary: string;
   tool_name: string;
+  verbatim?: boolean;
 }
 /**
  * `session.list`: the stored sessions of this project directory, newest first.

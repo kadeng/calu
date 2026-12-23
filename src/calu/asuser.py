@@ -59,7 +59,7 @@ _active: RunAs | None = None
 
 
 class UserError(Exception):
-    """The user Claude Code is to run as cannot be used; the message says why."""
+    """The user the agent is to run as cannot be used; the message says why."""
 
 
 def resolve(text: str, state_root: Path = STATE_ROOT) -> RunAs:
@@ -139,7 +139,7 @@ def prepare(run_as: RunAs, state_root: Path = STATE_ROOT) -> None:
         wanted.append(Path(run_as.home))
     elif not Path(run_as.home).is_dir():
         raise UserError(
-            f"the home directory {run_as.home} of {run_as.user} does not exist; Claude Code "
+            f"the home directory {run_as.home} of {run_as.user} does not exist; the agent "
             "keeps its login and its conversations there"
         )
     for directory in wanted:
@@ -181,7 +181,7 @@ def fs_identity(uid: int, gid: int, groups: tuple[int, ...]) -> None:
     number = SYS_SETGROUPS.get(os.uname().machine)
     if sys.platform != "linux" or number is None:
         raise UserError(
-            f"running Claude Code as another user is not supported on {sys.platform} "
+            f"running an agent as another user is not supported on {sys.platform} "
             f"{os.uname().machine}"
         )
     libc = ctypes.CDLL(None, use_errno=True)

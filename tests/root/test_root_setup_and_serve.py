@@ -42,7 +42,7 @@ FAKECALU = Path(__file__).parents[2] / "uitest" / "rootbox" / "fakecalu.py"
 QUIET_SCRIPT = {"turns": [[{"text": "Nothing to change."}]]}
 """One turn without a tool call: no checker runs, the session only starts and ends."""
 
-ADVICE_START = SANDBOX_OFF_ADVICE[:40]
+ADVICE_START = SANDBOX_OFF_ADVICE.format(product="Claude Code", section="claude")[:40]
 """The beginning of the sandbox-off recommendation, as every place prints it."""
 
 

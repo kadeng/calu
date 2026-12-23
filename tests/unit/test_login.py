@@ -41,7 +41,7 @@ def test_contradictory_options_are_refused():
 
 def test_as_root_the_user_must_be_named(monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0)
-    with pytest.raises(CliError, match="say which user Claude Code runs as"):
+    with pytest.raises(CliError, match="say which user the agent runs as"):
         cli.cmd_login(build_parser().parse_args(["login"]), None)  # type: ignore[arg-type]
 
 

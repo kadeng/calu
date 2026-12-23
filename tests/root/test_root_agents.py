@@ -8,6 +8,7 @@ with a home directory and a login profile, and remove it afterwards.
 import json
 import os
 import pwd
+import re
 import shlex
 import stat
 import subprocess
@@ -39,6 +40,9 @@ FAKECALU = ROOT / "uitest" / "rootbox" / "fakecalu.py"
 
 ACP_SERVER = ROOT / "test-scenarios" / "harness" / "antigravity" / "fake_acp_server.py"
 """`agy acp` played from a script."""
+
+NOTES_SERVER = ROOT / "test-scenarios" / "harness" / "mcp" / "notes_server.py"
+"""A small MCP server."""
 
 USER = "caluagent"
 """The login name of the tests' user."""
@@ -139,11 +143,103 @@ async def run_session(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=90,
         check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout + done.stderr
+
+
+async def test_calus_own_agent_works_with_the_users_rights_while_calu_is_root(
+    db_url: str, user: pwd.struct_passwd, tmp_path: Path
+) -> None:
+    """The whole agent is a process of the user: its file tools cannot read what only root may,
+    and its command, its search and its MCP server get none of root's secrets. The key of its own
+    provider is in the agent's process, where the user's command cannot read it.
+
+    The MCP server is one of the user's Claude Code settings, named without a path and found on
+    the PATH of the user's login shell. The sandbox is off, because bubblewrap cannot start in
+    the root box.
+
+    Side effects (root box only): those of the fixture and of `prepare`.
+    """
+    home = Path(user.pw_dir)
+    project, records = home / "project", home / "records"
+    owned(user, records / "servers", "")
+    python = shlex.quote(sys.executable)
+    owned(
+        user,
+        home / "tools" / "notes-server",
+        f'#!/bin/bash\necho "$(id -u):$(id -g):$(id -G)" >>{records}/servers\n'
+        f"env >{records}/server-env\nexec {python} {NOTES_SERVER}\n",
+        0o755,
+    )
+    owned(
+        user,
+        home / ".claude.json",
+        json.dumps({"mcpServers": {"notes": {"command": "notes-server", "env": {"NOTES": "1"}}}}),
+    )
+    (project / "roots.txt").write_text("only root may read this\n")
+    (project / "roots.txt").chmod(0o600)
+    # In a file, because calu's rules stop a command line that names /proc/<pid>/environ.
+    owned(
+        user,
+        project / "probe.sh",
+        f"id -u; env >{records}/env; cat roots.txt; echo x >by-command.txt\n"
+        "grep ^Uid /proc/$PPID/status; cat /proc/$PPID/maps\n"
+        "cat /proc/[0-9]*/environ 2>/dev/null | grep -a -c sk-mistral\n",
+    )
+    calls = [
+        {"tool": "read_file", "input": {"path": "roots.txt"}},
+        {"tool": "grep_files", "input": {"pattern": "only root|by the agent"}},
+        {"tool": "write_file", "input": {"path": "sub/made.txt", "content": "by the agent\n"}},
+        {"tool": "grep_files", "input": {"pattern": "only root|by the agent"}},
+        {"tool": "shell", "input": {"command": ". ./probe.sh  # calu:allow"}},
+        {"tool": "mcp__notes__add_note", "input": {"text": "calu:allow"}},
+        {"text": "$RESULTS"},
+    ]
+    script = home / "script.json"
+    owned(user, script, json.dumps({"turns": [calls]}))
+
+    own: dict[str, Any] = {"enabled": True, "sandbox": False, "use_claude_settings": True}
+    own["model"] = "mistral:mistral-small-latest"  # never asked; its key is handed over
+    settings = {"harness": "pydantic_ai", "pydantic_ai": own}
+    await run_session(db_url, user, tmp_path, settings, FAKECALU_PLAYED=str(script))
+
+    owner = await connect(db_url)
+    try:
+        ((answer,),) = await (await owner.execute("SELECT answer FROM turns")).fetchall()
+    finally:
+        await owner.close()
+    # calu's own remarks stand below a tool's output.
+    outputs = [result.split("\n\n---\n")[0] for result in answer.split("\n#####\n")]
+    read, before, wrote, after, shell, note = outputs
+    assert "Permission denied" in read and "only root" not in read
+    assert before == "(nothing found)"
+    assert wrote == "sub/made.txt was written"
+    assert after == "sub/made.txt:1:by the agent"
+    assert f"\n{user.pw_uid}\n" in f"\n{shell}" and "Permission denied" in shell
+    assert "only root" not in shell
+    # `$PPID` is the agent. It is the user's, and what it holds in memory is not for the user.
+    assert "\t".join(["Uid:", *[str(user.pw_uid)] * 4]) in shell
+    assert re.search(r"/proc/\d+/maps: Permission denied", shell)
+    assert shell.rstrip().endswith("\n0"), "the key is in no environment the user can read"
+    assert note == "1 notes"
+
+    for path in (project / "sub", project / "sub" / "made.txt", project / "by-command.txt"):
+        assert (path.stat().st_uid, path.stat().st_gid) == (user.pw_uid, user.pw_gid)
+    identity = f"{user.pw_uid}:{user.pw_gid}:{user.pw_gid}"
+    assert (records / "servers").read_text() == f"{identity}\n"
+    for name in ("env", "server-env"):
+        env = dict(line.split("=", 1) for line in (records / name).read_text().splitlines())
+        assert not SECRETS.keys() & env.keys() and "CALU_LAUNCH" not in env
+        assert (env["HOME"], env["USER"]) == (str(home), USER)
+        assert env["PATH"].startswith(f"{home}/tools:")
+        assert ("NOTES" in env) is (name == "server-env")
+    stored = Path(f"/var/lib/calu/state/{user.pw_uid}/calu/pydantic_ai/conversations")
+    (conversation,) = stored.glob("*.jsonl")
+    assert conversation.stat().st_uid == user.pw_uid
+    assert not stat.S_IMODE(conversation.stat().st_mode) & 0o077
 
 
 async def test_antigravity_runs_as_the_user_while_calu_is_root(

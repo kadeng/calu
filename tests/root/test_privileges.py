@@ -329,7 +329,7 @@ def test_root_must_name_the_user_and_root_itself_by_name_or_uid(
     store = CredentialStore(tmp_path / "config" / "calu" / "credentials.json")
     for command in (["run", str(tmp_path), "--batch", "-p", "x"], ["serve"]):
         assert cli.main(command, store_factory=lambda: store) == 1
-        assert "say which user Claude Code runs as" in capsys.readouterr().err
+        assert "say which user the agent runs as" in capsys.readouterr().err
     parser = cli.build_parser()
     assert cli._run_as(parser.parse_args(["serve", "--user", "root"])) is None
     assert cli._run_as(parser.parse_args(["serve", "--user", "0"])) is None

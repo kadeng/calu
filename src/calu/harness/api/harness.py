@@ -46,7 +46,6 @@ class Capabilities:
     thinking: bool = False
     foreign_conversations: bool = False
     code_questions: bool = False
-    run_as_user: bool = False
     own_sandbox: bool = False
     slash_commands: tuple[str, ...] = ()
 
