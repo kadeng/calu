@@ -19,9 +19,9 @@ Three grammars, all without I/O:
     client                      /invite /kick /wake /archive /help, and text without a
                                 slash                        parse_client
 
-`/arc info set` and `/info set` with no nick replace the information of the one who asks
-(an agent's own member, or the person); `/info set nick {json}` in a client replaces
-another member's, which people may do.
+`/arc info set` replaces the information of the session's own member, whether the agent or a
+person in the session's chat writes it. In a client `/info set` with no nick replaces the
+person's own, and `/info set nick {json}` another member's, which people may do.
 
 A parser returns one of the command shapes below, or raises `ArcError` with a sentence for
 whoever wrote the line. Whether the command is allowed and what it does is decided where it
@@ -67,7 +67,9 @@ DEFAULT_HISTORY = 20
 MAX_HISTORY = 100
 """The most messages one `/arc history` shows."""
 
-_FENCE = re.compile(r" {0,3}(```|~~~)")
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+"""A line that may open or close a fenced block: its marker, and the rest of the line."""
+
 _PEOPLE_ONLY = frozenset({"join", "part", "wake", "nick", "invite", "kick", "topic", "archive"})
 
 
@@ -94,7 +96,10 @@ class Info:
 
 @dataclass(frozen=True)
 class SetInfo:
-    """Replace the information attached to a member: `nick` None means the one who asks."""
+    """Replace the information attached to a member.
+
+    `nick` None means the session's own member, or in a client the person.
+    """
 
     channel: str | None
     extra: dict[str, Any]
@@ -118,7 +123,11 @@ class History:
 
 @dataclass(frozen=True)
 class ListChannels:
-    """List the channels: an agent's own, a person's all."""
+    """List channels.
+
+    In a session, for its agent or a person in its chat, those the session is in; in a
+    client all that are not archived.
+    """
 
 
 @dataclass(frozen=True)
@@ -222,7 +231,10 @@ def arc_lines(text: str) -> list[str]:
 
     A line counts when it starts with "/arc" at the very beginning of a line, followed by
     white space or the end of the line, and stands outside a code fence. A line inside a
-    fenced block is an example or a quotation, not a command.
+    fenced block is an example or a quotation, not a command. As in Markdown, a block ends
+    with a line that holds only a marker of the same character, at least as long as the one
+    that opened it, and lasts to the end of the text without one. A line that starts with a
+    code span of three or more backticks opens no block.
 
     Args:
         text: The agent's text, any number of lines.
@@ -238,14 +250,14 @@ def arc_lines(text: str) -> list[str]:
     found: list[str] = []
     fence = ""
     for line in text.splitlines():
-        marker = _FENCE.match(line)
-        if marker:
-            if not fence:
-                fence = marker.group(1)
-            elif marker.group(1) == fence:
+        match = _FENCE.match(line)
+        marker, rest = match.groups() if match else ("", "")
+        if fence:
+            if marker.startswith(fence) and not rest.strip():
                 fence = ""
             continue
-        if fence:
+        if marker and not (marker[0] == "`" and "`" in rest):
+            fence = marker
             continue
         if line == PREFIX or line.startswith((PREFIX + " ", PREFIX + "\t")):
             found.append(line[len(PREFIX) :].strip())
@@ -304,12 +316,12 @@ def parse_arc(arguments: str, agent: bool) -> Command:
 
     Args:
         arguments: The line after "/arc" (`arc_lines` gives it for an agent).
-        agent: True for a line of the main agent: it may post, list its channels and ask
-            who is in one. False for a person, who also has join, part, wake and nick.
+        agent: True for a line of the main agent, which has every command but join, part,
+            wake and nick. False for a person, who has all of them.
 
     Returns:
-        `Say` (with `to` for `/arc msg`), `Info`, `SetInfo` (with `nick` None: the one who
-        asks), `History` (`DEFAULT_HISTORY` messages unless a number from 1 to
+        `Say` (with `to` for `/arc msg`), `Info`, `SetInfo` (with `nick` None: the session's
+        own member), `History` (`DEFAULT_HISTORY` messages unless a number from 1 to
         `MAX_HISTORY` is given), `Who` or `ListChannels`; for a person also `Join`, `Part`,
         `SetWake` (with `nick` None) or `Rename`. Every channel is in its stored form.
 
@@ -332,7 +344,9 @@ def parse_arc(arguments: str, agent: bool) -> Command:
     if word == "who" and len(words) == 1:
         return Who(channel_name(words[0]))
     if word == "history" and 1 <= len(words) <= 2:
-        count = int(words[1]) if len(words) == 2 and words[1].isdigit() else -1
+        # `int` refuses digits such as "²" and a number of thousands of digits.
+        number = len(words) == 2 and re.fullmatch(r"\d{1,9}", words[1])
+        count = int(words[1]) if number else -1
         if len(words) == 2 and not 1 <= count <= MAX_HISTORY:
             raise ArcError(f"/arc history takes a number of messages from 1 to {MAX_HISTORY}")
         return History(channel_name(words[0]), count if len(words) == 2 else DEFAULT_HISTORY)

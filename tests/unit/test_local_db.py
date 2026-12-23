@@ -526,3 +526,26 @@ def test_a_dev_container_gets_the_same_login_at_the_network_address() -> None:
     }
     assert joined.auth == user.auth
     assert local.Target.parse(joined.dump()) == joined
+
+
+@pytest.mark.parametrize("project", ["calu-db", "calutest-db"])
+def test_a_start_accepts_the_projects_own_volume_and_no_other(
+    monkeypatch: pytest.MonkeyPatch, project: str
+) -> None:
+    """A container on the named volume of its own project is the same database. One on the
+    volume of another project, or on a directory, is refused before anything starts.
+
+    `_run` is a recording fake; no command runs.
+    """
+    monkeypatch.setenv(local.PROJECT_ENV, project)
+    seen = _recording(monkeypatch)
+    monkeypatch.setattr(local, "container_data", lambda: f"volume:{project}_data")
+    local.up(5544, None)
+    assert next(args[-3:] for args, _ in seen if "compose" in args) == ["up", "-d", "--wait"]
+
+    for elsewhere in ("volume:other-db_data", "/var/lib/calu/db/pg"):
+        seen.clear()
+        monkeypatch.setattr(local, "container_data", lambda found=elsewhere: found)
+        with pytest.raises(local.DockerError, match=f"in volume:{project}_data would replace"):
+            local.up(5544, None)
+        assert [args for args, _ in seen if "compose" in args] == []

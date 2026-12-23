@@ -92,7 +92,8 @@ export function findExecutable(
  *
  * @param input Settings and environment facts (see `ResolveInput`).
  * @returns `{ok: true, command, source}` with the argv prefix to which `ide` or `serve ...` is
- *   appended, or `{ok: false, message}` saying that calu was not found. Never throws.
+ *   appended, or `{ok: false, message}` if the setting is neither a string nor a list of strings
+ *   (calu is not looked up then) or if calu was not found. Never throws.
  */
 export function resolveCaluCommand(input: ResolveInput): ResolveResult {
   const raw = input.configured;

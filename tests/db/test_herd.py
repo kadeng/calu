@@ -941,7 +941,8 @@ async def test_the_steps_a_checker_approved_and_a_human_denied_are_listable(
 
 
 async def test_checker_token_totals_show_whether_the_cache_is_working(db_url: str) -> None:
-    """D63: the recorded tokens are readable, and one step's two escalations do not double them."""
+    """D63: the recorded tokens are readable, and one step's two escalations double neither
+    them nor the counts."""
     owner = await connect(db_url)
     db = Db(owner)
     try:
@@ -979,6 +980,7 @@ async def test_checker_token_totals_show_whether_the_cache_is_working(db_url: st
         assert stats.input_tokens == 40_000, "two escalations on one step doubled its tokens"
         assert stats.output_tokens == 100
         assert stats.cache_read_tokens == 19_000
+        assert (stats.runs, stats.escalated) == (2, 2)
         assert stats.cached_share is not None
         assert stats.cached_share == pytest.approx(0.475)
         line = stats.line()
@@ -1235,5 +1237,51 @@ async def test_the_dormant_session_is_the_newest_of_the_nearest_directory(db_url
         row = await herd.dormant_session(db, "box", "u", ["/w"])
         assert row is not None and row.claude_session_id == "conv-new"
         assert row.ended_at is not None and not row.stale
+    finally:
+        await owner.close()
+
+
+async def test_a_checker_run_counts_once_when_its_step_has_two_escalations(db_url: str) -> None:
+    """The counts, what the person decided and the median read each run once. "slow" has the
+    step with two escalations, both allowed; "often" has more runs and so comes first."""
+    owner = await connect(db_url)
+    db = Db(owner)
+    try:
+        await setup(owner, db_url, "test:model")
+        store = DatabaseSessionStore(db)
+        await store.start(IDENTITY)
+        seq = 0
+
+        async def run(name: str, decision: str, duration_ms: int) -> int:
+            nonlocal seq
+            seq += 1
+            step = await store.add_step(
+                StepRow(seq=seq, tool_name="Bash", tool_input={"command": "x"})
+            )
+            await store.add_checker_run(
+                step,
+                CheckerRun(
+                    checker_name=name,
+                    checker_version=1,
+                    model="test:model",
+                    decision=decision,
+                    duration_ms=duration_ms,
+                ),
+            )
+            return step
+
+        await run("slow", "escalate", 100)
+        shared = await run("slow", "escalate", 900)
+        for title in ("first", "again"):
+            await store.open_escalation(title, {}, shared)
+        await db.execute("UPDATE escalations SET state = 'allowed', resolved_at = now()")
+        for _ in range(3):
+            await run("often", "pass", 5)
+
+        often, slow = await herd.checker_stats(db)
+        assert (often.checker_name, often.runs, often.passed) == ("often", 3, 3)
+        assert (slow.checker_name, slow.runs, slow.escalated) == ("slow", 2, 2)
+        assert (slow.escalated_then_allowed, slow.escalated_then_denied) == (1, 0)
+        assert slow.median_ms == 100, "the run with two escalations weighed twice"
     finally:
         await owner.close()

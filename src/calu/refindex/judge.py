@@ -34,6 +34,10 @@ Answers are kept and reused (`JudgeCache`):
   Referrers are asked for exactly when the unit's documentation changed, and the old
   answers must still count then. So a kept answer may rest on an older definition.
 - "Unsure" is not stored, so such a place is asked about again next time.
+- Only answers given from the lines around a place are found again. An answer that needed the
+  whole file is stored under a hash of the whole file, and only the hash of the lines around
+  the place is looked up. So such a place is asked about again, first with its lines and then
+  with the file.
 - By default the answers live in memory for as long as the `MatchJudge` exists. A store that
   outlasts the session can be passed in.
 
@@ -187,7 +191,9 @@ class MatchJudge:
         """Decide for each place whether it refers to `unit`.
 
         Side effects: model calls for the places without a kept answer; reads the files of
-        the places and of the unit; keeps every yes and no in `cache`.
+        the places and of the unit, in a worker thread; keeps every yes and no in `cache`.
+        A place that was settled from the whole file is asked about again (see the module
+        docstring).
 
         Args:
             unit: The unit.
@@ -199,9 +205,7 @@ class MatchJudge:
         """
         answers: dict[Place, Answer] = dict.fromkeys(places, "unsure")
         wanted: list[Place] = []
-        head = self._unit_text(unit)
-        # A place without its lines stays "unsure" and is not asked about.
-        excerpts = {place: shown for place in places if (shown := self._excerpt(place)) is not None}
+        head, excerpts = await anyio.to_thread.run_sync(self._shown, unit, places)
         keys = {place: self._key(unit, place, shown) for place, shown in excerpts.items()}
         open_places: list[Place] = []
         for place in excerpts:
@@ -245,10 +249,26 @@ class MatchJudge:
         async with anyio.create_task_group() as requests:
             for path in dict.fromkeys(place.path for place in wanted):
                 batch = [place for place in wanted if place.path == path]
-                whole = self._whole(path, batch)
+                whole = await anyio.to_thread.run_sync(self._whole, path, batch)
                 if whole is not None:
                     requests.start_soon(second_round, batch, whole)
         return answers
+
+    def _shown(self, unit: Unit, places: Sequence[Place]) -> tuple[str, dict[Place, str]]:
+        """Read what the first round shows the judge. It blocks while it reads the files.
+
+        Args:
+            unit: The unit.
+            places: The places to judge.
+
+        Returns:
+            The description of the unit (`_unit_text`), and the lines around each place
+            (`_excerpt`). A place whose lines cannot be shown is left out: it stays "unsure"
+            and is not asked about.
+        """
+        head = self._unit_text(unit)
+        excerpts = {place: shown for place in places if (shown := self._excerpt(place)) is not None}
+        return head, excerpts
 
     def _answered(
         self, answers: dict[Place, Answer], key: str, place: Place, answer: Answer

@@ -67,7 +67,8 @@ def _boto_identity(profile: str | None) -> str | None:
         profile: The AWS profile; None for the default credential chain.
 
     Returns:
-        The ARN of the caller, or None if there are no usable credentials.
+        The ARN of the caller, or None if AWS named none: there are no usable credentials, AWS
+        refused the request, or it could not be reached.
     """
     import boto3
     from botocore.exceptions import BotoCoreError, ClientError
@@ -120,6 +121,7 @@ def caller_arn(profile: str | None) -> str | None:
             without naming a profile.
 
     Returns:
-        The ARN, or None if no credentials are usable.
+        The ARN, or None if AWS named none: there are no usable credentials, AWS refused the
+        request, or it could not be reached.
     """
     return identity_provider(profile)

@@ -260,7 +260,7 @@ describe('the honesty commands of calu attach', () => {
   });
 
   it('every message they post passes the host\'s check unchanged', () => {
-    for (const text of ['/trust', '/trust main', '/trust wt v1.2', '/trust-file x.py', '/trust-file', '/honesty-review', '/start', `/start ${CONVERSATION}`]) {
+    for (const text of ['/trust', '/trust main', '/trust wt v1.2', '/trust-file x.py', '/trust-file', '/honesty-review', '/honesty-review-stop', '/start', `/start ${CONVERSATION}`]) {
       const result = resolveSlash(text, 's1');
       if (result.kind !== 'message') throw new Error(text);
       expect(parseWebviewMessage(JSON.parse(JSON.stringify(result.message)))).toEqual(result.message);

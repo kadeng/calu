@@ -116,14 +116,18 @@ class ReviewView:
             (`calu.git_changes.Log`).
 
         Raises:
-            RpcError: As `_read`.
+            RpcError: As `_read`; `INVALID_PARAMS` if `limit` is no whole number from 1 on or
+                `skip` none from 0 on.
         """
         limit = min(MAX_COMMITS, _number(params, "limit", DEFAULT_COMMITS, least=1))
         skip = _number(params, "skip", 0, least=0)
         return asdict(await self._read(lambda changes: changes.log(limit, skip)))
 
     async def _diff(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Answer `ide.git.diff`: every file of one change.
+        """Answer `ide.git.diff`: the files of one change with their diffs.
+
+        Side effect: for the uncommitted changes, a snapshot of the changed files is written into
+        a temporary directory. It stays until `close` or until another directory is read.
 
         Args:
             params: `commit`, a full commit id; null for the uncommitted changes.

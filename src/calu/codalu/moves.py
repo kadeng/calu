@@ -30,9 +30,8 @@ from pathlib import Path
 
 import anyio
 
-from calu.codalu.lookups import MODULE, Outlines, outline_units
+from calu.codalu.lookups import MODULE, Outlines, definition_of, outline_units
 from calu.codalu.views import ViewLedger
-from calu.codalu.worker import CodaluRefused
 from calu.unit_texts import TOP, own_texts
 
 
@@ -292,19 +291,16 @@ class Comparison:
 
         Returns:
             The outermost unit with its texts; the whole file for a module. None for an empty
-            id, for one the view has no unit for, and for a file without a readable text.
+            id, for one that no unit of the view has exactly, and for a file without a
+            readable text.
 
         Raises:
             CodaluLost: No reply came.
         """
         if not target:
             return None
-        try:
-            asked = await self._ledger.ask("unit", view=side.view, target=target)
-        except CodaluRefused:
-            return None
-        described = asked["definition"]
-        if not described:
+        described = await definition_of(self._ledger, side.view, target)
+        if described is None:
             return None
         name = str(described["unit"]["name"])
         texts = await self._texts(side, str(described["path"]))

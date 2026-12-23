@@ -3,7 +3,7 @@
     request path ──► clean_path ──► a canonical relative path, or the error "path refused"
     git's output ──► listed_paths / status_paths ──► the paths a manifest is made of
     (path, size, mtime, inode) ──► HashCache ──► the hash, if the file did not change
-    session events ──► TurnFiles ──► which files the agent edits in the running turn (held),
+    session events ──► TurnFiles ──► which files belong to the running turn (held),
                                      and which changes a scan may attribute to the agent
     changes ──► ChangeLog ──► `ide.fs.changed` notifications: merged per path, cut into
                               batches, numbered, kept for a replay
@@ -50,7 +50,8 @@ NOT_FOUND = -32034
 """`ide.fs.read` or `ide.fs.rename` of a file that does not exist."""
 
 HELD = -32035
-"""The agent edits the file in the running turn and the request did not say `during_turn`."""
+"""The file belongs to the running turn (`TurnFiles.held`) and the request did not say
+`during_turn`."""
 
 UPLOAD_FAILED = -32036
 """Unknown or expired upload, wrong offset, too many uploads, or size or hash differ."""
@@ -196,10 +197,11 @@ def has_plain_name(path: str) -> bool:
 
     Returns:
         False for a path with a control character, a backslash, bytes that are not UTF-8,
-        an empty, `.` or `..` segment, or a length above `MAX_PATH_BYTES` (a segment above
-        `MAX_SEGMENT_BYTES`); True otherwise.
+        an empty, `.` or `..` segment, a start that reads as a drive letter (`a:`),
+        or a length above `MAX_PATH_BYTES` (a segment above `MAX_SEGMENT_BYTES`); True
+        otherwise.
     """
-    if not path or "\\" in path:
+    if not path or "\\" in path or _DRIVE.match(path):
         return False
     if any(unicodedata.category(char) in ("Cc", "Cs") for char in path):
         return False
@@ -350,7 +352,8 @@ def decode_content(value: object, limit: int = REQUEST_BYTES) -> bytes:
 
     Args:
         value: The request's value.
-        limit: The most raw bytes the content may have.
+        limit: The most raw bytes the content may have, rounded up to a multiple of 3:
+            only the length of the base64 text is checked.
 
     Returns:
         The bytes.
@@ -718,9 +721,10 @@ class ChangeLog:
 
         Returns:
             The kept notifications after `after_seq`, in order (empty without `after_seq`
-            and `epoch`: a first subscription misses nothing). None if the epoch is another
-            one, the number is above the present one, a notification after it was dropped,
-            or changes were not watched since (`gap`).
+            and `epoch`: a first subscription misses nothing). None if only one of the two is
+            given, the epoch is another one, the number is negative or above the present
+            one, a notification after it was dropped, or changes were not watched since
+            (`gap`).
         """
         if after_seq is None and epoch is None:
             return []
@@ -739,7 +743,8 @@ class Hints:
     """What the session's events say about the changes the next scan finds."""
 
     paths: set[str] = field(default_factory=set)
-    """Files an edit tool call named: a change of one is the agent's."""
+    """Files an edit or a `tool.files` event (a shell command that names the file, a loaded
+    skill) named: a change of one is attributed to the agent."""
     command: bool = False
     """A command ran: every change found is attributed to the agent."""
 
@@ -784,7 +789,9 @@ class TurnFiles:
         self._hints = Hints()
 
     def attach(self, session_id: str, state: object, events: Iterable[Mapping[str, Any]]) -> None:
-        """Start following a session. Side effect: forgets the session followed before.
+        """Start following a session.
+
+        Side effect: forgets the session followed before, except its hints (`detach`).
 
         The replayed events also set the hints for the next scan and the open tool calls;
         their return values are not used, so the replay wakes no scan.
@@ -805,7 +812,11 @@ class TurnFiles:
             self._files.clear()
 
     def detach(self) -> None:
-        """Stop following: nothing is held any more. Side effect: clears the state."""
+        """Stop following: nothing is held any more.
+
+        Side effect: clears the session's id, state, files and open tool calls. The hints
+        collected so far stay for the next scan.
+        """
         self.session_id = ""
         self.state = "stopped"
         self._files.clear()
@@ -891,14 +902,16 @@ class TurnFiles:
                     call[1].add(relative)
 
     def held(self, path: str) -> bool:
-        """Tell whether the agent edits a file in the running turn.
+        """Tell whether a file belongs to the running turn, so that an upload has to wait.
 
         Args:
             path: The relative path.
 
         Returns:
-            True while the session's state is one of `ACTIVE_STATES` and an edit of the
-            running turn named the file.
+            True while the session's state is one of `ACTIVE_STATES` and an edit or a
+            `tool.files` event of the running turn named the file. The latter comes for a
+            shell command that names the file, even if it only reads it, and for a loaded
+            skill.
         """
         return self.state in ACTIVE_STATES and path in self._files
 
@@ -906,8 +919,8 @@ class TurnFiles:
         """Hand the hints to a scan. Side effect: starts a fresh set.
 
         Returns:
-            The files edit tool calls named since the last call, and whether a command ran
-            since or runs now.
+            The files that edits and `tool.files` events named since the last call, and
+            whether a command ran since or runs now.
         """
         hints, self._hints = self._hints, Hints()
         # A command may write any file: what changes while one runs is the agent's.

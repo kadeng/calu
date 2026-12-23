@@ -118,8 +118,9 @@ class ClockWatch:
         Args:
             on_jump: Called for every jump beyond the limits; it decides what happens (the
                 session escalates a backward jump and logs a forward one).
-            interval_s: Seconds between samples. It only changes how soon a jump is noticed: the
-                comparison is made against the previous sample, so no jump is missed.
+            interval_s: Seconds between samples. A jump that lasts is noticed at the next
+                sample, whatever the interval is. Moves between two samples are added up, so
+                a jump that is undone before the next sample is not seen.
             max_backward_s: Backward move that still counts as a time-server correction.
             max_forward_s: Forward move that is still reported, below which nothing is said.
             wall: Reads the wall clock (tests pass their own).

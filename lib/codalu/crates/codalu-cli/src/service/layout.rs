@@ -525,8 +525,9 @@ impl Layout {
     /// - any edited `.rs` file changed its literal `include!` paths, inline
     ///   `mod` declarations, or (when configs reference `crate::*` across
     ///   multiple crates) unit/import names, or
-    /// - in multi-project mode (or when configs exist alongside multiple Rust
-    ///   crates), any edited file changed its qualified `text_names`.
+    /// - any edited file in multi-project mode, or any edited configuration
+    ///   file when the previous snapshot has a Rust crate root other than `crate`
+    ///   (`binary`, `bin.<name>`, or a test), changed its qualified `text_names`.
     ///
     /// Args:
     /// - `files`: Newly parsed files for the snapshot, updated in place on success.
@@ -651,14 +652,16 @@ impl Layout {
     /// dependency declarations from configured `search_roots`.
     ///
     /// For Rust files, `test_roots` entries receive a `tests.` prefix (stripping
-    /// any leading `crate.`), `main.rs` sitting alongside `lib.rs` (along with
-    /// child modules declared solely by `main.rs`, such as `mod cli;`) uses
-    /// `"binary"`, and `bin/*.rs` / `bin/*/main.rs` binaries isolate under
+    /// any leading `crate.`), a crate's root `main.rs` sitting alongside `lib.rs`
+    /// (along with child modules declared solely by `main.rs`, such as `mod cli;`)
+    /// uses `"binary"`, and `bin/*.rs` / `bin/*/main.rs` binaries isolate under
     /// `bin.<name>` unless `bin.rs` / `bin/mod.rs` exists in that crate.
     /// Relative shared `search_roots` resolve against `checkout`; per-project
     /// `search_roots` resolve against `checkout/<project.root>` and take
     /// priority over shared roots.
     ///
+    /// Without projects, the links of configuration files are cleared so that
+    /// [`Layout::link`] sets them anew.
     /// In multi-project mode, files are partitioned by owning project, per-view
     /// link and export tables are cleared, Python dependencies are loaded per project
     /// (suppressing `"missing dependency declaration"` gaps that another
@@ -780,8 +783,12 @@ impl Layout {
             }
         }
         // Reassign `main.rs`-only child modules (`mod cli;` declared in `src/main.rs`
-        // and not in the sibling `src/lib.rs`) from `crate.<m>` to `binary.<m>`.
+        // and not in the sibling `src/lib.rs`) from `crate.<m>` to `binary.<m>`. A nested
+        // `main.rs` is an ordinary module of the crate, so its children are not at `crate.<m>`.
         for main_path in &binaries {
+            if files[main_path].module != "binary" {
+                continue;
+            }
             let Some(group) = rust_group.get(main_path).cloned() else {
                 continue;
             };
@@ -820,6 +827,13 @@ impl Layout {
             }
         }
         if self.projects.is_empty() {
+            // `link` keeps the links a configuration file has, so those of the previous
+            // view have to go: the symbol they name may have moved to another crate.
+            for (path, file) in files.iter_mut() {
+                if config::supported(path) && !file.links.is_empty() {
+                    Arc::make_mut(file).links.clear();
+                }
+            }
             return dependencies::python(files, &shared, gaps, pool);
         }
         let mut groups: Map<String, Files> = Map::new();
@@ -905,8 +919,13 @@ impl Layout {
     /// absolute imports and qualified text literals to their owning project.
     ///
     /// Always runs [`super::rust::link`] first (even in single-project mode),
-    /// and disambiguates `crate::*` references in configuration files when a
-    /// project contains both `lib.rs` and binary targets (`main.rs` or `bin/*`).
+    /// and then disambiguates `crate::*` references in configuration files when a
+    /// project contains more than one Rust crate root (`lib.rs`, `main.rs`,
+    /// `bin/*`, or an integration test). A symbol that exactly one crate defines
+    /// or imports binds to that crate. Several matches clear the link to `""` and
+    /// record an `"ambiguous Rust crate reference"` gap. Without a match, this
+    /// pass adds neither a link nor a gap.
+    ///
     /// When `projects` is non-empty, resolves each non-Rust file's absolute
     /// imports, fallback alternatives, and [`text_names`] that are not already
     /// linked by an earlier pass (such as TypeScript `link_modules`): local
@@ -920,7 +939,8 @@ impl Layout {
     /// Args:
     /// - `checkout`: Canonical checkout root for normalizing Rust `#[path]` and `include!` paths.
     /// - `files`: Prepared files (after `prepare` and TypeScript `link_modules`), updated in place.
-    /// - `gaps`: Receives Rust link/include diagnostics and ambiguous multi-project import gaps.
+    /// - `gaps`: Receives Rust link/include diagnostics, ambiguous Rust crate references in
+    ///   configuration files, and ambiguous multi-project import gaps.
     pub(super) fn link(&self, checkout: &Path, files: &mut Files, gaps: &mut Vec<V>) {
         super::rust::link(checkout, &self.projects, files, gaps);
         // Index Rust crate roots and defined/imported symbols per (project, crate_root)

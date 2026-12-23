@@ -12,7 +12,12 @@ type Answer = (params: Record<string, unknown>) => unknown;
 /** An answer that ends the scripted bridge without a reply, as a crash of `calu ide` would. */
 const CRASH = Symbol('crash');
 
-/** A bridge that answers JSON-RPC requests from a table, over a `Launcher`. */
+/**
+ * A bridge that answers JSON-RPC requests from a table, over a `Launcher`, and records every
+ * request in `requests`. A method without an entry is answered with `{}`, where the real bridge
+ * answers with the error -32601. An answer that throws becomes an error reply with the error's
+ * `code` (-32000 without one). The answer `CRASH` ends the bridge without a reply.
+ */
 class ScriptedBridge implements Launcher {
   readonly requests: { method: string; params: Record<string, unknown> }[] = [];
   /** How often the bridge was started. */
@@ -81,6 +86,17 @@ interface Script {
   asked: string[];
 }
 
+/**
+ * Build the platform's dialogs from a script; nothing is shown.
+ *
+ * Confirmations, input boxes and pickers are answered from `script`; each input box removes the
+ * first entry of `script.inputs` and is cancelled when none is left. The questions, the titles of
+ * the input boxes, the notifications and the offered coding agents are appended to
+ * `script.asked`. No other call is recorded, `error`, `info` and `log` included.
+ *
+ * @param script The answers, and the list `asked` that this function's dialogs append to.
+ * @returns The user interface for `ChatHost` and its sessions.
+ */
 function fakeUi(script: Script): HostUi & SessionsUi {
   return {
     log: () => undefined,
@@ -126,7 +142,8 @@ const ATTACH = { session_id: 's1', events: [], complete: true };
  * its first requests to finish. The caller must call `host.dispose()`.
  *
  * @param answers Replaces or adds the scripted bridge's answers by method name.
- * @param script Replaces defaults of the scripted user interface (confirm, inputs).
+ * @param script Replaces or adds members of the scripted user interface (see `Script`). By
+ *   default every confirmation is accepted, and every input box and picker is cancelled.
  * @param remembered The session id the host remembered from an earlier run, if any.
  * @returns The bridge, core, view, host, user interface script and the ids the host stored.
  */
@@ -771,6 +788,165 @@ describe('ChatHost', () => {
     await host.handle({ type: 'openSettings' });
     await host.handle({ type: 'showLog' });
     expect(handled).toEqual(['openSettings', 'showLog']);
+    host.dispose();
+  });
+});
+
+/** Password functions that answer nothing. */
+const noPasswords = {
+  ask: async () => undefined,
+  stored: async () => undefined,
+  store: async () => undefined,
+  forget: async () => undefined,
+  offerRemember: async () => false,
+};
+
+/**
+ * A launcher that opens a connection only when the test calls its `open` entry, as the pane's
+ * launcher does while a person types the password of `calu web`. A killed connection ends.
+ */
+class SlowLauncher implements Launcher {
+  /** One entry per `launch`, in order: call it to open that connection. */
+  readonly open: (() => void)[] = [];
+  /** The indexes of the connections that were killed. */
+  readonly killed: number[] = [];
+
+  /** @param silent The indexes of the connections whose bridge never answers `ide.initialize`. */
+  constructor(private readonly silent: number[] = []) {}
+
+  launch(onData: (chunk: string) => void, onEnd: (description: string) => void): Promise<Launched> {
+    const index = this.open.length;
+    const bridge = new ScriptedBridge({ 'ide.initialize': () => ({ bridge_version: '1', workspace: '/w' }) });
+    const link = bridge.launch(onData, onEnd);
+    const end = (): void => onEnd('ended');
+    return new Promise((resolve) => {
+      this.open.push(() =>
+        resolve({
+          ...link,
+          write: (line) => {
+            if (!(this.silent.includes(index) && line.includes('"ide.initialize"'))) link.write(line);
+          },
+          end: async () => end(),
+          kill: () => {
+            this.killed.push(index);
+            end();
+          },
+        }),
+      );
+    });
+  }
+}
+
+describe('BridgeCore stopped while it starts', () => {
+  /** A client on a slow launcher, with the statuses it reported. */
+  function slow(launcher = new SlowLauncher()) {
+    const core = new BridgeCore({ line: () => undefined, append: () => undefined, warn: () => undefined }, 't', '0', launcher, noPasswords);
+    const statuses: string[] = [];
+    core.onStatus((event) => statuses.push(event.status));
+    return { core, launcher, statuses };
+  }
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+
+  it('stays stopped and ends the connection that opens after the stop', async () => {
+    const { core, launcher, statuses } = slow();
+    const start = core.ensureStarted().catch((error: unknown) => errorText(error));
+    await core.stop();
+    launcher.open[0]();
+    expect(await start).toBe('The start of calu was stopped.');
+    expect(statuses).toEqual(['starting', 'stopped']);
+    expect(launcher.killed).toEqual([0]);
+  });
+
+  it('restart opens a new connection, and the old one does not disturb it', async () => {
+    const { core, launcher, statuses } = slow();
+    const first = core.ensureStarted().catch((error: unknown) => errorText(error));
+    const second = core.restart();
+    await settle();
+    expect(launcher.open).toHaveLength(2);
+    // The stopped start ends while the new one still waits for its connection.
+    launcher.open[0]();
+    expect(await first).toBe('The start of calu was stopped.');
+    expect(core.status).toBe('starting');
+    launcher.open[1]();
+    await second;
+    expect(statuses).toEqual(['starting', 'stopped', 'starting', 'running']);
+    expect(launcher.killed).toEqual([0]);
+    core.dispose();
+  });
+
+  it('restart during ide.initialize starts again and reports no error', async () => {
+    const { core, launcher, statuses } = slow(new SlowLauncher([0]));
+    const first = core.ensureStarted().catch((error: unknown) => errorText(error));
+    launcher.open[0]();
+    await settle();
+    const second = core.restart();
+    await settle();
+    launcher.open[1]();
+    await second;
+    expect(await first).toBe('The start of calu was stopped.');
+    expect(statuses).toEqual(['starting', 'stopped', 'starting', 'running']);
+    core.dispose();
+  });
+
+  it('dispose ends the connection that opens afterwards', async () => {
+    const { core, launcher } = slow();
+    const start = core.ensureStarted().catch((error: unknown) => errorText(error));
+    core.dispose();
+    launcher.open[0]();
+    expect(await start).toBe('The start of calu was stopped.');
+    expect(launcher.killed).toEqual([0]);
+  });
+});
+
+describe('the "no-server" hint', () => {
+  const fail = (code: number, text: string) => {
+    throw Object.assign(new Error(text), { code });
+  };
+
+  it('goes away when a server answers the next request, also with a refusal', async () => {
+    let code = -32013;
+    const { view, host } = await started({ 'ide.attach': () => fail(-32011, 'no session'), 'ide.start': () => fail(code, 'not started') });
+    const shown = (): boolean => view.state.hints.some((h) => h.id === 'no-server');
+    await host.handle({ type: 'newSession' });
+    expect(shown()).toBe(true);
+    // The user takes the next request back: nothing is known about the server.
+    code = -32018;
+    await host.handle({ type: 'newSession' });
+    expect(shown()).toBe(true);
+    code = -32014;
+    await host.handle({ type: 'newSession' });
+    expect(host.sessions.noServer).toBe(false);
+    expect(shown()).toBe(false);
+    host.dispose();
+  });
+
+  it('goes away when a server refuses to resume the remembered session', async () => {
+    let code = -32013;
+    const { view, host } = await started({ 'ide.attach': () => fail(code, 'not resumed') }, {}, 'old');
+    expect(view.state.hints.some((h) => h.id === 'no-server')).toBe(true);
+    code = -32014;
+    await host.handle({ type: 'reattach' });
+    expect(host.sessions.reattachFailure?.problem).toBe('refused');
+    expect(view.state.hints.some((h) => h.id === 'no-server')).toBe(false);
+    host.dispose();
+  });
+});
+
+describe('"Rewind to before this message"', () => {
+  it('says before it starts that the current session stops, and how to take it up again', async () => {
+    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const { bridge, host } = await started({ 'ide.attach': () => attach });
+    const details: string[] = [];
+    (host as unknown as { ui: HostUi }).ui.confirm = async (_question, detail) => {
+      details.push(detail);
+      return false;
+    };
+    await host.handle({ type: 'rewindBefore', turn: 2 });
+    expect(details).toHaveLength(1);
+    expect(details[0]).toContain('The current session stops when the new one starts, unless serve.one_session_per_directory is off.');
+    expect(details[0]).toContain('/start C1 takes its conversation up again.');
+    expect(details[0]).not.toContain('keeps running');
+    expect(bridge.last('ide.start')).toBeUndefined();
     host.dispose();
   });
 });

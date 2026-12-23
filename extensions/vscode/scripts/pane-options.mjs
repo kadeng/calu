@@ -1,5 +1,5 @@
 // The esbuild options of the chat pane of `calu web` (PLAN.md D261), shared by `esbuild.mjs --pane`
-// and the test that checks the committed bundle (`test/unit/paneBundle.test.ts`). No side effects.
+// and the test that checks the committed bundle (`test/unit/pane.test.ts`). No side effects.
 
 /** Where the pane's files go: the static files of `calu web` in the Python package. */
 export const PANE_OUT = '../../src/calu/web/static/pane';

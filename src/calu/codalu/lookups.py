@@ -2,8 +2,9 @@
 
 A view ledger (`calu.codalu.views`) sends requests and returns codalu's replies as they
 are. The functions here ask one question each and turn the reply into what the rest of
-calu works with: the units of a file (`calu.unit_texts.OutlineUnit`) and the unit around a
-line.
+calu works with: the units of a file (`calu.unit_texts.OutlineUnit`), the unit around a
+line, the places that may use a unit (`Impact`), what a unit uses (`Uses`), the classes
+its class inherits from (`Lineage`), and its contract.
 
 Two outcomes look alike and are kept apart:
 
@@ -13,6 +14,14 @@ Two outcomes look alike and are kept apart:
                                            file as it did without codalu.
     codalu gave no reply               ->  `CodaluLost` is raised. The whole batch is
                                            incomplete.
+
+`callees`, `definitions_in`, `contract_of` and `module_of` return an empty value where the
+others return None.
+
+If a view has no unit with the id it is asked for, codalu takes the id as the end of a
+longer one: with one match, `text.quote` is answered for `pkg.text.quote`. It refuses the id
+if no unit or several match. `definition_of`, `impact_of` and `contract_of` accept only the
+unit with exactly the id. The other functions that take or build an id pass it on as it is.
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -22,7 +31,7 @@ from typing import Any, Literal
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluRefused
 from calu.refindex.model import Place, Referrers, Unit
-from calu.unit_texts import TOP, OutlineUnit
+from calu.unit_texts import NUMBERED, TOP, OutlineUnit
 
 MODULE = "module"
 """The kind of an outline entry that is no unit of its own: the file's top level, and a
@@ -104,6 +113,10 @@ DEPENDENCIES = "@deps/"
 """How the path of a coverage gap begins that is about a dependency's declaration, which
 lies outside the checkout."""
 
+NESTED_CHECKOUT = "nested checkout skipped"
+"""The cause of the coverage gap codalu reports for a submodule or another repository inside the
+checkout, with its directory as the path."""
+
 
 @dataclass(frozen=True)
 class Gap:
@@ -145,8 +158,8 @@ class Impact:
             *answers: The answers that count.
 
         Returns:
-            (file, unit) of each such site. For a decorator site also (file, the
-            decorated unit).
+            (file, unit) of each such site. For a site on a definition, such as a
+            decorator or a default value, also (file, `Site.decorates`).
         """
         found: set[tuple[str, str]] = set()
         for site in self.sites:
@@ -163,8 +176,8 @@ class Impact:
         anyway, so its unknown sites decide nothing.
 
         Returns:
-            The "unknown" sites of codalu with a unit (the owner, or the decorated unit
-            of a decorator site) that has no "reaches" or "covered" site. In codalu's
+            The "unknown" sites of codalu with a unit (the owner, or `Site.decorates` of
+            a site on a definition) that has no "reaches" or "covered" site. In codalu's
             order. A site calu added (`Site.carried`) is not among them: it follows the
             site it was carried from.
         """
@@ -185,7 +198,8 @@ class Impact:
 
         Returns:
             (file, unit) of every site that reaches the changed unit, is covered, or is
-            unknown and was not dismissed; for a decorator site also the decorated unit.
+            unknown and was not dismissed; for a site on a definition also
+            (file, `Site.decorates`).
             A site calu added (`Site.carried`) counts while the site it was carried from
             does.
         """
@@ -202,7 +216,9 @@ class Impact:
 
         Returns:
             The files a coverage gap names, sorted. A gap below "@deps/" is about a
-            dependency's declaration outside the checkout and names none. None if a gap
+            dependency's declaration outside the checkout and names none. Neither does the gap
+            of a submodule or another nested repository: its code is no code of the checkout.
+            None if a gap
             names no file at all: then no search of single files makes up for it. Empty for
             a unit that can't be reached from another file (`confined`).
         """
@@ -212,7 +228,7 @@ class Impact:
         for gap in self.gaps:
             if gap.path is None:
                 return None
-            if not gap.path.startswith(DEPENDENCIES):
+            if gap.cause != NESTED_CHECKOUT and not gap.path.startswith(DEPENDENCIES):
                 files.add(gap.path)
         return sorted(files)
 
@@ -322,7 +338,8 @@ async def callees(ledger: ViewLedger, view: str, target: str) -> dict[tuple[str,
     Returns:
         (file, dotted name) -> the used unit, in the order of its first use, each once and
         without `target`. A file's top level, a declaration outside the checkout and a use
-        codalu could not resolve are left out. Empty if codalu does not know `target`.
+        codalu could not resolve are left out. Empty if codalu refused `target` (see the
+        module docstring).
 
     Raises:
         CodaluLost: No reply came.
@@ -378,10 +395,15 @@ def unit_around(units: Sequence[OutlineUnit], line: int) -> str:
 
     Returns:
         The dotted name of the unit with the latest first line among those that span the
-        line; `TOP` if none does.
+        line; `TOP` if none does. Of several that begin on the same line it is the one that
+        ends first, and of those with the same lines, such as a class written on one line
+        with its method, the last one in `units`: codalu lists an outer unit before the
+        units inside it.
     """
-    inside = [unit for unit in units if unit.first_line <= line <= unit.last_line]
-    return max(inside, key=lambda unit: unit.first_line).name if inside else TOP
+    inside = [unit for unit in reversed(units) if unit.first_line <= line <= unit.last_line]
+    if not inside:
+        return TOP
+    return max(inside, key=lambda unit: (unit.first_line, -unit.last_line)).name
 
 
 async def units_around(
@@ -495,8 +517,9 @@ async def target_of(outlines: Outlines, unit: Unit) -> str | None:
 
     Args:
         outlines: The outlines of the view.
-        unit: The unit. With several definitions of its name in the file (a property's
-            getter and setter, a definition per branch), the one that begins nearest to
+        unit: The unit, its name without codalu's numbers such as "#2". With several
+            definitions of that name in the file (a property's getter and setter, a
+            definition per branch, a function inside each of these), the one that begins nearest to
             `unit.line` is meant, and the first one if the line is not known.
 
     Returns:
@@ -514,7 +537,7 @@ async def target_of(outlines: Outlines, unit: Unit) -> str | None:
     named = [
         entry
         for entry in reply["units"]
-        if entry["kind"] != MODULE and str(entry["name"]).split("#")[0] == unit.qualname
+        if entry["kind"] != MODULE and NUMBERED.sub("", str(entry["name"])) == unit.qualname
     ]
     if not named:
         return None
@@ -543,6 +566,32 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
     return None if target is None else await impact_of(ledger, view, target)
 
 
+async def definition_of(ledger: ViewLedger, view: str, target: str) -> Mapping[str, Any] | None:
+    """Ask codalu for the definition with exactly the given id.
+
+    codalu itself also takes the end of an id: asked for `text.quote`, it answers for
+    `pkg.text.quote` if the view has no `text.quote` and no second such unit. For calu
+    that is another unit.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        target: codalu's id of the unit.
+
+    Returns:
+        The definition of codalu's reply to `unit`; None if the view has no unit with this
+        id, or codalu refused the request.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    try:
+        found = (await ledger.ask("unit", view=view, target=target))["definition"]
+    except CodaluRefused:
+        return None
+    return found if found and found["id"] == target else None
+
+
 async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None:
     """Ask codalu which places of a view may use the unit with a given id.
 
@@ -552,12 +601,14 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
         target: codalu's id of the unit: its module and its dotted name.
 
     Returns:
-        codalu's answer. None if codalu refused the target, which it does for an id the
-        view has no unit for.
+        codalu's answer. None if the view has no unit with exactly this id, or codalu
+        refused the target.
 
     Raises:
         CodaluLost: No reply came.
     """
+    if await definition_of(ledger, view, target) is None:
+        return None
     outlines = Outlines(ledger, view)
     try:
         reply = await ledger.ask("impact", view=view, targets=[target])
@@ -678,18 +729,15 @@ async def contract_of(ledger: ViewLedger, view: str, target: str) -> str:
 
     Returns:
         The signature, and the doc comment on the lines after it if there is one. "" for
-        an empty id, a unit the view does not have, and a refused request.
+        an empty id, an id that no unit of the view has exactly, and a refused request.
 
     Raises:
         CodaluLost: No reply came.
     """
     if not target:
         return ""
-    try:
-        described = (await ledger.ask("unit", view=view, target=target))["definition"]
-    except CodaluRefused:
-        return ""
-    if not described:
+    described = await definition_of(ledger, view, target)
+    if described is None:
         return ""
     unit = described["unit"]
     return "\n".join(part for part in (str(unit["signature"]), str(unit["doc"])) if part)
@@ -737,8 +785,9 @@ async def uses(
 
     Returns:
         What the unit uses; an empty `Uses` for a unit without such a place. None if
-        codalu has no facts for the file, and if it refused the request, which it does
-        for a name the file does not have.
+        codalu has no facts for the file, and if it refused the request, as it does for a
+        name the file does not have, unless the id fits the end of another unit's id (see
+        the module docstring).
 
     Raises:
         CodaluLost: No reply came.

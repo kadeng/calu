@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Literal, NoReturn
 
 import anyio
+from anyio import BrokenResourceError, ClosedResourceError
 from anyio.abc import Process
 
 from calu.acp.peer import Peer
@@ -286,7 +287,9 @@ class AntigravityRunner:
 
         Raises:
             ForkRefused: If `fork.before_turn` is set.
-            StartRefused: If `agy` cannot be started or its version is not a tested one.
+            StartRefused: As `_start_process` and `_open`.
+            RpcError: If `agy` answered the handshake or the opening of the conversation with an
+                error, for example for an unknown `resume_id`.
             RuntimeError: If `agy` ended by itself; the message holds its last error output.
         """
         _ = session_id
@@ -308,7 +311,10 @@ class AntigravityRunner:
                 try:
                     try:
                         await self._open(resume_id, fork)
-                    except ConnectionError:
+                    except ConnectionError, BrokenResourceError, ClosedResourceError:
+                        # `agy` owes an answer, or takes no further request.
+                        if self._stopped:
+                            return
                         raise await child.ended_by_itself() from None
                     self._ready.set()
                     await self._turn_loop()
@@ -328,8 +334,9 @@ class AntigravityRunner:
 
         Side effects: writes the directory (`prepare_gemini_dir`); starts the process in the
         project directory, with `_hidden_env` blanked. When calu runs as root for a user, the
-        process gets only the variables that `AGY_KEEP` and `antigravity.pass_env` name, and
-        the `PATH` of the user's login shell (`agy_start`).
+        process gets only the variables that `calu.launch.BASE_KEEP`, `AGY_KEEP` and
+        `antigravity.pass_env` name, the user's `HOME`, `USER` and `LOGNAME`, and as `PATH`
+        that of the user's login shell followed by calu's own (`agy_start`).
 
         Args:
             hook_env: The variables that tell the hook command where calu listens.
@@ -376,7 +383,10 @@ class AntigravityRunner:
             fork: Given to fork `resume_id`.
 
         Raises:
-            StartRefused: If the version is not a tested one, or no conversation was opened.
+            StartRefused: If the version is not a tested one, or `agy`'s answer names no
+                conversation.
+            RpcError: If `agy` answered the handshake or the opening with an error.
+            ConnectionError: If `agy` ended before it answered one of the two.
         """
         init = await self._peer.request(
             "initialize",
@@ -463,7 +473,9 @@ class AntigravityRunner:
 
         Side effects: emits the turn's `UserInput`, everything that happens in it, and one
         `TurnResult`. Notes that no model call of the turn took become the next turn, unless
-        the turn was interrupted; they then wait for the user's next message.
+        the turn was interrupted; they then wait for the user's next message. A remark that
+        belongs to one tool call (`shown` False in `_queue_note`) starts no turn; it waits for
+        the next model call.
 
         Args:
             text: Prompt text.
@@ -585,6 +597,9 @@ class AntigravityRunner:
 
     async def _report_update(self, update: dict[str, Any]) -> None:
         """Translate one ACP `session/update` into calu protocol events.
+
+        Side effects: collects the main agent's text until `_flush_text`, and keeps a
+        `usage_update` for `context_usage` without an event. Other updates are ignored.
 
         Args:
             update: The `update` member of the notification.
@@ -804,7 +819,8 @@ class AntigravityRunner:
             params: Parameters of `session/request_permission`.
 
         Returns:
-            ACP outcome selecting an allow or reject option.
+            The ACP outcome that selects an allow or a reject option; "cancelled" if the
+            request offers none of the needed kind.
         """
         call = params.get("toolCall") or {}
         acp_id = str(call.get("toolCallId") or "")
@@ -912,6 +928,11 @@ class AntigravityRunner:
     async def usage_report(self) -> UsageReport:
         """Ask `agy usage --json` for the limits of the user's account; starts no turn.
 
+        The command gets the environment of this process with `_hidden_env` blanked. When calu
+        runs as root for a user, the command gets only the variables that `BASE_KEEP`,
+        `AGY_KEEP` and `antigravity.pass_env` name, with the user's own home and name and the
+        `PATH` of the user's login shell (`agy_start`).
+
         Returns:
             The text of its answer, or why there is none.
         """
@@ -923,6 +944,7 @@ class AntigravityRunner:
                 As `usage_report`.
             """
             argv = [agy_cli_path(self._config.cli_path), "usage", "--json"]
+            env = {**os.environ, **dict.fromkeys(self._hidden_env, "")}
             try:
                 done = subprocess.run(
                     argv,
@@ -930,7 +952,7 @@ class AntigravityRunner:
                     text=True,
                     timeout=15,
                     check=True,
-                    **agy_start(os.environ, self._config.pass_env),
+                    **agy_start(env, self._config.pass_env),
                 )
                 return UsageReport(text=str(json.loads(done.stdout)["response"]).strip())
             except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:

@@ -321,7 +321,9 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
 
     Returns:
         The seconds waited in all, for the edits, and the longest wait of a command; the
-        reviewer's requests by kind; and the tasks about files outside `CONCERNED`.
+        reviewer's requests by kind; the tasks about files outside `CONCERNED`; the run's wall
+        time; the number of recorded model calls of all kinds and their input tokens; and the
+        number of refused tool calls.
     """
     reviews = [call for call in result["calls"] if call["kind"] == "review"]
     named = [(FILE.search(call["task"]), call["task"]) for call in reviews]

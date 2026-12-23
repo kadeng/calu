@@ -47,7 +47,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import anyio
 
@@ -139,6 +139,11 @@ class Delivery:
     messages: tuple[Message, ...] = ()
     """The channel messages in the note, oldest first per channel: for the chat log the
     checkers read and for the clients."""
+    own: frozenset[int] = frozenset()
+    """The ids of those `messages` that the session's own agent posted, also under a
+    membership that has ended. Only a history the agent asked for holds such messages. The
+    events about the agent (join, part, nick) are not among them: calu or a person caused
+    them."""
     read: tuple[tuple[int, int], ...] = ()
     """Per member id, the id of the last message the note delivers (`ArcLink.settle`)."""
 
@@ -152,7 +157,8 @@ class _Waiting:
     """The other members of the channel."""
     messages: list[Message] = field(default_factory=list)
     older: int = 0
-    """How many older unread messages the backlog limit left out."""
+    """How many older messages the backlog limit left out, of those that are unread and that
+    no note has held."""
 
 
 def history_line(message: Message) -> str:
@@ -246,9 +252,9 @@ class ArcLink:
         self._introduced: set[int] = set()
         self._taken: dict[int, int] = {}
         self._notes: list[str] = []
-        self._history: list[tuple[str, list[Message]]] = []
-        """The histories the agent asked for, per channel. `take` hands them out in the next
-        note."""
+        self._history: list[tuple[str, list[Message], set[int]]] = []
+        """The histories the agent asked for: the channel, its messages, and the ids of those
+        the agent posted itself. `take` hands them out in the next note."""
         self._history_asked: deque[float] = deque()
         """When the agent asked for a history (`time.monotonic`), for the rate limit."""
         self._agent_wakes = 0
@@ -264,9 +270,14 @@ class ArcLink:
     def begin_run(self) -> None:
         """Note that a run of the session starts.
 
-        Side effect: the next note tells the agent about each of its channels again
-        (`INTRO`), and the count of turns started by agents' messages starts at 0.
+        Side effects: forgets the memberships and which messages a note has held; the
+        `sync` that must follow reads both from the store. So a message whose note did not
+        reach the agent (it was not passed to `settle`) is told again. The next note tells
+        the agent about each of its channels again (`INTRO`), and the count of turns started
+        by agents' messages starts at 0.
         """
+        self._waiting = []
+        self._taken.clear()
         self._introduced.clear()
         self._agent_wakes = 0
 
@@ -302,7 +313,11 @@ class ArcLink:
             async with self._lock:
                 found: list[_Waiting] = []
                 for member in await store.memberships(conversation):
-                    messages, older = await store.unread(member, self._settings().backlog)
+                    # What a note already held is not unread, even before `settle` stores that.
+                    through = max(member.read_through, self._taken.get(member.id, 0))
+                    messages, older = await store.unread(
+                        replace(member, read_through=through), self._settings().backlog
+                    )
                     others = [m for m in await store.members(member.channel) if m.id != member.id]
                     found.append(_Waiting(member, others, messages, older))
                 self._waiting = found
@@ -376,12 +391,14 @@ class ArcLink:
 
         A history the agent asked for (`/arc history`: the channel's newest messages, also
         from before the join) is in the note's messages, so the session records it in the
-        chat log, but not in its read positions.
+        chat log, but not in its read positions. `Delivery.own` names the agent's own lines
+        in it.
 
-        Side effects: what the note holds is not handed out again; the answers and the
-        histories are emptied. With `starts_turn`, it counts the turn. A person's message
-        among the waking ones starts the count of turns from agents' messages again;
-        otherwise the count grows.
+        Side effects: what the note holds is not handed out again in this run; the answers
+        and the histories are emptied, so they are lost if the note does not reach the agent.
+        A person's message among the unread ones starts the count of turns from agents'
+        messages again, also when the note starts no turn; without one, the count grows with
+        `starts_turn`.
 
         Args:
             starts_turn: True when the note starts a turn in an idle session
@@ -393,9 +410,14 @@ class ArcLink:
         """
         if not self.active():
             return None
-        if starts_turn:
-            person, _agent = self._waking()
-            self._agent_wakes = 0 if person else self._agent_wakes + 1
+        if any(
+            message.sender == "user" and message.kind in ("say", "me", "msg")
+            for waiting in self._waiting
+            for message in self._fresh(waiting)
+        ):
+            self._agent_wakes = 0
+        elif starts_turn:
+            self._agent_wakes += 1
         parts: list[str] = []
         for waiting in self._waiting:
             member = waiting.member
@@ -407,18 +429,20 @@ class ArcLink:
             self._notes = []
         lines: list[str] = []
         messages: list[Message] = []
+        own: set[int] = set()
         read: list[tuple[int, int]] = []
-        for channel, history in self._history:
+        for channel, history, posted in self._history:
             head = HISTORY.format(channel=channel, count=len(history))
             parts.append("\n".join([head, *(history_line(message) for message in history)]))
             # In the chat log like every channel message; nothing of it counts as read.
             messages.extend(history)
+            own |= posted
         self._history = []
         for waiting in self._waiting:
             fresh = self._fresh(waiting)
             if not fresh:
                 continue
-            if waiting.older and not self._taken.get(waiting.member.id):
+            if waiting.older:
                 lines.append(
                     f"{waiting.member.channel}: {waiting.older} older message(s) that you "
                     "missed were left out."
@@ -431,7 +455,7 @@ class ArcLink:
             parts.append("\n".join([NEW, *lines]))
         if not parts:
             return None
-        return Delivery("\n\n".join(parts), tuple(messages), tuple(read))
+        return Delivery("\n\n".join(parts), tuple(messages), frozenset(own), tuple(read))
 
     def _intro(self, waiting: _Waiting) -> str:
         """Write the introduction to one channel (`INTRO`).
@@ -477,11 +501,12 @@ class ArcLink:
         """Carry out the `/arc` lines in a text of the main agent.
 
         A line that posts is checked (the module docstring) and stored under the agent's
-        own member. An answer (`who`, `list`) and every refusal wait as a note for the
-        agent (`take`); nothing is cut or changed.
+        own member. An answer (`who`, `info`, `info set`, `list`), a history and every
+        refusal wait for the agent's next note (`take`); no line is cut or changed.
 
-        Side effects: inserts messages; adds notes. Never raises: a failure of the store
-        becomes a note that the line was not posted.
+        Side effects: inserts messages; `info set` replaces the agent's own information in
+        the store; adds notes and queues histories. Never raises: a failure of the store
+        becomes a note that the line was not carried out.
 
         Args:
             text: The agent's text.
@@ -567,7 +592,15 @@ class ArcLink:
             self._count_history()
             # The agent's own direct messages, sent or received, and no one else's.
             shown = await store.tail(member.channel, command.count, viewer=member.id)
-            self._history.append((member.channel, shown))
+            # A conversation that left the channel and joined it again wrote under several members.
+            ever = {m.id for m in await store.memberships(conversation, ended=True)}
+            # An event (join, part, nick) has the member's id too, but the agent did not post it.
+            posted = {
+                message.id
+                for message in shown
+                if message.member_id in ever and message.kind in ("say", "me", "msg")
+            }
+            self._history.append((member.channel, shown, posted))
             return None
         if isinstance(command, SetInfo):
             # An agent sets its own information only (`nick` is None from `parse_arc`).
@@ -758,7 +791,8 @@ class ArcLink:
         """Join this session's forked conversation into the channels of its origin.
 
         Side effects: as `calu.arc.store.copy_for_fork`; reads the channels again. Never
-        raises: a failure is logged, and the fork is in no channel then.
+        raises: a failure is logged, and the fork is then only in the channels it joined
+        before the failure.
 
         Args:
             origin: Claude's session id of the conversation that was forked.

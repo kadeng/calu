@@ -15,10 +15,13 @@ find. To find out, some of them start programs or contact services:
 
 - `claude --version`, and `claude sandbox status` in the project directory, as the session's
   user;
-- bubblewrap once, with the smallest sandbox, to see whether it can build one here;
+- `agy --version`;
+- bubblewrap, a few times with a small test sandbox, to see whether it can build one here: for
+  Claude Code, for calu's own agent and for codalu;
 - for a project directory, `git ls-files` there. The codalu program, if there is one, is
-  started once and reads the project (`codalu_findings`). It runs as the session's user,
-  inside bubblewrap if that can start a sandbox;
+  started once for its protocol version and once as a worker that reads the project
+  (`codalu_findings`). It runs as the session's user, inside bubblewrap if that can start a
+  sandbox;
 - with `--db`, the database, with the user login;
 - with `--keys`, the database with the user login, to read the checker keys kept there
   (`calu.keys`), each provider whose checker key is set, with that key, and AWS STS with the
@@ -50,7 +53,7 @@ from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, Config, user_env_
 from calu.credentials import CredentialStore
 from calu.db import Db, applied_versions, earlier_migrations, migrations
 from calu.db import place as db_place
-from calu.db.connection import EARLIER_SCHEMA
+from calu.db.connection import EARLIER_SCHEMA, NEWER_SCHEMA, newer_migrations
 from calu.db.connection import open_stored as connect
 from calu.db.target import PasswordAuth
 from calu.harness import registry as harness_registry
@@ -329,6 +332,10 @@ def self_approval_findings(store: CredentialStore) -> list[Finding]:
     is entered, so it cannot read whether the sandbox is switched on, only whether it can run
     here at all (`bwrap` and `socat`). Without it, any program Claude runs can read a
     credential that has no password and resolve its own escalations.
+
+    Side effects: starts bubblewrap once with the smallest sandbox (`namespace_findings`),
+    when a credential has no password, the store is not root's alone
+    (`calu.asuser.only_root_writes`), and both programs are installed.
 
     Args:
         store: The credential store; only names and kinds of protection are read.
@@ -646,9 +653,9 @@ async def database_findings(url: str) -> list[Finding]:
 
     Returns:
         Findings for the connection and for the migrations: current, missing ones, a schema
-        of an earlier calu whose migrations were replaced (`calu db reset`), or a schema
-        that cannot be read. A connection that fails is one finding and the migrations are
-        not checked.
+        of an earlier calu whose migrations were replaced (`calu db reset`), a schema of a
+        newer calu (`calu upgrade`), or a schema that cannot be read. A connection that
+        fails is one finding and the migrations are not checked.
 
     Raises:
         nothing: a failure to connect or to read the migrations is reported as a finding.
@@ -673,6 +680,11 @@ async def database_findings(url: str) -> list[Finding]:
                     Finding("schema", False, "set up by an earlier calu", f"{EARLIER_SCHEMA}."),
                 ]
             applied = await applied_versions(conn)
+            if await newer_migrations(conn):
+                return [
+                    Finding("database", True, "answers", ""),
+                    Finding("schema", False, "migrated by a newer calu", f"{NEWER_SCHEMA}."),
+                ]
         except Exception as exc:
             return [
                 Finding("database", True, "answers", ""),
@@ -912,9 +924,9 @@ def local_findings(store: CredentialStore) -> list[Finding]:
         store: The credential store.
 
     Returns:
-        The tool, the permission-mode, credential, self-approval, place-file, key, key-value,
-        directory and optional-dependency findings, in that order (`machine_findings` around
-        `store_findings`).
+        The tool, permission-mode, harness, credential, self-approval, place-file, key,
+        key-value, directory and web-interface findings, in that order (`machine_findings`
+        around `store_findings`).
     """
     machine = machine_findings()
     cut = next(
@@ -953,8 +965,8 @@ def machine_findings() -> list[Finding]:
     programs are started as that user, and the settings files are that user's.
 
     Returns:
-        The tool, the permission-mode, harness, directory and optional-dependency findings, in
-        that order.
+        The tool, permission-mode, harness, directory and web-interface findings, in that
+        order.
     """
     return [
         *tool_findings(),
@@ -1280,7 +1292,8 @@ KEY_PROBES: dict[str, tuple[str, str, Callable[[str], dict[str, str]]]] = {
 
 A model list is the cheapest call that proves a key: it generates nothing and costs nothing,
 and a rejected key answers it with the provider's own reason ("Your API key expired on ...").
-Each key is sent only to the provider it belongs to."""
+Each key is sent only to the provider it belongs to. `{mistral}` stands for the server that
+MISTRAL_BASE_URL names, by default Mistral's EU endpoint (`key_validity_findings`)."""
 
 
 def key_source_findings(
@@ -1343,7 +1356,8 @@ def key_validity_findings(
     `key_findings` only sees that a key is **set**. A key that is set and expired passes it.
     Every check on that provider then fails and escalates the step. That is how an expired
     Mistral key went unnoticed on the development machine. This makes one request per key that
-    is set, to the provider it belongs to.
+    is set, to the provider it belongs to. Mistral's key goes to the server that
+    MISTRAL_BASE_URL in `environ` names, by default https://api.eu.mistral.ai.
 
     Args:
         environ: The environment to read the keys from; None uses `os.environ`, into which the
@@ -1353,7 +1367,8 @@ def key_validity_findings(
 
     Returns:
         One finding per key that is set: accepted, rejected with the provider's reason, or not
-        reachable (which is not called a bad key, since it may be the network). Providers whose
+        checked. A key is not checked when the provider cannot be reached, limits the rate
+        (429) or has an error of its own (5xx); that is not called a bad key. Providers whose
         key is not set are left out; `key_findings` reports those.
     """
     import httpx
@@ -1384,6 +1399,16 @@ def key_validity_findings(
             if answer.status_code == 200:
                 found.append(Finding(name, True, f"{variable} is accepted"))
                 continue
+            if answer.status_code == 429 or answer.status_code >= 500:
+                found.append(
+                    Finding(
+                        name,
+                        True,
+                        f"not checked: the provider answered {answer.status_code}",
+                        "This says nothing about the key. Try again later.",
+                    )
+                )
+                continue
             found.append(
                 Finding(
                     name,
@@ -1413,11 +1438,15 @@ def aws_findings(session_factory: Callable[[], Any] | None = None) -> list[Findi
 
     Returns:
         One finding when boto3 finds credentials: accepted (with the account's last four
-        digits) or refused with AWS's reason. [] when boto3 is missing or finds none -- not
+        digits), refused with AWS's reason, or not checked because AWS could not be reached,
+        which is not called a refusal. [] when boto3 is missing or finds none -- not
         every installation uses AWS, and `calu run` warns when a Bedrock model is configured
         without them.
     """
     try:
+        from botocore.exceptions import ConnectionError as NoConnection
+        from botocore.exceptions import HTTPClientError
+
         if session_factory is None:
             from boto3.session import Session
 
@@ -1429,6 +1458,15 @@ def aws_findings(session_factory: Callable[[], Any] | None = None) -> list[Findi
         return []
     try:
         account = str(session.client("sts").get_caller_identity().get("Account", ""))
+    except (NoConnection, HTTPClientError) as exc:
+        return [
+            Finding(
+                "aws credentials",
+                True,
+                f"not checked: {type(exc).__name__} reaching AWS",
+                "The network decides this one, not the credentials.",
+            )
+        ]
     except Exception as exc:
         return [
             Finding(

@@ -9,14 +9,15 @@
     └────────────────────────────────────────────────────────────────────────────────────┘
 
 The app shows what `calu.arc.tui.client.ArcClient.snapshot` reads and hands every line
-the person types to `ArcClient.run`. It reads again after each line and whenever `changed`
-returns. The caller makes `changed` return when the database announces a change. All text of
-channels is shown as text: no markup is interpreted, and control characters are shown as
-signs (`calu.controls`). The colours are the full-screen session client's
-(`calu.tui.theme`).
+the person types to `ArcClient.run`. It reads again after each line that was carried out,
+after a change of the channel in view and whenever `changed` returns. The caller makes
+`changed` return when the database announces a change. All text of channels is shown as
+text: no markup is interpreted, and control characters are shown as signs
+(`calu.controls`). The colours are the full-screen session client's (`calu.tui.theme`).
 
 Keys: Enter sends; Ctrl+N and Ctrl+P show the next and the previous channel (a click on a
-channel does the same); Ctrl+Q quits.
+channel does the same); F1 opens Textual's command palette, which can change the theme;
+Ctrl+Q quits.
 """
 
 from __future__ import annotations
@@ -91,6 +92,8 @@ class ArcApp(App[None]):
         Binding("ctrl+p", "channel(-1)", "previous channel"),
         Binding("ctrl+q", "quit", "quit"),
     ]
+    COMMAND_PALETTE_BINDING = "f1"
+    """Textual's default, Ctrl+P, would take the key of the previous channel."""
 
     def __init__(self, client: ArcClient, changed: Callable[[], Awaitable[None]]) -> None:
         """Create the app.
@@ -207,7 +210,11 @@ class ArcApp(App[None]):
     async def send(self, event: Input.Submitted) -> None:
         """Carry out the line the person typed, then read the screen's content again.
 
-        Side effects: as `ArcClient.run`; empties the input line; shows the answer.
+        A blank line is not carried out. A line that is refused or fails is shown as an
+        error on the answer line; nothing is raised and the content is not read again.
+
+        Side effects: as `ArcClient.run` and `refresh_view`; empties the input line; shows
+        the answer.
 
         Args:
             event: The submitted line.

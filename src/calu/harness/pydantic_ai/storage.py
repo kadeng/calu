@@ -70,14 +70,21 @@ class ConversationStore:
     def _append(self, conversation: str, record: dict[str, Any]) -> None:
         """Add one line to a conversation's file, creating it if needed.
 
+        If the last write was cut off, the new line does not go on from its fragment.
+
         Args:
             conversation: Its id.
             record: What the line says.
         """
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-        with os.fdopen(os.open(self._path(conversation), flags, 0o600), "ab") as handle:
-            handle.write(json.dumps(record, ensure_ascii=False).encode("utf-8") + b"\n")
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND
+        with os.fdopen(os.open(self._path(conversation), flags, 0o600), "a+b") as handle:
+            line = json.dumps(record, ensure_ascii=False).encode("utf-8") + b"\n"
+            if handle.seek(0, os.SEEK_END):
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) != b"\n":
+                    line = b"\n" + line
+            handle.write(line)
 
     def _records(self, conversation: str) -> Iterator[dict[str, Any]]:
         """Read a conversation's file line by line.

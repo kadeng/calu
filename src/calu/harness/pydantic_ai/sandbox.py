@@ -2,9 +2,10 @@
 
 A command runs as `/bin/bash --noprofile --norc -c <command>`, so that no login profile puts a
 key back that calu took out. With the sandbox on, bubblewrap makes the project directory the
-only writable place and hides credentials (`sandbox_prefix`). Where bubblewrap cannot start, the
-command is refused: whoever wants commands without a sandbox switches it off, and then the
-checkers are told so.
+only place on the machine that a command can change, and hides credentials (`sandbox_prefix`).
+Each command also gets a `/tmp` and a `/dev` of its own; what it writes there is gone when it
+ends. Where bubblewrap cannot start, the command is refused: whoever wants commands without a
+sandbox switches it off, and then the checkers are told so.
 """
 
 from __future__ import annotations
@@ -60,7 +61,8 @@ def _hidden_paths(home: Path) -> list[Path]:
 
     Returns:
         calu's own directories, also those of a calu that runs as root, `DEFAULT_DENY_READ` and
-        the login of Antigravity CLI, as far as they exist, and what they link to.
+        the login of Antigravity CLI, as far as they exist. A link is given as the place it
+        leads to: bubblewrap cannot mount over a link, and the place is hidden under both names.
     """
     named = [
         *calu_private_dirs(),
@@ -75,7 +77,7 @@ def _hidden_paths(home: Path) -> list[Path]:
     for path in named:
         try:
             if path.exists():
-                found |= {path: None, path.resolve(): None}
+                found[path.resolve()] = None
         except OSError:
             continue  # below a directory this user cannot enter; a command cannot either
     return list(found)
@@ -162,9 +164,10 @@ class _Output:
             bytes are missing.
         """
         missing = self._size - len(self._head) - len(self._tail)
-        gap = f"\n... [{missing} bytes of output left out] ...\n" if missing else ""
+        if not missing:
+            return (self._head + self._tail).decode("utf-8", errors="replace")
         head, tail = (part.decode("utf-8", errors="replace") for part in (self._head, self._tail))
-        return f"{head}{gap}{tail}"
+        return f"{head}\n... [{missing} bytes of output left out] ...\n{tail}"
 
 
 async def run_shell_command(

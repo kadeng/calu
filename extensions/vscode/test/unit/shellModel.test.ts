@@ -76,6 +76,7 @@ describe('keyEventInit', () => {
 });
 
 describe('keyRoute', () => {
+  /** A press of `k` with Ctrl and no other modifier, unless `over` changes the modifiers. */
   const key = (k: string, over: Partial<KeyLike> = {}) => ({ key: k, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, ...over });
 
   it('leaves the editing keys to the frame: select all, copy, cut, paste, undo, redo', () => {

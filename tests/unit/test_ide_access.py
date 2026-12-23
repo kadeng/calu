@@ -313,3 +313,35 @@ async def test_a_typed_password_the_database_refuses_is_a_wrong_or_blank_one(
     with pytest.raises(NeedsPassword) as blank:
         await access.change(nothing, "")
     assert blank.value.message == logins.refused(blank=True)
+
+
+async def test_a_statement_the_database_does_not_answer_in_time_is_no_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """`Db` raises `TimeoutError` for a slow statement. An error of the request itself still
+    passes through."""
+
+    class Kept:
+        """Runs the work without a connection."""
+
+        async def use(self, _key: Any, _opened: Any, work: Any, fresh: bool = False) -> Any:
+            return await work(None)
+
+    async def slow(_db: Any) -> None:
+        raise TimeoutError("a statement took longer than 60 s: SELECT 1\nmore")
+
+    async def refused_by_work(_db: Any) -> None:
+        raise access_module.RpcError(-32013, "no server")
+
+    access = Access(store_with(tmp_path, user=None))
+    monkeypatch.setattr(access, "_kept", Kept())
+    for run in (access.read(slow), access.change(slow)):
+        with pytest.raises(access_module.RpcError) as late:
+            await run
+        assert late.value.code == NO_DATABASE
+        assert late.value.message == (
+            "the database did not answer in time: a statement took longer than 60 s: SELECT 1"
+        )
+    with pytest.raises(access_module.RpcError) as own:
+        await access.read(refused_by_work)
+    assert own.value.code == -32013

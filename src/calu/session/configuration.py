@@ -138,7 +138,8 @@ def _checker(session: Session, name: str, cfg: CheckerConfig) -> Checker:
         session: The session.
         name: The name of any checker type of a route ("command", "edit", "honesty", a
             further checker of the database such as "security").
-        cfg: Model and limits from the configuration.
+        cfg: Its model and limits: from the configuration for the route's own checker, from
+            the `checker_types` row for a further one (`calu.gate.route_checkers`).
 
     Returns:
         The checker.
@@ -234,8 +235,11 @@ def _follow_temporary_rules(session: Session) -> None:
 
     The settings are loaded again when a rule is added or removed; a rule that expires, or
     the conversation that becomes known after the start, changes the part without a load.
-    So this compares before every check. Side effects: as `_build_route_checkers`, when the
-    part differs from the one the checkers have.
+    So this compares before the gate's first decision about each tool call. The second check
+    of a command (`tool_gate._check_again`) and the review of a write set
+    (`_review_checkers`) do not compare; they use the checkers as they are then. Side
+    effects: as `_build_route_checkers`, and replaces `session.checkers`, when the part
+    differs from the one the checkers have.
 
     Args:
         session: The session.
@@ -344,8 +348,9 @@ async def reload_summary(session: Session) -> None:
     The summary is part of what steers the checkers. It is the conversation they read for
     everything older than the unfolded turns, so a wrong one is worth correcting by hand
     (`calu summary --edit`, or the web interface). The settings reload of `calu.run` calls
-    it after `apply_settings`, for a `config_changed` notification; a changed summary
-    reaches the next check.
+    it after `apply_settings`, and also after each periodic look at the settings that found
+    them unchanged, so that a correction does not depend on a notification. A changed
+    summary reaches the next check.
 
     An empty answer from the store means "this session has no summary row", and the session
     then holds the placeholder it started with rather than an older text: a row deleted out
@@ -402,6 +407,8 @@ async def set_auto_escalate(session: Session, auto: AutoEscalate, client: str = 
     Raises:
         psycopg.Error: If the audit entry cannot be written; the setting is then unchanged,
             because a change nobody can see afterwards is worse than a refused request.
+        TimeoutError: If writing the audit entry takes longer than the database timeout; the
+            setting is unchanged then too.
 
     Side effects:
         Writes an audit entry and emits `auto_escalate.changed` (errors of the client sink
@@ -431,6 +438,8 @@ async def announce_auto_escalate(session: Session, before: AutoEscalate) -> None
         psycopg.Error: If the audit entry cannot be written. Unlike `set_auto_escalate` the
             setting is already in force, because the project's configuration is the source
             of truth for a reload.
+        TimeoutError: If writing the audit entry takes longer than the database timeout; the
+            setting is in force then too.
 
     Side effects:
         Writes an audit entry and emits `auto_escalate.changed` (errors of the client sink
@@ -448,8 +457,8 @@ async def announce_auto_escalate(session: Session, before: AutoEscalate) -> None
 def apply_settings(session: Session, settings: ProjectSettings) -> None:
     """Replace configuration, rules and checker instructions (after `config_changed`).
 
-    Takes effect from the next tool call on: the checkers rebuild their agents when their
-    instructions change, and the rules object is replaced as a whole. Changed `locking`
+    Takes effect from the next tool call on: the checkers of every route and the result
+    checker are created anew, and the rules object is replaced as a whole. Changed `locking`
     settings apply to the calls whose check begins afterwards (`CallLocks.reconfigure`). The
     whole section of the session's harness (model, effort, permission mode, sandbox) is not
     changed, because the program read it when it started (`SettingsBridge.as_started`); new
@@ -518,6 +527,8 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
         overrides=session.config.tool_routes, default=session.config.default_route
     )
     session.context.config = session.config.context
+    if "summarizer" not in session._models:
+        session.context.summarizer_model = resolve_model(session.config.context.summarizer_model)
     # Locking follows a changed setting from the next call whose check begins (D276).
     session.locks.reconfigure(session.config.locking)
     # Rebuilt rather than updated in place: a route carries a list now (D81), so a checker

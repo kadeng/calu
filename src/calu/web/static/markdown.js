@@ -57,7 +57,9 @@ window.caluMarkdown = (() => {
     let index = 0;
     while (index < lines.length) {
       const current = lines[index];
-      const fence = current.match(/^\s*(```+|~~~+)\s*([\w+-]*)\s*$/);
+      // An opening fence can carry any text ("c#", `python title="x"`); its first word is the
+      // language. A backtick after ``` makes it inline code instead.
+      const fence = current.match(/^\s*(```+(?=[^`]*$)|~~~+)(.*)/);
       if (fence) {
         const body = [];
         index += 1;
@@ -68,7 +70,8 @@ window.caluMarkdown = (() => {
         index += 1;  // the closing fence; a block still streaming has none yet
         const pre = document.createElement("pre");
         const code = document.createElement("code");
-        if (fence[2]) code.dataset.language = fence[2];
+        const language = fence[2].trim().split(/\s/)[0];
+        if (language) code.dataset.language = language;
         code.textContent = body.join("\n");
         pre.appendChild(code);
         out.appendChild(pre);
@@ -100,6 +103,8 @@ window.caluMarkdown = (() => {
       const item = current.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
       if (item) {
         const list = document.createElement(/^\d/.test(item[1]) ? "ol" : "ul");
+        // A blank line or a code block ends a list, so the next item can start a list at 2.
+        if (list.tagName === "OL") list.start = parseInt(item[1], 10);
         while (index < lines.length) {
           const next = lines[index].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
           if (next) {

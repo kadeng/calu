@@ -8,7 +8,9 @@
  *             only), show it, hide the others (visibility: hidden), draw the strip
  *             pane {pane, message}         -> that frame's onHostMessage handler
  *     frame:  postMessage(m)               -> pane {pane, message: m} to the host
- *             keydown/keyup not handled    -> a copy on the shell's document (VSCode's key bindings)
+ *             keydown/keyup not handled    -> a copy on the shell's document (VSCode's key
+ *             bindings), except the editing keys such as copy and paste, which stay in the
+ *             frame (`keyRoute`)
  *     strip:  click on a tab               -> showPane {pane}; click on the pin -> setPin {pinned}
  *     focus:  the shell's window gets the focus on its body -> into the frame shown
  *

@@ -6,6 +6,7 @@ never import fixture modules or ask an editor to discover project settings.
 
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -607,7 +608,11 @@ class Layout(Scenario):
 
     @unittest.skipUnless(os.name == "posix", "POSIX inode and ctime metadata required")
     def test_unix_stamp_cache_hit_and_full_hash(self):
-        """Reuse stale-mtime stamps unless ctime changes or full_hash=True is requested."""
+        """A refresh notices an edit that keeps a file's length and old mtime, by its ctime.
+
+        A further refresh with ``full_hash=True`` gives the same view ID, because no file
+        changed. The test doesn't observe whether a refresh reuses a cached stamp.
+        """
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             a_py = root / "a.py"
@@ -881,3 +886,209 @@ class Layout(Scenario):
                 ],
                 [("use.go", "reaches")],
             )
+
+    def test_manifest_with_the_bytes_of_an_extended_config(self):
+        """A `package.json` and a base tsconfig with equal bytes stay apart in the cache.
+
+        A second open in one worker reuses the parsed files of the first view. It
+        has to give the same view and still resolve the base config's path alias.
+        """
+        shared = '{"compilerOptions": {"paths": {"@lib/*": ["../src/lib/*"]}}}\n'
+        for manifest in ("package.json", "package-lock.json"):
+            with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                write_files(
+                    root,
+                    {
+                        manifest: shared,
+                        "cfg/base.json": shared,
+                        "tsconfig.json": '{"extends": "./cfg/base.json"}\n',
+                        "src/lib/store.ts": "export function save() {}\n",
+                        "src/app.ts": (
+                            'import { save } from "@lib/store";\n'
+                            "export function run() { save(); }\n"
+                        ),
+                    },
+                )
+                handles = set()
+                with Worker(BINARY) as w:
+                    for _ in range(3):
+                        view = w.call("open", root=folder)
+                        self.assertEqual(view["coverage_gaps"], [])
+                        sites = w.call("impact", view=view["view"], targets=["src.lib.store.save"])[
+                            "sites"
+                        ]
+                        self.assertEqual(
+                            [(s["owner"], s["answer"]) for s in sites if s["kind"] == "call"],
+                            [("src.app.run", "reaches")],
+                        )
+                        handles.add(view["view"])
+                self.assertEqual(len(handles), 1)
+
+    def test_skipped_nested_checkouts_are_reported(self):
+        """A skipped checkout leaves a gap unless it is a worktree of the opened repository."""
+        with tempfile.TemporaryDirectory() as folder, Worker(BINARY) as w:
+            root = Path(folder)
+            caller = "from app import run\ndef go(): return run()\n"
+            write_files(
+                root,
+                {
+                    "app.py": "def run(): return 1\n",
+                    ".git/index": "",
+                    ".git/modules/sub/HEAD": "ref: refs/heads/main\n",
+                    ".git/modules/sub/worktrees/subtree/commondir": "../..\n",
+                    ".git/worktrees/copy/commondir": "../..\n",
+                    "libs/sub/.git": "gitdir: ../../.git/modules/sub\n",
+                    "libs/sub/use.py": caller,
+                    "clone/.git/HEAD": "ref: refs/heads/main\n",
+                    "clone/use.py": caller,
+                    "clone/.git/worktrees/other/commondir": "../..\n",
+                    "trees/copy/.git": f"gitdir: {root}/.git/worktrees/copy\n",
+                    "trees/copy/app.py": "def run(): return 1\n",
+                    "trees/other/.git": f"gitdir: {root}/clone/.git/worktrees/other\n",
+                    "trees/other/use.py": caller,
+                    "trees/subtree/.git": "gitdir: ../../.git/modules/sub/worktrees/subtree\n",
+                    "trees/subtree/use.py": caller,
+                },
+            )
+            expected = [
+                {"path": path, "cause": "nested checkout skipped"}
+                for path in ["clone", "libs/sub", "trees/other", "trees/subtree"]
+            ]
+
+            def gaps(reply):
+                """Order a reply's gaps by path, because a scan follows the directory order.
+
+                Args:
+                    reply: Result of `open` or `view`.
+
+                Returns:
+                    The coverage gaps sorted by path.
+                """
+                return sorted(reply["coverage_gaps"], key=lambda gap: gap["path"])
+
+            opened = w.call("open", root=folder)
+            self.assertEqual(opened["files"], 1)
+            self.assertEqual(gaps(opened), expected)
+            self.assertEqual(w.call("view", base=opened["view"])["view"], opened["view"])
+            edited = w.call("view", base=opened["view"], files={"app.py": "def run(): return 2\n"})
+            self.assertEqual(gaps(edited), expected)
+            # A checkout outside the chosen scope is no gap in it.
+            for options, left in [
+                ({"exclude": ["clone", "trees"]}, expected[1:2]),
+                ({"analysis": ["app.py", "clone"]}, expected[:1]),
+                ({"analysis": ["app.py"]}, []),
+            ]:
+                scoped = w.call("open", root=folder, **options)
+                self.assertEqual(gaps(scoped), left, options)
+            # The directory `trees` belongs to the same checkout.
+            below = w.call("open", root=str(root / "trees"))
+            self.assertEqual([gap["path"] for gap in gaps(below)], ["other", "subtree"])
+
+    def test_worktrees_from_git(self):
+        """Worktrees that git itself made leave a gap only where their files are not read.
+
+        ``app`` holds a worktree of its own repository and one of ``lib``. A linked
+        worktree as the root behaves like the main one. ``bare`` has a ``.git`` file
+        that names a bare repository, so its only files are in the skipped worktree.
+        """
+
+        def git(*args):
+            """Run git with a fixed identity and without the machine's configuration.
+
+            Args:
+                args: Arguments of the git command.
+            """
+            subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                check=True,
+                capture_output=True,
+                env={
+                    "PATH": os.environ["PATH"],
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                },
+            )
+
+        with tempfile.TemporaryDirectory() as folder, Worker(BINARY) as w:
+            root = Path(folder)
+            write_files(root, {f"{name}/{name}.py": "def run(): pass\n" for name in ["app", "lib"]})
+            for name in ["app", "lib"]:
+                git("-C", str(root / name), "init")
+                git("-C", str(root / name), "add", ".")
+                git("-C", str(root / name), "commit", "-m", "start")
+            git("-C", str(root / "app"), "worktree", "add", str(root / "app/own"))
+            git("-C", str(root / "app"), "worktree", "add", str(root / "app/own/inner"))
+            git("-C", str(root / "lib"), "worktree", "add", str(root / "app/other"))
+            git("clone", "--bare", str(root / "app"), str(root / "bare/.bare"))
+            write_files(root, {"bare/.git": "gitdir: ./.bare\n"})
+            git("-C", str(root / "bare"), "worktree", "add", str(root / "bare/tree"))
+            for name, files, skipped in [
+                ("app", 1, ["other"]),
+                ("app/own", 1, []),
+                ("bare", 0, ["tree"]),
+            ]:
+                opened = w.call("open", root=str(root / name))
+                self.assertEqual(opened["files"], files, name)
+                self.assertEqual(
+                    opened["coverage_gaps"],
+                    [{"path": path, "cause": "nested checkout skipped"} for path in skipped],
+                    name,
+                )
+
+    def test_crate_reference_follows_a_moved_symbol(self):
+        """A `crate::` name in a configuration file is linked again when its symbol moves.
+
+        ``entry`` moves from the library to the binary, and ``both`` stays in the two crates,
+        so its gap has to remain in both versions.
+        """
+        r = self.compare_scenario(
+            "config/crate_reference_moves_between_library_and_binary",
+            ["crate.entry", "binary.entry", "crate.both"],
+            gaps={"conf.yaml": "ambiguous Rust crate reference"},
+        )
+        moved = [({"path": "conf.yaml", "key_path": "moved"}, "reaches")]
+        for target, old, expected in [
+            ("crate.entry", True, moved),
+            ("binary.entry", False, moved),
+        ]:
+            self.assertEqual(
+                [(s["owner"], s["answer"]) for s in r.sites(target, old=old)], expected
+            )
+        for old in (True, False):
+            self.assertEqual(
+                [(g["path"], g["name"], g["cause"]) for g in r.bindings[old]["coverage_gaps"]],
+                [("conf.yaml", "crate.both", "ambiguous Rust crate reference")],
+            )
+
+    def test_crate_reference_after_the_binary_is_removed(self):
+        """Without a second crate the old link to the binary is gone, not kept."""
+        r = self.compare_scenario(
+            "config/crate_reference_after_binary_is_removed", ["binary.entry", "crate.entry"]
+        )
+        site = [({"path": "conf.json", "key_path": "target"}, "reaches")]
+        self.assertEqual(
+            [(s["owner"], s["answer"]) for s in r.sites("binary.entry", old=True)], site
+        )
+        self.assertEqual([(s["owner"], s["answer"]) for s in r.sites("crate.entry")], site)
+
+    def test_nested_binary_leaves_the_root_crates_modules(self):
+        """Only the ``main.rs`` beside the crate's own ``lib.rs`` moves modules to ``binary``."""
+        r = self.compare_scenario(
+            "rust/nested_binary_with_a_module_named_like_the_crates",
+            ["crate.cli.f", "binary.args.parse", "crate.tools.x.cli.g"],
+            outline=["src/cli.rs", "src/args.rs", "tools/x/cli.rs"],
+        )
+        self.assertEqual(
+            {path: o["module"] for path, o in r.outlines.items()},
+            {
+                "src/cli.rs": "crate.cli",
+                "src/args.rs": "binary.args",
+                "tools/x/cli.rs": "crate.tools.x.cli",
+            },
+        )
+        self.assert_calls(r, "crate.cli.f", [("crate.user.go", "reaches")])
+        self.assert_calls(r, "binary.args.parse", [("binary.main", "reaches")])
+        # Without a configured root for tools/x codalu takes its main.rs for the module
+        # `crate.tools.x.main`, whose `mod cli` it doesn't find: the call stays open.
+        self.assert_calls(r, "crate.tools.x.cli.g", [("crate.tools.x.main.main", "unknown")])

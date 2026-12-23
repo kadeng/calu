@@ -18,6 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Maximum structural nesting depth permitted before falling back to [`config::broken`].
+///
+/// The same limit bounds [`Walker`], where only aliases can lead deeper than the
+/// written nesting. There, a deeper subtree is skipped and an expansion-limit
+/// gap is recorded, without the fallback.
 const MAX_DEPTH: usize = 128;
 
 /// Maximum total visited nodes per document during alias/merge expansion to
@@ -33,7 +37,8 @@ enum YamlNode {
         /// Byte/char span in the source text.
         span: Span,
     },
-    /// YAML alias referencing an anchor ID defined earlier in the same document.
+    /// YAML alias referencing an anchor ID defined earlier in the same stream.
+    /// An anchor of an earlier document does not resolve in [`Walker`].
     Alias {
         /// Anchor identifier assigned by Saphyr.
         id: usize,
@@ -130,7 +135,8 @@ fn attach_node(
 /// - `value`: Decoded scalar content reported by the parser.
 ///
 /// Returns:
-/// Non-empty `(start, end)` byte offsets inside `text`, or `None` if `span` is empty or out of bounds.
+/// `(start, end)` byte offsets inside `text`, or `None` if `span` is empty or out of bounds.
+/// The range is empty only when `value` is empty and `span` is not (such as `""`).
 fn range(text: &str, positions: &[u32], span: Span, value: &str) -> Option<(u32, u32)> {
     let byte = |i: usize| {
         if positions.is_empty() {
@@ -171,7 +177,8 @@ struct Walker<'a> {
     facts: &'a mut Facts,
     /// Stack of currently active alias IDs for cycle detection.
     active_aliases: Vec<usize>,
-    /// Total nodes visited in this document (bounded by [`MAX_EXPANDED_NODES`]).
+    /// Nodes visited in this document while expanding aliases and merge keys
+    /// (bounded by [`MAX_EXPANDED_NODES`]). Other nodes are not counted.
     expanded_nodes: usize,
     /// Ensures the expansion-limit gap is recorded at most once per document.
     expansion_gap_emitted: bool,
@@ -310,6 +317,11 @@ impl Walker<'_> {
     /// and Hydra `_target_` calls, and propagating nested `${...}` interpolations
     /// up to the nearest enclosing `_target_` mapping.
     ///
+    /// A node deeper than [`MAX_DEPTH`] is skipped with its subtree. Once
+    /// `expanded_nodes` exceeds [`MAX_EXPANDED_NODES`], every remaining node of
+    /// the document is skipped, also outside aliases. The first skip in a
+    /// document records an expansion-limit gap.
+    ///
     /// Args:
     /// - `node`: Node to traverse.
     /// - `path`: Structural key path from the document root.
@@ -320,7 +332,7 @@ impl Walker<'_> {
     /// - `parent_targets`: Buffer collecting `_target_` site indices when inside a mapping.
     ///
     /// Returns:
-    /// `Ok(())` on completion, or `Err` if a complex mapping key forces fallback to [`config::broken`].
+    /// `Ok(())` on completion or after a skip, or `Err` if a complex mapping key forces fallback to [`config::broken`].
     #[allow(clippy::too_many_arguments)]
     fn walk(
         &mut self,
@@ -381,11 +393,11 @@ impl Walker<'_> {
                 if !is_target && value.contains("${") {
                     parent_interps.push(path.to_owned());
                 }
-                if is_target
+                let unresolved = is_target
                     && (value.trim().is_empty()
                         || value.contains("${")
-                        || value.trim().contains(char::is_whitespace))
-                {
+                        || value.trim().contains(char::is_whitespace));
+                if unresolved {
                     self.facts.gaps.push(format!("unresolved target at {path}"));
                 }
                 if !is_target && !value.contains(['.', ':']) {
@@ -406,6 +418,10 @@ impl Walker<'_> {
                     path,
                     is_target,
                 );
+                // A value such as `my-pkg.mod.run` or `42` is no name `scalar` records.
+                if is_target && !unresolved && self.facts.sites.len() == first {
+                    self.facts.gaps.push(format!("unresolved target at {path}"));
+                }
                 if is_target && let Some(targets) = parent_targets {
                     targets.extend(first..self.facts.sites.len());
                 }
@@ -523,11 +539,23 @@ impl Walker<'_> {
 /// - `text`: UTF-8 YAML/JSON stream whose byte length fits in `u32`.
 ///
 /// Returns:
-/// Module-owned sites with structural key paths. Parse errors, complex mapping
-/// keys, or collection nesting deeper than 128 levels discard partial sites and
-/// fall back to [`config::broken`]. Unresolved `_target_` values, cyclic/missing
-/// aliases, invalid scalar spans, and Hydra interpolations under `_target_`
-/// append to `facts.gaps` while keeping all other valid sites.
+/// Module-owned sites with structural key paths. Parse errors (including an alias
+/// to an anchor not defined earlier in the stream), complex mapping keys, or
+/// collection nesting deeper than 128 levels discard partial sites and fall back
+/// to [`config::broken`].
+///
+/// These cases append to `facts.gaps` while keeping all other valid sites:
+/// - a `_target_` value that is empty, contains whitespace or `${`, yields no site
+///   (such as `my-pkg.mod.run`, `my-func` or `42`), is a collection, or is an alias
+///   that does not resolve,
+/// - cyclic aliases, aliases to an anchor of an earlier document, and merge
+///   values that are not mappings,
+/// - invalid scalar spans, and
+/// - interpolations in the arguments of a mapping with a `_target_` site.
+///
+/// Exceeding an expansion guard records one gap per document and loses sites: too
+/// great a depth skips that subtree, and more than [`MAX_EXPANDED_NODES`] expanded
+/// nodes skip the rest of the document.
 pub(super) fn extract(text: &str) -> Facts {
     let mut facts = Facts::new(text);
     let positions = if text.is_ascii() {

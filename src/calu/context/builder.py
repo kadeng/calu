@@ -74,7 +74,7 @@ def split_summary(text: str) -> tuple[str, str]:
         text: The chat summary text.
 
     Returns:
-        Narrative and body of the inputs section, both stripped; the body is "" if the file has
+        Narrative and body of the inputs section, both stripped; the body is "" if the text has
         no inputs section.
     """
     body = re.sub(r"^# Chat summary\s*\n", "", text, count=1)
@@ -92,7 +92,7 @@ def join_summary(narrative: str, inputs: str) -> str:
         inputs: Body of the verbatim inputs section; the section is omitted if it is blank.
 
     Returns:
-        The file content, ending with a newline.
+        The chat summary text, ending with a newline.
     """
     text = f"# Chat summary\n\n{narrative.strip()}\n"
     if inputs.strip():
@@ -322,9 +322,10 @@ class ContextBuilder:
         the running turn. Over that limit a fold is due (`needs_fold`); until it is done (or
         when it failed), the oldest turns are dropped from this text (they are still kept for
         folding), and a note says how many. A running turn longer than the limit by itself
-        drops its oldest steps behind a note. The running turn's pieces come from
-        `TurnRecord.render_parts`, so a new step only appends a piece (prompt caching per
-        checked step, see `Checker`).
+        drops its oldest steps behind a note. Its head with the user inputs and its newest piece
+        are always kept, so the result can be longer than the limit. The running turn's pieces
+        come from `TurnRecord.render_parts`, so a new step only appends a piece (prompt caching
+        per checked step, see `Checker`).
 
         Returns:
             `(turns, current)`: the completed turns rendered as one text ("" if none) and the
@@ -360,8 +361,9 @@ class ContextBuilder:
     def recent(self) -> str:
         """Return the unfolded turns and the running turn, rendered.
 
-        The result is limited to `ContextConfig.max_recent_chars` characters: the oldest turns
-        are dropped first (they are still kept for folding), and a note says how many.
+        The oldest turns are dropped first to stay within `ContextConfig.max_recent_chars`
+        characters (they are still kept for folding), and a note says how many. A long running
+        turn can exceed the limit.
 
         Returns:
             The rendered turns, oldest first (see `recent_parts` for the limits).

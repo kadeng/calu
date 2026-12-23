@@ -113,8 +113,10 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
 )
-"""The models offered for a checker, the narrator and the summarizer: (provider, ((Pydantic AI
-model string, label), ...)). A suggestion list, not a limit: the field takes any model string.
+"""The models offered for every setting that takes a Pydantic AI model string (the checkers, the
+narrator, the summarizer, the honesty reviewer and appeal judge, the redaction agent, calu's own
+coding agent): (provider, ((model string, label), ...)). A suggestion list, not a limit: the
+field takes any model string.
 The Bedrock entries are model ids; an account that reaches a model only through a regional
 inference profile needs that profile's id instead (`calu config models auto` finds one)."""
 
@@ -151,8 +153,10 @@ ROUTE_CHECKERS = {
     "changeset": "changeset_checker",
     "subagent-result": "subagent_checker",
 }
-"""Checker type -> the configuration section that holds its model and limits. These four always
-run; every other checker type is an extra one and carries its model in its own row."""
+"""Built-in checker type -> the configuration section that holds its model and limits. The rows
+of these four can hold a model and limits too, which apply where the configuration stores none.
+`check_subagent_results` switches the subagent-result checker off. The panes of the other
+checker types edit the model and limits in the type's row."""
 
 RULE_KINDS = (
     ("command", "Commands", "a command"),
@@ -191,12 +195,16 @@ class Field:
     """What the command line calls this value, shown for reference; "" if it has no key."""
     choices: tuple[str, ...] = ()
     required: bool = False
-    """For a dropdown: True if the setting has no empty value, so its dropdown offers no
-    empty entry. An empty value posted for it removes the stored one, as "Reset" does."""
+    """For a configuration value: True if the setting has no empty value. Its dropdown then
+    offers no empty entry, and an emptied control removes the stored value, as "Reset" does."""
+    empty: Any = None
+    """What an emptied control stores for a setting that is not `required`: None, or "" for a
+    setting whose default is ""."""
     suggestions: tuple[str, ...] = ()
     base: Any = None
     is_set: bool = False
-    """Whether this scope stores the value itself (then the page offers "Reset")."""
+    """Whether this scope stores the value itself, also an empty one (then the page offers
+    "Reset")."""
     inherits: str = "default"
     """Where `base` comes from: "default" or "global"."""
     locked: str = ""
@@ -300,7 +308,7 @@ class Field:
         """The text the page's search matches against.
 
         Returns:
-            Label, key and help, lower case.
+            Label, key, form name and help, lower case.
         """
         return f"{self.label} {self.key} {self.name} {self.help}".lower()
 
@@ -494,14 +502,17 @@ async def save(
     `Saved.errors` and everything else is stored.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection with the user login: it reads and writes `config`, `checker_types` and
+            `rules`.
         project: The scope the form was shown for.
         posted: The form, by field name.
         present: The switches the form contained. A browser sends nothing for a switch that is
             off, so only a switch named here counts as "off" when it is missing; a form that
             leaves a switch out entirely does not change it.
         resets: Configuration keys whose stored value is to be removed from this scope, so the
-            inherited value applies again.
+            inherited value applies again. A key counts only if the page can edit its field in
+            this scope and the form contains that field (in `posted`, or for a switch in
+            `present`).
 
     Returns:
         How many values were written and which fields were refused.
@@ -546,8 +557,13 @@ async def _save_field(
 ) -> None:
     """Write one field if the form changed it.
 
+    An emptied configuration field stores the setting's empty value (`Field.empty`) only where
+    that differs from what the scope inherits. Otherwise, and for a setting without an empty
+    value, the stored value is removed and the inherited one applies.
+
     Args:
-        db: A connection of the database owner.
+        db: A connection with the user login, which may write `config`, `checker_types` and
+            `rules`.
         src: The sources the page was built from.
         item: The field.
         posted: The form.
@@ -610,13 +626,13 @@ async def _save_field(
     elif (
         item.name in resets
         or (item.name in MARKDOWN and new is None)
-        or (item.required and new is None)
+        or (new is None and _comparable(item) is not None and (item.required or not item.base_text))
     ):
         if item.is_set:
             await admin.unset_setting(db, item.name, src.project)
             result.count += 1
     elif new != _comparable(item):
-        await admin.set_setting(db, item.name, new, src.project)
+        await admin.set_setting(db, item.name, item.empty if new is None else new, src.project)
         result.count += 1
         if new is True and item.name in admin.ENABLE_OFFERS:
             result.offers.append(item.name)
@@ -685,7 +701,7 @@ def parse(kind: Kind, raw: str) -> Any:
 
     Returns:
         The parsed value. An empty text, int, number, model, choice or Markdown field becomes
-        None, so that a field can be cleared back to what it inherits; an empty JSON field
+        None, and `_save_field` decides what clearing the field means; an empty JSON field
         becomes `{}`, an empty list field `[]`, and an empty prompt or rule list "". A Markdown
         document ends with exactly one newline; a checker's instructions have none at their end.
 
@@ -731,11 +747,11 @@ CHECKER_PANES = {
         "Compares what a subagent hands back with what you asked for, before Claude acts on it.",
     ),
 }
-"""Checker type -> (pane title, what the checker does) for the four that always run."""
+"""Checker type -> (pane title, what the checker does) for the four of `ROUTE_CHECKERS`."""
 
 
 def _checker_panes(src: Sources, used: set[str]) -> list[Pane]:
-    """Build one pane per checker: the four that always run, honesty, then any extra type.
+    """Build one pane per checker: the four of `ROUTE_CHECKERS`, honesty, then any extra type.
 
     Args:
         src: The sources.
@@ -1318,9 +1334,14 @@ def _config_field(src: Sources, path: str) -> Field | None:
     default = _default(info)
     if path in MARKDOWN_DEFAULTS:
         default = MARKDOWN_DEFAULTS[path]()
-    stored = _lookup(src.values, path)
-    inherited = _lookup(src.inherited, path) if src.project else None
-    base = inherited if inherited is not None else default
+    stored = _lookup(src.values, path, _MISSING)
+    inherited = _lookup(src.inherited, path, _MISSING) if src.project else _MISSING
+    is_set, is_inherited = stored is not _MISSING, inherited is not _MISSING
+    if path in MARKDOWN_DEFAULTS:  # a stored null means the shipped text, as nothing stored does
+        stored = default if stored is None else stored
+        inherited = default if inherited is None else inherited
+    base = inherited if is_inherited else default
+    nullable = _without_none(info.annotation) is not info.annotation
     note = diff = update = ""
     if path in SHIPPED_SETTINGS and isinstance(stored, str) and stored.strip():
         note, diff, update = _shipped(SHIPPED_SETTINGS[path], stored, "The text this scope stores")
@@ -1328,18 +1349,19 @@ def _config_field(src: Sources, path: str) -> Field | None:
         name=path,
         label=_label(name),
         kind=kind,
-        value=stored if stored is not None else base,
+        value=stored if is_set else base,
         key=path,
         choices=choices,
-        required=kind == "choice" and _without_none(info.annotation) is info.annotation,
+        required=not nullable and default != "",
+        empty=None if nullable else "",
         suggestions=MODEL_SUGGESTIONS if path == "claude.model" else (),
         options=MODEL_OPTIONS if is_model else (),
         doc=MODELS_DOC if is_model else None,
         help=_help(info.description),
         base=base,
-        is_set=stored is not None,
-        inherits="global" if inherited is not None else "default",
-        version=fingerprint(stored) if path in MARKDOWN else None,
+        is_set=is_set,
+        inherits="global" if is_inherited else "default",
+        version=fingerprint(stored if is_set else None) if path in MARKDOWN else None,
         extra_title="What calu puts in front of this text" if fixed else "",
         extra=fixed,
         shipped_note=note,
@@ -1348,20 +1370,25 @@ def _config_field(src: Sources, path: str) -> Field | None:
     )
 
 
-def _lookup(values: Mapping[str, Any], path: str) -> Any:
+_MISSING: Any = object()
+"""What `_lookup` returns for a key that is not stored, where a stored null must differ."""
+
+
+def _lookup(values: Mapping[str, Any], path: str, missing: Any = None) -> Any:
     """Read a dotted key out of a nested dict.
 
     Args:
         values: The nested dict.
         path: The dotted key.
+        missing: What to return if the key is not there.
 
     Returns:
-        The value, or None if any part of the path is missing.
+        The value, or `missing` if any part of the path is missing.
     """
     current: Any = values
     for part in path.split("."):
         if not isinstance(current, Mapping) or part not in current:
-            return None
+            return missing
         current = current[part]
     return current
 
@@ -1475,7 +1502,8 @@ def _without_none(annotation: Any) -> Any:
         annotation: The annotation.
 
     Returns:
-        The annotation without `NoneType`, or the annotation itself if it is not a union.
+        The one member left without `NoneType`; if several are left, the first `Literal` among
+        them, else the first member. The annotation itself if it is not a union.
     """
     if get_origin(annotation) in (types.UnionType, Union):
         rest = [arg for arg in get_args(annotation) if arg is not type(None)]

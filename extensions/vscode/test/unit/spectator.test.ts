@@ -158,8 +158,10 @@ describe('the reads in the spectator queue', () => {
     q.add(entry('1'), 20);
     q.add(entry('2'), 21);
     expect(show(q.add(entry('3'), 22))).toEqual(['hold']); // three diffs wait
+    q.add(read('last'), 23); // still waits when the last diff opens
     expect(show(q.tick(6000))).toContain('open r0');
     for (let t = 8000; !q.pending.every((e) => e.kind === 'read'); t += 6000) q.tick(t);
+    expect(q.pending.map((e) => e.key)).toEqual(['last']);
     expect(q.held).toBe(false);
   });
 

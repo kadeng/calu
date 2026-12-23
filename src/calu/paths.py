@@ -1,9 +1,9 @@
 """Where calu keeps its own secrets and state on this machine.
 
 At import time this module imports nothing from calu, so that both the configuration
-(`calu.config`, which puts these directories on the sandbox's read deny list) and the rules
-(`calu.checkers.rules`, whose built-in rule makes a tool call on them wait for a human) can
-use it.
+(`calu.harness.adapters.claude.config`, which puts these directories on the read deny list of
+Claude Code's sandbox) and the rules (`calu.checkers.rules`, whose built-in rule makes a tool
+call on them wait for a human) can use it.
 
     $XDG_CONFIG_HOME/calu   credential store, env file with the checker API keys
     $XDG_STATE_HOME/calu    snapshot repositories (`calu.changes.default_root`)
@@ -17,10 +17,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 INSIDE_SESSION_ENV = "CALU_INSIDE_SESSION"
-"""Environment variable that calu sets to "1" for the Claude Code process of a session, and
-with it for every command that process starts. calu's own commands that certify or remove
-trust (`calu honesty trust | untrust | prune`) do not run while it is set: they are for a
-person at a terminal of their own."""
+"""Environment variable that calu sets to "1" for the coding agent of a session, whichever
+harness runs it, and with it for every command the agent starts. calu's own commands that
+certify or remove trust (`calu honesty trust | untrust | prune`) do not run while it is set:
+they are for a person at a terminal of their own."""
 
 
 def calu_private_dirs(
@@ -73,9 +73,9 @@ def calu_private_dirs(
 def calu_private_paths(environ: Mapping[str, str] | None = None) -> list[str]:
     """Return calu's own directories in the form Claude Code's sandbox settings expect.
 
-    `calu.config.SandboxConfig.settings` adds these paths to the sandbox's read deny list
-    whatever the configured `deny_read` holds: the protection of calu's own files is not a
-    setting.
+    `calu.harness.adapters.claude.config.SandboxConfig.settings` adds these paths to the
+    sandbox's read deny list whatever the configured `deny_read` holds: the protection of
+    calu's own files is not a setting.
 
     Args:
         environ: The environment to read `XDG_CONFIG_HOME` and `XDG_STATE_HOME` from; None

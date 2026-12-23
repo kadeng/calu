@@ -718,14 +718,17 @@ async def test_an_escalation_that_cannot_be_stored_releases_the_held_steps(
         tg.cancel_scope.cancel()
 
 
-def racing_store(session: Any, store: Any, blocker: Step) -> None:
-    """Make another step's verdict ASK while the first approval of the session is recorded."""
+def racing_store(session: Any, store: Any, blocker: Step, approval: str = "pass") -> None:
+    """Make another step's verdict ASK while the first approval of the session is recorded.
+
+    `approval` is the recorded decision that counts as one, "pass" or "allow".
+    """
     original = store.decide_step
     raced: list[bool] = []
 
     async def racing(step_id: int, decision: Any) -> None:
         await original(step_id, decision)
-        if decision.decision == "pass" and not raced:
+        if decision.decision == approval and not raced:
             raced.append(True)
             session.desk.expect_ask(blocker, "checker")
 

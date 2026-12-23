@@ -31,8 +31,9 @@ import org.junit.Test
  * The chat on what a real bridge answered: `sessions/tour.json` in the test resources is the
  * answer of `ide.attach` and of `session.history` for a scripted session of calu's test
  * server (`uitest/fake_server.py`, the scenario "tour" and then "stop"), recorded through
- * `calu ide` after every step of it was decided. `extensions/android/README.md`, "Building
- * and testing", says how to record it again.
+ * `calu ide` after every step of "tour" was decided and the turn of "stop" was interrupted
+ * while its step waited for the user. `extensions/android/README.md`, "Building and testing",
+ * says how to record it again.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecordedSessionTest {

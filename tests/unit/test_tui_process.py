@@ -243,3 +243,51 @@ def test_the_lines_after_the_client_say_why_a_connection_ended() -> None:
         "session no Claude session yet: idle",
         "1 step waits for a decision",
     ]
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_the_line_after_the_client_names_the_row_the_session_runs_at_the_end(
+    restarted: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A session stopped and started in the client runs a new row. A client without a token,
+    as on a local socket, stays connected meanwhile, so its endpoint names the ended row."""
+    from calu import cli
+    from calu.tui import connection
+    from calu.tui.fake import FakeSession, fake_connector
+
+    session = FakeSession()
+    first = session.calu_session_id
+    assert first is not None
+
+    async def use(pilot: Pilot[None]) -> None:
+        """Stop and start the session if the case asks for it, then detach."""
+        app = pilot.app
+        assert isinstance(app, CaluApp)
+        await until(pilot, lambda: app.model.calu_session_id == first, "the first snapshot")
+        if restarted:
+            await session.emit("session.state", {"state": "stopped"})
+            session.calu_session_id = "eeee5555"
+            await session.emit("session.state", {"state": "starting"})
+            await session.emit("session.state", {"state": "idle"})
+            await until(pilot, lambda: app.model.calu_session_id == "eeee5555", "the new row")
+        await pilot.press("ctrl+d")
+
+    run = CaluApp.run
+    monkeypatch.setattr(
+        CaluApp,
+        "run",
+        lambda app: run(app, headless=True, auto_pilot=use),  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(connection, "protocol_connector", lambda *_: fake_connector(session))
+    monkeypatch.setattr(cli.tui_start, "wants_full_screen", lambda plain: True)
+    endpoint = cli.Endpoint("unix:/run/calu/sessions/1.sock", "", None, first)
+    store = cli.CredentialStore(tmp_path / "credentials")
+    cli._attach(endpoint, store, False, 0, False)
+    said = capsys.readouterr().out.splitlines()
+    assert said[-1] == (
+        f"attach again with: calu attach --session {'eeee5555' if restarted else first}   "
+        "(the line client: add --plain)"
+    )

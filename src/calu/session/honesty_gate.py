@@ -63,7 +63,7 @@ CONTRACT_UNCHANGED = (
     "checker of the edit); the code that uses it keeps its status"
 )
 """The log line when the honesty checker said that an edit leaves a unit's contract as it was
-(`tool_gate._note_honesty`)."""
+(`_apply_honesty`, after the edit succeeded)."""
 
 
 CERTIFIED_RETRY = (
@@ -209,9 +209,12 @@ async def _send_back_certified(session: Session) -> None:
 async def announce_honesty(session: Session) -> None:
     """Compute the honesty state and tell the clients, unless they already have it.
 
-    Called at the start, after a settings reload, after a trust command and after a mark
-    was cleared. With `honesty.mode` "off" only the mode is sent, and only if the clients
-    were told another one. Never raises: a state that cannot be computed is logged.
+    Called whenever the state may have changed outside the check of a step, for example at
+    the start, after a settings reload, a trust command, a mark set or cleared by hand, a
+    step's applied result or a review, and at the end of a turn. With `honesty.mode` "off"
+    only the mode, whether a review runs and the worktree names are sent, and only if they
+    differ from what the clients were told last. Otherwise the side effects are those of
+    `honesty_snapshot`. Never raises: a state that cannot be computed is logged.
 
     Args:
         session: The session.
@@ -236,13 +239,17 @@ async def honesty_snapshot(
     the main checkout's baseline when a worktree has none, so a step never gets one: for
     `checkouts` the states are combined for a step.
 
-    Before the state is read, the settings `honesty.max_open_marks` and
-    `honesty.sufficient_trust` are applied, the baseline and the stored file trust are read
-    again if HEAD moved or the stored trust changed (`_refresh_trust`), and the marks whose
-    code is gone are closed. git and the files are read in a worker thread.
+    Before the state is read, the `honesty.*` settings that the states use are applied, the
+    baseline and the stored file trust are read again if HEAD moved or the stored trust
+    changed (`_refresh_trust`), and the marks whose code is gone are closed. git and the
+    files are read in a worker thread.
 
-    Side effects: may query the database; may close marks; emits `honesty.update` if the
-    state differs from the one last sent.
+    Side effects: a given checkout without a state enters the honesty scope
+    (`_scope_states`). Those of `_refresh_trust`: it may query the database, give files that
+    a move of HEAD changed a settled content, emit `log` events, and start the task that
+    sends back steps whose commit is certified now. Those of `_settled_snapshots`: it
+    watches the files that commands wrote and may close marks. Emits `honesty.update` if
+    the overview was computed and differs from the one last sent.
 
     Args:
         session: The session.
@@ -450,11 +457,11 @@ async def _gate_honesty(session: Session, step: Step) -> HonestySnapshot | None:
             is the state of the edited file's checkout (`_edit_checkout`), whatever the
             working directory is.
 
-    Side effects: in the mode "enforce" with `honesty.exclude_ignored` off
-    (`_watches_ignored`), a file that a shell command names, that git
-    ignores and that the command writes is watched from now on (`_ignored_at_gate`), so
-    that it counts as unreviewed until it is judged. A named ignored file that the
-    command does not write is not watched here.
+    Side effects: those of `honesty_snapshot`, in every mode but "off". In the mode
+    "enforce" with `honesty.exclude_ignored` off (`_watches_ignored`), a file that a shell
+    command names, that git ignores and that the command writes is watched from now on
+    (`_ignored_at_gate`), so that it counts as unreviewed until it is judged. A named
+    ignored file that the command does not write is not watched here.
 
     Returns:
         None while `honesty.mode` is "off". Otherwise the state; in the mode "track" also
@@ -470,7 +477,10 @@ async def _gate_honesty(session: Session, step: Step) -> HonestySnapshot | None:
         `unreviewed.paths` also holds the named ignored files that `_ignored_at_gate`
         returns. This holds for this decision only. The state is then not clean, and a
         command that executes project code gets the review (`_gate_review`), which watches
-        those files. A state whose `unreviewed.everything` is set is returned as it is.
+        those files. A state whose `unreviewed.everything` is set does not get these paths.
+
+        With open marks, `saved_by_user` names the marked files whose present content the
+        user saved in an editor (`found_changes._saved_by_user`).
 
     Raises:
         Exception: In the modes "enforce" and "enforce-commit", whatever the computation
@@ -1264,10 +1274,10 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
     that opened marks is counted for the notice to Claude (`_count_dishonest`); a save of
     the user is not.
 
-    Side effects: changes `self.honesty`, may write to the database, emits a `log` event
-    that names what changed and `honesty.update`. Never raises: if applying fails, a
-    review is required from then on, so that the failure cannot leave the state cleaner
-    than it is.
+    Side effects: changes the honesty states of the checkouts concerned (`_record_result`),
+    may write to the database, emits a `log` event that names what changed and
+    `honesty.update`. Never raises: if applying fails, a review is required from then on,
+    so that the failure cannot leave the state cleaner than it is.
 
     Args:
         session: The session.
@@ -1462,9 +1472,11 @@ async def _certify(session: Session, pending: PendingHonesty) -> None:
 def _count_dishonest(session: Session, changes: MarkChanges) -> None:
     """Count a step that opened marks; make the notice to Claude due at the threshold.
 
+    Does nothing while `honesty.notify_after_dishonest_edits` is 0.
+
     Side effects: increments `_dishonest_steps` for a step that opened at least one mark;
-    when it reaches `honesty.notify_after_dishonest_edits` (not 0), sets `_notice_due`.
-    The count goes on until the notice is taken (`_honesty_notice`), so that the notice
+    when it reaches `honesty.notify_after_dishonest_edits`, sets `_notice_due`. The count
+    goes on until the notice is taken (`_honesty_notice`), so that the notice
     names every step counted before it. Works in every `honesty.mode` but "off", which
     records no mark.
 

@@ -68,8 +68,9 @@ CLAUDE_INSTALLER = "https://claude.ai/install.sh"
 
 PACKAGES = {"socat": "socat", "bwrap": "bubblewrap", "curl": "curl", "tmux": "tmux"}
 """The distribution package of each program that calu installs in a container. The names are
-the same in apt-get, dnf and apk. Step 3a installs them. tmux is there for `calu container
-serve`, which runs the server in it."""
+the same in apt-get, dnf and apk. Step 3a installs bubblewrap and socat from them, and
+`install_commands` adds curl when Claude Code's installer needs it. `calu container install`
+installs any of them. tmux is there for `calu container serve`, which runs the server in it."""
 
 PROGRAM_NAMES = {"claude": "Claude Code", "bwrap": "bubblewrap", "socat": "socat"}
 """How step 3a names the programs of `missing_programs` to a person."""
@@ -77,6 +78,10 @@ PROGRAM_NAMES = {"claude": "Claude Code", "bwrap": "bubblewrap", "socat": "socat
 
 class ContainerError(Exception):
     """A step of `calu container` cannot be done; the message says why and what to do."""
+
+
+class NoSuchContainer(ContainerError):
+    """Docker answered that it has no container of the name."""
 
 
 def run_command(args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -237,13 +242,16 @@ def inspect(name: str, run: Runner) -> Container:
         whether it runs on the host's network.
 
     Raises:
-        ContainerError: If Docker does not know the container, its answer cannot be read,
-            or docker is missing.
+        NoSuchContainer: If Docker says that it has no such container.
+        ContainerError: If Docker does not answer or refuses the question, its answer
+            cannot be read, `docker exec` fails in a running container, or docker is missing.
     """
     shown = run(["docker", "inspect", "--type", "container", name], None)
     if shown.returncode != 0:
         said = (shown.stderr or shown.stdout).strip()
-        raise ContainerError(f"Docker has no container {name!r}: {said}")
+        if "no such container" in said.lower():
+            raise NoSuchContainer(f"Docker has no container {name!r}: {said}")
+        raise ContainerError(f"cannot ask Docker about {name!r}: {said}")
     try:
         found = json.loads(shown.stdout)[0]
         ident = str(found["Id"])
@@ -279,6 +287,20 @@ def inspect(name: str, run: Runner) -> Container:
         host_restricts_userns=(values.get("restrict") or [""])[0] == "1",
         users=tuple(values.get("user", [])),
     )
+
+
+def require_running(container: Container) -> None:
+    """Refuse a container that does not run.
+
+    Args:
+        container: What `inspect` found.
+
+    Raises:
+        ContainerError: If it does not run; the message names the command that starts it.
+    """
+    if not container.running:
+        name = container.name
+        raise ContainerError(f"{name} does not run; start it (`docker start {name}`) first")
 
 
 @dataclass(frozen=True)
@@ -489,7 +511,8 @@ class Step:
     stdin: str | None = None
     """Text for the command's standard input; never printed (it may hold the login)."""
     fatal: bool = True
-    """Whether a failure stops the join; the report of `calu doctor` does not."""
+    """Whether a failure stops the join. That of the codalu steps 3b and 3c and of `calu doctor`
+    does not."""
     hint: str = ""
     """What to do when the command fails."""
 
@@ -867,16 +890,14 @@ def survey(found: Sequence[Installed], wanted: str, run: Runner) -> list[Recorde
         One result per entry, in their order.
 
     Raises:
-        ContainerError: If docker is missing, or a running container cannot be inspected or
-            looked into (`inspect`).
+        ContainerError: If docker is missing or does not answer, or a running container
+            cannot be looked into (`inspect`).
     """
     results: list[Recorded] = []
     for entry in found:
         try:
             container = inspect(entry.name, run)
-        except ContainerError as exc:
-            if not str(exc).startswith("Docker has no container"):
-                raise
+        except NoSuchContainer:
             results.append(Recorded(entry, "gone"))
             continue
         if container.id != entry.id:
@@ -911,9 +932,8 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
         ContainerError: If the container does not run, or calu is to be installed without
             the installer's text or without bash in the container.
     """
+    require_running(container)
     name = container.name
-    if not container.running:
-        raise ContainerError(f"{name} does not run; start it (`docker start {name}`) first")
     steps: list[Step] = []
     notes = list(given.notes)
     network = given.names.network
@@ -1019,8 +1039,8 @@ def carry_out(plan: Plan, run: Runner, say: Callable[[str], None]) -> None:
     """Run the steps of a plan in order.
 
     Side effects: everything the steps do. Prints, through `say`, one line per step, and the
-    output of each step that does not stop the join on failure (`calu doctor`), whether it
-    failed or not. It never prints the standard input of a step.
+    output of each step that does not stop the join on failure (the codalu steps 3b and 3c, and
+    `calu doctor`), whether it failed or not. It never prints the standard input of a step.
 
     Args:
         plan: `plan_join`.

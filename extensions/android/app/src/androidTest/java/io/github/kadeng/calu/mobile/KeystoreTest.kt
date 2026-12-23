@@ -34,6 +34,7 @@ class KeystoreTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val store: KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
+    /** Delete the tests' two keys from the phone's key store, and the tests' preferences file. */
     @After
     fun removeTheTestKeys() {
         for (alias in listOf(KEY_ALIAS, BOX_ALIAS)) if (store.containsAlias(alias)) store.deleteEntry(alias)

@@ -13,6 +13,7 @@ content, as `calu.comments` builds it. Nothing else on this screen sends anythin
 
 from typing import Any
 
+from rich.cells import cell_len, set_cell_size
 from rich.console import Group
 from rich.text import Text
 from textual import events
@@ -30,20 +31,36 @@ SPLIT_WIDTH = 120
 """From this width on the diff opens side by side."""
 
 
+def fit(text: str, width: int) -> str:
+    """Cut one line of a file to a number of terminal columns, keeping its indentation.
+
+    Args:
+        text: The line; tabs count as four spaces. A wide character takes two columns.
+        width: Maximum number of columns; at least 1.
+
+    Returns:
+        The line, ending in `…` if it was cut.
+    """
+    line = text.expandtabs(4).rstrip()
+    width = max(1, width)
+    return line if cell_len(line) <= width else set_cell_size(line, width - 1) + "…"
+
+
 def row_line(row: Row, split: bool, width: int, palette: Any, cursor: bool, chosen: bool) -> Text:
     """Render one row of the diff.
 
     Args:
         row: The row.
         split: True for the side-by-side layout.
-        width: The width of the line.
+        width: The width of the line in columns.
         palette: The colours (`calu.tui.theme.Palette`).
         cursor: Whether the cursor is on the row (a `>` in the first column).
         chosen: Whether the row is part of the selection (its own background).
 
     Returns:
         Unified: `> old new │ sign text`. Split: `> old text │ new text`, each half cut to
-        half the width. A gap row is one muted line.
+        half the width. A gap row is one muted line. The text does not wrap, so a row always
+        takes one line of the screen: where the screen is narrower, the terminal cuts it.
     """
     mark = Text(">" if cursor else " ", f"bold {palette.accent}")
     if row.kind == "gap":
@@ -54,12 +71,12 @@ def row_line(row: Row, split: bool, width: int, palette: Any, cursor: bool, chos
         right_style = palette.green if row.kind in {"added", "changed"} else palette.muted
         left_no = f"{row.before_no:>4} " if row.before_no is not None else "     "
         right_no = f"{row.after_no:>4} " if row.after_no is not None else "     "
-        left = render.clip(row.before if row.before_no is not None else "", half - 5)
-        right = render.clip(row.after if row.after_no is not None else "", half - 5)
+        left = fit(row.before if row.before_no is not None else "", half - 5)
+        right = fit(row.after if row.after_no is not None else "", half - 5)
         line = Text.assemble(
             mark,
             (left_no, palette.faint),
-            (f"{left:<{half - 5}}", left_style),
+            (set_cell_size(left, half - 5), left_style),
             (" │ ", palette.faint),
             (right_no, palette.faint),
             (right, right_style),
@@ -74,11 +91,12 @@ def row_line(row: Row, split: bool, width: int, palette: Any, cursor: bool, chos
         line = Text.assemble(
             mark,
             (f"{old} {new} │ ", palette.faint),
-            (sign + render.clip(row.text, width - 14), style),
+            (sign + fit(row.text, width - 14), style),
         )
     if chosen or cursor:
         line.pad_right(max(0, width - line.cell_len))
         line.stylize(f"on {palette.user_bg if chosen else palette.surface}")
+    line.no_wrap, line.overflow = True, "crop"
     return line
 
 

@@ -23,12 +23,14 @@ The snapshots are git trees in a git directory of **calu's own**, outside the pr
   (`.env` and the like).
 
 Measured on 2026-11-09, the first snapshot of a 236-file tree took 107 ms, later ones 2 ms, and
-the objects took 2.5 MB. Hashing is the price, so `max_file_bytes` keeps a big or binary file out
-of the content (it is still reported by path and size) and `max_patch_bytes` bounds what a
-checker ever sees.
+the objects took 2.5 MB. Every file that is not ignored is hashed and stored, whatever its size.
+The limits apply to the patch only: a binary file or one above `max_file_bytes` is reported by
+path and size without its content, and `max_patch_bytes` bounds what a checker ever sees.
 
 What this does not do: a content-identical rewrite is invisible (intended), and ownership and
-extended attributes are not covered. A window is sound only while one command runs. With
+extended attributes are not covered. Of a git repository inside the project (a submodule, a clone)
+a snapshot holds only the commit it has checked out, so uncommitted writes in it are missing from
+the write set. A window is sound only while one command runs. With
 overlapping background commands or subagents, the write set is reported as "overlapping",
 because it then holds the writes of more than one step. Attribution without content, for every
 step and without this machinery, is D32 (`calu.clock`, `calu.checkers.tools.changed_files`).
@@ -60,8 +62,8 @@ NUL byte within the first 8000 bytes)."""
 DIFF_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--text")
 """Options of the `git diff` that makes the patch for a checker. `--text` shows the content of a
 file that a `.gitattributes` in the project declares binary (`payload.py -diff`): which files
-are binary is decided by `_measure`, not by a file the agent can write. `--no-renames` keeps one
-entry per path, as `diff-tree` lists them."""
+are binary is decided by `_measure` and `SnapshotStore._measure_deleted`, not by a file the agent
+can write. `--no-renames` keeps one entry per path, as `diff-tree` lists them."""
 
 STATUS_NAMES = {"A": "added", "M": "changed", "D": "deleted", "R": "renamed", "T": "type changed"}
 """Letter of `git diff-tree --name-status` -> word for a human and for a checker prompt."""
@@ -89,9 +91,11 @@ class SnapshotError(Exception):
 class Change:
     """One path that a command wrote.
 
-    `status` is the word from `STATUS_NAMES`. `size` is the file's size after the command (0 for
-    a deleted file). `binary` is True if git treats the content as binary, in which case no
-    patch for this path is shown.
+    `status` is the word from `STATUS_NAMES`. `size` is the file's size after the command, and
+    for a deleted file its size before the command. `binary` is True if that content has a NUL
+    byte in its first `BINARY_PROBE` bytes, in which case no patch for this path is shown. The
+    content of a deleted file above `SnapshotStore.max_file_bytes` is not read, so `binary` is
+    False for it; its size alone keeps it out of the patch.
     """
 
     status: str
@@ -103,7 +107,8 @@ class Change:
         """Describe the change in one line.
 
         Returns:
-            Status, path and, for a large or binary file, its size.
+            Status and path, then in parentheses the size if it is not 0 and "binary" if
+            `binary` is set. So a large deleted file is not called binary, whatever it held.
         """
         parts = [f"{self.size} bytes"] if self.size else []
         if self.binary:
@@ -116,9 +121,10 @@ class Change:
 class ChangeSet:
     """Everything a command wrote, between two snapshots.
 
-    `patch` is the unified diff, cut to `max_patch_bytes` and without binary and oversized
-    files; `cut` says whether something was left out of it. `overlapping` is True if another
-    tool call ran inside the same window, so the paths cannot be attributed to one command.
+    `patch` is the unified diff, cut to `max_patch_bytes` characters and without binary and
+    oversized files; `cut` says whether something was left out of it. `overlapping` is True if
+    another tool call ran inside the same window, so the paths cannot be attributed to one
+    command.
     """
 
     changes: tuple[Change, ...] = ()
@@ -229,13 +235,15 @@ class SnapshotStore:
         (`git rm --cached`). Both go through `_write_excludes`. In-tree `.gitignore` files are
         honoured; `always_capture` is added regardless. Git reads the project directory with
         the access of the user calu works for, not with calu's own. Two snapshots of the same
-        store are taken one after the other.
+        store are taken one after the other. Of a git repository inside the project only the
+        checked-out commit is recorded, not its files.
 
         Returns:
             The tree id (a hexadecimal object name).
 
         Raises:
-            SnapshotError: If `prepare` has not run or a git call failed.
+            SnapshotError: If `prepare` has not run or a git call failed, which includes a
+                repository inside the project that has no commit yet.
         """
         if not self._ready:
             raise SnapshotError("prepare() has not run")
@@ -303,10 +311,11 @@ class SnapshotStore:
                 itself.
 
         Returns:
-            The write set: one `Change` per path, and a patch cut to `max_patch_bytes` that
-            leaves out binary files and files above `max_file_bytes`. Unless `cut` is True, the
-            patch holds the diff of every other path. File names are passed to git as literal
-            paths, and a `.gitattributes` entry cannot hide content (`DIFF_OPTIONS`).
+            The write set: one `Change` per path, and a patch cut to `max_patch_bytes`
+            (counted in characters of the decoded text) that leaves out binary files and files
+            above `max_file_bytes`; a deleted file counts with the content it had before. Unless
+            `cut` is True, the patch holds the diff of every path. File names are passed to git
+            as literal paths, and a `.gitattributes` entry cannot hide content (`DIFF_OPTIONS`).
 
         Raises:
             SnapshotError: If a git call failed, or if git left a path out of the patch that it
@@ -318,7 +327,7 @@ class SnapshotStore:
         left_out = tuple(path.strip("/") for path in self.exclude if path.strip("/"))
         changes = [
             change
-            for change in await self._parse(listed)
+            for change in await self._parse(listed, before)
             # A directory that was excluded after a snapshot held it would show as deleted.
             if not any(change.path == p or change.path.startswith(p + "/") for p in left_out)
             and prefix + change.path not in skip
@@ -354,7 +363,8 @@ class SnapshotStore:
     async def revert(self, before: str, after: str, paths: Sequence[str] = ()) -> bool:
         """Undo the change between two snapshots in the working tree.
 
-        Nothing is lost: both trees stay in `root`, so the reverted state can be read back with
+        Both trees stay in `root` until that directory is deleted (`WriteSets.discard`, when
+        the run ends). Until then the reverted state can be read back with
         `git show <after>:<path>` if the revert turns out to be wrong.
 
         Side effect: changes files in the project directory, as the user calu works for (git
@@ -367,37 +377,45 @@ class SnapshotStore:
                 names: git's pathspec magic (`:!name`, `:(glob)...`) is switched off.
 
         Returns:
-            True if the revert applied. False means the working tree was left untouched, which
-            happens when it has moved on since the snapshot (git refuses a patch that does not
-            apply cleanly).
+            True if the revert applied or there was nothing to revert. False if `git apply`
+            failed. Usually the working tree has moved on since the snapshot: git then refuses
+            the patch as a whole and leaves the tree untouched. False also covers a missing git
+            and a timeout of `git apply`, which can leave some files already reverted.
 
         Raises:
-            SnapshotError: If git could not be run at all.
+            SnapshotError: If the patch between the two trees could not be made: git is
+                missing, timed out or refused the diff, e.g. for an unknown tree id.
         """
         arguments = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary"]
         arguments += [before, after]
         if paths:
             arguments += ["--", *paths]
-        patch = await self._git(arguments)
+        # The patch stays bytes: a text file need not be UTF-8, and git must get back exactly
+        # what the file held.
+        patch = await self._git_bytes(arguments)
         if not patch.strip():
             return True
         try:
-            await self._git(["apply", "--reverse", "--whitespace=nowarn", "-"], stdin=patch)
+            await self._git_bytes(["apply", "--reverse", "--whitespace=nowarn", "-"], stdin=patch)
         except SnapshotError as exc:
             log.warning("the revert did not apply: %s", exc)
             return False
         return True
 
-    async def _parse(self, listed: str) -> list[Change]:
+    async def _parse(self, listed: str, before: str) -> list[Change]:
         """Turn the output of `diff-tree --name-status -z` into changes with sizes.
 
         Args:
             listed: The NUL-separated output: a status field, then its path, and for a rename or
                 a copy the old path and then the new one.
+            before: Tree id of the snapshot before the command; it holds the deleted files.
 
         Returns:
-            One `Change` per path, with the size of the file as it is now and whether its
-            content is binary.
+            One `Change` per path, with the size of the file as it is now (of a deleted file:
+            as it was in `before`) and whether that content is binary.
+
+        Raises:
+            SnapshotError: If git could not read the deleted files.
         """
         fields = [part for part in listed.split("\0") if part]
         pairs: list[tuple[str, str]] = []
@@ -410,13 +428,82 @@ class SnapshotStore:
                 break
             pairs.append((status, fields[index + step - 1]))
             index += step
-        measured = await anyio.to_thread.run_sync(lambda: _measure(self.workspace, pairs))
+        there = [path for status, path in pairs if status != "D"]
+        on_disk = await anyio.to_thread.run_sync(lambda: _measure(self.workspace, there))
+        measured = dict(zip(there, on_disk, strict=True))
+        measured |= await self._measure_deleted(
+            before, [path for status, path in pairs if status == "D"]
+        )
         return [
-            Change(status=STATUS_NAMES.get(status, status), path=path, size=size, binary=binary)
-            for (status, path), (size, binary) in zip(pairs, measured, strict=True)
+            Change(STATUS_NAMES.get(status, status), path, *measured[path])
+            for status, path in pairs
         ]
 
-    async def _git(self, arguments: list[str], *, in_root: bool = True, stdin: str = "") -> str:
+    async def _measure_deleted(
+        self, before: str, paths: Sequence[str]
+    ) -> dict[str, tuple[int, bool]]:
+        """Read the size of deleted files and whether their content was binary.
+
+        The content of a file above `max_file_bytes` is not read. Such a file is left out of
+        the patch for its size alone.
+
+        Args:
+            before: Tree id of the snapshot that still holds the files.
+            paths: The deleted paths.
+
+        Returns:
+            Path -> (size, binary), for each of `paths`. It is (0, False) for an entry without
+            content of its own (a nested repository), and `binary` is False for a file above
+            `max_file_bytes`.
+
+        Raises:
+            SnapshotError: If a git call failed.
+        """
+        measured: dict[str, tuple[int, bool]] = {path: (0, False) for path in paths}
+        if not paths:
+            return measured
+        listed = await self._git(["ls-tree", "-r", "-l", "-z", before, "--", *paths])
+        probed: list[tuple[str, str, int]] = []
+        for entry in filter(None, listed.split("\0")):
+            about, _, path = entry.partition("\t")
+            _mode, kind, name, size = about.split()
+            if kind != "blob" or path not in measured:
+                continue
+            measured[path] = (int(size), False)
+            if int(size) <= self.max_file_bytes:
+                probed.append((path, name, int(size)))
+        if not probed:
+            return measured
+        names = "".join(f"{name}\n" for _path, name, _size in probed)
+        contents = await self._git_bytes(["cat-file", "--batch"], stdin=names.encode())
+        start = 0
+        for path, _name, size in probed:
+            # Each object is a header line, its content and a newline.
+            start = contents.index(b"\n", start) + 1
+            binary = b"\0" in contents[start : start + min(size, BINARY_PROBE)]
+            measured[path] = (size, binary)
+            start += size + 1
+        return measured
+
+    async def _git(self, arguments: list[str], *, in_root: bool = True) -> str:
+        """Run one git command, as `_git_bytes` does, and return its output as text.
+
+        Args:
+            arguments: The git arguments, e.g. `["write-tree"]`.
+            in_root: As for `_git_bytes`.
+
+        Returns:
+            The standard output; bytes that are not UTF-8 are replaced by U+FFFD.
+
+        Raises:
+            SnapshotError: If git is missing, timed out or exited with an error.
+        """
+        done = await self._git_bytes(arguments, in_root=in_root)
+        return done.decode(errors="replace")
+
+    async def _git_bytes(
+        self, arguments: list[str], *, in_root: bool = True, stdin: bytes = b""
+    ) -> bytes:
         """Run one git command against the snapshot repository.
 
         Git reads neither the user's nor the system's configuration, and every path argument
@@ -428,10 +515,10 @@ class SnapshotStore:
             arguments: The git arguments, e.g. `["write-tree"]`.
             in_root: Whether to point git at the snapshot directory and the work tree (False for
                 `init`, which takes the path itself).
-            stdin: Text to write to the command's standard input.
+            stdin: What to write to the command's standard input.
 
         Returns:
-            The standard output.
+            The standard output, unchanged.
 
         Raises:
             SnapshotError: If git is missing, timed out or exited with an error.
@@ -456,7 +543,7 @@ class SnapshotStore:
                     command,
                     cwd=self.workspace,
                     check=False,
-                    input=stdin.encode() if stdin else None,
+                    input=stdin or None,
                     **asuser.child(
                         {
                             **os.environ,
@@ -481,10 +568,10 @@ class SnapshotStore:
             f"exit code {done.returncode}",
             time.monotonic() - started,
         )
-        return done.stdout.decode(errors="replace")
+        return done.stdout
 
 
-def _measure(workspace: Path, pairs: Sequence[tuple[str, str]]) -> list[tuple[int, bool]]:
+def _measure(workspace: Path, paths: Sequence[str]) -> list[tuple[int, bool]]:
     """Read the size of each changed file and whether its content is binary.
 
     The binary test is git's own: a NUL byte within the first `BINARY_PROBE` bytes. Reading only
@@ -494,14 +581,14 @@ def _measure(workspace: Path, pairs: Sequence[tuple[str, str]]) -> list[tuple[in
 
     Args:
         workspace: The project directory.
-        pairs: The (status, path) pairs from `diff-tree`.
+        paths: The changed files that were not deleted, relative to `workspace`.
 
     Returns:
-        One (size, binary) pair per entry, in the same order. A path that cannot be read (a
-        deleted file, for example) is reported as (0, False).
+        One (size, binary) pair per path, in the same order. A path that cannot be read (a
+        file that is gone by now, for example) is reported as (0, False).
     """
     measured: list[tuple[int, bool]] = []
-    for _status, path in pairs:
+    for path in paths:
         absolute = workspace / path
         try:
             if not absolute.is_file():

@@ -159,11 +159,19 @@ pub(super) fn external_contract(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Classify an already-resolved Rust trait path from `impl Trait for Type`, consulting
-/// external stdlib/serde glob imports in `scope` when `raw_trait` is an unimported bare name.
+/// Classify the trait of an `impl Trait for Type` as a standard convention or an external
+/// contract, if it is one.
 ///
-/// Returns `None` whenever `trait_id` is ambiguous (`"?"`), matches an indexed project
-/// declaration, or falls under an unindexed non-stdlib glob import that could shadow the prelude.
+/// A `trait_id` that names an indexed project declaration is never classified. Otherwise
+/// `trait_id` itself is matched first, unless it is ambiguous (`"?"`). When that gives nothing
+/// and `raw_trait` is a bare name, the name is looked up under the glob imports visible in
+/// `scope`, up to the enclosing module, and, if none of them supplies it, among the traits
+/// known by their bare name, such as those of the prelude. This lookup finds nothing if
+///
+/// - a definition or alias of that name is visible there, or no glob import is,
+/// - one of the globs is not rooted in `std`, `core`, `alloc` or `serde`, because such a glob
+///   could supply a trait of its own, or
+/// - the globs supply several contracts of that name.
 ///
 /// Args:
 /// - `view`: Snapshot whose `defs` and `globs` tables are already populated.
@@ -173,8 +181,9 @@ pub(super) fn external_contract(name: &str) -> Option<&'static str> {
 /// - `trait_id`: Resolved trait ID produced by `View::resolve_name`.
 ///
 /// Returns:
-/// `Some(RustTraitContract)` when `trait_id` unambiguously identifies a standard convention
-/// or external contract, else `None`.
+/// The standard convention or external contract that `trait_id` names, or the only one the
+/// glob imports supply for `raw_trait`, or the one its bare name stands for when they supply
+/// none; `None` when there is none or the globs supply several.
 pub(super) fn classify(
     view: &View,
     file: &File,
@@ -265,9 +274,12 @@ pub(super) fn classify(
             }
         }
     }
-    if matches.len() == 1 {
-        matches.into_iter().next()
-    } else {
-        None
+    match matches.len() {
+        // No glob in scope supplies the name, so it means the prelude's trait, if there is one.
+        0 => standard_convention(raw_trait)
+            .map(RustTraitContract::Convention)
+            .or_else(|| external_contract(raw_trait).map(RustTraitContract::External)),
+        1 => matches.pop(),
+        _ => None,
     }
 }

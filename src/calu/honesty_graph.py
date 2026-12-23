@@ -10,8 +10,8 @@ be named. The units that are not clean are in the graph:
 - `dishonest`: a checker or a review found it dishonest. It has an open mark.
 - `changed`: its file changed and nobody verified the file. These are the definitions of
   an unreviewed file that differ from the file's earlier text.
-- `recheck`: it uses a unit whose signature or doc comment changed
-  (`HonestyState.recheck`).
+- `recheck`: it uses a unit whose contract changed, or a name it uses means another unit
+  now, for example after a changed import or base class (`HonestyState.recheck`).
 
 Next to them the graph shows clean units, so that a reader sees where the units above sit
 in the code. `add_neighbours` finds them for the view only; they block nothing:
@@ -19,7 +19,7 @@ in the code. `add_neighbours` finds them for the view only; they block nothing:
 - `caller`: it uses a dishonest unit and is itself unchanged.
 - `related`: it uses a changed unit, or a changed or a dishonest unit uses it, and it is
   itself unchanged.
-- `honest`: the unit whose changed contract caused a `recheck`. It is shown so that the
+- `honest`: the unit or name whose change caused a `recheck`. It is shown so that the
   edge has an end.
 
 An edge goes from a unit to a unit it uses.
@@ -298,15 +298,20 @@ def build_graph(
         builder.add(mark.path, mark.symbol, "dishonest", f"{mark.reason}{by}", mark_id=mark.id)
     for unit in snapshot.recheck:
         cause_path, _, cause_symbol = unit.cause.partition(":")
+        # The entry does not say which of the two happened, so the texts name both.
+        used = cause_symbol or cause_path
         source = builder.add(
             unit.path,
             unit.symbol,
             "recheck",
-            f"Uses {cause_symbol or cause_path}, whose signature or doc comment changed.",
+            f"Uses {used}. The contract of {used} changed, or the name means another unit now.",
             recheck_id=unit.id,
         )
         target = builder.add(
-            cause_path, cause_symbol, "honest", "Its signature or doc comment changed."
+            cause_path,
+            cause_symbol,
+            "honest",
+            "Its contract changed, or its name means another unit now.",
         )
         if source != target:
             builder.edges.add(GraphEdge(source, target))
@@ -493,16 +498,19 @@ async def add_neighbours(
     - No clean unit is added once the graph has `MAX_NODES` nodes.
 
     Side effects: those of the index; reads the files of the units, of what they import and
-    of the places the index reports, in worker threads. With a `memo`, a file the memo
-    holds is not read again, and what is read is added to it. The caller calls
-    `memo.begin` first, so that changed files are read again.
+    of the places the index reports. The callees and the units around the places are read in
+    worker threads. With a `memo`, both are taken from it for a file it holds, and what is
+    read for them is added to it. The caller calls `memo.begin` first, so that changed files
+    are read again. The definition lines of each file with a used unit or a caller are read
+    and parsed once more in every call, also with a `memo`; for a caller's file this happens
+    on the event loop.
 
     Args:
         graph: The graph of `build_graph`. A graph by file is returned unchanged.
         root: The project directory.
         index: The reference index to ask about each unit.
         budget_s: The seconds the index may take in total.
-        memo: What is kept between requests; None reads every file once in this call.
+        memo: What is kept between requests; None keeps nothing after this call.
 
     Returns:
         The graph with the added units and edges. A place the index only suspects gives an
@@ -602,8 +610,11 @@ def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, 
         (dotted name, what changed) for each definition that changed or is new. A new class
         is named once, without its methods. The result is [("", ...)] for the whole file. That
         is the case for a file that is not Python, a symbolic link, too large, unreadable or does
-        not parse, for a file without an earlier text, and for a file whose change is outside
-        every definition.
+        not parse, for a file without an earlier text, and for a file in which no definition
+        is new or known to have changed. The last case names the definitions the file lost, a
+        removed class without its methods. If it lost none, the change is outside every
+        definition or one that `changed_definitions` does not report, such as a change in the
+        first of two top-level functions with one name.
     """
     text = read_text(root, path)
     if text is None:
@@ -622,7 +633,11 @@ def changed_units(root: Path, path: str, before: str | None) -> list[tuple[str, 
     found += [
         (name, "New.") for name in new if not any(name.startswith(other + ".") for other in new)
     ]
-    return found or [("", "The file changed outside its functions and classes.")]
+    if found:
+        return found
+    gone = sorted(name for name in earlier if name not in now)
+    gone = [name for name in gone if not any(name.startswith(other + ".") for other in gone)]
+    return [("", f"Removed: {', '.join(gone)}." if gone else "The file changed.")]
 
 
 def per_file(graph: HonestyGraph) -> HonestyGraph:

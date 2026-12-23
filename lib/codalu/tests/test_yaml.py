@@ -189,7 +189,7 @@ predict:
         )
 
     def test_large_alias_free_yaml_not_truncated(self):
-        """Large alias-free YAML/JSON files (>9,000 keys) must not hit the alias budget."""
+        """A large alias-free YAML file (>9,000 keys) must not hit the alias budget."""
         lines = [f"k{i}: {i}" for i in range(9000)]
         lines.append("tail:\n  _target_: app.run")
         yaml_text = "\n".join(lines) + "\n"
@@ -201,4 +201,30 @@ predict:
         self.assertEqual(
             [s["owner"]["key_path"] for s in r.sites("app.run", answer="reaches")],
             ["tail._target_"],
+        )
+
+    def test_targets_without_a_recorded_name_emit_gaps(self):
+        """A `_target_` that codalu can't read as a name is a gap, once per value.
+
+        A module name with a hyphen can be imported, so the caller has to hear about it. The
+        same text outside `_target_` stays ordinary text.
+        """
+        target = "my-pkg.mod.run"
+        silent = ["alias.yaml", "hyphen_module.json", "hyphen_module.yaml", "hyphen_word.yaml"]
+        files = [*silent, "interpolated.yaml", "number.yaml"]
+        r = self.compare_scenario(
+            "config/yaml_targets_without_a_recorded_name", [target, "app.run"], gaps=files
+        )
+        self.assertEqual(
+            [(g["path"], g["cause"]) for g in r.bindings[False]["coverage_gaps"]],
+            [(path, "unresolved target at h._target_") for path in files],
+        )
+        # Only the short name `run` in a lookup slot may mean the function.
+        self.assertEqual(
+            [(s["owner"]["key_path"], s["kind"], s["answer"]) for s in r.sites(target)],
+            [("b._target_", "lookup", "unknown")],
+        )
+        self.assertEqual(
+            [(s["owner"]["key_path"], s["kind"]) for s in r.sites("app.run", answer="reaches")],
+            [("a._target_", "name_in_text")],
         )

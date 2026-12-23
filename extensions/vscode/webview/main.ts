@@ -1,23 +1,25 @@
 /**
  * Script of the chat webview (browser context, bundled by esbuild to `dist/webview.js`).
  *
- *     load: ui = vscode.getState() (tab, drafts, side mode); build the skeleton; post "ready"
+ *     load: ui = vscode.getState() (`UiState`); build the skeleton; post "ready"
  *     host "reset" {state}  -> view = state
  *     host "event" {event}  -> view = applyEvent(view, event)
  *     any change            -> scheduleRender() -> render() once per animation frame:
  *
  *         header   session button | settings          setSection(signature): rebuilt only on change
- *                  Checkers | Context | Honesty | Graph | level
+ *                  Checkers | Context | Honesty | Graph | level | permission mode
  *         tabs     Main + one per subagent            (hidden while there is no subagent)
  *         setup    cards of the empty / error state   (setupCards)
  *         list     transcript of the visible tab      per-item cache keyed by object identity
  *         graph    the honesty graph, in the transcript's place while `ui.graph` (honestyGraph.ts)
- *         dock     escalations of other tabs | side questions | queue | activity | composer
+ *         dock     escalations of other tabs and held steps | side questions | queue |
+ *                  status bar | activity | composer | hint
  *
  *     clicks, keys, changes -> one delegated handler each, driven by `data-action`
  *
- * View-only state (visible tab, drafts per session, side mode, graph open) is saved with
- * `vscode.setState`; the view state itself comes from the host after every "ready". All text
+ * View-only state (`UiState`: visible tab, drafts and closed tabs per session, side mode,
+ * dismissed hints, graph open, last handled focus request) is saved with `vscode.setState`;
+ * the view state itself comes from the host after every "ready". All text
  * from calu is inserted as text nodes or through `markdown()` (markdown-it with raw HTML
  * disabled).
  */
@@ -201,7 +203,10 @@ let settings: ChatSettings = { showThinking: true, escalationSound: true };
 
 let fileIndexFor: ViewState['tools'] | undefined;
 let fileIndexCache: FileIndex = new Map();
-/** The state `heldCache` was computed from (the held steps depend on these four maps). */
+/**
+ * The parts of the view state `heldCache` was computed from: tools, escalations, held, agents,
+ * and link and bridge, because a session that ended holds nothing (`transcriptEnded`).
+ */
 let heldFor: unknown[] = [];
 let heldCache: { tools: Set<string>; byAgent: Record<string, number> } = { tools: new Set(), byAgent: {} };
 
@@ -248,8 +253,11 @@ let renderQueued = false;
 let attachments: OutgoingImage[] = [];
 /** Keys of the open escalations already announced to screen readers. */
 let announced = new Set<string>();
-/** True after a focus request of the state: the next render moves the focus to the new card. */
-let focusNewCard = false;
+/**
+ * The escalation card the next render moves the focus to: a key after a click on an entry of the
+ * strip, `true` (the last open card) after a focus request of the state, else `undefined`.
+ */
+let focusCard: string | true | undefined;
 /** The draft key the composer text currently belongs to. */
 let draftKey = '_';
 
@@ -483,7 +491,8 @@ function toggleSessionMenu(): void {
 /**
  * Build a `<select>` of the header or the composer footer.
  *
- * @param name Value of `data-select` ("model", "effort" or "level").
+ * @param name Value of `data-select`, which `onChange` reads ("model", "effort", "reporting",
+ *   "level" or "permission").
  * @param testid Value of `data-testid`.
  * @param label Accessible name and start of the tooltip.
  * @param options `[value, text]` per option; an option with the value "" is disabled.
@@ -505,7 +514,8 @@ function buildSelect(name: string, testid: string, label: string, options: reado
 
 /**
  * Build the quick row of calu's own features: Checkers, Context, the honesty chip, the switch
- * to the honesty graph, the supervision level and the Claude Code permission-mode selector.
+ * to the honesty graph, the supervision level and, if the session's agent has permission modes,
+ * the permission-mode selector.
  *
  * @returns The elements of the row.
  */
@@ -624,9 +634,12 @@ function permissionSelect(attached: boolean): HTMLSelectElement {
 }
 
 /**
- * Build the content of the honesty menu: the mode, the open marks with "Clear", and the
- * actions "Review now", "Stop review" (enabled while a review runs or was asked for), "Ask
- * Claude to fix the marks", "Trust HEAD", "Trust a commit or branch" and "Trust a file".
+ * Build the content of the honesty menu: the mode, the way of judging (`buildJudgingEntries`),
+ * the checkbox "Check my own saves" (`buildCheckHumanEditsEntry`) and a note on where the mode
+ * applies. Only while the mode is not "off" there follow the open marks with "Clear", notes on
+ * the units to judge again and the unreviewed files, and the actions "Review now", "Stop
+ * review" (enabled while a review runs or was asked for), "Ask <agent> to fix the marks",
+ * "Trust HEAD", "Trust a commit or branch" and "Trust a file".
  *
  * @returns A `role="menu"` element.
  */
@@ -1284,7 +1297,8 @@ function nearBottom(): boolean {
  * The list follows new output only while the user has not scrolled up (`stick`).
  *
  * Side effects: stores the scroll position of the tab that was shown and restores the one of
- * the new tab, sets `stick`, and writes `seen[ui.tab]` so that the new output counts as read.
+ * the new tab, sets `stick`, and, while the transcript and the page are visible, writes
+ * `seen[ui.tab]` so that the new output counts as read.
  *
  * @param hidden True if the setup area or the honesty graph replaces the transcript.
  * @returns Nothing.
@@ -1385,8 +1399,9 @@ function pruneItemCache(): void {
 }
 
 /**
- * After a focus request of the state (a new escalation): scroll its card into view and move
- * the keyboard focus to the card itself, so that Tab reaches Allow and Deny next.
+ * After a focus request of the state (a new escalation) or a click on an entry of the strip:
+ * scroll the card into view and move the keyboard focus to the card itself, so that Tab reaches
+ * Allow and Deny next. Does nothing if the clicked step is not open any more.
  *
  * The focus never goes to a button and never leaves a text field. A key pressed for a message
  * the user was about to type (Space, Enter) must not decide a step that appeared in that
@@ -1395,10 +1410,11 @@ function pruneItemCache(): void {
  * @returns Nothing.
  */
 function focusOpenCard(): void {
-  if (!focusNewCard) return;
-  focusNewCard = false;
-  const cards = list.querySelectorAll<HTMLElement>('.esc.open');
-  const card = cards[cards.length - 1];
+  const wanted = focusCard;
+  if (wanted === undefined) return;
+  focusCard = undefined;
+  const cards = [...list.querySelectorAll<HTMLElement>('.esc.open')];
+  const card = wanted === true ? cards.at(-1) : cards.find((c) => c.dataset.esc === wanted);
   if (!card) return;
   reveal(list, card);
   const active = document.activeElement;
@@ -1409,9 +1425,11 @@ function focusOpenCard(): void {
 }
 
 /**
- * Announce escalations that opened since the last render to screen readers.
+ * Announce to screen readers that an escalation opened since the last render. If several
+ * opened, only the last one is read out.
  *
- * @returns Nothing.
+ * @returns Nothing. Side effect: `announced` then holds all open escalations, those not read
+ *   out included.
  */
 function announceEscalations(): void {
   const open = Object.values(view.escalations).filter((e) => e.status === 'open');
@@ -1425,9 +1443,11 @@ function announceEscalations(): void {
 // ------------------------------------------------------------------ dock: strip, side, queue
 
 /**
- * Build the strip of open escalations in tabs that are not visible.
+ * Build the strip above the composer: one button per open escalation in a tab that is not
+ * visible, and the number of steps calu holds back in all tabs, the visible one included, with
+ * the reason (`heldStripText`).
  *
- * @returns The strip, or nothing if there is none.
+ * @returns The strip, or nothing if there is neither such an escalation nor a held step.
  */
 function buildStrip(): HTMLElement[] {
   const entries = otherOpenEscalations(view, ui.tab);
@@ -2543,8 +2563,9 @@ function onClick(event: MouseEvent): void {
       jumpButton.hidden = true;
       return;
     case 'jumpEsc':
-      focusNewCard = true;
       if (data.tab) switchTab(data.tab);
+      // After the switch: with the honesty graph open, it renders the tab that is left first.
+      focusCard = data.key;
       requestAnimationFrame(() => reveal(list, list.querySelector(`[data-esc="${CSS.escape(data.key ?? '')}"]`), 'center'));
       render();
       return;
@@ -2850,7 +2871,7 @@ function syncUiWithState(): void {
  * Switch to the tab named by a new focus request of the state (an escalation arrived there).
  * Each request (`view.focus.seq`) is handled once, so the user can switch tabs afterwards.
  *
- * @returns Nothing. Side effect: may change `ui.tab`, `ui.focusSeq`, `focusNewCard`, and
+ * @returns Nothing. Side effect: may change `ui.tab`, `ui.focusSeq`, `focusCard`, and
  *   `ui.graph` with `stick` (an open honesty graph closes; the next render shows the chat).
  */
 function applyFocus(): void {
@@ -2863,7 +2884,7 @@ function applyFocus(): void {
     ui.graph = false;
     stick = chatScroll === 'bottom';
   }
-  focusNewCard = true;
+  focusCard = true;
 }
 
 /**
@@ -2892,7 +2913,7 @@ function onHostMessage(message: HostMessage): void {
       applyFocus();
       syncDraft();
       scheduleRender();
-      if (!wasAttached && isAttached(view) && document.hasFocus() && !focusNewCard) requestAnimationFrame(() => input.focus());
+      if (!wasAttached && isAttached(view) && document.hasFocus() && focusCard === undefined) requestAnimationFrame(() => input.focus());
       return;
     }
     case 'event':

@@ -4,8 +4,9 @@
     Skill call    -> the skill's SKILL.md (known once Claude Code inserts the skill text)
 
 Only regular files with a known text extension (`TEXT_EXTENSIONS`) or name (`TEXT_FILE_NAMES`)
-are linked, and none that the read deny lists match (`Rules.read_denied`), so a link never
-offers to open e.g. a private key.
+are linked. A file that a command names is not linked if the read deny lists match it
+(`Rules.read_denied`), so such a link never offers to open e.g. a private key. A skill's SKILL.md
+is linked without that check.
 """
 
 from pathlib import Path
@@ -88,7 +89,8 @@ def command_files(command: str, cwd: Path, rules: Rules) -> list[FileLink]:
         rules: The workspace's rules (for the read deny lists).
 
     Returns:
-        The links: `raw` is the argument as written in the command, `path` the absolute file.
+        The links: `raw` is the argument as written in the command, without a pytest node id;
+            `path` is the absolute file.
 
     Raises:
         UnicodeEncodeError: `command` holds a lone surrogate (from `parse_command`).

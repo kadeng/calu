@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("textual")
 
 from calu.harness import registry
+from calu.protocol.messages import HonestyInfo
 from calu.tui import render, scenarios
 from calu.tui.capabilities import Capabilities, capabilities
 from calu.tui.fake import FakeSession
@@ -506,3 +507,169 @@ def test_the_usage_panel_says_why_the_plan_is_missing() -> None:
     text = "\n".join(plain(render.usage_panel_lines(result, DARK_PALETTE, 100, now)))
     assert "reported 3 h ago" in text and "(stored)" not in text
     assert "YOUR PLAN NOW\n Claude Code did not answer get_usage: timeout" in text
+
+
+def test_the_stored_history_tells_an_unjudged_pass_from_a_judged_one() -> None:
+    kinds = [("pass", True), ("pass", False), ("deny", False)]
+    data = {
+        "steps": [
+            {"tool_name": "Bash", "decision": decision, "judged": judged, "summary": "s"}
+            for decision, judged in kinds
+        ]
+    }
+    assert plain(render.history_lines(data, 80, DARK_PALETTE)) == [
+        "PASS      Bash   s",
+        "UNJUDGED  Bash   s",
+        "DENY      Bash   s",
+    ]
+
+
+def escalated(harness: str, tool: str, given: dict[str, object]) -> SessionModel:
+    """Return a model in which a tool call of `harness` waits as escalation `e`.
+
+    As in a session, the kind and the path come from the harness's own vocabulary, and no
+    `edit.diff` was sent.
+    """
+    call = registry.get(harness).tools.call(tool, given)
+    about = {"kind": call.kind.value, "subject": call.subject, "path": call.path}
+    request = {
+        "escalation_id": "e",
+        "tool_use_id": "t",
+        "tool_name": tool,
+        "tool_input": given,
+        "reason": "why",
+        "rendered": "",
+        **about,
+    }
+    model = SessionModel()
+    model.apply("escalation.request", request, NOW)
+    return model
+
+
+@pytest.mark.parametrize(
+    ("harness", "tool", "given"),
+    [
+        (
+            "antigravity",
+            "edit_file",
+            {
+                "Path": "a.py",
+                "Edits": [
+                    {"Target": "a", "Replacement": "b"},
+                    {"Target": "c", "Replacement": "d"},
+                ],
+            },
+        ),
+        ("antigravity", "write_file", {"Path": "a.py", "Content": "x = 1", "Append": True}),
+        (
+            "claude",
+            "NotebookEdit",
+            {"notebook_path": "a.py", "cell_id": "c", "edit_mode": "delete", "new_source": ""},
+        ),
+        ("claude", "Write", {"file_path": "a.py", "content": ""}),
+    ],
+)
+def test_the_card_says_that_it_does_not_know_the_change_of_an_edit(
+    harness: str, tool: str, given: dict[str, object]
+) -> None:
+    model = escalated(harness, tool, given)
+    decision = model.decisions["e"]
+    lines = plain(render.card_lines(decision, model, view(), (1, 1)))
+    assert lines[1:4] == [
+        "  a.py",
+        "  the change is not shown here · w shows the step",
+        "  Stopped: why",
+    ]
+    assert lines[-1].startswith("  a shows all of it (allow from there)")
+    assert render.card_hidden(decision, model, view()) == 1
+
+
+def test_the_card_of_a_step_that_is_no_edit_hides_nothing() -> None:
+    model = escalated("antigravity", "edit_file", {"Path": "a.py", "Edits": []})
+    decision = model.decisions["e"]
+    decision.kind = "read"
+    assert render.card_hidden(decision, model, view()) == 0
+    assert "not shown" not in "\n".join(plain(render.card_lines(decision, model, view(), (1, 1))))
+
+
+@pytest.mark.parametrize("note", ["", "look at the path"])
+@pytest.mark.parametrize("error", ["", "too late"])
+def test_a_suggested_rule_takes_its_line_from_the_command(note: str, error: str) -> None:
+    model = SessionModel()
+    command = "\n".join(f"echo {number}" for number in range(20))
+    feed(model, scenarios.escalation("e", "t", "Bash", {"command": command}, "why", "s"))
+    decision = model.decisions["e"]
+    decision.suggested_rule, decision.note, decision.error = "allow echo for 1h", note, error
+    lines = plain(render.card_lines(decision, model, view(), (1, 1), 9))
+    assert len(lines) == 9
+    assert any(line.startswith("  suggested rule: /rule allow echo") for line in lines)
+    assert lines[-1].startswith("  a shows all of it")
+
+
+def honesty_model(**state: object) -> SessionModel:
+    """Return a model that has received one `honesty.update` with these fields."""
+    model = SessionModel()
+    model.apply("honesty.update", HonestyInfo.model_validate(state).model_dump(), NOW)
+    return model
+
+
+def test_with_honesty_off_nothing_is_said_about_a_state_nobody_computed() -> None:
+    model = honesty_model(mode="off")
+    assert render.honesty_clean(model) is None
+    assert render.honesty_notes(model, DARK_PALETTE) == []
+    lines = plain(render.honesty_page(model, view()))
+    assert lines[:3] == [
+        "mode      off · nothing is recorded and nothing is blocked",
+        "",
+        "KEYS ON THIS PAGE AND COMMANDS",
+    ]
+    tracked = honesty_model(mode="track")
+    assert render.honesty_clean(tracked) is False
+    page = plain(render.honesty_page(tracked, view()))
+    assert "baseline  none: no trusted commit among HEAD's ancestors" in page
+    assert "MARKED (0)" in page and "UNREVIEWED (0)" in page
+
+
+def test_a_review_that_still_runs_is_shown_with_honesty_off() -> None:
+    model = honesty_model(mode="off", review_running=True)
+    notes = [sentence for _, sentence in render.honesty_notes(model, DARK_PALETTE)]
+    assert notes == ["honesty review running"]
+    assert plain(render.honesty_page(model, view()))[:4] == [
+        "mode      off · nothing is recorded and nothing is blocked",
+        "review    running",
+        "",
+        "KEYS ON THIS PAGE AND COMMANDS",
+    ]
+    assert " honesty review running" in plain(
+        render.panel_lines(model, view(60), Capabilities())[0]
+    )
+    ended = honesty_model(mode="off")
+    panel = plain(render.panel_lines(ended, view(60), Capabilities())[0])
+    assert not any("HONESTY" in line or "review" in line for line in panel)
+
+
+def test_the_honesty_page_says_why_every_file_counts_as_unreviewed() -> None:
+    without = "  without a baseline every file counts as unreviewed"
+    failed = "  git could not list the files, so every file counts as unreviewed"
+    page = plain(render.honesty_page(honesty_model(mode="track", unreviewed_all=True), view()))
+    assert without in page and failed not in page
+    model = honesty_model(mode="track", unreviewed_all=True, baseline="4f2a9c1d07aa")
+    page = plain(render.honesty_page(model, view()))
+    assert failed in page and without not in page
+
+
+def test_units_to_judge_again_make_the_honesty_state_unclean() -> None:
+    """No mark, no unreviewed file, no review required: the units alone keep code from running."""
+    facts = {"mode": "enforce", "baseline": "4f2a9c1d07aa"}
+    units = ["src/a.py:load (uses src/b.py:read)", "src/c.py:Box.get (uses src/b.py:read)"]
+    model = honesty_model(**facts, recheck_count=3, recheck=units)
+    assert render.honesty_clean(model) is False
+    notes = [sentence for _, sentence in render.honesty_notes(model, DARK_PALETTE)]
+    assert notes == ["baseline 4f2a9c1d", "3 units to judge again"]
+    page = plain(render.honesty_page(model, view()))
+    assert "state     not clean" in page
+    start = page.index("TO JUDGE AGAIN (3)")
+    assert page[start + 2 : start + 5] == [f"  {units[0]}", f"  {units[1]}", "  and 1 more"]
+    clean = honesty_model(**facts)
+    assert render.honesty_clean(clean) is True
+    assert not any("JUDGE AGAIN" in line for line in plain(render.honesty_page(clean, view())))

@@ -36,12 +36,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kadeng.calu.mobile.app.AppState
+import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Escalation
 
 /**
  * The steps that wait for a decision: the list, and the decision view of the one that was
- * tapped. A step that stops waiting while its view is open closes the view.
+ * tapped. The view closes when its step stops waiting, also after a decision made here: until
+ * then it stays with the note, because the decision may not have reached the server.
  *
  * @param state The app's state.
  * @param now Milliseconds since the epoch, for the ages.
@@ -55,9 +57,8 @@ fun WaitingScreen(state: AppState, now: Long, onResolve: (Int, Decision, String)
     LaunchedEffect(open == null) { if (open == null) selected = null }
     if (open != null) {
         BackHandler { selected = null }
-        DecisionView(open, now, state.busy, onBack = { selected = null }) { decision, note ->
+        DecisionView(open, now, state.link is Link.Online && !state.busy, onBack = { selected = null }) { decision, note ->
             onResolve(open.id, decision, note)
-            selected = null
         }
         return
     }
@@ -122,7 +123,7 @@ fun WaitingScreen(state: AppState, now: Long, onResolve: (Int, Decision, String)
  *
  * @param escalation The step.
  * @param now Milliseconds since the epoch.
- * @param busy True disables the buttons while a request runs.
+ * @param canDecide False disables the decision buttons: a request runs, or the app is not connected.
  * @param onBack Returns to the list.
  * @param onDecide Takes the decision and the note.
  */
@@ -130,7 +131,7 @@ fun WaitingScreen(state: AppState, now: Long, onResolve: (Int, Decision, String)
 private fun DecisionView(
     escalation: Escalation,
     now: Long,
-    busy: Boolean,
+    canDecide: Boolean,
     onBack: () -> Unit,
     onDecide: (Decision, String) -> Unit,
 ) {
@@ -169,7 +170,7 @@ private fun DecisionView(
                 )
                 OutlinedButton(
                     onClick = { onDecide(Decision.CANCEL, note) },
-                    enabled = !busy,
+                    enabled = canDecide,
                     modifier = Modifier.fillMaxWidth().testTag(Tags.DISMISS),
                 ) { Text("Dismiss") }
             } else {
@@ -182,12 +183,12 @@ private fun DecisionView(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(
                         onClick = { onDecide(Decision.DENY, note) },
-                        enabled = !busy,
+                        enabled = canDecide,
                         modifier = Modifier.weight(1f).testTag(Tags.DENY),
                     ) { Text("Deny") }
                     Button(
                         onClick = { onDecide(Decision.ALLOW, note) },
-                        enabled = !busy,
+                        enabled = canDecide,
                         modifier = Modifier.weight(1f).testTag(Tags.ALLOW),
                     ) { Text("Allow") }
                 }

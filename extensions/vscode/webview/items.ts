@@ -135,6 +135,35 @@ export function ruleToSend(
   return draft.ruleOn && text ? { text, duration: draft.ruleFor, scope: draft.ruleScope } : undefined;
 }
 
+/** The files a message's texts were looked up as when it was rendered. */
+interface FileLinks {
+  /** The index `found` was last compared with. */
+  index: FileIndex;
+  /** Per looked up text the path of the known file, or `undefined`. */
+  found: Map<string, string | undefined>;
+}
+
+/** The file links of the messages rendered so far; an entry is replaced when one of them changes. */
+const fileLinks = new WeakMap<Item, FileLinks>();
+
+/**
+ * Return the file links of a message.
+ *
+ * @param item The message.
+ * @param index The files known now.
+ * @returns The same object as before while every text of the rendered message names the same
+ *   file as then; otherwise a new object without texts, which `build` fills.
+ */
+function linksOf(item: Item, index: FileIndex): FileLinks {
+  let links = fileLinks.get(item);
+  if (!links || (links.index !== index && [...links.found].some(([text, path]) => lookupFile(index, text)?.path !== path))) {
+    links = { index, found: new Map() };
+    fileLinks.set(item, links);
+  }
+  links.index = index;
+  return links;
+}
+
 /**
  * List what the look of an item depends on. Two calls that return identical entries (`===`)
  * mean the cached element can be reused.
@@ -142,7 +171,8 @@ export function ruleToSend(
  * @param item The item.
  * @param ctx The render context.
  * @returns The item itself, the tool or escalation it refers to, and the view-only flags that
- *   change its look (expanded, details open, attached).
+ *   change its look (expanded, details open, attached). For a message of the agent also an
+ *   object that changes when a file it names becomes known or ambiguous.
  */
 export function itemDeps(item: Item, ctx: Ctx): unknown[] {
   const expanded = ctx.expanded.has(String(item.id));
@@ -159,6 +189,8 @@ export function itemDeps(item: Item, ctx: Ctx): unknown[] {
       return [item, expanded, ctx.attached, ctx.view.turnBase];
     case 'relay':
       return [item, ctx.view.agents.find((a) => a.agent_id === item.to)];
+    case 'assistant':
+      return [item, expanded, linksOf(item, ctx.fileIndex())];
     default:
       return [item, expanded];
   }
@@ -192,7 +224,14 @@ function build(item: Item, ctx: Ctx): HTMLElement {
       return renderUser(item, ctx);
     case 'assistant': {
       const box = el('div', `item assistant${item.streaming ? ' streaming' : ''}${item.stored ? ' stored' : ''}`);
-      box.append(markdown(item.text, 'md', (text) => lookupFile(ctx.fileIndex(), text)));
+      const index = ctx.fileIndex();
+      const { found } = linksOf(item, index);
+      const resolve = (text: string): ReturnType<typeof lookupFile> => {
+        const file = lookupFile(index, text);
+        found.set(text, file?.path);
+        return file;
+      };
+      box.append(markdown(item.text, 'md', resolve));
       return box;
     }
     case 'thinking':
@@ -301,7 +340,9 @@ function renderUser(item: Extract<Item, { kind: 'user' }>, ctx: Ctx): HTMLElemen
   });
   const fork = iconButton('fork', 'Fork from here', 'forkHere', {
     ...data,
-    title: 'Fork from here: a new session continues from before this turn; this one keeps running',
+    title:
+      'Fork from here: a new session continues from before this turn (files are not reverted). ' +
+      'This session stops when the new one starts, unless serve.one_session_per_directory is off.',
   });
   // The first message of the conversation has nothing before it to go back to.
   const first = ctx.view.turnBase !== null && item.turn <= 1;
@@ -519,7 +560,9 @@ function subagentRuns(tool: ToolView, ctx: Ctx): boolean {
  * Build the head of a tool row: the text `toolHead` picks, from the input or, for an edit with no
  * file in its input, from the path of its diff. For edits and reads it is the file
  * name as a link of its own (cut in the middle, full path in the tooltip); for other tools the
- * text with the files it names as links.
+ * text with the files it names as links. A path is plain text in a recorded step (`stored`) and
+ * for a tool that is neither an edit nor a read. A recorded step without its input shows the
+ * checker's summary of the step instead, or nothing if there is none.
  *
  * @param tool The tool view.
  * @returns The element with the class `tool-head`.
@@ -681,13 +724,15 @@ const OUTCOMES: Record<EscalationView['status'], string> = {
 };
 
 /**
- * Build an escalation card. An open card shows the tool, the reason, the rendered step, the
- * literal input on expand, the agent's questions (if any) and the buttons. An approval card
- * also has a note field and a rule field. A question card has its answer fields instead.
+ * Build an escalation card. An open card shows the reason, the literal input on expand and the
+ * buttons. An approval card also shows the tool and the rendered step, and has a note field and
+ * the fields of a temporary rule. A question card shows the agent's questions with their answer
+ * fields instead, and leaves out a reason that only repeats the question.
  * The row of buttons is the card's last child. It sticks to the lower edge of the transcript
  * (`.esc-actions` in `chat.css`), so Allow and Deny stay reachable while a card taller than the
  * view scrolls. While the session cannot be reached, the card stays open, says "connection
- * lost" and its buttons are disabled. Once the session ended (`ctx.ended`: nothing answers at
+ * lost" and the buttons of that row are disabled; the fields and the options of a question stay
+ * usable. Once the session ended (`ctx.ended`: nothing answers at
  * its address), an open card is shown as one closed line "Session ended", because it can no
  * longer be decided. A closed card is one line with the outcome. A click on it shows the
  * details.

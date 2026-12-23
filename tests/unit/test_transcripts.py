@@ -10,6 +10,7 @@ import pytest
 from claude_agent_sdk._internal.sessions import _sanitize_path
 
 from calu import herd
+from calu.config import Config
 from calu.context.turns import TurnRecord
 from calu.harness.adapters.claude.transcripts import (
     MAX_INPUTS,
@@ -20,7 +21,9 @@ from calu.harness.adapters.claude.transcripts import (
     unwitnessed_turn,
     user_inputs,
 )
+from calu.harness.adapters.pydantic_ai.archive import PydanticAiArchive
 from calu.protocol.messages import ChatSendParams, Log, SessionHistoryResult, TurnResult
+from tests.unit.test_harness_sessions import session_on
 from tests.unit.test_session import make_session
 
 SESSION = "5dfebbb5-c6e2-4a80-b6ab-664eb3048e8f"
@@ -337,3 +340,177 @@ def test_a_relayed_message_is_listed_with_the_users_own_words() -> None:
     found = [Transcript(session_id="outside", last_activity=now, first_input="first")]
     (row,) = herd.with_transcripts([], set(), found, lambda _id: wrapped, 5, now=now)
     assert row.last_input == "run them again\n\nall of them"
+
+
+def compaction(number: int, last: str) -> list[dict]:
+    """Build the two entries Claude Code writes when it compacts a conversation.
+
+    Args:
+        number: The number of the compaction, for the ids: "c1" and "s1" for 1.
+        last: The id of the last entry before it.
+
+    Returns:
+        The boundary, which has no parent, and the summary Claude wrote, a user entry.
+    """
+    boundary = entry("system", f"c{number}", None, "", subtype="compact_boundary")
+    summary = f"This session is being continued. SUMMARY {number}"
+    return [
+        boundary | {"logicalParentUuid": last},
+        entry("user", f"s{number}", f"c{number}", summary, isCompactSummary=True),
+    ]
+
+
+def test_what_the_user_typed_before_a_compaction_is_reported_and_no_summary(
+    project: Path, tmp_path: Path
+):
+    """The checkers got Claude's summary as the user's words, and lost what the user had typed
+    before it. The conversation has two compactions. A prompt that the user took back, before a
+    compaction or after one, is still in the file and is not reported."""
+    write_transcript(
+        tmp_path,
+        [
+            entry("user", "p1", None, "Never push to main."),
+            entry("assistant", "b1", "p1", [{"type": "text", "text": "Understood."}]),
+            entry("user", "x1", "b1", "taken back before the compaction"),
+            entry("assistant", "x2", "x1", [{"type": "text", "text": "Dropped."}]),
+            entry("user", "p2", "b1", "Fix the parser."),
+            entry("assistant", "b2", "p2", [{"type": "text", "text": "Fixed."}]),
+            *compaction(1, "b2"),
+            entry("user", "x3", "s1", "taken back after the compaction"),
+            entry("user", "p3", "s1", "Add tests."),
+            entry("assistant", "b3", "p3", [{"type": "text", "text": "Added."}]),
+            *compaction(2, "b3"),
+            entry("user", "p4", "s2", "Go on."),
+        ],
+    )
+    assert user_inputs(SESSION, project) == [
+        "Never push to main.",
+        "Fix the parser.",
+        "Add tests.",
+        "Go on.",
+    ]
+
+
+def test_a_compaction_the_user_went_back_behind_is_not_followed(project: Path, tmp_path: Path):
+    """The user compacts, and then goes back to a place before the compaction. The
+    conversation continues from there, so what was typed after the compaction is not in it."""
+    write_transcript(
+        tmp_path,
+        [
+            entry("user", "p1", None, "first"),
+            entry("assistant", "b1", "p1", [{"type": "text", "text": "Done."}]),
+            entry("user", "x1", "b1", "taken back"),
+            *compaction(1, "x1"),
+            entry("user", "x2", "s1", "typed after the compaction"),
+            entry("user", "p2", "b1", "second"),
+        ],
+    )
+    assert user_inputs(SESSION, project) == ["first", "second"]
+
+
+@pytest.mark.parametrize(
+    ("dropped", "logical", "tail"),
+    [
+        ([entry("user", "x1", "b1", "taken back")], "never-written", "b1"),
+        ([], "k1", "k1"),
+        ([], "never-written", None),
+    ],
+    ids=["only the kept tail is in the file", "both stand after it", "no name is in the file"],
+)
+def test_a_compaction_that_names_no_earlier_entry_does_not_end_the_conversation(
+    project: Path, tmp_path: Path, dropped: list[dict], logical: str, tail: str | None
+):
+    """An automatic compaction can name an entry that Claude Code never wrote to the file, or
+    one it wrote after the compaction. The kept tail says where the conversation stood, also
+    when a prompt the user took back is written after it. Without a usable name, a subagent's
+    entry before the compaction is not taken for that place."""
+    boundary, summary = compaction(1, logical)
+    if tail:
+        boundary["compactMetadata"] = {"preservedSegment": {"tailUuid": tail}}
+    lines = [
+        entry("user", "p1", None, "Never push to main."),
+        entry("assistant", "b1", "p1", [{"type": "text", "text": "Understood."}]),
+        *dropped,
+        entry("user", "w1", None, "a subagent's prompt", isSidechain=True),
+        boundary,
+        summary,
+        entry("assistant", "k1", "s1", [{"type": "text", "text": "Kept."}]),
+        entry("user", "p2", "k1", "Go on."),
+    ]
+    write_transcript(tmp_path, lines)
+    assert user_inputs(SESSION, project) == ["Never push to main.", "Go on."]
+
+
+def test_a_forked_conversation_that_begins_with_a_compaction_is_read(project: Path, tmp_path: Path):
+    """A fork's file can begin with the compaction, which names a kept entry after it. Nothing
+    stands before it, so it has no parent, and the conversation is still found."""
+    boundary, summary = compaction(1, "k1")
+    kept = entry("user", "k1", "s1", "Go on.")
+    write_transcript(tmp_path, [boundary, summary, kept])
+    assert user_inputs(SESSION, project) == ["Go on."]
+
+
+def test_a_transcript_that_cannot_be_read_is_logged(
+    project: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """The checkers then get no message of the user, and the log says why."""
+
+    def refuse(self: Path, *_args: object, **_more: object) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert user_inputs(SESSION, project) == []
+    assert f"reading the transcript of {SESSION} failed" in caplog.text
+    assert "Permission denied" in caplog.text
+
+
+def test_the_report_names_the_harness_that_kept_the_conversation():
+    """The text for Claude Code is fixed; another harness is named in its place."""
+    messages = ["fix the parser"]
+    claude, other, own = (
+        unwitnessed_turn(messages),
+        unwitnessed_turn(messages, "Another Agent"),
+        unwitnessed_turn(messages, "Another Agent", outside_calu=False),
+    )
+    assert claude is not None and other is not None and own is not None
+    assert claude.answer_narration == (
+        "This conversation was started in Claude Code without calu and is continued here. "
+        "calu saw none of it: no step of it was checked. According to Claude Code's own "
+        "transcript, which calu cannot verify, the user wrote 1 message(s) in it:\n\n"
+        "    fix the parser"
+    )
+    assert other.answer_narration == claude.answer_narration.replace("Claude Code", "Another Agent")
+    assert own.answer_narration == (
+        "This conversation ran earlier on Another Agent and is continued here. calu's database "
+        "has no record of it, so it is not known which of its steps were checked. According to "
+        "Another Agent's own transcript, which calu cannot verify, the user wrote 1 message(s) "
+        "in it:\n\n    fix the parser"
+    )
+
+
+@pytest.mark.anyio
+async def test_a_lost_record_of_calus_own_agent_is_not_reported_as_claude_code(tmp_path: Path):
+    """calu's own agent runs only under calu: its unknown conversation was not "without calu"."""
+    project = tmp_path / "project"
+    project.mkdir()
+    session, rec, _store = session_on("pydantic_ai", project, [], Config())
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="fix the parser"))
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    conversation = session.session_id
+    assert conversation is not None
+
+    # The database is a new one; the agent's own file of the conversation is still there.
+    session, rec, _store = session_on("pydantic_ai", project, [], Config())
+    archive = PydanticAiArchive(tmp_path / "conversations")
+    session.transcript_inputs = lambda asked: archive.user_inputs(asked, project)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, resume_id=conversation)
+        await session.stop()
+    recent = session.checker_context().recent
+    assert "ran earlier on Pydantic AI" in recent and "fix the parser" in recent
+    (warning,) = [e.message for e in rec.of(Log) if conversation in e.message]
+    assert warning.startswith("calu's database has no record of the conversation")
+    assert "Claude Code" not in recent + warning and "without calu" not in recent + warning

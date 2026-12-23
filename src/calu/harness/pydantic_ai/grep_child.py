@@ -21,13 +21,17 @@ MAX_LINE_CHARS = 300
 def matches(pattern: str, files: list[list[str]], limit: int) -> list[str]:
     """Search files line by line.
 
+    A file is skipped without a word if it cannot be read, is larger than `MAX_FILE_BYTES`,
+    contains a NUL byte or is not UTF-8.
+
     Args:
         pattern: The regular expression.
         files: Pairs of the name to show and the path to read.
         limit: The most lines to return.
 
     Returns:
-        The matching lines, in the order of the files.
+        The matching lines, in the order of the files, each as `name:line number:text` with the
+        text cut to `MAX_LINE_CHARS`.
 
     Raises:
         re.error: If `pattern` is no regular expression.

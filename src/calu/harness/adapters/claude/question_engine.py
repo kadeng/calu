@@ -269,6 +269,8 @@ class ClaudeEngine:
 
         Raises:
             claude_agent_sdk.ClaudeSDKError: If Claude Code cannot be reached.
+            Exception: If Claude Code does not answer the interrupt in time or refuses it; the
+                SDK has no type of its own for that.
         """
         self._stopped = True
         await self._client.interrupt()
@@ -301,7 +303,7 @@ async def open_session(
         await client.connect()
     except CLINotFoundError as error:
         raise QuestionFailed(NOT_INSTALLED) from error
-    except ClaudeSDKError as error:
+    except Exception as error:  # the SDK raises a plain one when `initialize` fails
         raise QuestionFailed(NOT_STARTED.format(error=error)) from error
     try:
         yield ClaudeEngine(client)

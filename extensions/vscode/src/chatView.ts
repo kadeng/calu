@@ -129,9 +129,10 @@ export class ChatViewProvider {
   }
 
   /**
-   * Apply an event to the state and forward it to the frame, if one is loaded. Then call
-   * `onStateChange` and the outlet's `stateChanged`. An escalation request rings the chime
-   * when the escalation sound is on.
+   * Apply an event to the state, call `onStateChange`, and forward the event to the frame if one
+   * is loaded (after an attach or a loaded history, the whole state instead). Then call the
+   * outlet's `stateChanged`. An escalation request rings the chime when the escalation sound is
+   * on.
    *
    * @param event A session or extension event (see `ViewEvent`).
    * @returns Nothing.

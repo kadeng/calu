@@ -1215,3 +1215,56 @@ def test_u13_the_hook_in_an_outside_worktree_takes_the_main_checkouts_settings(
     plain.mkdir()
     git(plain, "init", "-q")
     assert settings_directory(plain.resolve(), plain.resolve()) == plain.resolve()
+
+
+@pytest.mark.parametrize("failing_first", [False, True])
+def test_a_git_problem_in_one_checkout_does_not_hide_the_baselines(failing_first: bool) -> None:
+    """Both checkouts have a baseline and git failed in one. The combined state keeps the first
+    part's baseline and names the problem. It is not clean. With a third checkout that has no
+    baseline there is none for the step."""
+    from calu.honesty import Baseline, HonestySnapshot, Unreviewed, combine_snapshots
+
+    one = Baseline("1" * 40, "2" * 40, "user")
+    two = Baseline("3" * 40, "4" * 40, "review")
+    broken = Unreviewed(everything=True, problem="git timed out")
+    first = HonestySnapshot(one, (), broken if failing_first else Unreviewed(), False)
+    second = HonestySnapshot(two, (), Unreviewed() if failing_first else broken, False)
+    combined = combine_snapshots([first, second])
+    assert combined.baseline == one
+    assert combined.unreviewed == broken and not combined.clean
+    assert "could not be compared with the baseline: git timed out" in combined.note()
+    without = HonestySnapshot(None, (), Unreviewed(everything=True), False)
+    assert combine_snapshots([first, second, without]).baseline is None
+
+
+# ------------------------------------------------- a session inside a nested worktree
+
+
+@pytest.mark.parametrize("subdirectory", ["", "package"])
+def test_a_session_in_a_nested_worktree_keeps_its_own_files(repo: Path, subdirectory: str) -> None:
+    """The outer checkout also contains the session's files, but the session's own worktree is
+    nearer. This holds for a session at the worktree's root and in a directory below it."""
+    own, sibling = worktree(repo, "wta"), worktree(repo, "wtb")
+    inside = own / ".claude" / "worktrees" / "deep"
+    git(own, "worktree", "add", "-q", "--detach", str(inside))
+    workspace = own / subdirectory
+    workspace.mkdir(exist_ok=True)
+    registry = Checkouts(workspace)
+    assert registry.refresh()
+    assert registry.of("x.py") is registry.main
+    assert registry.of(own / "helper.py") is registry.main
+    assert registry.step_checkouts(None) == [registry.main]
+
+    def root_of(path: Path) -> Path | None:
+        found = registry.of(path)
+        return found.root if found is not None else None
+
+    assert root_of(repo / "helper.py") == repo.resolve()
+    assert root_of(sibling / "helper.py") == sibling.resolve()
+    assert root_of(inside / "helper.py") == inside.resolve()
+    assert registry.of(repo.parent / "elsewhere.py") is None
+    assert registry.step_checkouts(None, [sibling, repo]) == [
+        registry.main,
+        registry.of(sibling),
+        registry.of(repo),
+    ]

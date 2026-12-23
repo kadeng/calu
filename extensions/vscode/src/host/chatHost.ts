@@ -110,7 +110,8 @@ export interface HostUi {
    */
   activeFile(): string;
   /**
-   * Called after the host stored a setting (honesty mode, effort): an open settings view reloads.
+   * Called after the host stored a value in calu's settings (`honesty.check_human_edits`): an
+   * open settings view reloads. A change for the attached conversation alone does not call it.
    */
   settingsChanged(): void;
   /**
@@ -305,10 +306,10 @@ export class ChatHost implements Disposable {
 
   /**
    * Apply a view event to the chat view. A `ui.starting` with a string `title` and without
-   * `slow: true` also brings the chat into view. The chat then updates the status bar item and
-   * the pane group: the badge, the tab strip, and the panes that wait for a server, which try
-   * their session again. An escalation request also rings the chime when the escalation sound
-   * is on.
+   * `slow: true` also brings the chat into view. In VSCode the chat then updates the status bar
+   * item and the pane group: the badge, the tab strip, and the panes that wait for a server,
+   * which try their session again. In the browser pane it sets the title of the browser tab. An
+   * escalation request also rings the chime when the escalation sound is on.
    *
    * @param event The event.
    * @returns Nothing.
@@ -365,7 +366,9 @@ export class ChatHost implements Disposable {
 
   /**
    * Do what a validated message of the chat view asks (`WEBVIEW_CONTRACT.md` lists every
-   * message). Failures are shown in the chat; nothing is thrown.
+   * message). Failures are shown to the user, in the chat or as a message of the platform. Only
+   * logged are the failures of refreshing the usage, of detaching and of taking back a session
+   * request. Nothing is thrown.
    *
    * While an action that changes the session runs (`sessionChangeBusy`), a message that would
    * start another one (`changesSession`) is dropped, and `HostUi.flash` says what still runs.
@@ -674,7 +677,8 @@ export class ChatHost implements Disposable {
    * that was attached before the bridge went away (asking only for the events the chat has not
    * seen), else to the session of the workspace if one runs, and load the session list. If the
    * bridge reports that it is locked and the chat is visible, the calu user password is asked
-   * for (once per bridge).
+   * for (once per bridge). If that prompt does not unlock the bridge (cancelled, too many wrong
+   * passwords, an error), nothing more is tried: no session is attached and no list is loaded.
    *
    * The remembered session is kept when it cannot be attached (requirement 88), so every
    * connect tries it first: after an unlock, a Retry, a bridge restart. If it fails for a
@@ -689,9 +693,10 @@ export class ChatHost implements Disposable {
    * a new bridge, whose start connects again, and a `calu ide` that fails at every start would
    * be started without end. The chat shows that the bridge is gone and offers its restart.
    *
-   * @param mayAsk False to skip the password prompt (after the user dismissed it).
-   * @returns A promise that resolves when all of it was tried, or when the bridge ended (never
-   *   rejects).
+   * @param mayAsk False to skip the password prompt (after "Unlock", and when a stopped server
+   *   was looked for).
+   * @returns A promise that resolves when all of it was tried, when the prompt did not unlock
+   *   the bridge, or when the bridge ended (never rejects).
    */
   async connectWorkspace(mayAsk: boolean): Promise<void> {
     await this.busy.run('connect', BUSY_TEXT.checking, async (say) => {
@@ -1046,7 +1051,10 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * Start a session that continues the attached conversation from before one of its turns.
+   * Start a session that continues the attached conversation from before one of its turns. The
+   * attached session stops when the new one starts, if the same server runs it and
+   * `serve.one_session_per_directory` is on (the default). "Rewind" says so in its confirmation,
+   * "Fork from here" only in its tooltip.
    *
    * @param turn The turn as the view counted it.
    * @param uuid Claude Code's id of the user message, if known.
@@ -1071,8 +1079,8 @@ export class ChatHost implements Disposable {
       const yes = await this.ui.confirm(
         'calu: rewind to before this message?',
         'A new session starts that continues the conversation from before that turn. Files are not ' +
-          `reverted: what ${state.session.agent.name} changed since then stays on disk. The current session keeps running; ` +
-          'you can switch back to it in the session menu.',
+          `reverted: what ${state.session.agent.name} changed since then stays on disk. The current session stops when the new one starts, ` +
+          `unless serve.one_session_per_directory is off. /start ${conversation} takes its conversation up again.`,
         'Rewind',
       );
       if (!yes) return;
@@ -1082,9 +1090,12 @@ export class ChatHost implements Disposable {
   }
 
   /**
-   * Start a new session from a copy of the attached conversation.
+   * Start a new session from a copy of the attached conversation. Without a conversation a
+   * notice is shown and nothing starts. A session of this server in the folder, the attached
+   * one included, stops when the fork starts (`serve.one_session_per_directory`).
    *
-   * @returns A promise that resolves when the session started or the failure was shown.
+   * @returns A promise that resolves when the session started or the notice or failure was
+   *   shown.
    */
   async forkConversation(): Promise<void> {
     const conversation = this.chat.state.session.claudeSessionId;
@@ -1252,8 +1263,8 @@ export class ChatHost implements Disposable {
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
    * "Retry". If the session's address does not answer but a server runs, the session ended.
    * The chat then shows the session list and no notification. Any other loss: offer to attach
-   * again; "Attach again" tries the same session first and shows the session list only if that
-   * session is gone.
+   * again; "Attach again" tries the same session first and opens the session picker if that fails
+   * for any reason.
    *
    * @param message The bridge's explanation.
    * @param cause The bridge's `cause` (untrusted; missing from an older calu).
@@ -1294,7 +1305,8 @@ export class ChatHost implements Disposable {
    * @param retry True for the Retry button: the attach is tried even if the status cannot
    *   tell, and a failed look is shown with its time on the card. The chat shows "Looking for
    *   the calu server…" (`ui.busy` "retry") until the look is over. A look started by the
-   *   timer shows no busy state.
+   *   timer shows no busy state until it finds a server; the connect that follows shows its own
+   *   (`connectWorkspace`).
    * @returns A promise that resolves when the look is over (never rejects).
    */
   async lookForServer(retry: boolean): Promise<void> {

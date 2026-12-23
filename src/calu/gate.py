@@ -14,6 +14,8 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     StepGate.judge, inside one budget of `GATE_BUDGET_S`:
 
     rules (allow/deny lists) in a worker thread
+    a rule of the agent's own forbids the call
+      (`Step.forbidden`)                        -> DENY (source "policy")
     a backward clock jump nobody has seen       -> ESCALATE (source "clock")
     route QUESTION                              -> ESCALATE (source "question")
     the setting `worktrees` off, and the call
@@ -22,11 +24,17 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
     a part matches a deny list                  -> ESCALATE (source "rules")
     route ALLOW / DENY / ESCALATE of the tool
       policy, no check needed                   -> PASS / DENY / ESCALATE (source "policy")
+    `auto_escalate.unchecked`, or an edit with
+      `changes.check_edits` "after"             -> PASS     (source "unchecked"), unless
+                                                   `_auto_escalate` changes it
     ── from here on the step needs a check: it waits while an escalation is open (`Hold.hold`) ──
     Bash, every part allow-listed, and not
       (`honesty.mode` "enforce" with a state
       that is not clean, or "enforce-commit"
       with a commit and a state not clean)      -> PASS     (source "rules")
+    a task or message for a subagent
+      (route SUBAGENT)                          -> the subagent checker's decision
+                                                   (source "checker")
     a compound line with a commit, when the
       changeset checker is in use or the state
       is not clean                              -> DENY     (source "changeset")
@@ -42,21 +50,31 @@ answer Claude Code. `Session.pre_tool_use` is the sequence around it:
       clean, the step executes project code
       (the checkers' answer, see below)         -> DENY / ESCALATE (source "honesty"), or the
                                                    checkers' ESCALATE with the honesty state
-    an approval of the last two kinds, where it must not stand alone (`_settle`):
-      auto-escalation is on for the route       -> ESCALATE (source "auto")
+    an approval of a step that needed a check, also one by the allow lists, where it must not
+      stand alone (`_settle`, `_auto_escalate`):
       an escalation is still open after the
-      step's `HOLD_BUDGET_S`                    -> ESCALATE (source "held")
+        step's `HOLD_BUDGET_S`                  -> ESCALATE (source "held")
+      a PASS for work calu does not supervise   -> as the setting `unsupervised.<kind>` says:
+        (`calu.unsupervised`)                      ESCALATE / DENY (source "policy"), ALLOW
+                                                   (source "unsupervised"), or the PASS as it
+                                                   is ("pass")
+      a checker's approval after a narration
+        that was cut, with
+        `context.escalate_on_cut`               -> ESCALATE (source "auto")
+      an edit of a generated file               -> ESCALATE (source "auto")
+      auto-escalation is on for the route       -> ESCALATE (source "auto")
 
 Code honesty (`calu.honesty`, `honesty.mode`): the session computes the honesty state
-(`HonestySnapshot`) and the gate decides from it. With "off" nothing of this runs. With "track"
-and "enforce" every checker of the step gets the state as a note. With "enforce", a step that
-executes project code and a plain `git commit` need a clean state; with "enforce-commit", only
-commits do:
+(`HonestySnapshot`) and the gate decides from it. With "off" nothing of this runs. With every
+other mode the checkers of a command, an edit or a changeset get the state as a note. With
+"enforce", a step that executes project code and a plain `git commit` need a clean state; with
+"enforce-commit", only commits do:
 
-    open marks, no review required              -> DENY with the marks and their reasons
+    open marks, no review required, and none
+      running, due or failed (`review_due`)     -> DENY with the marks and their reasons
     no baseline                                 -> ESCALATE: a person certifies a commit
     only the index is behind verified files     -> DENY with the `git add` that settles it
-    unreviewed files or review required         -> the honesty review runs; then
+    anything else that is not clean             -> the honesty review runs; then
                                                    clean: the step goes on,
                                                    marks: DENY with them,
                                                    a problem only a person can settle:
@@ -80,8 +98,9 @@ Whether a step on the command route executes project code is the answer
     every other one (e.g. of an MCP tool)       as answered          does not execute
 
 If the checkers themselves escalate a step that executes project code, the honesty review does
-not run: open marks give the DENY above, and otherwise the checkers' ESCALATE stands with the
-honesty state added to its reason, so the person who decides sees both.
+not run. The state is computed once more: open marks give the DENY above, a state that is not
+clean for another reason is added to the reason of the checkers' ESCALATE, so the person who
+decides sees both, and with a clean state the ESCALATE stands as it is.
 
 A step that does not execute project code, and every edit, is not stopped by the honesty state.
 A DENY of the checkers stands before any of this.
@@ -208,7 +227,8 @@ up on it."""
 REVIEW_MARGIN_S = 20
 """How long before the end of `GATE_BUDGET_S` the gate stops waiting for an honesty review, so
 that it can still read the state and answer. `honesty.review_timeout_s` may be longer than the
-gate's time: the review then ends after the step was escalated."""
+gate's time: the review then goes on without the step, which is denied and can be tried again
+(`StepGate._needs_clean`)."""
 
 HELD_OUT = (
     "This step waited {budget} s behind {held}, which is still not decided. No step is "
@@ -492,12 +512,16 @@ class Decided:
     deterministic refusal of a compound commit line, or of a commit whose diff calu could not read),
     "honesty" (the honesty state stops a step that executes project code or commits),
     `NO_BASELINE` (it waits only because a checkout has no trusted commit), "clock",
-    "question", "internal" or "unchecked" (no checker ran, because `auto_escalate.unchecked`
-    is on, or because `changes.check_edits` "after" checks an edit after its write). `rules`
+    "question", "internal", "unsupervised" (the setting `unsupervised.<kind>` "allow" turned a
+    checker's PASS into an ALLOW) or "unchecked" (no checker ran, because
+    `auto_escalate.unchecked` is on, or because `changes.check_edits` "after" checks an edit
+    after its write). `rules`
     is what the allow and deny lists found ("deny", "allow", "unlisted") or None for a tool the
-    lists do not cover. `runs` holds one model call per checker
+    lists do not cover and for which no rule asked. `runs` holds one model call per checker
     that ran, in the order of the route's checkers (agent/records/PLAN.md D81) -- for a commit
-    followed by the changeset checkers -- and is empty when no checker ran.
+    followed by the changeset checkers -- and is empty when no checker ran. It is also empty for
+    a task or message to a subagent (route "subagent"): the subagent checker's model call is not
+    reported here.
     """
 
     route: Route
@@ -719,8 +743,7 @@ class StepGate:
             hold: The hold on steps while an escalation is open or being opened.
             policy: Returns the tool policy as it is at the moment of the call.
             rules: Returns the allow and deny lists as they are at the moment of the call.
-            config: Returns the session configuration as it is at the moment of the call
-                (`honesty.mode` and `auto_escalate` are read).
+            config: Returns the session configuration as it is at the moment of the call.
             checker_types: Returns the names of the enabled checker types of the project.
             checkers: Returns the checkers of each step route, in the order they are reported.
             check_context: Returns the cached context for the checkers.
@@ -906,14 +929,18 @@ class StepGate:
 
         Args:
             result: The decision that is about to be answered.
-            source: Who decided; a step the tool policy answers without a check ("policy") is
-                not held.
+            source: Who decided; a step that no checker looks at before it runs is not held:
+                one the tool policy answers ("policy"), and one that passes "unchecked".
 
         Returns:
             True if the step must not be answered now: `result` approves, the step needed a
             check, and an escalation is open or being opened. False if `result` stands.
         """
-        return result.decision.approves and source != "policy" and bool(self._desk.holding())
+        return (
+            result.decision.approves
+            and source not in ("policy", "unchecked")
+            and bool(self._desk.holding())
+        )
 
     async def wait_again(
         self, step: Step, result: CheckDecision, source: str, hold_left: float
@@ -1112,8 +1139,8 @@ class StepGate:
         checker judges and given to the checkers as a note. With "enforce" and a state that is
         not clean, the allow lists do not let a command skip the command checker. A compound
         commit line is denied. A plain commit and a step that executes project code are decided
-        by `_needs_clean`. Where the checkers escalated the step themselves, the state already
-        computed is used instead (see the module docstring).
+        by `_needs_clean`. Where the checkers escalated a step that executes project code, no
+        review runs; the state is computed once more and decides (see the module docstring).
         With "enforce-commit" only commits are held to a clean state: a compound commit line
         is denied while the state is not clean, and a plain commit is decided by
         `_needs_clean`; a step that executes project code runs as under "track", and an
@@ -1122,6 +1149,10 @@ class StepGate:
         Side effects: a step that needs a check waits while an escalation is open or being
         opened, before the check and again after an approval (`_hold`, `_settle`); not with
         `waits` false. May run the honesty review (`_needs_clean`).
+        Emits `edit.diff` for an edit that is not answered before (forbidden, clock alarm, a
+        rule that asks), also when no checker runs. While the changeset checker is in use,
+        hands the rendered changeset of a plain commit to `keep_changeset`. May consume a
+        pending relay to a subagent (`reviews_task` of the constructor).
         If a checker runs, narrates `pending` first (sets `pending.text`) and passes the
         narration to the checker. A `pending` that is narrated already is not narrated again,
         and one with `verbatim` holds Claude's own words from the start: the checker gets
@@ -1263,8 +1294,8 @@ class StepGate:
             route = Route.SUBAGENT
         if route is Route.EDIT:
             # The diff comes from the edit's input and the file before the write, not from a
-            # checker: every edit gets it, also on the level without checkers and with
-            # `changes.check_edits` "after", which return just below.
+            # checker: every edit that was not answered above gets it, also on the level without
+            # checkers and with `changes.check_edits` "after", which return just below.
             await self._emit_edit_diff(step)
         after = route is Route.EDIT and self._config().changes.check_edits == "after"
         if (self._config().auto_escalate.unchecked or after) and route not in (
@@ -1318,7 +1349,8 @@ class StepGate:
         plain_commit = commit is not None and commit.kind is CommitKind.PLAIN
         listed = route is Route.COMMAND and is_shell and outcome.allowed
         # The honesty state is computed once per step that a checker judges, and again only
-        # after an honesty review. With the mode "off" it is None and nothing below uses it.
+        # after an honesty review or when the checkers escalated a step that executes project
+        # code. With the mode "off" it is None and nothing below uses it.
         # An allow-listed command under "track" passes without a checker, so the state is
         # computed for it only if it is a commit (which may be certified).
         state: HonestySnapshot | None = None
@@ -1620,8 +1652,9 @@ class StepGate:
         - Clean: no objection.
         - Open marks: DENY with the marks, and with the review's problem if it had one.
         - Only the index is behind: DENY with the `git add`.
-        - A problem only a person can settle (a file the review cannot judge, or a second
-          failure in a row, see `HonestyReviewResult.needs_person`): ESCALATE.
+        - A problem only a person can settle (such as a file the review cannot judge, a second
+          failure in a row, a review that a person stopped, or `honesty.sufficient_trust`
+          "user"; see `HonestyReviewResult.needs_person`): ESCALATE.
         - Any other problem (the review failed or is still running, files changed while it
           ran): DENY with the reason. Claude makes the code honest and tries again; the
           next try starts the next review.
@@ -1806,8 +1839,9 @@ class StepGate:
         (`_auto_escalate`).
 
         Each call also applies the other cases of `_auto_escalate`: the auto-escalation of the
-        route, a checker's approval of a step with a cut narration, and a generated edit. So an
-        approval can become an escalation without any hold.
+        route, a checker's approval of a step with a cut narration, a generated edit, and the
+        setting `unsupervised.<kind>` for a PASS. So an approval can become an escalation
+        without any hold, and a PASS also a DENY or an ALLOW.
 
         Args:
             decided: The decision of the checkers or of the rules.
@@ -1820,8 +1854,8 @@ class StepGate:
                 of `_auto_escalate` still apply.
 
         Returns:
-            `decided`, with an approval turned into an ESCALATE where `_auto_escalate` says so,
-            and with `hold_left` set to what the waits left of the step's `HOLD_BUDGET_S`.
+            `decided`, with an approval replaced where `_auto_escalate` says so, and with
+            `hold_left` set to what the waits left of the step's `HOLD_BUDGET_S`.
         """
         decided = self._auto_escalate(decided, held, step)
         if waits and decided.decision.decision.approves and self._desk.holding():
@@ -1843,21 +1877,30 @@ class StepGate:
         edit of a file that counts as generated (`_generated_edit`). A DENY and an ESCALATE
         are returned unchanged in all four.
 
-        Before them, a PASS of a step that starts work calu does not supervise
-        (`calu.unsupervised`) gets the outcome of the setting `unsupervised.<kind>`, with
-        source "policy": ESCALATE, DENY or ALLOW, or it stays a PASS with "pass". A checker's
-        explicit ALLOW is not touched, so a rule of the instructions decides over the setting.
-        An ALLOW of the setting still meets the four cases.
+        The hold is looked at first. Then, before the other three cases, a PASS of a step that
+        starts work calu does not supervise (`calu.unsupervised`) gets the outcome of the
+        setting `unsupervised.<kind>`: ESCALATE or DENY with source "policy", or ALLOW with
+        source "unsupervised". With "pass" it stays a PASS. The ALLOW has a source of its own
+        because a checker looked at the step, so the user's pause and an open escalation still
+        hold it, unlike a step of source "policy". If no checker ran (source "unchecked"), the
+        ALLOW keeps that source, and an open escalation does not hold it. A checker's explicit
+        ALLOW is not touched, so a rule of the instructions decides over the setting. An ALLOW
+        of the setting can still become an escalation because the edit is of a generated file
+        or because of the auto-escalation; the case of the cut narration no longer applies to
+        it.
 
         Args:
             decided: The decision of the checker or of the rules.
             held: What still held this step when its hold ran out, as `EscalationDesk.holding`
                 describes it; "" if the step was not held or was released.
-            step: The tool call, for its `narration_cut`; None skips that case.
+            step: The tool call. None skips the cut narration, the generated edit and the
+                setting `unsupervised`.
 
         Returns:
             `decided` unchanged, or the same object with an ESCALATE decision and source "auto"
-            or "held".
+            or "held", or with the outcome of the setting `unsupervised.<kind>`: ESCALATE or
+            DENY with source "policy", or ALLOW with source "unsupervised" (or still
+            "unchecked" if no checker ran).
         """
         if held and decided.decision.decision.approves:
             decided.decision = _held_out(decided.decision, decided.source, held)
@@ -1876,9 +1919,11 @@ class StepGate:
                     ),
                     step_summary=decided.decision.step_summary,
                 )
-                decided.source = "policy"
                 if outcome != "allow":
+                    decided.source = "policy"
                     return decided
+                if decided.source != "unchecked":
+                    decided.source = "unsupervised"
         auto = self._config().auto_escalate
         route, source = decided.route, decided.source
         if (
@@ -2001,11 +2046,11 @@ class StepGate:
         """Return a file's path relative to the root of its checkout.
 
         `honesty.excluded_paths` and `honesty.generated_paths` are matched against this path.
-        So a pattern anchored with `^` applies in a git worktree below the project as it
+        So a pattern anchored with `^` applies in a git worktree of the project as it
         does in the main checkout.
 
         Args:
-            key: The file's path relative to the workspace, with "/".
+            key: The file's path relative to the workspace, with "/", or absolute.
 
         Returns:
             The path relative to its worktree's root inside a worktree
@@ -2014,16 +2059,17 @@ class StepGate:
         return self._rules().match_form(self._workspace / key)
 
     def _edited_keys(self, step: Step) -> set[str]:
-        """Name the file an edit tool changes as the honesty state names it.
+        """Name the files an edit call names, each as the honesty state names it.
 
         Args:
             step: The tool call.
 
         Returns:
-            For an edit tool (`ToolKind.EDIT`): its target file path resolved against the
-            call's working directory, relative to the session directory with "/", or absolute
-            for a file outside it (`HonestyState.key`). Empty for any other tool and for a
-            path that cannot be resolved.
+            For an edit tool (`ToolKind.EDIT`): the target of its change and every other path
+            in `ToolCall.paths`, resolved against the call's working directory, relative to
+            the session directory with "/", or absolute for a file outside it
+            (`HonestyState.key`). A path that cannot be resolved is left out. Empty for any
+            other tool.
         """
         call = step.call
         if call.kind is not ToolKind.EDIT:
@@ -2046,6 +2092,22 @@ class StepGate:
                 found.add(path.as_posix())
         return found
 
+    def _checkout_key(self, path: Path) -> str | None:
+        """Name a file of the project or of one of its git worktrees.
+
+        Args:
+            path: An absolute path.
+
+        Returns:
+            The path relative to the workspace, with "/". The absolute path for a file in a
+            git worktree of the project outside the workspace (D251). None for any other path.
+        """
+        try:
+            return path.relative_to(self._workspace.resolve()).as_posix()
+        except ValueError:
+            key = path.as_posix()
+            return None if Path(self._own_path(key)).is_absolute() else key
+
     def _workspace_key(self, raw: str, cwd: Path) -> str | None:
         """Turn a path a tool names into the form `GeneratedRules` matches.
 
@@ -2054,11 +2116,11 @@ class StepGate:
             cwd: The tool call's working directory.
 
         Returns:
-            The path relative to the workspace, with "/"; None for a path outside it.
+            As `_checkout_key`; None also for a path that cannot be resolved.
         """
         try:
             path = (cwd / asuser.expanduser(raw.removeprefix("file://"))).resolve()
-            return path.relative_to(self._workspace.resolve()).as_posix()
+            return self._checkout_key(path)
         except OSError, ValueError, RuntimeError:
             return None
 
@@ -2091,7 +2153,8 @@ class StepGate:
         if rules is None:
             return ""
         if call.kind is ToolKind.EDIT:
-            keys = sorted(paths_of_step(step, self._workspace))
+            edited = (self._checkout_key(self._workspace / key) for key in self._edited_keys(step))
+            keys = sorted({*paths_of_step(step, self._workspace), *(key for key in edited if key)})
         else:
             cwd = Path(step.cwd or self._workspace)
             named = (self._workspace_key(raw, cwd) for raw in named_paths(step.tool_input))
@@ -2134,15 +2197,13 @@ class StepGate:
         command = call.command.line
         if rules is None or not command:
             return ""
-        root = self._workspace.resolve()
         found: dict[str, str] = {}
         for used in parse_command(command, Path(step.cwd or self._workspace)).paths:
             for candidate in used.paths:
                 if candidate is None:
                     continue
-                try:
-                    key = candidate.relative_to(root).as_posix()
-                except ValueError:
+                key = self._checkout_key(candidate)
+                if key is None:
                     continue
                 if key not in found and rules.file_reason(
                     self._workspace, key, self._own_path(key)
@@ -2210,7 +2271,10 @@ def _who_approved(route: Route, source: str, approval: CheckDecision) -> str:
         or, for the source "unchecked", that no checker ran.
     """
     if source == "unchecked":
-        return "No checker ran: the supervision level is unchecked."
+        return (
+            "No checker ran before this approval (auto_escalate.unchecked is on, or "
+            'changes.check_edits is "after").'
+        )
     who = f"The {route.value} checker" if source == "checker" else "The rules"
     return f"{who} decided {approval.decision.value}" + (
         f": {approval.reason}" if approval.reason else "."
@@ -2276,17 +2340,17 @@ def _rules_outcome(step: Step, outcome: RuleOutcome) -> str | None:
     Returns:
         "deny" if the rules ask to escalate (a part matches a deny list, or a rules file
         has an error), "allow" if every part is allow-listed,
-        "unlisted" otherwise, or None for a tool whose calls the lists do not cover (the rules
-        then say nothing about it).
+        "unlisted" otherwise, or None for a tool whose calls the lists do not cover and for
+        which no rule asked.
     """
+    if outcome.ask:
+        return "deny"
     call = step.call
     if (
         call.kind not in (ToolKind.COMMAND, ToolKind.READ, ToolKind.SEARCH, ToolKind.EDIT)
         and Flag.SPECIAL_RULES not in call.flags
     ):
         return None
-    if outcome.ask:
-        return "deny"
     return "allow" if outcome.allowed else "unlisted"
 
 

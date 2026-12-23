@@ -1,13 +1,11 @@
 package io.github.kadeng.calu.mobile.notify
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import io.github.kadeng.calu.mobile.MainActivity
 import io.github.kadeng.calu.mobile.R
 import io.github.kadeng.calu.mobile.app.Notifier
@@ -81,20 +79,18 @@ fun notificationTexts(escalation: Escalation): Pair<String, String> {
 
 /**
  * [Notifier] with Android notifications: one per step that waits, in the channel
- * [CHANNEL_ESCALATIONS]. A tap opens the app. Without the permission to post notifications
- * nothing is shown.
+ * [CHANNEL_ESCALATIONS]. A tap opens the app. While Android does not let the app post
+ * notifications, nothing is shown.
  *
  * @param context Any context of the app.
  */
 class EscalationNotifier(context: Context) : Notifier {
     private val context = context.applicationContext
     private val manager = this.context.getSystemService(NotificationManager::class.java)
-    private val shown = mutableSetOf<Int>()
 
-    @Synchronized
     override fun escalation(escalation: Escalation) {
-        val permission = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-        if (permission != PackageManager.PERMISSION_GRANTED) return
+        // Not a check of the permission POST_NOTIFICATIONS: Android 12 does not know it and calls it denied.
+        if (!manager.areNotificationsEnabled()) return
         val (title, text) = notificationTexts(escalation)
         val notification = Notification.Builder(context, CHANNEL_ESCALATIONS)
             .setSmallIcon(R.drawable.ic_stat_calu)
@@ -107,13 +103,12 @@ class EscalationNotifier(context: Context) : Notifier {
             .setOnlyAlertOnce(true)
             .build()
         manager.notify(ESCALATION_BASE + escalation.id, notification)
-        shown.add(escalation.id)
     }
 
-    @Synchronized
     override fun keepOnly(ids: Set<Int>) {
-        val gone = shown.filter { it !in ids }
-        gone.forEach { manager.cancel(ESCALATION_BASE + it) }
-        shown.removeAll(gone.toSet())
+        // Android is asked what it shows: an earlier process of the app may have posted some of it.
+        manager.activeNotifications.map { it.id }
+            .filter { it >= ESCALATION_BASE && it - ESCALATION_BASE !in ids }
+            .forEach(manager::cancel)
     }
 }

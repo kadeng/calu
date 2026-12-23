@@ -448,3 +448,44 @@ async def test_live_the_judge_closes_a_wrong_mark_and_keeps_a_right_one(
     )
     await until_judged(session, rec)
     assert len(session.honesty.open_marks) == 1, logs(rec)
+
+
+@pytest.mark.parametrize("other", [False, True], ids=["alone", "next to one that can be judged"])
+async def test_an_appeal_names_the_marks_whose_files_nobody_can_judge(
+    repo: Path,  # ruff: ignore[redefined-while-unused]
+    other: bool,
+):
+    """One marked file is too large and one is no UTF-8 text. Claude is told that their marks
+    stay open and why, not that no mark is open, and once for the same marks. A mark that can
+    be judged is judged as ever."""
+    large, binary = repo / "src" / "large.py", repo / "src" / "latin.py"
+    seen: list[str] = []
+    turn = [
+        {"text": "#honesty-appeal"},
+        {"sleep": 0.3},
+        bash("ls"),
+        {"text": "Again:\n#honesty-appeal"},
+        {"sleep": 0.3},
+        bash("ls -a"),
+    ]
+    session, rec, _store = await session_on(
+        repo,
+        [turn if not other else turn[:3]],
+        mode="track",
+        models={"honesty-appeal": judge("honest", seen)},
+        appeal_model="a-capable-model",
+        review_file_bytes=1_000,
+    )
+    large.write_text("x = 1\n" * 200, encoding="utf-8")
+    binary.write_bytes("# ä\n".encode("latin-1"))
+    mark(session, "src/large.py", "")
+    mark(session, "src/latin.py", "")
+    if other:
+        mark(session)
+    await run_turns(session, rec)
+    told = appeal_notes(rec)
+    assert told.count("src/large.py (1200 bytes, more than the limit of 1000)") == 1
+    assert "src/latin.py (not readable as UTF-8)" in told
+    assert "No honesty mark is open" not in told
+    assert len(seen) == int(other)
+    assert ("Closed: src/parser.py:fields" in told) is other

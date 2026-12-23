@@ -3,8 +3,8 @@
  *
  *     webview                               extension host                      calu ide
  *     load {project}  ------------------->  ide.settings.get, ide.models.presets,
- *                                           ide.status
- *                     <-------------------  data {settings, presets, status, project, serverHelp}
+ *                                           ide.status, ide.rules.list
+ *                     <-------------------  data {the members of SettingsData}
  *     set {key, value, project}  -------->  ide.settings.set    (password prompt on -32010)
  *                     <-------------------  saved {key, value}  or  error {key, message}
  *     unset {key, project}  ------------->  ide.settings.unset  -> saved {key} + data
@@ -34,15 +34,19 @@ export const MAX_VALUE_JSON = 2_000_000;
 
 /** Messages from the settings webview to the extension host. */
 export type SettingsWebviewMessage =
-  /** Load everything; `project`: the scope to show (`null` = global). Sent once after start. */
+  /**
+   * Load everything; `project`: the scope to show (`null` = global). Sent at the start, when
+   * the scope is switched, and whenever the webview wants the data again.
+   */
   | { type: 'load'; project: string | null }
   /** Store `value` (a JSON value) for `key` in the scope `project` (`null` = global). */
   | { type: 'set'; key: string; value: unknown; project: string | null }
   /** Remove the stored value of `key` in the scope ("reset to default"). */
   | { type: 'unset'; key: string; project: string | null }
   /**
-   * Use one model for every role. `model`: a model string or "default". `effort`: optional
-   * effort of Claude Code's own model.
+   * Use one model for every role. `model`: a model string or "default". `effort`: the effort
+   * of the four checkers (the `*_checker.effort` settings); without it, calu removes the ones
+   * stored in the scope `project` (`null` = global). Claude Code's own effort stays as it is.
    */
   | { type: 'setAllModels'; model: string; effort?: string; project: string | null }
   /** Set the model of one role (`role` is a `roles[].key` of the presets). */
@@ -122,7 +126,8 @@ export function parseSettingsMessage(raw: unknown): SettingsWebviewMessage | und
   /**
    * Read the `project` member.
    *
-   * @returns `{ok: true, project}` for a missing, `null` or valid name; `{ok: false}` otherwise.
+   * @returns `{ok: true, project: null}` (the global scope) for a missing, `null` or empty
+   *   member; `{ok: true, project}` for a valid name; `{ok: false}` otherwise.
    */
   const project = (): { ok: true; project: string | null } | { ok: false } => {
     if (m.project === undefined || m.project === null || m.project === '') return { ok: true, project: null };

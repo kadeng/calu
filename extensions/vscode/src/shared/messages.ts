@@ -100,7 +100,10 @@ export type WebviewMessage =
   | { type: 'ruleRemove'; id: number }
   /** Open the session QuickPick (attach, new, resume, fork). */
   | { type: 'attach' }
-  /** Start a new session at once; nothing is asked. */
+  /**
+   * Start a new session. If calu's settings leave a choice, the host asks which coding agent
+   * and model it runs on.
+   */
   | { type: 'newSession' }
   /** Attach to the running session `sessionId` (an entry of `state.sessions.list`). */
   | { type: 'switchSession'; sessionId: string }
@@ -415,7 +418,9 @@ function decideRule(raw: unknown): { text: string; duration: string; scope: 'ses
  * @param raw The value passed to `onDidReceiveMessage` (any JSON value).
  * @returns The typed message with only the known fields, or `undefined` if the type is unknown
  *   or a field has the wrong type, is empty where text is required, or exceeds a size limit.
- *   Never throws.
+ *   Some optional fields are left out instead when they are invalid, and the message is still
+ *   accepted: `note`, `answer` and `rule` of `decide`, `line` of `openFile` and
+ *   `openToolFile`, `uuid` of `rewindBefore` and `forkBefore`. Never throws.
  */
 export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;

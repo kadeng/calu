@@ -5,7 +5,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from calu.config import Config
-from calu.configdoc import SKIP, configuration_markdown, default_of, type_name
+from calu.configdoc import SKIP, configuration_markdown, default_of, setting_rows, type_name
 
 REFERENCE = Path(__file__).resolve().parents[2] / "docs" / "CONFIGURATION.md"
 
@@ -60,3 +60,19 @@ def test_hidden_env_can_be_looked_up() -> None:
     """A warning tells the user to set it, so the reference and `calu config list` show it."""
     assert "hidden_env" not in SKIP
     assert "| `hidden_env` |" in configuration_markdown()
+
+
+def test_a_description_keeps_its_paragraphs_in_the_rows_and_is_one_line_in_the_table() -> None:
+    """The editors need the paragraphs to tell what belongs to one choice of a setting."""
+    rows = {key: text for key, _type, _default, text in setting_rows()}
+    mode = rows["honesty.mode"].split("\n\n")
+    assert [part.split(": ")[0] for part in mode[1:4]] == [
+        "`track`",
+        "`enforce-commit`",
+        "`enforce`",
+    ]
+    assert len(mode) == 5 and mode[4].startswith("Edits are never blocked. See https://")
+    # The lines inside a paragraph are joined, and a text of one paragraph has no break.
+    assert all("\n" not in part for text in rows.values() for part in text.split("\n\n"))
+    assert "\n" not in rows["changes.max_file_bytes"]
+    assert f"| {' '.join(mode)} |" in configuration_markdown()

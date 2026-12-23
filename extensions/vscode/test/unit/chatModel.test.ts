@@ -266,6 +266,7 @@ describe('usage', () => {
     expect(rateLimitLine({ type: 'five_hour', status: 'allowed_warning', utilization: 0.63, resets_at: '2026-11-18T14:30:00Z' })).toBe(
       'five hour: 63% used, allowed warning, resets 2026-11-18 14:30 UTC',
     );
+    expect(rateLimitLine({ utilization: 1.04 })).toBe('limit: 104% used');
     expect(rateLimitLine({})).toBe('limit: no data');
   });
 });

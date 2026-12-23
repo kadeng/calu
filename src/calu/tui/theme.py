@@ -12,7 +12,7 @@ word, the `>` of the cursor), so the client stays readable without colours (`NO_
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from textual.color import Color
+from textual.color import Color, ColorParseError
 from textual.theme import Theme
 
 DARK = "calu-dark"
@@ -100,43 +100,51 @@ def palette_for(variables: Mapping[str, str]) -> Palette:
 
     Args:
         variables: `App.get_css_variables()`; the base colours of a theme are in it as
-            `#rrggbb` strings. A missing or unreadable one falls back to calu's dark theme.
+            `#rrggbb` strings. A colour that is missing, unreadable, translucent or left to
+            the terminal (`ansi_*`) is taken from a theme of calu instead: from the light one
+            if the variables name white as the terminal's background, as Textual's
+            `ansi-light` does, else from the dark one.
 
     Returns:
         The palette. Muted and faint text are the foreground mixed with the background; the two
         tinted backgrounds are the background mixed with the accent and with the warning colour.
     """
+    base = CALU_LIGHT if variables.get("ansi-background") == "ansi_white" else CALU_DARK
 
-    def colour(name: str, fallback: str) -> str:
+    def colour(name: str) -> str:
         """Read one base colour.
 
         Args:
-            name: The variable name.
-            fallback: Used when the variable is missing or not a plain colour.
+            name: The variable name, which is also the name of the field of a `Theme`.
 
         Returns:
-            The colour as `#rrggbb`.
+            The colour as `#rrggbb`; the one of `base` if the variable has no plain colour.
         """
+        fallback: str = getattr(base, name)
         try:
-            return Color.parse(variables.get(name, fallback)).hex
-        except Exception:  # an "auto" or "ansi_*" value has no fixed colour
+            found = Color.parse(variables.get(name, fallback))
+        except ColorParseError:
             return fallback
+        # Rich cannot draw Textual's names of terminal colours, nor an alpha;
+        # "auto" is no fixed colour.
+        plain = found.ansi is None and not found.auto and found.a == 1
+        return found.hex if plain else fallback
 
-    fg = colour("foreground", "#d7dce5")
-    bg = colour("background", "#0f1115")
-    accent = colour("primary", "#6aa9ff")
-    orange = colour("warning", "#f0a04b")
+    fg = colour("foreground")
+    bg = colour("background")
+    accent = colour("primary")
+    orange = colour("warning")
     return Palette(
         fg=fg,
         muted=_blend(fg, bg, 0.38),
         faint=_blend(fg, bg, 0.62),
         bg=bg,
-        surface=colour("surface", "#161a21"),
+        surface=colour("surface"),
         accent=accent,
-        green=colour("success", "#6cc37a"),
+        green=colour("success"),
         orange=orange,
-        red=colour("error", "#ef6b73"),
-        cyan=colour("secondary", "#5ccfe6"),
+        red=colour("error"),
+        cyan=colour("secondary"),
         user_bg=_blend(bg, accent, 0.16),
         wait_bg=_blend(bg, orange, 0.13),
         button=_blend(bg, fg, 0.2),

@@ -10,7 +10,7 @@ import pytest
 
 from calu.arc.link import ANSWERS, HEAD, NEW, ArcLink
 from calu.arc.memory import MemoryArcStore
-from calu.arc.model import ArcError, Wake
+from calu.arc.model import ArcError, Member, Wake
 from calu.arc.sessions import Run
 from calu.config import ArcConfig
 
@@ -490,3 +490,140 @@ async def test_a_person_reads_a_history_from_the_sessions_chat() -> None:
     ]
     (member,) = await store.memberships("conv-b")
     assert member.read_through < store.lines[-1].id, "the agent's read position is untouched"
+
+
+@pytest.mark.parametrize("settled", [True, False])
+async def test_a_later_backlog_in_the_same_run_also_counts_what_was_left_out(settled: bool) -> None:
+    store = MemoryArcStore()
+    backend, _frontend = await two_agents(store, settings=ArcConfig(backlog=3))
+    member = (await store.memberships("conv-b"))[0]
+    await store.post(member.id, "first")
+    await backend.sync()
+    first = backend.take()
+    assert first is not None and "left out" not in first.text
+    if settled:
+        await backend.settle(first)
+
+    # Only what no note has held counts, also while the read position is not stored yet.
+    for n in range(8):
+        await store.post(member.id, f"m{n}")
+    await backend.sync()
+    second = backend.take()
+    assert second is not None
+    assert second.text.splitlines()[1:] == [
+        "#dev: 5 older message(s) that you missed were left out.",
+        "#dev <frontend, an agent> m5",
+        "#dev <frontend, an agent> m6",
+        "#dev <frontend, an agent> m7",
+    ]
+    await store.post(member.id, "last")
+    await backend.sync()
+    third = backend.take()
+    assert third is not None
+    assert third.text.splitlines()[1:] == ["#dev <frontend, an agent> last"]
+
+
+async def test_a_persons_message_starts_the_count_again_also_during_a_turn() -> None:
+    store = MemoryArcStore()
+    backend, frontend = await two_agents(store, wake="all", settings=ArcConfig(wake_turns=1))
+    backend.take()
+
+    async def agent_wakes(text: str) -> bool:
+        """Post an agent's line and tell whether it may start a turn."""
+        await frontend.agent_text(f"/arc #dev {text}")
+        await backend.sync()
+        return backend.wants_turn()
+
+    assert await agent_wakes("one")
+    backend.take(starts_turn=True)
+    kai = await store.join("#dev", "kai", by="cli:kai", user_name="kai", wake="off")
+    await backend.sync()
+    backend.take()
+    assert not await agent_wakes("two")  # a person's join is no message
+    backend.take()
+    await store.post(kai.id, "go on")
+    await backend.sync()
+    backend.take()  # with a tool call of the running turn
+    assert await agent_wakes("three")
+    backend.take(starts_turn=True)
+    assert not await agent_wakes("four")
+
+
+async def test_a_history_names_the_agents_own_lines_also_those_from_before_it_rejoined() -> None:
+    store = MemoryArcStore()
+    backend, frontend = await two_agents(store)
+    (before,) = await backend.agent_text("/arc #dev pushed to main")
+    await store.part("#dev", "backend", by="cli:kai", kicked_by="kai")
+    # Somebody else takes the nick, so only the conversation tells whose line is whose.
+    await store.join("#dev", "backend", by="cli:kai", conversation="conv-c")
+    await link_for(store, "conv-c").agent_text("/arc #dev I am another backend")
+    await store.join("#dev", "server", by="cli:kai", conversation="conv-a")
+    await store.rename("#dev", "server", "api")
+    (direct,) = await backend.agent_text("/arc msg #dev frontend please rebase")
+    await frontend.agent_text("/arc msg #dev api I will")
+    await backend.sync()
+    await backend.settle(backend.take())  # type: ignore[arg-type]
+
+    await backend.agent_text("/arc history #dev 20")
+    note = backend.take()
+    assert note is not None
+    assert [m.text for m in note.messages if m.kind in ("say", "msg")] == [
+        "pushed to main",
+        "I am another backend",
+        "please rebase",
+        "I will",
+    ]
+    # The events about the agent are in the history, but others caused them.
+    events = [(m.kind, m.nick) for m in note.messages if m.kind not in ("say", "msg")]
+    assert events == [
+        ("join", "backend"),
+        ("join", "frontend"),
+        ("part", "backend"),
+        ("join", "backend"),
+        ("join", "server"),
+        ("nick", "server"),
+    ]
+    assert note.own == {before.id, direct.id}
+
+
+async def test_a_new_run_is_told_again_what_no_note_delivered() -> None:
+    store = MemoryArcStore()
+    backend, frontend = await two_agents(store)
+    await backend.settle(backend.take())  # type: ignore[arg-type]
+    await frontend.agent_text("/arc #dev @backend the build is red")
+    await backend.sync()
+    lost = backend.take(starts_turn=True)  # the write fails, so nobody settles it
+    assert lost is not None and "the build is red" in lost.text
+    await backend.sync()
+    assert backend.take() is None, "not twice in one run"
+
+    backend.begin_run()
+    await backend.sync()
+    assert backend.wants_turn()
+    again = backend.take()
+    assert again is not None and [m.text for m in again.messages] == ["@backend the build is red"]
+    await backend.settle(again)
+
+    backend.begin_run()
+    await backend.sync()
+    introduced = backend.take()
+    assert introduced is not None and introduced.messages == (), "a delivered one is not told again"
+
+
+async def test_a_new_run_does_not_repeat_delivered_messages_when_the_store_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = MemoryArcStore()
+    backend, _frontend = await two_agents(store)
+    first = backend.take()
+    assert first is not None and first.messages
+    await backend.settle(first)
+
+    async def unreachable(conversation: str, ended: bool = False) -> list[Member]:
+        """Fail as a store without its database does."""
+        raise OSError("no database")
+
+    monkeypatch.setattr(store, "memberships", unreachable)
+    backend.begin_run()
+    await backend.sync()
+    assert backend.take() is None

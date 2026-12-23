@@ -158,16 +158,39 @@ class Server:
         """Connect, and stay connected until the session ends.
 
         Side effects: starts the program or opens the connection; sets `tools` or `problem`,
-        and then `settled`. Never raises: a session works without its servers.
+        and then `settled`. Gives up connecting after `CONNECT_S`, or when the session ends.
+        Never raises: a session works without its servers.
 
         Args:
             until: Set at the end of the session.
         """
+        limit = anyio.CancelScope()
+
+        async def give_up_at_the_end() -> None:
+            """End the attempt to connect if the session ends during it."""
+            await until.wait()
+            if not self.settled.is_set():
+                limit.cancel()
+
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(give_up_at_the_end)
+            await self._connect(until, limit)
+            tasks.cancel_scope.cancel()
+
+    async def _connect(self, until: anyio.Event, limit: anyio.CancelScope) -> None:
+        """Do the work of `hold`.
+
+        Args:
+            until: Set at the end of the session.
+            limit: Gets the deadline for connecting; cancelled if the session ends before.
+        """
         try:
+            # Without the library's own limit of 5 s for the handshake.
             toolset = MCPToolset[Caller](
-                self._transport(), id=self.name, tool_error_behavior="error"
+                self._transport(), id=self.name, tool_error_behavior="error", init_timeout=None
             )
-            with anyio.move_on_after(CONNECT_S) as limit:
+            limit.deadline = anyio.current_time() + CONNECT_S
+            with limit:
                 async with toolset:
                     self.count = len(await toolset.list_tools())
                     limit.deadline = math.inf
@@ -176,7 +199,10 @@ class Server:
                     self.settled.set()
                     await until.wait()
             if limit.cancelled_caught:
-                self.problem = f"it did not answer within {CONNECT_S:g} s"
+                ended = "the session ended before it answered"
+                self.problem = (
+                    ended if until.is_set() else f"it did not answer within {CONNECT_S:g} s"
+                )
         except Exception as exc:
             log.info("the MCP server %s failed", self.name, exc_info=True)
             self.problem = str(exc) or type(exc).__name__

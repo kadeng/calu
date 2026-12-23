@@ -12,6 +12,7 @@ a person. The module also says which checkouts a step belongs to (`step_checkout
 import contextlib
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -231,20 +232,6 @@ CHECKED_AGAIN_AFTER_ALLOW = (
 """The reason of a DENY or ESCALATE that the second check gave for a command a person had
 allowed (`ask`, the owner's answer to Q24). `reason` is the second check's own reason."""
 
-
-def _same_text(one: str, other: str) -> bool:
-    """Tell whether two texts are equal apart from case and whitespace.
-
-    Args:
-        one: A text.
-        other: Another text.
-
-    Returns:
-        True when both give the same words in lower case.
-    """
-    return one.lower().split() == other.lower().split()
-
-
 PAUSE_HOOK_MARGIN_S = 60.0
 """Seconds of the PreToolUse hook's time that a call held by the user's pause leaves for its
 locks and its answer, on top of `LOCK_HOOK_MARGIN_S`."""
@@ -457,7 +444,8 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     background review of the checkout back until the edit is written. For a shell tool
     it starts the background reviews that are due in the command's checkouts at once
     (`review_runs._hurry`). Notes where the call's agent works (`_agent_checkouts`): for
-    an edit the checkout of the edited file, for every other call its own checkouts.
+    an edit the checkout of the edited file; for every other call, and for an edit of a
+    file outside every checkout, the call's own checkouts.
     For an edit tool and a shell tool it also notes the agent as the last one that
     worked there (`WriteLog.worked`): in the checkout of the edited file (the main
     checkout for a file outside every checkout), or in the command's own checkouts.
@@ -691,6 +679,37 @@ def _words_before(session: Session, step: Step) -> PendingNarration:
     return PendingNarration(outputs)
 
 
+@dataclass(frozen=True)
+class _Remark:
+    """A checker's remark for the agent about an approved call, before it is sent."""
+
+    text: str
+    """The remark as the checker wrote it; never empty."""
+    record: StepRecord
+    """The call's record in the checkers' context. `_send_remark` notes the remark there."""
+
+
+def _send_remark(session: Session, remark: _Remark | None) -> str:
+    """Return a remark that goes to its agent now, and note it as sent.
+
+    A remark counts as sent only from here on. One that was dropped with its call (the
+    locks were not free in time, for example) therefore reaches the agent when a checker
+    makes it again. Side effect: sets `StepRecord.comment` of the remark's record.
+
+    Args:
+        session: The session.
+        remark: The remark of a call that may run; None for none.
+
+    Returns:
+        The remark's text. "" if there is none, or if the agent got the same remark in the
+        running turn already, for example with a call that ran at the same time.
+    """
+    if remark is None or _comment_already_sent(session, remark.text, remark.record.agent_id):
+        return ""
+    remark.record.comment = remark.text
+    return remark.text
+
+
 async def _checked(session: Session, step: Step, started: float) -> GateResult:
     """Implement `pre_tool_use` after the call's ticket was issued.
 
@@ -782,16 +801,16 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
         # global lock exclusively (D276); the mark holds for a later take in `ask` too.
         session.locks.mark_writes_outside(step)
     await _note_honesty(session, step, decided, expected, edit)
-    result, source, comment = decided.decision, decided.source, ""
+    result, source = decided.decision, decided.source
+    remark: _Remark | None = None
     if result.decision is Decision.ESCALATE:
         # From here on no other step is approved, although the escalation's row does not
         # exist yet: recording comes first, then Claude Code calls `ask`.
         session.desk.expect_ask(step, source)
     try:
-        comment = await _record_check(session, step, step_id, pending, decided)
+        remark = await _record_check(session, step, step_id, pending, decided)
     except Exception as exc:
         log.exception("recording the decision about a step failed")
-        comment = ""
         if result.decision.approves:
             result = unrecorded(result, exc)
             source = "internal"
@@ -804,7 +823,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             result = CheckDecision(
                 decision=Decision.DENY, reason=refused, step_summary=result.step_summary
             )
-            source, comment = "traces", ""
+            source, remark = "traces", None
             session._run_state.peek(step.tool_use_id or "").running = False
             session._run_state.release(step.tool_use_id or "")
     key = step.tool_use_id or ""
@@ -837,7 +856,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             hook_left = _remaining(LOCK_HOOK_MARGIN_S)
             decided.hold_left = max(0.0, min(decided.hold_left, hook_left))
             result, source, kept = await _held_late(session, step, decided, result, source)
-            comment = comment if kept else ""
+            remark = remark if kept else None
         if not result.decision.approves:
             break
         # An approved command or edit takes its locks before it runs (D276), at most for
@@ -848,7 +867,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             result = CheckDecision(
                 decision=Decision.DENY, reason=busy, step_summary=result.step_summary
             )
-            source, comment = "locks", ""
+            source, remark = "locks", None
             session._run_state.peek(key).running = False
             session._run_state.release(key)
             break
@@ -858,8 +877,8 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
             # The command is checked again while it holds its locks, and the second
             # decision replaces the first.
             left = _remaining(LOCK_HOOK_MARGIN_S)
-            decided, comment, retake = await _check_again(
-                session, step, step_id, pending, decided, comment, changed, left
+            decided, remark, retake = await _check_again(
+                session, step, step_id, pending, decided, changed, left
             )
             result, source = decided.decision, decided.source
             if not result.decision.approves:
@@ -875,7 +894,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
                 await session.write_sets.snapshot_before(step, step_id, result.step_summary)
             except Exception as exc:
                 log.exception("the snapshot before a command failed")
-                result, source, comment = unrecorded(result, exc), "internal", ""
+                result, source, remark = unrecorded(result, exc), "internal", None
                 session.locks.release(step)
                 session.write_sets.drop_before(key)
                 session._run_state.peek(key).running = False
@@ -907,7 +926,7 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
     if step.agent_id is None and (settings := claude_notes._settings_notice(session)):
         # Context of the main agent's call, not a message: no narration, no trace.
         notes.append(settings)
-    if comment:
+    if comment := _send_remark(session, remark):
         place = edit_place(step, session.workspace)
         notes.append(
             CHECKER_COMMENT_TEMPLATE.format(
@@ -995,10 +1014,9 @@ async def _check_again(
     step_id: int | None,
     pending: PendingNarration,
     first: Decided | None,
-    remark: str,
     changed: Sequence[str],
     limit_s: float,
-) -> tuple[Decided, str, bool]:
+) -> tuple[Decided, _Remark | None, bool]:
     """Check an approved command a second time while it holds its locks (D276).
 
     Another call ended in a worktree of the command after its first check began
@@ -1036,14 +1054,13 @@ async def _check_again(
         pending: Claude's thinking and text before the call, as the first check left it.
         first: The first decision, whose `hold_left` is carried over. None when a person
             allowed the command and this check follows that answer.
-        remark: The first check's remark for Claude, which has not been sent yet; "" for
-            none. It is dropped, unless the second check makes the same remark.
         changed: Where another call ended (`CallLocks.stale`), not empty.
         limit_s: The seconds this check may take: what is left of the hook's time.
 
     Returns:
-        (the second decision, the second check's remark for Claude or "", whether the
-        caller must take the call's locks again before it runs). The third value is only
+        (the second decision, the second check's remark for Claude or None, whether the
+        caller must take the call's locks again before it runs). The caller drops the first
+        check's remark, which was not sent. The third value is only
         true for an approval. A failure of the check is an ESCALATE with source
         "internal", and so is an approval that could not be recorded. Never an approval
         by error.
@@ -1061,7 +1078,6 @@ async def _check_again(
     again = await session.gate.decide_again(step, pending, limit_s, where)
     if first is not None:
         again.hold_left = first.hold_left
-    raw_remark = again.decision.comment.strip()
     reached = again.source != "internal"  # the check ran to a verdict
     if reached and not again.decision.decision.approves:
         frame = CHECKED_AGAIN if first is not None else CHECKED_AGAIN_AFTER_ALLOW
@@ -1080,9 +1096,9 @@ async def _check_again(
     await _note_honesty(session, step, again, None, dependents.EditChanges())
     if again.decision.decision is Decision.ESCALATE:
         session.desk.expect_ask(step, again.source)
-    comment = ""
+    remark: _Remark | None = None
     try:
-        comment = await _record_check(session, step, step_id, pending, again, again=where)
+        remark = await _record_check(session, step, step_id, pending, again, again=where)
     except Exception as exc:
         log.exception("recording the second decision about a step failed")
         if again.decision.decision.approves:
@@ -1091,16 +1107,12 @@ async def _check_again(
     if reached or first is None:
         session.locks.checked_again(step)
     approved = again.decision.decision.approves
-    if approved and not comment and raw_remark and _same_text(raw_remark, remark):
-        # `_record_check` left the remark out as "already sent in this turn": it found it
-        # in the record of the first check. That one was never sent, so it goes out now.
-        comment = remark
     if not approved:
         session._run_state.peek(key).running = False
         session._run_state.release(key)
     if not approved or retake:
         session.locks.release(step)
-    return again, comment, retake and approved
+    return again, remark, retake and approved
 
 
 async def _held_late(
@@ -1176,7 +1188,7 @@ async def _record_check(
     pending: PendingNarration,
     decided: Decided,
     again: str = "",
-) -> str:
+) -> _Remark | None:
     """Record the decision about a step everywhere it belongs, after it was made.
 
     Side effects: adds the step to the checkers' context, records the checker runs and the
@@ -1203,8 +1215,9 @@ async def _record_check(
             the summary names it.
 
     Returns:
-        The checker's remark for Claude on an approved step, or "" if there is none or the
-        same remark was already sent in this turn.
+        The checker's remark for Claude on an approved step, or None if there is none or
+        the same remark was already sent in this turn. The step's record does not hold it
+        yet: the caller sends it (`_send_remark`) once the call may run.
 
     Raises:
         Exception: Whatever a part of the bookkeeping raises; `pre_tool_use` then turns an
@@ -1222,7 +1235,6 @@ async def _record_check(
         agent_id=step.agent_id,
         decision=result.decision.value,
         summary=summary,
-        comment=comment,
         narration="" if again else pending.text or "",
         verbatim=pending.verbatim and not again,
     )
@@ -1289,7 +1301,7 @@ async def _record_check(
     if result.decision.approves and step.tool_use_id:
         session._run_state.call(step.tool_use_id).running = True
     await events._refresh_state(session)
-    return comment
+    return _Remark(comment, record) if comment else None
 
 
 async def ask(session: Session, step: Step) -> HumanAnswer:
@@ -1382,12 +1394,11 @@ async def ask(session: Session, step: Step) -> HumanAnswer:
                     session._run_state.peek(key).step_id,
                     PendingNarration([]),
                     None,
-                    "",
                     changed,
                     float(GATE_BUDGET_S),
                 )
-                if remark:
-                    found_changes._add_remark(session, step.agent_id, disguise(remark))
+                if text := _send_remark(session, remark):
+                    found_changes._add_remark(session, step.agent_id, disguise(text))
                 decision = again.decision
                 if decision.decision.approves:
                     if retake:
@@ -1520,12 +1531,13 @@ def _keep_changeset(session: Session, tool_use_id: str, text: str) -> None:
 async def _emit_found_diff(
     session: Session, step: Step, path: str, before: str, after: str
 ) -> None:
-    """Emit `edit.diff` for a file a shell command changed, as the edit checkers see it.
+    """Emit `edit.diff` for a file found changed after a shell command.
 
-    The event carries the command's `tool_use_id` and agent, `origin` "command" and the
-    file's checkout (`_checkout_name`); a
-    client keys it by `tool_use_id` and `path`, because one command can change several
-    files (requirement 110). Never raises.
+    The text is what the edit checkers see. The command need not be the cause of the
+    change (`found_changes._check_found`). The event carries the command's `tool_use_id`
+    and agent in every case, `origin` "command" and the file's checkout
+    (`_checkout_name`). A client keys it by `tool_use_id` and `path`, because several
+    files can be found changed after one command (requirement 110). Never raises.
 
     Args:
         session: The session.

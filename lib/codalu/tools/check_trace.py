@@ -5,7 +5,8 @@ against real runtime execution. It adds the target checkout's ``src/`` to
 ``sys.path``, runs pytest in-process while profiling the calling thread with
 ``sys.setprofile`` (via ``codalu.observations``), starts a local Codalu worker
 (using ``CODALU`` or ``target/release/codalu``), and prints match counts plus
-any unexplained call sites to stdout. The worker sees target names (and caller
+the unexplained call sites to stdout. With ``--core`` it lists only those that
+Codalu ruled out and counts the others. The worker sees target names (and caller
 IDs for convention checks) but never receives runtime observations.
 
 Importing this script adds ``lib/codalu/python`` to ``sys.path`` and reads
@@ -92,11 +93,14 @@ def main():
     exercises all twenty-one leaf unit test suites in SUITES. --core indexes
     the entire `src/calu` tree and traces core orchestration suites (gate,
     session, dependents, honesty, IDE bridge, TUI actions, web). Print counts
-    by static answer and list each unexplained caller and line.
+    by static answer and list each unexplained caller and line. With --core,
+    list only the unexplained calls at a line that Codalu ruled out. The
+    others, including those whose impact request failed, are only counted, as
+    "without static site", and don't fail the run.
 
     Returns:
         Pytest's failure code, 1 on a gap, changed input, empty sample or
-        unexplained edge, or 0 when the selected calls are accounted for.
+        unexplained edge (with --core: a ruled-out one), or 0 otherwise.
 
     Raises:
         RuntimeError: The worker or profiler couldn't complete the check.

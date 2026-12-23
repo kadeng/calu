@@ -94,9 +94,11 @@ class SessionStartParams(BaseModel):
 
     `model` and `effort` replace the configured `claude.model` / `claude.effort` for this and
     later sessions of the core process. With None, a new conversation keeps the configured
-    value, and a resumed one takes the value of its newest run if that run recorded one.
-    `model` is a Claude Code alias ("fable", "opus", "sonnet", "haiku": the latest version)
-    or a model id. `effort` "default" switches back to Claude Code's default effort.
+    value, and a resumed one takes the value of its newest run if that run recorded one. An
+    effort the resumed conversation chose for itself (`conversation_settings.set`) comes before
+    that of its newest run. `model` is a Claude Code alias ("fable", "opus", "sonnet", "haiku":
+    the latest version) or a model id. `effort` "default" switches back to Claude Code's default
+    effort.
     """
 
     resume_id: str | None = None
@@ -140,8 +142,8 @@ class ChatImage(BaseModel):
     def _decodable_and_small(cls, value: str) -> str:
         """Refuse text that is no base64, or an image larger than `MAX_IMAGE_BYTES`.
 
-        The size is estimated from the text's length, so an image of up to three bytes more
-        than `MAX_IMAGE_BYTES` passes.
+        The size is estimated from the text's length, so an image one byte larger than
+        `MAX_IMAGE_BYTES` still passes.
 
         Args:
             value: The base64 text.
@@ -251,11 +253,9 @@ class PauseSetParams(BaseModel):
 
     A pause interrupts nothing. The next tool call of any agent that needs a check is checked
     as usual. Such calls are edits, commands, commits and the start of a subagent. An approved
-    call then waits until the pause ends. The pause ends in one of three ways:
-
-    - by `pause.set {paused: false}`,
-    - after `minutes`,
-    - when the PreToolUse hook's time is used up.
+    call then waits until the pause ends. The pause ends by `pause.set {paused: false}` or after
+    `minutes`. A held call also goes on when the time of its PreToolUse hook is used up; the
+    session then stays paused for the calls after it.
 
     A denied or escalated call is answered at once. Pausing a paused session starts its time
     again. Result: `PauseInfo`.
@@ -371,8 +371,10 @@ class HonestyClearParams(BaseModel):
     """`honesty.clear`: close one open mark of the session's honesty state by hand.
 
     The marks are in the session's memory, so this is how a person overrides a checker's mark
-    on a running session. Whether a review is required does not change. Result: `{}`; an id
-    that names no open mark is an error.
+    on a running session. Clearing the last open mark of a file also certifies the file's
+    present content in the database with the source "user", as `honesty.trust` with `path` does,
+    so it holds for later sessions too. Whether a review is required does not change. Result:
+    `{}`; an id that names no open mark is an error.
     """
 
     mark_id: int
@@ -409,8 +411,10 @@ class HonestyMarkParams(BaseModel):
     """`honesty.mark`: record a unit, or a whole file, as dishonest by hand.
 
     A person's own finding, like a checker's mark: the state is not clean while it is open, and
-    an edit of the file that the honesty checker answers HONEST closes it. Result: `{}`. A
-    file that does not exist in the project is an error.
+    an edit of the file that the honesty checker answers HONEST closes it. Also like a
+    checker's mark, it withdraws the stored trust of the file's content in the database.
+    Result: `{}`. A file that does not exist in the project is an error, and so is the request
+    while `honesty.mode` is "off".
     """
 
     path: str
@@ -445,11 +449,12 @@ class HonestyGraphNode(BaseModel):
     """The short name to show: `parse`, `Parser.parse`, or the file's name."""
     kind: Literal["unit", "file"]
     state: Literal["dishonest", "recheck", "changed", "caller", "honest", "related"]
-    """`dishonest`: an open mark. `recheck`: it uses a unit whose signature or doc comment
-    changed and is to be judged again. `changed`: its file changed and nobody verified it.
-    `caller`: it uses a dishonest unit and is itself unchanged; this blocks nothing.
-    `honest`: the unit whose changed contract caused a `recheck`. `related`: it is unchanged,
-    and it uses a changed unit or a changed or dishonest unit uses it; this blocks nothing."""
+    """`dishonest`: an open mark. `recheck`: it is to be judged again, because the contract
+    of a unit it uses changed or a name it uses means another unit now. `changed`: its file
+    changed and nobody verified it. `caller`: it uses a dishonest unit and is itself
+    unchanged; this blocks nothing. `honest`: the unit or name whose change caused a
+    `recheck`. `related`: it is unchanged, and it uses a changed unit or a changed or
+    dishonest unit uses it; this blocks nothing."""
     detail: str = ""
     """Text for a hover: the reason of a mark, what changed, or what the unit uses."""
     reviewing: bool = False
@@ -528,7 +533,10 @@ class HumanDiffAddParams(BaseModel):
     An editor extension sends it after each save through its editor (not for files that
     another program, Claude or the editor's file synchronisation wrote). The session records
     the diff of `before` and `after` while `human_diffs.enabled` is on and git tracks the file;
-    otherwise it records nothing. Both texts have their line ends normalised to newlines.
+    otherwise it records no diff. With `honesty.check_human_edits` (and `honesty.mode` not
+    "off") the save is also checked for honesty in the background, which calls a model. With
+    any settings the session remembers the saved content, so that it does not take the save for
+    a change of a running command. Both texts have their line ends normalised to newlines.
     """
 
     path: str = Field(min_length=1, max_length=4096)
@@ -552,7 +560,8 @@ class HumanDiffAddResult(BaseModel):
     """The file the diff was appended to, relative to the workspace; None if none."""
     reason: str = ""
     """Why nothing was recorded: "off", "not tracked by git", "unchanged", "binary",
-    "calu's own output", or the error of a failed write."""
+    "calu's own output", "human_diffs.enabled is off; the save is checked for honesty", or the
+    error of a failed write."""
 
 
 class HonestyTrustResult(BaseModel):
@@ -703,10 +712,11 @@ class PermissionModeSetParams(BaseModel):
     `SWITCHABLE_PERMISSION_MODES`; the other modes Claude Code knows are refused with the
     reason in `REFUSED_PERMISSION_MODES`, and with `claude.require_auto_mode` every mode but
     "auto" is refused. The change applies between turns and inside a running turn, from the
-    next tool call on: a call whose check has started keeps the mode its hook reported. It is
-    recorded in the session's audit log (`calu sessions <id>`), reaches every client as
-    `permission_mode.changed`, and is kept for later starts of this calu process (as
-    `model.set` is), not written to the project's settings. A mode the session already runs
+    next tool call on. A call of the main agent whose check is still running is answered by the
+    mode in force when the check ends (D250); a subagent's call keeps the mode its hook
+    reported. The change is recorded in the session's audit log (`calu sessions <id>`), reaches
+    every client as `permission_mode.changed`, and is kept for later starts of this calu process
+    (as `model.set` is), not written to the project's settings. A mode the session already runs
     in changes nothing and is not recorded. Result: `{}`.
     """
 
@@ -1156,7 +1166,7 @@ class SessionSnapshot(BaseModel):
     model: str | None = None
     effort: str | None = None
     report_verbosity: str = "default"
-    """How much Claude reports while it works (`claude.report_verbosity`): "default",
+    """How much the agent reports while it works (`<harness>.report_verbosity`): "default",
     "technical" or "detailed". Unlike the model and the effort it follows a stored change
     during a run."""
     last_seq: int = 0
@@ -1197,7 +1207,8 @@ class CheckerContextResult(BaseModel):
     """
 
     chat_summary: str
-    """CHAT_SUMMARY.md: the turns folded so far ("" if the file does not exist)."""
+    """The summary of the turns folded so far, as Markdown; `calu.config.EMPTY_CHAT_SUMMARY`, a
+    placeholder text, while none was folded."""
     recent: str
     """The unfolded turns and the running turn, rendered as for a check: the user's messages,
     one line per step with its summary, narrations of Claude's thinking and text."""
@@ -1298,8 +1309,8 @@ class RelaySession(BaseModel):
     """The name a person gave the session (`sessions.name`); "" for none, and for a client
     without a server token (`--insecure`)."""
     state_since: datetime | None = None
-    """When the session entered its current state, from the database; None if not known (a
-    client without a server token, a schema before migration 0040)."""
+    """When the session entered its current state, from the database; None if not known (e.g.
+    for a client without a server token)."""
 
 
 class RelaySessionsResult(BaseModel):
@@ -1401,9 +1412,10 @@ class AssistantText(Event):
 class AssistantDelta(Event):
     """A fragment of assistant text while it is generated (token streaming).
 
-    Only sent when `claude.stream_partial` is enabled. Fragments with the same `message_id` are
-    concatenated; the final `assistant.text` with that id replaces them. Front ends may ignore
-    this event.
+    Sent only by a harness that streams text (`HarnessCapabilities.partial_text`); Claude Code's
+    sessions send it only while `claude.stream_partial` is enabled. Fragments with the same
+    `message_id` are concatenated; the final `assistant.text` with that id replaces them. Front
+    ends may ignore this event.
     """
 
     method: ClassVar[str] = "assistant.delta"
@@ -1704,17 +1716,28 @@ class EscalationResolved(Event):
     escalation_id: str
     decision: Literal["allow", "deny", "cancelled"]
     note: str | None = None
+    answered: bool = False
+    """True if the step was a question of the agent and a person answered it: `decision` is then
+    "deny", because the call itself does not run, and `note` is the text the agent received. False
+    for a question that was allowed or denied without an answer, for a step that was no question,
+    also if a person sent an answer for it, and from a session that does not report it."""
 
 
 class StepHeld(Event):
-    """A tool call starts or stops waiting because a decision about another step is open.
+    """A tool call starts or stops waiting for something other than its own check.
 
-    While a human decides about one step, calu approves no other step of the session (the hold,
-    agent/records/PLAN.md D235). A step is held either before its check, or after its approval
-    was recorded, when an escalation came up meanwhile. In the second case its `check.result`
-    has already been sent, so a client cannot tell from the other events that the step waits.
-    Every hold sends one event with `held` true when it begins and one with `held` false when it
-    ends. The step then runs, or is escalated itself. A `log` line says the same in words.
+    There are three causes:
+
+    - A decision about another step is open. While a human decides about one step, calu approves
+      no other step of the session (the hold, agent/records/PLAN.md D235). A step is held either
+      before its check, or after its approval was recorded, when an escalation came up meanwhile.
+    - The user paused the session (`pause.set`). The step is held after its approval.
+    - A spectator holds the session (`spectator.hold`). The step is held after its approval.
+
+    For a step held after its approval, `check.result` has already been sent, so a client cannot
+    tell from the other events that the step waits. Every hold sends one event with `held` true
+    when it begins and one with `held` false when it ends. The step then runs, or is escalated
+    itself. A `log` line says the same in words.
     """
 
     method: ClassVar[str] = "step.held"
@@ -1724,7 +1747,8 @@ class StepHeld(Event):
     held: bool
     """True when the wait begins, False when it ends."""
     reason: str = ""
-    """What holds the step, e.g. "escalation 4" ("" in the event that ends the wait)."""
+    """What holds the step, e.g. "escalation 4", "the user's pause" or "a spectator's queue of
+    diffs" ("" in the event that ends the wait)."""
 
 
 class EditDiff(Event):
@@ -1789,9 +1813,11 @@ class Log(Event):
 class PauseChanged(Event):
     """The session was paused, its pause was started again, or it ended (`pause.set`).
 
-    Sent to every client, so that each shows the pause; also when the time ran out (then
-    `client` is ""). While the session is paused, every call it holds sends `step.held` with
-    the reason "the user's pause". Not recorded in the history.
+    Sent to every client, so that each shows the pause. No timer sends it when the time runs
+    out: the event (with `client` "") then comes when a held call ends its wait, or with the
+    next approved call. A client takes the end from `until`. While the session is paused, every
+    call it holds sends `step.held` with the reason "the user's pause". Not recorded in the
+    history.
     """
 
     method: ClassVar[str] = "pause.changed"

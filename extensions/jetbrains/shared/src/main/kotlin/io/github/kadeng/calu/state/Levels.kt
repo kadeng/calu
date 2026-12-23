@@ -77,7 +77,7 @@ val LEVELS: List<Level> = listOf(
     Level(
         id = "writes",
         name = "Confirm edits and commands",
-        description = "Every file edit and every command waits for you, whatever the checkers decided.",
+        description = "Every file edit and every command waits for you, even one the checkers approved.",
         flags = AutoEscalateFlags(commands = true, edits = true, subagents = false),
     ),
     Level(

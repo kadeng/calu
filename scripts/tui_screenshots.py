@@ -1,4 +1,7 @@
-"""Write screenshots of the full-screen client: `uv run python scripts/tui_screenshots.py DIR`.
+"""Write screenshots of the full-screen client.
+
+Usage: `uv run python scripts/tui_screenshots.py DIR [TEXT]`. The files go into DIR, which is
+created if it is missing. With TEXT, only the states whose name contains it are written.
 
 The client runs headless on a scripted session (`calu.tui.fake`, `calu.tui.scenarios`) with a
 clock the script controls, so the pictures are the same on every run. Each state is written as

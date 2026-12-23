@@ -21,13 +21,14 @@
  * A `set` may also ask whether to switch a related setting on (`offerRelated`); nothing changes
  * without a yes.
  *
- * Requests may need the calu user password; `Bridge.request` asks for it once per bridge and
- * does not log it.
+ * Requests may need the calu user password. `Bridge.request` asks for it while no login is held,
+ * with one prompt for concurrent requests, and does not log it. A request that starts after a
+ * cancelled prompt asks again, except the remaining requests of the same load (`sendData`).
  */
 
 import * as vscode from 'vscode';
-import { errorText, type Bridge } from './bridge';
-import type { IdeModelsResult, IdeRulesResult, IdeSettingsResult, IdeStatusResult } from './bridgeProtocol';
+import { errorCode, errorText, type Bridge } from './bridge';
+import { BridgeError, type IdeModelsResult, type IdeRulesResult, type IdeSettingsResult, type IdeStatusResult } from './bridgeProtocol';
 import { renderHtml } from './chatView';
 import type { ServerHelp } from './shared/serverCommand';
 import { errorKey, parseSettingsMessage, type SettingsHostMessage, type SettingsWebviewMessage } from './shared/settingsMessages';
@@ -275,15 +276,20 @@ export class SettingsPanel implements vscode.Disposable {
   /**
    * Load settings, model presets, status and the temporary rules, and post one `data`
    * message. The status is also passed to the host (`statusLoaded`). A request that fails
-   * leaves its part `null` and adds a line to `problems`; the others are still shown.
+   * leaves its part `null` and adds a line to `problems`; the others are still shown. The
+   * user is asked for the password at most once: after a request that failed for want of it
+   * (cancelled, or refused too often), the remaining requests are sent without a prompt.
    *
    * @param project The scope (`null` = global).
    * @returns A promise that resolves when the message was posted (never rejects).
    */
   private async sendData(project: string | null): Promise<void> {
     const problems: string[] = [];
+    /** Whether a request may open the password prompt. */
+    let interactive = true;
     /**
-     * Run one request and note its failure.
+     * Run one request and note its failure. A failure for want of the password sets
+     * `interactive` to false.
      *
      * @param what Name of the part for the problem line.
      * @param request The request.
@@ -294,6 +300,7 @@ export class SettingsPanel implements vscode.Disposable {
         return await request();
       } catch (error) {
         problems.push(`${what}: ${errorText(error)}`);
+        if (errorCode(error) === BridgeError.NEEDS_PASSWORD) interactive = false;
         return null;
       }
     };
@@ -304,11 +311,11 @@ export class SettingsPanel implements vscode.Disposable {
     const started = await part('calu', () => this.bridge.ensureStarted());
     if (started) {
       // One after the other: a password prompt of the first must not overlap one of the second.
-      settings = await part('Settings', () => this.bridge.request('ide.settings.get', { project }));
-      presets = await part('Models', () => this.bridge.request('ide.models.presets', { project }));
-      status = await part('Setup', () => this.bridge.request('ide.status', {}));
+      settings = await part('Settings', () => this.bridge.request('ide.settings.get', { project }, interactive));
+      presets = await part('Models', () => this.bridge.request('ide.models.presets', { project }, interactive));
+      status = await part('Setup', () => this.bridge.request('ide.status', {}, interactive));
       if (status) this.host.statusLoaded(status);
-      rules = await part('Temporary rules', () => this.bridge.request('ide.rules.list', {}));
+      rules = await part('Temporary rules', () => this.bridge.request('ide.rules.list', {}, interactive));
     }
     this.post({
       type: 'data',

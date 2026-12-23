@@ -244,11 +244,14 @@ _CONNINFO_PASSWORD = re.compile(
 SHAPES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     (
         "private key block",
-        # The body is base64 lines; `\n` written out (a key inside JSON) counts as a line end.
+        # First come header lines (`Proc-Type: 4,ENCRYPTED`), which an encrypted key in the
+        # traditional format has, then the body of base64 lines. `\n` written out (a key
+        # inside JSON) counts as a line end, and a line may start with the `>` of `quote`.
         # An unfinished block is replaced up to where the base64 text ends.
         re.compile(
             r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-            r"(?:[A-Za-z0-9+/=\s]|\\n|\\r)*"
+            r"(?:(?:\r?\n|(?:\\r)?\\n)(?:> ?)?[ \t]*[A-Za-z][A-Za-z0-9-]*:[^\r\n\\]*)*"
+            r"(?:[A-Za-z0-9+/=\s]|\\n|\\r|(?<=\n)>)*"
             r"(?:-----END [A-Z0-9 ]*PRIVATE KEY-----)?"
         ),
         placeholder("private key"),
@@ -296,9 +299,10 @@ SHAPES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]],
     ),
     (
         "secret in a URL's query",
+        # A placeholder in the value is matched as a whole: its space does not end the value.
         re.compile(
             r"(?i)([?&](?:password|passwd|pwd|secret|client_secret|token|access_token|"
-            r"api_key|apikey|signature)=)[^&\s#\"'`<>)\]]+"
+            r"api_key|apikey|signature)=)(?:\[redacted: [^\]\n]*\]|[^&\s#\"'`<>)\]])+"
         ),
         lambda match: match.group(1) + placeholder("secret value"),
     ),
@@ -316,7 +320,10 @@ def redact_shapes(text: str) -> str:
         text: Any text.
 
     Returns:
-        The text with every match of `SHAPES` replaced. A placeholder is not matched again.
+        The text with every match of `SHAPES` replaced. A second run changes nothing. A
+        placeholder that `text` already holds is kept, unless it is inside something that a
+        shape replaces as a whole: the value of a secret in a URL's query, the quoted
+        password of a connection string, or the header lines of a private key.
     """
     for _name, pattern, replacement in SHAPES:
         text = pattern.sub(replacement, text)

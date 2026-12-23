@@ -34,6 +34,7 @@ import anyio
 from calu.checkers import Step
 from calu.checkers.render import render_step
 from calu.harness.api import HumanAnswer
+from calu.harness.api.tools import ToolKind
 from calu.protocol.messages import EscalationRequest, EscalationResolved, Event, Log, StepHeld
 from calu.store import SessionStore
 
@@ -108,7 +109,8 @@ class Escalation:
     """Who escalated: the `source` of the step's `calu.gate.Decided` ("checker", "policy", "rules",
     "auto", "held", "changeset", "clock", "honesty", "no_baseline", "unchecked", "question",
     "internal"), or "harness" (Claude Code asked by itself, D38), "write_set" or
-    "subagent_result" (the reviews after a step). A "question" is the only source that does
+    "subagent_result" (the reviews after a step), or "rule" (a decoy file that was changed or
+    could not be placed, `calu.session.decoy_watch`). A "question" is the only source that does
     not hold other steps (`EscalationDesk.holding`)."""
     db_id: int | None = None
     """Id of the `escalations` row, or None if it could not be stored."""
@@ -371,7 +373,9 @@ class EscalationDesk:
         Code's call of `ask` and the INSERT with its retries. A step whose check finishes in
         that time must not be approved, so the hold starts here. The entry ends when `ask`
         takes over for the step, with the step's tool result (`call_ended`), with an interrupt
-        or a stop, or after `ASK_PENDING_S`.
+        or a stop, or after `ASK_PENDING_S`. The entry of a step without a `tool_use_id` cannot
+        be matched to its `ask` or its result, so it ends only with an interrupt, a stop or
+        after `ASK_PENDING_S`, even if the escalation is decided earlier.
 
         Args:
             step: The step that will be asked about.
@@ -507,6 +511,7 @@ class EscalationDesk:
                         else (answer.note or None)
                         if answer.allow
                         else answer.message,
+                        answered=esc.outcome == "answered" and decoded.kind is ToolKind.QUESTION,
                     )
                 )
                 await self._refresh_state()
@@ -730,7 +735,8 @@ class EscalationDesk:
         Args:
             escalation_id: Id from the `escalation.request` event.
             decision: "allow" or "deny"; ignored when `answer` is given.
-            note: Optional text from the user; Claude receives it with a denial.
+            note: Optional text from the user; the agent receives it with a denial and also
+                with an allowed step. Not used when `answer` is given.
             client: Name of the client that decided, for the record.
             answer: The answer to a question of the agent (`escalation.request` with `questions`,
                 agent/records/PLAN.md D35). The call does not run; Claude receives this text as its
@@ -873,8 +879,9 @@ class EscalationDesk:
 
         Side effects: forgets the steps that `expect_ask` counted, wakes the held calls, and
         ends the pending reviews of foreground subagent results with the outcome "interrupted"
-        (their rows are cancelled). Other open escalations stay; their `ask` calls end when
-        Claude Code cancels them.
+        (their rows are cancelled). One that already has its answer, but whose `ask` has not
+        returned yet, keeps that answer. Other open escalations stay; their `ask` calls end
+        when Claude Code cancels them.
         """
         # The interrupt cancels the hooks, so no `ask` follows for the verdicts they carried.
         self._asking.clear()
@@ -883,6 +890,8 @@ class EscalationDesk:
         # hooks that wait for them may not be cancelled by Claude Code, so they are ended here,
         # as cancelled: no note is sent to Claude. Background subagents keep running.
         for esc_id, esc in list(self.escalations.items()):
+            if esc.answer is not None:
+                continue  # decided already: its own `ask` finishes it
             if esc.step.tool_name == "SubagentResult" and not esc.step.tool_input.get("background"):
                 self.escalations.pop(esc_id, None)
                 esc.answer = HumanAnswer(

@@ -615,16 +615,20 @@ def fake_unit_checker(
 
     It reads the task at the end of the request: the path in "file N (path)", whether the
     task asks which contracts changed, and otherwise the unit between backquotes if the
-    task names one.
+    task names one. A task that judges a unit and also asks about its contract
+    (`UnitTask.also_contract`) gets both answers: the verdict, and `contracts` with the word
+    `contract`, "changed" if there is an entry and else "unchanged".
 
     Args:
         findings: Path -> (symbol, reason) of each dishonest spot of that file. A task about
             a unit is answered `dishonest` if its unit is one of the symbols; a task about a
             whole file with the first spot of the file. Everything else is `honest`.
         contracts: Path -> (symbol, before, now) of each unit whose contract changed: the
-            answer to the task that asks which contracts of that file changed. That task
-            is answered with an empty list for every other file.
-        unsure: Paths whose tasks are answered `unsure`.
+            answer to a task that asks about contracts of that file. It gets every entry of
+            the file, also when it asks about one unit only. For every other file such a
+            task is answered with an empty list.
+        unsure: Paths whose tasks that judge honesty are answered `unsure`. A task that asks
+            only about contracts is answered as for any other path.
         fails: Paths whose tasks raise an error instead of answering.
         seen: A list that gets the request text of every call, for a test to read.
 
@@ -669,8 +673,9 @@ def _answer_unit_task(
         messages: The message history; the last one holds the request.
         info: Agent information; its first output tool receives the answer.
         found: Path -> (symbol, reason) of each dishonest spot of that file.
-        changed: Path -> (symbol, before, now) of each unit whose contract changed.
-        unsure: Paths whose tasks are answered `unsure`.
+        changed: Path -> (symbol, before, now) of each unit whose contract changed. An
+            answer about contracts has every entry of the file, whichever unit is asked about.
+        unsure: Paths whose tasks that judge honesty are answered `unsure`.
         fails: Paths whose tasks raise an error instead of answering.
         seen: A list that gets the request text, or None.
 
@@ -783,6 +788,11 @@ def judging_unit_checker(
     the model is shown about the task's file is that file's section of the shared text,
     from "## File N: path" to the next heading, and the task itself. So a `judge` or a
     `contracts` that looks for a change finds it only if the review really showed it.
+
+    A task that judges a unit and also asks about its contract (`UnitTask.also_contract`) is
+    cut in two (`_split_unit_task`), and both callables are called. `judge` gets the part
+    that judges, `contracts` the contract question worded as a task of its own. The answer
+    holds both results.
 
     Args:
         judge: Called for a task that judges honesty, with the file's path and what is
@@ -988,8 +998,9 @@ def fake_models() -> dict[str, str | Model]:
     Returns:
         New models under the keys "command", "edit", "changeset", "subagent", "summarizer",
         "narrator", "honesty" (the honesty checker: `honesty_answering()`, used only where
-        that checker is enabled), "honesty-review" (a reviewer that finds every file honest)
-        and "trace-redactor" (replaces e-mail addresses).
+        that checker is enabled), "honesty-review" (`fake_reviewer()`: finds every file
+        honest, except for a unit named by a `DISHONEST_MARKER:name` in what the request
+        shows) and "trace-redactor" (replaces e-mail addresses).
     """
     return {
         "command": rule_based_checker(),

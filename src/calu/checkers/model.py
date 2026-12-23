@@ -407,7 +407,8 @@ class HonestyAnswer(BaseModel):
                                         at most `MAX_CHANGED_CONTRACTS` per file
             `contract_unchanged`    ──► the same list on the decision, without the units the
                                         answer calls dishonest, and without every unit of a
-                                        file that is DISHONEST as a whole (no unit named)
+                                        file that is DISHONEST as a whole (no unit named,
+                                        or a dishonest unit `ALL_SYMBOLS` or "")
             `backward_compatible_change`
                                     ──► added to that list under the same conditions: the
                                         code that uses such a unit keeps its status too
@@ -436,6 +437,9 @@ class HonestyAnswer(BaseModel):
         for entry in self.files:
             # A unit the checker also calls dishonest has no settled contract: not kept.
             marked = {unit.symbol.strip() for unit in entry.units if not unit.honest}
+            whole = entry.verdict == "DISHONEST" and (
+                not marked or not marked.isdisjoint({"", ALL_SYMBOLS})
+            )
             named_kept = [
                 *((name, "the contract is unchanged") for name in entry.contract_unchanged),
                 *(
@@ -450,7 +454,7 @@ class HonestyAnswer(BaseModel):
                 if name.strip()
                 and name.strip() != ALL_SYMBOLS
                 and name.strip() not in marked
-                and (entry.verdict == "HONEST" or marked)
+                and not whole
             ]
             if entry.verdict == "HONEST":
                 clean.append(CodeMark(path=entry.path, symbol=ALL_SYMBOLS, reason="honest"))
@@ -548,10 +552,11 @@ class Step(BaseModel):
     """True if `narration` is Claude's own wording and not a retelling: `context.narrate` is
     off. The rendered step then shows it between `<claude_words>` tags."""
     narration_cut: int = 0
-    """The number of characters of Claude's thinking and text before this call that the narrator
-    did not read. It did not read them because the text was longer than
-    `calu.context.narrator.MAX_INPUT_CHARS`. 0 means none. The rendered step says so; with
-    `context.escalate_on_cut` an approval becomes an escalation."""
+    """The number of characters before this call that the narrator did not read, because the text
+    was longer than `calu.context.narrator.MAX_INPUT_CHARS`. The text is Claude's thinking and
+    text together with the messages from other sessions, notices and channel texts among them.
+    0 means none. The rendered step says so; with `context.escalate_on_cut` an approval
+    becomes an escalation."""
     forbidden: str = ""
     """Which rule of the agent's own forbids this call, as a sentence for the person and the
     agent; "" if none does. The gate then refuses the call without a check, so that it is
@@ -559,14 +564,16 @@ class Step(BaseModel):
     rules it takes over from Claude Code's settings (`calu.harness.pydantic_ai.claude_rules`).
     Claude Code applies its rules itself, after the gate."""
     asked_about: str = ""
-    """Claude Code's own words for the permission it asks for, when **it** raised the question
+    """The agent's reason for asking a person, when the agent and not calu raised the question
     (agent/records/PLAN.md D60).
 
-    Its own prompt sentence and subtitle, e.g. "Claude wants to fetch https://example.net/".
+    For calu's own agent it is a sentence naming the `ask` rule, taken over from Claude Code's
+    settings, that asks about the call. For Claude Code it is its own prompt sentence and
+    subtitle, e.g. "Claude wants to fetch https://example.net/".
     The SDK says to show this rather than rebuilding a sentence from the tool name and the
     input. For a capability request like `SandboxNetworkAccess`, the name and the input say
-    nothing a human can act on. It is empty in the ordinary case, where a checker or a rule
-    raised the escalation and the step speaks for itself."""
+    nothing a human can act on. It is empty in the ordinary case, where a checker or one of
+    calu's rules raised the escalation and the step speaks for itself."""
 
     @property
     def call(self) -> ToolCall:

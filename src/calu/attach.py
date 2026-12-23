@@ -379,9 +379,9 @@ class Console:
     async def line(self, text: str) -> None:
         """Handle one typed line: a command, or a chat message. Never raises for a failed request.
 
-        A request that fails because the connection is gone ends the console (`quit`), unless
-        the session closed the connection because this client fell behind. Then `attach` is
-        connecting again, and the user is told that the line was not sent.
+        A request that fails because the session's connection is gone ends the console
+        (`quit`), unless the session closed the connection because this client fell behind.
+        Then `attach` is connecting again, and the user is told that the line was not sent.
 
         Args:
             text: The line without its line end.
@@ -435,8 +435,7 @@ class Console:
         Raises:
             RequestFailed: If the session refused the request, or the relay refused a
                 `/running`, `/switch`, `/new` or `/fork` request.
-            ConnectionError: If the connection is gone, or the relay closed it before it
-                answered a relayed command.
+            ConnectionError: If the connection to the session is gone.
             OSError: If `/comment` cannot read the file.
         """
         if not text.startswith("/"):
@@ -652,14 +651,16 @@ class Console:
             /new [TEXT]     ──► the server starts a session in this directory: quit for it
             /fork [TEXT]    ──► the server starts a fork of this conversation: quit for it
 
+        A relay that cannot be reached, closes the connection before it answers or does not
+        answer in time is reported with a printed line, and the console stays.
+
         Args:
             command: The command.
             rest: Its argument.
 
         Raises:
             RequestFailed: If the session refused `state.get`, or the relay refused the request.
-            ConnectionError: If the connection to the session is gone, or the relay closed the
-                connection before it answered.
+            ConnectionError: If the connection to the session is gone (`/new` and `/fork`).
         """
         relay = self.relay
         if relay is None:
@@ -669,8 +670,11 @@ class Console:
                 flush=True,
             )
             return
+        # Outside the `try`: a lost session is not an unreachable relay.
+        starts = command in ("/new", "/fork")
+        snapshot = await self.client.request("state.get") if starts else {}
         try:
-            if command in ("/running", "/switch"):
+            if not starts:
                 _hello, listed = await relay_call(relay.address, relay.token, "relay.sessions")
                 sessions = (listed or {}).get("sessions") or []
                 if command == "/running":
@@ -685,19 +689,22 @@ class Console:
                 self.switch_to = str(found[0]["calu_session_id"])
                 self.quit.set()
                 return
-            snapshot = await self.client.request("state.get")
             params: dict[str, Any] = {
                 "kind": "new",
                 "directory": snapshot.get("workspace") or str(self.workspace or ""),
                 "prompt": rest or None,
                 "model": snapshot.get("model"),
                 "project": snapshot.get("project"),
+                "harness": snapshot.get("harness"),
             }
             if command == "/fork":
                 if not snapshot.get("claude_session_id"):
                     say("[error] nothing to fork yet: the session has no Claude session id")
                     return
-                params.update(kind="fork", claude_session_id=snapshot["claude_session_id"])
+                # A conversation keeps its own harness, so the request names none.
+                params.update(
+                    kind="fork", claude_session_id=snapshot["claude_session_id"], harness=None
+                )
             say("[session] asked calu serve for the session …", flush=True)
             _hello, started = await relay_call(
                 relay.address, relay.token, "relay.start", params, 150.0
@@ -713,7 +720,8 @@ class Console:
         The client reads the file itself, because the protocol carries the text of the
         document, not a path the session would open (`comment.add`). PATH is normally
         relative to the project directory, but it is not checked: a file anywhere this client
-        can read is read, and its whole content is sent to the session as `after_text`.
+        can read is read, and its whole content is sent to the session as `after_text`. A file
+        that is not UTF-8 text is reported on the terminal, and nothing is sent.
 
         Args:
             rest: "PATH FROM TO TEXT".
@@ -736,7 +744,11 @@ class Console:
         except ValueError:
             say(f"[error] not line numbers: {first!r} {last!r}", flush=True)
             return
-        content = (self.workspace / path).read_text(encoding="utf-8")
+        try:
+            content = (self.workspace / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            say(f"[error] the file cannot be read (not UTF-8 text): {path}", flush=True)
+            return
         result = await self.client.request(
             "comment.add",
             {
@@ -824,7 +836,10 @@ async def attach(
     went away. The client tries again after 1, 2, 4 and 8 seconds, then every 15 seconds, for
     `REDIAL_FOR_S` seconds in all. It says so on every attempt. When it is connected again, it
     continues after the last event it printed. If the session refuses the token at such an
-    attempt, the session has ended, and the client ends.
+    attempt, the session has ended, and the client ends. A connection that closes while the
+    client connects again, before `state.get` is answered, also counts as broken, whatever its
+    close code. The exception is a close during `state.get` because the client fell behind,
+    which counts as falling behind until `MAX_RECONNECTS` is reached.
 
     The session's process is gone: `gone` says so when the connection breaks. The client ends
     at once.
@@ -860,7 +875,8 @@ async def attach(
             first request (`state.get`). A close because this client fell behind during the
             replay raises only after `MAX_RECONNECTS` reconnects in a row. Later closes do not
             raise: they follow the cases above.
-        RequestFailed: If the token is refused at the first connection.
+        RequestFailed: If the token or `state.get` is refused at the first connection, or when
+            the client connects again after it fell behind.
     """
     printer = Printer(show_thinking)
     quit_event = anyio.Event()
@@ -868,6 +884,7 @@ async def attach(
     reconnects = 0
     redials = 0
     broken_since: float | None = None
+    gap = False  # events are missing, and no state was printed since
     try:
         async with anyio.create_task_group() as tg:
 
@@ -892,14 +909,17 @@ async def attach(
                             # The session replays what this client missed before it answers;
                             # a client that falls behind during the replay is closed while
                             # this request waits. That counts like falling behind afterwards.
+                            # What it replayed is printed already, however it was closed.
+                            after_seq = place_after(client.last_seq, client.complete, after_seq)
+                            gap = gap or not client.complete
                             if not (client.fell_behind and reconnects < MAX_RECONNECTS):
                                 raise
                             reconnects += 1
-                            after_seq = max(after_seq, client.last_seq)
                             say(FELL_BEHIND, flush=True)
                             continue
-                        if console is None or not client.complete:
+                        if console is None or gap or not client.complete:
                             print_snapshot(snapshot)
+                        gap = False
                         if console is None:
                             say(f"[attached] {HELP}", flush=True)
                             directory = snapshot.get("workspace")
@@ -923,7 +943,7 @@ async def attach(
                         await first_set(quit_event, client.closed)
                         if client.last_seq > after_seq:
                             reconnects = 0
-                        after_seq = client.last_seq
+                        after_seq = place_after(client.last_seq, client.complete, after_seq)
                         if quit_event.is_set():
                             break
                         if client.fell_behind and reconnects < MAX_RECONNECTS:
@@ -1003,6 +1023,24 @@ async def attach(
     if console is not None and console.switch_to and switch_to is not None:
         switch_to.append(console.switch_to)
     return 0
+
+
+def place_after(last_seq: int, complete: bool, after_seq: int) -> int:
+    """Return the sequence number to continue after once a connection has ended.
+
+    Both terminal clients use it.
+
+    Args:
+        last_seq: The last event the ended connection received; 0 if it received none.
+        complete: Whether the replay of that connection, which had subscribed after
+            `after_seq`, had no gap.
+        after_seq: The place in the event stream before that connection.
+
+    Returns:
+        The last event the connection received. If it received none, the place stays, except
+        after an incomplete replay: calu was restarted and counts from 1 again, so it is 0.
+    """
+    return last_seq if last_seq or not complete else after_seq
 
 
 FELL_BEHIND = "[reconnecting] the session closed the connection because this client fell behind"

@@ -1,14 +1,20 @@
 """Probe 2 of `codex app-server`: one thread, a few turns, and every way calu steers a session.
 
-    python3 codex_probe2.py WORKDIR LOG SCENARIO
+    python3 codex_probe2.py WORKDIR LOG SCENARIO [APPROVAL_POLICY]
 
-Scenarios:
+APPROVAL_POLICY is read by "hooks" only; its default is "never". Scenarios:
     approvals   approval policy "untrusted": which calls ask, what a decline does
     steer       a message into the running turn, then an interrupt
     fork        two turns, a fork after the first, the fork's history
     inject      an item appended to the history without a turn
+    hooks       commands and an edit for a run with hooks configured in the codex home; one
+                step creates /tmp/warden-probe-outside.txt, outside the working directory
+    slow        an edit and a command without approvals, for a run with a slow hook
+    sub         a subagent that runs a command: which thread its approval requests name
 
-It prints a digest; the full exchange is in LOG.
+Every scenario starts `codex app-server` in WORKDIR and sends turns to a real model.
+"approvals", "hooks" and "slow" ask the agent to edit WORKDIR/calc.py. It prints a digest; the
+full exchange is in LOG, which is overwritten.
 """
 
 import asyncio
@@ -29,6 +35,12 @@ class Probe:
     """The state of one probe run: the peer, the digest lines and what is being waited for."""
 
     def __init__(self, workdir: str, log: str) -> None:
+        """Create the peer, which empties the log file; `open` starts Codex.
+
+        Args:
+            workdir: The working directory of Codex and of its thread.
+            log: The file for the full exchange.
+        """
         self.workdir = workdir
         self.peer = Peer(log, self.on_request, self.on_notification)
         self.turn_done: asyncio.Event = asyncio.Event()
@@ -40,6 +52,17 @@ class Probe:
         self.first_command = asyncio.Event()
 
     async def on_request(self, method: str, params: Any) -> Any:
+        """Answer a request of Codex, print it and add it to `asked`.
+
+        Every request takes the next entry of `decisions`, or "accept" when the list is empty.
+
+        Args:
+            method: The method Codex called.
+            params: Its parameters.
+
+        Returns:
+            The decision; for a request for user input no answers, whatever the decision.
+        """
         self.asked.append((method, params))
         decision = self.decisions.pop(0) if self.decisions else "accept"
         short = {
@@ -53,6 +76,18 @@ class Probe:
         return {"decision": decision}
 
     async def on_notification(self, method: str, params: Any) -> None:
+        """Print the notifications of interest and keep what the scenarios wait for.
+
+        It sets `turn_id`, `started`, `first_command` and `turn_done`, collects completed items
+        in `items`, the last token usage in `usage` and the methods seen per thread in
+        `threads`. Once a scenario has set `main_thread`, the start and the end of another
+        thread's turn no longer count as those of the turn waited for. Other methods are
+        ignored; the log has them.
+
+        Args:
+            method: The method of the notification.
+            params: Its parameters.
+        """
         if isinstance(params, dict) and params.get("threadId"):
             if not hasattr(self, "threads"):
                 self.threads = {}
@@ -122,6 +157,19 @@ class Probe:
             print(f"  {method} {json.dumps(params)[:300]}")
 
     async def open(self, **thread: Any) -> str:
+        """Start `codex app-server`, start a thread on `MODEL` with `BRIEFING`, and print it.
+
+        Args:
+            thread: Parameters of `thread/start`, such as `approvalPolicy` and `sandbox`; they
+                replace the defaults of the same name.
+
+        Returns:
+            The thread id.
+
+        Raises:
+            RuntimeError: If Codex answers with an error.
+            TimeoutError: If an answer takes longer than `Peer.request` waits.
+        """
         await self.peer.start("codex", "app-server", cwd=self.workdir)
         await self.peer.request(
             "initialize",
@@ -149,6 +197,19 @@ class Probe:
         return thread_info["id"]
 
     async def turn(self, thread_id: str, text: str, wait: bool = True, **extra: Any) -> None:
+        """Start a turn of the model and wait for its end.
+
+        Args:
+            thread_id: The thread.
+            text: The user's message.
+            wait: Whether to wait up to 300 s for the end of the turn; False returns as soon as
+                Codex has answered `turn/start`.
+            extra: Further parameters of `turn/start`.
+
+        Raises:
+            RuntimeError: If Codex answers with an error.
+            TimeoutError: If the answer or the end of the turn does not come in time.
+        """
         self.turn_done.clear()
         self.started.clear()
         self.first_command.clear()
@@ -167,6 +228,14 @@ class Probe:
 
 
 async def approvals(probe: Probe) -> None:
+    """Run commands and an edit under the approval policy "untrusted"; the third request is declined.
+
+    Which step the third request belongs to depends on which calls ask. It prints the methods
+    of the requests and the token usage. One turn; the agent is asked to edit calc.py.
+
+    Args:
+        probe: The probe, not opened yet.
+    """
     thread = await probe.open(
         approvalPolicy="untrusted", sandbox="workspace-write", approvalsReviewer="user"
     )
@@ -183,6 +252,16 @@ async def approvals(probe: Probe) -> None:
 
 
 async def steer(probe: Probe) -> None:
+    """Send a message into a running turn, interrupt a second turn, and ask what happened.
+
+    Each of the two waits for the turn's first command. Three turns, without approvals.
+
+    Args:
+        probe: The probe, not opened yet.
+
+    Raises:
+        TimeoutError: If a command does not start or a turn does not end in time.
+    """
     thread = await probe.open(approvalPolicy="never", sandbox="workspace-write")
     await probe.turn(
         thread,
@@ -218,6 +297,15 @@ async def steer(probe: Probe) -> None:
 
 
 async def fork(probe: Probe) -> None:
+    """Fork a thread after the first of its two turns and ask the fork what it remembers.
+
+    Then it prints the turns of the fork, those of the original, and up to three threads of the
+    codex home with their previews and directories, which can be threads of other work. Three
+    turns, read-only sandbox.
+
+    Args:
+        probe: The probe, not opened yet.
+    """
     thread = await probe.open(approvalPolicy="never", sandbox="read-only")
     await probe.turn(thread, "Remember the word 'heron'. Answer only: ok.")
     first_turn = probe.turn_id
@@ -252,6 +340,13 @@ async def fork(probe: Probe) -> None:
 
 
 async def inject(probe: Probe) -> None:
+    """Append a developer message to the history between two turns and ask the agent for it.
+
+    Two turns, read-only sandbox.
+
+    Args:
+        probe: The probe, not opened yet.
+    """
     thread = await probe.open(approvalPolicy="never", sandbox="read-only")
     await probe.turn(thread, "Answer only: ready.")
     note = {
@@ -273,6 +368,15 @@ async def inject(probe: Probe) -> None:
 
 
 async def hooks(probe: Probe) -> None:
+    """Run commands and an edit, and have the agent quote the messages of the hooks.
+
+    The hooks are those of the codex home; the probe installs none. The approval policy is the
+    fourth command line argument, "never" without one. The fourth approval request is declined.
+    One turn; the agent is asked to edit calc.py and to create /tmp/warden-probe-outside.txt.
+
+    Args:
+        probe: The probe, not opened yet.
+    """
     thread = await probe.open(
         approvalPolicy=sys.argv[4] if len(sys.argv) > 4 else "never",
         sandbox="workspace-write",
@@ -290,6 +394,14 @@ async def hooks(probe: Probe) -> None:
 
 
 async def slow(probe: Probe) -> None:
+    """Have the agent edit calc.py and run `echo hi`, for a codex home whose hook answers slowly.
+
+    The delay comes from the hook (`_sleep` in the rules of hook_gate.py), not from this
+    function. One turn, without approvals.
+
+    Args:
+        probe: The probe, not opened yet.
+    """
     thread = await probe.open(
         approvalPolicy="never", sandbox="workspace-write", approvalsReviewer="user"
     )
@@ -302,6 +414,14 @@ async def slow(probe: Probe) -> None:
 
 
 async def sub(probe: Probe) -> None:
+    """Have the agent start a subagent that runs a command under the policy "untrusted".
+
+    It prints for each request whether it names the main thread, and all threads seen. All
+    requests are accepted. One turn of the main thread, plus the subagent's.
+
+    Args:
+        probe: The probe, not opened yet.
+    """
     thread = await probe.open(
         approvalPolicy="untrusted", sandbox="workspace-write", approvalsReviewer="user"
     )
@@ -316,6 +436,7 @@ async def sub(probe: Probe) -> None:
 
 
 async def main() -> None:
+    """Run the scenario the command line names and end Codex afterwards, also after an error."""
     workdir, log, scenario = sys.argv[1:4]
     probe = Probe(workdir, log)
     try:

@@ -8,9 +8,8 @@
 
 The transport is one JSON object per line (the ACP libraries call it `ndJsonStream`), so this
 module is deliberately framing-only: it does not know any ACP method. `read_line` returns one
-line without its newline and "" at end of input; `write_line` writes one line. Both are
-callables rather than streams, so tests drive the peer through in-memory queues and the CLI
-passes stdin and stdout.
+line and "" at end of input; `write_line` writes one line. Both are callables rather than
+streams, so tests drive the peer through in-memory queues and the CLI passes stdin and stdout.
 
 Each inbound request is handled in its own task, because a handler may wait a long time (a
 prompt turn runs until Claude is done) while `session/cancel` and the answers to the agent's own
@@ -27,7 +26,11 @@ import anyio
 log = logging.getLogger(__name__)
 
 ReadLine = Callable[[], Awaitable[str]]
-"""Returns the next line without its newline, or "" at end of input."""
+"""Returns the next line, or "" at end of input.
+
+A blank line must keep its newline, because "" would end the connection. The peer strips
+whitespace around a line and skips blank ones.
+"""
 
 WriteLine = Callable[[str], Awaitable[None]]
 """Writes one line (the implementation appends the newline and flushes)."""

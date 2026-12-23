@@ -8,7 +8,15 @@ two versions. Neither the applications nor their dependencies run.
 import tempfile
 from pathlib import Path
 
-from scenario import Scenario, copy_scenario, load_scenario_pair, write_files
+from scenario import (
+    BINARY,
+    SCENARIOS,
+    Scenario,
+    Worker,
+    copy_scenario,
+    load_scenario_pair,
+    write_files,
+)
 
 
 class LibraryProjects(Scenario):
@@ -45,12 +53,13 @@ class LibraryProjects(Scenario):
             settings={"search_roots": [str(deps)], **settings},
         )
 
-    def project_scenario(self, name, targets, **settings):
+    def project_scenario(self, name, targets, *, gaps=(), **settings):
         """Compare a ``before/`` + ``after/`` + ``deps/`` ecosystem scenario across four modes.
 
         Args:
             name: Scenario path relative to ``lib/codalu/test-scenarios``.
             targets: Qualified application units to check.
+            gaps: Paths that are expected to have a coverage gap, as for ``compare``.
             settings: Extra open parameters, including custom idioms.
 
         Returns:
@@ -64,6 +73,7 @@ class LibraryProjects(Scenario):
             edits,
             targets,
             settings={"search_roots": [str(deps)], **settings},
+            gaps=gaps,
         )
 
     def test_torch_nested_module(self):
@@ -511,3 +521,139 @@ def report(rows: Series):
             [(s["owner"], s["kind"], s["line"], s["answer"]) for s in sites],
             [("tests.test_app.test_message", "name_in_text", 6, "reaches")],
         )
+
+    def test_conditional_dependency_reexports(self):
+        """A dependency's name imported from two places loads both of them.
+
+        Covers ``try``/``except ImportError`` re-exports, two wildcard re-exports, a
+        base class imported either way, and a checkout module name bound to one of
+        two packages. The edit adds a reference that needs one more dependency
+        module, so the overlay has to load the same files as a fresh open. Every
+        answer is "unknown": codalu doesn't decide which branch ran, and it doesn't
+        expand the checkout's wildcard import, which is a gap of ``app.py``.
+        """
+        targets = [
+            "alt.a.Base.save",
+            "alt.b.Base.save",
+            "stars.readers.Reader.read",
+            "stars.writers.Writer.write",
+            "typed.fast.Mixin.send",
+            "typed.slow.Mixin.send",
+        ]
+        r = self.project_scenario(
+            "python/conditional_dependency_reexports",
+            targets,
+            gaps={"app.py": "unresolved wildcard import"},
+        )
+        for target, callers in {
+            "alt.a.Base.save": {"app.keep": "unknown", "app.again": "unknown"},
+            "alt.b.Base.save": {"app.keep": "unknown", "app.again": "unknown"},
+            "stars.readers.Reader.read": {"app.copy": "unknown"},
+            "stars.writers.Writer.write": {"app.copy": "unknown"},
+            "typed.fast.Mixin.send": {"app.notify": "unknown"},
+            "typed.slow.Mixin.send": {"app.notify": "unknown"},
+        }.items():
+            self.assertEqual(r.answers(target, kind="call"), callers, target)
+        with Worker(BINARY) as w:
+            deps = SCENARIOS / "python/conditional_dependency_reexports/deps"
+            view = w.call("open", root=str(self.root), search_roots=[str(deps)])
+            # app, local, and every dependency file but `alt/unused.py`.
+            self.assertEqual(view["files"], 12)
+            sites = w.call("impact", view=view["view"], targets=["alt.extra.Extra.run"])["sites"]
+            self.assertEqual(
+                [(s["owner"], s["answer"]) for s in sites], [("local.start", "unknown")]
+            )
+
+    def test_module_global_behind_factories(self):
+        """Unannotated factories and module globals that lead to each other in any order.
+
+        `a.MODEL` is a global, `b.get` returns it, `d.SECOND` holds what `b.get` returned and
+        `aa.again` returns that. `late.fill` assigns the same to a global of its module. The
+        callers are in files that name neither the class nor `a.MODEL`. They reach the globals as an
+        attribute of the module, by an import, and by an import that another module passes on.
+        `a.OTHER` holds an object of another class, so its callers are not reported.
+        """
+        target = "a.Net.forward"
+        r = self.project_scenario("python/module_global_behind_factories", [target])
+        for old in (True, False):
+            self.assertEqual(
+                sorted(
+                    (s["owner"], s["expression"], s["answer"]) for s in r.sites(target, old=old)
+                ),
+                [
+                    ("a", "Net", "reaches"),
+                    ("c.use", "get()", "unknown"),
+                    ("d_use.use_imported", "SECOND", "unknown"),
+                    ("e.use_again", "chain.again()", "unknown"),
+                    ("hub_use.use_filled", "LATE", "unknown"),
+                    ("hub_use.use_renamed", "model", "unknown"),
+                    ("late_use.use_late", "late.LATE", "unknown"),
+                ],
+            )
+
+    def test_initializers_of_globals_behind_factories(self):
+        """A global of unknown type may hold a module when its initializer names a source of one.
+
+        Every global has a name of its own and one file that calls it, so no global makes the
+        file of another one relevant. The globals are plain numbers before the edit. The calls
+        inside the initializers are left out of the comparison.
+        """
+        statements = {
+            "{} = get().eval()": "",
+            "{} = get().to('cuda')": "",
+            "{} = torch.compile(get())": "",
+            "{} = get() if __debug__ else None": "",
+            "{} = None or get()": "",
+            "{} = [get()]": "[0]",
+            "{} = {{'a': get()}}": "['a']",
+            "{}: Any = get()": "",
+            "{}: t.Any = get()": "",
+            "{} = MODEL.eval()": "",
+            "{} = MODEL if __debug__ else None": "",
+            "with get() as {}: pass": "",
+        }
+        known = ["{} = 2", "{}: int = len(str(get()))", "{} = OTHER", "{}: Other = get_other()"]
+        header = (
+            "import typing as t\nfrom typing import Any\nimport torch\n"
+            "from a import MODEL, OTHER, Other\nfrom b import get, get_other\n"
+        )
+        before = {
+            "a.py": (
+                "import torch.nn as nn\n\n\nclass Net(nn.Module):\n"
+                "    def forward(self, x):\n        return x\n\n\n"
+                "class Other:\n    def __call__(self, x):\n        return x\n\n\n"
+                "MODEL = Net()\nOTHER = Other()\n"
+            ),
+            "b.py": (
+                "from a import MODEL, OTHER\n\n\ndef get():\n    return MODEL\n\n\n"
+                "def get_other():\n    return OTHER\n"
+            ),
+        }
+        edits, expected = {}, []
+        for i, (statement, index) in enumerate([*statements.items(), *((k, "") for k in known)]):
+            name = f"G{i}"
+            before[f"m{i}.py"] = f"{header}{name} = 1\n"
+            edits[f"m{i}.py"] = f"{header}{statement.format(name)}\n"
+            before[f"use{i}.py"] = (
+                f"import m{i}\nfrom m{i} import {name} as g\n\n\n"
+                f"def attribute(x):\n    return m{i}.{name}{index}(x)\n\n\n"
+                f"def imported(x):\n    return g{index}(x)\n"
+            )
+            if statement in statements:
+                expected += [
+                    (f"use{i}.attribute", f"m{i}.{name}{index}", "unknown"),
+                    (f"use{i}.imported", f"g{index}", "unknown"),
+                ]
+        deps = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        copy_scenario("python/module_global_behind_factories/deps", deps)
+        target = "a.Net.forward"
+        r = self.compare(before, edits, [target], settings={"search_roots": [str(deps)]})
+        for old, sites in ((True, []), (False, sorted(expected))):
+            self.assertEqual(
+                sorted(
+                    (s["owner"], s["expression"], s["answer"])
+                    for s in r.sites(target, old=old)
+                    if s["path"].startswith("use")
+                ),
+                sites,
+            )

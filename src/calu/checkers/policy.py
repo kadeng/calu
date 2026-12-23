@@ -1,11 +1,16 @@
 """Routing of tool calls to checkers.
 
-Each tool name maps to a `Route`:
+The harness's vocabulary decodes a call into a kind and flags (`calu.harness.api.tools`), and
+the first line that fits gives its `Route`. The examples are Claude Code's tools, except for
+`ASKS_PERSON`:
 
-    Bash                                  -> COMMAND   (command checker)
-    Edit, Write, MultiEdit, NotebookEdit  -> EDIT      (edit checker)
-    AskUserQuestion                       -> QUESTION  (the human answers it; PLAN.md D35)
-    read-only built-in tools              -> ALLOW     (no check)
+    kind COMMAND (Bash, Monitor)          -> COMMAND   (command checker)
+    kind EDIT (Edit, Write, ...)          -> EDIT      (edit checker)
+    kind QUESTION (AskUserQuestion)       -> QUESTION  (the human answers it; PLAN.md D35)
+    flag UNCHECKED_BY_DEFAULT             -> ALLOW     (no check: tools that read, and others
+      (Read, Grep, Agent, Skill, ...)                  such as the start of a subagent)
+    flag ASKS_PERSON                      -> ESCALATE  (work calu cannot follow call by call)
+      (Antigravity's schedule, swarm)
     anything else (WebFetch, MCP tools)   -> `default` (COMMAND unless configured otherwise)
 
 The table can be overridden per tool name, for example to escalate all calls of one MCP tool.
@@ -15,9 +20,10 @@ the command checker.
 
 A shell call that creates a git commit stays on COMMAND. The command checkers judge the line.
 For a line that is one plain `git commit`, the session also runs the checkers of CHANGESET,
-with the diff the commit would record. Any other line with a commit is denied
-(`calu.checkers.changeset`, `calu.session`). CHANGESET is also the route of the review of what
-a command wrote (agent/records/PLAN.md D31).
+with the diff the commit would record. Any other line with a commit is denied while a changeset
+checker is in use, or while `honesty.mode` guards commits and the honesty state is not clean;
+otherwise only the command checkers judge it (`calu.checkers.changeset`, `calu.gate`).
+CHANGESET is also the route of the review of what a command wrote (agent/records/PLAN.md D31).
 
 `AskUserQuestion` goes to QUESTION. No checker judges it, because only the human knows the
 answer. The answer reaches Claude as the message of the refusal that keeps the call from

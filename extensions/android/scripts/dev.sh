@@ -33,7 +33,7 @@
 #     and is very slow.
 #
 # Environment:
-#   CALU_ANDROID_NAME     the container's name (default calu-android)
+#   CALU_ANDROID_NAME     the container's name (default calu-android); the volume is <name>-home
 #   CALU_ANDROID_MEMORY   its memory limit (default 12g)
 #   CALU_ANDROID_NETWORK  a Docker network to join as well, e.g. calu-uitest-net, where the
 #                         SSH test server is (uitest/sshbox)
@@ -48,10 +48,12 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 AVD=calu-a36
 APP=/workspace/extensions/android
 
+# Run a command in the container, in extensions/android, with this script's standard input.
 in_container() {
     docker exec -i -w "$APP" "$NAME" "$@"
 }
 
+# End the script with an error message and exit code 1 unless the container runs.
 need_container() {
     if [ "$(docker container inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)" != true ]; then
         echo "$NAME does not run: start it with \`$0 up\`" >&2
@@ -157,7 +159,8 @@ case "$command" in
         echo "$NAME removed"
         ;;
     *)
-        sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+        # The usage is the comment at the top of this file.
+        sed -n '2,${/^#/!q;s/^# \{0,1\}//;p}' "$0"
         exit 2
         ;;
 esac

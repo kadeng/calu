@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.concurrent.ConcurrentHashMap
@@ -89,7 +88,8 @@ class RpcClient(private val writeLine: suspend (String) -> Unit) {
 
     /**
      * Take one line the bridge wrote: an answer completes its request, a notification goes to
-     * [events]. A line that is no JSON-RPC message is ignored. A notification that finds
+     * [events]. A line that is no JSON-RPC message is ignored. An answer whose error is no
+     * object fails its request as an unknown error (code -32603). A notification that finds
      * [EVENT_BUFFER] others unread closes the connection ([close]), because a chat that
      * skipped an event of its session would show a wrong transcript; the caller connects
      * again and reads the session's state anew. After a close, by this or by [close], every
@@ -116,7 +116,7 @@ class RpcClient(private val writeLine: suspend (String) -> Unit) {
         val waiting = id?.let { pending[it] } ?: return
         val error = message["error"]
         if (error != null && error !is JsonNull) {
-            val fields = error.jsonObject
+            val fields = error as? JsonObject ?: JsonObject(emptyMap())
             val code = (fields["code"] as? JsonPrimitive)?.intOrNull ?: -32603
             val text = (fields["message"] as? JsonPrimitive)?.content ?: "unknown error"
             waiting.completeExceptionally(RpcError(code, text))

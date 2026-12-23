@@ -1,4 +1,17 @@
-"""Record the hooks of the scratch codex home as trusted: their current hashes go into its config.toml."""
+"""Write the config.toml of the scratch codex home anew, with its hooks recorded as trusted.
+
+    python3 trust_codex_hooks.py [TOML]
+
+The scratch codex home is the directory `chome` beside this script; it has to exist. Its
+config.toml is **overwritten** with a fixed model and effort, the text TOML and the current
+hashes of the hooks. The hashes come from Codex itself: the script runs codex_probe1.py with
+that home for the project `proj1` beside this script, and reads them from the probe's log
+`trust.log`, which it also overwrites.
+
+It prints the event and the matcher of each hook recorded. A failure of the probe is not
+reported: an empty list means that no hook was recorded. If the probe takes longer than 90 s,
+the script fails and leaves a config.toml without hashes.
+"""
 
 import json
 import os

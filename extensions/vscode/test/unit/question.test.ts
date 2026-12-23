@@ -160,6 +160,46 @@ describe('linkPlaces', () => {
     const text = ['```python', 'open("src/a.py:1")', '```', '`cat src/a.py:3`, [src/a.py:4](x), docs/x.md:2'].join('\n');
     expect(linkPlaces(text, link)).toBe(text);
   });
+
+  it('leaves a reference anywhere inside a link alone', () => {
+    for (const text of [
+      '[see src/a.py:4](x)',
+      '[see `src/a.py` here](x)',
+      '[`src/a.py:4`](x)',
+      '[a[0] in src/a.py:4](x_(y))',
+      '[the parser](src/a.py:4)',
+      '[src/a.py:4][1]',
+      '`f[src/a.py:4](x)`',
+      // Brackets in a code span of the link's text, and brackets nested deeper than one level.
+      '[`cache[key[0]]`](src/a.py:12)',
+      '[`cache[key[0]]` in src/a.py:4](x)',
+      '[`list[`](src/a.py:4)',
+      '[cache[key[0]]](src/a.py:12)',
+      '[cache[key[0]]](<src/a.py:12>)',
+      // The link's text goes over two lines.
+      '[the reader of\nthe file](src/a.py:12)',
+      '[src/a.py:4 and\nits tests](x)',
+      '[the reader in `src/a.py` of\nthe file](src/a.py:12)',
+    ]) {
+      expect(linkPlaces(text, link), text).toBe(text);
+    }
+  });
+
+  it('links a reference in ordinary parentheses or brackets, also beside a link', () => {
+    const place = '[src/a.py:12](file:///w/src/a.py#L12)';
+    expect(linkPlaces('see (src/a.py:12) and [see src/a.py:4](x)', link)).toBe(`see (${place}) and [see src/a.py:4](x)`);
+    expect(linkPlaces('[src/a.py:12] and [note] (src/a.py:12)', link)).toBe(`[${place}] and [note] (${place})`);
+    expect(linkPlaces('[cache[key[0]]](src/a.py:4), src/a.py:12', link)).toBe(`[cache[key[0]]](src/a.py:4), ${place}`);
+    expect(linkPlaces('[the\nfile](src/a.py:4) (src/a.py:12)', link)).toBe(`[the\nfile](src/a.py:4) (${place})`);
+  });
+
+  it('keeps a code block closed only by a fence that matches the opening one', () => {
+    const nested = (outer: string, inner: string): string => [outer, inner, 'src/a.py:1', inner, 'src/a.py:2', outer].join('\n');
+    for (const text of [nested('````', '```'), nested('~~~', '```'), nested('```', '```py')]) {
+      expect(linkPlaces(text, link), text).toBe(text);
+      expect(linkPlaces(`${text}\nsrc/a.py:3`, link), text).toBe(`${text}\n[src/a.py:3](file:///w/src/a.py#L3)`);
+    }
+  });
 });
 
 describe('symbolColumn', () => {

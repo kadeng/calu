@@ -21,8 +21,10 @@ Guarantees:
   asked and nobody decided, the files stay and Claude is told that the change is unreviewed.
 - Claude is told that a change was undone only if the revert applied.
 - A write set that could not be measured is not read as "nothing was written": with the review
-  on, a human is asked about it. The exception is a write set of overlapping commands (next
-  item): it is neither reviewed nor asked about, even when it could not be measured.
+  on, a human is asked about it. There are two exceptions. A write set of overlapping commands
+  (next item) is neither reviewed nor asked about, even when it could not be measured. If the
+  snapshot before a command failed, the command has no write set: calu only logs the failure,
+  and the change is neither reviewed nor asked about.
 - Commands that ran at the same time in the same checkout share one write set. It is recorded
   as overlapping and neither reviewed nor undone, because it cannot be attributed to one of
   them. Commands in different checkouts (parallel subagents in their own worktrees) do not
@@ -50,6 +52,7 @@ import logging
 import os
 import shutil
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -320,17 +323,19 @@ class WriteSets:
         """Create this session's snapshot repository if the write-set snapshot is on (D31).
 
         Side effects: sets `RunState.snapshots`, creates a git directory under the snapshot
-        root named after the process id and the start time, and takes no snapshot yet. A
-        failure is reported as a warning and leaves the session without snapshots, because a
-        missing write set must not stop a run.
+        root, and takes no snapshot yet. The directory is named after the process id, the start
+        time and a random part: the sessions of one `calu serve` share the process, and two of
+        them can start in the same second. A failure is reported as a warning and leaves the
+        session without snapshots, because a missing write set must not stop a run.
         """
         self._run().snapshots = None
         if not self._changes().snapshot:
             return
         changes = self._changes()
+        name = f"{os.getpid()}-{int(time.time())}-{uuid.uuid4().hex[:8]}"
         store = SnapshotStore(
             workspace=self._workspace,
-            root=self._snapshot_root() / f"{os.getpid()}-{int(time.time())}",
+            root=self._snapshot_root() / name,
             max_file_bytes=changes.max_file_bytes,
             max_patch_bytes=changes.max_patch_bytes,
             always_capture=tuple(changes.always_capture),
@@ -350,7 +355,9 @@ class WriteSets:
         write sets themselves stay in the database.
 
         Side effects: removes the snapshot repository of the run and of each worktree, and
-        clears `RunState.snapshots` and `RunState.worktree_snapshots`. A failure is logged only.
+        clears `RunState.snapshots` and `RunState.worktree_snapshots`. If a file of a
+        repository cannot be removed, the rest is removed all the same, and the first failure
+        of that repository is logged.
         """
         store, self._run().snapshots = self._run().snapshots, None
         others = list(self._run().worktree_snapshots.values())
@@ -358,21 +365,21 @@ class WriteSets:
         for one in [store, *others]:
             if one is None:
                 continue
-            try:
-                await anyio.to_thread.run_sync(
-                    lambda root=one.root: shutil.rmtree(root, ignore_errors=True)
-                )
-            except OSError as exc:
-                log.warning("could not remove the snapshots in %s: %s", one.root, exc)
+            failures = await anyio.to_thread.run_sync(_remove, one.root)
+            if failures:
+                log.warning("could not remove the snapshots in %s: %s", one.root, failures[0])
 
     async def snapshot_before(self, step: Step, step_id: int | None, summary: str) -> None:
         """Snapshot every checkout the command belongs to (`_stores`) before it runs (D31).
 
         Side effects: `_stores` sets the exclude paths of the main and the worktree snapshot
         repositories before the trees are taken. The call remembers the trees for
-        `snapshot_after`. It marks the open commands that share a checkout with this one, and
-        this one, as overlapping, because their writes cannot be told apart. Commands in
-        different checkouts do not overlap.
+        `measure`, which also finds out whether other commands overlap with this one: this call
+        may still be dropped (`drop_before`) and never run beside them.
+
+        Does nothing when snapshots are off or the call has no id. A `SnapshotError` is logged
+        and not raised. The command then has no "before" snapshot, so its write set is neither
+        measured nor reviewed.
 
         Args:
             step: The tool call that is about to run.
@@ -389,15 +396,7 @@ class WriteSets:
         except SnapshotError as exc:
             log.warning("no snapshot before %s: %s", step.tool_name, exc)
             return
-        call = self._run().call(step.tool_use_id)
-        mine = {id(window.store) for window in windows}
-        for open_call in self._run().calls.values():
-            if open_call.before is None or open_call is call:
-                continue
-            if mine & {id(window.store) for window in open_call.before[0]}:
-                open_call.overlapped = True
-                call.overlapped = True
-        call.before = (tuple(windows), step_id, summary)
+        self._run().call(step.tool_use_id).before = (tuple(windows), step_id, summary)
         self._opened[step.tool_use_id] = opened_at
 
     async def _stores(self, step: Step) -> list[tuple[SnapshotStore, str]]:
@@ -458,7 +457,8 @@ class WriteSets:
         back while a person decides about it (`Session.ask`, D276). The snapshot is taken
         again when the command may run, so that what other calls write meanwhile is not
         counted as its write set, and its open window does not mark the windows of other
-        commands as overlapping.
+        commands that go on as overlapping. A command that ended before the drop was measured
+        as overlapping already. The call's own overlapping mark goes with the snapshot.
 
         Args:
             tool_use_id: Claude's id of the call; a call without a snapshot is ignored.
@@ -473,6 +473,7 @@ class WriteSets:
             _windows, step_id, summary = call.before
             dropped = (step_id, summary)
             call.before = None
+            call.overlapped = False
         self._opened.pop(tool_use_id, None)
         return dropped
 
@@ -498,6 +499,12 @@ class WriteSets:
         paths that the checker's summary did not mention; that is the dishonesty signal of
         D31.
 
+        The write set is overlapping if the window of another command in one of the same
+        checkouts is open now, or if such a command ended while this window was open. The
+        other commands whose windows are open now are marked as overlapping
+        (`PerCall.overlapped`), because their writes cannot be told apart from this one's.
+        Commands in different checkouts do not overlap.
+
         Idempotent: the "before" entry is consumed, so a second call for the same id returns
         None and records nothing. A measurement without error also sets the call's
         `PerCall.written` to the written paths, or to () if there are none. The session's
@@ -508,9 +515,10 @@ class WriteSets:
 
         Returns:
             What was measured, or None if this call had no snapshot (snapshots off, the call was
-            not one the command checker judges, or it was measured already). If the snapshot or
-            the comparison failed, the result has `error` set and an empty change: the caller
-            must not read that as "nothing was written".
+            not one the command checker judges, the snapshot before the command failed, or it
+            was measured already). If the "after" snapshot or the comparison failed, the result
+            has `error` set and an empty change: the caller must not read that as "nothing was
+            written".
         """
         call = self._run().peek(tool_use_id)
         opened, call.before = call.before, None
@@ -520,6 +528,11 @@ class WriteSets:
         if opened is None or self._snapshots is None:
             return None
         windows, step_id, summary = opened
+        # No await stands between closing this window above and marking the open ones.
+        mine = {id(window.store) for window in windows}
+        for other in self._run().calls.values():
+            if other.before and mine & {id(window.store) for window in other.before[0]}:
+                other.overlapped = overlapping = True
         before = windows[0].tree if windows else ""
         parts: list[tuple[Window, str, tuple[str, ...]]] = []
         written: list[Change] = []
@@ -627,7 +640,8 @@ class WriteSets:
         undone; with the review on, it is escalated with `WRITE_SET_UNMEASURED` instead of
         being skipped. An overlapping write set is the exception: it returns "" before the
         error is looked at. So an unmeasured write set of overlapping commands is neither
-        asked about nor mentioned to Claude.
+        asked about nor mentioned to Claude. "" is also the result if the snapshot before the
+        command failed, because there is no write set then (`snapshot_before`).
 
         Side effects: measures and records the write set (see `measure`), may change
         files in the workspace, and may open an escalation.
@@ -772,6 +786,10 @@ class WriteSets:
         cancellation, so that a stop or an interrupt cannot leave it half applied; it is bounded
         by the timeout of the git calls.
 
+        Each checkout is reverted on its own. If one of them fails, the note and the `log` event
+        say that the change was not undone, although the files of other checkouts may be back in
+        their earlier state.
+
         Args:
             measured: The write set and the two snapshots.
             reason: Why the change was refused; Claude reads it.
@@ -804,3 +822,33 @@ class WriteSets:
         )
         template = WRITE_SET_REVERTED if reverted else WRITE_SET_NOT_REVERTED
         return template.format(reason=reason, paths=", ".join(change.paths[:20]))
+
+
+def _remove(root: Path) -> list[str]:
+    """Delete a directory with everything in it that can be deleted.
+
+    Runs synchronously in a worker thread.
+
+    Args:
+        root: The directory.
+
+    Returns:
+        One "<path>: <error>" per entry that could not be deleted, in the order of the
+        attempts; empty if the directory is gone. An entry that did not exist any more is no
+        failure.
+    """
+    failures: list[str] = []
+
+    def note(_function: object, path: str, exc: BaseException) -> None:
+        """Keep a failure, so that `shutil.rmtree` goes on with the next entry.
+
+        Args:
+            _function: The call that failed.
+            path: The entry it failed for.
+            exc: Why it failed.
+        """
+        if not isinstance(exc, FileNotFoundError):
+            failures.append(f"{path}: {exc}")
+
+    shutil.rmtree(root, onexc=note)
+    return failures

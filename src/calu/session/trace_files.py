@@ -148,9 +148,9 @@ def _start_traces(
 ) -> None:
     """Start the trace file of this run if `traces.enabled` is on; never raises.
 
-    Side effects: closes a writer that `self.traces` still holds, in a task of `tg`. That
+    Side effects: closes a writer that `session.traces` still holds, in a task of `tg`. That
     writes what it has queued and a last line ("The session ended.") to its file, whether
-    or not traces are on now. Then it sets `self.traces` and starts the writer's task in
+    or not traces are on now. Then it sets `session.traces` and starts the writer's task in
     `tg`, which creates the file `<traces.directory>/<UTC date>/<user>/session_NNN.md`
     (in the default `traces.layout` and `traces.file_names`) with this process's file
     access (as root, that of the session's user, D206). With `traces.redact` on, it sets up

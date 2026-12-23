@@ -2,8 +2,8 @@
 
 Each scenario writes synthetic Rust files to a temporary directory and runs
 four local ``codalu`` workers without compiling or executing fixture code.
-The std examples use Rust's own interfaces; third-party examples define the
-part of each API the caller needs in local modules so every project stands alone.
+The examples use only the standard library and items the project defines itself,
+so every project stands alone.
 """
 
 from test_rust_programs import RustProgram

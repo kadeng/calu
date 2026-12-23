@@ -74,7 +74,7 @@ def entries(path: Path) -> list[Installed]:
         path: The registry file.
 
     Returns:
-        The entries, in the order they were first recorded; empty when the file is missing.
+        The entries, in the order they were last recorded; empty when the file is missing.
 
     Raises:
         RegistryError: If the file cannot be read or parsed, is not owned by this process's

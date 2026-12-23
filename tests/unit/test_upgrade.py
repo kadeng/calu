@@ -480,3 +480,94 @@ def test_clear_stale_commands_removes_calus_links_only(tmp_path: Path) -> None:
     refused = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=False)
     assert refused.returncode != 0
     assert "calu-claude" in refused.stderr and foreign.exists()
+
+
+def finish_with_install_sh(
+    tmp_path: Path, bin_dir: Path | str, path: str = "", root: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Run `say_next` and `offer_setup` of `install.sh`, with yes as the answer to its question.
+
+    Side effects: writes below `tmp_path` a `uv` that names `bin_dir` as the directory of its
+    commands, and runs bash with `tmp_path/home` as HOME.
+
+    Args:
+        tmp_path: The test's directory.
+        bin_dir: What `uv tool dir --bin` answers.
+        path: A directory to have on the PATH as well.
+        root: Whether the script takes itself for root, with `tmp_path/root_bin` as ROOT_BIN.
+
+    Returns:
+        The finished bash process.
+    """
+    uv = tmp_path / "uv"
+    uv.write_text(f'#!/bin/sh\n[ "$*" = "tool dir --bin" ] && echo "{bin_dir}"\n')
+    uv.chmod(0o755)
+    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
+    # The terminal is a file with the answer yes, so that the offered `calu setup` runs.
+    (tmp_path / "tty").write_text("y\n")
+    functions = functions.replace("</dev/tty", f'<"{tmp_path}/tty"')
+    functions = functions.replace(">/dev/tty", ">/dev/null")
+    setup = [f'UV="{uv}"', f"is_root() {{ {'true' if root else 'false'}; }}"]
+    setup.append(f'ROOT_BIN="{tmp_path / "root_bin"}"')
+    return subprocess.run(
+        ["bash", "-c", "\n".join([functions, *setup, "say_next", "offer_setup"])],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"HOME": str(tmp_path / "home"), "PATH": f"{path}:/usr/bin:/bin"},
+    )
+
+
+def write_calu(directory: Path, version: str) -> None:
+    """Write a `calu` that says its version, and with `setup` that it set something up."""
+    directory.mkdir(parents=True)
+    calu = directory / "calu"
+    calu.write_text(f'#!/bin/sh\n[ "$1" = setup ] && echo "setup of {version}" || echo {version}\n')
+    calu.chmod(0o755)
+
+
+def test_the_installer_ends_with_the_calu_where_uv_put_it(tmp_path: Path) -> None:
+    """With UV_TOOL_BIN_DIR or XDG_BIN_HOME uv puts the command elsewhere than `~/.local/bin`.
+    An old calu there is neither reported nor run. The PATH hint names uv's directory, and
+    goes away when that is on the PATH. As root the command is in ROOT_BIN."""
+    elsewhere = tmp_path / "home" / "bin"
+    write_calu(elsewhere, "new")
+    write_calu(tmp_path / "home" / ".local" / "bin", "old")
+    done = finish_with_install_sh(tmp_path, elsewhere)
+    assert done.returncode == 0, done.stderr
+    assert "done: new\n" in done.stderr and done.stdout == "setup of new\n"
+    assert f"add {elsewhere} to your PATH" in done.stderr
+    done = finish_with_install_sh(tmp_path, elsewhere, path=str(elsewhere))
+    assert "done: new\n" in done.stderr and "to your PATH" not in done.stderr
+
+    write_calu(tmp_path / "root_bin", "other")
+    done = finish_with_install_sh(tmp_path, elsewhere, root=True)
+    assert "done: other\n" in done.stderr and done.stdout == "setup of other\n"
+
+    missing = finish_with_install_sh(tmp_path, tmp_path / "empty")
+    assert missing.returncode == 1
+    assert f"{tmp_path / 'empty'}/calu is missing" in missing.stderr
+
+
+def test_the_path_hint_knows_other_spellings_of_uvs_directory(tmp_path: Path) -> None:
+    """uv answers `$XDG_DATA_HOME/../bin` as it stands, and keeps a trailing slash. The hint does
+    not come while that directory is on the PATH, also through a link, and else names it plainly.
+    With a linked data directory `..` leads to the directory above the link's target, so
+    `~/.local/bin` is another one then."""
+    local = tmp_path / "home" / ".local"
+    write_calu(local / "bin", "new")
+    (local / "share").mkdir()
+    (tmp_path / "link").symlink_to(local / "bin")
+    for answer in (f"{local}/share/../bin", f"{local}/bin/"):
+        for path in (f"{local}/bin", f"{local}/bin/", f"{tmp_path}/link"):
+            done = finish_with_install_sh(tmp_path, answer, path=path)
+            assert "done: new\n" in done.stderr and "to your PATH" not in done.stderr, answer
+        done = finish_with_install_sh(tmp_path, answer, path=f"{local}/share")
+        assert f"add {local}/bin to your PATH" in done.stderr
+
+    write_calu(tmp_path / "data" / "bin", "linked")
+    (tmp_path / "data" / "share").mkdir()
+    (local / "linked").symlink_to(tmp_path / "data" / "share")
+    done = finish_with_install_sh(tmp_path, f"{local}/linked/../bin", path=f"{local}/bin")
+    assert "done: linked\n" in done.stderr
+    assert f"add {tmp_path}/data/bin to your PATH" in done.stderr

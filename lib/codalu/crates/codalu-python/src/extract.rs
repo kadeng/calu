@@ -21,7 +21,9 @@ use ruff_python_ast::{
     self as ast, Expr, ExprContext, Pattern, Stmt,
     visitor::{self, Visitor},
 };
-use ruff_python_parser::{ParseOptions, parse_unchecked};
+use ruff_python_parser::{
+    ParseOptions, parse_expression, parse_parenthesized_expression_range, parse_unchecked,
+};
 use ruff_text_size::Ranged;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,6 +68,7 @@ pub fn extract(text: &str, stub: bool) -> Facts {
         bound_vars: vec![BTreeSet::new()],
         non_import_locals: vec![BTreeSet::new()],
         scanned_imports: vec![BTreeMap::new()],
+        annotated: BTreeSet::new(),
     };
     if let ast::Mod::Module(m) = parsed.syntax() {
         v.body(&m.body);
@@ -438,7 +441,7 @@ enum DecoratorRole {
 /// Mutable traversal state for extracting [`Facts`] from a single decoded file.
 ///
 /// Every nested declaration or expression scope must restore `scope`, `owner`,
-/// `local`, and the scope stacks before returning so sibling statements see the
+/// `local_stack`, and the scope stacks before returning so sibling statements see the
 /// enclosing context. Nothing here evaluates Python or reads imported modules.
 struct Collector<'s> {
     /// Decoded UTF-8 source buffer for slicing exact AST spans.
@@ -463,6 +466,9 @@ struct Collector<'s> {
     non_import_locals: Vec<BTreeSet<String>>,
     /// Per-unit pre-scanned import destinations matching `scope_stack`.
     scanned_imports: Vec<BTreeMap<String, Vec<String>>>,
+    /// Keys of `f.types` whose type is a written annotation or a parameter's type, as
+    /// opposed to one inferred from an assigned value.
+    annotated: BTreeSet<String>,
 }
 
 impl<'s> Collector<'s> {
@@ -1040,8 +1046,12 @@ impl<'s> Collector<'s> {
     ///
     /// Functions and methods become both the new `scope` and the new `owner`,
     /// and their parameters are inserted into `self.f.types` after
-    /// `self.f.define` so they attach to the finalized name (which may have been
-    /// disambiguated for property accessors or overloads). Classes update only
+    /// `self.f.define` so they attach to the finalized name. That name has a
+    /// `#2`, `#3`, ... suffix when an earlier declaration has the same name, such
+    /// as a property getter or a conditional definition; an overload set is
+    /// merged into one unit and gets no suffix for it. The bounds of inline type
+    /// parameters are recorded under that name for the same reason: two
+    /// conditional definitions of one name keep their own bounds. Classes update only
     /// `scope`, keeping `owner` at the enclosing unit because class-body
     /// statements execute during class creation. Panics if `stmt` or `body`
     /// offsets are not valid UTF-8 boundaries in `self.text`.
@@ -1049,8 +1059,15 @@ impl<'s> Collector<'s> {
     /// Args:
     /// - `stmt`: Complete `class` or `def` statement, including decorators and body.
     /// - `unit`: Provisional unit carrying local name, kind, decorators, and type evidence.
+    /// - `type_params`: Inline type parameter list of the declaration, if present.
     /// - `body`: Statements forming the declaration's body suite.
-    fn enter(&mut self, stmt: &Stmt, mut unit: Unit, body: &[Stmt]) {
+    fn enter(
+        &mut self,
+        stmt: &Stmt,
+        mut unit: Unit,
+        type_params: Option<&ast::TypeParams>,
+        body: &[Stmt],
+    ) {
         let parent = (self.scope, self.owner);
         unit.start = stmt.start().to_u32();
         unit.end = stmt.end().to_u32();
@@ -1060,15 +1077,17 @@ impl<'s> Collector<'s> {
             .to_owned();
         let class = unit.kind == "class";
         self.scope = self.f.define(unit, self.text);
+        let name = self.f.units[self.scope].name.clone();
+        self.type_params(&name, type_params);
         if !class {
             self.owner = self.scope;
-            // Insert parameter types after `define` so property accessors and
-            // overloads use their finalized disambiguated unit name.
+            // Insert parameter types after `define` so a repeated declaration, such
+            // as a property setter, uses its finalized name with the `#N` suffix.
             let unit = &self.f.units[self.scope];
             for (param, ty) in &unit.params {
-                self.f
-                    .types
-                    .insert(join(&unit.name, param), vec![ty.clone()]);
+                let key = join(&name, param);
+                self.annotated.insert(key.clone());
+                self.f.types.insert(key, vec![ty.clone()]);
             }
         }
         self.scope_stack.push(self.scope);
@@ -1094,7 +1113,7 @@ impl<'s> Collector<'s> {
     /// `"?"`; `ParamSpec` and `TypeVarTuple` parameters are skipped.
     ///
     /// Args:
-    /// - `name`: File-local qualified name of the generic declaration.
+    /// - `name`: Finalized file-local qualified name of the generic declaration.
     /// - `params`: Inline type parameter list, if present.
     fn type_params(&mut self, name: &str, params: Option<&ast::TypeParams>) {
         for param in params.into_iter().flatten() {
@@ -1121,11 +1140,12 @@ impl<'s> Collector<'s> {
     /// `[a, b] = expr`, `*head, last = expr`, `self.a, self.b = expr`) to a deferred
     /// expression or exact literal sequence element.
     ///
-    /// When the RHS is a spread-free tuple or list literal, elements match up by
-    /// exact index (including before and after a single `*rest`). Otherwise, elements
-    /// before `*rest` use `#i`, `*rest` binds `[{value}#iter]`, and trailing elements
-    /// after `*rest` bind `{value}#iter` so an unknown iterable length never shifts
-    /// indices or falsely rules out the true slot type.
+    /// When the RHS is a spread-free tuple or list literal whose length fits the
+    /// targets, elements match up by exact index (including before and after a
+    /// single `*rest`). Otherwise, elements before `*rest` use `#i`, `*rest` binds
+    /// `[{value}#iter]`, and trailing elements after `*rest` bind `{value}#iter` so
+    /// an unknown iterable length never shifts indices or falsely rules out the
+    /// true slot type.
     ///
     /// Args:
     /// - `dest`: Target expression (name, attribute, starred, tuple, or list).
@@ -1146,12 +1166,18 @@ impl<'s> Collector<'s> {
         }
     }
     /// Unpack a sequence target (`Tuple` or `List` elements) against `value_expr` or
-    /// `value_str`, preserving exact indices around at most one `Expr::Starred`.
+    /// `value_str`, with at most one `Expr::Starred` among the targets.
+    ///
+    /// Targets before and after the star match elements by exact index only when
+    /// `value_expr` is a spread-free tuple or list literal whose length fits the
+    /// targets. Otherwise `value_str` is projected: `#i` for targets before the star
+    /// (or for all targets without a star), `[{value_str}#iter]` for the starred
+    /// target, and `#iter` for targets after it.
     ///
     /// Args:
     /// - `elts`: Target elements in source order.
     /// - `value_expr`: Optional RHS expression for exact literal tuple/list matching.
-    /// - `value_str`: Deferred expression string used when `value_expr` is not a literal sequence.
+    /// - `value_str`: Deferred expression string to project when `value_expr` does not match by index.
     fn unpack_seq(&mut self, elts: &[Expr], value_expr: Option<&Expr>, value_str: &str) {
         let star_pos = elts.iter().position(|e| matches!(e, Expr::Starred(_)));
         let rhs_elts = match value_expr {
@@ -1518,24 +1544,27 @@ impl<'s> Collector<'s> {
     ///
     /// Handles several special Python patterns:
     /// - PEP 613 `: TypeAlias = ...` declarations record `type_aliases` without
-    ///   emitting a bogus `type_claim` or `TypeAlias` variable type.
+    ///   emitting a bogus `type_claim` or `TypeAlias` variable type. A name,
+    ///   attribute, or subscript value is also stored as a deferred value binding.
     /// - Sequence targets (`Tuple` and `List`) delegate to [`Self::unpack`].
     /// - `self.<field>` and `@classmethod` `cls.<field>` writes bind under the
     ///   enclosing class via [`Self::enclosing_class_receiver_target`], while
-    ///   external attribute writes (`b.item = ...`) taint with `"?"` so they
-    ///   never exclusively shadow class-level attributes.
+    ///   external attribute writes (`b.item = ...`, also with an annotation or a
+    ///   `cast`) taint with `"?"` so they never exclusively shadow class-level
+    ///   attributes.
     /// - Module-level `dict` literals whose values are names or attributes are
     ///   indexed in `self.f.callback_tables` for dispatch lookup.
     /// - Resolved `TypeVar(...)` calls record `bound=` or positional constraints
-    ///   joined with `" | "` in `self.f.type_bounds` and return early.
+    ///   joined with `" | "` in `self.f.type_bounds` (`"?"` when there are
+    ///   neither) and return early.
     /// - Unannotated resolved `cast(T, x)` calls record the claimed type in
     ///   `self.f.types` and `self.f.claims` and return early.
     /// - Annotated assignments record the annotation, delegate decorated-class
     ///   fields to [`Self::constructor_field`], and emit `SiteKind::Assign` +
     ///   `claims` when an initial value exists.
-    /// - Value bindings are stored for unannotated targets and also for
-    ///   annotated calls whose callee ends with an uppercase name. Primitive
-    ///   literals map directly to `builtins.*`/`None`.
+    /// - Otherwise, value bindings are stored for unannotated targets and also
+    ///   for annotated calls whose callee's last name starts with an uppercase
+    ///   letter. Primitive literals map directly to `builtins.*`/`None`.
     /// - Module- and class-level `Name`/`Attribute` assignments record
     ///   `value_aliases`, and non-literal subscripts or PEP 604 `A | B` unions
     ///   record `type_aliases`.
@@ -1619,6 +1648,9 @@ impl<'s> Collector<'s> {
             self.f.type_bounds.insert(key, bound);
             return;
         }
+        if taint_unknown {
+            self.f.bind(key.clone(), "?".into());
+        }
         if annotation.is_none()
             && let Some(Expr::Call(call)) = value
             && self.resolves_to(&call.func, &["typing.cast", "typing_extensions.cast"])
@@ -1630,6 +1662,7 @@ impl<'s> Collector<'s> {
         }
         if let Some(a) = annotation {
             self.f.bind(key.clone(), self.src(a).into());
+            self.annotated.insert(key.clone());
             let class = &self.f.units[self.scope];
             let initial = if class.kind == "class"
                 && !class.decorators.is_empty()
@@ -1649,12 +1682,7 @@ impl<'s> Collector<'s> {
                 || matches!(value, Some(Expr::Call(call)) if self.access(call.func.as_ref()).rsplit('.').next().is_some_and(|s| s.starts_with(char::is_uppercase)))
             {
                 let literal = value.and_then(literal_type);
-                self.bind_value(
-                    key.clone(),
-                    taint_unknown && annotation.is_none(),
-                    v,
-                    literal,
-                );
+                self.bind_value(key.clone(), false, v, literal);
             }
             if !walrus
                 && self.local_stack.is_empty()
@@ -1686,8 +1714,15 @@ impl<'s> Collector<'s> {
     ///
     /// Keeps function parameter/return and local-variable annotations excluded
     /// while capturing class-level schema dependencies executed at class
-    /// definition time. Calls nested inside `Annotated[T, ...]` metadata are
-    /// walked as regular expressions.
+    /// definition time. Calls nested inside `Annotated[T, ...]` metadata and the
+    /// arguments of `Literal[...]` are values, so they are walked as regular
+    /// expressions.
+    ///
+    /// A quoted annotation (`"Inner"`, `"list[Inner]"`, `"Inner | None"`) is
+    /// parsed and walked like the unquoted form. A string that is no Python
+    /// expression, such as a description in `Annotated` metadata, names no type
+    /// and is skipped. An escaped or concatenated string has no source positions
+    /// for its parts, so it records a coverage gap with its line number.
     ///
     /// Args:
     /// - `expr`: Field annotation expression from a class-body `AnnAssign`.
@@ -1699,7 +1734,11 @@ impl<'s> Collector<'s> {
             }
             Expr::Subscript(s) => {
                 self.visit_field_annotation(&s.value);
-                self.visit_field_annotation(&s.slice);
+                if self.resolves_to(&s.value, &["typing.Literal", "typing_extensions.Literal"]) {
+                    self.visit_expr(&s.slice);
+                } else {
+                    self.visit_field_annotation(&s.slice);
+                }
             }
             Expr::BinOp(b) => {
                 self.visit_field_annotation(&b.left);
@@ -1717,13 +1756,22 @@ impl<'s> Collector<'s> {
             }
             Expr::Call(_) => self.visit_expr(expr),
             Expr::StringLiteral(s) => {
-                let raw = s.value.to_str().trim();
-                if !raw.is_empty()
-                    && raw.split('.').all(|part| {
-                        !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')
-                    })
-                {
-                    self.site(expr, SiteKind::Reference, raw, vec![]);
+                let plain = s
+                    .as_single_part_string()
+                    .filter(|part| &self.text[part.content_range()] == part.as_str());
+                if let Some(part) = plain {
+                    // Type checkers read a quoted annotation as if it were in parentheses.
+                    let quoted =
+                        parse_parenthesized_expression_range(self.text, part.content_range());
+                    if let Ok(quoted) = quoted {
+                        self.visit_field_annotation(quoted.expr());
+                    }
+                } else if parse_expression(s.value.to_str()).is_ok() {
+                    let start = expr.start().to_u32();
+                    let line = 1 + self.f.newlines.partition_point(|&n| n < start);
+                    self.f.gaps.push(format!(
+                        "escaped or concatenated Python annotation at line {line}"
+                    ));
                 }
             }
             _ => {}
@@ -1757,7 +1805,6 @@ impl<'a> Visitor<'a> for Collector<'_> {
         match s {
             Stmt::ClassDef(c) => {
                 let name = self.name(c.name.as_str());
-                self.type_params(&name, c.type_params.as_deref());
                 let mut decorators: Vec<String> = vec![];
                 for d in &c.decorator_list {
                     self.visit_decorator(d);
@@ -1811,6 +1858,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         metaclass,
                         ..Default::default()
                     },
+                    c.type_params.as_deref(),
                     &c.body,
                 );
                 return;
@@ -1852,7 +1900,6 @@ impl<'a> Visitor<'a> for Collector<'_> {
                     .or_else(|| d.parameters.args.first())
                     .map(|p| p.parameter.name.as_str());
                 let name = self.name(d.name.as_str());
-                self.type_params(&name, d.type_params.as_deref());
                 let mut params = vec![];
                 for (p_idx, p) in d.parameters.iter().enumerate() {
                     if let Some(e) = p.default() {
@@ -1988,6 +2035,7 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         leaves_scope,
                         ..Default::default()
                     },
+                    d.type_params.as_deref(),
                     &d.body,
                 );
                 return;
@@ -2056,12 +2104,9 @@ impl<'a> Visitor<'a> for Collector<'_> {
                 // Record an uncertain binding when the target is not already explicitly
                 // annotated in this scope, so an unannotated augmented assignment cannot
                 // leave a stale inferred type or silently fall back to an outer binding.
+                // The type of a literal start value (`total = 0`) is inferred, too.
                 if let Some((key, _)) = self.target_binding(&a.target, false)
-                    && self
-                        .f
-                        .types
-                        .get(&key)
-                        .is_none_or(|vals| vals.iter().all(|v| v.starts_with('=')))
+                    && !self.annotated.contains(&key)
                 {
                     self.f.bind(key, "?".into());
                 }
@@ -2187,9 +2232,16 @@ impl<'a> Visitor<'a> for Collector<'_> {
     /// - Two-argument `isinstance(x, T)` calls record type guards (unpacking
     ///   tuple second arguments).
     /// - `getattr`/`setattr`/`hasattr`/`delattr` and `*.patch.object` emit
-    ///   `SiteKind::Lookup` when the second positional argument is a dot-free
-    ///   string literal, or `LintKind::DynamicLookup` when the attribute name is
-    ///   computed or absent.
+    ///   `SiteKind::Lookup` when the attribute name is a dot-free string literal,
+    ///   or `LintKind::DynamicLookup` when it is computed or absent. The name is
+    ///   the second positional argument, else the keyword `name=` (`attribute=`
+    ///   for `patch.object`). `operator.methodcaller` follows the same rule with
+    ///   its first positional argument.
+    /// - `operator.attrgetter` emits one `SiteKind::Lookup` per dotted segment of
+    ///   each string literal argument, and `LintKind::DynamicLookup` when it has no
+    ///   positional argument or one that is not a string literal.
+    /// - A walrus expression binds its target through [`Collector::assign`] and
+    ///   also binds its own source text to the assigned value.
     /// - Direct call callees skip re-visiting bare `Name` callees so the callee
     ///   is not double-counted as a `Reference`, while attribute callees pass
     ///   their object through [`Collector::receiver`].

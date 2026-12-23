@@ -30,7 +30,8 @@ from typing import Any
 import psycopg
 
 MAX_HOPS = 20
-"""How many forks back the history is followed; a longer line of forks is cut there."""
+"""The most conversations in a history, the conversation itself included; a longer line of forks
+is cut there."""
 
 SCOPE = (
     b"unnest(%s::uuid[], %s::int[], %s::int[], %s::timestamptz[])"
@@ -156,7 +157,8 @@ async def turn_rows(
     Args:
         conn: A connection with read access to `turns` and `sessions`.
         rows: The history's rows (`scope`).
-        columns: The columns to read, of the alias `t` (the `turns` row).
+        columns: The columns to read, of the alias `t` (the `turns` row). With `limit`, the
+            first one must be `t.number`: the newest turns are chosen by the first column.
         limit: Return only the newest this many turns; None returns all.
 
     Returns:

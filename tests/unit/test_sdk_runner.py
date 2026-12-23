@@ -921,3 +921,37 @@ async def test_a_subagent_asked_for_in_the_foreground_is_reviewed_by_post_tool_u
     )
     (result,) = gate.reviewed
     assert (result.result, result.background) == ("DONE", False)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("lines", "prompt"),
+    [
+        ([b'{"type": "progress", "x": "\xff"}', b"%s"], "Count the files"),
+        ([b'{"type": "assistant", "x": "cut \xe2\x82', b"%s"], "Count the files"),
+        ([b'{"type": "user", "message": {"content": "Count \xff"}}'], "Count \ufffd"),
+    ],
+)
+async def test_a_damaged_transcript_does_not_stop_the_review_of_a_result(
+    tmp_path: Path, lines: list[bytes], prompt: str
+):
+    """A byte that is not UTF-8 in the transcript of a Workflow's subagent made the SubagentStop
+    hook fail, so nobody reviewed the result. It can be in a line before the prompt, at the
+    cut end of one, or in the prompt itself."""
+    user = b'{"type": "user", "message": {"content": "Count the files"}}'
+    transcript = tmp_path / "agent.jsonl"
+    transcript.write_bytes(b"\n".join(lines).replace(b"%s", user) + b"\n")
+    gate = RecordingReviews()
+    _post, stop = agent_hooks(SdkRunner(tmp_path, ClaudeConfig()), gate)
+    await stop(
+        {
+            "agent_id": "w1",
+            "agent_type": "general-purpose",
+            "last_assistant_message": "DONE",
+            "agent_transcript_path": str(transcript),
+        },
+        None,
+        None,
+    )
+    (result,) = gate.reviewed
+    assert (result.prompt, result.result) == (prompt, "DONE")

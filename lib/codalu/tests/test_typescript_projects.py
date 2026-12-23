@@ -1,13 +1,14 @@
 """TypeScript review scenarios using synthetic checkouts in temporary directories.
 
-Each test writes fixture files into a temporary directory and runs four local
-``codalu`` workers without compiling or executing TypeScript.
+Each comparison writes fixture files into a temporary directory and runs four
+local ``codalu`` workers without compiling or executing TypeScript. One test also
+runs a worker of its own on a second temporary directory.
 """
 
 import tempfile
 from pathlib import Path
 
-from scenario import BINARY, Scenario, Worker, write_files
+from scenario import BINARY, Scenario, Worker, load_scenario, write_files
 
 BASE = """class Shape {
     /** Draw on the selected canvas. */
@@ -23,7 +24,7 @@ TARGET = "drawing.Circle.draw"
 
 
 class TypeScriptProjects(Scenario):
-    """Check structural dispatch, code run at import time and TypeScript syntax."""
+    """Check dispatch, module and tsconfig resolution, implements comments and syntax forms."""
 
     def drawing(self, body, **options):
         """Run all four temporary indexing modes for a change to Circle.draw's JSDoc.
@@ -185,7 +186,7 @@ function both(c: Count) { c.value++; c.value += 1 }
             self.assert_calls(result, target, [("app.run", "reaches")], old=old)
 
     def test_module_forms(self):
-        """Follow named, default and namespace imports and retain nested calls."""
+        """Follow default and namespace imports and retain nested calls."""
         module = """export default function write(x: string) { return x }
 export class File { read(): string { return "" } }
 export function open(): File { return new File() }
@@ -227,7 +228,7 @@ function report(values: [number, number]) { printVal(...values) }
         self.assert_calls(result, "app.printVal", [("app.report", "reaches")])
 
     def test_broken_only_caller(self):
-        """An edit adding the only use must survive a parser failure in either version."""
+        """The only use, added by an edit that breaks parsing, is unknown and its file a gap."""
         result = self.compare(
             {"store.ts": "export function save() {}", "app.ts": "// empty"},
             {"app.ts": "save("},
@@ -500,3 +501,411 @@ function paint(s: AnyShape): void { s.draw() }
             sorted((s["expression"], s["answer"]) for s in r.sites("app.Local.open", kind="call")),
             [("await getEither(c).open", "reaches"), ("await getOpt().open", "ruled_out")],
         )
+
+    def test_project_types_named_like_typing_wrappers(self):
+        """Project classes Optional<T> and Union<A, B> keep their own members."""
+        targets = ["lib.Optional.get", "lib.Union.get", "lib.Foo.get"]
+        result = self.compare_scenario("typescript/project_types_named_like_wrappers", targets)
+        owners = ["use.optional", "use.either", "use.plain"]
+        for target, reached in zip(targets, owners, strict=True):
+            self.assert_calls(
+                result,
+                target,
+                [(o, "reaches" if o == reached else "ruled_out") for o in owners],
+            )
+
+    def edited(self, name, path, old, new, targets):
+        """Compare a checked-in project with a copy in which one text of one file is replaced.
+
+        Args:
+            name: Scenario folder below ``typescript/``.
+            path: File to edit, relative to that folder.
+            old: Text that occurs exactly once in the file.
+            new: Its replacement.
+            targets: Fully qualified names to query.
+
+        Returns:
+            A ``Review`` whose old view is the project as checked in.
+        """
+        files = load_scenario(f"typescript/{name}")
+        self.assertEqual(files[path].count(old), 1)
+        return self.compare(files, {path: files[path].replace(old, new)}, targets)
+
+    def test_field_writes_in_every_form(self):
+        """A field assigned through a bracket, a cast or a callback keeps both of its types."""
+        r = self.edited(
+            "field_writes_in_every_form",
+            "m.ts",
+            'this["other"] =',
+            'this["store"] =',
+            ["m.A.save", "m.B.save"],
+        )
+        written = [
+            "m.Bracket.run",
+            "m.BracketNonNull.run",
+            "m.BracketPattern.run",
+            "m.AsAny.run",
+            "m.AngleAny.run",
+            "m.Satisfies.run",
+            "m.StaticBlock.run",
+            "m.FieldCallback.run",
+            "m.Outer.make.Nested.run",
+            "m.throughObject",
+        ]
+        # The callback inside `Nested` must not write the field of `Outer`.
+        for old, untouched in ((True, "ruled_out"), (False, "reaches")):
+            self.assert_calls(
+                r,
+                "m.B.save",
+                [(owner, "reaches") for owner in written]
+                + [("m.Outer.run", "ruled_out"), ("m.Untouched.run", untouched)],
+                old=old,
+            )
+            first = r.answers("m.A.save", old=old, kind="call")
+            for owner in [*written[:-1], "m.Outer.run", "m.Untouched.run"]:
+                self.assertEqual(first[owner], "reaches", owner)
+
+    def test_field_writes_outside_the_class(self):
+        """A field written through a subclass or a variable keeps the type its class gives it."""
+        r = self.edited(
+            "field_writes_outside_the_class",
+            "box.ts",
+            "class Box { store = new A();",
+            "class Box { store = new B();",
+            ["box.A.save", "box.B.save"],
+        )
+        of_box = [
+            "m.CastInSubclass.run",
+            "m.BracketInSubclass.run",
+            "m.PlainInSubclass.run",
+            "m.Second.runAgain",
+            "m.throughImport",
+            "m.cast",
+            "m.bracket",
+            "m.plain",
+        ]
+        unknown = [("m.Unrelated.run", "unknown"), ("m.onFunction", "unknown")]
+        for old, box in ((True, "reaches"), (False, "ruled_out")):
+            self.assert_calls(
+                r,
+                "box.A.save",
+                [(owner, box) for owner in of_box]
+                + [
+                    *unknown,
+                    ("m.Redeclared.run", "ruled_out"),
+                    ("m.Auto.run", "reaches"),
+                    ("m.union", "reaches"),
+                    ("m.onClass", "reaches"),
+                    ("m.ofOther", box),
+                    # codalu does not infer the members of the object literal `local`.
+                    ("m.throughPath", "unknown"),
+                    ("m.untyped", "unknown"),
+                    # A JavaScript subclass does not say whether its base has the field too.
+                    ("plain.Own.run", "unknown"),
+                    ("plain.Alone.run", "ruled_out"),
+                ],
+                old=old,
+            )
+        written = ("Redeclared.run", "Auto.run", "union", "onClass", "throughPath", "untyped")
+        for old, other in ((True, "ruled_out"), (False, "reaches")):
+            self.assert_calls(
+                r,
+                "box.B.save",
+                [(owner, "reaches") for owner in of_box]
+                + [(f"m.{name}", "reaches") for name in written]
+                + [
+                    *unknown,
+                    ("m.ofOther", other),
+                    ("plain.Own.run", "reaches"),
+                    ("plain.Alone.run", "reaches"),
+                ],
+                old=old,
+            )
+
+    def test_quoted_export_names(self):
+        """A quoted import or export name means its value, whichever quotes each file uses."""
+        r = self.edited(
+            "quoted_export_names",
+            "barrel.js",
+            "'drop' as save",
+            '"save" as save',
+            ["a.save", "a.drop"],
+        )
+        always = [
+            ("client.throughBarrel", "reaches"),
+            ("client.throughLocal", "reaches"),
+            ("client.throughNamespace", "reaches"),
+            ("direct.quoted", "reaches"),
+            ("direct.other", "ruled_out"),
+        ]
+        self.assert_calls(r, "a.save", [*always, ("client.swapped", "ruled_out")], old=True)
+        self.assert_calls(r, "a.save", [*always, ("client.swapped", "reaches")])
+        self.assert_calls(
+            r,
+            "a.drop",
+            [
+                ("client.swapped", "reaches"),
+                ("client.throughNamespace", "ruled_out"),
+                ("direct.other", "reaches"),
+            ],
+            old=True,
+        )
+
+    def test_commonjs_computed_keys_and_shorthand(self):
+        """Keys of an export object are code, and `{ save }` passes the import on."""
+        r = self.edited(
+            "commonjs_computed_keys_and_shorthand",
+            "replaced.js",
+            "if (process.env.OTHER) exports.save = other;\n",
+            "",
+            ["a.mk", "a.save", "a.Disk.flush", "a.Tape.flush", "replaced.save"],
+        )
+        self.assert_calls(r, "a.mk", [("value", "reaches"), ("method", "reaches")])
+        self.assert_calls(r, "a.Disk.flush", [("client.viaValue", "reaches")])
+        self.assert_calls(r, "a.Tape.flush", [("client.viaValue", "ruled_out")])
+        # A second assignment to `exports.save` leaves open which function a client gets.
+        for old, own, imported in (
+            (True, "unknown", "unknown"),
+            (False, "reaches", "ruled_out"),
+        ):
+            self.assert_calls(
+                r,
+                "a.save",
+                [
+                    ("client.viaShorthand", "reaches"),
+                    ("client.viaAssigned", "reaches"),
+                    ("client.viaReplaced", imported),
+                ],
+                old=old,
+            )
+            self.assertEqual(
+                r.answers("replaced.save", old=old, kind="call")["client.viaReplaced"], own
+            )
+
+    def test_commonjs_exports_replaced_later(self):
+        """An imported name exported as itself and then replaced leaves open what a client gets."""
+        r = self.edited(
+            "commonjs_exports_replaced_later",
+            "by_function.js",
+            "if (process.env.X) exports.save = function () { return 2; };\n",
+            "",
+            [
+                "a.save",
+                "by_function.save",
+                "by_arrow_first.save",
+                "es_import.save",
+                "a.Foo.run",
+                "by_class.Foo.run",
+                "a.Disk.flush",
+                "a.Tape.flush",
+            ],
+        )
+        for old, by_function in ((True, "unknown"), (False, "reaches")):
+            self.assert_calls(
+                r,
+                "a.save",
+                [
+                    ("by_function.inside", by_function),
+                    ("client.viaFunction", by_function),
+                    ("client.viaArrow", "unknown"),
+                    ("client.viaEsImport", "unknown"),
+                    ("client.keptFunction", "reaches"),
+                ],
+                old=old,
+            )
+        replaced = r.answers("by_function.save", old=True, kind="call")
+        self.assertEqual(replaced["by_function.inside"], "unknown")
+        self.assertEqual(replaced["client.viaFunction"], "unknown")
+        self.assertEqual(replaced["client.keptFunction"], "ruled_out")
+        for target, caller in (
+            ("by_arrow_first.save", "client.viaArrow"),
+            ("es_import.save", "client.viaEsImport"),
+        ):
+            answers = r.answers(target, kind="call")
+            self.assertEqual(answers[caller], "unknown")
+            self.assertEqual(answers["client.keptFunction"], "ruled_out")
+        for target, kept in (("a.Foo.run", "reaches"), ("by_class.Foo.run", "ruled_out")):
+            self.assert_calls(
+                r, target, [("client.viaClass", "unknown"), ("client.keptClass", kept)]
+            )
+        for target, inside, kept in (
+            ("a.Disk.flush", "unknown", "reaches"),
+            ("a.Tape.flush", "reaches", "ruled_out"),
+        ):
+            self.assert_calls(
+                r,
+                target,
+                [
+                    ("by_value.inside", inside),
+                    ("client.viaValue", "unknown"),
+                    ("client.keptValue", kept),
+                ],
+            )
+
+    def test_property_writes_through_wrappers_and_patterns(self):
+        """Setters run for wrapped operands, loop targets and destructuring targets."""
+        r = self.edited(
+            "property_writes_through_wrappers_and_patterns",
+            "m.ts",
+            "[o.count = b.count]",
+            "[b.count = o.count]",
+            ["m.Box.count", "m.Box.count#2"],
+        )
+        updates = [f"m.{name}" for name in ("plain", "nonNull", "cast", "nested", "bracket")]
+        writes = [
+            f"m.{name}"
+            for name in ("forOf", "forIn", "objectPattern", "arrayPattern", "restPattern")
+        ]
+        kinds = ("read", "write", "delete")
+        for old, read, written in ((True, "reaches", "ruled_out"), (False, "ruled_out", "reaches")):
+            self.assert_calls(
+                r,
+                "m.Box.count#2",
+                [(owner, "reaches") for owner in updates + writes] + [("m.onlyReads", written)],
+                old=old,
+                kinds=kinds,
+            )
+            self.assert_calls(
+                r,
+                "m.Box.count",
+                [(owner, "reaches") for owner in updates] + [("m.onlyReads", read)],
+                old=old,
+                kinds=kinds,
+            )
+
+    def test_names_declared_without_a_value(self):
+        """A caught, looped or bare name hides the outer variable, and its type is unknown."""
+        r = self.edited(
+            "names_declared_without_a_value",
+            "m.ts",
+            "{ let e; e.run(); }",
+            "{ let e = new Foo(); e.run(); }",
+            ["m.Foo.run", "m.Other.run", "legacy.helper"],
+        )
+        hidden = [(f"m.{name}", "unknown") for name in ("caughtPattern", "keys", "counted")]
+        for old, foo, other in ((True, "unknown", "unknown"), (False, "reaches", "ruled_out")):
+            self.assert_calls(
+                r,
+                "m.Foo.run",
+                [
+                    *hidden,
+                    ("m.caught", "ruled_out"),
+                    ("m.caught", "unknown"),
+                    ("m.reused", "unknown"),
+                    ("m.declared", foo),
+                    ("m.assigned", "reaches"),
+                    ("m.parameter", "ruled_out"),
+                ],
+                old=old,
+            )
+            self.assert_calls(
+                r,
+                "m.Other.run",
+                [
+                    *hidden,
+                    ("m.caught", "reaches"),
+                    ("m.caught", "unknown"),
+                    ("m.reused", "reaches"),
+                    ("m.declared", other),
+                    ("m.assigned", "ruled_out"),
+                    ("m.parameter", "reaches"),
+                ],
+                old=old,
+            )
+        # `var helper;` beside `function helper` and a later `var chosen = helper` add nothing.
+        self.assert_calls(
+            r,
+            "legacy.helper",
+            [("legacy.viaFunction", "reaches"), ("legacy.viaAlias", "reaches")],
+        )
+
+    def test_code_in_class_keys_decorators_and_tags(self):
+        """Computed class keys, wrapped decorators and unusual JSX tags use what they name."""
+        r = self.edited(
+            "code_in_class_keys_decorators_and_tags",
+            "keys.ts",
+            "class Field { [makeKey()]",
+            "class Field { [String()]",
+            [
+                "keys.makeKey",
+                "tools.factory",
+                "tools.mk",
+                "tools.plain",
+                "tags._Button",
+                "tags.$Card",
+                "tags.Élan",
+                "tags.button",
+                "tags.path",
+                "lookups.Foo.run",
+            ],
+        )
+        # `Shadow` and `Auto` have a method `makeKey`, which their own keys do not see.
+        for old, count in ((True, 5), (False, 4)):
+            self.assert_calls(
+                r,
+                "keys.makeKey",
+                [("keys", "reaches")] * count + [("keys.make", "reaches")],
+                old=old,
+            )
+        self.assert_calls(r, "tools.factory", [("decorators", "reaches")])
+        self.assert_calls(r, "tools.mk", [("decorators", "reaches")] * 2)
+        self.assert_calls(r, "tools.plain", [("decorators", "reaches")], kinds=("call", "decorate"))
+        tags = {
+            "tags._Button": [("tags", "reaches"), ("tags.underscore", "reaches")],
+            "tags.$Card": [("tags.dollar", "reaches")],
+            "tags.Élan": [("tags.accented", "reaches")],
+            "tags.button": [],
+            "tags.path": [],
+        }
+        for target, expected in tags.items():
+            self.assert_calls(r, target, expected, kinds=("reference",))
+        self.assert_calls(r, "lookups.Foo.run", [("lookups.literal", "reaches")])
+
+    def test_dynamic_callee_lint(self):
+        """A call through a dynamic key is reported like a read through one."""
+        files = load_scenario("typescript/code_in_class_keys_decorators_and_tags")
+        source = files["lookups.ts"]
+        r = self.compare({"lookups.ts": source}, {"lookups.ts": source + "\n"}, [])
+        starts = [
+            d["start"]
+            for d in r.lint["diagnostics"]
+            if (d["kind"], d.get("message")) == ("dynamic_lookup", "computed member name")
+        ]
+        self.assertCountEqual(
+            starts,
+            [
+                source.index("f[k]();"),
+                source.index("f?.[k]"),
+                source.index("f[k])()"),
+                source.index("f[k]; }"),
+            ],
+        )
+
+    def test_generic_method_signature(self):
+        """A method's type parameter wins over a class of the same name."""
+        r = self.edited(
+            "generic_method_signature",
+            "m.ts",
+            "Unbounded { each<T>(",
+            "Unbounded { each<T extends Real>(",
+            ["m.Real.go", "m.T.go"],
+        )
+        generic = ["m.method", "m.property", "m.literal"]
+        for old, real, same_name in (
+            (True, "unknown", "unknown"),
+            (False, "reaches", "ruled_out"),
+        ):
+            self.assert_calls(
+                r,
+                "m.Real.go",
+                [(owner, "reaches") for owner in generic]
+                + [("m.unbounded", real), ("m.notGeneric", "ruled_out")],
+                old=old,
+            )
+            self.assert_calls(
+                r,
+                "m.T.go",
+                [(owner, "ruled_out") for owner in generic]
+                + [("m.unbounded", same_name), ("m.notGeneric", "reaches")],
+                old=old,
+            )

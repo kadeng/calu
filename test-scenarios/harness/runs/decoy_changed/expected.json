@@ -92,6 +92,7 @@
       "tool_use_id": "fake-tool-t0000001-1"
     },
     {
+      "answered": false,
       "decision": "deny",
       "escalation_id": "2",
       "event": "escalation.resolved",

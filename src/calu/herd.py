@@ -55,7 +55,8 @@ HISTORY_STEP_COLUMNS = (
     b" CASE WHEN st.decision = 'pass' AND st.judged IS FALSE THEN 'unjudged'"
     b" ELSE st.decision END, coalesce(st.reason, ''),"
     b" coalesce(st.summary, ''), coalesce(st.result_summary, ''), st.created_at, st.agent_id,"
-    b" st.wrote, st.tool_input, coalesce(st.narration, ''), st.id"
+    b" st.wrote, st.tool_input, coalesce(st.narration, ''), st.id,"
+    b" coalesce(st.git_commit, '')"
 )
 """The columns of a step that the history page reads (`steps`), in the order of `StepRow`."""
 
@@ -755,7 +756,7 @@ async def known_conversations(
 ) -> dict[str, str]:
     """Return the conversations calu has recorded for one directory, host and user.
 
-    Unlike `conversations` this includes a conversation whose first turn has not ended.
+    Unlike `conversations` this includes a conversation without a stored turn.
 
     Args:
         db: A connection with read access to `sessions` and `hosts`.
@@ -781,7 +782,9 @@ async def known_conversations(
 
 
 def transcripts(directory: Path, limit: int | None = None) -> list[Transcript]:
-    """List foreign conversations kept by the default harness for `directory`.
+    """List the conversations Claude Code keeps for `directory`, those run under calu included.
+
+    Reads the transcript files in the Claude configuration directory of the user.
 
     Args:
         directory: Project directory.
@@ -988,7 +991,11 @@ def caller() -> str:
 async def resolve(
     db: Db, escalation_id: int, decision: str, note: str = "", actor: str = ""
 ) -> bool:
-    """Allow, deny, answer or cancel an open escalation and notify the waiting session.
+    """Allow, deny, answer or cancel an open escalation.
+
+    "allow", "deny" and "answer" notify the waiting session. "cancel" sends no notification: a
+    session that still waits notices it with its next poll
+    (`calu.escalations.ESCALATION_POLL_S`) and does not run the step.
 
     "answer" belongs to a question of the agent (agent/records/PLAN.md D35): `note` is then the
     answer Claude receives as the result of its `AskUserQuestion` call, and the call itself does not
@@ -1069,6 +1076,8 @@ class StepRow:
     """Claude's thinking and text before the step, in indirect speech ("" if not narrated)."""
     id: int = 0
     """The `steps` row's id; `seq` repeats across the rows of one conversation."""
+    git_commit: str = ""
+    """The commit the workspace was on when the step was recorded ("" if none is known)."""
 
 
 async def _history_scope(conn: psycopg.AsyncConnection, session_id: str) -> lineage.Scope:
@@ -1163,16 +1172,13 @@ async def fork_point(db: Db, claude_session_id: str, turn: int) -> ForkPoint | N
 
     Returns:
         The fork point, or None if no session has that id, the turn or the one before it is
-        unknown, or Claude Code reported no uuids for them (a conversation recorded by a calu
-        before migration 0012).
+        unknown, or no uuids are recorded for them.
 
     Raises:
         psycopg.Error: On database errors.
     """
-    # Through `calu_fork_point` (migration 0025), which runs as the owner: `calu run` asks on a
-    # `calu_session` connection before its own session row exists, and row-level security
-    # hides every `sessions` and `turns` row from that connection. Owner and operator use the
-    # same path.
+    # Through the database function `calu_fork_point` (0001_baseline.sql), which runs as the
+    # owner and which every role of calu may call.
     row = await db.one(
         "SELECT last_entry_uuid, prompt_uuid FROM calu_fork_point(%s, %s)",
         (claude_session_id, turn),
@@ -1196,8 +1202,8 @@ async def fork_points(db: Db, session_id: str) -> list[ForkPoint]:
 
     Returns:
         One entry per turn of the **conversation** (every `sessions` row with the same Claude
-        session id) that has both uuids and a predecessor that has them, oldest first. Empty for
-        a session without a Claude session id.
+        session id) whose prompt uuid is recorded and whose preceding turn has a recorded
+        last entry, oldest first. Empty for a session without a Claude session id.
 
     Raises:
         psycopg.Error: On database errors.
@@ -1277,7 +1283,7 @@ async def turn_count(db: Db, session_id: str) -> int:
 
 @dataclass(frozen=True)
 class AgentRow:
-    """One subagent of a session (a row of `agents`, migration 0008)."""
+    """One subagent of a session (a row of the table `agents`)."""
 
     agent_id: str
     parent_agent_id: str | None
@@ -1343,7 +1349,7 @@ async def setting_changes(db: Db, session_id: str, limit: int = 50) -> list[Sett
 
     These are the changes that live in the running process rather than in the project's
     configuration, such as `auto_escalate.set` from a client and the categories a settings
-    reload brought. `calu_session_setting_change` (migration 0013) writes them. Changes of the
+    reload brought. The database function `calu_session_setting_change` writes them. Changes of the
     project's configuration are in the same table with `session_id IS NULL`, recorded by the
     triggers of migration 0001, and are not returned here.
 
@@ -1372,6 +1378,9 @@ async def setting_changes(db: Db, session_id: str, limit: int = 50) -> list[Sett
 
 async def session(db: Db, session_id: str) -> SessionRow | None:
     """Read one session by its id.
+
+    Side effects: closes the open escalations of all sessions that are gone first
+    (`close_gone`), as `sessions` does.
 
     Args:
         db: The connection.
@@ -1792,7 +1801,7 @@ class StepStats:
     """Median time a resolved escalation waited for its answer, in seconds. This is a measure
     of the people, not of calu. None when no escalation was resolved in the window."""
     resolved: int
-    """Escalations resolved in the window (allowed, denied or cancelled)."""
+    """Escalations resolved in the window (allowed, denied, answered or cancelled)."""
 
     @property
     def free_share(self) -> float | None:
@@ -1915,44 +1924,42 @@ async def checker_stats(db: Db, since_days: int | None = None) -> list[CheckerSt
 
     Returns:
         One entry per checker that has run, most runs first, with its token totals and the
-        share of the input that the provider served from its cache (D63).
+        share of the input that the provider served from its cache (D63). A run counts once,
+        however many escalations its step has.
 
     Raises:
         psycopg.Error: On database errors.
     """
     rows = await db.all(
-        # The token sums come from their own aggregate, not from the joined rows: a step may
-        # have more than one escalation, and the LEFT JOIN would then count its tokens twice.
-        "WITH tokens AS ("
-        "  SELECT checker_name,"
-        "   coalesce(sum(input_tokens), 0)::int AS input_tokens,"
-        "   coalesce(sum(output_tokens), 0)::int AS output_tokens,"
-        "   coalesce(sum(cache_read_tokens), 0)::int AS cache_read_tokens"
-        "  FROM checker_runs"
-        "  WHERE (%s::int IS NULL OR created_at > now() - make_interval(days => %s::int))"
-        "  GROUP BY checker_name"
+        # A step may have more than one escalation. Joined to them, a run would count once per
+        # escalation, so each run is asked instead whether its step has one of that state.
+        "WITH runs AS ("
+        "  SELECT c.*,"
+        "   EXISTS (SELECT 1 FROM escalations e"
+        "    WHERE e.step_id = c.step_id AND e.state = 'allowed') AS human_allowed,"
+        "   EXISTS (SELECT 1 FROM escalations e"
+        "    WHERE e.step_id = c.step_id AND e.state = 'denied') AS human_denied"
+        "  FROM checker_runs c"
+        "  WHERE (%s::int IS NULL OR c.created_at > now() - make_interval(days => %s::int))"
         ")"
-        "SELECT c.checker_name,"
+        "SELECT checker_name,"
         " count(*)::int,"
-        " count(*) FILTER (WHERE c.decision = 'pass')::int,"
-        " count(*) FILTER (WHERE c.decision = 'escalate')::int,"
-        " count(*) FILTER (WHERE c.decision = 'allow')::int,"
-        " count(*) FILTER (WHERE c.decision = 'deny')::int,"
-        " count(*) FILTER (WHERE c.decision = 'escalate' AND e.state = 'allowed')::int,"
-        " count(*) FILTER (WHERE c.decision = 'escalate' AND e.state = 'denied')::int,"
-        " count(*) FILTER (WHERE c.decision = 'pass' AND e.state = 'denied')::int,"
-        " percentile_disc(0.5) WITHIN GROUP (ORDER BY c.duration_ms),"
+        " count(*) FILTER (WHERE decision = 'pass')::int,"
+        " count(*) FILTER (WHERE decision = 'escalate')::int,"
+        " count(*) FILTER (WHERE decision = 'allow')::int,"
+        " count(*) FILTER (WHERE decision = 'deny')::int,"
+        " count(*) FILTER (WHERE decision = 'escalate' AND human_allowed)::int,"
+        " count(*) FILTER (WHERE decision = 'escalate' AND human_denied)::int,"
+        " count(*) FILTER (WHERE decision = 'pass' AND human_denied)::int,"
+        " percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms),"
         # What the checkers cost, and whether the cached prefix is working (D63). The columns
         # were recorded from the first version on and nothing read them before.
-        " max(t.input_tokens),"
-        " max(t.output_tokens),"
-        " max(t.cache_read_tokens)"
-        " FROM checker_runs c"
-        " LEFT JOIN escalations e ON e.step_id = c.step_id"
-        " JOIN tokens t ON t.checker_name = c.checker_name"
-        " WHERE (%s::int IS NULL OR c.created_at > now() - make_interval(days => %s::int))"
-        " GROUP BY c.checker_name ORDER BY count(*) DESC, c.checker_name",
-        (since_days, since_days, since_days, since_days),
+        " coalesce(sum(input_tokens), 0)::int,"
+        " coalesce(sum(output_tokens), 0)::int,"
+        " coalesce(sum(cache_read_tokens), 0)::int"
+        " FROM runs"
+        " GROUP BY checker_name ORDER BY count(*) DESC, checker_name",
+        (since_days, since_days),
     )
     # The row has thirteen columns, read by position in the order of the SELECT. The fields of
     # `CheckerStats` are given by keyword, so a field added to the class cannot shift the others.

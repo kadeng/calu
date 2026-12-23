@@ -1,8 +1,9 @@
 """Compare Python call sites to PyO3 declarations without compiling an extension.
 
 Each pair runs with an overlay, a disk update, two cold views and a restart.
-The fixtures deliberately omit runtime registration. The names give candidates
-only, even when there is exactly one definition with this spelling.
+Most fixtures deliberately omit the runtime registration; those of the two tests
+with `pymodule` in their name have a `#[pymodule]`. The names give candidates only,
+even when there is exactly one definition with this spelling.
 """
 
 from scenario import Scenario
@@ -360,3 +361,149 @@ impl PyBuf {
                     "list.drainAll": ("unknown", True, False),
                 },
             )
+
+    def test_items_inside_a_method_are_not_exported(self):
+        """A trait or impl in the body of a #[pymethods] method is ordinary Rust."""
+        r = self.compare_scenario(
+            "cross-language/pyo3_items_inside_a_method",
+            ["crate.Job.start.Step.rewind", "crate.Job.stop"],
+            outline=["lib.rs"],
+        )
+        self.assertEqual(
+            r.outlines["lib.rs"]["python_exports"],
+            {
+                "Job": {"library": "PyO3", "name": "Job", "operation": "class"},
+                "Job.start": {"library": "PyO3", "name": "start", "operation": "callable"},
+                "Job.stop": {"library": "PyO3", "name": "stop", "operation": "callable"},
+            },
+        )
+        for old in (True, False):
+            for site in r.sites("crate.Job.start.Step.rewind", old=old, path="client.py"):
+                self.assertFalse(site["bound"], site)
+            self.assert_calls(r, "crate.Job.stop", [("client.run", "unknown")], old=old)
+
+    def test_tuple_field_accessors(self):
+        """Export tuple fields under their explicit names, and keep Rust reads by index."""
+        r = self.compare_scenario(
+            "cross-language/pyo3_tuple_field_accessors",
+            ["crate.Pair.0", "crate.Pair.1", "crate.Pair.1#2"],
+            outline=["lib.rs"],
+        )
+        self.assertEqual(
+            r.outlines["lib.rs"]["python_exports"],
+            {
+                "Pair": {"library": "PyO3", "name": "Pair", "operation": "class"},
+                "Pair.0": {"library": "PyO3", "name": "first", "operation": "getter"},
+                "Pair.1": {"library": "PyO3", "name": "second", "operation": "getter"},
+                "Pair.1#2": {"library": "PyO3", "name": "second", "operation": "setter"},
+            },
+        )
+        self.assertEqual(
+            [(s["owner"], s["kind"], s["answer"]) for s in r.sites("crate.Pair.0")],
+            [("client.read", "read", "unknown"), ("crate.sum", "read", "reaches")],
+        )
+        self.assertEqual(r.sites("crate.Pair.1"), [])
+        self.assertEqual(
+            [(s["owner"], s["kind"], s["answer"]) for s in r.sites("crate.Pair.1#2")],
+            [("client.write", "write", "unknown")],
+        )
+
+    def test_explicit_name_of_a_property_keeps_its_prefix(self):
+        """Strip get_ and set_ from a Rust method name, never from a #[pyo3(name)]."""
+        point = "crate.Point."
+        r = self.compare_scenario(
+            "cross-language/pyo3_renamed_property_methods",
+            [point + m for m in ("sum", "put_sum", "get_total", "set_total")],
+            outline=["lib.rs"],
+        )
+        exports = r.outlines["lib.rs"]["python_exports"]
+        self.assertEqual(
+            {k: (v["name"], v["operation"]) for k, v in exports.items()},
+            {
+                "Point": ("Point", "class"),
+                "Point.sum": ("get_total", "getter"),
+                "Point.put_sum": ("set_total", "setter"),
+                "Point.get_total": ("total", "getter"),
+                "Point.set_total": ("total", "setter"),
+            },
+        )
+        for method, owner in [
+            ("sum", "client.read_renamed"),
+            ("put_sum", "client.write_renamed"),
+            ("get_total", "client.read_plain"),
+            ("set_total", "client.write_plain"),
+        ]:
+            self.assertEqual(
+                [(s["owner"], s["answer"]) for s in r.sites(point + method)],
+                [(owner, "unknown")],
+            )
+
+    def test_rename_all_applies_to_generated_accessors(self):
+        """rename_all renames the fields without a name of their own."""
+        r = self.compare_scenario(
+            "cross-language/pyo3_rename_all_fields",
+            ["crate.Point.foo_bar", "crate.Point.other_field", "crate.Limits.max_size#2"],
+            outline=["lib.rs"],
+        )
+        exports = r.outlines["lib.rs"]["python_exports"]
+        self.assertEqual(
+            {k: v["name"] for k, v in exports.items()},
+            {
+                "Point": "Point",
+                "Point.foo_bar": "fooBar",
+                "Point.other_field": "kept_name",
+                "Limits": "Limits",
+                "Limits.max_size": "MAX_SIZE",
+                "Limits.max_size#2": "MAX_SIZE",
+            },
+        )
+        for target, owner in [
+            ("crate.Point.foo_bar", "client.renamed"),
+            ("crate.Point.other_field", "client.explicit"),
+            ("crate.Limits.max_size#2", "client.limit"),
+        ]:
+            self.assertEqual(
+                [(s["owner"], s["answer"]) for s in r.sites(target)], [(owner, "unknown")]
+            )
+
+    def test_each_rename_all_rule(self):
+        """Apply every rule of PyO3, and disclose a rule or name that is not modelled."""
+        template = """#[pyclass(get_all, rename_all = "RULE")]
+struct Point { FIELD: i32 }
+"""
+        rules = {
+            "camelCase": "fooBar2",
+            "kebab-case": "foo-bar2",
+            "lowercase": "foo_bar2",
+            "PascalCase": "FooBar2",
+            "SCREAMING-KEBAB-CASE": "FOO-BAR2",
+            "SCREAMING_SNAKE_CASE": "FOO_BAR2",
+            "snake_case": "foo_bar2",
+            "UPPERCASE": "FOO_BAR2",
+        }
+        cases = [(rule, "foo_bar2", name, None) for rule, name in rules.items()] + [
+            ("Train-Case", "foo_bar2", "foo_bar2", "Point.foo_bar2 (rename_all) at line 2"),
+            ("snake_case", "fooBar", "fooBar", "Point.fooBar (rename_all) at line 2"),
+            ("UPPERCASE", "fooBar", "FOOBAR", None),
+        ]
+        for rule, field, name, gap in cases:
+            with self.subTest(rule=rule, field=field):
+                src = template.replace("RULE", rule).replace("FIELD", field)
+                r = self.compare(
+                    {"lib.rs": src},
+                    {"lib.rs": src.replace("i32", "i64")},
+                    ["crate.Point." + field],
+                    gaps={"lib.rs": gap} if gap else (),
+                    outline=["lib.rs"],
+                )
+                exports = r.outlines["lib.rs"]["python_exports"]
+                self.assertEqual(exports["Point." + field]["name"], name)
+
+    def test_a_class_name_outside_ascii(self):
+        """A letter outside ASCII beside or inside a class name is a part of the identifier."""
+        target = "crate.Öl.new"
+        r = self.compare_scenario("cross-language/pyo3_non_ascii_class_name", [target])
+        self.assertEqual(
+            [(s["owner"], s["kind"], s["answer"]) for s in r.sites(target, path="app.py")],
+            [("app.the_class", "construct", "unknown")],
+        )

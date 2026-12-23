@@ -61,8 +61,10 @@ export interface PasswordClient {
    */
   store(password: string): Promise<void>;
   /**
-   * Tell whether a password is held that this client has not got yet from `ask` or `stored`.
-   * A bridge that is locked can then be unlocked without a prompt.
+   * Tell whether a password is held that is newer than the last one this client has seen. A
+   * client has seen what it got from `ask` or `stored` and a new password it stored itself.
+   * When a prompt it waited for is cancelled, the password held then counts as seen too.
+   * A bridge that is locked can be unlocked with an unseen password without a prompt.
    *
    * @returns True if such a password is held.
    */
@@ -107,7 +109,7 @@ export class SharedPassword {
   private generation = 0;
   /** The open prompt, if one is open. */
   private open: Promise<PromptAnswer> | undefined;
-  /** How many prompts were opened (for tests and the log). */
+  /** How many prompts were opened (read by the tests). */
   private opened = 0;
 
   /**
@@ -138,7 +140,10 @@ export class SharedPassword {
    * @returns A new client that has seen no password yet.
    */
   client(): PasswordClient {
-    /** The generation of the last password this client got from `ask` or `stored`. */
+    /**
+     * The newest generation this client has seen: got from `ask` or `stored`, stored itself, or
+     * current when a prompt it waited for was answered or cancelled.
+     */
     let seen = 0;
     /** The generation `stored` returned last; `undefined` if it returned none. */
     let read: number | undefined;

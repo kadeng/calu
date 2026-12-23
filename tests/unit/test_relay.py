@@ -342,9 +342,12 @@ async def test_the_full_screen_clients_relay_access_lists_and_starts(tmp_path: P
         assert row.address.endswith(f"/session/{SESSION_ID}")
         # Through the relay the server's host counts, not this machine's.
         assert switch_refusal(row, None, admin.session_host()) == ""
-        wanted = SessionRequest(hostname="here", os_user="me", directory="/srv/p", kind="new")
+        wanted = SessionRequest(
+            hostname="here", os_user="me", directory="/srv/p", kind="new", harness="pydantic_ai"
+        )
         assert await admin.request_session(wanted, None) == SESSION_ID
         assert it.server.started[-1].directory == "/srv/p"
+        assert it.server.started[-1].harness == "pydantic_ai"
         it.server.refuse = "this server already runs 10 sessions"
         with pytest.raises(AdminFailed, match="already runs 10 sessions"):
             await admin.request_session(wanted, None)
@@ -412,9 +415,11 @@ def test_calu_attach_on_a_relay_picks_the_session(monkeypatch: pytest.MonkeyPatc
     assert "(projects directory /srv/p)" in str(none.value)
     assert "calu start <directory in /srv/p>" in str(none.value)
     # After the client: the command that attaches to the same session again.
-    assert cli._again(chosen, True) == (
-        "CALU_TOKEN=<the same token> calu attach ws://127.0.0.1:8811 --session bbbb2222"
-    )
+    # The relay keeps the id of the session's first start, also after a stop and start.
+    for now in (None, "bbbb2222", "eeee5555"):
+        assert cli._again(chosen, True, now) == (
+            "CALU_TOKEN=<the same token> calu attach ws://127.0.0.1:8811 --session bbbb2222"
+        )
     following = cli._following(None, chosen, "aaaa1111")  # type: ignore[arg-type]
     assert following.address == "ws://127.0.0.1:8811/session/aaaa1111"
     assert following.relay == chosen.relay
@@ -479,3 +484,64 @@ async def test_a_browser_cannot_open_the_relay_or_a_session(tmp_path: Path) -> N
             assert refused.value.response.status_code == 403
             async with ws_connect(address):
                 pass  # no Origin: accepted
+
+
+def test_the_line_after_the_client_names_the_session_it_showed() -> None:
+    """Two sessions may run in one directory, and a client may have switched to another one."""
+    from calu import cli
+
+    found = cli.Endpoint("ws://127.0.0.1:1", "tok", 7, "aaaa1111")
+    assert cli._again(found, False) == "calu attach --session aaaa1111"
+    assert cli._again(cli.Endpoint("ws://127.0.0.1:1", "tok"), False) == "calu attach"
+    assert cli._again(cli.Endpoint("ws://127.0.0.1:1", "tok"), True) == (
+        "CALU_TOKEN=<the same token> calu attach ws://127.0.0.1:1"
+    )
+
+
+def _asked_through_relay(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> list[dict]:
+    """Run `calu start --relay ... --no-attach` against a fake relay.
+
+    Returns:
+        The parameters of each `relay.start`.
+    """
+    from calu import cli
+
+    asked: list[dict] = []
+
+    async def call(address: str, token: str, method: str, params: dict, wait: float):
+        assert method == "relay.start"
+        asked.append(params)
+        return None, {"calu_session_id": "aaaa1111"}
+
+    target = RelayTarget("ws://127.0.0.1:1", "tok")
+    monkeypatch.setattr(
+        cli, "_reach", lambda endpoint, pick: cli.Endpoint(target.address, "tok", relay=target)
+    )
+    monkeypatch.setattr(cli, "relay_call", call)
+    given = ["start", "--relay", "ws://127.0.0.1:1", "--no-attach", *argv]
+    cli._start_through_relay(cli.build_parser().parse_args(given), None)  # type: ignore[arg-type]
+    return asked
+
+
+def test_start_through_a_relay_names_the_harness(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An older server does not know the field, so it is sent only when it was given."""
+    (asked,) = _asked_through_relay(monkeypatch, ["--harness", "antigravity", "/srv/p"])
+    assert asked["harness"] == "antigravity"
+    (asked,) = _asked_through_relay(monkeypatch, ["/srv/p"])
+    assert "harness" not in asked
+
+
+def test_start_through_a_relay_refuses_a_prompt_file_it_cannot_use(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """As without a relay: no session starts without the instructions it was meant to get."""
+    from calu import cli
+
+    text = tmp_path / "p.txt"
+    for content, message in ((b" \n", "the file is empty"), (b"gr\xe4n", "cannot read .*p.txt")):
+        text.write_bytes(content)
+        with pytest.raises(cli.CliError, match=message):
+            _asked_through_relay(monkeypatch, ["--prompt-file", str(text), "/srv/p"])
+    text.write_text("grün\n", encoding="utf-8")
+    (asked,) = _asked_through_relay(monkeypatch, ["--prompt-file", str(text), "/srv/p"])
+    assert asked["prompt"] == "grün"

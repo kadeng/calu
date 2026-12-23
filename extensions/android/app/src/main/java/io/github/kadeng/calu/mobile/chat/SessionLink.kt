@@ -25,7 +25,8 @@ interface SessionLink {
      *   after that sequence number.
      * @param automatic True if the app attaches by itself, after a connection was restored.
      *   The bridge then does not continue an ended session while another session works in
-     *   its directory, because that would stop the other one.
+     *   its directory, because that could stop the other one. This holds unless the setting
+     *   `serve.one_session_per_directory` is off there; it is on by default.
      * @return The bridge's answer: `session_id` (the attached session, which differs from
      *   [sessionId] after a continuation), `snapshot`, `events` and `complete` (false if
      *   events after [afterSeq] are missing).
@@ -52,8 +53,9 @@ interface SessionLink {
 
     /**
      * Take back a request of this connection that still waits for the calu server to start a
-     * session: a [start], or an [attach] of an ended session. The request then fails, and no
-     * server starts a session nobody waits for. Without such a request it does nothing.
+     * session: a [start], or an [attach] of an ended session. The request then fails. If no
+     * server has taken it up yet, no session starts. A server that has taken it up still starts
+     * the session, which then runs with nobody attached. Without such a request it does nothing.
      */
     suspend fun cancelStart()
 

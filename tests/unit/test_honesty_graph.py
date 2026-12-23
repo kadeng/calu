@@ -124,6 +124,32 @@ def test_the_graph_holds_what_is_not_clean_with_the_strongest_state(tmp_path: Pa
     assert {node.id: node.state for node in clean_cause.nodes}["parser.py:fields"] == "honest"
 
 
+def test_a_unit_to_judge_again_names_both_possible_causes(tmp_path: Path) -> None:
+    """A recheck entry does not say whether a contract changed or a name means another unit
+    now, so the texts of both nodes name both. Here `f` of `a.py` is an import that names
+    another module than before: no contract changed. `a.py` defines no `f`, so the cause is
+    shown on the file. An entry for a module's own code names the module."""
+    (tmp_path / "a.py").write_text("from new import f\n", "utf-8")
+    (tmp_path / "app.py").write_text("from a import f\n\n\ndef main():\n    f()\n", "utf-8")
+    rebound = RecheckUnit(7, "app.py", "main", "a.py:f", "def f(): ...", "def f(x): ...")
+    graph = build_graph(tmp_path, state(recheck=(rebound,)), lambda _path: None)
+    assert {node.id: (node.state, node.detail) for node in graph.nodes} == {
+        "app.py:main": (
+            "recheck",
+            "Uses f. The contract of f changed, or the name means another unit now.",
+        ),
+        "a.py": ("honest", "f: Its contract changed, or its name means another unit now."),
+    }
+    module = RecheckUnit(8, "app.py", "main", "a.py:", "", "run()")
+    graph = build_graph(tmp_path, state(recheck=(module,)), lambda _path: None)
+    assert {node.id: node.detail for node in graph.nodes} == {
+        "app.py:main": (
+            "Uses a.py. The contract of a.py changed, or the name means another unit now."
+        ),
+        "a.py": "Its contract changed, or its name means another unit now.",
+    }
+
+
 def test_a_mark_on_a_unit_that_is_gone_is_shown_on_the_file(tmp_path: Path) -> None:
     """A symbol the file does not define, and a mark on the whole file, give a file node."""
     (tmp_path / "parser.py").write_text(AFTER, "utf-8")
@@ -338,3 +364,40 @@ def test_a_large_graph_is_reduced_to_one_node_per_file(tmp_path: Path) -> None:
     assert graph.by_file and (node.id, node.kind, node.count) == ("many.py", "file", MAX_NODES + 5)
     assert node.state == "dishonest" and len(node.mark_ids) == MAX_NODES + 5
     assert per_file(graph).nodes == graph.nodes
+
+
+def test_a_removed_definition_is_named_when_nothing_else_changed(tmp_path: Path) -> None:
+    """The file lost a function, or also a class with its methods. A class that lost a method
+    is a changed class, so it is named itself."""
+    keep = "def g():\n    return 1\n"
+    path = tmp_path / "a.py"
+    path.write_text(keep, "utf-8")
+    assert changed_units(tmp_path, "a.py", "def f():\n    return 2\n\n\n" + keep) == [
+        ("", "Removed: f.")
+    ]
+    lost = "class C:\n    def m(self):\n        return 2\n\n\ndef f():\n    return 2\n\n\n"
+    assert changed_units(tmp_path, "a.py", lost + keep) == [("", "Removed: C, f.")]
+    kept_class = "class C:\n    def a(self):\n        return 1\n"
+    path.write_text(kept_class, "utf-8")
+    before = kept_class + "\n    def b(self):\n        return 2\n"
+    assert changed_units(tmp_path, "a.py", before) == [
+        ("C", "The body changed; the class line did not; it has no docstring.")
+    ]
+
+
+def test_a_change_no_definition_is_known_for_is_not_placed_outside_them(tmp_path: Path) -> None:
+    """A change in the first of two functions with one name is not reported by name, so the text
+    says no more than that the file changed. The same text stands for a change that is outside
+    every definition. A function that became a class is reported by name."""
+    keep = "def g():\n    return 1\n"
+    path = tmp_path / "a.py"
+    first, last = "def f():\n    return 1\n\n\n", "def f():\n    return 2\n\n\n"
+    path.write_text(first.replace("1", "3") + last + keep, "utf-8")
+    assert changed_units(tmp_path, "a.py", first + last + keep) == [("", "The file changed.")]
+    path.write_text("class f:\n    pass\n\n\n" + keep, "utf-8")
+    before = "def f():\n    pass\n\n\n" + keep
+    assert changed_units(tmp_path, "a.py", before) == [
+        ("f", "The class line changed; the body did not; it has no docstring.")
+    ]
+    path.write_text("X = 1\n\n\n" + keep, "utf-8")
+    assert changed_units(tmp_path, "a.py", keep) == [("", "The file changed.")]

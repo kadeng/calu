@@ -1,4 +1,4 @@
-# UI-testing desktop for the calu VSCode extension and (later) the PyCharm plugin.
+# UI-testing desktop for the calu VSCode extension and the PyCharm plugin.
 #
 # Base: the Cua "Spaces image" for Linux (Ubuntu 24.04, XFCE on Xvfb :1,
 # cua-spacesd on port 3211 with the HTML5 viewer at /viewer/). Its "full" tier
@@ -7,8 +7,8 @@
 #
 # The desktop user of the base image is kept: `cua` (uid 1000, home /home/cua).
 #
-# Build (run.sh does this):
-#   docker build -t calu-uitest:latest calu/uitest
+# Build from the repository root (run.sh does this):
+#   docker build -t calu-uitest:latest uitest
 FROM ghcr.io/trycua/linux:24.04
 
 ARG VSCODE_VERSION=1.147.0

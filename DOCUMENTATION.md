@@ -659,7 +659,7 @@ This section defines the terms the rest of the document uses, in alphabetical or
 | **Side question** | A question that Claude answers while its running work continues. The question and its answer do not become part of the conversation. |
 | **Step** | One tool call of Claude: a command, an edit, a read, a subagent start, a question. |
 | **Subagent** | An agent that Claude Code's main agent starts for a sub-task. Its steps are checked like the main agent's, and its final result is checked too. |
-| **Supervision level** | A Calu setting that makes commands, edits or subagent results always wait for a person, whatever the checkers said: `checkers` (none), `edits`, `writes` (edits and commands), `everything` (also subagent results). One more level, `unchecked`, runs no checker at all. Stored as the four `auto_escalate` switches. |
+| **Supervision level** | A Calu setting that makes commands, edits or subagent results wait for a person even when the checkers approved them: `checkers` (none), `edits`, `writes` (edits and commands), `everything` (also subagent results). One more level, `unchecked`, runs no checker at all. Stored as the four `auto_escalate` switches. |
 | **Trace** | A Markdown file inside the project to which Calu appends a session's steps, redacted, for review with the code ([session traces](#session-traces)). |
 | **Trusted commit** | Code honesty: a commit that a person or Calu certified as honest. |
 | **Turn** | One message of the user and everything Claude does until it stops. |

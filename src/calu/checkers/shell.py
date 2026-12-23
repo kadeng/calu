@@ -73,8 +73,31 @@ OUTPUT_OPTIONS: dict[str, frozenset[str]] = {
 """Options whose separate value is a file the command writes (`curl -o FILE`, D148). The
 attached forms (`--output=FILE`, `-oFILE`) are covered by `_option_value` for every command."""
 
-IN_PLACE_COMMANDS = frozenset({"sed", "perl"})
-"""Commands that write their file arguments when called with `-i` / `--in-place`."""
+COMBINED_OUTPUT_OPTIONS: dict[str, re.Pattern[str]] = {
+    "curl": re.compile(r"-[A-Za-z]*o"),
+    "wget": re.compile(r"-[A-Za-z]*O"),
+    "sort": re.compile(r"-[bcCdfghiMmnrRsuVz]*o"),
+}
+"""Combined short options that end in the output letter, so that the next word is the output
+file: `curl -sSLo FILE`, `wget -qO FILE` (D168), `sort -uo FILE`. Only programs whose short
+options combine are listed; `gcc -flto` is not `-o` (D172). For sort only the letters without a
+value may stand before the `o`: in `sort -to FILE` the `o` is the field separator."""
+
+IN_PLACE_COMMANDS: dict[str, re.Pattern[str]] = {
+    "sed": re.compile(r"-[bEnrsuz]*i.*|--in-place(=.*)?", re.DOTALL),
+    "perl": re.compile(r"-[acfglnpsStTuUwWX0-9]*i.*", re.DOTALL),
+}
+"""Commands that write their file arguments when one of their options matches the pattern:
+`-i`, also with a backup suffix (`-i.bak`, `--in-place=.bak`) and after combined short options
+(`sed -Ei`, `perl -pi`). Only letters without a separate or free-form value may stand before the
+`i`; after another letter it belongs to that option's value (`perl -Mstrict`)."""
+
+COMBINED_FLAGS: dict[str, re.Pattern[str]] = {
+    "rg": re.compile(r"-[.0abcFhHiIlLnNopPqsSuUvVwxz]*"),
+    "ag": re.compile(r"-[0acDfFhHiLlnoQrRsStuUvVwz]*"),
+}
+"""The short options without a value at the start of a word of combined ones: `-nuu`, and `-n` of
+`-ng GLOB`. What follows is an option with a value (`-tu`: the file type "u")."""
 
 _WRITE_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
 _READ_REDIRECTS = frozenset({"<"})
@@ -86,9 +109,12 @@ _GREP_RECURSIVE = re.compile(r"^(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive|--dereferen
 class ShellPath:
     """A path that a command reads or writes.
 
-    `raw` is the text as written. `paths` holds the absolute, normalised path for each directory
-    the command may run in (see the module docstring); an entry is None if the path cannot be
-    resolved. `via` names where the path came from, e.g. "argument of rm" or "redirect >".
+    `raw` is the path before it is resolved, quotes removed: for an option or a `dd` operand only
+    its value, for `git show REV:PATH` only PATH. For a file the command does not name it is
+    supplied by the parser (`.git/config`, or `.` for the directory `rg x` searches). `paths`
+    holds the absolute, normalised path for each directory the command may run in (see the module
+    docstring); an entry is None if the path cannot be resolved. `via` names where the path came
+    from, e.g. "argument of rm" or "redirect >".
     """
 
     raw: str
@@ -107,38 +133,46 @@ class SearchSpec:
 
     `directories`: the searched directory for each candidate working directory (None where
     unknown). `git_ignore`: it leaves out what git ignores (rg, ag; not grep). `hidden`: it
-    reads files and directories whose name starts with "." (grep; rg only with `--hidden` or
-    `-uu`). `glob`: the file filter it was given (`--include=`, `-g`), or None.
+    reads files and directories whose name starts with "." (grep; rg with `--hidden` or `-uu`).
+    `globs`: the file filters it was given (`--include=`, `-g`). `ignore_case`: they match
+    without regard to case. `named_ignored`: a file that a filter names is read although git
+    ignores it (`rg -g GLOB`, which also reads hidden ones then).
     """
 
     directories: tuple[Path | None, ...]
     git_ignore: bool
     hidden: bool
-    glob: str | None = None
+    globs: tuple[str, ...] = ()
+    ignore_case: bool = False
+    named_ignored: bool = False
 
 
 @dataclass
 class ParsedCommand:
     """The result of `parse_command`.
 
-    `commands` are the simple commands in source order, each as its words joined by single
-    spaces with quotes removed (e.g. `git commit -m fix x`). A declaration, an `unset`, a test
-    and a standalone assignment keep their raw text, quotes included. Variable assignments before a
-    command stay part of it (`FOO=1 make`). `error` is set if the command line has a syntax
-    error; `commands` and `paths` then hold only what could be parsed.
+    `commands` are the simple commands in source order, except that a command nested in the words
+    of another one comes before it (`echo $(git push)` gives `git push` first). Each is its words
+    joined by single spaces with quotes removed (e.g. `git commit -m fix x`). A declaration,
+    an `unset`, a test and a standalone assignment keep their raw text, quotes included. Variable
+    assignments before a command stay part of it (`FOO=1 make`). `error` is set if the
+    command line has a syntax error; `commands` and `paths` then hold only what could be parsed.
     """
 
     commands: list[str] = field(default_factory=list)
     argvs: list[list[str]] = field(default_factory=list)
     """The words of each entry of `commands`, as parsed (quotes removed, but not re-split), so
     that a wrapper's quoted command keeps its arguments (`script -c 'git push --force'`, D175).
+    An assignment before a command keeps its quotes and is one word. A declaration, an `unset`,
+    a test and a standalone assignment are their raw text split at white space, quotes included.
     Same length and order as `commands`."""
     paths: list[ShellPath] = field(default_factory=list)
     error: str | None = None
     directories: list[Path] = field(default_factory=list[Path])
     """Every directory the command line may run a command in: the start directory and each
-    `cd`/`pushd` target that could be resolved, in the order they appear. A target that
-    cannot be resolved (a variable, `-`) is left out."""
+    `cd`/`pushd` target that could be resolved, in the order they appear. For a glob target
+    these are the paths it matches now, files included. A target that cannot be resolved
+    (a variable, `-`) is left out."""
 
 
 WRAPPERS: dict[str, tuple[frozenset[str], int]] = {
@@ -152,10 +186,8 @@ WRAPPERS: dict[str, tuple[frozenset[str], int]] = {
     "nice": (frozenset({"-n", "--adjustment"}), 0),
     "ionice": (frozenset({"-c", "--class", "-n", "--classdata", "-p", "-P", "-u"}), 0),
     "timeout": (frozenset({"-s", "--signal", "-k", "--kill-after"}), 1),
-    "xargs": (
-        frozenset({"-I", "-i", "-n", "-P", "-d", "-E", "-e", "-L", "-l", "-s", "-a"}),
-        0,
-    ),
+    # `-i`, `-e` and `-l` take only an attached value: `xargs -i sudo cp {} x` runs sudo.
+    "xargs": (frozenset({"-I", "-n", "-P", "-d", "-E", "-L", "-s", "-a"}), 0),
     "stdbuf": (frozenset({"-i", "-o", "-e"}), 0),
     "setsid": (frozenset(), 0),
     "chrt": (frozenset(), 1),
@@ -229,9 +261,11 @@ def command_variants(command: str, words: list[str] | None = None) -> list[str]:
     command that runs the next one (`env`, `nohup`, `timeout 5`, `xargs`, ...) and a path
     (`/usr/bin/sudo`). Without this, each of them would take a command past the deny list. It
     strips them one layer at a time and returns every stage. So a rule written for the plain
-    command matches all of them. It is used for the deny list only. An allow rule must match
-    the command as written, so the extra forms can only make a step wait for a person, never
-    let one through.
+    command matches all of them, up to a limit: it stops after 10 rounds, each of which strips at
+    most one wrapper, so what follows deeper nesting is not returned on its own. It is used
+    only for rules that hold a command back: the command deny list, and the `deny` and `ask`
+    rules of Claude Code's settings that calu's own agent applies. An allow rule must match the
+    command as written, so the extra forms can never let a step through.
 
     Args:
         command: One simple command as the splitter recorded it.
@@ -418,7 +452,7 @@ class _Walker:
         return _Word(value, _has_glob(raw))
 
     def visit(self, node: Node) -> None:
-        """Collect the commands and paths below `node`, in source order.
+        """Collect the commands and paths below `node`, in the order `ParsedCommand` states.
 
         Args:
             node: A syntax node.
@@ -483,9 +517,8 @@ class _Walker:
         if name == "git":
             self.git_objects(args)
             self.git_writes(args)
-        in_place = name in IN_PLACE_COMMANDS and any(
-            a == "--in-place" or (a.startswith("-i") and not a.startswith("--")) for a in values
-        )
+        in_place_option = IN_PLACE_COMMANDS.get(name)
+        in_place = in_place_option is not None and any(map(in_place_option.fullmatch, values))
         writes = name in WRITE_COMMANDS or in_place
         recursive = name in ("rg", "ag") or (
             name in ("grep", "egrep", "fgrep", "diff")
@@ -494,6 +527,7 @@ class _Walker:
             )
         )
         outputs = OUTPUT_OPTIONS.get(name, frozenset())
+        combined_output = COMBINED_OUTPUT_OPTIONS.get(name)
         output_next = False
         for arg in args:
             value = arg.value
@@ -502,12 +536,7 @@ class _Walker:
                 self.add_path(arg, "write", f"output file of {name}")
                 continue
             if value in outputs or (
-                # Combined short options ending in the output letter: `curl -sSLo FILE`,
-                # `wget -qO FILE` (D168).
-                # Only for programs whose short options combine; `gcc -flto` is not `-o` (D172).
-                name in ("curl", "wget")
-                and re.fullmatch(r"-[A-Za-z]+", value) is not None
-                and any(o == "-" + value[-1] for o in outputs)
+                combined_output is not None and combined_output.fullmatch(value)
             ):
                 output_next = True
                 continue
@@ -584,7 +613,10 @@ class _Walker:
         with `--system`, `~/.gitconfig` with `--global`), which
         decides which hooks and programs git runs; `git checkout -- PATH` and `git restore PATH`
         overwrite PATH with another version; `git restore --staged PATH` without `--worktree`
-        changes only the index and writes no file. All other arguments stay reads.
+        changes only the index and writes no file. Without `--`, `git checkout REV PATH...`
+        overwrites each PATH unless `-b`, `-B` or `--orphan` is given, and `git checkout NAME`
+        overwrites NAME if no option makes or attaches a branch and NAME exists in a candidate
+        directory, which is looked up on disk. All other arguments stay reads.
 
         Args:
             args: The arguments after `git`.
@@ -684,8 +716,9 @@ class _Walker:
         """Add the target of `cd`/`pushd` to the directories later relative paths may refer to.
 
         Args:
-            args: The arguments of `cd`; none means the home directory. A variable, glob, `-` or
-                more than one argument adds an unknown directory.
+            args: The arguments of `cd`; none means the home directory. A variable, `-` or more than
+                one argument adds an unknown directory. A glob adds what it matches now and an
+                unknown directory.
         """
         targets = [a for a in args if not a.value.startswith("-") or a.value == "-"]
         if not targets:
@@ -948,22 +981,51 @@ def _search_spec(
     if not any(d is not None for d in directories):
         return None
     values = [a.value for a in args]
-    glob: str | None = None
-    for i, value in enumerate(values):
-        if value.startswith(("--include=", "--glob=")):
-            glob = glob or value.partition("=")[2]
-        elif value in ("-g", "--glob", "--iglob") and i + 1 < len(values):
-            glob = glob or values[i + 1]
-    if name in ("rg", "ag"):
-        unrestricted = max((v.count("u") for v in values if re.fullmatch(r"-u+", v)), default=0)
-        no_ignore = unrestricted >= 1 or any(
-            v in ("--no-ignore", "--no-ignore-vcs", "--skip-vcs-ignores", "-U") for v in values
-        )
-        hidden = unrestricted >= 2 or any(v in ("--hidden", "-.") for v in values)
-        if name == "ag":
-            hidden = hidden or unrestricted >= 1
-        return SearchSpec(directories, git_ignore=not no_ignore, hidden=hidden, glob=glob)
-    return SearchSpec(directories, git_ignore=False, hidden=True, glob=glob)
+    globs = _search_filters(name, values)
+    if name not in COMBINED_FLAGS:
+        return SearchSpec(directories, git_ignore=False, hidden=True, globs=globs)
+    flags = "".join(m[0] for m in map(COMBINED_FLAGS[name].match, values) if m)
+    # `-u -u` is `-uu`: the options add up.
+    unrestricted = flags.count("u") + values.count("--unrestricted")
+    git_ignore = unrestricted == 0 and not any(
+        v in ("--no-ignore", "--no-ignore-vcs", "--skip-vcs-ignores", "-U") for v in values
+    )
+    hidden = (
+        unrestricted >= (1 if name == "ag" else 2)
+        or "--hidden" in values
+        or (name == "rg" and "." in flags)
+    )
+    named = name == "rg" and any(not g.startswith("!") for g in globs)
+    return SearchSpec(
+        directories,
+        git_ignore=git_ignore,
+        hidden=hidden or named,
+        globs=globs,
+        ignore_case=any(v.startswith("--iglob") or v == "--glob-case-insensitive" for v in values),
+        named_ignored=named,
+    )
+
+
+def _search_filters(name: str, values: list[str]) -> tuple[str, ...]:
+    """Read the file filters of a recursive search from its arguments.
+
+    Args:
+        name: The program, e.g. "grep" or "rg".
+        values: The arguments after the program name.
+
+    Returns:
+        The filters as written (`--include=`, `-g`), the negated ones ("!...") too.
+    """
+    short = COMBINED_FLAGS.get(name)
+    globs: list[str] = []
+    for value, following in zip(values, [*values[1:], ""], strict=True):
+        option, equals, attached = value.partition("=")
+        flags = short.match(value) if short else None
+        if option in ("--include", "--glob", "--iglob"):
+            globs.append(attached if equals else following)
+        elif flags and value.startswith("g", flags.end()):
+            globs.append(value[flags.end() + 1 :].removeprefix("=") or following)
+    return tuple(g for g in globs if g)
 
 
 def _option_value(option: str) -> str | None:

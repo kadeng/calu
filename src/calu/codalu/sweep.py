@@ -59,7 +59,8 @@ CONTEXT_LINES = 2
 """Lines shown before and after a site."""
 
 LISTING_CHARS = 200_000
-"""The most characters of listing in one request. A longer listing is split."""
+"""How many characters of listing go into one request. A longer listing is split between its
+chunks (the sites of one cause in one file); a chunk that alone is longer is sent whole."""
 
 SITES_LIMIT = 5_000
 """Past this many sites for one unit the model is not asked, and every site stays."""

@@ -105,7 +105,9 @@ async def main() -> int:
     """Run the slow hook and the control, and print the verdict.
 
     Returns:
-        0 if the slow hook stopped the call (fail-closed), 1 if it let it through.
+        1 if the marker exists after the slow hook (fail-open), else 0 (fail-closed). The control
+        does not change the code: if it wrote no marker either, the run proves nothing, and only
+        a printed warning says so.
     """
     print(f"slow hook (timeout {HOOK_TIMEOUT_S} s, sleeps {SLEEP_S} s):")
     slow_ran, slow_took, slow_result = await run(slow=True)

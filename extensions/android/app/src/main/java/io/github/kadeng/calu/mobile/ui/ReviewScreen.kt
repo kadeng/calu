@@ -87,7 +87,10 @@ sealed interface ReviewRow {
     /** A comment the user sent on the line above it. */
     data class Comment(override val file: ReviewFile, val text: String) : ReviewRow
 
-    /** What the diff does not show, e.g. that the file is binary. With [canLoad], a tap loads the missing lines. */
+    /**
+     * What the diff does not show, e.g. that the file is binary. With [canLoad], a tap loads more
+     * lines, up to the bridge's limit for one file; a diff that is still cut then keeps this row.
+     */
     data class Note(override val file: ReviewFile, val text: String, val canLoad: Boolean) : ReviewRow
 }
 
@@ -119,7 +122,10 @@ fun reviewRows(change: Change, comments: List<SentComment>): List<ReviewRow> = b
     }
 }
 
-/** What the title of a change says about its size, e.g. "3 files +12 −4". */
+/**
+ * What the title of a change says about its size, e.g. "3 files +12 −4". The files include those
+ * the bridge left out ([Change.leftOut]); the lines are those of the listed files only.
+ */
 fun changeSummary(change: Change): String {
     val files = change.files.size + change.leftOut
     val added = change.files.sumOf { it.diff.added }
@@ -317,7 +323,7 @@ private fun Diffs(change: Change, comments: List<SentComment>, review: ReviewSes
     val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
     val lines = remember(rows) { rows.filterIsInstance<ReviewRow.Line>().map { it.line } }
     val digits = remember(lines) { (lines.maxOfOrNull { it.newNumber ?: it.oldNumber ?: 0 } ?: 0).toString().length }
-    val longest = remember(lines) { lines.maxOfOrNull { cells(it.text) } ?: 0 }
+    val longest = remember(lines) { lines.maxOfOrNull { columns(it.text) } ?: 0 }
     val cell = with(LocalDensity.current) { rememberTextMeasurer().measure("0".repeat(100), style).size.width.toDp() } / 100
     val sideways = rememberScrollState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -374,8 +380,12 @@ private fun Diffs(change: Change, comments: List<SentComment>, review: ReviewSes
 /** The space beside the lines of a diff. */
 private val LINE_PADDING = 6.dp
 
-/** How many columns a line takes at most: a tab and a character outside ASCII may be wide. */
-private fun cells(text: String): Int = text.sumOf { if (it == '\t') 8 else if (it.code < 128) 1 else 2 }
+/**
+ * How many columns a line of a diff takes at most, as [Line] draws it: a character that turns
+ * the writing around is drawn as a sign of several characters, and a tab and a character
+ * outside ASCII may be wide.
+ */
+internal fun columns(text: String): Int = neutraliseBidi(text).sumOf { if (it == '\t') 8 else if (it.code < 128) 1 else 2 }
 
 /** The head of a file: its path and what happened to it. */
 @Composable
@@ -438,8 +448,10 @@ private fun Line(line: DiffLine, digits: Int, style: TextStyle, onClick: () -> U
 }
 
 /**
- * The dialog that takes the comment on a line. It stays open until the comment has arrived in the
- * session, so a failure loses no text.
+ * The dialog that takes the comment on a line. After "Send to the chat" it stays open until the
+ * comment has arrived in the session, so a failure loses no text. "Cancel" closes it at any time
+ * and drops the text; a comment that is already on its way is sent all the same. Back or a tap
+ * outside closes it only while the field is blank.
  */
 @Composable
 private fun CommentDialog(draft: CommentDraft, review: ReviewSession) {

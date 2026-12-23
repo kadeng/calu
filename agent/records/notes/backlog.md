@@ -236,8 +236,32 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
 - The hand checks of `docs/TESTING.md` that only a person can do. The record lists which
   were open on 2026-11-20 (items 30 to 32, 46, 48, 49).
 
+## Known limits that the sweep of 2026-12-23 left in on purpose
+
+Fixes for the first three were written and tested. They were not merged, because each adds more
+code or work to a central place than the case is worth. They are on the local branches
+`archive/sweep-4`, `-8` and `-9` of the development machine.
+
+- **The read rules see a symbolic link only under the name it leads to.** A `.env` that links to
+  `config/local` is read without a question if a read-allow rule covers the project. The fix
+  matched every path of every call twice and rebuilt the path handling of the shell parser.
+- **codalu and a module's `__getattr__`:** a name that is imported only under `TYPE_CHECKING`, or
+  only annotated, counts as defined at run time. A use of it is "ruled out" for `__getattr__`. A
+  Python dependency is not loaded if a TypeScript file at the root of the checkout has its name.
+- **codalu and Rust modules with `#[cfg_attr(..., path = "...")]`:** if the default file exists too,
+  a call counts for that file only.
+- **codalu asks for optional members of a TypeScript interface** that a class legally leaves out.
+  That costs a judgement and misses nothing; a sound rule needs to know every way a class gets
+  members.
+
 ## Smaller work that needs no decision
 
+- **A recursive search of a large tree that git does not list** (`grep -r PATTERN .`) holds the step
+  for up to 7 s: 3 s for the listing, then about 0.2 ms per file for the read rules
+  (`Rules._read_denied_among`). The rules should share the time limit, and the test for calu's own
+  directories should not resolve each path.
+- `/model default` for a stopped session of calu's own agent keeps the model of its last run
+  (`PydanticAiRunner.set_model`: None means the model the session started with).
 - `src/calu/cli.py` should become a package with one module per command group.
 - A checker's model and limits live in two stores (the configuration for the four route
   checkers, the `checker_types` row for the others).

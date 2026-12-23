@@ -363,3 +363,29 @@ def test_an_existing_server_may_keep_its_own_login_method_when_a_person_says_so(
     kept = cli._setup_server(args, None)  # type: ignore[arg-type]
     assert "channel_binding" in attempts[0] and "channel_binding" not in attempts[1]
     assert "require_auth" not in kept.conninfo
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "postgresql://calu_admin:p%40%20w@db.example/calu?connect_timeout=10",
+        "service=calu user=calu_admin password=pw",
+        r"host=db user=calu_admin password='' application_name='it\'s mine'",
+        "postgresql://calu_owner:pw@127.0.0.1:5433/calu?connect_timeout=10",
+        "postgresql://calu_admin:pw@db.example/calu?sslmode=require",
+    ],
+)
+def test_every_accepted_connection_string_survives_being_handed_on(secret: str) -> None:
+    """Commands hand a login on as `dump()`. A parameter that `parse` accepted in a
+    connection string, but that form 2 does not hold, must not make that unreadable."""
+    target = Target.parse(secret)
+    assert Target.parse(target.dump()) == target
+
+
+def test_a_login_that_neither_form_can_hold_is_refused_and_not_changed() -> None:
+    """Form 1 has no place for `stop_with_server` and form 2 none for `connect_timeout`."""
+    target = Target.parse("postgresql://calu_owner:s3cret@127.0.0.1:5433/calu?connect_timeout=10")
+    block = DockerBlock(port=5433, data=VOLUME_DATA, stop_with_server=True)
+    with pytest.raises(TargetError, match="connect_timeout") as refused:
+        target.model_copy(update={"docker": block}).dump()
+    assert "s3cret" not in str(refused.value)

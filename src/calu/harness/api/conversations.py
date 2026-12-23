@@ -56,15 +56,23 @@ class Transcript:
     """First user message reported by the harness (without calu's relay wrapper), or ""."""
 
 
-def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
-    """Describe an earlier conversation that ran without calu as one turn for the checkers.
+def unwitnessed_turn(
+    inputs: list[str], product_name: str = "Claude Code", outside_calu: bool = True
+) -> TurnRecord | None:
+    """Describe a conversation calu's database does not know as one turn for the checkers.
 
     The turn has no user input of its own. The messages are quoted inside a narration that
     says where they come from, so a checker reads them as a report, not as the user's words
-    in this session.
+    in this session. Only the last `MAX_INPUTS` messages are quoted, each cut at
+    `MAX_INPUT_CHARS`; the narration gives the number of all.
 
     Args:
         inputs: User messages returned by `ConversationArchive.user_inputs`.
+        product_name: The harness that kept the conversation (`Harness.product_name`).
+        outside_calu: Whether the harness also runs without calu
+            (`Capabilities.foreign_conversations`). The narration then says that the
+            conversation was started without calu and that no step was checked. Otherwise it
+            says that calu has no record of the conversation and does not know what was checked.
 
     Returns:
         A `TurnRecord` with index 1, or None if `inputs` is empty.
@@ -74,9 +82,18 @@ def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
     from calu.context.turns import TurnRecord
 
     shown = inputs[-MAX_INPUTS:]
+    if outside_calu:
+        origin = (
+            f"This conversation was started in {product_name} without calu and is continued "
+            "here. calu saw none of it: no step of it was checked."
+        )
+    else:
+        origin = (
+            f"This conversation ran earlier on {product_name} and is continued here. calu's "
+            "database has no record of it, so it is not known which of its steps were checked."
+        )
     lines = [
-        "This conversation was started in Claude Code without calu and is continued here. "
-        "calu saw none of it: no step of it was checked. According to Claude Code's own "
+        f"{origin} According to {product_name}'s own "
         f"transcript, which calu cannot verify, the user wrote {len(inputs)} message(s) in it"
         + (f"; the last {len(shown)} were:" if len(shown) < len(inputs) else ":"),
         "",

@@ -298,9 +298,10 @@ class Checkouts:
     """The checkouts of one session (see the module docstring).
 
     The registry starts with the main checkout only; `refresh` reads the worktrees from git.
-    The session calls `refresh` at its start, after `EnterWorktree`, `ExitWorktree` and `Agent`
-    results, and after a shell command that contains `git worktree`; `of` refreshes by itself
-    when it gets a path below `.claude/worktrees/<name>/` that no known worktree covers.
+    The session calls `refresh` at its start, before every step and at a few other points,
+    e.g. before the snapshots after a command
+    (`calu.session.tool_gate._refresh_checkouts`). `of` refreshes by itself when it gets a
+    path below `.claude/worktrees/<name>/` that no known worktree covers.
     Several threads may read it. `refresh` replaces the list of worktrees in one assignment
     and the repository's top directory (`_top`) in another. A reader between the two sees the
     new top directory with the old list. So a lookup of `of` that runs during a refresh can
@@ -425,11 +426,13 @@ class Checkouts:
             path: Absolute, or relative to the session directory.
 
         Returns:
-            The worktree whose root is the nearest parent of `path` (a worktree nested in the
-            main checkout wins over it); else the main checkout if `path` lies in the session
-            directory or in the main checkout's repository; else None (another repository, or
-            no repository at all). A path below `.claude/worktrees/<name>/` that no known
-            worktree covers makes the registry refresh once first (`refresh`).
+            The checkout whose top directory is the nearest parent of `path`. So a worktree
+            nested in the main checkout wins over it, and the main checkout wins over a
+            checkout it is nested in. The main checkout's top directory is that of its
+            repository, or the session directory while git has named none. None if no checkout
+            contains `path` (another repository, or no repository at all). A path below
+            `.claude/worktrees/<name>/` that no known worktree covers makes the registry
+            refresh once first (`refresh`).
         """
         target = _resolved(self.workspace / path)
         found = self._find(target)
@@ -446,14 +449,13 @@ class Checkouts:
         Returns:
             As `of`, without refreshing.
         """
-        inside = [checkout for checkout in self._others if _within(target, checkout.root)]
-        if inside:
-            return max(inside, key=lambda checkout: len(checkout.root.parts))
-        if _within(target, self.workspace) or (
-            self._top is not None and _within(target, self._top)
-        ):
-            return self.main
-        return None
+        # The session directory lies in `_top`, so `_top` covers both when it is known.
+        roots = [(self._top or self.workspace, self.main)]
+        roots += [(checkout.root, checkout) for checkout in self._others]
+        inside = [(root, checkout) for root, checkout in roots if _within(target, root)]
+        if not inside:
+            return None
+        return max(inside, key=lambda pair: len(pair[0].parts))[1]
 
     def _unknown_worktree(self, target: Path) -> bool:
         """Tell whether a path lies below a directory where Claude Code creates worktrees.
@@ -526,7 +528,8 @@ class Checkouts:
 
         Args:
             own: The checkouts the step belongs to (`step_checkouts`: the checkout of its
-                working directory first, then those its `cd` targets lie in); not empty.
+                working directory first, then those its `cd` targets lie in, then those of
+                the paths it runs); not empty.
 
         Returns:
             (the step's checkouts, the other checkouts) as `Checkout.describe` names them, each

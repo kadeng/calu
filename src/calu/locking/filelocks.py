@@ -18,7 +18,8 @@ state works like this:
 A waiting request polls its entry, at first every millisecond and then up to every
 `POLL_MAX_S`. A change made by its own process wakes it at once. Every `PRUNE_EVERY_S` it also
 checks the entries of its lock, and when one belongs to a process that ended, it removes them;
-so a process killed while it holds a lock does not block the others for long.
+so a process killed while it holds a lock does not block the others for long. When the flock is
+busy at that moment, the next check tries again.
 
 Process ids can only be compared within one process table: one boot of one kernel, one pid
 namespace (the "same" relation of `calu.machine`, D202). The two files are therefore named after
@@ -337,7 +338,8 @@ def _flock(fd: int, deadline: float) -> None:
     thread on a duplicate of `fd` (the same open file description, so the flock is the same),
     while this thread waits until `deadline`. When the time runs out, the helper stays blocked
     until it gets the flock, and then closes its duplicate: once the caller has closed `fd`,
-    that gives the flock back at once.
+    that gives the flock back at once. A `deadline` that has passed tries once and starts no
+    helper.
 
         free ──► taken            busy ──► helper: flock(dup) ──► close(dup) ──► done
                                              caller: wait ≤ deadline ──► taken | TimeoutError
@@ -356,6 +358,11 @@ def _flock(fd: int, deadline: float) -> None:
         return
     except BlockingIOError:
         pass
+    too_long = TimeoutError(
+        errno.ETIMEDOUT, "another process holds the flock of the lock state too long"
+    )
+    if time.monotonic() >= deadline:
+        raise too_long
     duplicate = os.dup(fd)
     done = threading.Event()
     failed: list[OSError] = []
@@ -372,9 +379,7 @@ def _flock(fd: int, deadline: float) -> None:
 
     threading.Thread(target=take, name="calu-flock", daemon=True).start()
     if not done.wait(max(0.0, deadline - time.monotonic())):
-        raise TimeoutError(
-            errno.ETIMEDOUT, "another process holds the flock of the lock state too long"
-        )
+        raise too_long
     if failed:
         raise failed[0]
 
@@ -453,8 +458,10 @@ class FileLockRequest(LockRequest):
 
         Called at most once per request. A grant that comes at the moment the time runs out
         counts. When the timeout is invalid, or the wait itself raises, the request is withdrawn
-        (a grant given back) before the exception propagates. The end of the wait can take up
-        to `FLOCK_WAIT_S` longer when another process holds the flock of the state.
+        (a grant given back) before the exception propagates. When another process holds the
+        flock of the state at the end of the wait, leaving the queue waits for it at most
+        `FLOCK_WAIT_S`. If that fails, the withdrawal waits as long once more, and `wait`
+        raises `TimeoutError`.
 
         Args:
             timeout: Seconds to wait, finite and >= 0 (`checked_timeout`).
@@ -467,7 +474,8 @@ class FileLockRequest(LockRequest):
             LockError: `wait` was called a second time, or the state file is not a lock state.
             TypeError: `timeout` is not a number.
             ValueError: `timeout` is negative, NaN or infinite.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key, seq = self._space, self.key, self._seq
         with space._mutex:
@@ -494,8 +502,10 @@ class FileLockRequest(LockRequest):
                 if now >= next_prune:
                     next_prune = now + PRUNE_EVERY_S
                     if not all(_alive(other) for other in state["locks"].get(key, ())):
-                        with suppress(TimeoutError):  # the flock is busy: next time
-                            space._change(_unchanged, deadline=max(deadline, now + POLL_MAX_S))
+                        # One try without waiting: a wait would keep the space's mutex from
+                        # its other threads. When the flock is busy, the next prune tries again.
+                        with suppress(TimeoutError):
+                            space._change(_unchanged, deadline=now)
                         continue
                 wake = space._wake_of(key)
                 with wake:
@@ -512,12 +522,14 @@ class FileLockRequest(LockRequest):
         The entry leaves the queue, or its grant is given back if `wait` has not returned it; a
         thread of this process blocked in `wait` then gets None. Does nothing when the entry is
         already gone (timed out, withdrawn, released, or removed with a dead process). The space
-        forgets the entry first: if the change fails, its next change removes the entry.
+        forgets the entry first: if the change fails, its next change removes the entry. The
+        change waits for the flock of the state, at most `FLOCK_WAIT_S`.
 
         Raises:
             LockError: `wait` returned the hold and it is still held (`FileRWLock.release` gives
                 it back), or the state file is not a lock state.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key, seq = self._space, self.key, self._seq
         with space._mutex:
@@ -565,12 +577,15 @@ class FileLockRequest(LockRequest):
     def _leave_or_hold(self) -> Hold | None:
         """At the end of the time: leave the queue, or take the grant that came just now.
 
+        Waits for the flock of the state, at most `FLOCK_WAIT_S`.
+
         Returns:
             The hold when the entry was granted, else None (the entry is gone).
 
         Raises:
             LockError: The state file is not a lock state.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key, seq = self._space, self.key, self._seq
         hold = Hold(key, self.mode, self.owner, seq)
@@ -681,7 +696,8 @@ class FileRWLock(RWLock):
         """Give back `hold` and grant the waiting requests that fit now.
 
         The space forgets the hold first: if the change fails, the hold counts as released all
-        the same, and the space's next change removes its entry.
+        the same, and the space's next change removes its entry. The change waits for the flock
+        of the state, at most `FLOCK_WAIT_S`.
 
         Args:
             hold: A hold that this lock granted to this process, that `wait` returned and that
@@ -694,7 +710,8 @@ class FileRWLock(RWLock):
         Raises:
             LockError: `hold` is not a current hold of this lock in this process, or the state
                 file is not a lock state.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key = self._space, self.key
         with space._mutex:
@@ -880,7 +897,8 @@ class FileLockSpace(LockSpace):
             change: Changes the state in place and returns a result.
             key: The only lock whose entries `change` touches, or None.
             deadline: The latest moment (`time.monotonic`) to wait for the flock until; None
-                for `FLOCK_WAIT_S` from now.
+                for `FLOCK_WAIT_S` from now. The other threads of the space wait as long. A
+                moment that has passed takes the flock only if it is free.
 
         Returns:
             What `change` returned.

@@ -30,17 +30,30 @@ the file they write. Any other tool has the path-like arguments it names (`named
 parts: a match of the read deny list makes the call ask, and so does a match of the write deny
 list when the tool's name says it writes (D166). A tool without such an argument is not affected.
 
-Built-in rules that the lists cannot remove: reading or writing calu's own directories asks the
-human. They apply by default; `built_in_rules.calu_files` switches them off. These are the
-directory of the credentials and of the env file with the checker keys and the directory above
-the snapshots, at the place they really have on this machine
+Built-in rules ask the human before the lists are consulted, and the lists cannot remove them.
+All apply by default. The switches are fields of `built_in_rules`:
+
+| What asks                                                     | Switch                  |
+|---------------------------------------------------------------|-------------------------|
+| reading or writing calu's own directories                     | `calu_files`            |
+| writing `.agents/hooks.json` (Antigravity's hooks)            | `calu_files`            |
+| reading or writing a path in a decoy folder (`calu.decoys`)   | `decoys`                |
+| a command that runs calu (`runs_calu`)                        | `calu_commands`         |
+| a container command with calu's database or its compose file  | `calu_container`        |
+| `git worktree remove --force`                                 | `worktree_force_remove` |
+| writing into the trace directory while traces are written     | none                    |
+| writing into the directory of the human diffs while recorded  | none                    |
+
+calu's own directories are the directory of the credentials and of the env file with the checker
+keys and the directory above the snapshots, at the place they really have on this machine
 (`calu.paths.calu_private_dirs`: `$XDG_CONFIG_HOME/calu`, `$XDG_STATE_HOME/calu` and the two
-defaults below the home directory), plus every path with a `.config/calu` component. While session
-traces are written (`traces.enabled`, agent/records/PLAN.md D232), writing into the trace directory
-always asks the human as well. The files there are calu's record of the session, and a change to
-them is not an ordinary edit (`Rules.trace_directory`). An invalid pattern makes every Bash,
-read and edit call ask the human until it is fixed, so a broken deny list never lets a call
-through.
+defaults below the home directory), plus every path with a `.config/calu` component. The traces
+(`traces.enabled`, agent/records/PLAN.md D232, `Rules.trace_directory`) and the human diffs
+(`human_diffs.*`, D253, `Rules.human_diffs_directory`) are calu's records, and a change to them
+is not an ordinary edit.
+
+An invalid pattern makes every Bash, read and edit call ask the human until it is fixed, so a
+broken deny list never lets a call through.
 """
 
 import os
@@ -53,7 +66,7 @@ from typing import Any
 
 from calu import asuser
 from calu.checkers.model import Step
-from calu.checkers.search import searched_files
+from calu.checkers.search import expand_braces, searched_files
 from calu.checkers.shell import ParsedCommand, ShellPath, command_variants, parse_command
 from calu.checkouts import Checkouts
 from calu.config import BuiltInRulesConfig
@@ -73,7 +86,7 @@ RULE_LISTS = (
 
 @dataclass(frozen=True)
 class Rule:
-    """One pattern from a rules file (or a built-in rule)."""
+    """One pattern of a rule list (or a built-in rule)."""
 
     pattern: re.Pattern[str]
     source: str
@@ -272,9 +285,11 @@ def parse_rules(text: str, name: str) -> tuple[list[Rule], list[str]]:
 class RuleOutcome:
     """What the rules say about one tool call (see the module docstring).
 
-    `ask` holds reasons to escalate to the human (deny matches and rules file errors). `notes`
-    are hints for the checker about parts that no list covers. `allowed` is True if the call has
-    at least one part, every part matches an allow list and `ask` is empty.
+    `ask` holds reasons to escalate to the human (deny matches, invalid patterns in the lists,
+    and paths or diffs that cannot be checked). `notes` tell the checker what the rules could
+    not determine: a command that could not be split, a path that cannot be resolved, a search
+    of too many files. `allowed` is True if the call has at least one part, every part matches
+    an allow list and `ask` is empty.
     """
 
     ask: list[str] = field(default_factory=list)
@@ -390,6 +405,12 @@ class Rules:
     def evaluate(self, step: Step) -> RuleOutcome:
         """Apply the rules to one tool call.
 
+        Side effects: reads the file system and changes nothing. It resolves paths and globs,
+        reads the diff and compose files a command names, and lists the files below each
+        directory of a recursive search or upload, with git or by a walk
+        (`calu.checkers.search.searched_files`, which stops after about `TIME_LIMIT_S` per
+        directory).
+
         Args:
             step: The tool call. `step.cwd` is the directory relative paths resolve against.
 
@@ -428,42 +449,8 @@ class Rules:
                 )
                 for line in command.splitlines():
                     self._deny_command(line.strip(), outcome)
-            if re.search(
-                r"(?m)(^|[\s\"'])name:\s*[\"']?calu-db([\"'\s\\]|$)", command
-            ) and re.search(
-                r"(^|[\s;&|(])(docker|podman|nerdctl|docker-compose|podman-compose)\s", command
-            ):
-                # A compose file given on stdin (`docker compose -f - down <<EOF` or a pipe)
-                # that is calu's: the text is in the command (D177).
-                all_allowed = False
-                outcome.ask.append(
-                    f"`{command[:60]}` gives a container tool a compose file for calu's own "
-                    "database (built-in, D171, D177)."
-                )
-            for compose_file in re.findall(r"(?:^|\s)COMPOSE_FILE=['\"]?([^\s'\":]+)", command):
-                # `COMPOSE_FILE=local-compose.yml docker compose down -v` (D176)
-                candidate = _absolute(compose_file, cwd)
-                if candidate is not None and _is_calu_compose(candidate):
-                    all_allowed = False
-                    outcome.ask.append(
-                        f"`{command[:60]}` uses calu's own compose file through COMPOSE_FILE "
-                        "(built-in, D171, D176)."
-                    )
-            for used in parsed.paths:
-                if not re.match(
-                    r"(argument|value of an option) of (docker|podman|nerdctl|docker-compose|"
-                    r"podman-compose)",
-                    used.via,
-                ):
-                    continue  # `cat local-compose.yml` does not reach the container (D175)
-                for candidate in used.paths:
-                    if candidate is not None and _is_calu_compose(candidate):
-                        all_allowed = False
-                        outcome.ask.append(
-                            f"`{command[:60]}` uses calu's own compose file "
-                            f"`{self.display(candidate)}`, which reaches its database container "
-                            "(built-in, D171, D174)."
-                        )
+            if self.built_in.calu_container:
+                self._ask_about_compose_files(command, cwd, parsed, outcome)
             diffs = diff_targets(command, cwd, parsed)
             if diffs.unchecked:
                 all_allowed = False
@@ -532,6 +519,55 @@ class Rules:
                     all_allowed = False
         outcome.allowed = parts > 0 and all_allowed and not outcome.ask
         return outcome
+
+    def _ask_about_compose_files(
+        self, command: str, cwd: Path, parsed: ParsedCommand, outcome: RuleOutcome
+    ) -> None:
+        """Add an `ask` reason if a container tool gets the compose file of calu's database.
+
+        Part of the built-in rule `calu_container`; the caller asks only while it is on. The
+        file can come on stdin, with its text in the command (D177), through `COMPOSE_FILE`
+        (D176), or as an argument or option value of the container tool (D174).
+
+        Side effects: reads the start of the compose files the command names.
+
+        Args:
+            command: The command as Claude wrote it.
+            cwd: The directory it runs in.
+            parsed: The splitter's result for `command`.
+            outcome: Collects the reasons.
+        """
+        if re.search(r"(?m)(^|[\s\"'])name:\s*[\"']?calu-db([\"'\s\\]|$)", command) and re.search(
+            r"(^|[\s;&|(])(docker|podman|nerdctl|docker-compose|podman-compose)\s", command
+        ):
+            # A compose file given on stdin (`docker compose -f - down <<EOF` or a pipe)
+            # that is calu's: the text is in the command (D177).
+            outcome.ask.append(
+                f"`{command[:60]}` gives a container tool a compose file for calu's own "
+                "database (built-in, D171, D177)."
+            )
+        for compose_file in re.findall(r"(?:^|\s)COMPOSE_FILE=['\"]?([^\s'\":]+)", command):
+            # `COMPOSE_FILE=local-compose.yml docker compose down -v` (D176)
+            candidate = _absolute(compose_file, cwd)
+            if candidate is not None and _is_calu_compose(candidate):
+                outcome.ask.append(
+                    f"`{command[:60]}` uses calu's own compose file through COMPOSE_FILE "
+                    "(built-in, D171, D176)."
+                )
+        for used in parsed.paths:
+            if not re.match(
+                r"(argument|value of an option) of (docker|podman|nerdctl|docker-compose|"
+                r"podman-compose)",
+                used.via,
+            ):
+                continue  # `cat local-compose.yml` does not reach the container (D175)
+            for candidate in used.paths:
+                if candidate is not None and _is_calu_compose(candidate):
+                    outcome.ask.append(
+                        f"`{command[:60]}` uses calu's own compose file "
+                        f"`{self.display(candidate)}`, which reaches its database container "
+                        "(built-in, D171, D174)."
+                    )
 
     def _deny_command(
         self, command: str, outcome: RuleOutcome, words: list[str] | None = None
@@ -637,8 +673,11 @@ class Rules:
             False if a protected file would be read or the listing is incomplete, else True.
         """
         glob = call.read.only_files if call.read is not None else None
-        listed = searched_files(directory, glob)
-        denied = self._read_denied_among(listed.files, decoys=self._aims_at_decoys(directory, glob))
+        globs = [glob] if glob else []
+        listed = searched_files(directory, globs)
+        denied = self._read_denied_among(
+            listed.files, decoys=self._aims_at_decoys(directory, globs)
+        )
         if denied:
             shown = ", ".join(f"`{name}`" for name in denied[:5])
             more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -739,6 +778,11 @@ class Rules:
                         f"{call.name} may upload any file of `{self.display(path)}`, which holds "
                         f"{shown} -- files the read deny list protects."
                     )
+                elif not listed.complete:
+                    outcome.notes.append(
+                        f"`{self.display(path)}` holds too many files to check each against the "
+                        f"read deny list; decide whether {call.name} may upload them."
+                    )
         return outcome
 
     def _recursive_search_allowed(self, used: ShellPath, outcome: RuleOutcome) -> bool:
@@ -757,10 +801,16 @@ class Rules:
         assert spec is not None
         for directory in (d for d in spec.directories if d is not None):
             listed = searched_files(
-                directory, spec.glob, git_ignore=spec.git_ignore, hidden=spec.hidden
+                directory,
+                spec.globs,
+                git_ignore=spec.git_ignore,
+                hidden=spec.hidden,
+                ignore_case=spec.ignore_case,
+                named_ignored=spec.named_ignored,
             )
+            globs = [g.lower() for g in spec.globs] if spec.ignore_case else spec.globs
             denied = self._read_denied_among(
-                listed.files, decoys=self._aims_at_decoys(directory, spec.glob)
+                listed.files, decoys=self._aims_at_decoys(directory, globs)
             )
             if denied:
                 shown = ", ".join(f"`{name}`" for name in denied[:5])
@@ -796,19 +846,20 @@ class Rules:
         """
         return self._deny_rule(path, "read") is not None
 
-    def _aims_at_decoys(self, directory: Path, glob: str | None) -> bool:
+    def _aims_at_decoys(self, directory: Path, globs: Iterable[str]) -> bool:
         """Tell whether a recursive search names a decoy folder or a decoy file.
 
         Args:
             directory: The directory it searches, absolute.
-            glob: Its file filter, or None.
+            globs: Its file filters, in lower case if it ignores case.
 
         Returns:
-            True if the directory is a decoy folder or lies in one, or if the filter names the
+            True if the directory is a decoy folder or lies in one, or if a filter names the
             folder or a decoy file (`_DECOY_FILTER`). False for an ordinary search of a
             directory above, also with a filter such as `*.json`.
         """
-        return bool(_DECOY.search(directory.as_posix()) or _DECOY_FILTER.search(glob or ""))
+        named = (form for glob in globs if not glob.startswith("!") for form in expand_braces(glob))
+        return bool(_DECOY.search(directory.as_posix())) or any(map(_DECOY_FILTER.search, named))
 
     def _read_denied_among(self, paths: Iterable[Path], *, decoys: bool = True) -> list[str]:
         """Choose the files of a search or an upload that a read deny rule covers.
@@ -933,8 +984,9 @@ class Rules:
 
         The built-in rules come first: a decoy path (`BUILT_IN_DECOY`) while
         `built_in.decoys` is on; calu's own directories at their real location
-        (`built_in_path_rule`) and any `.config/calu` path (the built-in patterns), both only
-        while `built_in.calu_files` is on; for a write, the directories of the session traces
+        (`built_in_path_rule`), any `.config/calu` path and, for a write,
+        `.agents/hooks.json` (the built-in patterns), all three only while
+        `built_in.calu_files` is on; for a write, the directories of the session traces
         and the human diffs while they are recorded (`trace_rule`, `human_diffs_rule`). Then
         the `read-deny` or `write-deny` list.
 
@@ -1090,12 +1142,19 @@ def inline_code_paths(command: str) -> list[str]:
     they contain "/" or start with "." or "~". Code that builds its path at run time is still
     the checker's to judge.
 
+    Code is taken from these places, in this order: a here-string an interpreter reads
+    (`python3 <<< "..."`), the command piped into one (`echo "..." | python3`), every line after
+    the first line on which an interpreter reads a heredoc, and the interpreter's code option
+    (`-c`, `-e`, ...). When the quotes of the command are unbalanced, its whole first line is
+    searched instead of the options, if an interpreter is a program there.
+
     Args:
         command: The command as Claude wrote it, quotes included; every interpreter in it
             (after `&&`, `|`, `;` too) is looked at.
 
     Returns:
-        The literals, in order; [] when no interpreter with inline code is in it.
+        The literals, grouped by those places and possibly repeated; [] when no interpreter
+        with inline code is in it.
 
     Example:
         inline_code_paths("node -e \"fs.readFileSync('.env')\"") == [".env"]
@@ -1153,12 +1212,12 @@ def inline_code_paths(command: str) -> list[str]:
         elif word in ("&&", "||", "|", ";"):
             seen_interpreter = False
         elif seen_interpreter and (attached or separate):
-            if word.startswith("--"):
-                code = word.partition("=")[2]
-            elif attached:
-                code = re.sub(r"^-[bBdEiIOPqsSuvx]*[ce]", "", word, count=1)
-            else:
+            if not attached:
                 code = words[index + 1]
+            elif word.startswith("--"):
+                code = word.partition("=")[2]
+            else:
+                code = re.sub(r"^-[bBdEiIOPqsSuvx]*[ce]", "", word, count=1)
             for match in _LITERAL.finditer(code):
                 literal = match.group(2)
                 if "\n" not in literal and ("/" in literal or literal.startswith((".", "~"))):
@@ -1188,8 +1247,10 @@ def runs_calu(command: str) -> bool:
     fails closed:
 
     - the program is `calu` (any path), or a Python interpreter whose `-m` names `calu` or
-      `calu.<module>`, or that runs another module with `-m` and names `-m calu` after it
-      (`python -m coverage run -m calu`; `_python_module_calu`);
+      `calu.<module>`, or whose `-m` names another module that runs calu
+      (`python -m coverage run -m calu`, `python -m pdb src/calu`; `_python_module_calu`);
+    - or it is a program that runs modules (`MODULE_RUNNERS`) and it runs calu
+      (`coverage run -m calu`, `coverage run .venv/bin/calu`; `_module_runs_calu`);
     - or it is a launcher (`LAUNCHERS`): its leading words are read until the run verb (`run`,
       `exec`, `x`, `tool run`; none for `uvx` and `pipx run`). A known non-running
       subcommand (`NON_RUN_SUBCOMMANDS`: `uv add`, `uv pip`, `poetry install`) ends the check.
@@ -1199,9 +1260,10 @@ def runs_calu(command: str) -> bool:
       named calu (`.venv/bin/calu`, `./calu`, `~/...`, `$VAR/...`), or a `-m`/`--module`
       naming calu. It does not count when it is the value of a known option
       (`launch_value_options`) or a source path (`src/calu`). A `-m` naming another module,
-      an ordinary program (`ORDINARY_PROGRAMS`) or a hatch `env:script` ends the check,
-      except that a `-m calu`
-      among its arguments still counts (`uv run coverage run -m calu`).
+      a program of `ORDINARY_PROGRAMS` or `MODULE_RUNNERS`, or under hatch any other program
+      or script name (`env:script` too) ends the check, except that calu still counts when
+      that module or program runs it (`uv run coverage run -m calu`; `_module_runs_calu`). A
+      Python interpreter after the verb is judged like one started directly.
 
     Args:
         command: One simple command, as `shell.command_variants` gives it.
@@ -1221,7 +1283,7 @@ def runs_calu(command: str) -> bool:
     if re.fullmatch(r"(python|pypy)[0-9.]*", program):
         return _python_module_calu(words[1:])
     if program in MODULE_RUNNERS:
-        return _mentions_module_calu(words[1:])
+        return _module_runs_calu(program, words[1:])
     if program not in LAUNCHERS:
         return False
     values = launch_value_options(program)
@@ -1254,9 +1316,7 @@ def runs_calu(command: str) -> bool:
             continue
         if word in ("-m", "--module"):
             following = rest[index + 1] if index + 1 < len(rest) else ""
-            if re.fullmatch(r"calu(\.\w+)*", following):
-                return True
-            return _mentions_module_calu(rest[index + 2 :])
+            return _module_runs_calu(following, rest[index + 2 :])
         if word in values:
             skip = True
             continue
@@ -1279,8 +1339,62 @@ def runs_calu(command: str) -> bool:
         if re.fullmatch(r"(python|pypy)[0-9.]*", name):
             return _python_module_calu(rest[index + 1 :])
         if name in ORDINARY_PROGRAMS or name in MODULE_RUNNERS or program == "hatch":
-            return _mentions_module_calu(rest[index + 1 :])
+            return _module_runs_calu(name, rest[index + 1 :])
     return False
+
+
+def _module_runs_calu(module: str, arguments: list[str]) -> bool:
+    """Tell whether a Python module, or the program of the same name, runs calu.
+
+    Args:
+        module: The module that `-m` names, or the program.
+        arguments: The words after it.
+
+    Returns:
+        True if `module` is calu or `calu.<module>`, if `-m calu` appears among `arguments`, or
+        if `module` runs a script or a module (`SCRIPT_RUNNERS`, `runpy`) and that is calu: a
+        script with the base name `calu` (`python -m pdb src/calu`), or a module for which this
+        function returns True. False for a calu among the arguments of any other module
+        (`python -m pytest tests/calu`) or of the script that is run.
+    """
+    if re.fullmatch(r"calu(\.\w+)*", module) or _mentions_module_calu(arguments):
+        return True
+    if module == "runpy":  # `python -m runpy NAME ...` is `python -m NAME ...`
+        return bool(arguments) and _module_runs_calu(arguments[0], arguments[1:])
+    if module not in SCRIPT_RUNNERS:
+        return False
+    if module == "coverage":
+        if arguments[:1] != ["run"]:
+            return False  # `coverage report` and the like run nothing
+        arguments = arguments[1:]
+    skip = names_module = False
+    for index, word in enumerate(arguments):
+        if skip:
+            skip = False
+            continue
+        if word in SCRIPT_RUNNERS[module]:
+            skip = True
+            continue
+        if word.startswith("-"):
+            # A flag of cProfile and coverage (`-pm`): the module can follow further options.
+            names_module = names_module or bool(re.fullmatch(r"-[A-Za-z]*m|--module", word))
+            continue
+        return _is_calu_script(word) or (
+            names_module and _module_runs_calu(word, arguments[index + 1 :])
+        )
+    return False
+
+
+def _is_calu_script(word: str) -> bool:
+    """Tell whether a script that Python runs is calu.
+
+    Args:
+        word: The script as the command names it: a file, or a directory with a `__main__.py`.
+
+    Returns:
+        True if its base name is `calu` (`.venv/bin/calu`, `src/calu`, D175).
+    """
+    return os.path.basename(word.rstrip("/")) == "calu"
 
 
 def _mentions_module_calu(rest: list[str]) -> bool:
@@ -1313,8 +1427,9 @@ def _python_module_calu(rest: list[str]) -> bool:
         True if a `-m` (also combined, `-Im`, and attached, `-mcalu`) names calu before the
         first argument that is neither an option nor the value of `-X`/`-W` (separate or
         attached: `-X dev`, `-Wonce`); such an argument is the script, and a `-m` after it
-        belongs to the script. A `-m` that names another module counts when `-m calu` follows
-        among its arguments (`python -m coverage run -m calu`). `-c CODE` ends it as well. Also
+        belongs to the script. A `-m` that names another module, separate or attached, counts
+        when that module runs calu (`python -m coverage run -m calu`,
+        `python -mpdb src/calu`; `_module_runs_calu`). `-c CODE` ends it as well. Also
         True if that script has the
         base name `calu`, because `python src/calu` runs the package's `__main__.py`.
     """
@@ -1330,15 +1445,15 @@ def _python_module_calu(rest: list[str]) -> bool:
             continue  # attached value: `-Wonce`, `-Xtracemalloc`
         if not word.startswith("-"):
             # The script: `python src/calu` runs that package's __main__.py (D175).
-            return os.path.basename(word.rstrip("/")) == "calu"
+            return _is_calu_script(word)
         if re.fullmatch(r"-[A-Za-z]*m", word):
             following = rest[index + 1] if index + 1 < len(rest) else ""
-            if re.fullmatch(r"calu(\.\w+)*", following):
-                return True
-            # A module that runs a module: `python -m coverage run -m calu`, `-m pdb -m calu`.
-            return _mentions_module_calu(rest[index + 2 :])
+            return _module_runs_calu(following, rest[index + 2 :])
         if re.fullmatch(r"-[A-Za-z]*mcalu(\.\w+)*", word):
             return True
+        attached = re.fullmatch(r"-[bBdEiIOPqRsSuvx]*m(.+)", word)
+        if attached:
+            return _module_runs_calu(attached[1], rest[index + 1 :])
         if re.fullmatch(r"-[bBdEiIOPqsSuv]*c.*", word):
             return False  # `-c CODE`: the rest is the code's arguments
     return False
@@ -1346,6 +1461,24 @@ def _python_module_calu(rest: list[str]) -> bool:
 
 MODULE_RUNNERS = frozenset({"coverage", "ipython", "pdb", "cProfile", "py-spy", "memray"})
 """Programs that run a Python module given with `-m` (D175)."""
+
+_PROFILE_OPTIONS = frozenset({"-o", "--outfile", "-s", "--sort"})
+_IPYTHON_OPTIONS = frozenset({"-c", "--profile", "--profile-dir", "--ipython-dir", "--ext"})
+
+SCRIPT_RUNNERS: dict[str, frozenset[str]] = {
+    "pdb": frozenset({"-c", "--command"}),
+    "cProfile": _PROFILE_OPTIONS,
+    "profile": _PROFILE_OPTIONS,
+    "trace": frozenset({"-f", "--file", "-C", "--coverdir", "--ignore-module", "--ignore-dir"}),
+    "coverage": frozenset(
+        {"--concurrency", "--context", "--data-file", "--include", "--omit", "--rcfile"}
+        | {"--save-signal", "--source"}
+    ),
+    "ipython": _IPYTHON_OPTIONS,
+    "IPython": _IPYTHON_OPTIONS,
+}
+"""Python modules that run the script their first argument names, each with its options that take
+a separate value, which is not the script. For coverage this is its command `run`."""
 
 COMMON_VALUE_OPTIONS = frozenset(
     {
@@ -1386,14 +1519,14 @@ LAUNCHER_VALUE_OPTIONS: dict[str, frozenset[str]] = {
     "uvx": frozenset({"-w", "-p", "-C", "-i", "-f", "-P"}),
     "pipx": frozenset({"-p"}),
     "poetry": frozenset({"-P", "-C", "-E"}),
-    "pdm": frozenset({"-p", "-G", "-g"}),
+    "pdm": frozenset({"-p", "-G"}),
     "hatch": frozenset({"-e", "-p"}),
     "conda": frozenset({"-n", "-p"}),
     "pixi": frozenset({"-e", "-p"}),
     "rye": frozenset(),
 }
 """Short launcher options that take a separate value, per launcher: uv's `-n` is a flag, conda's
-takes the environment name (D174)."""
+takes the environment name (D174). pdm's `-g` (`--global`) is a flag too."""
 
 
 def launch_value_options(launcher: str) -> frozenset[str]:
@@ -1521,7 +1654,7 @@ def _absolute(text: str, cwd: Path) -> Path | None:
 
 
 DIFF_LIMIT = 1_000_000
-"""Most characters of a diff file read to find the files it changes."""
+"""Most characters of a diff file read to find the files it changes; a longer file asks."""
 
 
 MAX_STRIP = 3
@@ -1570,7 +1703,9 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
       `--directory` values. A nested `docs/CLAUDE.md` thus asks like the root one (D174).
 
     More than `MAX_DIFF_FILES` diff files or `MAX_DIFF_PATHS` paths leaves the diff unchecked
-    too, so a cap never lets a step through silently.
+    too, so a cap never lets a step through silently. So does a file of more than `DIFF_LIMIT`
+    characters if it can be the diff: a `<` redirect, an argument of a `cat` or a word of the
+    diff tool's command. The target of a `>` and an argument of another git command are not.
 
     Side effects: reads the diff files (never below /proc, /sys or /dev).
 
@@ -1590,6 +1725,7 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
     bases = [cwd]
     tool = False
     tool_words: list[str] = []
+    tool_commands: list[str] = []
     for simple, words in zip(parsed.commands, parsed.argvs, strict=False):
         for variant in command_variants(simple, words):
             try:
@@ -1612,6 +1748,7 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
             elif name not in ("patch", "gpatch"):
                 continue
             tool = True
+            tool_commands.append(variant)
             # The tool's own words, resolved below against every base: the splitter knows
             # neither `git -C DIR` nor which wrapper's arguments are the tool's (D175).
             tool_words += [
@@ -1633,12 +1770,18 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
     if not tool:
         return found
     sources: list[Path] = []
+    may_be_diff: set[Path] = set()  # the sources whose cut leaves the diff unchecked
     for used in parsed.paths:
         if not (
             used.via.startswith(("redirect", "argument of patch", "argument of gpatch"))
             or used.via.startswith(("argument of git", "argument of cat", "value of an option"))
         ):
             continue
+        if used.via.startswith(("redirect <", "argument of cat")) or (
+            not used.via.startswith("redirect")
+            and any(used.raw in tool_command for tool_command in tool_commands)
+        ):
+            may_be_diff.update(path for path in used.paths if path is not None)
         for candidate in used.paths:
             if candidate is None:
                 if used.via.startswith(
@@ -1660,9 +1803,11 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
     for word in tool_words:
         for base in dict.fromkeys(bases):
             candidate = _absolute(word.partition("=")[2] if word.startswith("--") else word, base)
+            if candidate is None:
+                continue
+            may_be_diff.add(candidate)
             if (
-                candidate is not None
-                and candidate not in sources
+                candidate not in sources
                 and not str(candidate).startswith(NEVER_READ)
                 and candidate.is_file()
             ):
@@ -1672,7 +1817,10 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
         return found
     lines = list(_heredoc_lines(command))
     for source in sources:
-        lines += _read_diff(str(source), cwd)
+        read, complete = _read_diff(source)
+        lines += read
+        if not complete and source in may_be_diff:
+            found.unchecked = f"`{source}` has more than {DIFF_LIMIT} characters"
     raw_paths: list[str] = []
     seen_raw: set[str] = set()
     for index, line in enumerate(lines):
@@ -1703,24 +1851,22 @@ def diff_targets(command: str, cwd: Path, parsed: ParsedCommand | None = None) -
     return found
 
 
-def _read_diff(name: str, base: Path) -> list[str]:
-    """Read the lines of a diff file, or nothing.
+def _read_diff(source: Path) -> tuple[list[str], bool]:
+    """Read the lines of a diff file.
 
     Args:
-        name: The file as the command names it.
-        base: The directory a relative name is relative to.
+        source: The file, absolute.
 
     Returns:
-        Its lines (at most `DIFF_LIMIT` characters read), or [] when it is no readable file.
+        The lines of its first `DIFF_LIMIT` characters, and whether that is the whole file.
+        ([], True) when it cannot be read.
     """
-    source = _absolute(name, base)
-    if source is None or not source.is_file():
-        return []
     try:
         with open(source, encoding="utf-8", errors="replace") as handle:
-            return handle.read(DIFF_LIMIT).splitlines()
+            text = handle.read(DIFF_LIMIT + 1)
     except OSError:
-        return []
+        return [], True
+    return text[:DIFF_LIMIT].splitlines(), len(text) <= DIFF_LIMIT
 
 
 def _heredoc_lines(command: str) -> list[str]:
@@ -1749,7 +1895,8 @@ def _diff_paths(line: str, following: str) -> list[str]:
             inside a hunk is not taken for a file name.
 
     Returns:
-        The paths as written (prefix included, quotes removed); `/dev/null` is left out.
+        The paths as written (prefix included, quotes removed and their escapes decoded);
+        `/dev/null` is left out.
     """
     found: list[str] = []
     if line.startswith("+++ ") or (
@@ -1763,10 +1910,14 @@ def _diff_paths(line: str, following: str) -> list[str]:
     result: list[str] = []
     for path in found:
         if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
+            path = path[1:-1]
             try:
-                path = path[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
-            except UnicodeDecodeError:
-                path = path[1:-1]
+                # Git writes the bytes of the UTF-8 name as octal escapes: `\303\244` is one
+                # character. unicode_escape gives one character per byte, escaped or not.
+                unescaped = path.encode().decode("unicode_escape").encode("latin-1")
+                path = unescaped.decode("utf-8", "replace")
+            except UnicodeError:
+                pass  # no quoting of git's: the text as it stands
         if path and path != "/dev/null":
             result.append(path)
     return result
@@ -1802,7 +1953,8 @@ def _is_calu_compose(path: Path) -> bool:
         path: A path a command names.
 
     Returns:
-        True for a readable YAML file named like a compose file whose project is `calu-db`.
+        True for a readable YAML file named like a compose file that has the line
+        `name: calu-db` in its first 4096 characters.
     """
     if not re.search(r"compose.*\.ya?ml$", path.name) or not path.is_file():
         return False

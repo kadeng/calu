@@ -1,9 +1,9 @@
 """The database connection of `calu web`: one connection that is replaced when it dies.
 
-`calu.db.Db` wraps one connection for the life of its process. That fits `calu run`, which wipes
-its credentials after connecting and reports a lost database as an error of the session.
-`calu web` runs for days against a database on another machine and keeps its credential in
-memory, so it can reconnect; `ReopeningDb` does that:
+`calu.db.Db` with a `ConnectionSource`, as `calu run` uses it, makes a statement wait until the
+database is back. A web request has to fail soon instead, so that the browser gets an answer.
+`calu web` keeps its credential in memory, and `ReopeningDb` makes at most one attempt to
+reconnect per statement, bounded by `timeout`:
 
     statement arrives
       -> the connection is closed, or the last statement timed out   -> open a new one
@@ -51,7 +51,11 @@ class ReopeningDb(Db):
       next statement runs.
     - A connection that was idle for `probe_after` seconds is tested with `SELECT 1` first, so
       a database restart between two requests costs no request.
-    - `close` closes the current connection; `Db` leaves that to its caller.
+    - A statement does not wait for a database that is away: it raises after one failed attempt
+      to reconnect.
+    - The reconnect hooks and callbacks of `Db` (`on_connect`, `on_lost`, `on_restored`,
+      `on_refused`) are never called, and `limit_reconnect` and `waiting` have no effect.
+    - `close` is a second name for what `Db.aclose` does.
 
     Invariant: a statement runs at most once, whatever happens to the connection.
     """

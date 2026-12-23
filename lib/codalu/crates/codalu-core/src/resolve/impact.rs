@@ -326,10 +326,12 @@ impl View {
     /// - `"covered"`: `k` resolves to a base/trait/protocol declaration `id` that `target`
     ///   has an obligation to honor; the explanation string is that declaration `id`.
     /// - `"ruled_out"`: `k` is null, an unrelated concrete/built-in type, an unrelated Rust
-    ///   trait, or a protocol that `target`'s class is excluded from or does not match.
+    ///   trait, a protocol that `target`'s class is excluded from, or a protocol with a
+    ///   required member that the class does not match.
     /// - `"unknown"`: lookup budget ran out, `k` has no resolvable member and cannot be
     ///   excluded, `target` is a numbered conditional duplicate (`#N`), `target` could be
-    ///   reached without an obligation, or `target`'s class is dynamic against a protocol.
+    ///   reached without an obligation, `target`'s class is dynamic against a protocol, or
+    ///   `k` is a protocol whose members are all optional and the class is not excluded from it.
     ///
     /// Args:
     /// - `k`: Candidate receiver type, including `"?"` and `"?budget"` markers.
@@ -547,11 +549,15 @@ impl View {
     /// `target_types` (including through properties, return annotations, class fields,
     /// module globals, type aliases, `TypeVar` bounds, or transitive chains). Iterates to
     /// a fixed point so multi-hop aliases, factories, and globals never depend on file order.
+    /// The iteration ends after 32 rounds at the latest, so a longer chain can be missed.
     ///
     /// Args:
     /// - `target_types`: Qualified class or protocol IDs of interest for this query.
     /// - `extra_tokens`: Additional initial tokens (such as `"Module"` or PyO3 class names).
-    /// - `include_unannotated_factories`: Include unannotated functions calling into `tokens`.
+    /// - `include_unannotated_factories`: Include functions without a return annotation that
+    ///   contain a site (a call, read or reference) whose expression mentions one of the tokens,
+    ///   and module globals and class fields of unknown type whose initializer mentions one. The
+    ///   initializer of an annotated one isn't recorded, so a token used anywhere in its file counts.
     ///
     /// Returns:
     /// Boolean mask aligned with `self.paths`; true means the file must be scanned.
@@ -599,10 +605,12 @@ impl View {
             }
             changed
         };
-        // Pass 1 (fixed point): functions/properties returning a target type (or `Self` on a
-        // target type), plus type aliases and type bounds resolving to a target type.
+        // Both steps run in one loop to a joint fixed point, because a factory can return a
+        // global and a global can hold what a factory returned.
         for _ in 0..32 {
             let mut changed = false;
+            // Functions/properties returning a target type (or `Self` on a target type), plus
+            // type aliases and type bounds resolving to a target type.
             for file in self.files.values() {
                 for (unit_idx, u) in file.facts.units.iter().enumerate() {
                     let mentions_any = transfers::mentions(&u.returns, &tokens)
@@ -655,25 +663,32 @@ impl View {
                     }
                 }
             }
-            if !changed {
-                break;
-            }
-        }
-        // Pass 2 (fixed point): module globals, class fields, and aliased globals reaching targets.
-        for _ in 0..32 {
-            let mut changed = false;
+            // Module globals, class fields, and aliased globals reaching targets.
             for file in self.files.values() {
+                // An annotation such as `X: Any = get()` is recorded without its initializer, so
+                // the names used anywhere in the file have to stand for it.
+                let initializer_unseen = include_unannotated_factories
+                    && tokens
+                        .iter()
+                        .any(|t| file.facts.uses.contains_key(t.as_str()));
                 for (k, vals) in &file.facts.types {
                     let cross_file =
                         !k.contains('.') || self.bases.contains_key(&join(&file.module, parent(k)));
-                    if cross_file && vals.iter().any(|v| transfers::mentions(v, &tokens)) {
+                    let may_mention = vals.iter().any(|v| {
+                        transfers::mentions(v, &tokens) || initializer_unseen && !v.starts_with('=')
+                    });
+                    if cross_file && may_mention {
                         let scope = parent(k);
                         let var = last(k);
-                        let hits = self.types(file, scope, var).iter().any(|t| hits_target(t))
-                            || vals.iter().any(|v| {
-                                v.strip_prefix('=')
-                                    .is_some_and(|rhs| tokens.contains(last(rhs)))
-                            });
+                        // The type of an initializer such as `get().eval()` or `[get()]` stays
+                        // open if `get` is an unannotated factory. It may hold a target.
+                        let hits = self.types(file, scope, var).iter().any(|t| {
+                            hits_target(t)
+                                || include_unannotated_factories && types::contains_top_type(t)
+                        }) || vals.iter().any(|v| {
+                            v.strip_prefix('=')
+                                .is_some_and(|rhs| tokens.contains(last(rhs)))
+                        });
                         if hits {
                             changed |= add_unit_tokens(&mut tokens, file, k);
                         }
@@ -717,11 +732,15 @@ struct ImpactPlan<'a> {
     member: &'a str,
     /// Declaring type of `target` (in `self` if present, otherwise `other`).
     class: &'a str,
-    /// True when `target` is a method/member of a class, interface, or Rust trait impl.
+    /// True when `target` is a method/member of a class, interface, or Rust trait impl, or a
+    /// function that a class has as a member through an alias (`draw = _draw`) or that has an
+    /// obligation to a declaration.
     member_target: bool,
-    /// True when `target` is a constructor (`__init__`, `__new__`, or `constructor`).
+    /// True when `target` is a constructor (`__init__`, `__new__`, or `constructor`), or a
+    /// native constructor exported to Python (PyO3 `#[new]`) under any Rust name.
     ctor: bool,
-    /// True when `target` is a member `__call__` operation on a class.
+    /// True when `target` is a member `__call__` operation on a class, or a native member
+    /// exported to Python as `__call__`.
     is_call_op: bool,
     /// True when concrete selections of classes implementing `target` should be emitted.
     select: bool,
@@ -793,8 +812,12 @@ fn reads_locals(callee: &str) -> bool {
             | "eval"
             | "exec"
             | "sys._getframe"
+            | "sys._current_frames"
             | "inspect.currentframe"
             | "inspect.stack"
+            | "inspect.trace"
+            | "inspect.getouterframes"
+            | "inspect.getinnerframes"
     )
 }
 
@@ -1385,7 +1408,7 @@ impl View {
                 }
                 if plan.module_call
                     && (types::is_top_scalar(t) || matches!(t.as_str(), "None" | "NoneType"))
-                    && (self.binding(ctx.file, ctx.scope, root).is_some()
+                    && (self.value_binding(ctx.file, ctx.scope, root).is_some()
                         || x.contains(['.', '[', '(']))
                 {
                     return true;
@@ -1636,7 +1659,8 @@ impl View {
     /// - `expr`: Written receiver or callee expression.
     ///
     /// Returns:
-    /// Qualified class ID starting the `super` lookup, or `None` when `expr` is not `super`.
+    /// Qualified class ID starting the `super` lookup. `None` when `expr` is not `super`, when
+    /// no class encloses `scope` for the short forms, or when the class `Cls` is not indexed.
     fn super_target_class(&self, f: &File, scope: &str, expr: &str) -> Option<String> {
         if expr == "super()" || expr == "super" {
             let cls = self.enclosing_class(f, scope);
@@ -1686,7 +1710,9 @@ impl View {
     /// - `classes`: Set of implementing classes for the queried constructor.
     ///
     /// Returns:
-    /// `(exact_match, is_any_type_wrapper)` tuple.
+    /// `(exact, open)`: `exact` is true when an arm inside the wrapper is one of `classes`;
+    /// `open` is true when an arm is or contains an unknown or top type (`type[Any]`), so the
+    /// wrapper may hold any class. Both are false when `t` is no `type[...]` wrapper.
     fn classify_type_wrapper(&self, t: &str, classes: &Set<&str>) -> (bool, bool) {
         let Some((base, args)) = types::generic(t) else {
             return (false, false);
@@ -1704,8 +1730,9 @@ impl View {
         (exact, is_any)
     }
 
-    /// Resolve a config `SourcePath` or Rust `Include` literal against the file's directory,
-    /// ancestor project/source directories (for config files), and module-derived source roots.
+    /// Resolve a config `SourcePath` or Rust `Include` literal against the file's directory.
+    /// For a config file, also try each ancestor directory up to the checkout root, and then
+    /// the source root of each file in `sources` (recorded, or derived from its module name).
     ///
     /// Args:
     /// - `path`: Path of the file containing the site.
@@ -2496,20 +2523,23 @@ impl View {
     ///   reviewed once per implementation via [`View::bindings`], not at every call site.
     /// - When `target` exists only in `other` (removed in `self`), any `"reaches"` or
     ///   `"covered"` hit is downgraded to `"unknown"`.
-    /// - When `selectors` is true (or `target` implements an undocumented declaration, or
-    ///   is a member `__call__`), concrete class selections and direct transfer hand-overs
-    ///   are included as `select` rows.
+    /// - Concrete class selections are included as `select` rows when `target` implements an
+    ///   undocumented declaration, implements any declaration and `selectors` is true, or is
+    ///   a member `__call__`. Direct transfer hand-overs to a documented declaration are
+    ///   included only when `selectors` is true, also for a member `__call__`.
     /// - A class referenced from configuration keeps its textual location and `key_path`
     ///   even when the queried target is its constructor.
     ///
     /// Args:
     /// - `target`: Exact qualified target ID present in at least one of `self` or `other`.
-    /// - `selectors`: Include concrete class selections even when the declaration is documented.
+    /// - `selectors`: Include concrete class selections and hand-overs even when the
+    ///   declaration is documented.
     /// - `other`: Companion snapshot for cross-edit lookups, or `self` for a single-view query.
     ///
     /// Returns:
     /// Classified JSON rows (`target`, `kind`, `answer`, `reason`, `expression`, location,
-    /// and optional `declaration`, `claim`/`claims`, `origins`, `key_path`/`arguments`).
+    /// and optional `declaration`, `claim`/`claims`, `origins`, `key_path`/`arguments`,
+    /// and `foreign`/`bound` for a site in another programming language than the target's).
     /// An empty list does not clear any coverage gaps in `View::gaps`.
     pub fn impact(&self, target: &str, selectors: bool, other: &Self) -> Vec<Value> {
         let Some(plan) = self.plan_impact(target, selectors, other) else {
@@ -2558,7 +2588,8 @@ impl View {
 }
 
 /// Check whether `ident` appears as a whole identifier token inside `expr`, preventing
-/// false substring matches such as matching `"Id"` inside `"get_node_id"`.
+/// false substring matches such as matching `"Id"` inside `"get_node_id"`. A letter or digit
+/// outside ASCII is an identifier character too.
 ///
 /// Args:
 /// - `expr`: Raw deferred initializer expression (without leading `'='`).
@@ -2570,20 +2601,12 @@ fn contains_ident_token(expr: &str, ident: &str) -> bool {
     if ident.is_empty() {
         return false;
     }
-    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let bytes = expr.as_bytes();
-    let mut offset = 0;
-    while let Some(pos) = expr[offset..].find(ident) {
-        let start = offset + pos;
-        let end = start + ident.len();
-        let left_ok = start == 0 || !is_id(bytes[start - 1]);
-        let right_ok = end == bytes.len() || !is_id(bytes[end]);
-        if left_ok && right_ok {
-            return true;
-        }
-        offset = start + 1;
-    }
-    false
+    let is_id = |c: char| c.is_alphanumeric() || c == '_';
+    expr.char_indices().any(|(start, _)| {
+        expr[start..]
+            .strip_prefix(ident)
+            .is_some_and(|rest| !expr[..start].ends_with(is_id) && !rest.starts_with(is_id))
+    })
 }
 
 /// Rank competing receiver dispatch answers so a conservative reason to review

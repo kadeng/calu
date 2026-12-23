@@ -210,12 +210,28 @@ export function choose<T>(title: string, rows: ChoiceRow<T>[]): Promise<{ value:
 }
 
 /**
+ * Tell what a line of a unified diff is, for its colour.
+ *
+ * @param line The line.
+ * @param index Its 0-based index in the diff.
+ * @returns "file" for a `---` or `+++` header, which only the first two lines of the diff can
+ *   be (`unifiedDiff` writes one file); "hunk" for a `@@` line; "added" and "removed", also for
+ *   a line whose own text starts with `++ ` or `-- `; "" for any other line.
+ */
+export function diffLineKind(line: string, index: number): 'file' | 'hunk' | 'added' | 'removed' | '' {
+  if (index < 2 && /^(\+\+\+|---) /.test(line)) return 'file';
+  if (line.startsWith('@@')) return 'hunk';
+  if (line.startsWith('+')) return 'added';
+  return line.startsWith('-') ? 'removed' : '';
+}
+
+/**
  * Show read-only text.
  *
  * @param title Title of the dialog.
  * @param body `text`: shown as preformatted text with line numbers, `line` (1-based) marked
- *   and scrolled to; `diff`: a unified diff, without line numbers, with added, removed and
- *   hunk-header lines coloured; `html`: trusted markup from the chat's Markdown renderer.
+ *   and scrolled to; `diff`: a unified diff of one file, without line numbers, with added,
+ *   removed and header lines coloured (`diffLineKind`); `html`: trusted markup from the chat's Markdown renderer.
  * @param actions Further buttons with what they do (the dialog stays open).
  * @returns Resolves when the dialog was closed.
  */
@@ -234,10 +250,9 @@ export function showText(
       box.append(content);
     } else if ('diff' in body) {
       const pre = node('pre', 'pane-text diff');
-      for (const line of body.diff.replace(/\n$/, '').split('\n')) {
-        const kind = /^(\+\+\+|---) /.test(line) ? 'file' : line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : '';
-        pre.append(node('span', `pane-line ${kind}`.trim(), line || ' '));
-      }
+      body.diff.replace(/\n$/, '').split('\n').forEach((line, index) => {
+        pre.append(node('span', `pane-line ${diffLineKind(line, index)}`.trim(), line || ' '));
+      });
       box.append(pre);
     } else {
       // One row per line, with its number in a column that is not selected with the text.

@@ -13,6 +13,7 @@ from calu.db import place as db_place
 from calu.db.target import Target
 from calu.doctor import Finding
 from calu.launch import RunAs
+from tests.unit.test_migrations import NEXT, SHIPPED, Recorded
 
 
 def test_a_finding_renders_its_advice_only_when_something_is_wrong() -> None:
@@ -249,6 +250,51 @@ async def test_a_database_whose_schema_cannot_be_read_is_a_finding_and_no_traceb
         "`calu db migrate` sets the schema up; check the rights of the `user` login."
     )
     assert closed == [True]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("change", "ok", "detail", "advice"),
+    [
+        ({}, True, "current", "calu db migrate"),
+        ({NEXT: "future.sql"}, False, "migrated by a newer calu", "calu upgrade"),
+        # A newer calu's database that also lacks a shipped migration: `migrate` refuses it too.
+        ({2: None, NEXT: "future.sql"}, False, "migrated by a newer calu", "calu upgrade"),
+        ({2: None}, False, "1 migration(s) not applied", "calu db migrate"),
+        # The replaced migrations had more versions than calu ships now.
+        (
+            {1: "0001_initial.sql", NEXT: "0044_old.sql"},
+            False,
+            "set up by an earlier calu",
+            "calu db reset",
+        ),
+    ],
+)
+async def test_the_schema_finding_tells_a_newer_calu_from_an_earlier_one(
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[int, str | None],
+    ok: bool,
+    detail: str,
+    advice: str,
+) -> None:
+    """`calu doctor` says what `calu db migrate` would do with the same database.
+
+    No database: the connection answers from the shipped migrations with `change` applied to
+    them (None removes a version). Only the finding for replaced migrations names the reset.
+    """
+    recorded: dict[int, str | None] = {**SHIPPED, **change}
+    rows = {version: name for version, name in recorded.items() if name is not None}
+
+    async def connect(_url: str) -> Recorded:
+        """Hand out the stand-in for a connection."""
+        return Recorded(rows)
+
+    monkeypatch.setattr(doctor, "connect", connect)
+    found = await doctor.database_findings("postgresql://unused")
+    assert [(f.name, f.ok) for f in found] == [("database", True), ("schema", ok)]
+    assert found[1].detail == detail
+    assert advice in found[1].advice
+    assert ("reset" in found[1].advice) == (advice == "calu db reset")
 
 
 def test_the_web_packages_are_reported_but_never_essential() -> None:
@@ -642,3 +688,47 @@ def test_doctor_reports_the_sandbox_off_recommendation_unless_it_is_met() -> Non
     assert not off.ok and not off.essential and off.advice == advice
     (met,) = doctor.sandbox_off_findings(False, LoginProtection(True, None, False))
     assert met.ok and met.detail.startswith("off;")
+
+
+@pytest.mark.parametrize(
+    ("status", "ok"), [(429, True), (500, True), (503, True), (401, False), (403, False)]
+)
+def test_a_provider_that_cannot_answer_now_does_not_make_the_key_bad(status: int, ok: bool) -> None:
+    """A rate limit or an outage says nothing about the key; a refusal does."""
+    import httpx
+
+    transport = httpx.MockTransport(lambda _request: httpx.Response(status, json={}))
+    with httpx.Client(transport=transport) as client:
+        (found,) = doctor.key_validity_findings({"ANTHROPIC_API_KEY": "sk-ant-x"}, client)
+    assert found.ok is ok
+    assert found.detail.startswith("not checked" if ok else "ANTHROPIC_API_KEY is refused")
+    assert str(status) in found.detail
+
+
+def test_aws_that_cannot_be_reached_does_not_make_the_credentials_bad() -> None:
+    """Without network, or with an answer that never comes, the credentials were not judged.
+    An answer of STS that refuses them still is a refusal."""
+    from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeoutError
+
+    class Session:
+        """Stands in for a boto3 session and for its STS client."""
+
+        def __init__(self, error: Exception) -> None:
+            self.error = error
+
+        def get_credentials(self) -> object:
+            return object()
+
+        def client(self, _name: str) -> Session:
+            return self
+
+        def get_caller_identity(self) -> NoReturn:
+            raise self.error
+
+    url = "https://sts.amazonaws.com"
+    for error in (EndpointConnectionError(endpoint_url=url), ReadTimeoutError(endpoint_url=url)):
+        (found,) = doctor.aws_findings(lambda error=error: Session(error))
+        assert found.ok and found.detail == f"not checked: {type(error).__name__} reaching AWS"
+    expired = ClientError({"Error": {"Code": "ExpiredToken"}}, "GetCallerIdentity")
+    (refused,) = doctor.aws_findings(lambda: Session(expired))
+    assert not refused.ok and "ExpiredToken" in refused.detail

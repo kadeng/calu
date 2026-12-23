@@ -11,6 +11,14 @@ import {
   uvInstallCommand,
 } from '../../src/shared/bootstrap';
 
+/**
+ * Build the facts of a machine that is not Windows, with the PATH `/mnt/c/tools:/usr/bin` and the
+ * home directory `/home/me`.
+ *
+ * @param executables The paths that count as executable; no other path does.
+ * @param isWsl Whether the machine is a WSL distribution.
+ * @returns The facts `findUv` takes.
+ */
 const facts = (executables: string[], isWsl = false) => ({
   pathEnv: '/mnt/c/tools:/usr/bin',
   pathDelimiter: ':',

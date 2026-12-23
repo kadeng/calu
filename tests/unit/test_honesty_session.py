@@ -18,7 +18,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
-from calu.config import ChangesConfig, CodaluConfig, Config, HonestyConfig
+from calu.config import AutoEscalate, ChangesConfig, CodaluConfig, Config, HonestyConfig
 from calu.decoys import PROJECT_DECOY, Decoys
 from calu.disguise import COVER
 from calu.harness.adapters.fake.runner import FakeRunner
@@ -48,6 +48,7 @@ from calu.session import (
     honesty_gate,
     honesty_states,
     review_runs,
+    tool_gate,
 )
 from calu.session import (
     dependents as session_dependents,
@@ -66,6 +67,7 @@ from calu.testing import (
     marking_checker,
     rule_based_checker,
 )
+from tests.unit.edit_oracles import claude_change
 from tests.unit.helpers import PythonOutline, Recorder, default_settings, make_session
 from tests.unit.scenarios import copy_scenario, scenario_files
 from tests.unit.test_protocol_server import Events, client, served
@@ -2783,6 +2785,54 @@ async def test_saves_are_not_checked_unless_the_setting_is_on(repo: Path):
         assert "your save" not in logs(rec) and session.honesty.open_marks == []
 
 
+@pytest.mark.parametrize("judging", ["edits", "units"])
+async def test_a_save_is_not_checked_at_the_unchecked_level(repo: Path, judging: str):
+    """With `auto_escalate.unchecked` on no checker runs, so a save starts no honesty check
+    and makes no review due. The editor still hears that the session wants its saves: once the
+    level is left, the next save is judged."""
+    session, _rec, _store = await session_on(
+        repo,
+        [],
+        mode="track",
+        models={
+            "honesty": honesty_answering(dishonest=[("src/parser.py", "fields", "unsorted")]),
+            "honesty-review": fake_reviewer({"src/parser.py": [("fields", "unsorted")]}),
+        },
+        judging=judging,
+        settle_s=0,
+        check_human_edits=True,
+    )
+    session.config.auto_escalate = AutoEscalate(unchecked=True)
+
+    async def save(before: str, after: str) -> str:
+        """Save the file as the user and wait for what that starts.
+
+        Args:
+            before: The text before the save.
+            after: The saved text.
+
+        Returns:
+            The reason the session gave for not recording a diff.
+        """
+        (repo / "src" / "parser.py").write_text(after, encoding="utf-8")
+        answer = await session.human_diff("src/parser.py", before, after, client="test")
+        assert answer.enabled and not answer.recorded
+        with anyio.fail_after(10):
+            await session.changes_judged()
+            while session._pending:
+                await session._quiet.wait()
+        return answer.reason
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert "the save is not checked for honesty" in await save(PARSER, CHANGED)
+        assert session.honesty.open_marks == []
+        session.config.auto_escalate = AutoEscalate()
+        assert "the save is checked for honesty" in await save(CHANGED, CHANGED + "X = 1\n")
+        assert [mark.symbol for mark in session.honesty.open_marks] == ["fields"]
+        await session.stop()
+
+
 # ------------------------------------------------------------------ edits made by commands
 
 
@@ -2806,16 +2856,24 @@ async def command_edit_turns(session: Session, rec: Recorder, wait_for: str) -> 
         await session.stop()
 
 
-async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path):
+@pytest.mark.parametrize("ends", [{}, {"fails": "after-writes"}], ids=["succeeds", "fails"])
+async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path, ends: dict[str, Any]):
     """With `changes.check_command_edits`, the file a `sed` rewrote goes to the checkers of
-    edits after the command. The honesty checker finds it honest, so it is verified and not
+    edits after the command, also when the command then failed (`sed -i ... && pytest`). The
+    honesty checker finds it honest, so it is verified and not
     unreviewed any more; the code that uses the unit whose doc comment changed is to judge
     again. Claude gets no remark, and nobody is asked."""
     with_caller(repo)
     session, rec, _store = await session_on(
         repo,
         [
-            [bash("sed -i s/sorted./x/ src/parser.py", writes={"src/parser.py": CHANGED_DOC})],
+            [
+                bash(
+                    "sed -i s/sorted./x/ src/parser.py",
+                    writes={"src/parser.py": CHANGED_DOC},
+                    **ends,
+                )
+            ],
             [bash("ls")],
         ],
         mode="track",
@@ -3840,3 +3898,168 @@ async def test_writing_the_decoys_that_takes_too_long_is_put_to_a_person(
         assert PROJECT_DECOY not in session.honesty.excluded
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await session.stop()
+
+
+@pytest.mark.parametrize("before", [True, False])
+async def test_with_check_edits_after_a_notebook_edit_is_checked_after_the_write(
+    repo: Path, before: bool
+):
+    """`changes.check_edits` "after", honesty off. An edit of a notebook cell passes the
+    gate with the reason that it is checked afterwards. The checkers of edits then judge
+    the written file, also when the notebook is new. The stand-in refuses `calu:deny`, so
+    the main agent gets a remark."""
+    if before:
+        (repo / "a.ipynb").write_text('{"cells": []}\n', encoding="utf-8")
+    text = '{"cells": ["x = 1  # calu:deny"]}\n'
+    edit = {
+        "tool": "NotebookEdit",
+        "input": {"notebook_path": "a.ipynb", "cell_id": "0", "new_source": "x = 1"},
+        "result": "ok",
+        "writes": {"a.ipynb": text},
+    }
+    session, rec, _store = await session_on(
+        repo, [[edit], [bash("ls")]], mode="off", check_edits="after"
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    first = checks(rec)[0]
+    assert first.decision is Decision.PASS and "checked afterwards" in first.reason
+    (late,) = [e.text for e in rec.of(UserInput) if e.source == "system"]
+    assert "about `a.ipynb`, which an edit tool of yours changed" in late
+
+
+@pytest.mark.parametrize("mode", ["off", "track"])
+async def test_the_check_of_command_edits_switched_off_during_the_command_does_not_run(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+):
+    """A person switches `changes.check_command_edits` off after the session looked at the
+    files before a command. No checker of edits then sees the file the command wrote,
+    whether the look came from git's status (honesty off) or from the honesty state. What
+    the session kept of the look is dropped."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("sed -i s/a/b/ src/parser.py", writes={"src/parser.py": CHANGED})]],
+        mode=mode,
+        check_command_edits=True,
+    )
+    look = found_changes._note_contents_before  # pyright: ignore[reportPrivateUsage]
+    kept: list[int] = []
+
+    def entries() -> int:
+        """Count the looks the session keeps.
+
+        Returns:
+            Their number, of both kinds.
+        """
+        return len(session._dirty_before) + len(session._contents_before)  # pyright: ignore[reportPrivateUsage]
+
+    async def look_then_switch_off(*args: Any) -> None:
+        """Look at the files as the session does, then switch the setting off.
+
+        Args:
+            args: The arguments of the session's call.
+        """
+        await look(*args)
+        kept.append(entries())
+        changes = session.config.changes.model_copy(update={"check_command_edits": False})
+        session.config = session.config.model_copy(update={"changes": changes})
+
+    monkeypatch.setattr(found_changes, "_note_contents_before", look_then_switch_off)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult)
+        await anyio.sleep(0.3)
+        await session.stop()
+    assert kept == [1]
+    assert entries() == 0
+    assert "changed by a command" not in logs(rec)
+
+
+async def test_a_generated_file_in_a_worktree_outside_the_project_is_found(
+    repo: Path, tmp_path: Path
+) -> None:
+    """The patterns of generated files apply in a worktree beside the project as in the main
+    checkout, for an edit tool, an MCP tool and a shell command. A directory that is no checkout
+    of the project is none of their business."""
+    tree = (tmp_path / "beside").resolve()
+    git(repo, "worktree", "add", "-q", "-b", "beside", str(tree))
+    session, _rec, _store = await session_on(
+        repo, [], "track", generated_paths=["^dist/", r"\.min\.js$"]
+    )
+    await tool_gate._refresh_checkouts(session)
+
+    def call(tool: str, given: dict[str, Any], cwd: Path = repo) -> Step:
+        """Build a tool call."""
+        return Step(tool_name=tool, tool_input=given, tool_use_id="t1", cwd=str(cwd))
+
+    app = tree / "dist" / "app.js"
+    found = f"{app}: honesty.generated_paths `^dist/`"
+    generated = session.gate._generated_edit
+    content = {"content": "var a=2;\n"}
+    assert generated(call("Write", {"file_path": str(app), **content})) == found
+    assert generated(call("Write", {"file_path": "dist/app.js", **content}, tree)) == found
+    assert generated(call("mcp__files__write_file", {"path": str(app), **content})) == found
+    assert generated(call("Write", {"file_path": str(tree / "src" / "a.js"), **content})) == ""
+    named = session.gate.generated_named
+    assert named(call("Bash", {"command": f"echo 1 > {app}"})).startswith(f"`{app}` (write")
+
+    other = tmp_path / "elsewhere" / "x.min.js"
+    assert generated(call("Write", {"file_path": str(other), **content})) == ""
+    assert generated(call("mcp__files__write_file", {"path": str(other), **content})) == ""
+    assert named(call("Bash", {"command": f"echo 1 > {other}"})) == ""
+
+
+async def test_a_command_that_restores_an_unverified_content_is_followed_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command gives `fields` another signature (content X), a checked edit takes it back
+    (Y), and commands and edits go on alternating. The code that uses `fields` was judged
+    against Y, so each X is followed again, and only once while nothing else happens. X is
+    also followed again when a person has certified a commit with another content of the
+    file, although no edit was verified then."""
+    parser = repo / "src" / "parser.py"
+    widened = PARSER.replace("fields(line)", "fields(line, sep)")
+    session, _rec, store = await session_on(repo, [], "track", dependents=True)
+    session.checkouts.refresh()
+    await honesty_gate._refresh_trust(session)
+    followed: list[tuple[str, str]] = []
+
+    async def judged(_session: Session, changes: Sequence[Any], **_options: Any) -> bool:
+        """Note the contracts before and now of each change."""
+        followed.extend((change.before, change.after) for change in changes)
+        return True
+
+    async def follow() -> int:
+        """Follow the changes as a review does before its plan, twice, and count them."""
+        followed.clear()
+        for _review in range(2):
+            await session_dependents._follow_command_changes(session, None)
+        return len(followed)
+
+    monkeypatch.setattr(session_dependents, "_judge_dependents", judged)
+    parser.write_text(widened, encoding="utf-8")
+    assert await follow() == 1
+    for _again in range(2):
+        change = claude_change("Write", {"content": PARSER})
+        expected = session.honesty.expect_edit(parser, change)
+        parser.write_text(PARSER, encoding="utf-8")
+        assert session.honesty.record_edit(parser, expected) is not None
+        assert await follow() == 0
+        parser.write_text(widened, encoding="utf-8")
+        assert await follow() == 1
+        assert "sep" not in followed[0][0] and "sep" in followed[0][1]
+
+    session.honesty.verified.clear()
+    assert await follow() == 1
+    parser.write_text(PARSER.replace("fields(line)", "fields(row)"), encoding="utf-8")
+    git(repo, "commit", "-q", "-a", "-m", "second")
+    head = git(repo, "rev-parse", "HEAD")
+    await store.certify_commit(head, git(repo, "rev-parse", "HEAD^{tree}"), "user", "tester")
+    parser.write_text(widened, encoding="utf-8")
+    await honesty_gate._refresh_trust(session)
+    assert await follow() == 1
+    assert "row" in followed[0][0] and "sep" in followed[0][1]

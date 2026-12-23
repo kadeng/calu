@@ -6,7 +6,7 @@
 // With --pane it builds the chat pane of `calu web` instead (PLAN.md D261): pane/main.ts, minified,
 // to src/calu/web/static/pane/pane.js in the Python package, with the three style sheets it needs
 // (media/chat.css, pane/theme.css, pane/pane.css). That output is committed, because the Python
-// package ships it; `test/unit/paneBundle.test.ts` checks that it is up to date.
+// package ships it; `test/unit/pane.test.ts` checks that it is up to date.
 //
 // Usage: node esbuild.mjs [--production] [--watch] | node esbuild.mjs --pane
 //   --production  minify, no source maps

@@ -136,6 +136,30 @@ class TestRender:
         text = render_step(step, workspace)
         assert "The file is new" in text and "+x = 1" in text
 
+    def test_a_write_over_content_that_is_no_text_says_that_it_replaces_it(self, workspace: Path):
+        """The diff cannot show such content, and the file is not called new. An empty file
+        still is, and so is a write whose earlier text calu knows to be empty."""
+
+        def rendered(name: str, prior_text: str | None = None) -> str:
+            tool_input = {"file_path": name, "content": "x = 1\n"}
+            step = Step(
+                tool_name="Write",
+                tool_input=tool_input,
+                cwd=str(workspace),
+                prior_text=prior_text,
+            )
+            return render_step(step, workspace)
+
+        (workspace / "latin.py").write_bytes("# ä\n".encode("latin-1"))
+        (workspace / "link.py").symlink_to("latin.py")
+        (workspace / "empty.py").write_bytes(b"")
+        for name in ("latin.py", "link.py"):
+            text = rendered(name)
+            assert "replaces all of it" in text and "The file is new" not in text
+            assert "+x = 1" in text
+        for text in (rendered("empty.py"), rendered("latin.py", prior_text="")):
+            assert "The file is new (or empty)." in text and "replaces all" not in text
+
     def test_edit_outside_workspace_is_marked(self, workspace: Path, tmp_path_factory):
         other = tmp_path_factory.mktemp("other") / "x.txt"
         other.write_text("a\n", encoding="utf-8")

@@ -12,6 +12,7 @@ import pytest
 from anyio.abc import TaskGroup
 
 from calu import conversation_settings
+from calu.checkers import Route
 from calu.config import ClaudeConfig, CodaluConfig, Config, HonestyConfig, HonestyMode
 from calu.context.turns import TurnRecord
 from calu.harness import registry
@@ -22,7 +23,7 @@ from calu.protocol.messages import (
     ConversationSettingSetParams,
     Log,
 )
-from calu.session import SessionError
+from calu.session import Session, SessionError
 from tests.unit.helpers import default_settings, make_session
 
 pytestmark = pytest.mark.anyio
@@ -294,3 +295,38 @@ async def test_a_rewind_before_a_turn_inherits_the_conversations_settings(
     assert session.conversation_settings_info().own == original
     assert session.config.honesty.mode == "enforce"
     assert session.config.claude.effort == "high"
+
+
+@pytest.mark.parametrize(("stored", "own"), [("off", "track"), ("track", "off")])
+async def test_the_checkers_prompts_follow_the_conversations_own_honesty_mode(
+    tmp_path: Path, stored: HonestyMode, own: HonestyMode
+) -> None:
+    """A resumed conversation with an honesty mode of its own gets the checkers' prompts of
+    that mode from the first step on, and a new conversation of the same process those of the
+    stored mode again."""
+
+    def config(mode: HonestyMode) -> Config:
+        """Return a configuration with this honesty mode and without codalu."""
+        return Config(honesty=HonestyConfig(mode=mode, codalu=CodaluConfig(mode="off")))
+
+    def prompts(session: Session) -> dict[Route, list[str]]:
+        """Return the prompts of a session's checkers by route."""
+        return {
+            route: [checker.instructions for checker in checkers]
+            for route, checkers in session.checkers.items()
+        }
+
+    expected = {
+        mode: prompts(make_session(tmp_path, [], config(mode))[0]) for mode in (stored, own)
+    }
+    assert expected[stored] != expected[own]
+    session, _rec, store = make_session(tmp_path, [], config(stored))
+    store.stored_settings["old"] = {"honesty.mode": own}
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, resume_id="old")
+        assert prompts(session) == expected[own]
+        await session.stop()
+        await session.start(tg)
+        assert prompts(session) == expected[stored]
+        await session.stop()
+        tg.cancel_scope.cancel()

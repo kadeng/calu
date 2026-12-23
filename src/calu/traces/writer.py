@@ -512,28 +512,35 @@ class TraceWriter:
         no block is appended between the two.
 
             the blocks queued at the call          settle returns
-            all written                            True
+            any, or none: the trace failed         False at once
+            all written, or none in the queue      True at once, also during a hold
             the first queued block is still open   False at once: it is written only
             (`Block.closed` is False)              after the session's next event
             a hold is on, the writer is not        False at once
-            started, the trace is closing or
-            failed, the file does not exist
+            started, the trace is closing, the
+            file could not be created
             `timeout_s` is over                    False
 
-        Blocks queued after the call are not waited for. Never raises (except for a
-        cancellation).
+        While a started writer is still creating the file, settle waits. Blocks
+        queued after the call are not waited for. Never raises (except for a cancellation).
 
         Args:
             timeout_s: The longest wait in seconds.
 
         Returns:
-            True if every block queued at the call was written to the file.
+            True if every block queued at the call was written to the file. A block that
+            the end of the trace wrote as `WITHHELD_AT_END` counts as written. A failed trace
+            gives False, also when nothing is queued.
         """
+        if self._failed:
+            return False
         if not self._entries:
             return True
         last = self._entries[-1]
         with anyio.move_on_after(timeout_s):
             while True:
+                if self._failed:  # `_fail` emptied the queue without writing it
+                    return False
                 if not any(entry is last for entry in self._entries):
                     return True
                 head = self._entries[0]
@@ -542,7 +549,6 @@ class TraceWriter:
                     or not head.submitted
                     or not self._resume.is_set()
                     or self._closing
-                    or self._failed
                     or (self._fd is None and self.created.is_set())
                 )
                 if stuck:

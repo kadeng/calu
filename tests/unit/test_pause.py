@@ -13,7 +13,8 @@ import pytest
 from calu.checkers import Step
 from calu.config import Config
 from calu.harness.api import GateResult, Verdict
-from calu.protocol.messages import Log, PauseChanged, StepHeld
+from calu.pause import Pause
+from calu.protocol.messages import Event, Log, PauseChanged, StepHeld
 from calu.session import tool_gate
 from calu.session.tool_gate import PAUSE_HOOK_MARGIN_S
 from tests.unit.helpers import make_session
@@ -110,3 +111,51 @@ async def test_a_held_call_goes_on_before_the_hook_times_out(
         assert session.pause.remaining() > 0  # the pause itself goes on
         await session.stop()
         tg.cancel_scope.cancel()
+
+
+@pytest.mark.parametrize(
+    ("first_s", "second_s", "earliest_s", "latest_s"),
+    [(0.4, 1.0, 1.1, 3.0), (30.0, 0.3, 0.4, 3.0)],
+    ids=["longer", "shorter"],
+)
+async def test_a_held_call_follows_a_pause_whose_time_starts_again(
+    tmp_path: Path, first_s: float, second_s: float, earliest_s: float, latest_s: float
+):
+    """The second `pause.set` comes 0.2 s after the first, while the call is held."""
+    events: list[Event] = []
+
+    async def emit(event: Event) -> None:
+        events.append(event)
+
+    pause = Pause(emit)
+    begin = anyio.current_time()
+    ended: list[float] = []
+
+    async def held() -> None:
+        await pause.wait(bash("ls", "t1", tmp_path), 60)
+        ended.append(anyio.current_time() - begin)
+
+    await pause.start(first_s, "one")
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(held)
+            await anyio.sleep(0.2)
+            await pause.start(second_s, "two")
+    assert earliest_s <= ended[0] < latest_s
+    assert not pause.info().paused
+    assert [e.held for e in events if isinstance(e, StepHeld)] == [True, False]
+
+
+async def test_a_longer_pause_does_not_lengthen_the_hooks_time(tmp_path: Path):
+    async def emit(_event: Event) -> None:
+        pass
+
+    pause = Pause(emit)
+    await pause.start(5, "one")
+    begin = anyio.current_time()
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(pause.wait, bash("ls", "t1", tmp_path), 0.5)
+        await anyio.sleep(0.2)
+        await pause.start(30, "two")
+    assert 0.5 <= anyio.current_time() - begin < 3
+    assert pause.info().paused

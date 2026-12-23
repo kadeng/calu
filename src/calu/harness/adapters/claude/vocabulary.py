@@ -100,11 +100,12 @@ motion is checked itself:
   always matches, because the id it tells the main agent to use comes from that same registry.
 * `Skill` loads instructions. The tool calls the skill then asks for are checked like any other.
 * `EnterWorktree` creates `.claude/worktrees/<name>` on a new branch from `HEAD` and moves the
-  main agent into it (measured: `agent/records/notes/spike-results.md`, worktrees). It changes
-  no file that exists, neither in the project nor elsewhere. The main checkout's write sets
-  leave the new worktree out. Every later call of the agent in the worktree goes through the
-  gate, so a checker would only judge the name. Its counterpart `ExitWorktree` stays on the
-  default route, because it can delete work (`Flag.SPECIAL_RULES`).
+  main agent into it (measured: `agent/records/notes/spike-results.md`, worktrees). With
+  `path` it enters an existing worktree instead. It changes no file that exists, neither in
+  the project nor elsewhere. The main checkout's write sets leave the new worktree out. Every
+  later call of the agent in the worktree goes through the gate, so a checker would only judge
+  the name or the path. Its counterpart `ExitWorktree` stays on the default route, because it
+  can delete work (`Flag.SPECIAL_RULES`).
 * `EnterPlanMode` and `ExitPlanMode` change Claude Code's permission mode: into plan mode,
   where Claude only plans, and out of it with a plan for the user. Neither writes a file or
   runs a command; every tool call in the mode that follows goes through the gate.
@@ -172,10 +173,10 @@ def _positive_int(value: object) -> int | None:
 
 
 def _timeout_ms(value: object) -> int | None:
-    """Parse an optional millisecond timeout value from `Monitor` input.
+    """Parse the optional millisecond timeout of a `Bash` or `Monitor` call.
 
     Args:
-        value: Raw `timeout_ms` field from tool input.
+        value: Raw `timeout` (Bash) or `timeout_ms` (Monitor) field of the tool input.
 
     Returns:
         Integer milliseconds, or None if absent or unparseable.
@@ -798,7 +799,8 @@ class ClaudeVocabulary:
 
         Returns:
             Sentence from `config.claude.sandbox.outside_reason`, or `""` for non-commands,
-            watched `Monitor` commands, or sandboxed commands.
+            watched `Monitor` commands, sandboxed commands, or any command while
+            `claude.sandbox.enabled` is off (then no command is sandboxed).
         """
         if call.kind is not ToolKind.COMMAND or call.command is None or call.command.watch:
             return ""

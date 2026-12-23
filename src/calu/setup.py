@@ -4,7 +4,10 @@ Steps, all idempotent:
 
 1. apply the migrations (`calu.db.migrate`);
 2. load the built-in checker definitions and rule lists (`calu/defaults/`) into the database,
-   without touching definitions or rules that already exist;
+   without touching rules that already exist or definitions that somebody edited. A definition
+   that still holds an earlier shipped text unchanged gets the present one, unless
+   `update_outdated` is False (`seed_defaults`; `calu setup` passes that and offers the update
+   itself);
 3. give the role `calu_admin`, the user login, its password (`set_user_password`; the CLI
    stores the login as the `user` entry, agent/records/PLAN.md D265).
 """
@@ -239,8 +242,8 @@ async def preflight(conn: psycopg.AsyncConnection) -> list[str]:
         conn: An open connection of the login that `calu setup` was given.
 
     Returns:
-        One sentence per problem, each with the SQL an administrator runs to remove it; empty
-        if setup can go on.
+        One entry per problem, with the SQL an administrator runs to remove it (none for a
+        server that is too old); empty if setup can go on.
 
     Raises:
         psycopg.Error: On database errors.
@@ -519,7 +522,10 @@ async def setup(conn: psycopg.AsyncConnection, admin_url: str, model: str) -> tu
         `calu_admin` with its new generated password).
 
     Raises:
-        SetupRefused: If `preflight` finds a problem; nothing was changed.
+        SetupRefused: As `setup_database`; nothing was changed.
+        TargetError: If `admin_url` is no connection string `Target.parse` accepts, or finds
+            its server through a libpq service file. By then the database is set up and
+            `calu_admin` has the new password.
         psycopg.Error: On database errors.
     """
     report = await setup_database(conn, model)

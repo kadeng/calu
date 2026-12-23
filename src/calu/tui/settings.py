@@ -1,6 +1,7 @@
 """What the full-screen client remembers between runs: its settings and the sent texts.
 
-    $XDG_CONFIG_HOME/calu/tui.toml          settings, written by hand or by `/theme` and `/bell`
+    $XDG_CONFIG_HOME/calu/tui.toml          settings, written by hand, or by `/theme`, `/bell`
+                                            and the switch for thinking (alt+t)
     $XDG_STATE_HOME/calu/tui-history.jsonl  the texts sent from the composer, one JSON string
                                             per line, the newest last
 
@@ -18,9 +19,10 @@
     detach = "ctrl+q"        # lists the ids); several keys are separated by commas
     agent-next = "alt+right,alt+l"
 
-Both files are optional. A file that cannot be read or a value of the wrong type is ignored
-and named in `Settings.problems`, which the client shows once after its start; it never keeps
-the client from starting. This module imports nothing from Textual.
+Both files are optional, and neither keeps the client from starting. If `tui.toml` cannot be
+read or has a value of the wrong type, the file or the value is ignored and named in
+`Settings.problems`, which the client shows once after its start. A history file or a line of it
+that cannot be read is skipped without a message. This module imports nothing from Textual.
 """
 
 import json
@@ -158,7 +160,8 @@ def remember(path: Path, name: str, value: bool | int | str) -> str:
     """Write one top-level setting into the settings file and keep everything else in it.
 
     The line `name = ...` is replaced where it stands; if the file has none, the line is put
-    before the first table (or at the end). Comments and the `[keys]` table stay as they are.
+    before the first table (or at the end). A replaced line is replaced as a whole, so a comment
+    at its end is lost; all other lines, comments and the `[keys]` table stay as they are.
     Side effect: creates the directory and the file if they are missing.
 
     Args:

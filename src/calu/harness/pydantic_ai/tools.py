@@ -4,10 +4,12 @@
 `write_todos`, `start_subagent`. The docstrings of the functions in `register_tools` are what the
 model reads about its tools, so they are written for it and don't name calu (requirement 82).
 
-The file tools run inside calu's process, not in the sandbox. So each of them checks that the
-file lies in the project, links followed (`confine_path`). A search reads exactly the files the
-rules looked at when they let it pass (`calu.checkers.search.searched_files`): what git
-ignores, such as a `.env`, is in neither list.
+The file tools run in the agent's process, not in the sandbox. That is calu's own process, or a
+separate one as the user while calu runs as root
+(`calu.harness.adapters.pydantic_ai.process`). So each of them checks that the file lies in the
+project, links followed (`confine_path`). A search lists its files the way the rules do when they
+check it (`calu.checkers.search.searched_files`): what git ignores, such as a `.env`, is in
+neither list, unless the search is pointed at the ignored file or directory itself.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import anyio
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 
+from calu import asuser
 from calu.checkers.model import Step, SubagentResult
 from calu.checkers.search import SearchedFiles, searched_files
 from calu.harness.api.runner import NOT_FROM_USER, ToolGate, Verdict
@@ -207,8 +210,10 @@ def project_files(
         hides: Which files to leave out.
 
     Returns:
-        The files by their name relative to the project, without those that git ignores and
-        without symbolic links; and a remark for each reason why files are missing.
+        The files by their name relative to the project, without symbolic links and without
+        those that git ignores; and a remark if the listing is incomplete and one if `hides`
+        left files out. If `directory` is itself a file or directory that git ignores, it is
+        searched all the same.
 
     Raises:
         ValueError: If the path is refused (`confine_path`).
@@ -220,7 +225,7 @@ def project_files(
     if base.is_file():
         listed = SearchedFiles([base])
     else:
-        listed = searched_files(base, glob or None)
+        listed = searched_files(base, [glob] if glob else [])
     root = workspace.resolve()
     files = {p.relative_to(root).as_posix(): p for p in listed.files if not p.is_symlink()}
     remarks = []
@@ -274,6 +279,10 @@ def find_lines(
 ) -> Outcome:
     """Search files for a regular expression, in a process that can be stopped.
 
+    The process gets no variable of this process's environment, because the agent's commands
+    can read the environment of a process of their user. It runs as the user calu works for
+    (`calu.asuser.child`).
+
     Args:
         workspace: The project directory.
         directory: Where to search, or a single file.
@@ -303,6 +312,7 @@ def find_lines(
             text=True,
             timeout=GREP_TIMEOUT_S,
             check=False,
+            **asuser.child({}),
         )
     except subprocess.TimeoutExpired:
         return False, f"the search took longer than {GREP_TIMEOUT_S:g} s; narrow it down"

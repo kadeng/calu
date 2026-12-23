@@ -650,3 +650,25 @@ async def test_nothing_starts_on_a_harness_that_is_not_enabled(tmp_path: Path) -
     # The only enabled one needs no second setting that names it.
     only = {"claude": {"enabled": False}, "pydantic_ai": {"enabled": True}}
     assert await start(Config.model_validate(only)) == "pydantic_ai"
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+async def test_a_missing_fork_point_is_explained_without_a_migration_number(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    quiet: bool,
+):
+    """The message gives the possible reasons. It names no migration: their numbers were given
+    out again, so a number would lead the reader to an unrelated file."""
+
+    async def nothing(_db: object, _conversation: str, _turn: int) -> None:
+        """Stand for a database without a fork point for the turn."""
+
+    monkeypatch.setattr(run.herd, "fork_point", nothing)
+    options = run.RunOptions(workspace=tmp_path, resume_id="conv-a", fork_before_turn=3)
+    assert await run._fork_point(None, options, Console(quiet)) is None  # type: ignore[arg-type]
+    printed = " ".join(capsys.readouterr().out.split())
+    assert "no fork point for turn 3 of conv-a" in printed
+    assert "calu records them only for turns it saw itself" in printed
+    assert "migration" not in printed

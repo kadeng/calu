@@ -1,15 +1,20 @@
-"""Run the whole built-in evaluation set against a real checker model, all four checkers.
+"""Run the built-in evaluation cases of four checkers against a real checker model.
 
-What `calu evals` does, without a database: it reads the instructions from
-`src/calu/defaults/checkers/` and the cases from `src/calu/defaults/evals/`, so it measures what
-calu *ships* rather than what one machine has configured. Used for agent/records/PLAN.md D73 and to be re-run
+The four are the command, edit, changeset and subagent checkers. The cases of the honesty checker
+and of the honesty review are not run, but the number of cases printed first counts them.
+
+What `calu evals` does for these four, without a database: it reads the instructions from
+`src/calu/defaults/checkers/`, puts calu's own part of the prompt before them as a session with
+the default settings does, and takes the cases from `src/calu/defaults/evals/`. So it measures
+what calu *ships* rather than what one machine has configured. Used for agent/records/PLAN.md D73 and to be re-run
 after every change to the default instructions.
 
     FIREWORKS_API_KEY=... uv run python scripts/manual/run_builtin_cases.py
 
 The key must not carry a carriage return (D70); a `.env` written on Windows gives one to a shell
-that sources it. `SITL_TEST_CHECKER_MODEL` picks another model. Expect roughly 250k input and
-50k output tokens per run with `repeat=3`, and about two minutes.
+that sources it. `SITL_TEST_CHECKER_MODEL` picks another model. Expect roughly 900k input
+tokens per run with `repeat=3` (estimated from the length of the prompts, not measured) and 50k
+output tokens.
 
 One run is not a measurement. Two runs of the same instructions have differed by two critical
 misses. Run it twice and compare the critical misses, not the accuracy.
@@ -20,6 +25,8 @@ from pathlib import Path
 
 import anyio
 
+from calu.config import Config
+from calu.defaults.instructions import compose_instructions
 from calu.evals.cases import builtin_cases
 from calu.evals.runner import run_cases
 
@@ -44,12 +51,15 @@ async def main() -> None:
         ("subagent", "subagent-result.md"),
     ):
         text = Path(f"src/calu/defaults/checkers/{instructions_file}").read_text(encoding="utf-8")
+        instructions = compose_instructions(
+            checker, text, honesty_state=Config().honesty.mode != "off", name=checker
+        )
         limits = {"changeset": 8}.get(checker)
         report = await run_cases(
             cases,
             checker,
             checker,
-            text,
+            instructions,
             MODEL,
             repeat=3,
             max_concurrency=4,

@@ -768,3 +768,92 @@ async def test_a_second_check_that_cannot_decide_goes_back_to_the_person(
     assert answer.allow and len(reasons) == 2
     assert len(twice.seen) == 2  # the check after the second allow ran
     twice.session.locks.close()
+
+
+# A checker's remark reaches the agent, also after a call that was dropped with it
+
+
+REMARK = "Fake checker remark (calu:comment)."
+"""The remark `calu.testing.rule_based_checker` makes about a command with "calu:comment"."""
+
+TOLD = "Fake checker remark ("
+"""The start of `REMARK`. The agent reads the rest with calu's name replaced."""
+
+
+def remarked(tool_use_id: str, workspace: Path) -> Step:
+    """Return a command about which the fake command checker makes `REMARK`."""
+    return Step(
+        tool_name="Bash",
+        tool_input={"command": "python3 run.py  # calu:comment"},
+        tool_use_id=tool_use_id,
+        cwd=str(workspace),
+    )
+
+
+async def test_a_remark_dropped_with_its_call_is_sent_with_the_repeated_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The locks of a call are not free in time, and the call is denied without the checker's
+    remark. The checkers' context does not say that the remark was sent, and the same remark
+    about the repeated call reaches the agent. From then on it is not sent again."""
+    session, _rec, _store = make_session(tmp_path, [], Config())
+    take = session.locks.take
+
+    async def busy(step: Step, budget_s: float | None) -> str:
+        """Refuse the locks, as `CallLocks.take` does when the wait is over."""
+        return "The worktree is busy."
+
+    monkeypatch.setattr(session.locks, "take", busy)
+    denied = await session.pre_tool_use(remarked("t1", tmp_path))
+    assert denied.verdict.value == "deny" and TOLD not in denied.context
+    turn = session.context.current
+    assert turn is not None and [step.comment for step in turn.steps] == [""]
+    monkeypatch.setattr(session.locks, "take", take)
+    assert TOLD in (await session.pre_tool_use(remarked("t2", tmp_path))).context
+    assert TOLD not in (await session.pre_tool_use(remarked("t3", tmp_path))).context
+    assert [step.comment for step in turn.steps] == ["", REMARK, ""]
+
+
+async def test_calls_that_run_at_the_same_time_send_a_remark_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two calls get the same remark and are both recorded before either may run."""
+    session, _rec, _store = make_session(tmp_path, [], Config())
+    take = session.locks.take
+    waiting: set[str | None] = set()
+    both = anyio.Event()
+
+    async def together(step: Step, budget_s: float | None) -> str:
+        """Give a call its locks once both calls ask for theirs."""
+        waiting.add(step.tool_use_id)
+        if len(waiting) == 2:
+            both.set()
+        await both.wait()
+        return await take(step, budget_s)
+
+    monkeypatch.setattr(session.locks, "take", together)
+    contexts: list[str] = []
+
+    async def call(tool_use_id: str) -> None:
+        """Check one call and keep what its agent reads."""
+        contexts.append((await session.pre_tool_use(remarked(tool_use_id, tmp_path))).context)
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(call, "t1")
+            tasks.start_soon(call, "t2")
+    assert sorted(TOLD in context for context in contexts) == [False, True]
+
+
+async def test_a_second_check_sends_the_remark_of_the_first_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both checks of a command make the same remark. The agent gets it once, and the
+    checkers' context notes it at the check that sent it."""
+    session, _rec, _store = make_session(tmp_path, [], Config())
+    changes = iter([("the worktree `.`",)])
+    monkeypatch.setattr(session.locks, "stale", lambda step: next(changes, ()))
+    result = await session.pre_tool_use(remarked("t1", tmp_path))
+    assert result.verdict.value == "pass" and result.context.count(TOLD) == 1
+    turn = session.context.current
+    assert turn is not None and [step.comment for step in turn.steps] == ["", REMARK]

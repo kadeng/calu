@@ -110,8 +110,10 @@ export const CALU_COMMANDS: readonly SlashCommand[] = [
  *
  * @param entry The command, with the choices for Claude Code.
  * @param agent The session's coding agent.
- * @returns The command with the agent's own models, efforts or modes to choose from;
- *   `undefined` if the agent has nothing of the kind.
+ * @returns "/model", "/effort" and "/mode" with the agent's own models, efforts or modes to
+ *   choose from, "default" before the models and the efforts; every other command as it is.
+ *   `undefined` for "/effort", "/mode" and "/btw" if the agent has no efforts, no modes or no
+ *   side questions. "/model" is always returned, because it takes any model name.
  */
 function forAgent(entry: SlashCommand, agent: AgentView): SlashCommand | undefined {
   const choice = (value: string): SlashCommand['values'][number] =>
@@ -225,10 +227,12 @@ export type SlashResult =
  *   without and with the conversation id, also without an attached session; an ID that is
  *   no UUID is an "error".
  *
- *   "error" in these cases: an argument that is not one of the command's values (for
- *   "/model": not such a name); a command that needs an argument and has none; a command
- *   that needs a session while none is attached; a "/trust" with more than two words, a
- *   "/start" with no UUID, a "/rule-remove" with no id.
+ *   "error" in these cases: an argument of "/effort", "/level", "/mode" or "/honesty" that is
+ *   not one of the command's values (for "/model": not such a name); a command that needs an
+ *   argument and has none; a command that needs a session while none is attached; a "/trust"
+ *   with more than two words, a "/rule-remove" with no id. The arguments of "/statusbar",
+ *   "/join", "/leave", "/arc" and "/rule" are passed on unchecked; "/statusbar" alone passes
+ *   on an empty command. Other commands ignore an argument they do not take.
  */
 export function resolveSlash(text: string, attachedId: string | null): SlashResult {
   const m = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());

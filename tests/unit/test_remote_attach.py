@@ -9,6 +9,7 @@ themselves and continue after the last event they showed.
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
+from typing import Any
 
 import anyio
 import anyio.abc
@@ -16,9 +17,10 @@ import pytest
 
 import calu.attach as attach_module
 from calu.attach import attach
+from calu.protocol.client import OnEvent
 from calu.protocol.messages import Log
 from calu.tui import connection as connection_module
-from calu.tui.connection import Link, protocol_connector
+from calu.tui.connection import Connection, Link, protocol_connector
 from calu.tui.model import SessionModel
 from tests.unit.test_protocol_server import served
 
@@ -333,3 +335,85 @@ async def test_the_line_client_lists_and_switches_through_the_relay(
     assert code == 0
     assert switched == [SESSION_ID]
     assert f"{SESSION_ID}  " in out and "[running] 1 session(s)" in out
+
+
+async def test_a_connection_without_an_event_does_not_repeat_the_earlier_ones(
+    tmp_path, monkeypatch
+) -> None:
+    """The tunnel is cut twice, and no event arrives in between: every event is shown once."""
+    monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.1,))
+    model = SessionModel()
+    async with anyio.create_task_group() as tg, tunnelled(tmp_path, tg) as (run, tunnel):
+        bus = run.server.bus  # type: ignore[attr-defined]
+        link = Link(
+            protocol_connector(tunnel.address, run.token),  # type: ignore[attr-defined]
+            model,
+            lambda change: None,
+            anyio.current_time,
+        )
+        tg.start_soon(link.run)
+        await wait_until(lambda: model.connection.status == "attached")
+        for number in range(3):
+            await bus.publish(Log(level="info", message=f"line {number}"))
+        await wait_until(lambda: len(model.logs) == 3)
+        for _ in range(2):
+            tunnel.cut()
+            await wait_until(lambda: model.connection.status == "reconnecting")
+            await tunnel.open(tg)
+            await wait_until(lambda: model.connection.status == "attached")
+        await bus.publish(Log(level="info", message="line 3"))
+        await wait_until(lambda: model.logs[-1].message == "line 3")
+        assert [line.message for line in model.logs] == [f"line {n}" for n in range(4)]
+        link.detach()
+        await wait_until(lambda: model.connection.status == "detached")
+        tunnel.cut()
+
+
+@pytest.mark.parametrize("while_attaching", [False, True])
+async def test_the_place_in_the_event_stream_after_each_kind_of_broken_connection(
+    monkeypatch, while_attaching: bool
+) -> None:
+    """Scripted connections that break after `state.get` or while it is asked.
+
+    A connection without an event keeps the place. After a restart of calu the numbers begin
+    at 1 again, and the replay is incomplete: the place is then the lower number, or 0 if no
+    event arrived.
+    """
+    monkeypatch.setattr(connection_module, "REDIAL_DELAYS_S", (0.01,))
+    model = SessionModel()
+    # (last_seq, complete) of each connection
+    script = [(100, True), (0, True), (0, True), (7, False), (0, True), (0, False), (0, True)]
+    asked: list[int] = []
+
+    class Broken:
+        """One connection of the script; it ends without a close frame."""
+
+        close_code: int | None = None
+        fell_behind = False
+
+        def __init__(self, last_seq: int, complete: bool) -> None:
+            self.last_seq, self.complete = last_seq, complete
+            self.closed = anyio.Event()
+
+        def describe_close(self) -> str:
+            return "the connection broke"
+
+        async def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
+            if method == "state.get":
+                self.closed.set()
+                # The first attach has to succeed: a link that never attached gives up.
+                if while_attaching and len(asked) > 1:
+                    raise ConnectionError("the connection broke")
+            return {}
+
+    @asynccontextmanager
+    async def connector(on_event: OnEvent, after_seq: int) -> AsyncGenerator[Connection]:
+        asked.append(after_seq)
+        if len(asked) == len(script):
+            link.detach()
+        yield Broken(*script[len(asked) - 1])
+
+    link = Link(connector, model, lambda change: None, anyio.current_time)
+    with anyio.fail_after(10):
+        await link.run()
+    assert asked == [0, 100, 100, 100, 7, 7, 0]

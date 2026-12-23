@@ -8,7 +8,8 @@
  *
  *     session.history {turns, steps}
  *        turns[]: index, prompt_uuid, user_inputs[], steps[] (tool, decision, summary), answer
- *        steps[]: the tool calls of the newest session of the conversation, with input and result
+ *        steps[]: the tool calls of the whole conversation, inherited ones included, with input
+ *                 and result; only the newest ones, up to the request's limit
  *
  *     historyEntries(history, covered) -> entries of the turns the replay does not cover
  *
@@ -24,8 +25,9 @@
  * only what the replay lacks is added: its inputs if none of them was replayed, and its steps
  * that were not replayed if no input was replayed.
  *
- * Nothing is invented: a step of an inherited turn has only the tool's name, the decision and
- * the checker's summary (`TurnRecord.steps`). Claude's texts and thinking between the steps
+ * Nothing is invented: a turn without any step in `history.steps` falls back to its own list
+ * (`TurnRecord.steps`), whose steps give an entry only the tool's name, the decision, the
+ * summary and whether a subagent made the call. Claude's texts and thinking between the steps
  * come from Claude Code's transcript (`texts` of the result), each before the step that
  * followed it. Diffs and durations are not recorded.
  */
@@ -82,7 +84,9 @@ export type HistoryEntry =
       input: Record<string, unknown> | null;
       /**
        * "PASS", "ALLOW", "DENY", "ESCALATE", or "UNJUDGED" for a PASS that nobody judged
-       * (`shownDecision`); `null` if the record holds no decision.
+       * (`shownDecision`); `null` if the record holds no decision. A step whose record does not
+       * say whether it was judged (one of a turn's own list, or one from before calu stored
+       * that) shows "PASS" even if nobody judged it.
        */
       decision: string | null;
       reason: string;
@@ -151,7 +155,8 @@ function text(v: unknown): string {
  * Convert one recorded step.
  *
  * @param step A `StoredStep` (with `tool_input`, `tool_use_id`, `result_summary`) or a
- *   `StepRecord` of a turn (name, decision and summary only).
+ *   `StepRecord` of a turn (of which only name, subagent's id, decision and
+ *   summary are read).
  * @returns The entry, or `undefined` if the step has no tool name.
  */
 function stepEntry(step: RawStep): HistoryEntry | undefined {
@@ -228,7 +233,7 @@ export function historyEntries(raw: unknown, covered: Covered): History {
     const index = turn.index as number;
     const inputs = (Array.isArray(turn.user_inputs) ? turn.user_inputs : []).filter((i): i is string => typeof i === 'string');
     const uuid = text(turn.prompt_uuid);
-    // The steps with input and result if this session recorded them, else the turn's own list.
+    // The steps with input and result if the result has any for this turn, else the turn's own list.
     const detailed = stored.get(index);
     const steps = (detailed ?? (Array.isArray(turn.steps) ? turn.steps : []).map(obj)).filter((s): s is RawStep => s !== undefined);
     // A prompt is recognised by its id where both sides have ids; the text decides only without.

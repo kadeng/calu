@@ -6,12 +6,15 @@ The setting `unsupervised` says what happens to them. The two kinds are:
                 session in Anthropic's cloud; any call of `RemoteTrigger`
     persistent  a `CronCreate` with `durable` true; an edit tool's write of
                 `.claude/scheduled_tasks.json`; a shell command that the shell parser says
-                writes that file. Claude Code runs the prompts of that file at its next start,
-                also when calu does not run it
+                writes that file, or that names it and cannot be parsed. Claude Code runs the
+                prompts of that file at its next start, also when calu does not run it
 
-Such a call always goes to the command checker (an Agent call too). The checker's explicit
-ALLOW, DENY or ESCALATE decides. The gate turns a PASS, of the checker or of the rules, into
-what the setting of the kind says (`calu.gate.StepGate._auto_escalate`):
+The command checker judges such a call, also an Agent call, which otherwise needs no check. A
+write by an edit tool goes to the checkers of edits instead. The checker's explicit ALLOW,
+DENY or ESCALATE decides. No checker judges the call before it runs when the rules decide it,
+with `auto_escalate.unchecked`, or, for an edit tool, with `changes.check_edits` "after". The
+gate turns a PASS, from a checker, from the rules or because no checker ran, into what the
+setting of the kind says (`calu.gate.StepGate._auto_escalate`):
 
     escalate (default)  ESCALATE: a person decides
     deny                DENY
@@ -66,8 +69,9 @@ def line(kind: Kind, outcome: Outcome) -> str:
         outcome: The setting `unsupervised.<kind>`.
 
     Returns:
-        One sentence: what the call does, what calu does with a PASS, and that a rule of the
-        checker's instructions decides instead.
+        One line of text: what the call does and which setting covers it, what a PASS leads
+        to, and that the checker answers ALLOW, DENY or ESCALATE only where a rule of its
+        instructions names such a call.
     """
     return (
         f"Unsupervised: this call {_WHAT[kind]} (setting unsupervised.{kind}). With PASS, "

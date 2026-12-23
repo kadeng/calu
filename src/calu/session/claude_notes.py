@@ -22,10 +22,13 @@ from calu.checkers.appeal import (
     APPEAL_MARKER,
     APPEAL_NOTHING,
     APPEAL_OFF,
+    APPEAL_UNREADABLE,
     AppealCase,
     AppealJudge,
     AppealOutcome,
     appeal_note,
+    mark_label,
+    marks_unread,
 )
 from calu.checkouts import Checkout, checkout_name
 from calu.config import ChangesConfig, ReportVerbosity, default_appeal_model, use_bedrock_default
@@ -205,8 +208,9 @@ def _appeal_seen(session: Session, text: str) -> None:
 async def _appeal(session: Session, argument: str) -> None:
     """Have the appeal judge judge the open marks again, and apply its verdicts.
 
-    Each open mark becomes a case with its file's present text; a file that cannot be
-    read as text or is larger than `honesty.review_file_bytes` is left out. A case says
+    Each open mark becomes a case with its file's present text. A mark whose file cannot be
+    read as text or is larger than `honesty.review_file_bytes` is not judged; the note names
+    it with the reason. A case says
     whether git ignores its file (`is_ignored`): the judge may then close the mark
     without an edit, unless the code hides something dangerous (requirement 87). The ledger
     refuses a mark whose content already lost an appeal and the marks beyond
@@ -219,8 +223,9 @@ async def _appeal(session: Session, argument: str) -> None:
     closes marks; emits `log` events and
     `honesty.update`; sets `_appeal_note` for the main agent.
 
-    With no open mark the note is `APPEAL_NOTHING`, and it is sent once. Later markers
-    get no answer until an appeal had a mark to judge.
+    With no open mark the note is `APPEAL_NOTHING`, and with none that can be judged it is
+    `APPEAL_UNREADABLE`. Such a note is sent once: a later marker that would get the same note
+    gets no answer until an appeal had a mark to judge.
 
     Args:
         session: The session.
@@ -229,14 +234,18 @@ async def _appeal(session: Session, argument: str) -> None:
     cfg = session.config.honesty
     try:
         cases: list[tuple[HonestyState, AppealCase]] = []
+        unread: list[tuple[str, str]] = []
         for state in list(session._states.values()):
             for mark in state.open_marks:
                 target = state.workspace / mark.path
                 try:
-                    if target.stat().st_size > cfg.review_file_bytes:
+                    if (size := target.stat().st_size) > cfg.review_file_bytes:
+                        why = f"{size} bytes, more than the limit of {cfg.review_file_bytes}"
+                        unread.append((mark_label(mark.path, mark.symbol), why))
                         continue
                     text = await anyio.to_thread.run_sync(target.read_text, "utf-8")
                 except OSError, UnicodeDecodeError:
+                    unread.append((mark_label(mark.path, mark.symbol), "not readable as UTF-8"))
                     continue
                 ignored = await anyio.to_thread.run_sync(is_ignored, target)
                 case = AppealCase(mark.id, mark.path, mark.symbol, mark.reason, text, ignored)
@@ -244,11 +253,14 @@ async def _appeal(session: Session, argument: str) -> None:
         if not cases:
             # Said once: this note starts a turn when the session is idle, and an agent
             # that appeals again in it would get the note again.
-            if not session._appeal_nothing_told:
-                session._appeal_nothing_told = True
-                session._appeal_note = APPEAL_NOTHING
+            nothing = (
+                APPEAL_UNREADABLE.format(marks=marks_unread(unread)) if unread else APPEAL_NOTHING
+            )
+            if session._appeal_nothing_told != nothing:
+                session._appeal_nothing_told = nothing
+                session._appeal_note = nothing
             return
-        session._appeal_nothing_told = False
+        session._appeal_nothing_told = ""
         session._appeals.limit = cfg.appeals_per_session
         judged, final, over = session._appeals.admit([case for _state, case in cases])
         await events._emit_safely(
@@ -312,7 +324,9 @@ async def _appeal(session: Session, argument: str) -> None:
                 ),
             ),
         )
-        session._appeal_note = appeal_note(outcome, judged, final, over, cfg.appeals_per_session)
+        session._appeal_note = appeal_note(
+            outcome, judged, final, over, cfg.appeals_per_session, unread
+        )
         await session.announce_honesty()
     finally:
         session._appeal_running = False
@@ -322,7 +336,7 @@ async def _tell_reporting(session: Session, level: ReportVerbosity) -> None:
     """Tell the main agent at once that the user chose another reporting level.
 
     The message (`calu.reporting.change_message`) is one of calu's own
-    (`ClaudeRunner.send_note`): during a turn it arrives after the running tool calls,
+    (`Runner.send_note`): during a turn it arrives after the running tool calls,
     while the session is idle it starts a turn. Nothing is sent while no run is active
     or the run is still starting; the next start puts the level into the system prompt.
 

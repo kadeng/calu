@@ -217,6 +217,34 @@ COMPOUND = [
     "timeout 5 git commit -m x",
     "sudo git commit -m x",
     "sudo -u me git commit -m x",
+    "sudo env git commit -m x",
+    "sudo timeout 5 git commit -m x",
+    "sudo X=1 git commit -m x",
+    "sudo -u bob env sudo git commit",
+    "nohup /usr/bin/sudo env bash -c 'git commit -m x'",
+    # a value of sudo's options in the next word, or in the same one
+    *(
+        f"sudo {options} git commit -m x"
+        for options in (
+            "--user bob",
+            "--user=bob",
+            "--us bob",
+            "-iu bob",
+            "-ubob",
+            "-uD",
+            "-D /x",
+            "-g adm --chdir /x",
+            "-T 5",
+            "--command-timeout 5",
+            "-R /x --close-from 3",
+            "-r role -t type",
+            "-nEH --prompt 'pass word' --",
+        )
+    ),
+    "env sudo --user bob git commit",
+    "env " * 25 + "git commit -m x",
+    "env " * 11 + "/usr/bin/sudo -iu bob " + "nohup " * 11 + "git commit -m x",
+    "/usr/bin/sudo " * 40 + "git commit -m x",
     "bash -c 'git commit -m x'",
     "sh -lc 'git add -A; git commit -m x'",
     "env X=1 bash -c 'git commit -m x'",
@@ -235,6 +263,14 @@ NOT_A_COMMIT = [
     "git -C dir log commit",
     "bash -c 'echo git commit'",
     "grep -r 'git commit' docs",
+    "sudo env git status",
+    "sudo env echo git commit",
+    "sudo -u",
+    "sudo --user git commit",  # runs `commit` as the user `git`
+    "sudo -iu git commit",
+    "sudo -n --user=git echo git commit",
+    "nohup env A='fix git commit' ls",
+    "env " * 25 + "echo git commit",
 ]
 
 

@@ -224,9 +224,9 @@ def plan_from(
 
     Returns:
         One repair per chosen conversation, origins before their forks. A conversation whose
-        turns keep their numbers is included too; `plan` drops it if its summaries keep
-        theirs. Steps and comments are not counted yet, and the summaries not placed:
-        `plan` does both.
+        turns keep their numbers is included too; `plan` drops it if its summaries and its
+        fork point keep theirs too. Steps and comments are not counted yet, and the summaries
+        not placed: `plan` does both.
     """
     origin_of = {cid: found[1] for cid, rows in runs.items() if (found := _origin(rows))}
     repeated: dict[str, int] = {}

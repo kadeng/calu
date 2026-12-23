@@ -42,6 +42,7 @@ from calu.attach import (
     REDIAL_DELAYS_S,
     REDIAL_FOR_S,
     closer,
+    place_after,
     unreachable,
 )
 from calu.controls import visible, visible_in
@@ -249,7 +250,8 @@ class Link:
         """Ask `run` to forget the session data and build the view again.
 
         Used after the client started the session with another conversation: the stored
-        history of the conversation that runs now is loaded, then a snapshot.
+        history of the conversation that runs now is loaded, then a snapshot. If the
+        connection ends before that snapshot is there, the next connection does both again.
         """
         self._reload = True
         self._stale.set()
@@ -295,6 +297,9 @@ class Link:
         Returns:
             The result, or None if the session refused, answered with something else than an
             object, or took longer than `HISTORY_TIMEOUT_S`.
+
+        Raises:
+            ConnectionError: If the connection closed before the answer arrived.
         """
         result: Any = None
         with anyio.move_on_after(HISTORY_TIMEOUT_S):
@@ -319,6 +324,10 @@ class Link:
             first: Whether this is the first attach of this link.
             reload: The session data was reset on purpose (`reload`): load the stored history
                 whatever sequence number the link started after, and name no gap.
+
+        Raises:
+            ConnectionError: If the connection closed before the stored history arrived; the
+                replayed events are then not applied.
         """
         rebuild = not first and not connection.complete
         if rebuild:
@@ -378,6 +387,33 @@ class Link:
             change.merge(self.model.load_snapshot(snapshot, self.clock()))
         self.notify(change)
 
+    async def _carry_out_reload(self, connection: Connection) -> None:
+        """Forget the session data, load the stored history again and then a snapshot (`reload`).
+
+        Side effects: resets the model and notifies the changes. The request for the reload
+        stays open if the connection closes before the snapshot arrived. The history alone
+        does not show that the connection works: on a silent network `_history` gives up
+        before the keepalive ends the connection. If the snapshot arrives after the history
+        took too long, the reload is done, without the history.
+
+        Args:
+            connection: The open connection.
+
+        Raises:
+            RequestFailed: If the session refused the snapshot.
+            ConnectionError: If the connection closed before the snapshot arrived.
+        """
+        self._reload = False
+        self._held = []
+        self.model.reset()
+        self.notify(Change(rebuilt=True))
+        try:
+            await self._release(connection, first=True, reload=True)
+            await self._snapshot(connection)
+        except ConnectionError:
+            self._reload = True
+            raise
+
     async def run(self) -> None:
         """Connect, keep the model current, and reconnect after falling behind.
 
@@ -400,6 +436,8 @@ class Link:
         first = True
         while not self.stop.is_set():
             broken = False
+            if self._reload:  # the last connection ended before it carried this out
+                self._stale.set()
             self._replaying = True
             self._held = []
             connection: Connection | None = None
@@ -420,15 +458,12 @@ class Link:
                             self._stale = anyio.Event()
                             if not (self.stop.is_set() or connection.closed.is_set()):
                                 if self._reload:
-                                    self._reload = False
-                                    self._held = []
-                                    self.model.reset()
-                                    self.notify(Change(rebuilt=True))
-                                    await self._release(connection, first=True, reload=True)
-                                await self._snapshot(connection)
+                                    await self._carry_out_reload(connection)
+                                else:
+                                    await self._snapshot(connection)
                     if connection.last_seq > after_seq:
                         reconnects = 0
-                    after_seq = connection.last_seq
+                    after_seq = place_after(connection.last_seq, connection.complete, after_seq)
                     again = connection.fell_behind or self._excused(connection)
                     broken = not again and connection.close_code in BROKEN_CODES
                     reason = connection.describe_close()
@@ -440,7 +475,8 @@ class Link:
                     or (connection.closed.is_set() and self._excused(connection))
                 )
                 if connection is not None and self._held is None:
-                    after_seq = max(after_seq, connection.last_seq)  # these were applied
+                    # The events of this connection were applied.
+                    after_seq = place_after(connection.last_seq, connection.complete, after_seq)
                 reason = str(error)
                 if connection is not None and connection.closed.is_set():
                     reason = connection.describe_close() or reason

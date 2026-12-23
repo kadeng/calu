@@ -8,9 +8,10 @@ stdout. One implementation reaches JetBrains Air, Zed, Neovim, Goose and every o
 client. The shapes here follow the published schema of protocol version 1 (schema.json, read
 2026-11-09).
 
-The wire uses camelCase keys, Python uses snake_case, so every model below generates camelCase
-aliases and is serialized with `by_alias=True` (`wire`). Inbound models ignore unknown fields,
-because the client may send more than this version knows.
+The wire uses camelCase keys, Python uses snake_case. The models below are the params the client
+sends: they are read through generated camelCase aliases and ignore unknown fields, because the
+client may send more than this version knows. What the agent sends is built by functions, which
+return dicts with camelCase keys.
 
 What calu deliberately does **not** use (§6.1, points 3 and 4):
 
@@ -55,7 +56,7 @@ TOOL_KINDS: dict[str, ToolKind] = {
 }
 """calu's kind of a call (`calu.harness.api.ToolKind`) -> ACP tool kind; the rest is "other"."""
 
-# JSON-RPC error codes: the three ACP defines next to the standard ones.
+# JSON-RPC error codes: two that ACP defines, then the standard ones.
 AUTH_REQUIRED = -32000
 """The client must call `authenticate` first."""
 UNKNOWN_SESSION = -32002
@@ -146,6 +147,7 @@ class NewSessionParams(AcpModel):
 
     `cwd` is the absolute directory the editor has open; calu checks it against the workspace of
     the session it is attached to. `mcp_servers` is required by the protocol and ignored here.
+    `additional_directories` is accepted and has no effect.
     """
 
     cwd: str
@@ -445,8 +447,8 @@ def permission_options() -> list[dict[str, Any]]:
     """Build the four options of a `session/request_permission` request.
 
     calu offers all four kinds. "Always" is answered like "once" and recorded in the note of the
-    decision, because turning it into a rule needs the admin credential that a client does not
-    have (`calu rules add`, §6.2); the protocol leaves the scope of "always" to the agent.
+    decision, because turning it into a rule needs calu's user login, which a client does not
+    have (`calu rules add`, D265); the protocol leaves the scope of "always" to the agent.
 
     Returns:
         The `options` array, in the order a client should show it.

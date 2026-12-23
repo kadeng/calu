@@ -2,6 +2,9 @@
 # Install calu from the read-only checkout at /src/calu, twice, as the guide says:
 #   for root:  /usr/local/lib/calu, commands linked into /usr/local/bin (only root can change it)
 #   for ada:   in her home (~/.local/bin/calu): the installation `--sudo` must refuse
+#              (`--root-only` skips this one)
+# Also writes the commands `fakecalu` and `fakecalu-user` (calu with a scripted runner) into
+# /usr/local/bin.
 # Run as root inside the box; run again after a change to the checkout.
 set -euo pipefail
 rm -rf /opt/calu-src && mkdir -p /opt/calu-src

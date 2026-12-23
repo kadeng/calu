@@ -5,7 +5,8 @@
 # Usage: calu/uitest/sshbox/stop.sh [--remove]   (CALU_SSHBOX_NAME names a second box, see run.sh)
 #   --remove   also delete the container, and the network `calu-uitest-net` if nothing else
 #              is connected to it (the desktop container is disconnected first). The test key
-#              in ~/.cache/calu-uitest/ssh is kept.
+#              in ~/.cache/calu-uitest/ssh is kept. For a second box only its container is
+#              deleted; the network and the desktop's connection to it stay.
 set -euo pipefail
 NAME="${CALU_SSHBOX_NAME:-calu-sshbox}"
 NET=calu-uitest-net

@@ -20,7 +20,9 @@ returns the same kind of result, so either can run an honesty review:
 Every request of a batch begins with the same bytes: the instructions, then the shared text.
 A provider that caches prompts charges them once. Requests that run at the same time do not
 share a cache entry before the first one has answered. So the first task of a batch runs
-alone, and the others follow at the same time, at most `concurrency` over all batches.
+alone, and the others follow at the same time, at most `concurrency` over all batches. All
+tasks of a batch go out together if the instructions are likely cached already (`Warmth`)
+and the shared text has at most `SMALL_SHARED_CHARS` characters.
 
 Every answer counts. If a task fails or the review takes longer than `timeout_s`, the review
 returns a problem together with what was answered until then: a result for each file whose
@@ -388,8 +390,10 @@ class ContractOfUnit:
     before: str
     now: str
     judged_with: tuple[str, ...] = ()
-    """The other files of the same batch that were shown whole and judged honest: each of
-    their units was judged with this change in the same request's context."""
+    """The other files of the same batch that were shown whole and judged honest by one task
+    about the file as a whole: each of their units was judged with this change in the same
+    request's context. A file with a plan is not among them, because its plan can leave
+    units out."""
 
 
 @dataclass(frozen=True)
@@ -406,8 +410,8 @@ class UnitOutcome(ReviewOutcome):
     asked: int = 0
     """How many files got the task that asks which contracts changed."""
     unused: int = 0
-    """How many units those tasks named in a file with a finding. They are not in
-    `contracts`; the question is asked again when the file has no finding."""
+    """How many units those tasks named in a file with a finding or with a task that was not
+    answered. They are not in `contracts`; a later review asks about that file again."""
     verdicts: Mapping[tuple[str, str], bool] = field(default_factory=dict[tuple[str, str], bool])
     """(path, unit) -> whether the honesty task about that unit was answered `honest`."""
     answers: Mapping[tuple[str, str], tuple[str, str] | None] = field(
@@ -522,8 +526,9 @@ def _over_budget(task: UnitTask) -> UnitVerdict:
 
     Returns:
         `unsure` with the reason `OVER_BUDGET` for an honesty task. For a question about a
-        contract, "changed" with the first lines of the two texts: judging the users once too
-        often costs less than missing one, and asking again would use up the budget again.
+        contract, "changed" with the lines of the two texts around their first difference
+        (`calu.unit_ledger.excerpts`): judging the users once too often costs less than
+        missing one, and asking again would use up the budget again.
     """
     if task.question is None or not task.contracts:
         return UnitVerdict(verdict="unsure", reason=OVER_BUDGET)
@@ -574,12 +579,13 @@ def file_reviews(
         begins with `UNSURE`. A file whose tasks were all `honest` has no finding. A file
         with a finding keeps its units to judge again: its result settles none of them.
 
-        The changed contracts come from the tasks about a whole file's change, of the
-        files without a finding. Those of a file with a finding are left out. That file
-        is settled first; a later review shows its change again, because the diff of a
-        file starts at its settled content (`HonestyState.settled`), which a finding does
-        not move. Each contract names the other files of the batch that were shown whole,
-        had an honesty task and no finding (`ContractOfUnit.judged_with`).
+        The changed contracts come from the tasks about a whole file's change. Those of a
+        file with a finding, or with a task that was not answered, are left out and
+        counted (`BatchAnswers.unused`). That file is settled first; a later review shows
+        its change again, because the diff of a file starts at its settled content
+        (`HonestyState.settled`), which neither of the two moves. Each contract names the
+        other files of the batch that were shown whole, had an honesty task about the file
+        as a whole and no finding (`ContractOfUnit.judged_with`).
 
         The answers about single units (`UnitTask.own`, `UnitTask.question`) are also
         given by unit, for the ledger of the caller. A task that asks both about one
@@ -620,11 +626,14 @@ def file_reviews(
     expected = Counter(task.file.path for task in asked or ())
     arrived = Counter(task.file.path for task, _answer in answers)
     open_files = {path for path, count in expected.items() if arrived[path] < count}
+    judged_whole = {
+        task.file.path for task, _answer in answers if task.symbol is None and not task.contracts
+    }
     seen_whole = [
         file.path
         for file in batch
         if file.whole
-        and not file.contracts_only
+        and file.path in judged_whole
         and not findings[file.path]
         and file.path not in open_files
     ]
@@ -888,8 +897,9 @@ class UnitReviewer:
         while another warm-up of them is on its way.
 
         Side effects: one model request with the review's instructions and tools and a
-        task that asks nothing; its answer is dropped. Notes the request in `warmth`.
-        Writes a line to the current debug log at level INFO, with the time. Never
+        task that asks nothing; its answer is dropped. A second request follows if the
+        first answer was cut off or did not validate (`run_bounded`). Notes the request in
+        `warmth`. Writes a line to the current debug log at level INFO, with the time. Never
         raises: a warm-up that failed or took longer than `WARM_UP_S` is written at
         WARNING, and the review then runs as without one.
         """
@@ -1042,7 +1052,7 @@ class UnitReviewer:
                     dlog.warning(
                         f"honesty reviewer: {kind} {name}: no verdict within the task's "
                         "budget, recorded as "
-                        + ("changed" if task.question is not None else "unsure")
+                        + ("changed" if task.contracts else "unsure")
                         + f" ({exc})",
                         time.monotonic() - started,
                     )
@@ -1112,6 +1122,9 @@ class UnitReviewer:
             scope: anyio.CancelScope,
         ) -> None:
             """Ask the tasks of one batch: the first alone, then the others together.
+
+            All go out together if the instructions are likely cached already (`warmth`) and
+            the shared text has at most `SMALL_SHARED_CHARS` characters.
 
             Side effects: writes one line to the current debug log at level INFO when
             the batch begins: its files, the size of its shared text, the number of

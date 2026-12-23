@@ -2109,3 +2109,28 @@ async def test_a_local_running_session_gets_a_chat_link_and_a_remote_one_none(db
         assert f"session={remote_id}" not in page
     finally:
         await conn.close()
+
+
+async def test_the_session_page_links_a_step_to_the_commit_it_ran_on(db_url: str) -> None:
+    """`web.git_url_template` reaches the page: the commit is read from the step's row."""
+    conn = await connect(db_url)
+    try:
+        await setup(conn, db_url, "test:model")
+        db = Db(conn)
+        store = DatabaseSessionStore(db)
+        session_id = await store.start(IDENTITY)
+        head = "9f2c1b" + "0" * 34
+        await store.add_step(
+            StepRow(seq=1, tool_name="Bash", tool_input={"command": "ls"}, git_commit=head)
+        )
+        await store.add_step(StepRow(seq=2, tool_name="Bash", tool_input={"command": "pwd"}))
+        assert [row.git_commit for row in await herd.steps(db, session_id)] == [head, ""]
+        app = create_app(db, git_url_template="http://localhost:8080/calu/commit/{commit}")
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            page = (await client.get(f"/sessions/{session_id}")).text
+        assert page.count(f'href="http://localhost:8080/calu/commit/{head}"') == 1
+        assert page.count("http://localhost:8080/calu/commit/") == 1
+    finally:
+        await conn.close()

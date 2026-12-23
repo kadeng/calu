@@ -185,6 +185,25 @@ fn request_target(
     }
 }
 
+/// List every destination a name is imported from in one file.
+///
+/// Args:
+/// - `file`: Parsed Python file.
+/// - `name`: Imported name in the file's own scope, or `"*"` for wildcard imports.
+///
+/// Returns:
+/// Iterator over the raw destinations: the only one, or each candidate when
+/// different branches (such as `try` and `except ImportError`) import the name
+/// from different places. Empty when the file does not import `name`.
+fn destinations<'a>(file: &'a File, name: &str) -> impl Iterator<Item = &'a String> {
+    let f = &file.facts;
+    f.imports
+        .get(name)
+        .filter(|dest| !dest.is_empty())
+        .into_iter()
+        .chain(f.alternatives.get(name).into_iter().flatten())
+}
+
 /// Expand one requested symbol inside an already-loaded `@deps/` file,
 /// enqueueing only the transitive targets needed to understand that symbol.
 ///
@@ -195,6 +214,9 @@ fn request_target(
 ///   when `sym` is a class).
 /// - If `sym` is not declared or imported locally in `file`, forwards `sym` to
 ///   any `from ... import *` wildcard re-exports in `file`.
+///
+/// A name that is imported from different places in different branches is
+/// followed to each of them ([`destinations`]).
 ///
 /// Args:
 /// - `path`: Synthetic `@deps/` path of the loaded dependency file.
@@ -213,8 +235,8 @@ fn follow_symbol(
 ) {
     let f = &file.facts;
     if sym == "*" {
-        for (name, dest) in &f.imports {
-            if !name.contains('.') {
+        for name in f.imports.keys().filter(|name| !name.contains('.')) {
+            for dest in destinations(file, name) {
                 let target = relative(file, path, dest);
                 request_target(&target, project_modules, wanted_modules, pending_symbols);
             }
@@ -222,7 +244,7 @@ fn follow_symbol(
         return;
     }
     let mut found_local = false;
-    if let Some(dest) = f.imports.get(sym) {
+    for dest in destinations(file, sym) {
         found_local = true;
         let target = relative(file, path, dest);
         request_target(&target, project_modules, wanted_modules, pending_symbols);
@@ -338,9 +360,11 @@ fn follow_symbol(
 /// Resolve a bare or dotted identifier referenced inside a `@deps/` file (such
 /// as a base class, parameter/return type, or alias RHS) and enqueue its target.
 ///
-/// If the leading segment is imported in `file.facts.imports`, resolves it and
-/// queues the full target via [`request_target`]; if it is a bare local name
-/// defined in the same module, queues `(file.module, head)` in `pending_symbols`.
+/// If the leading segment is imported in `file.facts.imports`, resolves each of
+/// its [`destinations`] and queues the full targets via [`request_target`]. Any
+/// other bare name is queued as `(file.module, head)` in `pending_symbols` without
+/// checking that the module defines it; [`follow_symbol`] looks it up later. A
+/// dotted reference whose leading segment is not imported is ignored.
 ///
 /// Args:
 /// - `path`: Synthetic `@deps/` path of the file containing `reference`.
@@ -358,14 +382,16 @@ fn follow_ref(
     pending_symbols: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
     let (head, tail) = reference.split_once('.').unwrap_or((reference, ""));
-    if let Some(dest) = file.facts.imports.get(head) {
-        let base = relative(file, path, dest);
-        let full = if tail.is_empty() {
-            base
-        } else {
-            format!("{base}.{tail}")
-        };
-        request_target(&full, project_modules, wanted_modules, pending_symbols);
+    if file.facts.imports.contains_key(head) {
+        for dest in destinations(file, head) {
+            let base = relative(file, path, dest);
+            let full = if tail.is_empty() {
+                base
+            } else {
+                format!("{base}.{tail}")
+            };
+            request_target(&full, project_modules, wanted_modules, pending_symbols);
+        }
     } else if tail.is_empty() {
         pending_symbols
             .entry(file.module.clone())
@@ -404,7 +430,7 @@ fn seed_project_refs(
             return;
         }
         let (head, tail) = expr.split_once('.').unwrap();
-        if let Some(dest) = f.imports.get(head) {
+        for dest in destinations(file, head) {
             let base = relative(file, path, dest);
             let mut prefix = base;
             for part in tail.split('.') {

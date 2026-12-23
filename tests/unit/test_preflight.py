@@ -1,5 +1,7 @@
 """Start-up warnings: sandbox tools, checker API keys, write sets; the sandbox settings."""
 
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,8 @@ from calu.config import (
     HonestyConfig,
     SandboxConfig,
 )
+from calu.db import place
+from calu.db.target import Target
 from calu.harness.adapters.claude import preflight as claude_preflight
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.herd import STALE_AFTER_S
@@ -1025,3 +1029,102 @@ def test_without_the_sandbox_nothing_of_calu_or_claude_code_asks_for_bubblewrap(
     # With it on, the same machine is refused.
     (said,) = claude_preflight.sandbox_warnings(Config())
     assert "refuses to start" in said
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_a_settings_file_that_is_not_utf8_is_named(tmp_path: Path, name: str) -> None:
+    """A byte that is no UTF-8 is one more way in which calu cannot read a settings file."""
+    home, workspace = tmp_path / "home", tmp_path / "work"
+    (workspace / ".claude").mkdir(parents=True)
+    (workspace / ".claude" / name).write_bytes(b'{"env": {"A": "\xff"}}')
+    ((label, entries),) = claude_preflight.settings_file_sandbox_findings(Config(), home, workspace)
+    assert label == f".claude/{name}"
+    assert entries == ["the file exists but calu cannot read it as a JSON object"]
+    (blocker,) = claude_preflight.settings_file_sandbox_blockers(Config(), home, workspace)
+    assert f".claude/{name}" in blocker
+
+
+ROLE_COSTS = {
+    "honesty reviewer": "the honesty review verifies no code",
+    "honesty appeal judge": "appeals against honesty marks are not judged",
+    "trace redaction agent": "the session trace holds a note in place of each withheld block",
+}
+"""What a missing key costs for each role that is neither a checker nor writes context."""
+
+
+@pytest.mark.parametrize("roles", [*([role] for role in ROLE_COSTS), list(ROLE_COSTS)])
+def test_a_missing_key_says_what_it_costs_for_the_honesty_and_trace_roles(
+    roles: list[str],
+) -> None:
+    """The warning ended with "until then ." when only these roles used the provider."""
+
+    def model(role: str) -> str:
+        return "mistral:x" if role in roles else "anthropic:x"
+
+    config = Config.model_validate(
+        {
+            "honesty": {
+                "mode": "track",
+                "reviewer_model": model("honesty reviewer"),
+                "appeal_model": model("honesty appeal judge"),
+            },
+            "traces": {"enabled": True, "redactor_model": model("trace redaction agent")},
+        }
+    )
+    (said,) = [w for w in preflight.key_warnings(config, {}) if "MISTRAL" in w]
+    costs = "; ".join(ROLE_COSTS[role] for role in roles)
+    assert said.endswith(f"until then {costs}.")
+
+
+def _owned_by(monkeypatch: pytest.MonkeyPatch, login: Path, uid: int) -> None:
+    """Let every file look like root's, and the login file like the one of `uid`.
+
+    Args:
+        monkeypatch: Replaces `Path.stat` and `Path.lstat`.
+        login: The login file.
+        uid: Its owner.
+    """
+    for name in ("stat", "lstat"):
+        real = getattr(Path, name)
+
+        def owned(path: Path, *args, _real=real, **kwargs) -> os.stat_result:
+            fields = list(_real(path, *args, **kwargs))
+            fields[4] = uid if path == login else 0
+            return os.stat_result(fields)
+
+        monkeypatch.setattr(Path, name, owned)
+
+
+def test_a_login_file_only_root_can_read_is_not_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`calu setup --no-password` in a root shell without sudo leaves the login file root's."""
+    path = tmp_path / "database.json"
+    owner = Target.parse("postgresql://calu_owner:secret@127.0.0.1:5433/calu")
+    place.write(owner, path, admin_password="generated")
+    login = place.login_path(path)
+    with monkeypatch.context() as patched:
+        _owned_by(patched, login, 0)
+        assert getattr(place.read(path).auth, "password", None) == "generated"
+        assert not preflight.published_admin_login(path)
+        assert preflight.login_protection(None, True, path).met()
+        # Somebody widened its mode: other users can read it.
+        login.chmod(0o644)
+        assert preflight.published_admin_login(path)
+        login.chmod(0o600)
+    # The user who ran `sudo calu setup` can read it.
+    with monkeypatch.context() as patched:
+        _owned_by(patched, login, 1000)
+        assert preflight.published_admin_login(path)
+    # A place file of before D279 is readable by every user, whoever owns the login file.
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"admin_password": "old"}))
+    with monkeypatch.context() as patched:
+        _owned_by(patched, login, 0)
+        assert preflight.published_admin_login(path)
+        login.unlink()
+        assert preflight.published_admin_login(path)
+    # A setup with a user password publishes nothing.
+    place.write(owner, path)
+    with monkeypatch.context() as patched:
+        _owned_by(patched, login, 0)
+        assert not preflight.published_admin_login(path)

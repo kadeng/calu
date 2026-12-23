@@ -5,7 +5,11 @@
 //                                  CALU_PLACE_FILE=/nonexistent, so the tests never read the
 //                                  tester's own calu configuration, credentials or database
 //   <root>/test-config.json        how the tests start test/integration/scripted_session.py
-//   <user data>/User/settings.json calu.command = [<root>/calu]
+//   <user data>/User/settings.json calu.command = [<root>/calu], and two settings that keep
+//                                  VSCode from asking about repositories and extensions
+//
+// Deletes <root> and <user data> first, with everything in them. CALU_TEST_ROOT and
+// CALU_TEST_USER_DATA can name other directories than the defaults.
 //
 // Usage: node scripts/prepare-test-workspace.mjs   (needs `git` on PATH)
 

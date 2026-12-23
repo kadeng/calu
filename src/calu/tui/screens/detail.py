@@ -285,11 +285,12 @@ class DetailScreen(Screen[None]):
     def on_key(self, event: events.Key) -> None:
         """Handle the keys of the detail view.
 
-        `w`, `q` and Escape return. `a` and `d` act on this screen's escalation as on the
-        card (two presses), `n` returns and begins a note for it; for a question or a closed
-        step, `n` returns and shows a message instead. Any other printable key (but space,
-        which scrolls) returns to the session and is typed into the input, so a reply begun
-        here is not lost.
+        `w`, `q` and Escape return; while a first press of `a` or `d` waits for its second,
+        they only cancel it and the screen stays. `a` and `d` act on this screen's escalation
+        as on the card (two presses), `n` returns and begins a note for it; for a question or
+        a closed step, `n` returns and shows a message instead. Any other printable key (but
+        space, which scrolls) returns to the session and is typed into the input, so a reply
+        begun here is not lost. Every other key cancels a waiting first press too.
 
         Args:
             event: The key.

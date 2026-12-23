@@ -26,6 +26,7 @@ from calu import logins
 from calu.web.app import (
     CONTENT_SECURITY_POLICY,
     HERE,
+    LOGIN_DELAY_MAX_S,
     LOGIN_FAILURES_FORGET_S,
     LOGIN_PATH,
     WEB_HOST_NAME,
@@ -531,3 +532,20 @@ async def test_the_wait_after_a_wrong_password_does_not_hold_up_the_right_one(
         assert answers == {"right": 200}, "the right password got through during the wait"
         release.set()
     assert answers["wrong"] == 401
+
+
+async def test_thousands_of_wrong_passwords_in_a_row_still_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After 1024 wrong passwords in a row the wait could not be computed any more: the
+    sign-in answered 500 at once, and so further guesses were not slowed down."""
+    gate, _passwords, slept, client = password_gate(monkeypatch)
+    gate._failed, gate._last_failure = 2000, gate._clock()
+    async with client:
+        answer = await client.post(LOGIN_PATH, data={"password": "wrong", "onward": "/"})
+        assert answer.status_code == 401
+        # The chat pane's password in the WebSocket handshake takes the same way.
+        assert not await gate._checked(base64.urlsafe_b64encode(b"wrong").decode())
+        assert slept == [LOGIN_DELAY_MAX_S, LOGIN_DELAY_MAX_S]
+        right = await client.post(LOGIN_PATH, data={"password": "right", "onward": "/"})
+        assert right.status_code == 200

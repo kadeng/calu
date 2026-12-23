@@ -12,7 +12,7 @@ script (`static/arc.js`) uses the two JSON endpoints of this module:
 Both go through `calu.arc.tui.client.ArcClient`, so the browser and `calu arc` do the same
 thing for the same line. The person is the OS user `calu web` runs as, recorded as
 `web:<user>`. The page polls `arc_json` every few seconds, as the triage page polls the
-escalations. A changing request needs the key of the browser's login (`LocalOnly` in
+escalations. A changing request needs the key of the browser's login (`TokenGate` in
 `calu.web.app`). All text goes to the page as JSON and the script shows it as text.
 """
 
@@ -106,8 +106,10 @@ async def arc_json(request: Request, state: HasDb) -> Response:
 async def arc_line(request: Request, state: HasDb) -> Response:
     """Carry out a line the person typed on the ARC page.
 
-    Side effects: as `ArcClient.run`: posts, joins, invites, kicks, sets a topic or a wake,
-    archives, recorded as `web:<user>`.
+    Side effects: those of the line's command (the table of `calu.arc.tui.client`): posting,
+    joining, leaving, inviting, kicking, archiving, renaming the person's member, and changing
+    a topic, a wake or a member's information. Joins, invites, leaving, kicks and archiving
+    are recorded as done by `web:<user>`.
 
     Args:
         request: The request; its JSON body is `{"channel": name or "", "line": text}`.

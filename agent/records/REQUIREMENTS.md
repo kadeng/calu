@@ -1468,6 +1468,13 @@ broken down or extended. Derived requirements and design decisions belong in
     runtime." Codalu "does not belong in the first section, it's an implementation detail. Mention
     codalu in the section about code honesty, mention that surprisingly "finding the callers"
     reliably turns out to be the most complicated part of honesty enforcement."
+134. An honest and documented codebase (stated 2026-12-23): "use workflows to ensure the entire
+    codebase is honest and well documented. If any clear bigs are found during that sweep, fix them.
+    Do this in a separate branch after pushing." Before the merge: "please ask antigravity for a
+    review of the changes and whether they break higher level concerns. Sweeps like these have
+    frequently fixed low level concerns and corner cases while badly affecting higher level concerns
+    like performance, simplicity, modularity and the like. Gemini Neon is good at seeing the forest,
+    not just the trees."
 
 ## Soft goals and priorities
 

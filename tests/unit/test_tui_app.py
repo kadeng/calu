@@ -18,17 +18,18 @@ from rich.text import Text
 
 pytest.importorskip("textual")
 
+from textual.app import App, ComposeResult
 from textual.pilot import Pilot
 
 from calu.protocol.messages import CLOSE_FELL_BEHIND, CLOSE_TOKEN_REVOKED
 from calu.tui import scenarios
 from calu.tui.app import CaluApp, TuiOptions
 from calu.tui.fake import FakeAdmin, FakeSession, fake_connector
-from calu.tui.model import ALL, MAIN
+from calu.tui.model import ALL, MAIN, StepBlock, TextBlock
 from calu.tui.screens.confirm import ConfirmScreen
 from calu.tui.screens.detail import DetailScreen
 from calu.tui.screens.text import TextScreen
-from calu.tui.widgets.chrome import AgentTabs, Buttons, KeyLine, Line, Lines
+from calu.tui.widgets.chrome import AgentTabs, Buttons, KeyLine, Line, Lines, Picked
 
 pytestmark = pytest.mark.anyio
 
@@ -870,7 +871,8 @@ async def test_pages_show_usage_help_and_the_checkers_context() -> None:
         page = run.app.screen
         assert isinstance(page, TextScreen) and "/btw" in page.text
         assert (
-            "Withdraw or edit a queued message" in page.text and "cannot be withdrawn" in page.text
+            "Withdraw or edit a queued message: this client cannot withdraw a queued message"
+            in page.text
         )
         await run.press("q")
         run.session.results["context.get"] = {"chat_summary": "S", "recent": "**User:** hi"}
@@ -1049,7 +1051,8 @@ async def test_the_screens_and_the_command_list_answer_to_the_mouse() -> None:
         await run.pilot.pause()
         listed = run.app.query_one("#slash", Lines).text.splitlines()
         row = next(index for index, line in enumerate(listed) if "/help" in line)
-        await run.pilot.click("#slash", offset=(6, row))
+        # The first row of the widget is its border.
+        await run.pilot.click("#slash", offset=(6, row + 1))
         await run.pilot.pause()
         assert run.composer.strip() == "/help"
 
@@ -1182,3 +1185,108 @@ async def test_a_message_in_a_line_of_keys_presses_no_key() -> None:
         keys.update(Text(" q closes"))
         await run.pilot.click(keys, offset=(1, 0))
         assert pressed == ["q"]
+
+
+async def test_a_click_moves_the_cursor_mark_to_the_clicked_block() -> None:
+    """One block carries the cursor mark after each click: a text block, which has nothing to
+    expand, and a step. With a scripted session; nothing is started."""
+    async with running("simple_turn", size=(120, 60)) as run:
+        transcript = run.app.transcript
+        blocks = [run.app.model.block(entry.block_id) for entry in transcript._entries]
+        texts = [block.id for block in blocks if isinstance(block, TextBlock)]
+        steps = [block.id for block in blocks if isinstance(block, StepBlock)]
+        for clicked in (texts[0], steps[0], steps[1], texts[-1]):
+            entry = transcript._entries[transcript._index[clicked]]
+            line = entry.top + len(entry.strips) - 1 - round(transcript.scroll_y)
+            await run.pilot.click(transcript, offset=(4, line))
+            await run.pilot.pause()
+            marked = [
+                shown.block_id
+                for shown in transcript._entries
+                if any(strip.text.startswith(">") for strip in shown.strips)
+            ]
+            assert marked == [clicked]
+
+
+@pytest.mark.parametrize("size", [(50, 24), (80, 24)])
+@pytest.mark.parametrize("queued", [True, False])
+async def test_the_side_panel_ends_above_the_decision_and_its_buttons(
+    size: tuple[int, int], queued: bool
+) -> None:
+    async with running("escalation", size=size) as run:
+        if not queued:
+            await run.session.emit("chat.queue", {"messages": []})
+        await run.press("f2")
+        await run.pilot.pause()
+        assert run.app.query_one("#card-actions").region.height > 0
+        below = run.app.query_one("#pending" if queued else "#card").region
+        assert below.height > 0
+        assert run.app.query_one("#side").region.bottom == below.y
+
+
+async def test_the_help_page_says_what_f4_does_without_a_git_program() -> None:
+    async with running() as run:
+        await run.press("f1")
+        page = run.app.screen
+        assert isinstance(page, TextScreen)
+        text = " ".join(page.text.split())
+        assert "Left unset, f4 starts gitui, and offers to install it when it is missing." in text
+        assert "git diff through" not in text
+
+
+async def test_a_click_on_a_listed_command_completes_that_command() -> None:
+    """The border above the list stands for no command, and each line for its own.
+
+    With a scripted session; nothing is started.
+    """
+    async with running() as run:
+        await run.type("/h")
+        listed = run.app.query_one("#slash", Lines).text.splitlines()
+        names = [line.replace(">", " ").split()[0] for line in listed]
+        assert len(names) >= 2 and names[1].startswith("/")
+        await run.pilot.click("#slash", offset=(6, 0))
+        await run.pilot.pause()
+        assert run.composer == "/h"
+        await run.pilot.click("#slash", offset=(6, 2))
+        await run.pilot.pause()
+        assert run.composer.strip() == names[1]
+
+
+class ButtonsApp(App[None]):
+    """An app that shows nothing but a row of buttons and notes what their clicks post."""
+
+    CSS = "Buttons { height: auto; }"
+
+    def __init__(self) -> None:
+        """Start with nothing picked."""
+        super().__init__()
+        self.picked: list[tuple[str, str]] = []
+
+    def compose(self) -> ComposeResult:
+        """Build the row."""
+        yield Buttons(id="buttons")
+
+    def on_picked(self, message: Picked) -> None:
+        """Note the click."""
+        self.picked.append((message.kind, message.key))
+
+
+async def test_a_button_wider_than_the_terminal_does_not_move_the_ones_below() -> None:
+    """A too wide button is cut to one line, so the next ones are clicked where they are drawn."""
+    app = ButtonsApp()
+    wide = ("own answer: click again", "option", "0")
+    async with app.run_test(size=(20, 10)) as pilot:
+        row = app.query_one(Buttons)
+        for buttons in (
+            [wide, ("send", "answers", "")],
+            [("send", "answers", ""), wide, ("decline", "decline", "")],
+        ):
+            row.show(buttons, "bold")
+            await pilot.pause()
+            assert row.size.height == len(buttons)
+            app.picked.clear()
+            for line, (label, _, _) in enumerate(buttons):
+                assert row.render_line(line).text.strip().startswith(label[:18])
+                await pilot.click(row, offset=(2, line))
+                await pilot.pause()
+            assert app.picked == [(kind, key) for _, kind, key in buttons]

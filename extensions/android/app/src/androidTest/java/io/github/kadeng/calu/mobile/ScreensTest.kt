@@ -33,6 +33,8 @@ import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Turn
 import io.github.kadeng.calu.mobile.review.CommitInfo
 import io.github.kadeng.calu.mobile.rpc.RpcError
+import io.github.kadeng.calu.mobile.ssh.KeyVault
+import io.github.kadeng.calu.mobile.ssh.SshIdentity
 import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
 import io.github.kadeng.calu.mobile.testing.FakeVault
@@ -44,6 +46,7 @@ import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.mobile.ui.CaluScreen
 import io.github.kadeng.calu.mobile.ui.Tags
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -108,6 +111,11 @@ class ScreensTest {
     private fun ComposeContentTestRule.awaitGone(tag: String) =
         waitUntil(5_000) { onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
 
+    /**
+     * The public key is on the screen, and the copy button puts it on the device's clipboard.
+     * The test replaces the clipboard's content and reads it back. If the clipboard holds
+     * another text than the key, the failure message shows that text.
+     */
     @Test
     fun thePublicKeyIsShownAndCopied() {
         val controller = show()
@@ -240,9 +248,10 @@ class ScreensTest {
         compose.onNodeWithTag(Tags.NOTE).performTextInput("only this once")
         compose.onNodeWithTag(Tags.ALLOW).performClick()
 
-        compose.awaitGone(Tags.escalation(1))
+        // The view closes when the step waits no longer; the list has the other one.
+        compose.await(Tags.escalation(2))
+        compose.onAllNodesWithTag(Tags.escalation(1)).assertCountEquals(0)
         assertEquals(listOf(Triple(1, Decision.ALLOW, "only this once")), herd.resolved)
-        compose.onNodeWithTag(Tags.escalation(2)).assertIsDisplayed()
     }
 
     @Test
@@ -339,7 +348,10 @@ class ScreensTest {
         compose.onAllNodesWithTag(Tags.HISTORY).assertCountEquals(0)
     }
 
-    /** The events of a short conversation: a request, an edit the checkers allowed, and the answer. */
+    /**
+     * Add the running session "a", named "release", to the server's list, and record the events
+     * of a short conversation: a request, an edit the checkers allowed, and the answer.
+     */
     private fun FakeHerd.holdsAnEdit() {
         allSessions.add(session("a", name = "release"))
         chat.recorded += listOf(
@@ -911,5 +923,91 @@ class ScreensTest {
         compose.onNodeWithText("Connect now").performClick()
         compose.awaitGone(Tags.LINK_STATUS)
         assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+    }
+
+    @Test
+    fun aMessageStaysOnScreenForAWhileAndIsShownOnce() {
+        val herd = FakeHerd().apply { open.add(escalation(1)) }
+        val controller = online(herd)
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        // Decided elsewhere, and the watch has not reported it yet.
+        compose.runOnUiThread { herd.open.clear() }
+        compose.onNodeWithTag(Tags.ALLOW).performClick()
+
+        compose.awaitText("This step was decided already.")
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("This step was decided already.").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.waitUntil(5_000) { controller.state.value.message == null }
+        compose.onNodeWithText("This step was decided already.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aKeyThatCannotBeReadIsSaidOnTheConnectionScreen() {
+        val broken = object : KeyVault {
+            override fun identity(): SshIdentity = throw java.io.IOException("the key store is locked")
+            override fun regenerate(): SshIdentity = identity()
+        }
+        val controller = Controller(settings, broken, FakeConnector(HOST_KEY), notifier, scope)
+        compose.setContent { CaluScreen(controller) }
+
+        compose.awaitText("the key store is locked")
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("The app's SSH key could not be read: the key store is locked").assertIsDisplayed()
+        compose.onNodeWithTag(Tags.CONNECT).assertExists()
+    }
+
+    @Test
+    fun aDecisionThatCannotBeSentKeepsItsViewAndTheNote() {
+        val step = escalation(1, about = "git push origin main")
+        val first = FakeHerd().apply { open.add(step) }
+        val second = FakeHerd().apply { open.add(step) }
+        online(first, second)
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.onNodeWithTag(Tags.NOTE).performTextInput("use a branch")
+
+        // The server refuses the request: the step still waits.
+        first.resolveFailure = RpcError(-32000, "the database is away")
+        compose.onNodeWithTag(Tags.DENY).performClick()
+        compose.awaitText("the database is away")
+        compose.onNodeWithTag(Tags.NOTE).assertTextContains("use a branch")
+
+        // Without a connection nothing can be decided.
+        compose.runOnUiThread { first.fail("Broken pipe") }
+        compose.await(Tags.LINK_STATUS)
+        compose.onNodeWithTag(Tags.DENY).assertIsNotEnabled()
+        compose.onNodeWithTag(Tags.ALLOW).assertIsNotEnabled()
+        compose.onNodeWithTag(Tags.NOTE).assertTextContains("use a branch")
+
+        compose.onNodeWithText("Connect now").performClick()
+        compose.awaitGone(Tags.LINK_STATUS)
+        compose.onNodeWithTag(Tags.DENY).assertIsEnabled().performClick()
+        compose.awaitText("Nothing waits for you.")
+        assertEquals(emptyList<Triple<Int, Decision, String>>(), first.resolved)
+        assertEquals(listOf(Triple(1, Decision.DENY, "use a branch")), second.resolved)
+    }
+
+    @Test
+    fun aMessageThatIsNotTakenComesBackAboveWhatWasTypedMeanwhile() {
+        val herd = FakeHerd().apply { holdsAnEdit() }
+        online(herd)
+        openChat()
+        // The app's own request comes first, so that the failure meets the message.
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "session.history" } }
+        val answer = CompletableDeferred<Unit>()
+        herd.chat.holdCall = answer
+        herd.chat.failure = RpcError(-32000, "the session is stopping")
+
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Run the tests")
+        compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Then commit")
+        compose.runOnUiThread { answer.complete(Unit) }
+
+        compose.awaitText("the session is stopping")
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("Run the tests\nThen commit")
+        // The user types on where they were, not inside the message that came back.
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput(" and push")
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("Run the tests\nThen commit and push")
     }
 }

@@ -15,8 +15,9 @@ Everything here is rendering without input or output, except `create_trace_file`
                                      (`_PendingThinking`)
     assistant.text, .thinking        narrated: one block per run of them up to the agent's
                                      next tool call or the end of the turn; the narration
-    tool.use                         nothing; numbers the call. A subagent tool: "Tool call N:
-                                     Agent (starts subagent K)", a heading without the task
+    tool.use                         nothing; numbers the call. A call that starts a subagent
+                                     (kind "agent_start"): "Tool call N: <tool> (starts
+                                     subagent K)", a heading without the task
     check.result                     "Tool call N: <tool>: <DECISION>"; the checker's summary
                                      of the step, its reason and its comment to Claude where
                                      there is one (a subagent's task: "Task of subagent K:
@@ -80,6 +81,7 @@ from typing import Any
 
 from calu.checkers.policy import Route
 from calu.context.narrator import ClaudeOutput
+from calu.harness.api.tools import ToolKind
 from calu.protocol.messages import (
     AgentsUpdate,
     AssistantDelta,
@@ -96,9 +98,6 @@ from calu.protocol.messages import (
     UserInput,
     shown_decision,
 )
-
-AGENT_TOOLS = ("Agent", "Task")
-"""The tools whose call starts a subagent (`sdk_runner.AGENT_TOOLS`)."""
 
 NOT_NARRATED = "[Claude's text at this point could not be narrated and is left out]"
 """What a narrated trace holds where the narrator gave no narration."""
@@ -131,9 +130,10 @@ TRACE_GLOBS = ("session_*.md", "*/session_*.md", "*/*/session_*.md")
 class Block:
     """One appended piece of a trace: a heading by calu and the text below it.
 
-    A block of the narrated form starts open and without a body: `outputs` holds what is to
-    be narrated, and `closed` turns True when the agent's next tool call or the end of the
-    turn shows that no more text belongs to it.
+    A block to be narrated starts without a body: `outputs` holds what is to be narrated. A
+    block of Claude's text and thinking starts open, and `closed` turns True when the agent's
+    next tool call or the end of the turn shows that no more text belongs to it. A message
+    that is not the user's is complete, so its block is closed from the start.
     """
 
     heading: str
@@ -385,9 +385,8 @@ class TraceRenderer:
         """Agent id (None: the main agent) -> its open block of the narrated form."""
         self._thinking: dict[str | None, _PendingThinking] = {}
         """Agent id (None: the main agent) -> its thinking block not written yet (plain form)."""
-        self._escalations: dict[str, tuple[str | None, bool]] = {}
-        """Id of an open escalation -> (the agent of its step, whether it is a question of the
-        agent)."""
+        self._escalations: dict[str, str | None] = {}
+        """Id of an open escalation -> the agent of its step (None: the main agent)."""
 
     def render(self, event: Event, resolved_by: str = "") -> list[Block]:
         """Return the blocks that `event` adds to the trace.
@@ -615,8 +614,8 @@ class TraceRenderer:
             name: The tool's name, if the event carries it.
 
         Returns:
-            "tool call N (<tool>)", "tool call N" if the tool is not known, or "a tool call"
-            without an id.
+            "tool call N (<tool>)", or "tool call N" if the tool is not known. Without an id
+            "a tool call (<tool>)", or "a tool call" if `name` is empty too.
         """
         if not tool_use_id:
             return f"a tool call ({one_line(name)})" if name else "a tool call"
@@ -633,8 +632,9 @@ class TraceRenderer:
             name: The tool's name, if the event carries it.
 
         Returns:
-            "tool call N: <tool>" (with "(starts subagent K)" for a subagent tool), "tool
-            call N" if the tool is not known, or "a tool call (<tool>)" without an id.
+            "tool call N: <tool>", or "tool call N" if the tool is not known, with "(starts
+            subagent K)" for a call known to start one. Without an id "a tool call (<tool>)",
+            or "a tool call" if `name` is empty too.
         """
         if not tool_use_id:
             return f"a tool call ({one_line(name)})" if name else "a tool call"
@@ -682,9 +682,10 @@ class TraceRenderer:
 
         Returns:
             Plain form: the agent's pending thinking block (`_flush_thinking`), then one
-            block with the text quoted (thinking itself is handled by `_thinking_done`).
-            Narrated form: a new open block if the agent has none (else the text joins the
-            open one).
+            block with the text quoted, or none for a blank text (thinking itself is handled
+            by `_thinking_done`). Narrated form: a new open block if the agent has none (else
+            the text joins the open one). The turn's heading comes before a new block if no
+            turn runs.
         """
         thinking = isinstance(event, AssistantThinking)
         if not self.narrated:
@@ -711,20 +712,21 @@ class TraceRenderer:
     def _tool_use(self, event: ToolUse) -> list[Block]:
         """Number a tool call, and the subagent it starts.
 
-        Side effects: records the call's number and tool name, and for a subagent tool the
-        subagent's number, which the check, the escalation and later blocks refer to.
+        Side effects: records the call's number and tool name, and for a call that starts a
+        subagent the subagent's number, which the check, the escalation and later blocks
+        refer to. `ToolUse.kind` says whether it does; the session sets it for every harness.
 
         Args:
             event: The event.
 
         Returns:
-            For a subagent tool, one block with only a heading ("Tool call N: Agent (starts
-            subagent K)"), so that the subagent's blocks below have a start; no block for any
-            other call. The input (the task, a command, an edit) is never written.
+            For a call that starts a subagent, one block with only a heading ("Tool call N:
+            <tool> (starts subagent K)"), so that the subagent's blocks below have a start; no
+            block for any other call. The input (the task, a command, an edit) is never written.
         """
         number, _ = self._calls.get(event.tool_use_id, (len(self._calls) + 1, ""))
         self._calls[event.tool_use_id] = (number, one_line(event.name, 80))
-        if event.name not in AGENT_TOOLS:
+        if event.kind != ToolKind.AGENT_START:
             return []
         _, depth = self._agent(event.agent_id)
         self._agents.setdefault(event.tool_use_id, (len(self._agents) + 1, depth + 1))
@@ -742,8 +744,8 @@ class TraceRenderer:
             a subagent's task "Task of subagent K: <DECISION>", and of what it handed back
             (the subagent's own event) "Result handed back by tool call N (<tool>):
             <DECISION>"; quoted, the checker's summary of the step, and its reason and comment
-            to Claude where there is one. <DECISION> is UNJUDGED for a PASS that nobody
-            judged (`shown_decision`).
+            to Claude where there is one ("_No summary._" if there is none of the three).
+            <DECISION> is UNJUDGED for a PASS that nobody judged (`shown_decision`).
         """
         if (
             event.route is Route.SUBAGENT
@@ -788,7 +790,7 @@ class TraceRenderer:
         """
         call = self._call(event.tool_use_id, event.tool_name)
         number = one_line(event.escalation_id, 40)
-        self._escalations[event.escalation_id] = (event.agent_id, bool(event.questions))
+        self._escalations[event.escalation_id] = event.agent_id
         if event.questions:
             heading = f"escalation {number}: Claude asks the user ({call})"
         else:
@@ -802,6 +804,9 @@ class TraceRenderer:
     def _resolved(self, event: EscalationResolved, resolved_by: str) -> Block:
         """Render the end of an escalation.
 
+        A question of the agent is headed "answered" only if a person answered it. A question
+        that was allowed or denied without an answer is headed like any other step.
+
         Args:
             event: The event.
             resolved_by: Who decided, or "".
@@ -809,11 +814,10 @@ class TraceRenderer:
         Returns:
             The block: the outcome in the heading; who decided, and the note quoted.
         """
-        agent_id, question = self._escalations.pop(event.escalation_id, (None, False))
-        answered = question and event.decision != "cancelled"
+        agent_id = self._escalations.pop(event.escalation_id, None)
         outcome = (
             "answered"
-            if answered
+            if event.answered
             else {
                 "allow": "allowed",
                 "deny": "denied",
@@ -825,7 +829,7 @@ class TraceRenderer:
             who = one_line(resolved_by)
             parts.append(f"Decided by: `{who}`" if who else "Decided by: not recorded")
         if event.note and event.note.strip():
-            label = "Answer, as Claude received it" if answered else "Note"
+            label = "Answer, as Claude received it" if event.answered else "Note"
             parts.append(f"{label}:\n{quote(event.note)}")
         number = one_line(event.escalation_id, 40)
         return Block(
@@ -836,6 +840,9 @@ class TraceRenderer:
 
     def _turn_end(self, event: TurnResult) -> Block:
         """Render the end of a turn.
+
+        Side effects: ends the running turn, so that the next block of a turn starts a new
+        one. An end before any turn began counts as the end of turn 1.
 
         Args:
             event: The event.

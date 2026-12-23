@@ -395,7 +395,9 @@ def _within_language(impact: Impact) -> Impact:
     return impact if len(kept) == len(impact.sites) else replace(impact, sites=kept)
 
 
-def _with_carried(root: Path, impact: Impact) -> Impact:
+def _with_carried(
+    root: Path, impact: Impact, texts: Mapping[str, str | None] | None = None
+) -> Impact:
     """Add the units that read a name which a site outside every function body binds.
 
     codalu reports the place where a unit is used. `TOTAL = default_limit()` at the top
@@ -409,6 +411,9 @@ def _with_carried(root: Path, impact: Impact) -> Impact:
     Args:
         root: The checkout's root.
         impact: codalu's answer.
+        texts: The files the view codalu answered for was derived with
+            (`ViewLedger.derived`): their lines are the ones the sites name. Every other
+            file is read from disk. None for the present view.
 
     Returns:
         The answer with one more site per unit that reads such a name, for each site of
@@ -430,7 +435,7 @@ def _with_carried(root: Path, impact: Impact) -> Impact:
         """
         return site.path, site.line, site.decorates or site.unit
 
-    readers = users_of_bound_names(root, [place(site) for site in sources])
+    readers = users_of_bound_names(root, [place(site) for site in sources], texts)
     added = [
         replace(
             site,
@@ -745,9 +750,9 @@ async def _counting(
 ) -> tuple[Places, Places, list[str] | None]:
     """Find the places of two views that count as uses of a unit.
 
-    A unit that only one of the views has is new or was removed. The review looks up its
-    users for that reason alone (`UnitLedger.to_follow`), with the filters of
-    `_enforced`. Here only the places that surely use it count. A new field `path`
+    A unit that only one of the views has is new or was removed. Its users are looked up for
+    that reason alone, by `_came_and_went`, or by the review (`UnitLedger.to_follow`) where
+    that function has no answer. Here only the places that surely use it count. A new field `path`
     otherwise sent every unit to review that reads `path` on an object codalu does not
     know the class of.
 
@@ -863,7 +868,7 @@ async def _name_changes(
     The users of a new and of a removed unit come from the same two views (`_came_and_went`).
 
     An undecided place counts as a use, except for a unit that only one of the views has
-    (`_counting`): the review looks up the users of a new and of a removed unit anyway.
+    (`_counting`): the users of a new and of a removed unit are looked up anyway.
 
     A file of the review can hold such code without having changed the name itself: it
     is in the review for another edit, and its unit that uses the name has the text it
@@ -875,7 +880,9 @@ async def _name_changes(
     mean another unit.
 
     Side effects: those of `_ledger` and `ViewLedger.present`; for a coverage gap those
-    of `_searched`, while the ledger's lock is held; a failure of codalu is noted
+    of `_searched`, while the ledger's lock is held; reads files; for each removed unit with
+    places codalu cannot decide, the model calls of `_sort_undecided`, made after the lock is
+    released (none with `honesty.dependents_judge` off); a failure of codalu is noted
     (`_failed`). In "enforce" mode one line of the debug log at level INFO says how many
     such names were found, for how many files the lookup failed, and the time.
 
@@ -981,7 +988,8 @@ async def _judged_here(session: Session, checkout: Checkout) -> list[str]:
         checkout: The checkout.
 
     Returns:
-        The files that were edited or reviewed, relative to the checkout's root, sorted.
+        The files with an entry in `HonestyState.settled` (planned for a review, edited, or
+        changed by a move of HEAD), relative to the checkout's root, sorted.
     """
     state = await anyio.to_thread.run_sync(partial(honesty_states._state_of, session), checkout)
     return sorted(dependents._checkout_path(session, key)[1] for key in list(state.settled))
@@ -1119,8 +1127,9 @@ async def _compared(
             gone=tuple(unit for unit in changes.gone if unit.id not in done),
             new=tuple(unit for unit in changes.new if unit.id not in done),
         )
+        known = {unit for one in rebound for unit in one.units}
         found, undecided, followed = await _came_and_went(
-            session, checkout, views, others, earlier, {u for one in rebound for u in one.units}
+            session, checkout, views, others, earlier, texts, known
         )
         rebound += found
 
@@ -1176,6 +1185,7 @@ async def _came_and_went(
     views: _Views,
     changes: moves.ViewChanges,
     earlier: Mapping[str, str | None],
+    texts: Mapping[str, str | None],
     known: Collection[tuple[str, str]],
 ) -> tuple[list[Rebound], list[_Undecided], set[str]]:
     """Find the unchanged code that used a removed unit, or uses a new one.
@@ -1199,6 +1209,7 @@ async def _came_and_went(
         views: The two views.
         changes: The new and the removed units, without those that only moved.
         earlier: The files the judged view was derived with (`ViewLedger.derived`).
+        texts: The files the present view was derived with.
         known: (file, unit) of the units that are recorded already.
 
     Returns:
@@ -1223,7 +1234,9 @@ async def _came_and_went(
         if impact is None or (unit.kind == "class" and not is_new):
             continue
         impact = _within_language(impact)
-        impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
+        # A site's line counts in the text of its view, not in the file on disk.
+        view_texts = texts if is_new else earlier
+        impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact, view_texts)
         contract = await lookups.contract_of(views.ledger, view, unit.id)
         sides = ("", contract) if is_new else (contract, "")
         change = ContractChange(unit.path, unit.name, 0, *sides)
@@ -1649,8 +1662,8 @@ async def _uses(
 ) -> dict[tuple[str, str], UnitUses]:
     """Ask codalu what each unit to judge calls or reads, for the unit's review task.
 
-    The question is put to a view with the text the review read of each planned file, as
-    `_outlines` does, so the names of the plan are the names of that view.
+    The question is put to a view with the text the review read of each planned file.
+    `_outlines` outlines the same texts, so the names of the plan are the names of that view.
 
     Side effects: those of `_ledger` and `ViewLedger.present`; a failure is noted
     (`_failed`) and costs the units of that checkout this part of their tasks. Writes one

@@ -1,4 +1,6 @@
-"""Condensed conversation context for the checkers: turn records and CHAT_SUMMARY.md folding.
+"""Condensed conversation context for the checkers: turn records and the chat summary.
+
+Old turns are folded into the chat summary (`calu.context.builder`).
 
 The turn records are imported with the package. `ContextBuilder` and the summary helpers
 need Pydantic AI, so their module is imported at the first access to one of them

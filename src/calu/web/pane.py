@@ -18,10 +18,11 @@ no key: the pane asks for the password and keeps it in the page's memory only.
 Framing: only `/pane` may be shown in a frame, and only by the origins of
 `web.pane_frame_ancestors` (`SecurityHeaders`); every other page keeps `frame-ancestors 'none'`.
 
-What a pane may ask its bridge (`PANE_METHODS`): attaching, starting and renaming sessions,
-the session protocol except `shutdown`, the settings it changes (honesty mode, effort), the
-temporary rules (`/rule`, `/rules`, `/rule-remove`), and reading project files for its file
-view. Not: writing, deleting or renaming files (`ide.fs.write*`), attaching to an explicit
+What a pane may ask its bridge (`PANE_METHODS`): listing, attaching, starting and renaming
+sessions, which agents a new session can run on, the session protocol except `shutdown`,
+reading, setting and removing calu's stored settings (`ide.settings.*`; any key, global or of a
+project), the temporary rules (`/rule`, `/rules`, `/rule-remove`), and reading project files for
+its file view. Not: writing, deleting or renaming files (`ide.fs.write*`), attaching to an explicit
 address with a token, or anything else.
 """
 
@@ -124,14 +125,16 @@ def pane_workspace(given: str | None) -> Path:
     `calu ide` does in an editor's folder.
 
     Args:
-        given: The `dir` query parameter of the WebSocket address; None or "" for none.
+        given: The `dir` query parameter of the WebSocket address; None or "" for none. A
+            leading `~` or `~name` is expanded first (`calu.asuser.expanduser`).
 
     Returns:
-        The directory `given` resolves to, if it is an absolute path of an existing directory;
-        this process's working directory if `given` is empty.
+        The directory `given` resolves to, if it is, once expanded, an absolute path of an
+        existing directory; this process's working directory if `given` is empty.
 
     Raises:
-        ValueError: If `given` is set but not an absolute path of an existing directory.
+        ValueError: If `given` is set but, once expanded, is not an absolute path of an
+            existing directory.
     """
     if not given:
         return Path.cwd()

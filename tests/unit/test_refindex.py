@@ -181,3 +181,23 @@ def test_only_a_method_directly_in_a_class_counts_as_a_method(tmp_path: Path) ->
     assert not is_method(tmp_path, Unit("m.py", "A.f.g"))
     assert not is_method(tmp_path, Unit("m.py", "A.missing"))
     assert not is_method(tmp_path, Unit("m.py", "f"))
+
+
+@pytest.mark.parametrize("name", ["load_user", "run", "load_it"])
+def test_a_name_at_the_end_of_an_f_string_is_a_place(tmp_path: Path, name: str) -> None:
+    """The text of an f-string has no quotes and no prefix, so the first and last letters of
+    `run` and `load_user` are not taken for a string's prefix. The prefix of an ordinary
+    literal is, and a string that only mentions the name in a sentence is no place."""
+    (tmp_path / "m.py").write_text(f"def {name}(): ...\n", "utf-8")
+    (tmp_path / "use.py").write_text(
+        f'a = f"{{P}}.{name}"\n'
+        f'b = f"{{P}}{name}"\n'
+        f'c = rb"x.{name}"\n'
+        f"d = u'{name}'\n"
+        f'e = f"{{P}} cannot {name}"\n'
+        f'f = f"{name} failed for {{P}}"\n'
+        f'g = r"cannot {name}"\n',
+        "utf-8",
+    )
+    answer = SearchIndex(tmp_path).find(Unit("m.py", name, line=1))
+    assert [(p.path, p.line) for p in answer.unclear] == [("use.py", n) for n in (1, 2, 3, 4)]

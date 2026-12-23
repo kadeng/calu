@@ -80,21 +80,54 @@ pub fn extract(text: &str, path: &Path) -> Facts {
         access: None,
         callback_elem: None,
         callback_depth: 0,
+        valueless: vec![],
+        own_exports: vec![],
+        member_writes: vec![],
     };
     v.visit_program(&parsed.program);
+    v.settle_names();
     v.f.finish(text)
 }
 
 /// Mutation mode active on the exact member expression targeted by an enclosing
-/// assignment, update (`++`/`--`/compound assign), or `delete` operator.
+/// assignment, loop, update (`++`/`--`/compound assign), or `delete` operator.
 #[derive(Clone, Copy)]
 enum Mutation {
-    /// Simple assignment (`=`) that writes the target property without reading it.
+    /// Simple assignment (`=`), destructuring, or `for..of`/`for..in` target that writes the
+    /// property without reading it.
     Assign,
     /// Compound assignment (`+=`, etc.) or `++`/`--` that both reads and writes the property.
     Update,
     /// `delete obj.prop` removing the target property.
     Delete,
+}
+
+/// One value assigned to a member (`this.store = x`, `box.inner.store = x`).
+struct MemberWrite {
+    /// Scope that declares the receiver's root variable, or the class itself for `this`.
+    scope: String,
+    /// Receiver path below `scope` (`box.inner`), or `""` for `this`.
+    receiver: String,
+    /// Name of the assigned property.
+    property: String,
+    /// Entry for `Facts::types`: a deferred right-hand side, or `"?"`.
+    value: String,
+}
+impl MemberWrite {
+    /// Name what the property is assigned on.
+    ///
+    /// Returns:
+    /// File-local path of the receiver, which is the class for `this`.
+    fn owner(&self) -> String {
+        join(&self.scope, &self.receiver)
+    }
+    /// Name the property as `Facts::types` does.
+    ///
+    /// Returns:
+    /// File-local binding key of the property.
+    fn key(&self) -> String {
+        join(&self.owner(), &self.property)
+    }
 }
 
 /// Traversal state for indexing one parsed JS/TS file into [`Facts`].
@@ -122,7 +155,8 @@ struct Collector<'s> {
     temp_counter: u32,
     /// `true` for TypeScript dialects (enables missing-annotation boundary lints).
     typed: bool,
-    /// Exact target span and mutation kind for an enclosing assignment, update, or `delete`.
+    /// Exact target span and mutation kind for an enclosing assignment, loop target, update,
+    /// or `delete`.
     access: Option<(Span, Mutation)>,
     /// Deferred element expression (`=outer_scope\0recv#iter`) passed into the first unannotated
     /// parameter of an inline collection callback (`items.forEach(x => ...)`).
@@ -132,6 +166,13 @@ struct Collector<'s> {
     /// nested block, loop, `catch`, and `switch` scopes), so `return` statements record
     /// `returned_expr` for `self.owner` without leaking returns from inline callbacks.
     callback_depth: usize,
+    /// Keys of variables declared without annotation and initializer (`let x;`,
+    /// `for (const k in obj)`), for [`Collector::settle_names`].
+    valueless: Vec<String>,
+    /// Module-level names that CommonJS exports under the same name (`module.exports = { save }`).
+    own_exports: Vec<String>,
+    /// Values assigned to members, bound by [`Collector::settle_member_writes`].
+    member_writes: Vec<MemberWrite>,
 }
 impl<'s> Collector<'s> {
     /// Slice the exact UTF-8 source text for an AST span.
@@ -318,9 +359,9 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Collect comments from `self.comments` immediately preceding `decl_start`
-    /// with only whitespace (and no blank lines) separating consecutive comments
-    /// and the declaration.
+    /// Collect the comments from `self.comments` that precede `decl_start` with only
+    /// whitespace in between. Blank lines may separate the last comment from the
+    /// declaration; a blank line between two comments ends the collection.
     ///
     /// Args:
     /// - `at`: Declaration start byte offset before keyword stripping.
@@ -559,6 +600,10 @@ impl<'s> Collector<'s> {
     /// TypeScript tuple syntax (`[A, B]`) into `tuple[A, B]` so element
     /// projections (`#0`, `#1`) resolve fixed-position tuple members uniformly.
     ///
+    /// Only a tuple without a rest element is converted, and only at the top of the
+    /// type, in parentheses, or as an element of another converted tuple. Every other
+    /// type, including one that contains a tuple (`[A, B] | null`), keeps its source text.
+    ///
     /// Args:
     /// - `ty`: Parsed TypeScript type AST node.
     ///
@@ -646,12 +691,17 @@ impl<'s> Collector<'s> {
     }
 
     /// Recursively bind a destructuring [`BindingPattern`] against `base`,
-    /// emitting `SiteKind::Read` for each object property extracted and
-    /// recording index projections (`#0`, `#1`, ...) for array patterns.
+    /// emitting `SiteKind::Read` for each statically named object property of a known
+    /// `base` and recording index projections (`#0`, `#1`, ...) for array patterns.
+    ///
+    /// Rest elements, targets of computed keys and everything below an unknown `base`
+    /// are bound to `"?"`; a computed key also records a `LintKind::DynamicLookup` lint.
+    /// A default value is bound in addition to the extracted value.
     ///
     /// Args:
     /// - `pat`: Destructuring or identifier binding pattern.
-    /// - `base`: Normalized expression or synthetic temp representing the pattern's input.
+    /// - `base`: Normalized expression or synthetic temp representing the pattern's input,
+    ///   or `"?"` when it is unknown.
     /// - `assign_scope`: Lexical scope name where `base` resolves (for cross-scope defaults/bindings).
     /// - `alias_top`: When `true` and `base` is a static path at module scope, also record `value_aliases`.
     fn bind_pattern(
@@ -746,6 +796,13 @@ impl<'s> Collector<'s> {
     /// `[a, b] = pair`, or member target) against `base` in each target
     /// identifier's declaring scope.
     ///
+    /// Object patterns also emit `SiteKind::Read` for each statically named property of a
+    /// known `base`. A computed key in a pattern records a `LintKind::DynamicLookup` lint,
+    /// and its target, like a rest element, is bound to `"?"`.
+    ///
+    /// A member target with a dynamic key (`obj[key] = x`) binds nothing. The
+    /// visitor of that member reports it as `LintKind::DynamicLookup`.
+    ///
     /// Args:
     /// - `target`: Left-hand assignment target pattern or expression.
     /// - `base`: Normalized expression or synthetic temp for the right-hand value.
@@ -787,27 +844,17 @@ impl<'s> Collector<'s> {
                 self.bind_simple_expr_target(&x.expression, base, assign_scope, alias_target);
             }
             AssignmentTarget::StaticMemberExpression(m) => {
-                if let Some(key) = self.member_target_key(&m.object, m.property.name.as_str()) {
-                    let binding = if base == "?" {
-                        "?".to_owned()
-                    } else {
-                        format!("={assign_scope}\0{base}")
-                    };
-                    self.f.bind(key, binding);
-                }
+                self.bind_member_target(&m.object, m.property.name.as_str(), base, assign_scope);
             }
             AssignmentTarget::PrivateFieldExpression(m) => {
-                let prop = format!("#{}", m.field.name);
-                if let Some(key) = self.member_target_key(&m.object, &prop) {
-                    let binding = if base == "?" {
-                        "?".to_owned()
-                    } else {
-                        format!("={assign_scope}\0{base}")
-                    };
-                    self.f.bind(key, binding);
+                let property = format!("#{}", m.field.name);
+                self.bind_member_target(&m.object, &property, base, assign_scope);
+            }
+            AssignmentTarget::ComputedMemberExpression(m) => {
+                if let Some(property) = Self::literal_key(m) {
+                    self.bind_member_target(&m.object, property, base, assign_scope);
                 }
             }
-            AssignmentTarget::ComputedMemberExpression(_) => {}
             AssignmentTarget::ObjectAssignmentTarget(obj) => {
                 for prop in &obj.properties {
                     match prop {
@@ -917,7 +964,8 @@ impl<'s> Collector<'s> {
     }
 
     /// Unwrap expression-wrapped assignment targets (`(x as any) = ...`, `x! = ...`)
-    /// to bind the underlying identifier or member target.
+    /// to bind the underlying identifier or member target. As in
+    /// [`Collector::bind_assignment_target`], a dynamic key binds nothing.
     ///
     /// Args:
     /// - `expr`: Inner expression of a type-asserted or non-null assignment target.
@@ -958,49 +1006,93 @@ impl<'s> Collector<'s> {
                 }
             }
             Expression::StaticMemberExpression(m) => {
-                if let Some(key) = self.member_target_key(&m.object, m.property.name.as_str()) {
-                    self.f.bind(key, format!("={assign_scope}\0{base}"));
-                }
+                self.bind_member_target(&m.object, m.property.name.as_str(), base, assign_scope);
             }
             Expression::PrivateFieldExpression(m) => {
-                let prop = format!("#{}", m.field.name);
-                if let Some(key) = self.member_target_key(&m.object, &prop) {
-                    self.f.bind(key, format!("={assign_scope}\0{base}"));
+                let property = format!("#{}", m.field.name);
+                self.bind_member_target(&m.object, &property, base, assign_scope);
+            }
+            Expression::ComputedMemberExpression(m) => {
+                if let Some(property) = Self::literal_key(m) {
+                    self.bind_member_target(&m.object, property, base, assign_scope);
                 }
             }
             _ => {}
         }
     }
 
-    /// Compute the qualified binding key in `self.f.types` for a member
-    /// assignment target (`this.field`, `obj.field`, `obj.nested.field`).
+    /// Return the property that a bracket access with a string-literal key names.
     ///
-    /// Resolves `this.<field>` to the enclosing class scope (honoring nested
-    /// regular functions vs arrows/methods/static blocks), and resolves
-    /// identifier-rooted member chains in the root identifier's declaring scope.
+    /// Args:
+    /// - `member`: Computed member expression (`obj["name"]` or `obj[expr]`).
+    ///
+    /// Returns:
+    /// The key's value, or `None` for a dynamic key or one with a lone UTF-16 surrogate.
+    fn literal_key<'a>(member: &ComputedMemberExpression<'a>) -> Option<&'a str> {
+        match &member.expression {
+            Expression::StringLiteral(name) => name.value.as_str(),
+            _ => None,
+        }
+    }
+
+    /// Note the value assigned to `object.property` in `self.member_writes`. Notes
+    /// nothing when [`Collector::member_owner`] can't name the receiver.
     ///
     /// Args:
     /// - `object`: Receiver expression of the member target.
-    /// - `property`: Final property name being assigned.
+    /// - `property`: Name of the assigned property.
+    /// - `base`: Normalized RHS expression or `"?"`.
+    /// - `assign_scope`: Lexical scope name where `base` is evaluated.
+    fn bind_member_target(
+        &mut self,
+        object: &Expression,
+        property: &str,
+        base: &str,
+        assign_scope: &str,
+    ) {
+        if let Some((scope, receiver)) = self.member_owner(object) {
+            let value = if base == "?" {
+                "?".to_owned()
+            } else {
+                format!("={assign_scope}\0{base}")
+            };
+            self.member_writes.push(MemberWrite {
+                scope,
+                receiver,
+                property: property.to_owned(),
+                value,
+            });
+        }
+    }
+
+    /// Name the receiver of a member assignment target (`this.field`, `obj.field`,
+    /// `obj.nested.field`).
+    ///
+    /// Resolves `this` to the nearest enclosing class, and identifier-rooted member
+    /// chains in the root identifier's declaring scope. A nested regular function is
+    /// treated like an arrow or a method: its `this` counts as the surrounding class,
+    /// although it can be another object at run time. A string-literal key
+    /// (`obj["nested"].field`) counts as a member name. Parentheses, `!`, and type
+    /// assertions around a receiver are ignored.
+    ///
+    /// Args:
+    /// - `object`: Receiver expression of the member target.
     ///
     /// Returns:
-    /// Scoped key for `self.f.types`, or `None` for non-identifier compound receivers.
-    fn member_target_key(&self, object: &Expression, property: &str) -> Option<String> {
-        let mut chain = vec![property];
+    /// `MemberWrite::scope` and `MemberWrite::receiver`, or `None` for `this` outside every
+    /// class and for receivers that are not such a member chain (calls, dynamic keys).
+    fn member_owner(&self, object: &Expression) -> Option<(String, String)> {
+        let mut chain = vec![];
         let mut cur = object;
         loop {
-            match cur {
-                Expression::ParenthesizedExpression(p) => cur = &p.expression,
-                Expression::TSNonNullExpression(n) => cur = &n.expression,
+            match cur.get_inner_expression() {
                 Expression::ThisExpression(_) => {
-                    // Walk enclosing units from `self.scope` / `self.owner` to find the
-                    // nearest `kind == "class"` owner so nested helper functions or
-                    // top-level `function init(this: Box)` don't bind to a wrong scope.
-                    let start_name = match self.scope {
-                        Scope::Unit(u) => self.f.units[u as usize].name.as_str(),
-                        Scope::Local(_) => self.f.units[self.owner].name.as_str(),
-                    };
-                    let mut cur = start_name;
+                    // Walk outward from `self.scope` to the nearest `kind == "class"` unit,
+                    // also out of nested functions. A top-level `function init(this: Box)`
+                    // has none, so nothing is bound for it. `self.owner` can't start the
+                    // walk: in a static block or a field initializer it is the unit around
+                    // the class.
+                    let mut cur = self.f.scope_name(self.scope);
                     let class_name = loop {
                         if let Some(u) = self.f.units.iter().find(|u| u.name == cur)
                             && u.kind == "class"
@@ -1012,18 +1104,21 @@ impl<'s> Collector<'s> {
                             None => break None,
                         }
                     };
-                    let prefix = class_name?;
                     chain.reverse();
-                    return Some(join(prefix, &chain.join(".")));
+                    return Some((class_name?.to_owned(), chain.join(".")));
                 }
                 Expression::Identifier(id) => {
                     let decl_scope = self.reference_scope(id);
                     chain.push(id.name.as_str());
                     chain.reverse();
-                    return Some(join(self.f.scope_name(decl_scope), &chain.join(".")));
+                    return Some((self.f.scope_name(decl_scope).to_owned(), chain.join(".")));
                 }
                 Expression::StaticMemberExpression(m) => {
                     chain.push(m.property.name.as_str());
+                    cur = &m.object;
+                }
+                Expression::ComputedMemberExpression(m) => {
+                    chain.push(Self::literal_key(m)?);
                     cur = &m.object;
                 }
                 _ => return None,
@@ -1032,14 +1127,19 @@ impl<'s> Collector<'s> {
     }
 
     /// Resolve a static RHS alias string suitable for [`Facts::alias_value`] on a
-    /// module-level binding when the RHS is a module-scope identifier or member path.
+    /// module-level binding when the RHS is an identifier or a static member path.
+    ///
+    /// The root identifier may be declared in the scope of any unit (module, namespace,
+    /// function, ...). The alias is the plain spelling when that scope is `target_scope`,
+    /// and otherwise starts with the declaring unit's name.
     ///
     /// Args:
     /// - `expr`: Assigned RHS expression.
     /// - `target_scope`: Declaring scope of the assigned variable (`Scope::Unit`).
     ///
     /// Returns:
-    /// Qualified file-local alias spelling when static, otherwise `None`.
+    /// File-local alias spelling, or `None` for any other expression and for a root
+    /// declared in a local scope (a block, loop or anonymous callback).
     fn static_value_alias(&self, expr: &Expression, target_scope: Scope) -> Option<String> {
         let mut cur = expr;
         loop {
@@ -1082,9 +1182,81 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Bind formal parameters (including `this` parameter, destructured patterns,
-    /// default initializers, and rest parameters) in the current scope and populate
-    /// signature metadata on named units.
+    /// Add the bindings that depend on the whole file. Call it once, after the traversal.
+    ///
+    /// - A variable in `self.valueless` that nothing else gave a meaning is bound to `"?"`.
+    ///   Otherwise a lookup would fall through to an outer variable of the same name.
+    /// - A name in `self.own_exports` that has more than one meaning (declared here,
+    ///   imported, assigned) is bound to itself. An example is
+    ///   `const { save } = require("./a"); exports.save = save; exports.save = () => 1;`.
+    ///   That binding keeps codalu from taking one of the meanings as the only one.
+    fn settle_names(&mut self) {
+        self.settle_member_writes();
+        for key in std::mem::take(&mut self.valueless) {
+            if !self.f.types.contains_key(&key)
+                && !self.f.imports.contains_key(&key)
+                && !self.f.units.iter().any(|u| u.name == key)
+            {
+                self.f.bind(key, "?".into());
+            }
+        }
+        for name in std::mem::take(&mut self.own_exports) {
+            let meanings = [
+                self.f.units.iter().any(|u| u.name == name),
+                self.f.imports.contains_key(&name),
+                self.f.types.contains_key(&name) || self.f.value_aliases.contains_key(&name),
+            ];
+            if meanings.into_iter().filter(|m| *m).count() > 1 {
+                let itself = format!("=\0{name}");
+                self.f.bind(name, itself);
+            }
+        }
+    }
+
+    /// Bind the values in `self.member_writes`. A binding hides the type that the member
+    /// has in the class of its receiver, so a member without a declaration under the same
+    /// key also gets [`Collector::type_behind`].
+    fn settle_member_writes(&mut self) {
+        let writes = std::mem::take(&mut self.member_writes);
+        let behind: Vec<_> = writes
+            .iter()
+            .filter(|w| !self.f.types.contains_key(&w.key()))
+            .filter_map(|w| Some((w.key(), self.type_behind(w)?)))
+            .collect();
+        let written = writes.iter().map(|w| (w.key(), w.value.clone()));
+        for (key, value) in behind.into_iter().chain(written) {
+            self.f.bind(key, value);
+        }
+    }
+
+    /// Express the type that an assigned member has apart from the assignments to it.
+    ///
+    /// Args:
+    /// - `write`: Assignment to a member that is not declared under its own key.
+    ///
+    /// Returns:
+    /// Deferred `super.<property>` when the receiver is a class of this file with bases,
+    /// `None` for another class or a function, which have no further type. For any other
+    /// receiver the member of its type: in `(box).store` the parentheses keep the lookup
+    /// from finding the binding of `box.store` itself.
+    fn type_behind(&self, write: &MemberWrite) -> Option<String> {
+        let owner = write.owner();
+        let property = &write.property;
+        match self.f.units.iter().find(|u| u.name == owner) {
+            Some(unit) if unit.kind == "class" && !unit.bases.is_empty() => {
+                Some(format!("={owner}\0super.{property}"))
+            }
+            Some(_) => None,
+            None => Some(format!("={}\0({}).{property}", write.scope, write.receiver)),
+        }
+    }
+
+    /// Bind formal parameters (including destructured patterns, default initializers,
+    /// and rest parameters) in the current scope and populate signature metadata on
+    /// named units. A `this` parameter is not handled here; [`Self::function_in`] binds it.
+    ///
+    /// Takes a pending `self.callback_elem` and binds the first parameter to it when
+    /// that parameter has no annotation.
     ///
     /// When `id` is `Some`:
     /// - Copies parameters onto `unit.params` and binds TypeScript constructor
@@ -1441,12 +1613,14 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Normalize a class or interface member key into a single dotted-ID segment.
+    /// Normalize a class or interface member key for use in a dotted unit ID.
     ///
     /// Strips surrounding single/double quotes and rewrites well-known symbols
     /// (`Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toPrimitive`) to
     /// `[Symbol::iterator]`, etc. Replacing `.` with `::` keeps the symbol name
-    /// inside one component when Codalu splits qualified unit IDs on `.`.
+    /// inside one component when Codalu splits qualified unit IDs on `.`. Every other
+    /// key keeps its source text, a computed key that of its expression without the
+    /// brackets, so a dot in it (`"a.b"`, `[Keys.id]`) splits the ID into more components.
     ///
     /// Args:
     /// - `key`: AST property key from a class, interface, or object-type member.
@@ -1463,11 +1637,15 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Build a normalized lookup spelling for an expression, consistently
-    /// normalizing optional chaining (`?.` -> `.`), stripping TypeScript
-    /// non-null assertions (`!`), unwrapping grouping parentheses, `satisfies`,
-    /// and `as const`, and preserving `expr as Type` spellings consistently
-    /// between call/member sites, `visit_ts_as_expression`, and variable bindings.
+    /// Build a normalized lookup spelling for an expression, so that call/member sites,
+    /// `visit_ts_as_expression`, and variable bindings spell it alike.
+    ///
+    /// Follows member accesses, callees, `await` operands and assertions, and in these
+    /// writes optional chaining as `.`, strips non-null assertions (`!`), grouping
+    /// parentheses, `satisfies` and `as const`, writes `x["y"]` as `x.y`, and writes
+    /// both `expr as Type` and `<Type>expr` as `expr as Type`. Call arguments keep their
+    /// source text. So does every other expression, such as `items![0]`, except that
+    /// `?.` is replaced by `.` in it.
     ///
     /// Args:
     /// - `expr`: Arbitrary expression AST node.
@@ -1521,7 +1699,9 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Normalize a [`ChainElement`] inside an optional-chaining expression.
+    /// Normalize a [`ChainElement`] inside an optional-chaining expression by the
+    /// rules of [`Self::expr_key`], with the same exceptions for call arguments and
+    /// computed members whose key is not a string literal.
     ///
     /// Args:
     /// - `elem`: Optional-chaining element node.
@@ -1559,16 +1739,18 @@ impl<'s> Collector<'s> {
     /// callee's own final identifier, `super`, or member access (which would
     /// duplicate the call site as a standalone `Reference` or `Read`).
     ///
-    /// For computed member calls (`obj[key]()`), visits both `obj` and `key`.
+    /// For computed member calls (`obj[key]()`), visits both `obj` and `key`, and
+    /// emits `LintKind::DynamicLookup` when `key` is dynamic.
     /// Unwraps `!`, parentheses, `satisfies`, and optional-chain wrappers.
     ///
     /// Args:
-    /// - `expr`: Callee expression of a `CallExpression` or `NewExpression`.
+    /// - `expr`: Callee of a `CallExpression` or `NewExpression`, or a decorator expression.
     fn receiver(&mut self, expr: &Expression) {
         match expr {
             Expression::StaticMemberExpression(x) => self.visit_expression(&x.object),
             Expression::PrivateFieldExpression(x) => self.visit_expression(&x.object),
             Expression::ComputedMemberExpression(x) => {
+                self.lint_dynamic_key(x);
                 self.visit_expression(&x.object);
                 self.visit_expression(&x.expression);
             }
@@ -1579,6 +1761,7 @@ impl<'s> Collector<'s> {
                 ChainElement::StaticMemberExpression(m) => self.visit_expression(&m.object),
                 ChainElement::PrivateFieldExpression(m) => self.visit_expression(&m.object),
                 ChainElement::ComputedMemberExpression(m) => {
+                    self.lint_dynamic_key(m);
                     self.visit_expression(&m.object);
                     self.visit_expression(&m.expression);
                 }
@@ -1587,6 +1770,20 @@ impl<'s> Collector<'s> {
             },
             Expression::Identifier(_) | Expression::Super(_) => {}
             _ => self.visit_expression(expr),
+        }
+    }
+
+    /// Emit `LintKind::DynamicLookup` for a bracket access whose key is not a string literal.
+    ///
+    /// Args:
+    /// - `x`: Computed member expression, read, written, or called.
+    fn lint_dynamic_key(&mut self, x: &ComputedMemberExpression) {
+        if !matches!(x.expression, Expression::StringLiteral(_)) {
+            self.f.lint.push((
+                x.span.start,
+                LintKind::DynamicLookup,
+                "computed member name".into(),
+            ));
         }
     }
 
@@ -1773,7 +1970,8 @@ impl<'s> Collector<'s> {
 
     /// Register a named or anonymous class declaration/expression as a `"class"`
     /// unit with its `extends` base, `implements` clauses, `codalu: implements`
-    /// comments, generic bounds, and member body.
+    /// comments, generic bounds, and member body. Decorators, the base expression, and
+    /// computed member keys are visited in the enclosing owner/scope.
     ///
     /// Args:
     /// - `x`: Class AST node.
@@ -1802,6 +2000,7 @@ impl<'s> Collector<'s> {
         if let Some(base) = &x.heritage {
             self.visit_expression(&base.expression);
         }
+        self.visit_class_keys(&x.body);
         let before = self.enter_oxc(Some(idx), x.scope_id.get());
         self.f.bind(self.name("this"), class_name);
         self.bounds(x.type_parameters.as_deref());
@@ -1889,14 +2088,20 @@ impl<'s> Collector<'s> {
         lit.value.as_str()
     }
 
-    /// Bind CommonJS `const { a, b: c } = require("./mod")` or
-    /// `const { save: s } = await import("./a")` destructured imports into
-    /// `self.f.imports`, `self.f.specifiers`, and `Import`/`Alias` sites.
+    /// Bind the target of `const ... = require("./mod")` or `const ... = await import("./a")`
+    /// into `self.f.imports`, `self.f.specifiers`, and `Import`/`Alias` sites.
+    ///
+    /// - A plain identifier (`const m = ...`) becomes an alias of the whole module.
+    /// - Each property of an object pattern (`{ a, b: c }`) becomes an alias of that
+    ///   export; nested patterns are bound through a synthetic base. A computed key
+    ///   records a `LintKind::DynamicLookup` lint, and its target, like a rest element,
+    ///   is bound to `"?"`.
+    /// - An array pattern is bound through a synthetic alias of the whole module.
     ///
     /// Args:
-    /// - `pat`: Destructuring target pattern.
+    /// - `pat`: Identifier or destructuring target pattern.
     /// - `source`: Static module specifier string.
-    /// - `span`: Enclosing declarator span for fallback sites.
+    /// - `span`: Enclosing declarator span, used for the site of a whole-module import.
     fn bind_destructured_module_import(&mut self, pat: &BindingPattern, source: &str, span: Span) {
         match pat {
             BindingPattern::BindingIdentifier(id) => {
@@ -1980,7 +2185,8 @@ impl<'s> Collector<'s> {
     /// Record a CommonJS exported property (`exports.x = rhs`, `module.exports.x = rhs`,
     /// or one entry of `module.exports = { ... }`) in `self.f.exports`, creating
     /// a module-level unit for function/arrow/class expressions or recording a
-    /// `value_aliases` / type binding for existing symbols and expressions.
+    /// `value_aliases` / type binding for existing symbols and expressions. A module-level
+    /// binding exported under its own name is noted in `self.own_exports` instead.
     ///
     /// Args:
     /// - `exported`: Public CommonJS export property name.
@@ -2021,15 +2227,25 @@ impl<'s> Collector<'s> {
                 (self.owner, self.scope) = before;
             }
             other => {
-                if let Some(target) = self.static_value_alias(other, Scope::Unit(0))
-                    && target != exported
-                {
-                    self.f.alias_value(exported.to_owned(), target);
+                // `module.exports = { save }` exports the binding `save` itself, so it
+                // has no value of its own. An undeclared global `save` has no binding.
+                let exports_itself = matches!(other, Expression::Identifier(id)
+                    if id.name == exported
+                        && self.reference_scope(id) == Scope::Unit(0)
+                        && !self.is_unbound_global(id, exported));
+                if exports_itself {
+                    self.own_exports.push(exported.to_owned());
+                } else {
+                    if let Some(target) = self.static_value_alias(other, Scope::Unit(0))
+                        && target != exported
+                    {
+                        self.f.alias_value(exported.to_owned(), target);
+                    }
+                    self.f.bind(
+                        exported.to_owned(),
+                        format!("={}\0{}", self.name(""), self.expr_key(other)),
+                    );
                 }
-                self.f.bind(
-                    exported.to_owned(),
-                    format!("={}\0{}", self.name(""), self.expr_key(other)),
-                );
                 self.visit_expression(rhs);
             }
         }
@@ -2057,6 +2273,7 @@ impl<'s> Collector<'s> {
                                     LintKind::DynamicLookup,
                                     "computed CommonJS export key".into(),
                                 ));
+                                self.visit_property_key(&prop.key);
                                 self.visit_expression(&prop.value);
                             }
                         }
@@ -2084,6 +2301,7 @@ impl<'s> Collector<'s> {
                                     LintKind::DynamicLookup,
                                     "computed CommonJS export key".into(),
                                 ));
+                                self.visit_property_key(&m.key);
                                 self.visit_function(&m.value, ScopeFlags::Function);
                             }
                         }
@@ -2225,6 +2443,91 @@ impl<'s> Collector<'s> {
             None => self.site(span, SiteKind::Read, expr, vec![]),
         }
     }
+
+    /// Find the span of the member expression inside parentheses, `!`, and type
+    /// assertions, which is the span [`Collector::member`] compares.
+    ///
+    /// Args:
+    /// - `expr`: Operand of `delete`, or the inner expression of an assignment target.
+    ///
+    /// Returns:
+    /// Span of the innermost wrapped expression.
+    fn unwrapped_span(expr: &Expression) -> Span {
+        match expr.get_inner_expression() {
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::TSNonNullExpression(n) => Self::unwrapped_span(&n.expression),
+                element => element.span(),
+            },
+            inner => inner.span(),
+        }
+    }
+
+    /// Visit one assignment target while `self.access` marks it as mutated by `op`,
+    /// then restore the previous `self.access`.
+    ///
+    /// Args:
+    /// - `target`: Identifier or member target, possibly wrapped in type assertions.
+    /// - `op`: How the enclosing expression or loop changes the target.
+    fn visit_mutated(&mut self, target: &SimpleAssignmentTarget, op: Mutation) {
+        let span = target
+            .get_expression()
+            .map_or_else(|| target.span(), Self::unwrapped_span);
+        let old = self.access.replace((span, op));
+        self.visit_simple_assignment_target(target);
+        self.access = old;
+    }
+
+    /// Bind a class field to its declared type or its normalized initializer, and visit
+    /// the initializer.
+    ///
+    /// Args:
+    /// - `name`: Property name in the class scope, which is the current scope.
+    /// - `span`: Span of the whole field.
+    /// - `annotation`: Declared type, if any.
+    /// - `value`: Initializer, if any.
+    fn field<'a>(
+        &mut self,
+        name: &str,
+        span: Span,
+        annotation: Option<&TSTypeAnnotation<'a>>,
+        value: Option<&Expression<'a>>,
+    ) {
+        let key = self.name(name);
+        if let Some(annotation) = annotation {
+            let ty = self.type_text(&annotation.type_annotation);
+            self.f.bind(key.clone(), ty.clone());
+            self.bind_type_annotation(&key, &annotation.type_annotation);
+            if let Some(init) = value {
+                self.site(span, SiteKind::Assign, &self.expr_key(init), vec![ty]);
+            }
+        } else if let Some(init) = value {
+            self.f.bind(key, format!("={}", self.expr_key(init)));
+        }
+        if let Some(init) = value {
+            self.visit_expression(init);
+        }
+    }
+
+    /// Visit the computed keys of a class's methods, fields, and auto-accessors
+    /// (`[key()]() {}`, `[key()] = 1`, `accessor [key()] = 1`). They run once, when the
+    /// class is defined, so call this in the owner and scope around the class. The names
+    /// of its members don't shadow there.
+    ///
+    /// Args:
+    /// - `body`: Class body whose member keys are visited.
+    fn visit_class_keys(&mut self, body: &ClassBody) {
+        for element in &body.body {
+            let key = match element {
+                ClassElement::MethodDefinition(m) => &m.key,
+                ClassElement::PropertyDefinition(p) => &p.key,
+                ClassElement::AccessorProperty(p) => &p.key,
+                ClassElement::StaticBlock(_) | ClassElement::TSIndexSignature(_) => continue,
+            };
+            if let Some(computed) = key.as_expression() {
+                self.visit_expression(computed);
+            }
+        }
+    }
 }
 
 impl<'a> Visit<'a> for Collector<'_> {
@@ -2246,7 +2549,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// record aliases and specifiers so type annotations can resolve them, but
     /// do not emit runtime `Import`/`Alias` sites. Side-effect imports
     /// (`import "./init"`) emit `SiteKind::Import` with an empty export name;
-    /// renamed named imports emit `SiteKind::Alias`.
+    /// renamed named imports emit `SiteKind::Alias`, except `{ default as X }`, which
+    /// emits `SiteKind::Import` like a default import.
     ///
     /// Args:
     /// - `x`: Import declaration (default, named, namespace, side-effect, or type-only).
@@ -2261,7 +2565,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             let (local, name, is_value) = match sp {
                 ImportDeclarationSpecifier::ImportSpecifier(i) => (
                     i.local.name.as_str(),
-                    self.src(i.imported.span()),
+                    i.imported.name().as_str(),
                     i.import_kind != ImportOrExportKind::Type,
                 ),
                 ImportDeclarationSpecifier::ImportNamespaceSpecifier(i) => {
@@ -2295,8 +2599,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_export_from_declaration(&mut self, x: &ExportFromDeclaration<'a>) {
         let source = x.source.value.as_str().unwrap_or("");
         for sp in &x.specifiers {
-            let name = self.src(sp.local.span());
-            let exported = self.src(sp.exported.span());
+            let name = sp.local.name().as_str();
+            let exported = sp.exported.name().as_str();
             let dest = self.link(source, name);
             self.f
                 .reexports
@@ -2326,8 +2630,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Local named export list with optional renames.
     fn visit_export_named_declaration(&mut self, x: &ExportNamedDeclaration<'a>) {
         for sp in &x.specifiers {
-            let name = self.src(sp.local.span());
-            let exported = self.src(sp.exported.span());
+            let name = sp.local.name().as_str();
+            let exported = sp.exported.name().as_str();
             self.f.exports.insert(exported.into());
             if exported != name {
                 self.f.alias_value(self.name(exported), name.into());
@@ -2350,7 +2654,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let source = x.source.value.as_str().unwrap_or("");
         let from = self.link(source, "");
         if let Some(exported) = &x.exported {
-            let name = self.src(exported.span());
+            let name = exported.name().as_str();
             self.f
                 .reexports
                 .insert(name.into(), (source.into(), String::new()));
@@ -2450,8 +2754,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// inline `codalu: implements` comments, and generic bounds.
     ///
     /// Extends the unit span back to the first decorator if present, and visits
-    /// decorators and the `extends` expression in the enclosing owner/scope
-    /// before entering the class scope. Anonymous class expressions (`x.id` is
+    /// decorators, the `extends` expression, and computed member keys in the enclosing
+    /// owner/scope before entering the class scope. Anonymous class expressions (`x.id` is
     /// `None`) are walked without creating a class unit.
     ///
     /// Args:
@@ -2467,6 +2771,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Some(base) = &x.heritage {
             self.visit_expression(&base.expression);
         }
+        self.visit_class_keys(&x.body);
         let before = self.enter_oxc(None, x.scope_id.get());
         self.bounds(x.type_parameters.as_deref());
         self.visit_class_body(&x.body);
@@ -2529,6 +2834,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         );
         self.f.units[id].optional = x.optional;
         let before = self.enter_oxc(Some(id), None);
+        self.bounds(x.type_parameters.as_deref());
         self.signature(
             &x.params,
             x.return_type.as_deref(),
@@ -2669,6 +2975,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// function-expression field initializers to real `"method"` units (with
     /// `is_static` set for `static` fields) and class `this` bound, while binding
     /// ordinary fields to their declared type or normalized initializer expression.
+    /// An ordinary field with both an annotation and an initializer also emits
+    /// `SiteKind::Assign` against the annotation.
     ///
     /// Args:
     /// - `x`: Class field definition with optional annotation, initializer, and decorators.
@@ -2715,41 +3023,47 @@ impl<'a> Visit<'a> for Collector<'_> {
                 _ => {}
             }
         }
-        let key = self.name(&name);
-        if let Some(ty_ann) = &x.type_annotation {
-            let ty = self.type_text(&ty_ann.type_annotation);
-            self.f.bind(key.clone(), ty.clone());
-            self.bind_type_annotation(&key, &ty_ann.type_annotation);
-            if let Some(init) = &x.value {
-                self.site(x.span, SiteKind::Assign, &self.expr_key(init), vec![ty]);
-            }
-        } else if let Some(init) = &x.value {
-            self.f.bind(key, format!("={}", self.expr_key(init)));
+        self.field(
+            &name,
+            x.span,
+            x.type_annotation.as_deref(),
+            x.value.as_ref(),
+        );
+    }
+
+    /// Index an auto-accessor (`accessor store = new A()`) as a field with that type.
+    /// Its computed key was visited by [`Collector::visit_class_keys`].
+    ///
+    /// Args:
+    /// - `x`: Auto-accessor with optional annotation, initializer, and decorators.
+    fn visit_accessor_property(&mut self, x: &AccessorProperty<'a>) {
+        for dec in &x.decorators {
+            self.visit_decorator(dec);
         }
-        if let Some(v) = &x.value {
-            self.visit_expression(v);
-        }
+        self.field(
+            &self.property_name(&x.key),
+            x.span,
+            x.type_annotation.as_deref(),
+            x.value.as_ref(),
+        );
     }
 
     /// Record a decorator on a class, method, or field.
     ///
     /// Decorator factories (`@log()`) are walked as ordinary call expressions so
     /// their callee and arguments are indexed (without emitting a separate
-    /// `Decorate` site); bare or member decorators (`@sealed`) emit
-    /// `SiteKind::Decorate`.
+    /// `Decorate` site), also in parentheses; bare or member decorators (`@sealed`,
+    /// `@(make().dec)`) emit `SiteKind::Decorate`, and their receiver is visited.
     ///
     /// Args:
     /// - `x`: Decorator evaluated in the enclosing context.
     fn visit_decorator(&mut self, x: &Decorator<'a>) {
-        if matches!(x.expression, Expression::CallExpression(_)) {
-            self.visit_expression(&x.expression);
+        let expr = Self::unwrap_parens(&x.expression);
+        if matches!(expr, Expression::CallExpression(_)) {
+            self.visit_expression(expr);
         } else {
-            self.site(
-                x.span,
-                SiteKind::Decorate,
-                &self.expr_key(&x.expression),
-                vec![],
-            );
+            self.site(x.span, SiteKind::Decorate, &self.expr_key(expr), vec![]);
+            self.receiver(expr);
         }
     }
 
@@ -2791,8 +3105,9 @@ impl<'a> Visit<'a> for Collector<'_> {
         (self.owner, self.scope) = before;
     }
 
-    /// Model a TypeScript `enum` declaration as a `"class"` unit binding every
-    /// member back to the enum type and walking member initializers.
+    /// Model a TypeScript `enum` declaration as a `"class"` unit binding its
+    /// members back to the enum type and walking member initializers. A member
+    /// named by a computed template string (``[`a`]``) is not bound.
     ///
     /// Args:
     /// - `x`: TypeScript `enum` declaration node.
@@ -2885,7 +3200,13 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// scope (for `var` hoisting vs block scope), unpacking object/array
     /// destructuring via [`Collector::bind_pattern`], recognizing CommonJS `require`
     /// and static `import(...)` imports, and promoting arrow, function, or
-    /// class-expression initializers to named review units.
+    /// class-expression initializers to named review units. A name without annotation
+    /// and initializer is noted in `self.valueless`.
+    ///
+    /// The import forms, including `const y = require("m").prop`, emit an `Import` or
+    /// `Alias` site. A declarator with both an annotation and an initializer emits
+    /// `SiteKind::Assign` against the annotation; for a plain identifier the
+    /// annotation is also recorded in `self.f.claims`.
     ///
     /// Args:
     /// - `x`: Variable declarator with target pattern, optional type annotation, and initializer.
@@ -2932,6 +3253,8 @@ impl<'a> Visit<'a> for Collector<'_> {
                         self.site(x.span, SiteKind::Assign, &self.expr_key(expr), vec![ty]);
                         self.f.claims.insert(key.clone(), a.span.start);
                     }
+                } else if x.init.is_none() {
+                    self.valueless.push(key.clone());
                 }
                 if let Some(expr) = &x.init {
                     match Self::unwrap_parens(expr) {
@@ -3076,22 +3399,32 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.with_lexical_scope(x.scope_id.get(), |this| walk::walk_for_statement(this, x));
     }
 
-    /// Isolate `for (const k in obj)` lexical bindings in their own local scope.
+    /// Isolate `for (const k in obj)` lexical bindings in their own local scope, and
+    /// bind an assignment target (`for (k in obj)`) to `"?"`.
     ///
     /// Args:
     /// - `x`: `for..in` loop statement.
     fn visit_for_in_statement(&mut self, x: &ForInStatement<'a>) {
         self.with_lexical_scope(x.scope_id.get(), |this| {
+            if let Some(target) = x.left.as_assignment_target() {
+                this.bind_assignment_target(target, "?", "", None);
+            }
             walk::walk_for_in_statement(this, x)
         });
     }
 
-    /// Isolate `catch (err)` parameter and body bindings in their own local scope.
+    /// Isolate `catch (err)` parameter and body bindings in their own local scope,
+    /// with the names of the parameter bound to `"?"`.
     ///
     /// Args:
     /// - `x`: `catch` clause node.
     fn visit_catch_clause(&mut self, x: &CatchClause<'a>) {
-        self.with_lexical_scope(x.scope_id.get(), |this| walk::walk_catch_clause(this, x));
+        self.with_lexical_scope(x.scope_id.get(), |this| {
+            if let Some(param) = &x.param {
+                this.bind_pattern(&param.pattern, "?", "", false);
+            }
+            walk::walk_catch_clause(this, x);
+        });
     }
 
     /// Isolate `switch` lexical bindings in their own local scope.
@@ -3174,6 +3507,11 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Record a `SiteKind::Call` with normalized callee and argument spellings
     /// (intercepting unbound CommonJS `require(...)` calls as `SiteKind::Import`
     /// or `LintKind::DynamicLookup`), then visit the receiver and all arguments.
+    ///
+    /// When the called member has the name of a collection method (`forEach`, `map`,
+    /// `filter`, `find`, `some`, `every`, `flatMap`, `findIndex`, `findLast`), whatever
+    /// the receiver's type, an inline function as first argument gets its first
+    /// unannotated parameter bound to the receiver's element (`{receiver}#iter`).
     ///
     /// Args:
     /// - `x`: Function or method call expression, including optional calls (`f?.()`).
@@ -3329,8 +3667,12 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     /// Record CommonJS exports (`exports.x = ...`, `module.exports = ...`) or
     /// resolve assignment targets (`x = ...`, `({ a } = obj)`, `this.field = ...`)
-    /// into each variable's declaring scope, propagating RHS mutations and
-    /// module-level `value_aliases`, then walk LHS and RHS.
+    /// into each variable's declaring scope, then walk LHS and RHS.
+    ///
+    /// `=`, `||=`, `&&=` and `??=` bind the right side to the targets, and `=` also
+    /// records module-level `value_aliases`; arithmetic and bitwise compound operators
+    /// bind nothing. A member as the target is marked as written for `=`, and as read
+    /// and written for every other operator.
     ///
     /// Args:
     /// - `x`: Simple or compound assignment expression.
@@ -3368,44 +3710,45 @@ impl<'a> Visit<'a> for Collector<'_> {
             };
             self.bind_assignment_target(&x.left, &base, &assign_scope, alias_target.as_deref());
         }
-        let target_span = match &x.left {
-            AssignmentTarget::TSNonNullExpression(n) => n.expression.span(),
-            AssignmentTarget::TSAsExpression(a) => a.expression.span(),
-            AssignmentTarget::TSTypeAssertion(a) => a.expression.span(),
-            AssignmentTarget::TSSatisfiesExpression(a) => a.expression.span(),
-            other => other.span(),
-        };
-        let old = self.access.replace((
-            target_span,
-            if x.operator.is_assign() {
-                Mutation::Assign
-            } else {
-                Mutation::Update
-            },
-        ));
-        self.visit_assignment_target(&x.left);
-        self.access = old;
+        match x.left.as_simple_assignment_target() {
+            Some(target) if !x.operator.is_assign() => {
+                self.visit_mutated(target, Mutation::Update);
+            }
+            _ => self.visit_assignment_target(&x.left),
+        }
         self.visit_expression(&x.right);
     }
-    /// Mark the exact operand span of `++`/`--` with [`Mutation::Update`] while
-    /// walking it so the updated property gets both `Read` and `Write` sites
-    /// without affecting its receiver chain.
+    /// Visit a target of `=`, of a destructuring assignment, or of a `for..of` /
+    /// `for..in` loop, so that a member target gets a `Write` site. A pattern
+    /// is walked, which visits each of its targets with this method.
+    ///
+    /// Args:
+    /// - `x`: Assignment target pattern or expression.
+    fn visit_assignment_target(&mut self, x: &AssignmentTarget<'a>) {
+        if let Some(target) = x.as_simple_assignment_target() {
+            self.visit_mutated(target, Mutation::Assign);
+        } else {
+            walk::walk_assignment_target(self, x);
+        }
+    }
+    /// Mark the operand of `++`/`--` with [`Mutation::Update`] while walking it
+    /// so the updated property gets both `Read` and `Write` sites without
+    /// affecting its receiver chain.
     ///
     /// Args:
     /// - `x`: Prefix or postfix increment/decrement expression.
     fn visit_update_expression(&mut self, x: &UpdateExpression<'a>) {
-        let old = self.access.replace((x.argument.span(), Mutation::Update));
-        walk::walk_update_expression(self, x);
-        self.access = old;
+        self.visit_mutated(&x.argument, Mutation::Update);
     }
-    /// Mark the exact operand span of `delete` with [`Mutation::Delete`] while
+    /// Mark the unwrapped operand span of `delete` with [`Mutation::Delete`] while
     /// visiting it; walk all other unary operators normally.
     ///
     /// Args:
     /// - `x`: Unary expression, possibly `delete`.
     fn visit_unary_expression(&mut self, x: &UnaryExpression<'a>) {
         if x.operator.as_str() == "delete" {
-            let old = self.access.replace((x.argument.span(), Mutation::Delete));
+            let target = Self::unwrapped_span(&x.argument);
+            let old = self.access.replace((target, Mutation::Delete));
             self.visit_expression(&x.argument);
             self.access = old;
         } else {
@@ -3439,8 +3782,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
     /// Record a bracket property access (`obj[expr]`): string-literal keys
     /// dispatch to [`Collector::member`] (using `""` on lone UTF-16 surrogates),
-    /// while dynamic keys emit `LintKind::DynamicLookup`. Always walks both the
-    /// object and key expressions.
+    /// while every other key, a numeric literal (`items[0]`) included, emits
+    /// `LintKind::DynamicLookup`. Always walks both the object and key expressions.
     ///
     /// Args:
     /// - `x`: Computed member expression.
@@ -3450,13 +3793,8 @@ impl<'a> Visit<'a> for Collector<'_> {
                 x.span,
                 &join(&self.expr_key(&x.object), name.value.as_str().unwrap_or("")),
             );
-        } else {
-            self.f.lint.push((
-                x.span.start,
-                LintKind::DynamicLookup,
-                "computed member name".into(),
-            ));
         }
+        self.lint_dynamic_key(x);
         walk::walk_computed_member_expression(self, x);
     }
     /// Emit `SiteKind::Reference` for value-read identifier references (such as
@@ -3477,17 +3815,19 @@ impl<'a> Visit<'a> for Collector<'_> {
         }
         self.site(x.span, SiteKind::Reference, x.name.as_str(), vec![]);
     }
-    /// Emit `SiteKind::Reference` for custom JSX components (tags starting with
-    /// an uppercase letter or containing `.`, such as `<Button>` or
-    /// `<Icons.Home>`), skipping lowercase intrinsic HTML/SVG tags like `<div>`,
-    /// then visit all JSX attributes.
+    /// Emit `SiteKind::Reference` for JSX tags that name a value (`<Button>`,
+    /// `<_Row>`, `<Icons.Home>`), skipping intrinsic tags like `<div>` and
+    /// namespaced ones like `<svg:path>`, then visit all JSX attributes.
     ///
     /// Args:
     /// - `x`: Opening or self-closing JSX element tag.
     fn visit_jsx_opening_element(&mut self, x: &JSXOpeningElement<'a>) {
-        let tag = self.src(x.name.span());
-        if tag.contains('.') || tag.starts_with(char::is_uppercase) {
-            self.site(x.name.span(), SiteKind::Reference, tag, vec![]);
+        if matches!(
+            x.name,
+            JSXElementName::IdentifierReference(_) | JSXElementName::MemberExpression(_)
+        ) {
+            let span = x.name.span();
+            self.site(span, SiteKind::Reference, self.src(span), vec![]);
         }
         for a in &x.attributes {
             self.visit_jsx_attribute_item(a);
@@ -3527,9 +3867,9 @@ impl<'a> Visit<'a> for Collector<'_> {
 mod tests {
     use super::*;
 
-    /// Verify that `return` inside lexical `if`/`for`/`catch`/`switch` blocks
-    /// still emits `SiteKind::Return` for the enclosing unit, while `return`
-    /// inside inline arrow or function callbacks does not leak into it.
+    /// Verify that `return` inside lexical `if`/`for`/`catch` blocks still emits
+    /// `SiteKind::Return` for the enclosing unit, while `return` inside inline
+    /// arrow or function callbacks does not leak into it.
     #[test]
     fn return_sites_track_callbacks_separately_from_block_scopes() {
         let source = r#"

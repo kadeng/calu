@@ -249,10 +249,12 @@ def _named_contracts(
     Returns:
         One change per named unit, line 0, with the contract before and now as the checker
         wrote them, each stripped of surrounding whitespace; an empty contract before is
-        replaced by the unit's name. `TOP_LABEL` names the file's top level (`TOP`). If the
-        units of the edit are known, a name that is none of them is left out. [] with
-        `honesty.dependents` off and for a file outside the session directory and outside
-        every worktree.
+        replaced by the unit's name, or by `TOP_LABEL` for the top level. `TOP_LABEL` names
+        the file's top level (`TOP`). If the units of the edit are known, a name that is
+        none of them is left out, and a contract now that is empty or equal to the one
+        before becomes "<before> (what it does changed)", because the unit still exists.
+        [] with `honesty.mode` or `honesty.dependents` off and for a file outside the
+        session directory and outside every worktree.
     """
     cfg = session.config.honesty
     if cfg.mode == "off" or not cfg.dependents or not edit.path:
@@ -361,7 +363,9 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
     documentation changed, as `_judge_dependents` does for an edit. The same review then
     judges them. A file codalu does not read is not followed.
 
-    A file is compared once per content. At most `COMMAND_CONTRACT_CHANGES` changes are
+    A file is compared once per content, and again with the same content after another one
+    was verified for it or the baseline moved: the code that uses its units may have been
+    judged against that one since. At most `COMMAND_CONTRACT_CHANGES` changes are
     followed per call; the rest is named in a warning and not followed. The comparison
     has no time limit. The search for users that follows it takes at most
     `honesty.dependents_timeout_s`; after that the word search alone is asked.
@@ -385,7 +389,9 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
         return
 
     def texts() -> list[tuple[str, str, str]]:
-        """Read the unreviewed files whose content was not compared yet.
+        """Read the unreviewed files that were not compared yet with their earlier text.
+
+        Side effects: notes in `Session._followed` what each file is compared as.
 
         Returns:
             (path, text when it was last clean, text now) of each. A path is relative to
@@ -403,14 +409,19 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
             unreviewed = state.snapshot().unreviewed
             if unreviewed.everything:
                 continue
+            commit = state.baseline.commit_id if state.baseline else ""
             for key in unreviewed.paths:
                 target = state.workspace / key
                 now = (read_regular(target) if target.exists() else b"") or b""
                 seen = (str(state.workspace), key)
                 digest = hashlib.sha256(now).hexdigest()
-                if session._followed.get(seen) == digest:
+                verified = state.verified.get(key)
+                last = session._followed.get(seen)
+                # The record itself is compared: the same content verified a second time is a
+                # new record, and something else was in the file in between.
+                if last and last[:2] == (digest, commit) and last[2] is verified:
                     continue
-                session._followed[seen] = digest
+                session._followed[seen] = (digest, commit, verified)
                 before = state.earlier_text(key)
                 if before is None:
                     continue
@@ -626,7 +637,9 @@ async def _judge_dependents(
     of `judged`.
 
     Side effects: reads the project's files, may ask codalu and make model calls,
-    changes the honesty state, emits `log` events and `honesty.update`. The agent
+    changes the honesty state, emits `log` events and `honesty.update`. Notes each
+    recorded change in the session's unit ledger (`UnitLedger.note_change`) for later
+    contract questions, and drops the kept failed lookup of the same unit. The agent
     waits meanwhile. Never raises: a failure is logged, the other changes are still looked
     up, and an honesty review of the checkout concerned is then required, so that its state
     is not cleaner than it is. For each change the debug log gets a line at level INFO: how
@@ -644,8 +657,11 @@ async def _judge_dependents(
 
     Args:
         session: The session.
-        changes: The definitions whose signature or doc comment changed, and the modules
-            whose code that runs at import changed.
+        changes: The units whose contract changed: their signature or documentation, or
+            what they do for their users as a checker or reviewer named it. New and removed
+            units and a file's top level (`TOP`) can be among them. With `search` False
+            also a unit that keeps its contract while names its changed lines bind are
+            used by the units in `extra`.
         deadline: The time (`anyio.current_time`) after which neither codalu nor a
             model is asked any more, for all changes together; None for no such limit.
         judged: Files, relative to the session directory, whose units are not recorded:

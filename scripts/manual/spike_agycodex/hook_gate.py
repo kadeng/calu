@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """A hook command for the probes: it logs its input and answers from a rules file.
 
-It stands where calu's gate would stand. Each call appends one JSON line to `HOOK_LOG` (the
-event's name, the tool's name, the keys of the input and the input itself) and prints the
-answer the rules file names for the tool, or `{}`.
+It stands where calu's gate would stand. Each call appends one JSON line to the file `HOOK_LOG`
+(the time, the dialect, the event's name, the tool's name, the keys of the input, the input
+itself and the answer) and prints the answer the rules file `HOOK_RULES` names for the event
+and the tool, or `{}`. The defaults of the two variables are `hook.log` and `hook_rules.json`
+beside this script.
 
-The rules file is JSON: {"<dialect>": {"<tool name or *>": <answer object>}}. The dialect
-is the first argument ("agy" or "codex"), so that one file serves both programs.
+The rules file is JSON: {"<dialect>": {"<event name>": {"<tool name or *>": <answer object>}}}.
+The dialect is the first argument ("agy", the default, or "codex"), so that one file serves
+both programs. The event name is "?" when the input has none. The key `_sleep` of an answer
+object is not part of the answer: the hook waits that many seconds before it prints. A rules
+file that is missing or not JSON counts as empty.
 """
 
 import json
@@ -20,6 +25,7 @@ RULES = os.environ.get("HOOK_RULES", os.path.join(HERE, "hook_rules.json"))
 
 
 def main() -> None:
+    """Read one hook input from stdin, log it, and print the answer after its `_sleep`."""
     dialect = sys.argv[1] if len(sys.argv) > 1 else "agy"
     raw = sys.stdin.read()
     try:

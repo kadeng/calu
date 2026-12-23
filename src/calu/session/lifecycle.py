@@ -25,6 +25,7 @@ from calu.logfile import one_line
 from calu.protocol.messages import ChatQueue, Log, State
 from calu.session import (
     codalu_link,
+    configuration,
     decoy_watch,
     events,
     found_changes,
@@ -49,9 +50,10 @@ writer's own limit for that (`calu.traces.writer.FLUSH_TIMEOUT_S`)."""
 
 
 AUTO_RESUME_LIMIT = 3
-"""How many automatic resumes (`Session.auto_resume`, D282) a session makes within
-`AUTO_RESUME_WINDOW_S`; one more end in that time leaves it stopped, so that a Claude Code
-that ends at every start is not started for ever."""
+"""How many times within `AUTO_RESUME_WINDOW_S` a session resumes a run that ended on its own
+(`Session.auto_resume`, `_resume_after_end`, D282); one more end in that time leaves it
+stopped, so that a Claude Code that ends at every start is not started for ever. A resume
+after an escalation timeout (`_stop_after_timeout`) is neither counted nor limited."""
 
 
 AUTO_RESUME_WINDOW_S = 600.0
@@ -102,14 +104,15 @@ async def start(
 ) -> None:
     """Start a Claude session in `tg` and return once it accepts messages.
 
-    Side effects: changes the model and the effort in `config.claude` as described under
-    Args.
+    Side effects: changes the model and the effort in the harness's section of `config`
+    (`config.claude` for Claude Code) as described under Args.
 
     Takes the settings the conversation holds itself (`calu.conversation_settings`). A
     resume and a fork read them from the conversation's newest run; a new conversation
     starts without any. They are laid over the stored settings: `config.honesty` and
-    `config.claude.report_verbosity` become the stored values with the conversation's own
-    ones on top.
+    the `report_verbosity` of the harness's section become the stored values with the
+    conversation's own ones on top. If that changes `config.honesty`, the checkers of the
+    tool calls are built again (`_build_route_checkers`), because their prompts depend on it.
 
     Creates a `sessions` row (state "starting") that records the model, the effort and
     these settings. A `log` line names the settings when there are any. They were audited
@@ -126,6 +129,10 @@ async def start(
     Places the decoy files while `built_in_rules.decoys` is on (`_plant_decoys`): one in
     the decoy folder of the project, excluded from git, and one in the decoy folder in the
     home of Claude's user.
+
+    Creates the run's snapshot repository if `changes.snapshot` is on
+    (`WriteSets.prepare`). With `human_diffs.enabled`, deletes the `*.tmp.diff` files older
+    than `human_diffs.keep_days` in the background (`_clean_human_diffs`).
 
     Opens the debug log of the run from the `debug_log` settings of now
     (`_open_debug_log`): with a level other than "OFF" it appends to its file. The run's
@@ -145,7 +152,9 @@ async def start(
 
     A start that is rejected because a session runs writes nothing. A start whose runner
     fails or is not ready in time leaves its `sessions` row, which `_run` ends as "failed"
-    or "stopped". It records no Claude session id, no fork origin and no inherited turns.
+    or "stopped". It records no fork origin and no inherited turns, and for a new
+    conversation no Claude session id. The row of a failed resume or fork has the id of the
+    conversation it read (`_restore_context`).
 
     ARC, the agent relay chat: once the runner is ready, the session reads the chat
     channels of its conversation (`ArcLink.sync`). A fork is joined into the channels
@@ -175,9 +184,10 @@ async def start(
 
     Raises:
         SessionError: If a session is already running, if the conversation to resume runs on
-            another harness, if the runner ended before it was ready (the message names the
-            runner's error), or if it was not ready within `START_TIMEOUT_S` seconds (the
-            runner is stopped then).
+            another harness, if `fork` names a turn and the harness cannot fork before one
+            (`Capabilities.fork_at_turn`), if the runner ended before it was ready (the
+            message names the runner's error), or if it was not ready within
+            `START_TIMEOUT_S` seconds (the runner is stopped then).
     """
     if session.state not in ("stopped", "failed") or not session._run_state.run_done.is_set():
         # Nothing of the running session is touched: a rejected start once cleared its
@@ -229,7 +239,9 @@ async def start(
         effort=UNSET if effort is None else (None if effort == "default" else effort),
         report_verbosity=bridge.agent(laid).report_verbosity,
     )
-    session.config.honesty = laid.honesty
+    if session.config.honesty != laid.honesty:
+        session.config.honesty = laid.honesty
+        session.checkers = configuration._build_route_checkers(session)
     # The debug log of this run, from the settings of now; it is kept until the next start.
     session._debug = events._open_debug_log(session)
     session._calls_approved.clear()
@@ -357,6 +369,13 @@ async def _run(
     is resumed afterwards in a task of its own with `auto_resume` (`_resume_after_end`,
     D282).
 
+    Side effects at the end of the run: cancels the honesty reviews in flight, releases the
+    session's locks and denies the open escalations. Drops the queued chat messages the
+    agent did not read: clients get a `log` warning with their number and then an empty
+    `chat.queue`. Waits for the background work of the
+    last turn, ends the trace, records the end in the `sessions` row and deletes the
+    write-set snapshots.
+
     Args:
         session: The session.
         runner: The runner of this session.
@@ -395,10 +414,19 @@ async def _run(
         with anyio.CancelScope(shield=True):
             session.locks.close()  # every lock and ticket of the session (D276)
             await session.desk.cancel_all(f"The {session._harness.agent_name} session ended.")
-            if session._run_state.queue:  # messages Claude did not read are lost with the session
+            # Messages the agent did not read are lost with the session.
+            if lost := len(session._run_state.queue):
                 session._run_state.queue.clear()
                 session._run_state.held.clear()
                 session._run_state.send_now.clear()
+                await events._emit_safely(
+                    session,
+                    Log(
+                        level="warning",
+                        message=f"{lost} queued message(s) were not delivered: the session "
+                        "ended before the agent read them",
+                    ),
+                )
                 await events._emit_safely(session, ChatQueue(messages=[]))
             await events._wait_quiet(session)  # the last turn is recorded before the session ends
             final: State = "failed" if session._run_state.run_error else "stopped"
@@ -429,8 +457,8 @@ async def stop(session: Session) -> None:
     those files again. Empties the write log of the run (`RunState.writes`).
     With no session running, it still drops the pending reviews and clears the write log
     and the pending narration; it then gives the codalu ledgers back and sets the state to
-    "stopped", without waiting for a runner. A run that ends after this call was ended by
-    calu, and is not resumed automatically (`auto_resume`).
+    "stopped" (a state "failed" stays), without waiting for a runner. A run that ends after
+    this call was ended by calu, and is not resumed automatically (`auto_resume`).
 
     Args:
         session: The session.
@@ -458,9 +486,10 @@ async def stop(session: Session) -> None:
 async def interrupt(session: Session) -> None:
     """Stop Claude's current turn; the session stays usable.
 
-    Side effects: forgets the steps counted for open escalations and wakes the held calls;
-    ends the pending reviews of foreground subagent results as cancelled, with no note to
-    Claude. Open escalations stay open, and background subagents keep running.
+    Side effects: drops the main agent's text and thinking that were not narrated yet;
+    forgets the steps counted for open escalations and wakes the held calls; ends
+    the pending reviews of foreground subagent results as cancelled, with no note to Claude.
+    Open escalations stay open, and background subagents keep running.
 
     Args:
         session: The session.
@@ -551,8 +580,9 @@ async def _resume_after_end(session: Session, tg: TaskGroup, stops: int, why: st
     Called by `_run` in a task of its own for a run that ended without `stop`. Nothing is
     resumed if `stop` was called since (a client or the end of `calu run` stopped the
     session in the meantime), or if a run already started again. Nor is it resumed if this
-    would be the `AUTO_RESUME_LIMIT`+1-th automatic resume within `AUTO_RESUME_WINDOW_S`. In
-    that last case a `log` error says so and names how to resume by hand. Never raises.
+    would be the `AUTO_RESUME_LIMIT`+1-th resume by this function within
+    `AUTO_RESUME_WINDOW_S`. In that last case a `log` error says so and names how to resume
+    by hand. Never raises.
 
     Side effects: those of `_resume_now`; notes the time of the resume.
 
@@ -588,7 +618,8 @@ async def _resume_after_end(session: Session, tg: TaskGroup, stops: int, why: st
 async def _resume_now(session: Session, tg: TaskGroup, cause: str) -> None:
     """Start the stopped session's conversation again at once, waiting for the user (D282).
 
-    `start` with the Claude session id and the model and effort of the last run: a new
+    `start` with the Claude session id only, which takes the model of the last run and the
+    effort the conversation chose for itself, else that of the last run: a new
     `sessions` row that reads the turns of the earlier ones (D65), in state "idle". Nothing
     is sent to Claude, so the session waits for the user's next message. `cause` appears
     only in the `log` message. Never raises.
@@ -636,6 +667,10 @@ async def _restore_context(
 
     A new session (or a database error) starts with no turns and the empty summary.
 
+    Side effects: sets the turns, the next turn number and the summary of
+    `session.context`. `SessionStore.load_previous` writes `resume_id` into this session's
+    `sessions` row while that has no Claude session id.
+
     A resume, and a fork that keeps the whole conversation, number their first turn after
     the highest turn the conversation recorded (`SessionStore.highest_turn`). The restored
     turns are only those the chat summary does not cover, and when it covers all of them
@@ -661,8 +696,8 @@ async def _restore_context(
     next turn. The steps of the turn stay with the session that ran them (a fork inherits
     no `steps` rows, D65).
 
-    A conversation the store knows nothing about was started without calu: it gets one
-    turn that reports what Claude Code's transcript says the user wrote (`_unwitnessed`).
+    A conversation the store knows nothing about gets one turn that reports what the
+    harness's transcript says the user wrote (`_unwitnessed`).
 
     Args:
         session: The session.
@@ -671,7 +706,7 @@ async def _restore_context(
 
     Returns:
         The turns the caller has to store under this session's row: what a fork
-        inherits, and the turn that describes a conversation started without calu.
+        inherits, and the turn that describes a conversation the store does not know.
         Empty for a new session and for a plain resume of a conversation the store knows.
     """
     turns: list[TurnRecord] = []
@@ -734,35 +769,47 @@ async def _restore_context(
 
 
 async def _unwitnessed(session: Session, resume_id: str) -> TurnRecord | None:
-    """Describe a conversation the store does not know from Claude Code's transcript.
+    """Describe a conversation the store does not know from the harness's transcript.
 
-    Side effect: reports as a `log` event that the conversation ran without calu.
+    Side effect: reports as a `log` event that the conversation ran without calu, or, on a
+    harness that only runs under calu, that calu's database has no record of it.
 
     Args:
         session: The session.
-        resume_id: The Claude session id that is resumed or forked.
+        resume_id: The harness's id of the conversation that is resumed or forked.
 
     Returns:
         One turn that tells the checkers what the transcript says the user asked for
-        (`calu.harness.adapters.claude.transcripts.unwitnessed_turn`); None without a
+        (`calu.harness.api.unwitnessed_turn`); None without a
         transcript reader, without a readable transcript or without a typed message in it.
     """
     if session.transcript_inputs is None:
         return None
+    product = session._harness.product_name
+    outside_calu = session._harness.capabilities(session.config).foreign_conversations
     try:
         inputs = await anyio.to_thread.run_sync(session.transcript_inputs, resume_id)
     except Exception:
-        log.exception("reading Claude Code's transcript of %s failed", resume_id)
+        log.exception("reading %s's transcript of %s failed", product, resume_id)
         return None
-    turn = unwitnessed_turn(inputs)
+    turn = unwitnessed_turn(inputs, product, outside_calu)
     if turn is not None:
+        if outside_calu:
+            origin = (
+                f"the conversation {resume_id} was started in {product} without "
+                "calu: none of its steps was checked."
+            )
+        else:
+            origin = (
+                f"calu's database has no record of the conversation {resume_id}, which ran "
+                f"earlier on {product}: it is not known which of its steps were checked."
+            )
         await events._emit_safely(
             session,
             Log(
                 level="warning",
                 message=(
-                    f"the conversation {resume_id} was started in Claude Code without "
-                    "calu: none of its steps was checked. The checkers are told what its "
+                    f"{origin} The checkers are told what its "
                     f"transcript says the user wrote ({len(inputs)} message(s))."
                 ),
             ),

@@ -36,7 +36,8 @@ user login can do, including changing the rules a session is judged by.
 
 Who may do what (the three middlewares, outermost first):
 
-    SecurityHeaders   every response: Content-Security-Policy, nosniff, no referrer elsewhere
+    SecurityHeaders   every response except the plain 500 of an uncaught exception:
+                      Content-Security-Policy, nosniff, no referrer elsewhere
     LocalOnly         the Host must be `calu.localhost`; a changing request must come from this
                       interface's own pages
     TokenGate         reading needs the browser's session cookie; changing anything needs the
@@ -87,9 +88,12 @@ from calu.credentials import CredentialStore
 from calu.db import Db
 from calu.harness.choices import AgentChoice, choices_in
 from calu.homes import tilde_path
-from calu.protocol.client import RequestFailed, connect
+from calu.protocol.client import ProtocolClient, RequestFailed, connect
 from calu.protocol.messages import (
+    CLOSE_FELL_BEHIND,
     CLOSE_SERVER_TOKEN_REVOKED,
+    CLOSE_TOKEN_REVOKED,
+    ENDED_WITH_SESSION,
     RELAY_SESSION_PATH,
 )
 from calu.setup import USER_ROLE
@@ -234,9 +238,9 @@ Every agent UI that manages many sessions leads with the ones that cannot go on 
 human — Claude Code's agent view groups into "Needs input", "Working", "Completed", Orca into
 "Needs You", "Working", "Done", "Idle". calu's escalations are exactly that, so a session that
 waits comes first, and a session with an open escalation counts as waiting whatever its state
-says. "Gone" holds the sessions whose process stopped saying it is there (D56): their row still
-claims a state, and nothing an operator does for them has any effect, so they are kept out of
-"needs you" and named for what they are.
+says, unless it has ended or is gone (`_group_of`). "Gone" holds the sessions whose process
+stopped saying it is there (D56): their row still claims a state, and nothing an operator does
+for them has any effect, so they are kept out of "needs you" and named for what they are.
 """
 
 RECENT_ENDED = 10
@@ -410,7 +414,7 @@ def create_app(
         Mount("/static", StaticFiles(directory=str(HERE / "static")), name="static"),
     ]
     # Outermost first: the headers go on every response, the refusals of the two guards
-    # included.
+    # included. Only Starlette's answer to an uncaught exception is sent outside of these.
     middleware = [
         Middleware(SecurityHeaders, pane_ancestors=ancestors),
         Middleware(
@@ -450,10 +454,13 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1", WEB_HOST_N
 """Host names an application built without `host_name` accepts (in-process tests)."""
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-"""Methods that change nothing, and are therefore not checked for their origin."""
+"""Methods that carry no change a person asked for, and are therefore not checked for their
+origin. A page that lists sessions or escalations still closes the open escalations of sessions
+that are gone (`herd.close_gone`)."""
 
 SESSION_COOKIE = "calu_web_session"
-"""Cookie that names the browser's login to `calu web` (D161). It is not the token."""
+"""Cookie that holds the session id of the browser's login to `calu web` (D161). It is not the
+key, which a changing request needs as well (`TokenGate`)."""
 
 KEY_HEADER = b"x-calu-key"
 """Request header in which a page's `fetch` sends the browser's key."""
@@ -465,10 +472,12 @@ KEY_PROTOCOL = "calu.key."
 """Prefix of the WebSocket subprotocol in which `live.js` sends the browser's key."""
 
 LIVE_PROTOCOL = "calu"
-"""The WebSocket subprotocol the live relay answers with when the browser offered any."""
+"""The WebSocket subprotocol `live.js` offers next to its key. The live relay answers with it
+when it was offered, and with none otherwise."""
 
 MAX_FORM_BYTES = 8 * 1024 * 1024
-"""Largest form body `TokenGate` reads to find the key; a larger one is refused with 413."""
+"""Largest form body `TokenGate` reads to find the key; a larger one is refused with 413. A
+larger sign-in form counts as empty and gets the password page again."""
 
 MAX_BROWSERS = 64
 """Browser logins `TokenGate` remembers; the oldest is forgotten when one more logs in."""
@@ -511,7 +520,7 @@ CONTENT_SECURITY_POLICY = (
     "connect-src 'self' ws://{host} wss://{host}; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
-"""The policy of every response; `{host}` is the request's Host, for the live WebSocket.
+"""The policy `SecurityHeaders` sends; `{host}` is the request's Host, for the live WebSocket.
 
 Scripts run only from `/static` and from the templates' own inline scripts, so text that
 reaches a page unescaped is not executed (finding wa2); the pages cannot be framed (the chat
@@ -529,6 +538,9 @@ class SecurityHeaders:
                                    on a page of this interface)
     Cross-Origin-Resource-Policy   same-origin (no other site embeds a page, image or data of
                                    this interface, e.g. `/sessions/{id}/file` with the cookie)
+
+    The one response without them is the plain-text 500 for an uncaught exception: Starlette
+    sends it from its `ServerErrorMiddleware`, which is outside this one.
     """
 
     def __init__(self, app: Any, pane_ancestors: str = "'none'") -> None:
@@ -603,7 +615,8 @@ def _header(scope: Any, name: bytes) -> str:
 
 
 PasswordCheck = Callable[[str], Awaitable[bool]]
-"""Says whether a typed password is the calu user password (`TokenGate`)."""
+"""Says whether a typed password is the login's password: the calu user password or the web
+password (`TokenGate`)."""
 
 LOGIN_PATH = "/_login"
 """Where the password page posts to."""
@@ -647,7 +660,9 @@ class TokenGate:
         WebSocket /pane/rpc with the password  ->  passes; the password is the offered
                                                    subprotocol `calu.password.<base64url>`
                                                    (`calu.web.pane`, a frame of another site)
-        GET /pane, GET /static/pane/...        ->  passes (the chat pane's page; no data)
+        GET or HEAD of the chat pane's page    ->  passes; they hold no data (`_public` has
+        and its static files                       the exact paths)
+        a form above `MAX_FORM_BYTES`          ->  413, if the key would have to be read from it
         anything else                          ->  401 (HTTP) or close code 1008 (WebSocket)
 
     The password is never stored in the browser. The logins live only in this process; a
@@ -873,7 +888,8 @@ class TokenGate:
                 self._failed = 0
             self._failed += 1
             self._last_failure = now
-            return False, min(LOGIN_DELAY_MAX_S, 2**self._failed / 2)
+            # The exponent is bounded: a float cannot hold 2 ** 1024.
+            return False, min(LOGIN_DELAY_MAX_S, 2 ** min(self._failed, 10) / 2)
 
     async def _checked(self, encoded: str) -> bool:
         """Check the password a chat pane sent in its subprotocol, with the same back-off.
@@ -1284,6 +1300,8 @@ async def fleet(request: Request, state: _State) -> Response:
     are left out. `_group_of` decides each session's group, so an ended session appears under
     "Ended" even when it has an open escalation.
 
+    Side effects: closes the open escalations of sessions that are gone (`herd.close_gone`).
+
     Args:
         request: The request.
         state: The shared state.
@@ -1322,6 +1340,8 @@ async def fleet(request: Request, state: _State) -> Response:
 async def session_page(request: Request, state: _State) -> Response:
     """Show one session: its steps, its escalations, how to attach.
 
+    Side effects: closes the open escalations of sessions that are gone (`herd.close_gone`).
+
     Args:
         request: The request; its path holds the session id.
         state: The shared state.
@@ -1336,6 +1356,8 @@ async def _session_view(
     request: Request, state: _State, minted: tuple[int, str] | None
 ) -> Response:
     """Render the page of one session, with a client token if one was just minted.
+
+    Side effects: closes the open escalations of sessions that are gone (`herd.close_gone`).
 
     Args:
         request: The request; its path holds the session id.
@@ -1410,7 +1432,7 @@ async def _session_view(
 
 
 async def rename(request: Request, state: _State) -> Response:
-    """Give a session a name, or take its name away (`sessions.name`, migration 0036).
+    """Give a session a name, or take its name away (`sessions.name`).
 
     The name is what the fleet, the session's pages and the jump palette show first; the
     session itself does not read it.
@@ -1847,6 +1869,9 @@ async def summary_page(request: Request, state: _State) -> Response:
 async def _running_successor(state: _State, row: herd.SessionRow) -> herd.SessionRow | None:
     """Find the session that continues the conversation of an ended session and still runs.
 
+    Side effects: closes the open escalations of sessions that are gone (`herd.close_gone`),
+    if `row` has a conversation.
+
     Args:
         state: The shared state.
         row: The ended session.
@@ -1884,6 +1909,9 @@ async def live_page(request: Request, state: _State) -> Response:
     calu's own resume after an end, D282), the page redirects to that session's live view.
     Otherwise the page says the session ended and, for a conversation that can be continued,
     offers "Continue this conversation" (`request_session` with kind "resume").
+
+    Side effects: looking for that other session closes the open escalations of sessions that
+    are gone (`herd.close_gone`).
 
     Args:
         request: The request; its path holds the session id.
@@ -2185,13 +2213,15 @@ async def _relay(
     Args:
         websocket: The browser's connection.
         row: The session to attach to.
-        token: The client token of the session, from `_State.live_tokens` (shared by the
-            connections of this server run); "" on a root-owned socket.
+        token: What authenticates the connection: the session's client token
+            (`_State.live_tokens`), or the server token for the relay of its `calu serve`
+            (`_State.relay_tokens`), both shared by the connections of this server run; "" on
+            a root-owned socket.
         address: Where to connect instead of `row.address`, or None.
 
     Raises:
         OSError: If the session's address cannot be reached.
-        calu.protocol.client.RequestFailed: If the session refuses the token.
+        calu.protocol.client.RequestFailed: If the session or the relay refuses the token.
         ConnectionError: If the session closes the connection before it sent its state.
     """
     held: list[dict[str, Any]] = []
@@ -2237,20 +2267,39 @@ async def _relay(
                 session_ended = True
             tasks.cancel_scope.cancel()
         if session_ended:
-            why = "the session closed the connection: its process ended or was restarted"
-            if session.close_code == CLOSE_SERVER_TOKEN_REVOKED:
-                why = f"the relay of the `calu serve` closed the connection: {session.close_reason}"
             with suppress(RuntimeError, WebSocketDisconnect):
-                await websocket.send_json(
-                    {
-                        "type": "closed",
-                        "message": (
-                            f"{why}. Nothing more arrives here. The recorded history has "
-                            "what was stored and can continue the conversation in a new "
-                            "session; the session list shows whether this one runs again."
-                        ),
-                    }
-                )
+                await websocket.send_json({"type": "closed", "message": _closed_message(session)})
+
+
+def _closed_message(session: ProtocolClient) -> str:
+    """Say why a session's connection to the live view ended, and what the reader can do.
+
+    Args:
+        session: The client whose connection the session, or the relay of its server, closed.
+
+    Returns:
+        The message for the browser. It says that the process ended or was restarted only if
+        the close code names no other cause. For a revoked client token and for a browser that
+        read too slowly it says that the session may still run and that a reload connects
+        again.
+    """
+    code, reason = session.close_code, session.describe_close()
+    if code == CLOSE_FELL_BEHIND or (code == CLOSE_TOKEN_REVOKED and reason != ENDED_WITH_SESSION):
+        return (
+            f"the session closed the connection: {reason}. Nothing more arrives here. The "
+            "session may still run: reload the page to connect again."
+        )
+    if code == CLOSE_TOKEN_REVOKED:
+        why = f"the session closed the connection: {reason}"
+    elif code == CLOSE_SERVER_TOKEN_REVOKED:
+        why = f"the relay of the `calu serve` closed the connection: {reason}"
+    else:
+        why = "the session closed the connection: its process ended or was restarted"
+    return (
+        f"{why}. Nothing more arrives here. The recorded history has what was stored and can "
+        "continue the conversation in a new session; the session list shows whether this one "
+        "runs again."
+    )
 
 
 BACKGROUND_METHODS = frozenset({"side.ask", "usage.panel"})
@@ -2366,6 +2415,8 @@ async def _command_loop(websocket: WebSocket, session: Any, tasks: TaskGroup) ->
 async def escalations(request: Request, state: _State) -> Response:
     """Show what waits for a human, across all sessions.
 
+    Side effects: closes the open escalations of sessions that are gone (`herd.close_gone`).
+
     Args:
         request: The request.
         state: The shared state.
@@ -2424,17 +2475,22 @@ async def resolve(request: Request, state: _State) -> Response:
     holds the checker's suggestion. A rule that is refused does not stop the decision; the
     redirect then goes to the escalation's page, which says why.
 
+    An escalation that is not open any more, or does not exist, is left as it is: the answer is
+    the same redirect, and only the log says that nothing was resolved. A ticked rule is still
+    added if the escalation exists.
+
     Side effects: resolves the escalation; may insert a `temporary_rules` row.
 
     Args:
         request: The request; its form holds `decision` ("allow" or "deny"), a `note`, and
-            optionally `rule`, `create_rule`, `rule_for`, `rule_scope`.
+            optionally `rule`, `create_rule`, `rule_for`, `rule_scope`, and `back`, the page
+            to return to.
         state: The shared state.
 
     Returns:
-        A redirect to the page the form was submitted from (with a rule, to the escalation's
-        page with `?rule=` saying what was done), or a 400 page if the decision is not "allow"
-        or "deny".
+        A redirect to `back` if that is an address of this interface, else to the escalations
+        page (with a rule, to the escalation's page with `?rule=` saying what was done); or a
+        400 page if the decision is not "allow" or "deny".
     """
     escalation_id = int(request.path_params["escalation_id"])
     form = await request.form()
@@ -2530,8 +2586,11 @@ async def sessions_json(request: Request, state: _State) -> Response:
     The `group` of a session is the one `_group_of` gives it, so an ended session reads
     "ended" even with an open escalation; `open_escalations` still counts that escalation.
 
+    Side effects: closes the open escalations of sessions that are gone (`herd.close_gone`).
+
     Args:
-        request: The request; `?all=1` includes the sessions that have ended.
+        request: The request; `?all=1` lists every session. Without it the list has those that
+            have not ended and the `RECENT_ENDED` that ended last.
         state: The shared state.
 
     Returns:
@@ -2566,6 +2625,8 @@ async def waiting_json(request: Request, state: _State) -> Response:
     One entry carries its full context (the rendered step and, for a command, the command line, or
     for a question of the agent, its questions) and has `complete` true: the one the page is about
     to show. The others are the queue behind it, and the page must not offer a decision about them.
+
+    Side effects: closes the open escalations of sessions that are gone (`herd.close_gone`).
 
     Args:
         request: The request. Its query parameter `for` is the id of the entry to complete; without
@@ -2617,7 +2678,8 @@ async def resolve_json(request: Request, state: _State) -> Response:
     still recorded. An answer to a question of the agent adds no rule; its `remember` text is
     ignored. A broader pattern is a deliberate act and belongs in `calu rules add`.
 
-    Side effects: records the decision; may add a rule to `command-allow` or `command-deny`.
+    Side effects: records the decision; may add a global rule, which applies to every project, to
+    `command-allow` or `command-deny`.
 
     Args:
         request: The request; its JSON body holds `decision`, `note` and `remember`, or an
@@ -2625,8 +2687,9 @@ async def resolve_json(request: Request, state: _State) -> Response:
         state: The shared state.
 
     Returns:
-        `{"ok": true}`, or `{"ok": false, "message": ...}` with status 400 if the decision is
-        none of them or the escalation is not open any more.
+        `{"ok": true, "remembered": pattern}`, where the pattern is "" if no rule was added (also
+        when adding it failed, which only the log says); or `{"ok": false, "message": ...}` with
+        status 400 if the decision is none of them or the escalation is not open any more.
     """
     escalation_id = int(request.path_params["escalation_id"])
     body = await request.json()
@@ -2769,7 +2832,8 @@ async def settings_page(request: Request, state: _State) -> Response:
     lists (`calu.web.settings` builds it). A POST writes what the form changed, each value
     through the `calu.admin` function the command line uses, which validates it and writes the
     audit log. A refused value does not stop the others: the page comes back with the error at
-    its field and what was typed still in it.
+    its field and what was typed still in it. A starter rule set (`add_set`) is added only if no
+    value was refused.
 
     Args:
         request: The request; `?project=NAME` shows that project's scope. A POST holds the

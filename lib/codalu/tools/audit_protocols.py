@@ -28,9 +28,11 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 def _break_first_method(source: str, match: dict) -> tuple[str, str] | None:
     """Mutate one matched method's signature in memory so the class stops matching its protocol.
 
-    Only single-line, parenthesis-free parameter lists are matched by the regex
-    inside the class byte span; methods whose headers cannot be rewritten are
-    skipped in favor of later matched methods.
+    Adds a required keyword-only parameter, or renames the method when its
+    parameter list contains ``*``. Only parameter lists without parentheses and
+    comments (no ``#``), on one or several lines, are matched by the regex inside
+    the class byte span; methods whose headers cannot be rewritten are skipped in
+    favor of later matched methods.
 
     Args:
         source: Original decoded UTF-8 file text defining the matching class.
@@ -46,7 +48,7 @@ def _break_first_method(source: str, match: dict) -> tuple[str, str] | None:
     body = raw[start:end].decode("utf-8", errors="replace")
     for item in match.get("methods", ()):
         member = item["member"]
-        pattern = re.compile(rf"(def\s+{re.escape(member)}\s*\()([^)]*)\)")
+        pattern = re.compile(rf"(def\s+{re.escape(member)}\s*\()([^()#]*)\)")
         found = pattern.search(body)
         if found is None:
             continue
@@ -57,7 +59,8 @@ def _break_first_method(source: str, match: dict) -> tuple[str, str] | None:
         if "*" in params:
             replacement = f"def _broken_{member}({params})"
         else:
-            sep = ", " if params.strip() else ""
+            # A header over several lines usually ends with a comma already.
+            sep = "" if params.rstrip().endswith(",") or not params.strip() else ", "
             replacement = f"{found.group(1)}{params}{sep}*, _codalu_break_sig: int)"
         mutated_body = body[: found.start()] + replacement + body[found.end() :]
         edited = (

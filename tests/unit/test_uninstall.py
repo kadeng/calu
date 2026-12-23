@@ -326,3 +326,40 @@ def test_calu_uninstall_dry_run_lists_and_removes_nothing(
     assert f"{home / '.config' / 'calu'}: your calu logins and checker keys" in said
     assert "(--dry-run: nothing was removed)" in said
     assert (home / ".config" / "calu").is_dir()
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_roots_run_from_another_calu_names_the_root_installation_that_stays(
+    tmp_path: Path, own: bool
+) -> None:
+    """Root runs `calu uninstall` from a checkout, or from a user's uv tool installation. The
+    root installation stays, and a line names it and the command that removes it."""
+    module = tmp_path / "checkout" / "src" / "calu" / "__init__.py"
+    if own:
+        module = user_install(tmp_path / "home")
+    root_home = tmp_path / "usr-local-lib-calu"
+    root_bin = tmp_path / "usr-local-bin"
+    root_bin.mkdir()
+    root_install(root_home)
+
+    chosen = uninstall.plan(0, {}, module, no_docker, root_home, root_bin)
+
+    assert str(root_home) not in [item.target for item in chosen.items]
+    named = [note for note in chosen.notes if str(root_home) in note]
+    assert len(named) == 1
+    assert f"`{root_bin / 'calu'} uninstall`" in named[0]
+
+
+def test_roots_run_names_no_root_installation_that_goes_or_is_not_there(tmp_path: Path) -> None:
+    """No line says that the root installation stays when the plan removes it, or when there
+    is none."""
+    root_home = tmp_path / "usr-local-lib-calu"
+    root_bin = tmp_path / "usr-local-bin"
+    checkout = tmp_path / "checkout" / "src" / "calu" / "__init__.py"
+    without = uninstall.plan(0, {}, checkout, no_docker, root_home, root_bin)
+    module = root_install(root_home)
+    removed = uninstall.plan(0, {}, module, no_docker, root_home, root_bin)
+
+    assert str(root_home) in [item.target for item in removed.items]
+    for chosen in (without, removed):
+        assert not [note for note in chosen.notes if str(root_home) in note]

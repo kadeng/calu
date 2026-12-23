@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 {% from "_agents.html" import agent_select %}
+{# The link to the commit the workspace was on when the step was recorded; nothing if the step
+   has no commit or there is no web address for it. #}
+{% macro commit_link(step, url) %}
+{% if url %}<a class="mono" href="{{ url }}" title="the commit the workspace was on: {{ step.git_commit }}">{{ step.git_commit[:8] }}</a>{% endif %}
+{% endmacro %}
 {% block title %}{{ session.name or session.directory.rstrip('/').rsplit('/', 1)[-1] or 'Session' }} · session · calu{% endblock %}
 {% block body %}
 <h1>
@@ -119,6 +124,7 @@ running session shows the real thinking as it streams.</p>
           <span class="decision {{ s.decision or '' }}">{{ s.decision or '–' }}</span>
           {% if s.agent_id %}<span class="who" title="{{ agent_names.get(s.agent_id, s.agent_id) }} (subagent {{ s.agent_id }})">{{ agent_names.get(s.agent_id, s.agent_id) }}</span>{% endif %}
           {{ s.summary }}
+          {{ commit_link(s, commit_url(s.git_commit)) }}
         </p>
         {% if detail != 'compact' and s.reason %}<p class="muted">checker: {{ s.reason }}</p>{% endif %}
         {% if detail == 'full' %}
@@ -154,7 +160,8 @@ running session shows the real thinking as it streams.</p>
         <p><span class="mono">{{ s.tool_name }}</span>
          <span class="decision {{ s.decision or '' }}">{{ s.decision or '–' }}</span>
          {% if s.agent_id %}<span class="who" title="{{ agent_names.get(s.agent_id, s.agent_id) }} (subagent {{ s.agent_id }})">{{ agent_names.get(s.agent_id, s.agent_id) }}</span>{% endif %}
-         {{ s.summary }}</p>
+         {{ s.summary }}
+         {{ commit_link(s, commit_url(s.git_commit)) }}</p>
         {% if detail != 'compact' and s.reason %}<p class="muted">checker: {{ s.reason }}</p>{% endif %}
         {% if detail == 'full' %}<pre>{{ s.tool_input | tojson(indent=2) }}</pre>{% if s.result_summary %}<pre>{{ s.result_summary }}</pre>{% endif %}{% endif %}
       </div>

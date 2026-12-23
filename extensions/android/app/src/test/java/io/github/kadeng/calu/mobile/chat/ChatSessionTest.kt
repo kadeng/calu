@@ -38,8 +38,10 @@ class ChatSessionTest {
         report = reported::add,
     )
 
+    /** The session's event for a message of the user, with the sequence number [seq]. */
     private fun asked(text: String, seq: Int): ViewEvent = sessionEvent("user.input", seq, "text" to text)
 
+    /** The session's event for a text of Claude, with the sequence number [seq] and the message id "m[seq]". */
     private fun said(text: String, seq: Int): ViewEvent =
         sessionEvent("assistant.text", seq, "text" to text, "message_id" to "m$seq")
 
@@ -52,6 +54,7 @@ class ChatSessionTest {
         else -> null
     }
 
+    /** The open escalation "e1" about a Bash command, in the form of an `escalation.request`'s params. */
     private fun waitingStep() = jsonOf(
         "escalation_id" to "e1",
         "tool_use_id" to "t1",

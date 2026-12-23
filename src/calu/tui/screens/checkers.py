@@ -75,8 +75,9 @@ class CheckersScreen(Screen[None]):
         self.message = "asking the session…"
         self.message_error = False
         self._leave_asked = False
-        self._base_version: int | None = None
-        """The version of the checker whose instructions the editor was opened on."""
+        self._edited: dict[str, Any] = {}
+        """The definition the editor was opened on. Until the editor is closed, the text belongs
+        to this checker at this version, whatever a reload does to the list and the selection."""
 
     # ------------------------------------------------------------------ what tests read
 
@@ -140,17 +141,20 @@ class CheckersScreen(Screen[None]):
     async def reload(self, keep_message: bool = False) -> None:
         """Ask the session for the checkers again and keep the selection by name.
 
+        The checker that is selected when the answer arrives stays selected; the first one is
+        selected if the new list does not have it. An open editor is not touched.
+
         Args:
             keep_message: True keeps the message line (after a save, which has just said
                 what happened).
         """
-        name = (self.current or {}).get("name")
         checkers, problem = await self.load()
         if not self.is_attached:
             return
         if problem:
             self.message, self.message_error = problem, True
         else:
+            name = (self.current or {}).get("name")
             self.checkers = checkers
             names = [checker.get("name") for checker in checkers]
             self.index = names.index(name) if name in names else 0
@@ -322,8 +326,8 @@ class CheckersScreen(Screen[None]):
 
         Where `admin.problem()` says nothing can be changed (no database login and no stored
         `user` credential), nothing opens and the message line says how the instructions are
-        changed instead. The version the text was read at is kept, so that
-        the save can tell whether somebody changed the checker meanwhile.
+        changed instead. The definition the text was taken from is kept, so that the save goes
+        to this checker and can tell whether somebody changed it meanwhile.
         """
         checker = self.current
         if checker is None:
@@ -339,8 +343,7 @@ class CheckersScreen(Screen[None]):
             return
         editor = self.query_one("#checkers-editor", TextArea)
         editor.load_text(str(checker.get("instructions") or ""))
-        version = checker.get("version")
-        self._base_version = version if isinstance(version, int) else None
+        self._edited = dict(checker)
         self.editing = True
         self._leave_asked = False
         self.message = f"editing the instructions of {checker.get('name')}"
@@ -350,9 +353,8 @@ class CheckersScreen(Screen[None]):
 
     def _leave_editor(self) -> None:
         """Close the editor; a changed text is dropped only on the second Escape."""
-        checker = self.current or {}
         editor = self.query_one("#checkers-editor", TextArea)
-        changed = editor.text != str(checker.get("instructions") or "")
+        changed = editor.text != str(self._edited.get("instructions") or "")
         if changed and not self._leave_asked:
             self._leave_asked = True
             self.message = "the text changed: esc again drops the change, ctrl+s saves it"
@@ -365,13 +367,16 @@ class CheckersScreen(Screen[None]):
         self.query_one("#checkers-scroll").focus()
 
     def save(self) -> None:
-        """Store the editor's text, asking for the credential's password first if it has one."""
-        checker = self.current
-        if checker is None or not self.editing:
+        """Store the editor's text as the instructions of the checker it was opened on.
+
+        Asks for the credential's password first if it has one. An unchanged or a blank text
+        is not stored; the message line says so. Nothing happens while the editor is closed.
+        """
+        if not self.editing:
             return
-        name = str(checker.get("name") or "")
+        name = str(self._edited.get("name") or "")
         text = self.query_one("#checkers-editor", TextArea).text
-        if text == str(checker.get("instructions") or ""):
+        if text == str(self._edited.get("instructions") or ""):
             self.message, self.message_error = "unchanged; nothing was stored", False
             self._draw()
             return
@@ -401,8 +406,10 @@ class CheckersScreen(Screen[None]):
             Args:
                 password: The credential's password, or None if it has none.
             """
+            version = self._edited.get("version")
+            base_version = version if isinstance(version, int) else None
             try:
-                saved = await self.admin.save_instructions(name, text, password, self._base_version)
+                saved = await self.admin.save_instructions(name, text, password, base_version)
             except PasswordNeeded as error:
                 self._store(name, text, problem=str(error))
                 return

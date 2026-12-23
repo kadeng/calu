@@ -14,13 +14,14 @@ the user's own instructions (`status_prompt`). Each answer goes to every client 
 
 Rules of the schedule (`Statusbar`):
 
-- At most one update runs at a time. An update that falls due while one runs is skipped, not
-  queued.
+- At most one update runs at a time. A scheduled update that falls due while one runs is
+  skipped, not queued.
 - No update while no session runs (states "starting", "stopped", "failed").
 - No scheduled update while the session is "idle" with no interaction since the last update
   began.
 - Switching it on, or changing it while it is on, asks for one update at once, also while the
-  session is idle; while no session runs, that update is dropped.
+  session is idle; while no session runs, that update is dropped. If another update runs, it
+  starts when that one has ended.
 
 A side question never enters the conversation: Claude does not see the question or the answer,
 no turn starts, nothing is recorded, and the checkers never see it (`Session.ask_side`). The
@@ -293,8 +294,8 @@ class Statusbar:
         """Change the settings by the text after `/statusbar` (`statusbar.set`).
 
         Side effects, unless `command` is empty: emits `statusbar.update` and a `log` line. If
-        the status bar is on afterwards, one update is asked for at once, and a time interval
-        starts counting from now.
+        the status bar is on afterwards, one update is asked for at once (it starts after an
+        update that is running), and a time interval starts counting from now.
 
         Args:
             command: The text after `/statusbar` (see `parse`).

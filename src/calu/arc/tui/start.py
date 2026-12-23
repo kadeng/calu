@@ -19,6 +19,7 @@ from calu.arc.tui.client import ArcClient
 from calu.config import ArcConfig
 from calu.db import Db
 from calu.db.notify import ARC_CHANGED, ARC_MESSAGE, Dirty, Notifier
+from calu.protocol.client import single_error
 
 
 async def run_app(
@@ -63,7 +64,12 @@ async def run_app(
         await dirty.wait()
 
     app = ArcApp(client, changed)
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(notifier.run)
-        await app.run_async()
-        tg.cancel_scope.cancel()
+    try:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(notifier.run)
+            await app.run_async()
+            tg.cancel_scope.cancel()
+    except BaseExceptionGroup as group:
+        # The task group wraps every error in a group; the caller handles the error itself.
+        error = single_error(group)
+        raise error from None

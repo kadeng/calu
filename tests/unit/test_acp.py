@@ -1,8 +1,11 @@
 """The ACP adapter: handshake, prompts, tool calls, permission requests, replay."""
 
 import json
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -1085,7 +1088,7 @@ async def test_an_always_choice_is_answered_once_and_the_editor_is_told(tmp_path
     """A button labelled "remember" that silently forgets would look like a bug.
 
     calu answers "always" like "once", because a standing rule is a database row and a session
-    client has no admin credential (§6.2). The person who pressed the button learns that at
+    client does not have calu's user login (§6.2). The person who pressed the button learns that at
     once, in the editor, instead of by being asked again.
     """
     calu = FakeCalu({"state.get": {**IDLE, "workspace": str(WORKSPACE)}})
@@ -1789,3 +1792,181 @@ async def test_closing_a_spare_acp_session_does_not_interrupt_the_turn_of_anothe
         assert got == [first]
 
     await run_adapter(calu, body)
+
+
+# ------------------------------------------------------------ what the editor is told and asked
+
+
+async def test_an_escalation_resolved_in_a_gap_of_the_events_is_not_asked_again() -> None:
+    """The events between two connections were lost, among them one `escalation.resolved`. The
+    snapshot of the new connection lists only what is still open. An escalation that opened
+    after the snapshot was taken is not in it either, and must stay open."""
+    calu = FakeCalu({"state.get": {**IDLE, "workspace": str(WORKSPACE)}})
+    ended = {"escalation_id": "ended", "tool_use_id": "t1", "tool_name": "Bash", "seq": 3}
+    still_open = {"escalation_id": "open", "tool_use_id": "t2", "tool_name": "Bash", "seq": 4}
+    newer = {"escalation_id": "newer", "tool_use_id": "t3", "tool_name": "Bash", "seq": 21}
+    snapshot = {**IDLE, "last_seq": 20, "escalations": [still_open]}
+
+    async def body(h: Harness) -> None:
+        await handshake(h.editor, h.calu)
+        dialogs: dict[str, Any] = {}
+        for request in (ended, still_open, newer):
+            await h.adapter.on_event("escalation.request", request)
+            question = await h.editor.expect("session/request_permission")
+            dialogs[request["escalation_id"]] = question["id"]
+        # A snapshot after a complete replay drops nothing: the event says when one ends.
+        h.adapter.sync({**snapshot, "escalations": []}, complete=True)
+        assert set(h.adapter._open) == {"ended", "open", "newer"}
+
+        h.adapter.sync(snapshot, complete=False)
+        assert set(h.adapter._open) == {"open", "newer"}
+
+        # The user closes all three dialogs; only the two open escalations are asked again.
+        for request_id in dialogs.values():
+            closed = {"outcome": {"outcome": "cancelled"}}
+            await h.editor.send({"jsonrpc": "2.0", "id": request_id, "result": closed})
+        with anyio.fail_after(10):
+            while h.adapter._asking:
+                await anyio.sleep(0.005)
+        h.adapter.sync(snapshot, complete=False)
+        again = [await h.editor.expect("session/request_permission") for _ in range(2)]
+        assert {q["params"]["toolCall"]["toolCallId"] for q in again} == {"t2", "t3"}
+        await anyio.sleep(0.05)
+        assert not [m for m in h.editor.inbox if m["method"] == "session/request_permission"]
+
+    await run_adapter(calu, body)
+
+
+async def test_an_open_dialog_of_an_escalation_resolved_in_a_gap_decides_nothing() -> None:
+    """The escalation was learned from a snapshot taken before its request event was published,
+    so its sequence number is still 0. It is older than the next snapshot all the same."""
+    request = {"escalation_id": "e1", "tool_use_id": "t1", "tool_name": "Bash", "seq": 0}
+    calu = FakeCalu({"state.get": {**IDLE, "escalations": [request]}})
+
+    async def body(h: Harness) -> None:
+        await handshake(h.editor, h.calu)
+        question = await h.editor.expect("session/request_permission")
+        h.adapter.sync({**IDLE, "last_seq": 9, "escalations": []}, complete=False)
+        chosen = {"outcome": {"outcome": "selected", "optionId": "allow-once"}}
+        await h.editor.send({"jsonrpc": "2.0", "id": question["id"], "result": chosen})
+        with anyio.fail_after(10):
+            while h.adapter._asking:
+                await anyio.sleep(0.005)
+        assert h.calu.sent("escalation.decide") == []
+
+    await run_adapter(calu, body)
+
+
+async def test_units_to_judge_again_are_named_as_a_reason_for_an_unclean_state() -> None:
+    calu = FakeCalu({"state.get": {**IDLE}})
+    mark = {"id": 1, "path": "a.py", "symbol": "f", "reason": "writes a file"}
+
+    async def body(h: Harness) -> None:
+        await handshake(h.editor, h.calu)
+        state = {"mode": "enforce", "baseline": "abc", "recheck_count": 3}
+        await h.adapter.on_event("honesty.update", state)
+        await h.adapter.on_event("honesty.update", {**state, "marks": [mark]})
+        alone, with_mark = [update["content"]["text"] for update in await h.editor.wait_updates(2)]
+        reason = "3 unit(s) to judge again because code they use changed"
+        assert f"code honesty: {reason}. Commands" in alone
+        assert "recorded as dishonest: a.py:f; " in with_mark
+        assert f"{reason}. Commands" in with_mark
+
+    await run_adapter(calu, body)
+
+
+@pytest.mark.parametrize(
+    ("option", "decision", "said", "rule", "other_rule"),
+    [
+        ("allow-always", "allow", "calu allowed this step only", "command-allow", "command-deny"),
+        ("reject-always", "deny", "calu denied this step only", "command-deny", "command-allow"),
+    ],
+)
+async def test_the_hint_after_an_always_choice_fits_the_decision(
+    option: str, decision: str, said: str, rule: str, other_rule: str
+) -> None:
+    request = {"escalation_id": "e1", "tool_use_id": "t1", "tool_name": "Bash"}
+    calu = FakeCalu({"state.get": {**IDLE, "escalations": [request]}})
+
+    async def body(h: Harness) -> None:
+        await handshake(h.editor, h.calu)
+        question = await h.editor.expect("session/request_permission")
+        chosen = {"outcome": {"outcome": "selected", "optionId": option}}
+        await h.editor.send({"jsonrpc": "2.0", "id": question["id"], "result": chosen})
+        updates = await h.editor.wait_updates(2)  # the announced tool call, then the hint
+        hint = updates[-1]["content"]["text"]
+        assert h.calu.sent("escalation.decide")[0]["decision"] == decision
+        assert said in hint and f"calu rules add {rule} " in hint
+        assert other_rule not in hint
+        assert "calu's user login" in hint
+
+    await run_adapter(calu, body)
+
+
+def test_the_mode_texts_hold_for_a_switch_set_in_the_editor_and_for_a_denial() -> None:
+    """A client that takes boolean options can make a custom combination itself, and a step the
+    checkers deny is denied without a question, whatever the mode."""
+    state = modes.mode_state(modes.with_option(AutoEscalate(), "auto_escalate_commands", True))
+    described = {entry["id"]: entry["description"] for entry in state["availableModes"]}
+    assert state["currentModeId"] == modes.CUSTOM
+    assert "outside the editor" not in described[modes.CUSTOM]
+    assert described["writes"].endswith("even one the checkers approved.")
+    with pytest.raises(ValueError, match="a combination of the switches"):
+        modes.settings_for(modes.CUSTOM)
+
+
+@pytest.mark.parametrize(
+    ("seen", "asked"),
+    [
+        ([7, 0, 0], [0, 7, 7, 7]),
+        ([7, 0, 9], [0, 7, 7, 9]),
+        ([7, 0, 0, 0], [0, 7, 7, 7]),  # the third reconnect without an event is the last one
+    ],
+)
+async def test_a_connection_without_an_event_does_not_restart_the_replay(
+    monkeypatch: pytest.MonkeyPatch, seen: list[int], asked: list[int]
+) -> None:
+    """Every scripted connection closes because the adapter fell behind; `seen` is the last
+    sequence number each one received, 0 for none. The next one asks for the events after the
+    last one any connection received."""
+    from calu.acp import serve
+
+    after: list[int] = []
+
+    @asynccontextmanager
+    async def scripted(
+        *_args: Any, after_seq: int = 0, **_options: Any
+    ) -> AsyncGenerator[SimpleNamespace]:
+        after.append(after_seq)
+        if len(after) > len(seen):
+            raise OSError("the script is over")
+
+        async def request(_method: str) -> dict[str, Any]:
+            return {**IDLE, "workspace": str(WORKSPACE)}
+
+        closed = anyio.Event()
+        closed.set()
+        yield SimpleNamespace(
+            request=request,
+            closed=closed,
+            complete=True,
+            last_seq=seen[len(after) - 1],
+            fell_behind=True,
+            describe_close=lambda: "fell behind",
+        )
+
+    monkeypatch.setattr(serve, "connect", scripted)
+
+    async def silent() -> str:
+        await anyio.sleep_forever()
+        return ""
+
+    async def write(_line: str) -> None:
+        """Drop what the adapter sends to the editor."""
+
+    link = serve.Link()
+    adapter = Adapter(link, WORKSPACE)
+    with anyio.fail_after(10):
+        code = await serve.bridge("ws://x", "t", link, adapter, Peer(silent, write, adapter.handle))
+    assert code == 1
+    assert after == asked

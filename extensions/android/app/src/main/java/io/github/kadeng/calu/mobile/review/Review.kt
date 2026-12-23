@@ -39,8 +39,9 @@ data class CommitLog(val branch: String?, val uncommitted: Int, val commits: Lis
  *
  * @property oldPath Its path before the change if that was another one, else null.
  * @property status "added", "deleted", "renamed", "type" (e.g. a link became a file) or "changed".
- * @property old Names its content before the change for the bridge; null for a new file.
- * @property new Names its content after the change; null for a deleted file.
+ * @property old Names its content before the change for the bridge; null for a new file and for a submodule.
+ * @property new Names its content after the change; null for a deleted file, for a submodule,
+ *   and for an untracked file that is too large to be compared.
  * @property diff Its changed lines; [FileDiff.cut] if the bridge left some of them out.
  * @property binary True if it is no text, so that [diff] has no lines.
  * @property tooLarge True if it is too large to be compared.
@@ -77,7 +78,7 @@ interface Review {
     /** Read what the commit with the id [commit] changed; null for the uncommitted changes. */
     suspend fun change(commit: String?): Change
 
-    /** Read the diff of a file whose diff was cut, with more of its lines. */
+    /** Read the diff of a file whose diff was cut, with more of its lines. A very long one is still cut. */
     suspend fun whole(file: ReviewFile): ReviewFile
 
     /**

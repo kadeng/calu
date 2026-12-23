@@ -1,10 +1,12 @@
-"""Black-box scenario harness for Codalu using synthetic in-test projects.
+"""Black-box scenario harness for Codalu using synthetic projects.
 
-Each test gets a fresh temporary directory and runs four local ``codalu``
-worker processes (using ``CODALU`` from the environment or defaulting to
-``target/release/codalu``). Each process builds the before/after view pair via
-a different indexing path (in-memory overlay, same-mtime disk refresh, cold
-open, and restart reconstruction) and verifies that all four agree identically.
+The projects are given in the test or checked in below
+``lib/codalu/test-scenarios``. Each test gets a fresh temporary directory, and
+each comparison in it runs four local ``codalu`` worker processes (using
+``CODALU`` from the environment or defaulting to ``target/release/codalu``).
+Each process builds the before/after view pair via a different indexing path
+(in-memory overlay, same-mtime disk refresh, cold open, and restart
+reconstruction), and the harness verifies that all four agree identically.
 Only ``test_runtime.py`` and ``test_client.py`` execute fixture code; this
 harness never imports or runs fixtures.
 

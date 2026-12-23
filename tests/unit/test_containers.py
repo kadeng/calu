@@ -335,7 +335,9 @@ def scripted(
         seen.append((args, stdin))
         if args[:2] == ["docker", "inspect"]:
             if inspect is None:
-                return subprocess.CompletedProcess(args, 1, "", "No such object: mydev")
+                return subprocess.CompletedProcess(
+                    args, 1, "", "Error response from daemon: No such container: mydev"
+                )
             return subprocess.CompletedProcess(args, 0, json.dumps([inspect]), "")
         if args[-2:] == ["-c", containers.PROBE_SCRIPT]:
             return subprocess.CompletedProcess(args, 0, probe, "")

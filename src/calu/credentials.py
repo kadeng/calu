@@ -40,6 +40,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from argon2.exceptions import HashingError
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -119,6 +120,10 @@ def _derive_key(password: str | bytes | bytearray, salt: bytes, params: KdfParam
 
     Returns:
         The key.
+
+    Raises:
+        HashingError: If Argon2 refuses the salt or a cost parameter.
+        OverflowError: If a cost parameter does not fit Argon2's integers.
     """
     return hash_secret_raw(
         secret=_as_bytes(password),
@@ -233,7 +238,8 @@ def decrypt_entry(
 
     Raises:
         WrongPassword: If the password is wrong, or the entry or its name was changed.
-        CorruptStore: If the entry is not an "argon2id" entry or lacks a field.
+        CorruptStore: If the entry is not an "argon2id" entry, lacks a field, or holds a
+            value the algorithms refuse, such as a salt or nonce that is too short.
     """
     try:
         if entry["kdf"] != "argon2id":
@@ -248,11 +254,16 @@ def decrypt_entry(
         ciphertext = base64.b64decode(str(entry["ciphertext"]))
     except (KeyError, ValueError, TypeError) as exc:
         raise CorruptStore(f"{name}: {exc}") from exc
-    key = _derive_key(password, salt, params)
+    try:
+        key = _derive_key(password, salt, params)
+    except (HashingError, OverflowError) as exc:
+        raise CorruptStore(f"{name}: {exc}") from exc
     try:
         return bytearray(AESGCM(key).decrypt(nonce, ciphertext, name.encode()))
     except InvalidTag as exc:
         raise WrongPassword(name) from exc
+    except (ValueError, OverflowError) as exc:
+        raise CorruptStore(f"{name}: {exc}") from exc
 
 
 class CredentialStore:
@@ -280,14 +291,15 @@ class CredentialStore:
             The entries by name; empty if the file does not exist.
 
         Raises:
-            CorruptStore: If the file is not valid JSON or has an unknown format.
+            CorruptStore: If the file is not UTF-8 text, is not valid JSON or has an unknown
+                format.
             OSError: If the file exists but cannot be read.
         """
         if not self.path.exists():
             return {}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+        except ValueError as exc:  # UnicodeDecodeError or json.JSONDecodeError
             raise CorruptStore(f"{self.path}: {exc}") from exc
         if not isinstance(data, dict) or data.get("version") != FILE_VERSION:
             raise CorruptStore(f"{self.path}: unknown format")
@@ -447,8 +459,8 @@ class CredentialStore:
         Raises:
             UnknownCredential: If there is no entry `name`.
             WrongPassword: If the password is wrong or the entry was modified.
-            CorruptStore: If the file or the entry has an unknown format, or if an encrypted
-                entry is read without a password.
+            CorruptStore: If the file or the entry has an unknown format or is damaged, or if
+                an encrypted entry is read without a password.
             OSError: If the file cannot be read.
         """
         entries = self._read()

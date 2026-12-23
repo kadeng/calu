@@ -2,18 +2,19 @@
 
 Not every session carries everything this client has a place for. An older calu has no side
 question, no usage figures and no change of model in a running session. No session can
-withdraw a queued message or stop one subagent. Each such function is one `Capability` here,
-with the sentence the client shows while the session does not offer it. Every "not available
-from this session" text of the client comes from this table. Therefore the list of missing
-functions in the help screen and the texts in the views cannot disagree, and a protocol
-addition switches a function on in one place (`capabilities`).
+stop one subagent. Each such function is one `Capability` here, with the sentence the client
+shows while it is not available. The table also has one function that this client itself
+lacks: a session can withdraw a queued message that calu still holds (`chat.retract`), but
+this client does not send that request, so `capabilities` never reports `queue_withdraw`.
+The list of missing functions in the help screen takes its texts from this table, and a
+protocol addition switches a function on in one place (`capabilities`).
 """
 
 from dataclasses import dataclass
 from typing import Any
 
 NOT_AVAILABLE = "not available from this session"
-"""The phrase every such text starts with."""
+"""How the text starts when it is the session that lacks the function."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability(
         "queue_withdraw",
         "Withdraw or edit a queued message",
-        f"{NOT_AVAILABLE}: a sent message cannot be withdrawn",
+        "this client cannot withdraw a queued message",
     ),
     Capability(
         "stop_subagent",

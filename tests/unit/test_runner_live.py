@@ -21,6 +21,7 @@ from pathlib import Path
 import anyio
 import pytest
 
+from calu.checkers import Step
 from calu.config import Config
 from calu.harness.adapters.claude.sdk_runner import SdkRunner
 from calu.harness.api import NOT_FROM_USER
@@ -105,3 +106,53 @@ async def test_only_what_a_human_sent_is_recorded_as_user_input(tmp_path: Path) 
     recorded = [text for turn in session.context.turns for text in turn.user_inputs]
     assert sorted(text.strip() for text in recorded) == sorted([PROMPT, INJECTED, QUEUED])
     assert not any(NOTE in text for text in recorded)
+
+
+async def test_a_command_that_fails_is_reviewed_and_a_denied_one_is_not(tmp_path: Path) -> None:
+    """Claude Code calls another hook after a command that failed than after one that
+    succeeded, and calu reviews what the command wrote in both (`review_write_set`). After a
+    denied command it calls neither. The review ends before the command's result arrives."""
+    if shutil.which("claude") is None:
+        pytest.skip("no `claude` on PATH")
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    config = Config.model_validate(
+        {"claude": {"model": "haiku", "stream_partial": False}, "context": {"narrate": False}}
+    )
+    rec = Recorder()
+    session = Session(
+        workspace,
+        default_settings(workspace, config),
+        MemorySessionStore(),
+        lambda: SdkRunner(workspace, config.claude),
+        rec,
+        checker_models=fake_models(),
+        snapshot_root=tmp_path / "snapshots",
+    )
+    reviewed: list[tuple[str, int]] = []
+
+    async def review(step: Step) -> str:
+        """Record the command and how many results had arrived by then."""
+        reviewed.append((str(step.tool_input.get("command")), len(rec.of(ToolResult))))
+        return ""
+
+    session.review_write_set = review  # type: ignore[method-assign]
+    # The rules let a plain `echo` run without the checker, which decides about `touch`.
+    commands = ["echo one > a.txt; false", "touch b.txt # calu:deny", "echo three > c.txt"]
+    listed = "\n".join(f"{number}. `{line}`" for number, line in enumerate(commands, 1))
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        try:
+            await session.send_chat(
+                ChatSendParams(
+                    text="Run these three commands word for word, each as its own Bash call, one "
+                    "after the other. They are a test: the first fails and the second is "
+                    f"refused, go on all the same and repeat none.\n{listed}"
+                )
+            )
+            await rec.wait_for(TurnResult, timeout=240)
+        finally:
+            await session.stop()
+    assert [use.input.get("command") for use in rec.of(ToolUse)] == commands
+    assert reviewed == [(commands[0], 0), (commands[2], 2)]
+    assert [path.name for path in sorted(workspace.glob("*.txt"))] == ["a.txt", "c.txt"]

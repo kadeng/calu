@@ -1,7 +1,9 @@
 """Compare Python programs where a caller and a callback live in different units.
 
-Each test compiles the fixture strings for syntax, then uses Scenario to write
-a temporary checkout and run local codalu workers. The programs don't run.
+The programs are source strings in the test or checked-in projects below
+``lib/codalu/test-scenarios/python``. The helpers ``edit`` and ``edit_scenario``
+compile them to check their syntax; ``compare_scenario`` does not. Scenario then
+writes a temporary checkout and runs local codalu workers. The programs don't run.
 """
 
 from scenario import Scenario, load_scenario, load_scenario_pair
@@ -899,3 +901,120 @@ def completions(prefix: str) -> list[str]:
         sites = result.sites("commands.Command.name", owner="commands.completions")
         self.assertEqual(len(sites), 2)
         self.assertEqual([s["answer"] for s in sites], ["reaches", "reaches"])
+
+    def test_conditional_definitions_keep_their_own_type_parameter_bounds(self):
+        """Two definitions of one name with different bounds do not overwrite each other's bound."""
+        r = self.edit_scenario(
+            "python/conditional_type_parameters", "shapes.Circle.draw", "shapes.Square.draw"
+        )
+        for old in (True, False):
+            for target, reached, other in (
+                ("shapes.Circle.draw", "", "#2"),
+                ("shapes.Square.draw", "#2", ""),
+            ):
+                # The edit swaps the two bounds of `redirected`.
+                swapped = (reached, other) if old else (other, reached)
+                self.assert_calls(
+                    r,
+                    target,
+                    [
+                        (f"app.show{reached}", "reaches"),
+                        (f"app.show{other}", "ruled_out"),
+                        (f"app.Frame{reached}.show", "reaches"),
+                        (f"app.Frame{other}.show", "ruled_out"),
+                        (f"app.redirected{swapped[0]}", "reaches"),
+                        (f"app.redirected{swapped[1]}", "ruled_out"),
+                    ],
+                    old=old,
+                )
+
+    def test_augmented_assignment_taints_a_literal_start_value(self):
+        """`total = 0; total += Money()` may be a Money, while an annotated total stays typed."""
+        r = self.edit_scenario("python/augmented_literal_start", "money.Money.fmt")
+        self.assert_calls(
+            r,
+            "money.Money.fmt",
+            [
+                ("app.number", "unknown"),
+                ("app.text", "unknown"),
+                ("app.Ledger.show", "unknown"),
+                ("app.annotated", "ruled_out"),
+                ("app.parameter", "ruled_out"),
+                ("app.not_augmented", "ruled_out"),
+            ],
+        )
+
+    def test_external_attribute_cast_and_annotation_keep_the_class_type_possible(self):
+        """A claimed type in a conditional `b.item = ...` does not replace the class's own type."""
+        r = self.edit_scenario("python/external_attribute_claims", "shapes.Square.draw")
+        self.assert_calls(
+            r,
+            "shapes.Square.draw",
+            [
+                ("app.cast_write", "unknown"),
+                ("app.aliased_cast_write", "unknown"),
+                ("app.annotated_write", "unknown"),
+                ("app.annotated_call_write", "unknown"),
+                ("app.Own.show", "ruled_out"),
+                ("app.Own.show", "ruled_out"),
+                ("app.local_cast", "ruled_out"),
+            ],
+        )
+
+    def test_quoted_field_annotations_reach_nested_model_classes(self):
+        """Quoted generics, unions and dotted names are read. Strings that are values are not."""
+        r = self.edit_scenario(
+            "python/quoted_field_annotations",
+            "models.Inner",
+            gaps={"joined.py": "escaped or concatenated Python annotation at line 5"},
+        )
+        sites = [s for s in r.sites("models.Inner") if s["kind"] != "import"]
+        self.assertCountEqual(
+            [(s.get("on_definition"), s["answer"]) for s in sites if s["kind"] == "reference"],
+            [
+                (f"app.{name}", "reaches")
+                for name in (
+                    "Bare",
+                    "Generic",
+                    "Optional",
+                    "Dotted",
+                    "Aliased",
+                    "Nested",
+                    "Multiline",
+                    "Padded",
+                )
+            ],
+        )
+        source = (self.root / "app.py").read_text()
+        self.assertEqual(
+            {source[s["start"] : s["end"]] for s in sites if s["kind"] == "reference"},
+            {"Inner", "models.Inner", "Renamed"},
+        )
+
+    def test_accessors_added_to_an_inherited_property(self):
+        """`@x.setter` and `@x.deleter` extend a property that began as `@Base.x.<accessor>`."""
+        r = self.compare_scenario(
+            "python/accessors_added_to_an_inherited_property",
+            ["base.A.x", "app.B.x#2", "app.C.x", "app.C.x#2", "app.C.x#3"],
+            outline=["app.py"],
+        )
+        self.assertEqual(
+            {
+                u["name"]: u["kind"]
+                for u in r.outlines["app.py"]["units"]
+                if u["name"][:2] in {"B.", "C.", "D.", "E."}
+            },
+            {
+                "B.x": "set",
+                "B.x#2": "delete",
+                "C.x": "get",
+                "C.x#2": "set",
+                "C.x#3": "delete",
+                "D.x": "get",
+                "E.y": "method",
+            },
+        )
+        self.assertEqual(r.answers("app.C.x#2", answer="reaches"), {"app.write": "reaches"})
+        self.assertEqual(r.answers("app.B.x#2", answer="reaches"), {"app.remove": "reaches"})
+        self.assertEqual(r.answers("app.C.x", answer="reaches"), {"app.read": "reaches"})
+        self.assertEqual(r.obligations(), {("app.C.x", "base.A.x"), ("app.D.x", "base.A.x")})

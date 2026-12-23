@@ -158,6 +158,8 @@ class HerdView:
 
         Side effect: the waiting session is notified and goes on, or drops the step. The
         decision is recorded with the bridge's OS user and host as the one who decided.
+        "cancel" is no decision: it is recorded without them, and the session is not
+        notified but notices it with its next poll and drops the step.
 
         Args:
             params: `id` (the escalation), `decision` (one of `DECISIONS`), `note` (text for
@@ -195,6 +197,9 @@ class HerdView:
 
     async def _sessions(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.herd.sessions`: the sessions of every host.
+
+        Side effect: closes the open escalations of sessions that are gone first
+        (`calu.herd.sessions`).
 
         Args:
             params: `all`: true adds the newest `RECENT_ENDED` ended sessions.
@@ -311,10 +316,11 @@ class HerdView:
         change. A round that cannot read the database (no login yet, the database away) is
         skipped and tried again.
 
-        Side effects: reads the database; sends `ide.herd.changed {waiting, new}`:
-        `waiting` holds the open escalations as `escalation_json` with `rendered` set to ""
-        (the client asks `ide.herd.waiting` for the steps), `new` the ids that were not open
-        at the last message.
+        Side effects: each round reads the open escalations, which first closes those of
+        sessions that are gone (`calu.herd.escalations`); sends `ide.herd.changed {waiting,
+        new}`: `waiting` holds the open escalations as `escalation_json` with `rendered` set
+        to "" (the client asks `ide.herd.waiting` for the steps), `new` the ids that were not
+        open at the last message.
 
         Args:
             scope: Cancelling it ends the watch.

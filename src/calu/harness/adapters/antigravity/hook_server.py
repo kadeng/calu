@@ -1,8 +1,9 @@
 """Async Unix-socket server that the hook command of one Antigravity session calls.
 
 The command is `calu.harness.adapters.antigravity.hook`. This server binds a private mode-0600
-Unix stream socket inside a mode-0700 directory (short path under `/tmp` or a caller-chosen
-directory to stay well within Linux's 108-byte `sun_path` limit). It authenticates every
+Unix stream socket inside a mode-0700 directory: a new one in the system's temporary directory
+(`TMPDIR`, by default `/tmp`), or one the caller chose. Linux limits the socket's path to 108
+bytes, so binding fails below a very long `TMPDIR`. The server authenticates every
 connection with a per-session random bearer token, dispatches each parsed hook payload to an
 async handler, and cancels an in-flight handler immediately if `agy` kills the command (closing
 the socket before the answer is written).
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-from anyio import ClosedResourceError, EndOfStream
+from anyio import BrokenResourceError, ClosedResourceError, EndOfStream
 from anyio.abc import ByteStream
 
 from calu.harness.adapters.antigravity.hook import SOCKET_ENV, TOKEN_ENV
@@ -33,24 +34,28 @@ HookHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 """Async handler taking one parsed `agy` hook payload and returning the JSON answer object."""
 
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
-"""Upper bound on a single hook request line (16 MiB)."""
+"""Size limit of one hook request line (16 MiB), checked between chunks (`_read_json_line`)."""
 
 
 async def _read_json_line(stream: ByteStream) -> tuple[bytes | None, bytes]:
-    """Read one newline-terminated line from `stream` without consuming past the newline.
+    """Read one newline-terminated line from `stream`, in chunks of up to 64 KiB.
+
+    Bytes after the newline in the same chunk are taken off the stream too, and returned.
 
     Args:
         stream: Connected Unix stream.
 
     Returns:
-        `(line_without_newline, trailing_bytes)` or `(None, b"")` on EOF before a newline or
-        if the line exceeds `MAX_REQUEST_BYTES`.
+        `(line_without_newline, trailing_bytes)` or `(None, b"")` if the connection ends or
+        breaks before a newline, or if the line exceeds `MAX_REQUEST_BYTES`. The limit is
+        checked before each chunk, so a line that exceeds it by less than one chunk may still
+        be returned.
     """
     buf = bytearray()
     while len(buf) <= MAX_REQUEST_BYTES:
         try:
             chunk = await stream.receive(65536)
-        except EndOfStream, ClosedResourceError, OSError:
+        except EndOfStream, BrokenResourceError, ClosedResourceError, OSError:
             return None, b""
         if not chunk:
             return None, b""
@@ -161,6 +166,11 @@ class HookServer:
     async def _handle_connection(self, stream: ByteStream) -> None:
         """Read one hook request, run the handler (cancelling on EOF), and write the answer.
 
+        A malformed request or a wrong token closes the connection without an answer. A handler
+        that raises is logged and answered with `force_ask` for `PreToolUse`, so that `agy` asks
+        calu over ACP, and with `{}` for every other event. A client that is gone, at whatever
+        point, ends only its own connection.
+
         Args:
             stream: Accepted client stream of a hook command.
         """
@@ -194,12 +204,12 @@ class HookServer:
                             chunk = await stream.receive(1)
                             if not chunk:
                                 break
-                    except EndOfStream, ClosedResourceError, OSError:
+                    except EndOfStream, BrokenResourceError, ClosedResourceError, OSError:
                         pass
                     tg.cancel_scope.cancel()
 
                 async def run_handler() -> None:
-                    """Run the hook handler and stop the EOF watcher when done."""
+                    """Store the handler's answer, or the one for a failure; stop the watcher."""
                     try:
                         result = await self._handler(payload)
                         answer_box.append(result if isinstance(result, dict) else {})
@@ -222,5 +232,5 @@ class HookServer:
             reply = (json.dumps(answer_box[0], ensure_ascii=False) + "\n").encode("utf-8")
             try:
                 await stream.send(reply)
-            except ClosedResourceError, BrokenPipeError, OSError:
+            except BrokenResourceError, ClosedResourceError, OSError:
                 pass

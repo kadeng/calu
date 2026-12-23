@@ -12,9 +12,10 @@ tree that `git add` and `git write-tree` make from the working files, with an in
 directory of its own in a temporary directory. The repository's own index, objects and files are not
 written to. Files git ignores are left out.
 
-A file's diff is made from its two contents by object id and not by path. So no entry of a
-`.gitattributes` file can hide a change, one diff has exactly one section, and a comment on a line
-later finds the same two contents again.
+A file's diff is made from its two contents by object id and not by path, and a content that git
+calls binary only because of an attribute is compared as text. So no entry of a `.gitattributes`
+file can hide a change, one diff has exactly one section, and a comment on a line later finds the
+same two contents again.
 """
 
 import os
@@ -35,14 +36,15 @@ MAX_FILE_LINES = 1_500
 """The most lines of one file's diff in the answer that holds all files."""
 
 MAX_LINES = 15_000
-"""The most lines of all diffs in one answer; later files are listed without their lines."""
+"""The most lines of all diffs in one answer. A file whose lines do not fit into what the files
+before it left is listed without them."""
 
 MAX_LINE_CHARS = 2_000
 """The most characters of a line that a diff shows."""
 
 MAX_BLOB_BYTES = 2_000_000
-"""The largest file content that is compared, commented on or put into a snapshot when git does not
-track the file."""
+"""The largest file content that `GitChanges.changed` compares, that is commented on, or that is put
+into a snapshot when git does not track the file."""
 
 MAX_UNTRACKED = 5_000
 """The most untracked files a snapshot takes in."""
@@ -115,7 +117,10 @@ class FileDiff:
     removed: int = 0
     """Removed lines, counted in the same way."""
     binary: bool = False
-    """git takes one of the contents for binary; there are no hunks then."""
+    """There are no hunks because the file is binary. For an added or a deleted file: its content
+    is binary by `_is_binary`. For a changed file: git reports the diff as binary, and
+    `_is_binary` holds for one of the two contents. With an attribute such as `* diff` git
+    compares binary contents as text; then this is False and there are hunks."""
     cut: bool = False
     """`hunks` lack lines at the end."""
 
@@ -197,7 +202,12 @@ class GitChanges:
         top = self.top()
         branch = os.fsdecode(self._git(["symbolic-ref", "--short", "-q", "HEAD"], (0, 1))).strip()
         status = ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames"]
-        changed = [entry for entry in self._git(status, cwd=top).split(b"\0") if entry]
+        # Records that start with "# " are headers; `status.showStash` adds one.
+        changed = [
+            entry
+            for entry in self._git(status, cwd=top).split(b"\0")
+            if entry and not entry.startswith(b"# ")
+        ]
         commits: list[Commit] = []
         if self._head() is not None:
             output = self._git(
@@ -249,7 +259,7 @@ class GitChanges:
         return Changes(tuple(shown), max(0, len(files) - MAX_FILES))
 
     def file_diff(self, old: str | None, new: str | None, max_lines: int = MAX_LINES) -> FileDiff:
-        """Compare two contents.
+        """Compare two contents of any size; `MAX_BLOB_BYTES` is not checked here.
 
         Args:
             old: The object id of the old content; None for an empty one.
@@ -268,7 +278,13 @@ class GitChanges:
             content = self._git(["cat-file", "blob", ids[0]]) if ids else b""
             return _whole(content, "-" if new is None else "+", max_lines)
         options = ["--no-color", "--no-ext-diff", "--no-textconv", f"--unified={CONTEXT_LINES}"]
-        return _parse(self._git(["diff", *options, *ids, "--"]), max_lines)
+        diff = _parse(self._git(["diff", *options, *ids, "--"]), max_lines)
+        if diff.binary and not any(
+            _is_binary(self._git(["cat-file", "blob", blob])) for blob in ids
+        ):
+            # An attribute for every path (`* -diff`) also applies to an object id.
+            diff = _parse(self._git(["diff", "--text", *options, *ids, "--"]), max_lines)
+        return diff
 
     def content(self, blob: str | None) -> str:
         """Read one content.
@@ -543,6 +559,18 @@ def _object_id(text: str) -> str:
     return text
 
 
+def _is_binary(content: bytes) -> bool:
+    """Tell whether a content is binary by git's own rule for a file without attributes.
+
+    Args:
+        content: The content.
+
+    Returns:
+        True if one of its first `BINARY_PROBE` bytes is a NUL byte.
+    """
+    return b"\0" in content[:BINARY_PROBE]
+
+
 def _whole(content: bytes, sign: str, max_lines: int) -> FileDiff:
     """Make the diff of an added or a deleted file, in which every line changed.
 
@@ -554,7 +582,7 @@ def _whole(content: bytes, sign: str, max_lines: int) -> FileDiff:
     Returns:
         The diff. A content with a NUL byte near its beginning is binary, as for git.
     """
-    if b"\0" in content[:BINARY_PROBE]:
+    if _is_binary(content):
         return FileDiff(binary=True)
     lines = content.split(b"\n")
     if not lines[-1]:
@@ -588,14 +616,16 @@ def _parse(output: bytes, max_lines: int) -> FileDiff:
     starts: tuple[int, int] | None = None
     kept = added = removed = 0
     binary = cut = False
-    for raw in output.split(b"\n"):
+    for raw in output.removesuffix(b"\n").split(b"\n"):
         if head := HUNK.match(raw):
             if starts:
                 hunks.append(Hunk(*starts, tuple(lines)))
             starts, lines = (int(head[1]), int(head[2])), []
         elif starts is None:
             binary = binary or raw.startswith(b"Binary files ")
-        elif raw[:1] in (b" ", b"+", b"-"):
+        elif not raw or raw[:1] in (b" ", b"+", b"-"):
+            # With `diff.suppressBlankEmpty` git writes a blank context line without its space.
+            raw = raw or b" "
             added += raw[:1] == b"+"
             removed += raw[:1] == b"-"
             if kept < max_lines:

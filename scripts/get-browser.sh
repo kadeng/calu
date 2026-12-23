@@ -8,7 +8,9 @@
 #
 # Side effects: Playwright downloads its browser and apt downloads the two packages over the
 # network. The cache directory (CALU_BROWSER_LIBS, default ~/.cache/calu-browser-libs) is
-# removed and built again on every run.
+# removed and built again on every run. `uv run` creates or syncs calu's virtual environment in
+# UV_PROJECT_ENVIRONMENT (default ~/.cache/calu-venv, not the checkout's .venv) and downloads the
+# packages it lacks.
 #
 #     scripts/get-browser.sh && uv run pytest -m browser
 #

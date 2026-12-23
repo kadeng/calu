@@ -1,11 +1,15 @@
 """Changing projects, configuration, checker definitions and rules in the database."""
 
+import re
+from collections.abc import AsyncGenerator
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
 
 from calu import admin
+from calu.config import CheckerConfig, changeset_limits
 from calu.db import Db, connect
 from calu.defaults.instructions import (
     compose_instructions,
@@ -31,6 +35,44 @@ async def prepared(db_url: str) -> tuple[Db, psycopg.AsyncConnection]:
     conn = await connect(db_url)
     await setup(conn, db_url, "test:model")
     return Db(conn), conn
+
+
+DENY = "claude.sandbox.deny_read"
+
+
+@pytest.fixture
+async def demo(db_url: str) -> AsyncGenerator[Db]:
+    """Give a database with the project "demo", no rules and no settings of its own."""
+    db, conn = await prepared(db_url)
+    await admin.add_project(db, "demo", None, "none")
+    await conn.execute("DELETE FROM rules")
+    await conn.execute("DELETE FROM config")
+    yield db
+    await conn.close()
+
+
+def deny_list(stored: dict[str, Any]) -> list[str]:
+    """Return the stored list of `DENY`."""
+    return stored["claude"]["sandbox"]["deny_read"]
+
+
+async def store_rule(db: Db, rule_list: str, pattern: str) -> int:
+    """Store a global rule as an earlier version did, without the checks of `add_rule`.
+
+    Args:
+        db: The database.
+        rule_list: The list.
+        pattern: The pattern.
+
+    Returns:
+        The rule's id.
+    """
+    row = await db.one(
+        "INSERT INTO rules (list, pattern, position) VALUES (%s, %s, 0) RETURNING id",
+        (rule_list, pattern),
+    )
+    assert row is not None
+    return int(row[0])
 
 
 async def test_projects_are_registered_and_listed(db_url: str) -> None:
@@ -582,3 +624,92 @@ async def test_switching_human_diffs_on_offers_the_traces_only_while_they_are_of
         assert await admin.enable_offer(db, "human_diffs.enabled", True, "demo") is not None
     finally:
         await conn.close()
+
+
+async def test_an_entry_added_for_a_project_keeps_the_global_entries(demo: Db) -> None:
+    everywhere, _ = await admin.add_to_setting(demo, DENY, "/srv/keys")
+    # An entry the global list has already is not copied into the project.
+    assert await admin.add_to_setting(demo, DENY, "/srv/keys", project="demo") == ({}, False)
+    mine, added = await admin.add_to_setting(demo, DENY, "/x", project="demo")
+    assert added
+    assert deny_list(mine) == [*deny_list(everywhere), "/x"]
+    # Only the project's scope is written, and only this setting goes into it.
+    assert await admin.settings(demo) == everywhere
+    assert mine == {"claude": {"sandbox": {"deny_read": deny_list(mine)}}}
+
+
+async def test_a_project_removes_an_entry_of_the_global_list_for_itself(demo: Db) -> None:
+    await admin.set_setting(demo, DENY, ["/a", "/b"])
+    assert deny_list(await admin.remove_from_setting(demo, DENY, "/a", project="demo")) == ["/b"]
+    assert deny_list(await admin.settings(demo)) == ["/a", "/b"]
+    # Now the project has a list of its own, and that is the one that changes.
+    mine, _ = await admin.add_to_setting(demo, DENY, "/own", project="demo")
+    assert deny_list(mine) == ["/b", "/own"]
+    with pytest.raises(admin.AdminError, match="is not in"):
+        await admin.remove_from_setting(demo, DENY, "/a", project="demo")
+
+
+async def test_a_setting_that_does_not_exist_is_refused(demo: Db) -> None:
+    for key, value, named in (
+        ("claude.modle", "opus", "claude.modle"),
+        ("honestly", {"mode": "track"}, "honestly"),
+        ("claude", {"sandbox": {"deny_reed": ["/x"]}}, "claude.sandbox.deny_reed"),
+        ("claude", {"sandbox.deny_read": ["/x"]}, "claude.sandbox.deny_read"),
+    ):
+        with pytest.raises(admin.AdminError, match=f"has no {re.escape(named)}$"):
+            await admin.set_setting(demo, key, value)
+    assert await admin.settings(demo) == {}
+    # The keys of a mapping are free.
+    await admin.set_setting(demo, "tool_routes.WebFetch", "command")
+    stored = await admin.set_setting(demo, "tool_routes", {"mcp.x": "edit"})
+    assert stored == {"tool_routes": {"WebFetch": "command", "mcp.x": "edit"}}
+
+
+async def test_a_pattern_over_several_lines_is_refused(demo: Db) -> None:
+    for pattern in ("^a\nb", "(?x) ^sudo # never\n | ^su", "a\\\\\nb"):
+        with pytest.raises(admin.AdminError, match="line break"):
+            await admin.add_rule(demo, "command-deny", pattern)
+    assert await admin.rules(demo) == []
+    # The web interface stores a command of several lines this way.
+    stored = await admin.add_rule(demo, "command-deny", re.escape("a\nb"))
+    assert stored.pattern == "a\\\nb"
+
+
+async def test_a_list_with_a_stored_line_break_is_not_edited(demo: Db) -> None:
+    """Earlier versions stored such a pattern; `add_rule` refuses it now."""
+    broken = await store_rule(demo, "command-allow", "(?x)\n^git\\ status$\n | ^git\\ log$\n")
+    await store_rule(demo, "command-allow", "^ls$")
+    before = await admin.rules(demo, None, "command-allow")
+    with pytest.raises(admin.AdminError, match=f"calu rules remove {broken}"):
+        admin.render_rule_list(before, "command-allow", "global")
+    # The settings page still shows the list, one line per rule, but does not store a change.
+    text = admin.rule_list_text(before)
+    assert len(text.splitlines()) == 2
+    for edited in (text.replace("^ls$", "^ls -l$"), ""):
+        with pytest.raises(admin.AdminError, match=f"calu rules remove {broken}"):
+            await admin.replace_rule_list(demo, "command-allow", edited)
+    assert await admin.rules(demo, None, "command-allow") == before
+    # Another list can be edited, a project's too, and this one once the rule is switched off.
+    assert await admin.replace_rule_list(demo, "command-deny", "^su$\n") == (0, 1)
+    assert await admin.replace_rule_list(demo, "command-allow", "^x$\n", "demo") == (0, 1)
+    await demo.execute("UPDATE rules SET enabled = false WHERE id = %s", (broken,))
+    assert await admin.replace_rule_list(demo, "command-allow", "^ls -l$\n") == (1, 1)
+
+
+async def test_a_second_changeset_checker_gets_the_limits_of_a_whole_change(demo: Db) -> None:
+    limits = changeset_limits()
+    made = await admin.set_checker(demo, "my-review", "# Review", route="changeset")
+    assert made.route == "changeset"
+    assert (made.request_limit, made.output_tokens_limit, made.max_tokens) == (
+        limits.request_limit,
+        limits.output_tokens_limit,
+        limits.max_tokens,
+    )
+    # A limit that is given wins; a checker of single steps keeps the smaller limits.
+    given = await admin.set_checker(demo, "short", "# R", route="changeset", request_limit=3)
+    assert (given.request_limit, given.max_tokens) == (3, limits.max_tokens)
+    step = await admin.set_checker(demo, "extra", "# R", route="edit")
+    assert (step.request_limit, step.max_tokens) == (
+        CheckerConfig().request_limit,
+        CheckerConfig().max_tokens,
+    )

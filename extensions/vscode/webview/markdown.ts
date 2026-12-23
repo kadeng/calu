@@ -80,7 +80,8 @@ export type FileResolver = (text: string) => { path: string; line?: number } | u
  *
  * @param text Markdown source (untrusted).
  * @param cls Class attribute of the div.
- * @param resolveFile Lookup of known files (see `lookupFile`); omit to leave code spans alone.
+ * @param resolveFile Lookup of known files (see `lookupFile`). Without it no file is known: a code
+ *   span becomes a link only if it is a source reference.
  * @returns The div with the rendered (escaped) HTML.
  */
 export function markdown(text: string, cls: string, resolveFile?: FileResolver): HTMLElement {
@@ -107,7 +108,9 @@ export function markdown(text: string, cls: string, resolveFile?: FileResolver):
 
 /**
  * Replace every link to a local file (`data-file`), in place: by a link that opens the file if
- * it is a known one, else by the link's content, with the path as tooltip.
+ * it is a known one, else by a span with the link's content and the path as tooltip. The class
+ * `unknown-file` of that span keeps `linkFiles` and `linkSourceRefs` from making a link of its
+ * text, which would open another file of that name.
  *
  * @param root The rendered Markdown.
  * @param resolveFile Lookup of known files; without it no file is known.
@@ -117,7 +120,7 @@ function linkFileUrls(root: HTMLElement, resolveFile?: FileResolver): void {
   for (const a of [...root.querySelectorAll<HTMLElement>('a[data-file]')]) {
     const path = a.dataset.file ?? '';
     const file = resolveFile?.(path);
-    const shownAs = file ? openFileLink(file) : el('span', '', undefined, { title: path });
+    const shownAs = file ? openFileLink(file) : el('span', 'unknown-file', undefined, { title: path });
     shownAs.append(...a.childNodes);
     a.replaceWith(shownAs);
   }
@@ -143,16 +146,16 @@ function openFileLink(file: { path: string; line?: number }): HTMLElement {
 /**
  * Turn source references (`src/app.py:12`, `docs/x.md`; see `sourceRefs.ts`) into links, in
  * place: in plain text, and an inline `code` span whose whole text is one reference. Text
- * inside a link or a code block is left alone. A link's `href` is the path with ":<line>";
- * the click handler of `main.ts` sends it as `openLink`, and the host opens it only inside
- * the workspace folder.
+ * inside a link, a code block or an `unknown-file` span (`linkFileUrls`) is left alone. A
+ * link's `href` is the path with ":<line>"; the click handler of `main.ts` sends it as
+ * `openLink`, and the host opens it only inside the workspace folder.
  *
  * @param root The rendered Markdown.
  * @returns Nothing.
  */
 export function linkSourceRefs(root: HTMLElement): void {
   for (const code of [...root.querySelectorAll('code')]) {
-    if (code.closest('pre, a')) continue;
+    if (code.closest('pre, a, .unknown-file')) continue;
     const text = code.textContent ?? '';
     const [ref] = findSourceRefs(text);
     if (!ref || ref.start !== 0 || ref.end !== text.length) continue;
@@ -163,7 +166,7 @@ export function linkSourceRefs(root: HTMLElement): void {
   const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const texts: Text[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!(node.parentElement?.closest('a, pre, code'))) texts.push(node as Text);
+    if (!(node.parentElement?.closest('a, pre, code, .unknown-file'))) texts.push(node as Text);
   }
   for (const node of texts) {
     const text = node.data;
@@ -195,7 +198,9 @@ function sourceLink(href: string): HTMLAnchorElement {
 }
 
 /**
- * Turn inline code spans that name a known file into file links (in place).
+ * Turn inline code spans that name a known file into file links (in place). A span inside a link,
+ * a code block or an `unknown-file` span (`linkFileUrls`) is left alone, and so is one with white
+ * space or more than 300 characters, even if it names a known file.
  *
  * @param root The rendered Markdown.
  * @param resolveFile Lookup of known files.
@@ -203,7 +208,7 @@ function sourceLink(href: string): HTMLAnchorElement {
  */
 function linkFiles(root: HTMLElement, resolveFile: FileResolver): void {
   for (const code of [...root.querySelectorAll('code')]) {
-    if (code.closest('pre, a')) continue;
+    if (code.closest('pre, a, .unknown-file')) continue;
     const text = code.textContent ?? '';
     if (text.length > 300 || /\s/.test(text)) continue;
     const file = resolveFile(text);

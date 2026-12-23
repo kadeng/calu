@@ -42,7 +42,7 @@ uv run --with pyinstaller pyinstaller --onefile --name calu \
 binary="$out/calu"
 echo "--- built $binary ($(du -h "$binary" | cut -f1))"
 
-# It has to run, not just link: these three cover the entry point, the protocol models and the
+# It has to run, not just link: these commands cover the entry point, the protocol models and the
 # package data that `calu doctor` and the schema export read.
 "$binary" --version
 "$binary" protocol --out "$work/schema.json"
@@ -58,8 +58,17 @@ if count < 40:
 print(f"--- the binary wrote a protocol schema with {count} definitions")
 PY
 # `calu doctor` exits non-zero when something a session needs is missing, which is correct on a
-# build machine, so only its own failure modes matter here.
-if ! "$binary" doctor >/dev/null 2>&1; then
+# build machine. It then ends with the error line below (`cmd_doctor` in src/calu/cli.py). Any
+# other failure, such as package data that is not in the binary, fails the build.
+status=0
+"$binary" doctor >"$work/doctor.txt" 2>&1 || status=$?
+if [ "$status" -ne 0 ]; then
+    missing="calu: something a session cannot run without is missing (see above)"
+    if ! grep -qxF "$missing" "$work/doctor.txt"; then
+        cat "$work/doctor.txt" >&2
+        echo "error: calu doctor failed in the binary (exit code $status)" >&2
+        exit 1
+    fi
     echo "--- calu doctor ran and reported something missing (expected on a build machine)"
 fi
 echo "--- the binary runs"

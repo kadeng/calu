@@ -45,6 +45,8 @@ class Capabilities:
     partial_text: bool = False
     thinking: bool = False
     foreign_conversations: bool = False
+    """Whether the harness also runs without calu and keeps those conversations, so that one
+    calu has no record of was started outside calu."""
     code_questions: bool = False
     own_sandbox: bool = False
     slash_commands: tuple[str, ...] = ()

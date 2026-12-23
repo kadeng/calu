@@ -959,3 +959,42 @@ async def test_an_upload_during_a_command_is_not_counted_as_the_commands_write(
     assert not recorded[0]["overlapping"]
     assert not (project / "by-command.txt").exists(), "the refused change was undone"
     assert (project / "by-user.txt").read_bytes() == b"typed\n", "the user's file was not"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every directory")
+@pytest.mark.parametrize("with_git", [True, False])
+async def test_files_in_a_directory_that_became_unreadable_are_not_reported_as_deleted(
+    project: Path, store: CredentialStore, with_git: bool
+):
+    locked = project / "locked"
+    locked.mkdir()
+    for name in ("kept.txt", "edited.txt", "removed.txt"):
+        (locked / name).write_bytes(name.encode())
+    (project / "deleted.txt").write_bytes(b"deleted")
+    new = project.parent / "new.txt"
+    new.write_bytes(b"new")
+    if with_git:
+        git(project, "init", "-q", "-b", "main")
+        git(project, "add", ".")
+        git(project, "commit", "-q", "-m", "first")
+    async with bridged(project, store, **FAST) as editor:
+        await editor.request("ide.fs.subscribe")
+        locked.chmod(0)
+        try:
+            (project / "deleted.txt").unlink()
+            assert (await wait_change(editor, "deleted.txt"))["deleted"] is True
+            await anyio.sleep(0.3)  # several scans later
+            assert {c["path"] for c in changes(editor)} == {"deleted.txt"}
+        finally:
+            locked.chmod(0o755)
+        # What happened to the files is reported once they can be looked at again.
+        (locked / "removed.txt").unlink()
+        new.replace(locked / "edited.txt")  # in one step: no scan sees half a file
+        assert (await wait_change(editor, "locked/removed.txt"))["deleted"] is True
+        assert (await wait_change(editor, "locked/edited.txt"))["after_sha256"] == sha(b"new")
+        await anyio.sleep(0.3)
+        assert sorted(c["path"] for c in changes(editor)) == [
+            "deleted.txt",
+            "locked/edited.txt",
+            "locked/removed.txt",
+        ]

@@ -51,6 +51,9 @@ class Pause:
         self._until: datetime | None = None
         """The same end as a wall-clock time, for the clients."""
         self._released = anyio.Event()
+        """Set when the pause ends; a pause that begins gets a new one."""
+        self._changed = anyio.Event()
+        """Set, and replaced by a new one, when the pause ends or its time starts again."""
 
     def remaining(self) -> float:
         """Return the seconds the pause still lasts.
@@ -75,7 +78,8 @@ class Pause:
     async def start(self, seconds: float, client: str) -> PauseInfo:
         """Pause the session for `seconds`, or start the time again if it is paused.
 
-        Side effects: emits `pause.changed` and a `log` line.
+        Side effects: the calls already held wait until the new end; emits `pause.changed` and
+        a `log` line.
 
         Args:
             seconds: How long the pause lasts at most; must be positive.
@@ -88,6 +92,7 @@ class Pause:
             self._released = anyio.Event()
         self._ends = anyio.current_time() + seconds
         self._until = datetime.fromtimestamp(time.time() + seconds, UTC)
+        self._wake()
         info = PauseInfo(paused=True, until=self._until)
         await self._emit(PauseChanged(paused=True, until=self._until, client=client))
         await self._emit(
@@ -119,6 +124,7 @@ class Pause:
         was = self._ends is not None
         self._ends = self._until = None
         self._released.set()
+        self._wake()
         await self._emit(PauseChanged(paused=False, until=None, client=client))
         if was:
             await self._emit(
@@ -126,13 +132,19 @@ class Pause:
             )
         return PauseInfo()
 
+    def _wake(self) -> None:
+        """Let every held call look at the pause again."""
+        self._changed.set()
+        self._changed = anyio.Event()
+
     async def wait(self, step: Step, limit_s: float) -> None:
         """Hold an approved call while the session is paused.
 
         Returns at once when the session is not paused. Otherwise waits until the pause ends
-        (`end`), its time is up, or `limit_s` passed (the hook's time); a cancellation ends
-        the wait at once. A pause whose time ran out is ended here (`end` with "the time is
-        up"), so the clients learn it.
+        (`end`), its time is up (the new time, if `start` changed it meanwhile), or `limit_s`
+        passed (the hook's time); a cancellation ends the wait at once. A
+        pause whose time ran out is ended here (`end` with "the time is up"), so the clients
+        learn it.
 
         Side effects: emits `step.held` when the wait begins and when it ends, and a `log`
         line saying that the call waits.
@@ -141,8 +153,8 @@ class Pause:
             step: The approved call.
             limit_s: The longest wait in seconds; a negative value counts as 0.
         """
-        left = self.remaining()
-        if left <= 0.0:
+        give_up = anyio.current_time() + max(limit_s, 0.0)
+        if self.remaining() <= 0.0:
             if self._ends is not None:
                 await self.end("", "the time is up")
             return
@@ -168,8 +180,12 @@ class Pause:
             )
         )
         try:
-            with anyio.move_on_after(min(left, max(limit_s, 0.0))):
-                await released.wait()
+            while not released.is_set():
+                left = min(self.remaining(), give_up - anyio.current_time())
+                if left <= 0.0:
+                    break
+                with anyio.move_on_after(left):
+                    await self._changed.wait()
         finally:
             with anyio.CancelScope(shield=True):
                 await self._emit(

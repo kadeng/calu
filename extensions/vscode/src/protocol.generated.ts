@@ -96,9 +96,10 @@ export interface ArcMessage {
 /**
  * A fragment of assistant text while it is generated (token streaming).
  *
- * Only sent when `claude.stream_partial` is enabled. Fragments with the same `message_id` are
- * concatenated; the final `assistant.text` with that id replaces them. Front ends may ignore
- * this event.
+ * Sent only by a harness that streams text (`HarnessCapabilities.partial_text`); Claude Code's
+ * sessions send it only while `claude.stream_partial` is enabled. Fragments with the same
+ * `message_id` are concatenated; the final `assistant.text` with that id replaces them. Front
+ * ends may ignore this event.
  */
 export interface AssistantDelta {
   agent_id?: string | null;
@@ -154,6 +155,8 @@ export interface AssistantThinking {
  *   mode and its sandbox).
  * - calu's rules still apply: the rule lists, the built-in rules, the tool policy, the rule
  *   for generated files, and questions to the user.
+ * - A tool call that starts work calu does not supervise gets the outcome of the
+ *   `unsupervised` settings: by default a person decides.
  * - Nothing is judged after a step either: no review of what a command wrote, no review of
  *   a subagent's task or result, no honesty check, and `honesty.mode` "enforce" stops
  *   nothing.
@@ -587,6 +590,7 @@ export interface EscalationRequest {
  * "cancelled": withdrawn without a human decision (e.g. interrupt); the tool call did not run.
  */
 export interface EscalationResolved {
+  answered?: boolean;
   decision: "allow" | "deny" | "cancelled";
   escalation_id: string;
   note?: string | null;
@@ -717,8 +721,10 @@ export interface HistoryText {
  * `honesty.clear`: close one open mark of the session's honesty state by hand.
  *
  * The marks are in the session's memory, so this is how a person overrides a checker's mark
- * on a running session. Whether a review is required does not change. Result: `{}`; an id
- * that names no open mark is an error.
+ * on a running session. Clearing the last open mark of a file also certifies the file's
+ * present content in the database with the source "user", as `honesty.trust` with `path` does,
+ * so it holds for later sessions too. Whether a review is required does not change. Result:
+ * `{}`; an id that names no open mark is an error.
  */
 export interface HonestyClearParams {
   mark_id: number;
@@ -815,8 +821,10 @@ export interface HonestyMarkInfo {
  * `honesty.mark`: record a unit, or a whole file, as dishonest by hand.
  *
  * A person's own finding, like a checker's mark: the state is not clean while it is open, and
- * an edit of the file that the honesty checker answers HONEST closes it. Result: `{}`. A
- * file that does not exist in the project is an error.
+ * an edit of the file that the honesty checker answers HONEST closes it. Also like a
+ * checker's mark, it withdraws the stored trust of the file's content in the database.
+ * Result: `{}`. A file that does not exist in the project is an error, and so is the request
+ * while `honesty.mode` is "off".
  */
 export interface HonestyMarkParams {
   path: string;
@@ -898,7 +906,10 @@ export interface HonestyUpdate {
  * An editor extension sends it after each save through its editor (not for files that
  * another program, Claude or the editor's file synchronisation wrote). The session records
  * the diff of `before` and `after` while `human_diffs.enabled` is on and git tracks the file;
- * otherwise it records nothing. Both texts have their line ends normalised to newlines.
+ * otherwise it records no diff. With `honesty.check_human_edits` (and `honesty.mode` not
+ * "off") the save is also checked for honesty in the background, which calls a model. With
+ * any settings the session remembers the saved content, so that it does not take the save for
+ * a change of a running command. Both texts have their line ends normalised to newlines.
  */
 export interface HumanDiffAddParams {
   after: string;
@@ -962,9 +973,11 @@ export interface ModelSetParams {
 /**
  * The session was paused, its pause was started again, or it ended (`pause.set`).
  *
- * Sent to every client, so that each shows the pause; also when the time ran out (then
- * `client` is ""). While the session is paused, every call it holds sends `step.held` with
- * the reason "the user's pause". Not recorded in the history.
+ * Sent to every client, so that each shows the pause. No timer sends it when the time runs
+ * out: the event (with `client` "") then comes when a held call ends its wait, or with the
+ * next approved call. A client takes the end from `until`. While the session is paused, every
+ * call it holds sends `step.held` with the reason "the user's pause". Not recorded in the
+ * history.
  */
 export interface PauseChanged {
   client?: string;
@@ -984,11 +997,9 @@ export interface PauseInfo {
  *
  * A pause interrupts nothing. The next tool call of any agent that needs a check is checked
  * as usual. Such calls are edits, commands, commits and the start of a subagent. An approved
- * call then waits until the pause ends. The pause ends in one of three ways:
- *
- * - by `pause.set {paused: false}`,
- * - after `minutes`,
- * - when the PreToolUse hook's time is used up.
+ * call then waits until the pause ends. The pause ends by `pause.set {paused: false}` or after
+ * `minutes`. A held call also goes on when the time of its PreToolUse hook is used up; the
+ * session then stays paused for the calls after it.
  *
  * A denied or escalated call is answered at once. Pausing a paused session starts its time
  * again. Result: `PauseInfo`.
@@ -1018,10 +1029,11 @@ export interface PermissionModeChanged {
  * `SWITCHABLE_PERMISSION_MODES`; the other modes Claude Code knows are refused with the
  * reason in `REFUSED_PERMISSION_MODES`, and with `claude.require_auto_mode` every mode but
  * "auto" is refused. The change applies between turns and inside a running turn, from the
- * next tool call on: a call whose check has started keeps the mode its hook reported. It is
- * recorded in the session's audit log (`calu sessions <id>`), reaches every client as
- * `permission_mode.changed`, and is kept for later starts of this calu process (as
- * `model.set` is), not written to the project's settings. A mode the session already runs
+ * next tool call on. A call of the main agent whose check is still running is answered by the
+ * mode in force when the check ends (D250); a subagent's call keeps the mode its hook
+ * reported. The change is recorded in the session's audit log (`calu sessions <id>`), reaches
+ * every client as `permission_mode.changed`, and is kept for later starts of this calu process
+ * (as `model.set` is), not written to the project's settings. A mode the session already runs
  * in changes nothing and is not recorded. Result: `{}`.
  */
 export interface PermissionModeSetParams {
@@ -1271,9 +1283,11 @@ export interface StatusbarInfo {
  *
  * `model` and `effort` replace the configured `claude.model` / `claude.effort` for this and
  * later sessions of the core process. With None, a new conversation keeps the configured
- * value, and a resumed one takes the value of its newest run if that run recorded one.
- * `model` is a Claude Code alias ("fable", "opus", "sonnet", "haiku": the latest version)
- * or a model id. `effort` "default" switches back to Claude Code's default effort.
+ * value, and a resumed one takes the value of its newest run if that run recorded one. An
+ * effort the resumed conversation chose for itself (`conversation_settings.set`) comes before
+ * that of its newest run. `model` is a Claude Code alias ("fable", "opus", "sonnet", "haiku":
+ * the latest version) or a model id. `effort` "default" switches back to Claude Code's default
+ * effort.
  */
 export interface SessionStartParams {
   effort?: ("low" | "medium" | "high" | "xhigh" | "max" | "default") | null;
@@ -1578,14 +1592,20 @@ export interface StatusbarUpdate {
   text?: string;
 }
 /**
- * A tool call starts or stops waiting because a decision about another step is open.
+ * A tool call starts or stops waiting for something other than its own check.
  *
- * While a human decides about one step, calu approves no other step of the session (the hold,
- * agent/records/PLAN.md D235). A step is held either before its check, or after its approval
- * was recorded, when an escalation came up meanwhile. In the second case its `check.result`
- * has already been sent, so a client cannot tell from the other events that the step waits.
- * Every hold sends one event with `held` true when it begins and one with `held` false when it
- * ends. The step then runs, or is escalated itself. A `log` line says the same in words.
+ * There are three causes:
+ *
+ * - A decision about another step is open. While a human decides about one step, calu approves
+ *   no other step of the session (the hold, agent/records/PLAN.md D235). A step is held either
+ *   before its check, or after its approval was recorded, when an escalation came up meanwhile.
+ * - The user paused the session (`pause.set`). The step is held after its approval.
+ * - A spectator holds the session (`spectator.hold`). The step is held after its approval.
+ *
+ * For a step held after its approval, `check.result` has already been sent, so a client cannot
+ * tell from the other events that the step waits. Every hold sends one event with `held` true
+ * when it begins and one with `held` false when it ends. The step then runs, or is escalated
+ * itself. A `log` line says the same in words.
  */
 export interface StepHeld {
   agent_id?: string | null;
@@ -1768,6 +1788,7 @@ export interface RequestResults {
   'checkers.get': CheckerListResult;
   'comment.add': CommentAddResult;
   'context.get': CheckerContextResult;
+  'conversation_settings.set': ConversationSettingsInfo;
   'escalation.context': EscalationContextResult;
   'events.subscribe': EventsSubscribeResult;
   'files.user_edit': FilesUserEditResult;
@@ -1777,6 +1798,7 @@ export interface RequestResults {
   'honesty.trust': HonestyTrustResult;
   'human_diffs.add': HumanDiffAddResult;
   'initialize': InitializeResult;
+  'pause.set': PauseInfo;
   'session.history': SessionHistoryResult;
   'session.list': SessionListResult;
   'side.ask': SideAskResult;

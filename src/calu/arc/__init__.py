@@ -10,5 +10,9 @@ directly: the database stores and relays the lines. The design is
     store.py      the interface `ArcStore` and its implementation on PostgreSQL
     memory.py     the same store without a database, for unit tests
     sessions.py   the newest run of a member's conversation, read from `sessions`
+    info.py       what `/info` tells about a member; no I/O
+    link.py       a session's side: the checks of an agent's `/arc` line, the notes, wake
     cli.py        the command line `calu arc ...`
+    tui/          the full-screen client, and `ArcClient`, which the web tab and the editor
+                  bridge use too
 """

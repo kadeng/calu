@@ -9,10 +9,12 @@ for the same commit or content, never the other way round. Which sources count i
 where the rows are read (`honesty.sufficient_trust`, `sufficient`); no row is deleted for it.
 
 A session reads both tables and adds through `calu_certify_commit` and `calu_trust_file`
-(`DatabaseSessionStore` calls the functions of this module). An operator or the owner also
-lists, removes and prunes, which is what `calu honesty trust | trusted | untrust | prune`
-does. Every function here takes the connection of whichever role calls it; the database
-decides what that role may do.
+(`DatabaseSessionStore` calls the functions of this module). It also withdraws the `check` or
+`review` row of a file content it found dishonest, through `calu_distrust_file`. An operator
+(a member of calu_operator, as the user login calu_admin is) or the owner also lists, removes
+and prunes, which is what `calu honesty trust | trusted | untrust | prune` does. Every function
+here takes the connection of whichever role calls it; the database decides what that role may
+do.
 
 Size: `trusted_files` gets one row per distinct file content that was verified, so a session
 adds at most one row per checked edit and one per file of an honesty review (a session with
@@ -233,7 +235,8 @@ async def untrust_commit(db: Db, commit_id: str) -> bool:
         True if a row was removed.
 
     Raises:
-        psycopg.Error: On database errors; `InsufficientPrivilege` for a session connection.
+        psycopg.Error: On database errors; `InsufficientPrivilege` for a login that is neither
+            an operator (the user login calu_admin is one, also in a session) nor the owner.
     """
     return bool(await db.scalar("SELECT calu_untrust_commit(%s)", (commit_id,)))
 
@@ -370,7 +373,8 @@ async def untrust_file(db: Db, hash_or_path: str) -> int:
         How many rows were removed.
 
     Raises:
-        psycopg.Error: On database errors; `InsufficientPrivilege` for a session connection.
+        psycopg.Error: On database errors; `InsufficientPrivilege` for a login that is neither
+            an operator (the user login calu_admin is one, also in a session) nor the owner.
     """
     return int(await db.scalar("SELECT calu_untrust_file(%s)", (hash_or_path,)) or 0)
 
@@ -391,6 +395,7 @@ async def prune(db: Db, days: int) -> int:
 
     Raises:
         psycopg.Error: On database errors, on a negative `days`, and `InsufficientPrivilege`
-            for a session connection.
+            for a login that is neither an operator (the user login calu_admin is one, also
+            in a session) nor the owner.
     """
     return int(await db.scalar("SELECT calu_prune_trust(%s)", (days,)) or 0)

@@ -44,15 +44,15 @@ FIREWORKS_MODEL = "fireworks:accounts/fireworks/models/nemotron-lightning-3p5-30
 """The model stay-in-the-loop measures its checkers with (its CLAUDE.md)."""
 
 MISTRAL_MODEL = "mistral:mistral-medium-latest"
-"""Mistral Medium, by Mistral's `-latest` alias. It follows the same convention as the narrator
-default `ministral-3b-latest`. The model name is not verified against the model list. The key on
-the development machine had expired when this was written."""
+"""Mistral Medium, by Mistral's `-latest` alias. The model name is not verified against the
+model list. The key on the development machine had expired when this was written."""
 
 ANTHROPIC_MODEL = "anthropic:claude-haiku-5-5"
 """The current Haiku on the Anthropic API."""
 
 BEDROCK_FALLBACK_PROFILE = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
-"""The EU Haiku profile used when the account may not list profiles (it was used before)."""
+"""The EU Haiku profile used when no region listed an active one, for example because the
+account may not list profiles (it was used before)."""
 
 EU_REGIONS = ("eu-central-1", "eu-west-1", "eu-west-3", "eu-north-1", "eu-south-1")
 """Source regions to list EU profiles from, the first one tried first."""
@@ -96,13 +96,15 @@ def bedrock_choice(
     Args:
         session_factory: Builds a `boto3.session.Session`; None uses boto3 itself. Tests pass a
             stand-in.
-        region: An EU source region to list profiles from; None tries the session's own
-            region when it is an EU region (boto3 takes it from `AWS_REGION`,
-            `AWS_DEFAULT_REGION` or the AWS config profile), then `EU_REGIONS`.
+        region: The source region to list profiles from first; None uses the session's own
+            (boto3 takes it from `AWS_REGION`, `AWS_DEFAULT_REGION` or the AWS config
+            profile). It is skipped unless its name starts with "eu-". `EU_REGIONS` are tried
+            after it in either case.
 
     Returns:
         The choice, or None when boto3 is missing, there are no credentials, or STS refuses
-        them.
+        them. It names `BEDROCK_FALLBACK_PROFILE` when no region listed an active EU Haiku
+        profile.
     """
     try:
         if session_factory is None:
@@ -145,8 +147,9 @@ def bedrock_choice(
         "AWS Bedrock",
         f"bedrock:{BEDROCK_FALLBACK_PROFILE}",
         None,
-        "AWS credentials that STS accepts; the account may not list inference profiles, so "
-        "the EU Haiku profile is the one calu has used before -- check it with `calu evals`",
+        "AWS credentials that STS accepts; no EU region listed an active Haiku inference profile "
+        "(or listing failed or is not allowed), so the EU Haiku profile is the one calu has used "
+        "before -- check it with `calu evals`",
     )
 
 

@@ -2,11 +2,13 @@ package io.github.kadeng.calu.mobile.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -41,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kadeng.calu.logic.neutraliseBidi
 import io.github.kadeng.calu.mobile.R
 import io.github.kadeng.calu.mobile.app.AppState
 import io.github.kadeng.calu.mobile.app.Controller
@@ -62,7 +65,8 @@ private enum class Tab(val label: String, val icon: Int, val tag: String) {
  *
  * @param controller The app's state and actions.
  * @param notificationsAllowed False if Android does not let the app post notifications.
- * @param onAllowNotifications Asks Android for that permission.
+ * @param onAllowNotifications Asks Android for that permission, or opens the app's notification
+ *   settings where Android has no such permission (Android 12).
  */
 @Composable
 fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onAllowNotifications: () -> Unit = {}) {
@@ -74,7 +78,10 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
         var tab by rememberSaveable { mutableStateOf(Tab.WAITING) }
         val messages = messagesOf(state, controller)
         when {
-            !state.loaded -> ConnectScreen(state, controller)
+            !state.loaded -> Box(Modifier.fillMaxSize()) {
+                ConnectScreen(state, controller)
+                SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+            }
             chat != null && review != null -> controller.review?.let {
                 ReviewScreen(review, tickingNow(), state.link, messages, it, controller::closeReview) {
                     OfflineLine(state.link, controller)
@@ -88,16 +95,18 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
 }
 
 /**
- * The place that shows the app's one-off messages. Each message of the state is taken from
- * it (`controller.dismissMessage`) and shown once.
+ * The place that shows the app's one-off messages. Each message of the state is shown for a
+ * few seconds and then taken from the state (`controller.dismissMessage`). A newer message
+ * replaces the one on screen.
  */
 @Composable
 private fun messagesOf(state: AppState, controller: Controller): SnackbarHostState {
     val messages = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
         state.message?.let {
+            // In this order: the message is the effect's key, so taking it away ends the snackbar.
+            messages.showSnackbar(neutraliseBidi(it))
             controller.dismissMessage()
-            messages.showSnackbar(it)
         }
     }
     return messages
@@ -200,7 +209,11 @@ private fun MainScreen(
     }
 }
 
-/** The line above the tabs while the connection is not online: its state, and a "Connect now" button that connects again. */
+/**
+ * The line at the top of the tabs, the chat and the review while the connection is not online:
+ * its state, and a "Connect now" button that connects again. The button is disabled while a
+ * connection is being opened.
+ */
 @Composable
 internal fun OfflineLine(link: Link, controller: Controller) {
     val text = when (link) {

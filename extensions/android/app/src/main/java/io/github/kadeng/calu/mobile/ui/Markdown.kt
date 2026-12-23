@@ -195,7 +195,9 @@ private fun closes(line: String, fence: String): Boolean {
  *
  * Italic text is marked by one `*` or `_` on each side. The opening mark stands before a
  * character that is no space, and the closing mark after one. A `_` counts only at the edge
- * of a word, so the underscores of a name like `snake_case_name` mark nothing.
+ * of a word, so the underscores of a name like `snake_case_name` mark nothing. A closing mark
+ * belongs to the nearest open one before it: in `*args and *all*` only `all` is italic. A `**`
+ * and the marks inside `code` and links do not open or end italic text.
  *
  * @param text One paragraph.
  * @return The pieces in order; their texts joined give [text] without the marks and without
@@ -204,6 +206,7 @@ private fun closes(line: String, fence: String): Boolean {
 fun spans(text: String): List<Span> {
     val out = mutableListOf<Span>()
     val plain = StringBuilder()
+    val italics = italics(text)
 
     fun flush() {
         if (plain.isNotEmpty()) out.add(Span(plain.toString()))
@@ -225,7 +228,11 @@ fun spans(text: String): List<Span> {
             text[at] == '*' || text[at] == '_' -> text[at].toString()
             else -> null
         }
-        val end = mark?.let { closing(text, at, it) } ?: -1
+        val end = when (mark) {
+            null -> -1
+            "`", "**" -> closing(text, at, mark)
+            else -> italics[at] ?: -1
+        }
         if (mark == null || end < 0) {
             plain.append(text[at])
             at += 1
@@ -247,24 +254,61 @@ fun spans(text: String): List<Span> {
 }
 
 /**
- * Find the closing partner of the mark that opens at [open].
+ * Find the closing partner of the mark of `code` or bold text that opens at [open].
  *
- * @return Where the closing mark begins; -1 if this mark opens nothing: it has no partner,
- *   nothing stands between the two, or, for an italic mark, the rules of [spans] are not met.
+ * @return Where the closing mark begins; -1 if there is none or nothing stands between the two.
  */
 private fun closing(text: String, open: Int, mark: String): Int {
     val start = open + mark.length
     val end = text.indexOf(mark, start)
-    if (end < 0 || end == start) return -1
-    if (mark == "`" || mark == "**") return end
-    if (text[start].isWhitespace() || text[end - 1].isWhitespace()) return -1
-    if (mark == "_") {
-        val before = text.getOrNull(open - 1)
-        val after = text.getOrNull(end + 1)
-        if (before?.isLetterOrDigit() == true || after?.isLetterOrDigit() == true) return -1
-    }
-    return end
+    return if (end > start) end else -1
 }
+
+/**
+ * Pair the marks of italic text by the rules of [spans]. A closing mark belongs to the nearest
+ * open one before it, so a mark that nothing closes takes no partner from a later piece.
+ *
+ * @return For each opening mark that has a partner, its index and that of the closing mark.
+ */
+private fun italics(text: String): Map<Int, Int> {
+    val pairs = mutableMapOf<Int, Int>()
+    val open = mapOf('*' to ArrayDeque<Int>(), '_' to ArrayDeque())
+    var at = 0
+    while (at < text.length) {
+        val codeEnd = if (text[at] == '`') closing(text, at, "`") else -1
+        val link = if (text[at] == '[') linkAt(text, at) else null
+        when {
+            codeEnd >= 0 -> at = codeEnd + 1
+            link != null -> at = link.second
+            text.startsWith("**", at) -> at += 2
+            else -> {
+                val waiting = open[text[at]]
+                if (waiting != null) {
+                    if (waiting.isNotEmpty() && canClose(text, at)) {
+                        pairs[waiting.removeLast()] = at
+                    } else if (canOpen(text, at)) {
+                        waiting.addLast(at)
+                    }
+                }
+                at += 1
+            }
+        }
+    }
+    return pairs
+}
+
+/** Whether the `*` or `_` at [at] can open italic text: no space and no second such mark follows. */
+private fun canOpen(text: String, at: Int): Boolean {
+    val next = text.getOrNull(at + 1) ?: return false
+    return !next.isWhitespace() && next != text[at] && !(text[at] == '_' && inWord(text, at - 1))
+}
+
+/** Whether the `*` or `_` at [at] can close italic text: it stands after a character that is no space. */
+private fun canClose(text: String, at: Int): Boolean =
+    at > 0 && !text[at - 1].isWhitespace() && !(text[at] == '_' && inWord(text, at + 1))
+
+/** Whether a letter or a digit stands at [at]; false outside [text]. */
+private fun inWord(text: String, at: Int): Boolean = text.getOrNull(at)?.isLetterOrDigit() == true
 
 /**
  * Read a link `[text](address)` that begins at [open].
@@ -308,7 +352,7 @@ internal fun styled(text: String, codeBackground: Color, linkColor: Color): Anno
  *
  * @param markdown The text.
  * @param modifier For the column of blocks.
- * @param body The style of paragraphs, list items and quotes.
+ * @param body The style of paragraphs, list items, quotes and the cells of tables.
  */
 @Composable
 fun Markdown(markdown: String, modifier: Modifier = Modifier, body: TextStyle = MaterialTheme.typography.bodyMedium) {

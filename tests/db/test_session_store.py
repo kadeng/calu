@@ -1030,3 +1030,45 @@ async def test_a_corrected_summary_survives_the_next_resume(db_url: str) -> None
         assert summary == "the corrected version", "the correction was lost on the next resume"
     finally:
         await conn.close()
+
+
+async def test_a_nul_character_in_any_free_text_is_stored_as_a_sign(db_url: str) -> None:
+    """A command can print a NUL, and a model or a person can repeat one."""
+    store, conn = await session_store(db_url)
+    try:
+        await store.start(IDENTITY)
+        step_id = await store.add_step(StepRow(seq=1, tool_name="Bash", tool_input={}))
+        await store.decide_step(
+            step_id, StepDecision("allow", reason="r\x00", summary="s\x00", narration="n\x00")
+        )
+        await store.finish_step(step_id, "a\x00b")
+        await store.add_checker_run(step_id, CheckerRun("c", 1, "m", "allow", "why\x00"))
+        await store.save_turn(finished(index=1, answer="a\x00", answer_narration="n\x00"))
+        await store.save_summary("sum\x00", 1)
+        excerpt = Excerpt(start_line=1, end_line=1, text="new\x00")
+        comment_id = await store.add_comment(
+            Comment(kind="file", path="a.py", after=excerpt, text="c\x00")
+        )
+        cur = await conn.execute(
+            "SELECT s.reason, s.summary, s.narration, s.result_summary, r.reason, t.answer,"
+            " t.narrated_answer, c.comment, c.content->'after'->>'text'"
+            " FROM steps s JOIN checker_runs r ON r.step_id = s.id"
+            " JOIN turns t ON t.session_id = s.session_id"
+            " JOIN comments c ON c.session_id = s.session_id"
+            " WHERE s.id = %s AND c.id = %s",
+            (step_id, comment_id),
+        )
+        assert await cur.fetchone() == (
+            "r␀",
+            "s␀",
+            "n␀",
+            "a␀b",
+            "why␀",
+            "a␀",
+            "n␀",
+            "c␀",
+            "new␀",
+        )
+        assert await store.load_summary() == "sum␀"
+    finally:
+        await conn.close()

@@ -25,7 +25,8 @@ import {
   type GraphNode,
 } from '../../src/shared/honestyGraphModel';
 import { parseWebviewMessage } from '../../src/shared/messages';
-import { splitLine } from '../../src/shared/sourceRefs';
+import { linkTarget } from '../../src/shared/sourceRefs';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /** A node of `honesty.graph` as the session sends it. */
 function raw(id: string, state: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -117,6 +118,8 @@ describe('graphNotice', () => {
     const graph = graphOf([raw('a.py:f', 'changed'), raw('b.py:g', 'related')], [{ source: 'a.py:f', target: 'b.py:g' }]);
     expect(graph.nodes.map((n) => n.state)).toEqual(['changed', 'related']);
     expect(STATE_TEXTS.related.meaning).toContain('This blocks nothing.');
+    // A unit is also judged again when an import or a base class changed under a name it uses.
+    expect(STATE_TEXTS.recheck.meaning).toBe('A unit it uses changed its signature or documentation, or a name it uses now means another unit.');
     // Nothing to settle by hand on it; a person can still mark it.
     expect(nodeMenu(graph.nodes[1]).map((item) => item.label)).toEqual(['Mark as dishonest…', 'Open the source']);
     // It leaves without a ghost when the changed unit it stood next to is gone.
@@ -136,11 +139,11 @@ describe('a node', () => {
 
   it('builds a link that the hosts read back as the same file and line', () => {
     expect(sourceHref('src/app.py', 12)).toBe('src/app.py#L12');
-    for (const path of ['src/app.py', 'Makefile', 'docs/a b#c?.md', 'odd:1/x%20.py']) {
+    for (const path of ['src/app.py', 'Makefile', 'docs/a b#c?.md', 'odd:1/x%20.py', 'a:12']) {
       const href = sourceHref(path, 40);
       // What both hosts do with a relative link (`openLink`).
       expect(/^[a-z][a-z0-9+.-]*:/i.test(href), href).toBe(false);
-      expect(splitLine(decodeURIComponent(href.split('?')[0]))).toEqual({ path, line: 40 });
+      expect(linkTarget(href)).toEqual({ path, line: 40 });
     }
     expect(sourceHref('a.py', 0)).toBe('a.py#L1');
   });
@@ -312,5 +315,31 @@ describe('GraphRefresh', () => {
     refresh.want();
     vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS);
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe.skipIf(!BROWSER)('a group of collapsed callers', () => {
+  it.each([
+    ['related', 'the callers of a changed unit', 'changed', ['related']],
+    ['caller', 'the callers of a dishonest unit', 'dishonest', ['caller']],
+    // One of them uses a dishonest unit: the group does not hide that.
+    ['caller', 'callers in both states', 'changed', ['related', 'caller']],
+  ])('is drawn as "%s" for %s', { timeout: PAGE_TIMEOUT }, async (expected, _what, targetState, states) => {
+    const callers = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, name: `c${i}`, state: states[i % states.length] }));
+    const graph = {
+      mode: 'track',
+      nodes: [{ id: 'unit', name: 'unit', state: targetState }, ...callers],
+      edges: callers.map((c) => ({ source: c.id, target: 'unit' })),
+    };
+    const seen = await inPage(
+      `const { HonestyGraphView } = await import('./webview/honestyGraph');
+      const root = document.getElementById('app');
+      const view = new HonestyGraphView(root, () => {});
+      view.update({ visible: true, attached: true, sessionId: 'S', honesty: { mode: 'track' }, steps: 0 });
+      view.receive({ type: 'honestyGraph', sessionId: 'S', graph: input });
+      return [...root.querySelectorAll('.hg-node.group')].map((node) => [node.dataset.state, node.classList.contains(node.dataset.state)]);`,
+      graph,
+    );
+    expect(seen).toEqual([[expected, true]]);
   });
 });

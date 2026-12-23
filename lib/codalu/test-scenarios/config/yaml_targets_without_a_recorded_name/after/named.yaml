@@ -1,0 +1,5 @@
+a: {_target_: app.run}
+b: {_target_: run}
+c: {_target_: ./app.py}
+d: my-pkg.mod.run
+e: 42

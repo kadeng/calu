@@ -66,6 +66,21 @@ class HumanDiffError(Exception):
     """A diff could not be written; the message says why."""
 
 
+def _lines(text: str) -> list[str]:
+    r"""Split a text into lines as `diff` and `patch` do.
+
+    Only "\n" ends a line. `str.splitlines` also splits at a form feed, a lone carriage
+    return and U+2028, which would cut one line of the file into several.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The lines with their "\n"; the last one has none if the text does not end in one.
+    """
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
 def unified(path: str, before: str, after: str) -> str:
     r"""Return the unified diff of one save, with `a/` and `b/` prefixes.
 
@@ -83,8 +98,8 @@ def unified(path: str, before: str, after: str) -> str:
         return ""
     lines: list[str] = []
     for line in difflib.unified_diff(
-        before.splitlines(keepends=True),
-        after.splitlines(keepends=True),
+        _lines(before),
+        _lines(after),
         f"a/{path}",
         f"b/{path}",
         n=CONTEXT_LINES,
@@ -285,8 +300,9 @@ def cleanup(workspace: Path, directory: str, keep_days: int, now: float | None =
     `.tmp.diff` are deleted; a file renamed to `<name>.diff` stays. Empty folders below the
     directory are removed, including those that were empty before; the directory itself stays.
 
-    Side effects: deletes files and empty folders; logs each removed file. Errors on single
-    entries are logged and skipped.
+    Side effects: deletes files and empty folders; logs each removed file. An
+    error on a single file is logged and the file skipped. A folder that cannot be read or
+    removed is skipped without a log line.
 
     Args:
         workspace: The project directory.

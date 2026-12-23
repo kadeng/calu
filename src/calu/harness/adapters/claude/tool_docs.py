@@ -252,9 +252,9 @@ def describe(tool_name: str) -> list[str]:
         tool_name: The tool's name as Claude Code reports it.
 
     Returns:
-        For a tool of `TOOL_DOCS`: a line with its summary, then one line per documented
-        parameter. For an MCP tool (`mcp__...`) and any other tool: one line that says calu
-        has no description of it.
+        For a tool of `TOOL_DOCS`: a line with its summary, then, if it has documented
+        parameters, the line "Its parameters:" and one line per parameter. For an MCP tool
+        (`mcp__...`) and any other tool: one line that says calu has no description of it.
     """
     doc = TOOL_DOCS.get(tool_name)
     if doc is None:

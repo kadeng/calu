@@ -348,11 +348,11 @@ The end-to-end tests are skipped by `connectedDebugAndroidTest`, which gives the
 
 `RecordedSessionTest` reads `app/src/test/resources/sessions/tour.json`: the answers of
 `ide.attach` and `session.history` for a session of the box's scripted server that played
-the scenario "tour" and then "stop", with every step decided. To record it again, play such a
-session in the box (the chat of the app does), then ask the box's bridge for the two answers
-and store them as `{"attach": ..., "history": ...}`. The session ids and the ids of the
-subagents' tool calls in the file change with a new recording, and the test names two of
-them.
+the scenario "tour" with every step decided, and then "stop", whose turn was interrupted while
+its step waited. To record it again, play such a session in the box (the chat of the app
+does), then ask the box's bridge for the two answers and store them as
+`{"attach": ..., "history": ...}`. The session ids and the ids of the subagents' tool calls
+in the file change with a new recording, and the test names two of them.
 
 ## The code
 

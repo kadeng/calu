@@ -25,7 +25,8 @@ use ignore::WalkBuilder;
 use rayon::prelude::*;
 use serde::Serialize;
 
-/// Help text printed for `-h`/`--help` and on CLI usage errors.
+/// Help text printed for `-h`/`--help`, when no argument is given, and after an
+/// error in the arguments of `parse-check`.
 const USAGE: &str = "\
 usage: codalu serve
        codalu schema
@@ -128,7 +129,7 @@ struct Options {
     jsonl: Option<PathBuf>,
     /// Maximum number of non-clean files to print in the stdout summary.
     list: usize,
-    /// Worker thread count; `None` lets Rayon default to one thread per logical core.
+    /// Worker thread count; `None` leaves the count to Rayon: `RAYON_NUM_THREADS` if set, else one thread per logical core.
     jobs: Option<usize>,
     /// Stack size for each worker thread, in MiB.
     stack_mb: usize,
@@ -138,9 +139,10 @@ struct Options {
 ///
 /// Reads `std::env::args` (and stdin in `serve` mode), may read checkout files,
 /// configured dependency directories, `RAYON_NUM_THREADS`, and Linux
-/// `/proc/self/status`, writes reports or JSON to stdout, and writes errors (or
-/// usage text when invoked without arguments) to stderr. Writes to disk only
-/// when `parse-check --jsonl FILE` is specified.
+/// `/proc/self/status`, writes reports or JSON to stdout, and writes errors to
+/// stderr, followed by the usage text when the arguments of `parse-check` are
+/// invalid. Without arguments it writes only the usage text to stderr. Writes to
+/// disk only when `parse-check --jsonl FILE` is specified.
 ///
 /// Returns:
 /// Exit code `0` on success (including `parse-check` runs that find syntax
@@ -265,10 +267,11 @@ fn language_of(path: &Path) -> Option<Language> {
 
 /// Walk the requested paths and collect regular source files matching `options`.
 ///
-/// Symlinks are never followed and symlink entries are skipped. Hidden files
-/// and `.gitignore`-excluded paths are skipped unless `options.no_ignore` is
-/// set. Directory traversal errors are silently ignored so unreadable subtrees
-/// do not abort the survey.
+/// Symlinks found below a requested path are skipped; a requested path that is
+/// itself a symlink is followed. Hidden files and `.gitignore`-excluded paths
+/// are skipped unless `options.no_ignore` is set. Directory
+/// traversal errors are silently ignored so unreadable subtrees do not abort
+/// the survey.
 ///
 /// Args:
 /// - `options`: Input paths, optional language filter, and ignore policy.

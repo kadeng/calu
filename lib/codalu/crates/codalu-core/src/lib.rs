@@ -627,7 +627,8 @@ pub struct Unit {
     pub is_trait: bool,
     /// True when the declaration may be reachable from outside the scope it is written in
     /// without any use of its name there: a Python `global` or `nonlocal` binds it in another
-    /// scope, or a Rust attribute macro gets hold of the item.
+    /// scope, or a Rust attribute macro may get hold of the item. The Rust adapter doesn't tell
+    /// attribute macros from built-in attributes, so any attribute except `doc` sets the flag.
     #[serde(skip)]
     pub leaves_scope: bool,
     /// Explicit Python metaclass expression (`class C(metaclass=Meta):`) extracted from the AST.
@@ -643,9 +644,9 @@ pub struct Unit {
 /// An annotated class field that may become a parameter of a generated constructor
 /// (such as Python `@dataclass`).
 ///
-/// Adapters record these fields unconditionally because resolving whether a class
-/// decorator is actually `dataclasses.dataclass` requires linking cross-file imports
-/// in a [`resolve::View`].
+/// Adapters record these fields for every decorated class, whatever the decorator, because
+/// resolving whether a class decorator is actually `dataclasses.dataclass` requires linking
+/// cross-file imports in a [`resolve::View`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConstructorField {
     /// Field name, matching the generated keyword parameter and subclass overrides.
@@ -730,9 +731,11 @@ pub enum SiteKind {
     Include,
     /// Literal name used in a dynamic lookup (e.g. `getattr(obj, "foo")` or a config key).
     Lookup,
-    /// Bare identifier token harvested from a file that failed to parse.
+    /// Identifier harvested from a file that failed to parse; in a configuration file also a
+    /// whole dotted name.
     Text,
-    /// Identifier inside unexpanded Rust macro input, where tokens alone cannot establish dispatch.
+    /// Identifier inside unexpanded Rust macro input, where tokens alone cannot establish dispatch,
+    /// or a path named by a `#[serde(...)]` option.
     Macro,
 }
 
@@ -760,7 +763,8 @@ pub struct Site {
     /// - `Call`: written argument expressions.
     /// - `Assign` / `Return`: `args[0]` is the expected slot type.
     /// - `Include`: `args[0]` is the Rust include macro name (e.g. `include_str`).
-    /// - `Macro`: optional `args[0]` is the attribute macro name.
+    /// - `Macro`: optional `args[0]` is the attribute and option that named the path
+    ///   (e.g. `serde(with)`).
     /// - `NameInText` / `Lookup` / `SourcePath`: optional `args[0]` is the configuration
     ///   `key_path`, and `args[1..]` are any associated arguments.
     pub args: ThinVec<CompactString>,
@@ -827,8 +831,9 @@ pub struct ImplBlock {
     pub contract: Option<String>,
     /// Indices into [`Facts::units`] for the methods defined inside this block.
     pub methods: Vec<usize>,
-    /// Unresolved trait bounds for a blanket `impl<T: Bound> Trait for T`; empty for concrete impls.
-    pub blanket_bounds: Vec<String>,
+    /// Unresolved trait bounds for a blanket `impl<T: Bound> Trait for T`, empty when the
+    /// `impl` covers every type; `None` for concrete impls.
+    pub blanket_bounds: Option<Vec<String>>,
 }
 
 /// Syntax and file-local symbol tables extracted from one decoded source file.
@@ -844,7 +849,8 @@ pub struct Facts {
     pub newlines: Vec<u32>,
     /// Reverse lookup index from a site's search key — the final identifier via [`resolve::last`],
     /// or the basename after `/` for [`SiteKind::SourcePath`] and [`SiteKind::Include`] — to
-    /// indices into `sites`, in insertion order.
+    /// indices into `sites`, in insertion order. A Python call through a subscript (see
+    /// `indexed_calls`) is also indexed under the last name of the subscripted expression.
     pub uses: std::collections::HashMap<CompactString, ThinVec<u32>>,
     /// Declared review units: the module itself at index 0, followed by declarations in
     /// pre-order (each parent before its children).
@@ -871,7 +877,8 @@ pub struct Facts {
     /// Out-of-line Rust child module declarations (`mod foo;` without an inline body),
     /// used by layout linking to build the real module tree instead of guessing from call sites.
     pub submodules: BTreeSet<String>,
-    /// Top-level names explicitly exported by this file.
+    /// Names a JavaScript/TypeScript file exports, including `default`, CommonJS exports and
+    /// named re-exports. Empty for other languages: Python's `__all__` is not read.
     pub exports: BTreeSet<String>,
     /// File-local declaration name to its native-to-Python export metadata.
     pub python_exports: BTreeMap<String, PythonExport>,
@@ -916,8 +923,9 @@ pub struct Facts {
     /// Inline `codalu: implements Proto` comments (`#` in Python, `//` in TypeScript),
     /// stored as `(class_local_name, raw_protocol_spelling, start, end)`.
     pub declared_bindings: Vec<(String, String, u32, u32)>,
-    /// Byte offset of an explicit type claim (cast or unsafe assertion) by scoped name,
-    /// surfaced as diagnostics and review evidence.
+    /// Byte offset of an explicit type claim by scoped name or expression spelling, surfaced
+    /// as diagnostics and review evidence. A claim is a cast, a type assertion, or the
+    /// annotation of a variable or attribute that is given an initial value.
     pub claims: BTreeMap<String, u32>,
     /// File-level coverage gaps (such as parse errors) that persist even when no sites match.
     pub gaps: Vec<String>,
@@ -958,8 +966,9 @@ impl Facts {
     /// hash, while adding, removing, or renaming a method also changes the enclosing class.
     ///
     /// Units must be in nesting pre-order with the module at index 0. Overlapping or
-    /// out-of-bounds child spans are skipped; an empty `units` table or unit offsets past
-    /// `text.len()` panics. Also calls `shrink_to_fit()` on `sites` and `units`.
+    /// out-of-bounds child spans are skipped; unit offsets past `text.len()` panic. An empty
+    /// `units` table is accepted and gets no hashes. Also calls `shrink_to_fit()` on `sites`
+    /// and `units`.
     ///
     /// Args:
     /// - `text`: Original UTF-8 source buffer from which all unit byte spans were taken.

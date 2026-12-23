@@ -8,9 +8,12 @@ It retries a reload that failed:
 
     config rows  (scope "global", then "project", key "settings")  ─┐
     checker_types rows (enabled)                                   ─┼─► ProjectSettings
-    rules rows  (global, then project, by position)                ─┘      .config    (Config)
-                                                                          .checkers  (by name)
-    NOTIFY config_changed  ──►  ConfigStore.watch  ──► reload ──►         .rules      (Rules)
+    rules rows  (global, then project, by position)                ─┤      .config    (Config)
+    temporary_rules rows                                           ─┘      .checkers  (by name)
+                                                                           .rules     (Rules)
+                                                                           .temporary_rules
+
+    NOTIFY config_changed ──► Notifier ──► Dirty ──► ConfigStore.reload_loop ──► load
 
 `ConfigStore.load` needs read access only. Nothing in this
 module writes.
@@ -189,7 +192,9 @@ class ConfigStore:
         Returns:
             The settings as the database holds them now. Global rows apply first, project rows
             override them; rules apply in the order (global before project, then `position`).
-            Disabled checker types and disabled rules are left out. The temporary rules are
+            Disabled checker types and disabled rules are left out. A checker definition
+            without a model gets the default model (`calu.config.default_model`), which follows
+            Bedrock mode. `config` carries out the project's network policy. The temporary rules are
             those `calu.temp_rules.for_project` reads. They count in the fingerprint, so adding
             or removing one reloads the settings.
 
@@ -250,7 +255,7 @@ class ConfigStore:
 
         Listens on `config_changed` on `conn` and runs `reload_loop`. A session that also waits
         for `escalation_resolved` builds its own `Notifier` and runs `reload_loop` itself, so
-        that one connection serves both channels.
+        that one connection serves both channels; `calu run` does that and does not use `watch`.
 
         Side effects: runs `LISTEN config_changed` on `conn` and consumes its notifications, so
         `conn` must not be used for anything else while `watch` runs.
@@ -262,7 +267,8 @@ class ConfigStore:
                 reload.
 
         Raises:
-            psycopg.Error: If `LISTEN` fails or the listening connection breaks.
+            ExceptionGroup: With the `psycopg.Error` or `OSError` if `LISTEN` fails or the
+                listening connection breaks, or with an exception of `on_change`.
         """
         dirty = Dirty()
         notifier = Notifier(conn)

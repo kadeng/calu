@@ -16,6 +16,13 @@ function stateOf(...events: ViewEvent[]): ViewState {
   return applyEvents(initialViewState(), events);
 }
 
+/**
+ * Build a `ui.busy` event.
+ *
+ * @param id The action's id.
+ * @param text The text to show for the action; without it the event clears the action.
+ * @returns The event.
+ */
 const busy = (id: string, text?: string): ViewEvent => ({ method: 'ui.busy', params: text === undefined ? { id } : { id, text } });
 const running: ViewEvent = { method: 'bridge.status', params: { status: 'running' } };
 const noSession: ViewEvent = {

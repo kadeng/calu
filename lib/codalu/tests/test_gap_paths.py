@@ -1,13 +1,19 @@
-"""Check that every coverage gap names its file, or says that it names none.
+"""Check coverage gap paths, the protocol version and the ``parse`` request.
 
-A caller runs a word search on exactly the files a gap names and falls back
-completely for a gap whose ``path`` is ``None``. The cases copy the scenario
-``config/gap_paths`` into a temporary directory and never execute it. The
-file with invalid UTF-8 is written by the test, since a scenario file has to
-be valid UTF-8.
+``GapPaths`` checks that every coverage gap names its file, or says that it
+names none. A caller runs a word search on exactly the files a gap names and
+falls back completely for a gap whose ``path`` is ``None``. These cases copy
+the scenario ``config/gap_paths`` into a temporary directory and never execute
+it. The file with invalid UTF-8 is written by the test, since a scenario file
+has to be valid UTF-8.
+
+``ProtocolVersion`` runs the codalu program for its version and its request
+schema. ``ParsedTexts`` sends texts to a worker's ``parse``; one of its tests
+also reads the package's own ``python/`` directory.
 """
 
 import hashlib
+import json
 import subprocess
 import tempfile
 import unittest
@@ -16,8 +22,9 @@ from pathlib import Path
 from codalu import Worker
 from scenario import BINARY, copy_scenario
 
-SCHEMA_OF_VERSION_2 = "727440ca1c3ff98b627578881ed1882134672e71eac557dcec115cbb3148d5f4"
-"""SHA-256 of the output of ``codalu schema`` at protocol version 2."""
+SCHEMA_OF_VERSION_2 = "9c2eecb412c58a25f91fed18f99e8a5e4f580eccc91e945aa227040115885e29"
+"""SHA-256 of ``codalu schema`` at protocol version 2, without its descriptions
+(``without_descriptions``), as JSON with sorted keys."""
 PYTHON_SYNTAX = "Expected `)`, found newline at byte range 64..65"
 TS_SYNTAX = "JavaScript or TypeScript syntax error"
 AMBIGUOUS = "ambiguous unit Shape, include the module"
@@ -41,7 +48,10 @@ class GapPaths(unittest.TestCase):
     """Pin the ``path`` field of file gaps and of gaps that concern no single file."""
 
     def setUp(self):
-        """Copy the scenario into a fresh checkout and add one undecodable file to it."""
+        """Copy the scenario into a fresh checkout, add an undecodable file and start a worker.
+
+        The worker is stopped and the checkout removed after the test.
+        """
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = copy_scenario("config/gap_paths", Path(temporary.name))
@@ -122,6 +132,26 @@ class GapPaths(unittest.TestCase):
         self.assertEqual((gap["scope"], gap["method"]), ("worker", "impact"))
 
 
+def without_descriptions(schema):
+    """Copy a JSON schema without the texts under ``description``.
+
+    Args:
+        schema: The schema, or a part of it.
+
+    Returns:
+        The copy; a property that is itself named ``description`` stays.
+    """
+    if isinstance(schema, list):
+        return [without_descriptions(entry) for entry in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        key: without_descriptions(value)
+        for key, value in schema.items()
+        if not (key == "description" and isinstance(value, str))
+    }
+
+
 class ProtocolVersion(unittest.TestCase):
     """Pin the output of ``codalu protocol-version``."""
 
@@ -142,14 +172,16 @@ class ProtocolVersion(unittest.TestCase):
     def test_the_request_schema_belongs_to_this_version(self):
         """The request schema is the one recorded for protocol version 2.
 
+        The descriptions come from the doc comments of the Rust types and do not count.
         A caller compares the version alone before its first request. So a
         change of the requests has to raise ``PROTOCOL_VERSION`` in
         ``crates/codalu-cli/src/protocol.rs``. When this test fails, raise the
         version, then record the new hash and the new version here and in
         ``test_prints_the_version_and_a_newline``.
         """
-        schema = subprocess.run([BINARY, "schema"], capture_output=True, check=True).stdout
-        self.assertEqual(hashlib.sha256(schema).hexdigest(), SCHEMA_OF_VERSION_2)
+        printed = subprocess.run([BINARY, "schema"], capture_output=True, check=True).stdout
+        schema = json.dumps(without_descriptions(json.loads(printed)), sort_keys=True)
+        self.assertEqual(hashlib.sha256(schema.encode()).hexdigest(), SCHEMA_OF_VERSION_2)
 
 
 class ParsedTexts(unittest.TestCase):
@@ -208,9 +240,11 @@ class ParsedTexts(unittest.TestCase):
         return {unit["name"]: unit["binds"] for unit in units if unit["binds"]}
 
     def test_names_a_python_unit_binds(self):
-        """Every form that binds a name counts, also a pattern, a loop or a ``with``.
+        """Imports, assignments, parameters, patterns, loops and ``with`` bind names.
 
-        A name that is only read is not bound, and a function's names are its own.
+        A ``def``, a ``class`` and a star import add no name. A name that is only
+        read is not bound, and a function's names are its own. An attribute that a
+        method sets on ``self`` is a name of the class.
         """
         text = (
             "import os\nimport a.b as c\nfrom x import y as z, w\nfrom s import *\n"

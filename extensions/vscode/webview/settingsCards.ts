@@ -3,8 +3,9 @@
  * Honesty, Temporary rules and Spectator mode. Each
  * `render…Card` function builds a fresh `<section class="card">` from the last `data` message;
  * the dialog replaces the old card with it (and gives the focus back by `data-testid`).
- * Runs in the webview. The cards never keep data of their own: what must survive a rebuild
- * (open/closed, the preset waiting for "Apply", error texts) is in `CardState`.
+ * Runs in the webview. What survives a rebuild (open/closed, the preset waiting for "Apply",
+ * the rule being typed, error texts) is in `CardState`. Other input that was not sent yet is only
+ * in the controls of the card, such as a custom model being typed for one role; a rebuild drops it.
  *
  *     Setup     findings ─► rows with fix buttons ─► fix {action} / runStatus
  *     Coding agents  one switch per agent, the default ─► host.commit("claude.enabled" …, "harness")
@@ -17,7 +18,7 @@
  */
 
 import type { CheckerRow, IdeModelsResult, IdeTemporaryRule, ModelPreset } from '../src/bridgeProtocol';
-import type { SettingsData, SettingsWebviewMessage } from '../src/shared/settingsMessages';
+import { parseSettingsMessage, type SettingsData, type SettingsWebviewMessage } from '../src/shared/settingsMessages';
 import { EDITOR_SETTINGS, editorValue } from '../src/shared/editorSettings';
 import type { SettingsRowView } from '../src/shared/settingsModel';
 import {
@@ -25,6 +26,7 @@ import {
   groupPresets,
   HONESTY_LINKS,
   modeSentences,
+  paragraphs,
   presetForModel,
   presetModel,
   roleModelText,
@@ -47,6 +49,17 @@ const CLAUDE_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'] as const;
 /** Effort levels offered when the `claude.effort` setting does not list its choices. */
 const FALLBACK_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+/** The form of the Temporary rules card as the user filled it in. */
+export interface RuleDraft {
+  /** The rule's text as typed. */
+  text: string;
+  /** For how long, as typed, e.g. "1d". */
+  duration: string;
+  scope: 'session' | 'project' | 'global';
+  /** Ids of the rules listed when the draft was sent with "Add rule"; absent: not sent since the last change. */
+  listedWhenSent?: number[];
+}
+
 /** State of the cards that survives a rebuild. */
 export interface CardState {
   /** Open state of collapsible parts chosen by the user: "setup", "roles", "rootInstall". Absent: automatic. */
@@ -57,8 +70,14 @@ export interface CardState {
   draftPreset: string;
   /** Text of the custom model field. */
   draftCustom: string;
-  /** Effort chosen next to the presets; "" keeps Claude Code's effort as it is. */
+  /**
+   * Effort that `setAllModels` stores for the checkers. With "" it removes the one stored in the
+   * shown scope. Then the provider's default applies in the global scope, and in a project the
+   * global effort, if one is stored.
+   */
   draftEffort: string;
+  /** The rule being typed; absent: the form is empty. */
+  draftRule?: RuleDraft;
 }
 
 /** What the cards need from the dialog. */
@@ -102,6 +121,21 @@ function cardError(id: CardId, state: CardState): HTMLElement {
   const wrap = el('div', `row-error-wrap${state.errors[id] ? ' shown' : ''}`);
   wrap.appendChild(el('div', 'row-error', state.errors[id] ?? '', { 'aria-live': 'polite', testid: `${id}-error` }));
   return wrap;
+}
+
+/**
+ * Change the error of a card that is in the document, without rebuilding the card.
+ *
+ * @param line The card's error line, as `cardError` returned it.
+ * @param id The card.
+ * @param state The card state; `errors[id]` is set to the message.
+ * @param message The message; "" removes the error.
+ * @returns Nothing.
+ */
+function setCardError(line: HTMLElement, id: CardId, state: CardState, message: string): void {
+  state.errors[id] = message;
+  line.classList.toggle('shown', message !== '');
+  if (line.firstElementChild) line.firstElementChild.textContent = message;
 }
 
 /**
@@ -288,7 +322,7 @@ function modelParts(presets: IdeModelsResult | null): {
 
 /**
  * Build the block "Use one model for everything": the preset cards, the custom field, the
- * effort select and the confirm bar.
+ * select of the checkers' effort and the confirm bar.
  *
  * @param parts The model data.
  * @param state The card state (`draftPreset`, `draftCustom`, `draftEffort`).
@@ -312,7 +346,7 @@ function renderUseOne(parts: ReturnType<typeof modelParts>, state: CardState, ho
       'sub-lead',
       disabled
         ? parts.problem || 'The roles could not be read, so the model cannot be changed here.'
-        : `Sets the model of all ${count} roles (the checkers, the narrator, the summarizer and the honesty reviewer) in one step.`,
+        : `Sets the model of all ${count} roles (the checkers, the narrator, the summarizer, the trace redaction agent and the honesty reviewer) in one step.`,
     ),
   );
 
@@ -356,7 +390,8 @@ function renderUseOne(parts: ReturnType<typeof modelParts>, state: CardState, ho
   custom.value = state.draftCustom;
   custom.disabled = disabled;
   const effort = el('select', 'select', '', { id: 'use-one-effort', testid: 'models-effort' });
-  effort.appendChild(new Option('Keep as it is', ''));
+  const inProject = host.project() !== null;
+  effort.appendChild(new Option(inProject ? 'Global effort' : "Provider's default", ''));
   for (const level of efforts) effort.appendChild(new Option(level, level));
   effort.value = state.draftEffort;
   effort.disabled = disabled;
@@ -365,7 +400,7 @@ function renderUseOne(parts: ReturnType<typeof modelParts>, state: CardState, ho
     add(
       el('div', 'use-one-extra'),
       add(el('div', 'field'), el('label', 'field-label', 'Or a custom model', { for: 'use-one-custom' }), custom),
-      add(el('div', 'field field-narrow'), el('label', 'field-label', 'Claude Code effort', { for: 'use-one-effort' }), effort),
+      add(el('div', 'field field-narrow'), el('label', 'field-label', 'Checker effort', { for: 'use-one-effort' }), effort),
     ),
   );
 
@@ -412,8 +447,13 @@ function renderUseOne(parts: ReturnType<typeof modelParts>, state: CardState, ho
     mark(state.draftCustom.trim() ? -1 : ids.indexOf(state.draftPreset || currentId || ''));
     confirm.classList.toggle('shown', chosen !== undefined || effortOnly);
     apply.disabled = cancel.disabled = chosen === undefined;
+    const effortChange = state.draftEffort
+      ? `the checkers' effort to ${state.draftEffort}`
+      : inProject
+        ? "remove the checkers' effort stored for this project, so that the global one applies"
+        : "remove the checkers' stored effort";
     confirmText.textContent = chosen
-      ? `Set all ${count} roles to ${chosen.label}${state.draftEffort ? ` and Claude Code's effort to ${state.draftEffort}` : ''}?`
+      ? `Set all ${count} roles to ${chosen.label} and ${effortChange}?`
       : effortOnly
         ? 'Choose a model to apply the effort with.'
         : '';
@@ -729,15 +769,37 @@ function ruleWhere(rule: IdeTemporaryRule): string {
   return rule.applies ? 'this session' : 'another session';
 }
 
+/** What the rule form shows before the user changes it. */
+const EMPTY_RULE: Readonly<RuleDraft> = { text: '', duration: '1d', scope: 'session' };
+
+/**
+ * Drop the rule draft once calu added it: a rule with its text is listed that was not listed
+ * when the draft was sent.
+ *
+ * @param state The card state (`draftRule`).
+ * @param rules The rules calu lists now.
+ * @returns Nothing. A draft that was not sent, was changed after it, or was refused stays.
+ */
+function dropAddedRule(state: CardState, rules: readonly IdeTemporaryRule[]): void {
+  const draft = state.draftRule;
+  const before = draft?.listedWhenSent;
+  if (!draft || !before) return;
+  // calu stores the text without the white space around it.
+  if (rules.some((rule) => !before.includes(rule.id) && rule.text === draft.text.trim())) state.draftRule = undefined;
+}
+
 /**
  * Build the card of the temporary rules: every active rule, each with a Remove button and its
  * scope (a rule of another session is marked "another session", because it does not apply to
- * the attached one), and a form that adds one (`ruleAdd`, `ruleRemove`).
+ * the attached one), and a form that adds one (`ruleAdd`, `ruleRemove`). The form keeps what
+ * the user typed over a rebuild until calu lists the added rule. "Add rule" sends nothing and
+ * shows an error at once if the text is empty or the duration is not written like 30m, 2h or 1d.
  *
  * @param data The dialog's data (`rules` is `ide.rules.list`, `null` if it failed).
- * @param state The card state (`errors.rules`).
+ * @param state The card state (`errors.rules`, `draftRule`; an added draft is removed from it).
  * @param host The dialog; the buttons post their message with `host.post`.
- * @returns The card.
+ * @returns The card. The form shows `draftRule`; without one it is empty, with the duration "1d"
+ *   and the scope "this session".
  */
 export function renderRulesCard(data: SettingsData, state: CardState, host: CardHost): HTMLElement {
   const section = card(
@@ -746,6 +808,8 @@ export function renderRulesCard(data: SettingsData, state: CardState, host: Card
     'Sentences the checkers read next to their instructions until they expire (1 minute to 7 days). Claude is not told which rules count.',
   );
   const rules = data.rules?.rules ?? [];
+  dropAddedRule(state, rules);
+  const draft = state.draftRule ?? EMPTY_RULE;
   const list = el('ul', 'checkers', '', { testid: 'rules-list' });
   for (const rule of rules) {
     const until = new Date(rule.expires_at).toLocaleString();
@@ -764,28 +828,51 @@ export function renderRulesCard(data: SettingsData, state: CardState, host: Card
     );
   }
   if (rules.length === 0) list.appendChild(el('li', 'muted', data.rules ? 'No temporary rule is active.' : 'The rules could not be loaded.'));
-  const text = el('textarea', 'textarea', '', { rows: '3', maxlength: '1000', 'aria-label': 'Rule', placeholder: 'e.g. Claude may run the database tests.', testid: 'rule-text' }) as HTMLTextAreaElement;
-  const duration = el('input', 'input rule-duration', '', { type: 'text', value: '1d', size: '5', 'aria-label': 'For how long', testid: 'rule-duration' }) as HTMLInputElement;
-  const scope = el('select', 'select', '', { 'aria-label': 'Applies to', testid: 'rule-scope' }) as HTMLSelectElement;
+  const text = el('textarea', 'textarea', '', { rows: '3', maxlength: '1000', 'aria-label': 'Rule', placeholder: 'e.g. Claude may run the database tests.', testid: 'rule-text' });
+  text.value = draft.text;
+  const duration = el('input', 'input rule-duration', '', { type: 'text', size: '5', 'aria-label': 'For how long', testid: 'rule-duration' });
+  duration.value = draft.duration;
+  const scope = el('select', 'select', '', { 'aria-label': 'Applies to', testid: 'rule-scope' });
   for (const [value, label] of [['session', 'this session'], ['project', "this session's project"], ['global', 'every project']] as const) {
     scope.appendChild(el('option', '', label, { value }));
   }
-  const addButton = button('Add rule', 'btn primary', () => {
+  scope.value = draft.scope;
+  /**
+   * Store what the form shows as the draft.
+   *
+   * @param listedWhenSent The ids of the listed rules when the draft is being sent; absent otherwise.
+   * @returns Nothing.
+   */
+  const keepDraft = (listedWhenSent?: number[]): void => {
     const scoped = scope.value === 'project' || scope.value === 'global' ? scope.value : 'session';
+    state.draftRule = { text: text.value, duration: duration.value, scope: scoped, listedWhenSent };
+    host.changed();
+  };
+  text.addEventListener('input', () => keepDraft());
+  duration.addEventListener('input', () => keepDraft());
+  scope.addEventListener('change', () => keepDraft());
+  const errorLine = cardError('rules', state);
+  const addButton = button('Add rule', 'btn primary', () => {
     if (!text.value.trim()) {
-      state.errors.rules = 'A rule needs a text.';
-      host.changed();
+      setCardError(errorLine, 'rules', state, 'A rule needs a text.');
       return;
     }
-    state.errors.rules = '';
-    host.post({ type: 'ruleAdd', text: text.value, duration: duration.value.trim() || '1d', scope: scoped });
+    // The host drops a message that this check refuses, without an answer.
+    const message = parseSettingsMessage({ type: 'ruleAdd', text: text.value, duration: duration.value.trim() || EMPTY_RULE.duration, scope: scope.value });
+    if (!message) {
+      setCardError(errorLine, 'rules', state, 'The duration is a number with m, h or d, for example 30m, 2h or 1d.');
+      return;
+    }
+    setCardError(errorLine, 'rules', state, '');
+    keepDraft(rules.map((rule) => rule.id));
+    host.post(message);
   }, { testid: 'rule-add' });
   add(
     section,
     list,
     text,
     add(el('div', 'card-actions'), el('span', 'muted', 'For'), duration, el('span', 'muted', 'applies to'), scope, addButton),
-    cardError('rules', state),
+    errorLine,
   );
   return section;
 }
@@ -795,7 +882,8 @@ export function renderRulesCard(data: SettingsData, state: CardState, host: Card
 /**
  * Build the card of the spectator mode's settings. They belong to this editor (VSCode's user
  * settings), not to calu: a change goes to the host as `editorSet` and holds for every project
- * opened in this editor.
+ * opened in this editor. A value the setting does not take, an empty number field included, is
+ * not sent; the card's error line says at once what it takes.
  *
  * @param data The last `data` message (`editor`).
  * @param state The card state (`errors.spectator`).
@@ -810,6 +898,7 @@ export function renderSpectatorCard(data: SettingsData, state: CardState, host: 
     "The eye button in the chat view's title bar follows the agents' edits. These settings belong to this VSCode, not to calu, and hold for every project.",
   );
   const list = el('ul', 'checkers', '', { testid: 'spectator-list' });
+  const errorLine = cardError('spectator', state);
   for (const spec of EDITOR_SETTINGS) {
     const current = data.editor.find((value) => value.key === spec.key)?.value ?? spec.fallback;
     const name = spec.key.slice('calu.'.length);
@@ -821,14 +910,14 @@ export function renderSpectatorCard(data: SettingsData, state: CardState, host: 
     }) as HTMLInputElement;
     if (spec.kind === 'toggle') control.checked = current === true;
     control.addEventListener('change', () => {
-      const value = spec.kind === 'toggle' ? control.checked : Number(control.value);
+      // An empty number field, also one with a text that is no number, reads as ''.
+      const value = spec.kind === 'toggle' ? control.checked : control.value.trim() === '' ? NaN : Number(control.value);
       const checked = editorValue(spec.key, value);
       if (checked === undefined) {
-        state.errors.spectator = `${spec.label}: a ${spec.integer ? 'whole ' : ''}number of at least ${spec.min ?? 0}.`;
-        host.changed();
+        setCardError(errorLine, 'spectator', state, `${spec.label}: a ${spec.integer ? 'whole ' : ''}number of at least ${spec.min ?? 0}.`);
         return;
       }
-      state.errors.spectator = '';
+      setCardError(errorLine, 'spectator', state, '');
       host.post({ type: 'editorSet', key: spec.key, value: checked });
     });
     add(
@@ -844,15 +933,16 @@ export function renderSpectatorCard(data: SettingsData, state: CardState, host: 
       ),
     );
   }
-  add(section, list, cardError('spectator', state));
+  add(section, list, errorLine);
   return section;
 }
 
 // ------------------------------------------------------------------ Honesty
 
 /**
- * Build the Honesty card: the mode as a segmented control with one sentence per mode, and
- * under "Related settings" a link to each setting of `HONESTY_LINKS` that calu lists.
+ * Build the Honesty card: the mode as a segmented control, the description of the setting
+ * (the paragraphs that describe a mode as a list, the others above and below it), and under
+ * "Related settings" a link to each setting of `HONESTY_LINKS` that calu lists.
  *
  * @param state The card state (`errors.honesty`).
  * @param host The dialog; selecting a mode stores `honesty.mode` with `host.commit`.
@@ -880,7 +970,12 @@ export function renderHonestyCard(state: CardState, host: CardHost): HTMLElement
     false,
   );
   add(segments, ...radios);
+  const about: HTMLElement[] = [];
   const list = el('dl', 'modes');
+  for (const paragraph of paragraphs(view.description)) {
+    if (Object.keys(modeSentences(paragraph, modes)).length === 0) about.push(rich('p', 'sub-lead', paragraph));
+    else if (!about.includes(list)) about.push(list);
+  }
   for (const mode of modes) {
     if (!sentences[mode]) continue;
     add(
@@ -900,7 +995,7 @@ export function renderHonestyCard(state: CardState, host: CardHost): HTMLElement
   add(
     section,
     segments,
-    list.childElementCount > 0 ? list : el('p', 'sub-lead', view.description),
+    ...about,
     cardError('honesty', state),
     links.childElementCount > 0 ? add(el('div', 'related'), el('span', 'muted', 'Related settings:'), links) : null,
   );

@@ -164,7 +164,7 @@
     {
       "event": "log",
       "level": "info",
-      "message": "honesty: review: batch 1 of 1 answered",
+      "message": "honesty: review: request 1 of 1 answered",
       "seq": 0
     },
     {
@@ -332,7 +332,7 @@
     {
       "event": "log",
       "level": "info",
-      "message": "honesty: review: batch 1 of 1 answered",
+      "message": "honesty: review: request 1 of 1 answered",
       "seq": 0
     },
     {

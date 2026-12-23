@@ -1,14 +1,18 @@
 """The root-owned Unix socket of a session: local root clients connect without a token (D215).
 
-A session that runs as root listens, next to its TCP port, on a Unix socket that only root
-can reach:
+A session that runs as root and whose agent runs as another user listens, next to its TCP
+port, on a Unix socket that only root can reach:
 
     /run/calu/sessions/              root, 0700
     /run/calu/sessions/<id>.sock     root, 0600      <id> is the session's row id
 
+A session started with `--secure` has no such socket. Neither has one whose agent runs as
+root too (`--user root`): the kernel could not tell the agent's programs from root's clients.
+
 A client that runs as root (`calu attach --sudo`) finds the socket by the session's id. It
-checks that the socket and every directory above it belong to root, and that nobody else may
-use them. Then it connects. The session accepts such a connection without a client token when
+checks that the socket and the two directories above it belong to root, that nobody else may
+use the socket or its directory, and that nobody else may write to the directory above that.
+Then it connects. The session accepts such a connection without a client token when
 the kernel reports the peer as root. The file system and the kernel then do what the token
 does for a TCP connection. A program of the unprivileged user can neither open the socket nor
 replace it.
@@ -90,9 +94,10 @@ def bind(path: Path, owner: int = 0) -> socket.socket:
     are missing, removes a socket file left by an earlier process, creates the socket with
     mode 0600. Both directories are checked whether calu created them or found them. An
     existing `/run/calu` that somebody else owns or may write to is refused before anything
-    is removed or bound in it. If the check of the new socket fails after the bind, the
-    listener is closed and the socket file stays in place. A client refuses it by the same
-    check.
+    is removed or bound in it, and so is a socket directory that grants anything to its group
+    or to others. Nobody else can therefore reach the new socket before it has its mode. If
+    the check of the new socket fails after the bind, the listener is closed and the socket
+    file stays in place. A client refuses it by the same check.
 
     Args:
         path: `path_of(session_id)`.
@@ -112,18 +117,17 @@ def bind(path: Path, owner: int = 0) -> socket.socket:
     # Whoever may write to the outer directory can replace the inner one between this check
     # and the bind, so both are checked before the old socket is removed.
     wrong = _directory_problems(path.parent.parent, owner) + _directory_problems(path.parent, owner)
+    if not wrong and path.parent.lstat().st_mode & PRIVATE:
+        wrong = [f"{path.parent} is open to its group or to others"]
     if wrong:
         raise NotTrusted("; ".join(wrong))
     if path.is_socket():
         path.unlink()
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        # The mask makes the socket private from the moment it exists.
-        before = os.umask(0o177)
-        try:
-            listener.bind(str(path))
-        finally:
-            os.umask(before)
+        # The closed directory keeps the socket private until it has its mode. A umask would
+        # also change the files and directories that other threads create meanwhile.
+        listener.bind(str(path))
         path.chmod(0o600)
         listener.listen()
         wrong = problems(path, owner)
@@ -202,8 +206,9 @@ def listed(root: Path = ROOT, owner: int = 0) -> list[Path]:
     """Return the sessions' sockets that are root's alone. Needs root's file access.
 
     This is how a root client finds the running sessions without asking the database
-    (agent/records/PLAN.md D226): every session that runs as root and was not started with
-    `--secure` listens on `<root>/<session id>.sock`.
+    (agent/records/PLAN.md D226): a session that runs as root listens on
+    `<root>/<session id>.sock` if its agent runs as another user and it was not started with
+    `--secure`. A session with `--user root` has no socket and is not found here.
 
     Args:
         root: The directory of the sockets.

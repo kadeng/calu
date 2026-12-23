@@ -1,6 +1,7 @@
 """Keep evidence of compatible use separate from promises a class makes.
 
-The fixtures use a Shape hierarchy and an independent Drawable protocol.
+Most fixtures use a Shape hierarchy and an independent Drawable protocol. The last
+four tests of ProtocolEvidence and all tests of HandOvers have small projects of their own.
 The worker only reads the snippets. Calu decides what any docstring promises
 and whether incompatible behavior also contradicts an actual promise.
 """
@@ -126,7 +127,7 @@ class ProtocolEvidence(Scenario):
         self.assertIn((CIRCLE, DRAWABLE), r.obligations(old=True))
 
     def test_prose_and_oracle_verdicts(self):
-        """Structural matches surface once for an LLM oracle and respect bound/excluded verdicts."""
+        """Structural matches surface for an LLM oracle and respect bound/excluded verdicts."""
         r = self.compare_scenario("python/prose_and_oracle_verdicts", [CIRCLE])
         self.assertIn("shapes.Shape", r.diff["candidates"])
         for old in (True, False):
@@ -187,7 +188,7 @@ class ProtocolEvidence(Scenario):
         self.assertEqual(unmatch["mismatched_members"], ["draw"])
 
     def test_family_test(self):
-        """A Shape-typed test upgrades the family from potential to compatibility."""
+        """Widening a test's variable from Circle to Shape gives the whole family compatibility."""
         r = self.compare_scenario(
             "python/family_test",
             [SHAPE, CIRCLE, SQUARE, DRAWABLE],
@@ -325,12 +326,18 @@ def take_p2(x: P2): x.m1()
         )
 
     def test_asyncio_protocol_attr_alias_all_optional_getattr_and_ambiguous_config(self):
-        """Cover asyncio.Protocol, attr/alias protocols, optional hooks, __getattr__, and gaps."""
+        """Cover asyncio.Protocol, attr/alias protocols, __getattr__, and configuration gaps.
+
+        The fixture also declares that HookImpl implements OptionalHooks although its method
+        `on_done` is missing. No assertion looks at that pair. The test adds two files to its
+        temporary project and starts one more worker with an ambiguous declared binding. One of
+        its coverage gaps has to give "missing" or "ambiguous" as the cause.
+        """
         r = self.compare_scenario(
             "python/asyncio_protocol_attr_alias_all_optional_getattr_and_ambiguous_config",
             ["app._draw", "app.DrawAlias.draw", "app.NetProto.data_received"],
         )
-        # Canvas.draw = _draw reaches via DrawAlias even with AttrOnly present, while
+        # Canvas.draw = _draw is covered through DrawAlias even with AttrOnly present, while
         # DynChild degrades safely to unknown rather than false ruled_out.
         self.assertEqual(
             r.answers("app._draw", expression="d.draw"),
@@ -369,3 +376,110 @@ def take_p2(x: P2): x.m1()
                 ),
                 bindings["coverage_gaps"],
             )
+
+
+class HandOvers(Scenario):
+    """Check which argument of a call is handed to which protocol slot.
+
+    The provider classes of these fixtures have only one of the protocol's two methods.
+    So no structural match reports them, and each obligation comes from a hand-over.
+    """
+
+    def assert_providers(self, scenario, expected):
+        """Check that the edit adds exactly the expected hand-overs to ``sinks.Sink``.
+
+        Args:
+            scenario: Slash-separated scenario path. Its ``after/`` version has the calls.
+            expected: Names of the classes in ``sinks`` that are handed over.
+        """
+        r = self.compare_scenario(scenario, ["sinks.Sink.write"])
+        self.assertEqual(r.obligations(old=True), set())
+        self.assertEqual(
+            r.obligations(),
+            {(f"sinks.{name}.write", "sinks.Sink.write") for name in expected}
+            | {(f"sinks.{name}", "sinks.Sink.close") for name in expected},
+        )
+
+    def test_explicit_constructor_calls(self):
+        """A subclass hands an object over with super() or the name of its base class.
+
+        The constructor that runs decides: Masking hides the slot of its base class, and
+        Joined puts Sibling behind Cooperative.
+        """
+        self.assert_providers(
+            "python/constructor_hand_over",
+            {
+                "BySuper",
+                "ByNamedSuper",
+                "ByKeyword",
+                "ByClassName",
+                "ByInheritedInit",
+                "ByNew",
+                "BySibling",
+            },
+        )
+
+    def test_generated_constructor_calls(self):
+        """A generated __init__ takes part in the lookup like a written one.
+
+        Masking generates one that hides the slot of its base class. Plain generates none, so
+        its base class gets the object. The options of Open are unknown, so both count.
+        """
+        self.assert_providers(
+            "python/dataclass_constructor_hand_over",
+            {
+                "BySuper",
+                "ByKeyword",
+                "ByClassName",
+                "ByInherited",
+                "ByConstruction",
+                "ByPostInit",
+                "KeywordOnly",
+                "PastPlain",
+                "Uncertain",
+            },
+        )
+
+    def test_typescript_super_calls(self):
+        """super(...) hands over to the nearest base constructor and to no further one."""
+        self.assert_providers("typescript/constructor_hand_over", {"Direct", "Inherited"})
+
+    def test_tuples(self):
+        """Optional tuple slots take part, and tuples of one length pair by position.
+
+        The comparison before AfterComparison makes its position uncertain, so every slot
+        counts.
+        """
+        self.assert_providers(
+            "python/tuple_hand_over",
+            {
+                "OptionalFirst",
+                "OptionalLast",
+                "Nested",
+                "LiteralSink",
+                "DeclaredSink",
+                "VariadicFirst",
+                "VariadicLast",
+                "AfterSpread",
+                "AfterComparison",
+            },
+        )
+
+    def test_receivers_and_spreads(self):
+        """An explicit self takes a position, and a spread argument any number of them."""
+        self.assert_providers(
+            "python/argument_positions_hand_over",
+            {
+                "ByClass",
+                "ByChild",
+                "ByInstance",
+                "ToBuild",
+                "ToSend",
+                "AfterSpread",
+                "BeforeSpread",
+            },
+        )
+
+    def test_typescript_spreads(self):
+        """An argument after ...values can fill each later position, but no earlier one."""
+        self.assert_providers("typescript/spread_hand_over", {"AfterSpread", "BeforeSpread"})

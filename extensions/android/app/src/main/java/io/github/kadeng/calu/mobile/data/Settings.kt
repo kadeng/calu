@@ -43,7 +43,10 @@ interface SettingsStore {
      */
     var muteUntil: Long
 
-    /** The calu user password the user asked the app to remember; null for none. */
+    /**
+     * The calu user password the user asked the app to remember; null for none, and if the
+     * stored one cannot be decrypted.
+     */
     var password: String?
 
     /** The fingerprint of the host key the user accepted for a server; null for none. */

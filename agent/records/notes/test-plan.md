@@ -3462,3 +3462,36 @@ were checked in the code, and all but two led to a change:
 | A profile whose shell is `csh` gives no `PATH` | left: calu's own is used then |
 | Two runners repeat a few lines around `StdioChild` | left: what they do in between differs |
 
+### BJ. The sweep for honest documentation, and its review as a whole (2026-12-23, branch `review/honest-codebase`, requirement 134)
+
+Workflows read `src/calu`, codalu, the extensions and the scripts in portions, corrected the
+documentation and reported suspected bugs. Other agents then fixed the bugs, each with a test, and a
+second agent reviewed each fix. Of 358 suspected bugs, about 340 are fixed. `backlog.md` names the
+limits that were left in on purpose. `tests/` was not swept.
+
+| What | Result |
+|---|---|
+| Unit tests, database layer, browser layer | 5,996, 394 and 73 passed |
+| Root box | 27 passed. One test had expected a warning that is wrong for a setup by root itself; it covers both setups now |
+| codalu | 539 scenario tests passed; clippy, fmt and cargo test ok |
+| VSCode extension | 686 passed, types ok, pane rebuilt |
+| Android | built, lint ok, 170 JVM and 49 emulator tests passed (before the last seven fixes, which do not touch the app) |
+| The hook after a failed command, with a real Claude Code on Haiku (`test_runner_live.py`) | pass: called after a command that failed or ran out of time, not after a denied one |
+| `replay_signature_change.py`, 3 runs on Haiku | longest wait of a command 6.5, 5.9 and 5.3 s, the nine edits 21, 15 and 18 s: as before the branch (BG) |
+| codalu before and after, 700 units of this repository | same speed (302 ms at the median); 9 more "unknown" among 26,226 |
+
+**Gemini Neon reviewed the branch as a whole** (read-only, 62 patches), because the owner expected
+such a sweep to harm performance and simplicity. It found no weakened protection, and these points:
+
+| Finding | What became of it |
+|---|---|
+| Every `rg -g GLOB` walked `.venv` and `node_modules` too, and the shell parser had learned the decoys' names | right: 0.8 s had become 7.2 s in this repository. Rebuilt with git's list of ignored entries: 0.8 s, and less code |
+| `+=` on a Python variable makes codalu answer "unknown" | kept: measured, see above; the shortcut proposed would be wrong for classes with their own `+=` |
+| One more request to codalu per lookup; a submodule started a useless search by word | the request costs 0.7 ms and stays; the search is gone |
+| The transcript reader used four more private functions of the Agent SDK | replaced by our own few lines |
+| Two clients still had a fault that was fixed in others; field names of Claude Code in the evaluation cases | fixed |
+| A stand-in for the database that knew the SQL word for word | deleted; the tests run on PostgreSQL |
+| The Android changes had not been compiled | they had been since |
+
+A second look at the changes after that review found nothing more. Three fixes of the last round
+were left out for the reason the owner gave: too much code or work for a rare case.

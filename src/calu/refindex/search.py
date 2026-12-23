@@ -227,7 +227,7 @@ class SearchMemo:
     listed: tuple[list[str], str] | None = None
     """The file list of this pass with its problem text; None until it was listed."""
     states: dict[str, _FileState | None] = field(default_factory=dict[str, _FileState | None])
-    """Per file of this pass its state; None for a file that cannot be read as one."""
+    """Per file of this pass its state; None for a file that is gone or cannot be asked."""
     texts: dict[str, str | None] = field(default_factory=dict[str, str | None])
     """Per file read in this pass what `SearchIndex._read` returned."""
     lexed: dict[str, _Lexed | None] = field(default_factory=dict[str, _Lexed | None])
@@ -572,7 +572,8 @@ def _outside(lexed: _Lexed, name: str, member_only: bool) -> set[tuple[int, int]
         if name not in text:
             continue
         if not comment:
-            inner = text.strip("rbfuRBFU").strip("\"'")
+            # The text of an f-string has no quotes, so its first letters are no prefix.
+            inner = re.sub(r"^[rbfuRBFU]*(?=[\"'])", "", text).strip("\"'")
             if inner == name or inner.endswith(f".{name}"):
                 continue
         for offset, line in enumerate(text.split("\n")):

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { base64url, keptFragment, loginProtocols, readPaneConfig } from '../../pane/config';
+import { diffLineKind } from '../../pane/dialogs';
 import { unifiedDiff } from '../../pane/diff';
 import { PANE_OPTIONS, PANE_OUT } from '../../scripts/pane-options.mjs';
 
@@ -84,4 +85,20 @@ describe('the committed pane bundle', () => {
       expect(readFileSync(source, 'utf8') === readFileSync(`${PANE_OUT}/${name}`, 'utf8'), `${name} is out of date`).toBe(true);
     }
   }, 30_000);
+});
+
+describe('diffLineKind', () => {
+  /** The kind of each line of a diff, as `showText` colours it. */
+  const kinds = (diff: string): string[] => diff.split('\n').map(diffLineKind);
+
+  it('colours a removed "-- " line and an added "++ " line as removed and added, not as file headers', () => {
+    const diff = unifiedDiff('-- old comment\nselect 1;', '++ new\nselect 1;', 'q.sql');
+    expect(diff.split('\n').slice(3, 5)).toEqual(['--- old comment', '+++ new']);
+    expect(kinds(diff)).toEqual(['file', 'file', 'hunk', 'removed', 'added', '']);
+  });
+
+  it('tells the header, the hunks and the changes apart in an ordinary diff', () => {
+    expect(kinds(unifiedDiff('a\nb', 'a\nB', 'x.py'))).toEqual(['file', 'file', 'hunk', '', 'removed', 'added']);
+    expect(kinds('(no change)')).toEqual(['']);
+  });
 });

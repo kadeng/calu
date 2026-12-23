@@ -31,8 +31,10 @@ PARSE_TIMEOUT_S = 5.0
 without them, as they do for a file in a language codalu does not read."""
 
 CALLS_TIMEOUT_S = 2.0
-"""Longest an edit waits for the units it makes others call. A lookup of another task may hold
-the views, and the checkers can read a called unit themselves."""
+"""Time limit for finding the units an edit makes others call. A lookup of another task may hold
+the views, and the checkers can read a called unit themselves. The wait can be longer: a
+listing of the checkout's files and a request that makes or frees a view, such as the first
+opening of the checkout, are waited for to their end (`CodaluService.call`)."""
 
 CALLERS_ASKED = 12
 """For how many units of one edit codalu is asked what they call."""
@@ -82,7 +84,8 @@ async def new_calls(
 
     Returns:
         The called units, in the order of their first call. Left out is a unit that the edit
-        touches or adds itself. After `CALLS_TIMEOUT_S` only the ones found until then.
+        touches or adds itself. After `CALLS_TIMEOUT_S` only the ones found until then; a
+        step that cannot be broken off can make it take longer (see there).
 
     Raises:
         CodaluError: A request to codalu failed.

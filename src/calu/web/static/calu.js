@@ -36,6 +36,10 @@
     render();
   }
 
+  // Shows the last polled count of waiting escalations in the page's title and in the badge; after
+  // two failed polls in a row the badge says "not connected" instead. Raises a browser
+  // notification when the count is above the last one noted while the tab is hidden. The noted
+  // count is kept in sessionStorage, for the next page of this tab.
   function render() {
     // The live view writes its own title (what waits in that session): it is left alone.
     if (!document.body.dataset.ownTitle) {
@@ -50,6 +54,9 @@
     if (!waiting) {
       badge.textContent = "";
       badge.removeAttribute("title");
+      // The next escalation counts as a rise again. While polls fail, 0 may only mean that no
+      // poll has succeeded on this page yet, so the remembered count stays.
+      if (!failed) remember(0);
       return;
     }
     badge.innerHTML = "";
@@ -64,11 +71,17 @@
         && Notification.permission === "granted") {
       new Notification("calu: a step waits for you", { body: `${waiting} waiting` });
     }
-    seen = waiting;
-    sessionStorage.setItem("calu-waiting", String(waiting));
+    remember(waiting);
+  }
+
+  // Keeps the count that the next one is compared with, also for the tab's next page.
+  function remember(count) {
+    seen = count;
+    sessionStorage.setItem("calu-waiting", String(count));
   }
 
   // ---------------------------------------------------------------- the jump palette
+  const MAX_ROWS = 12;  // matches shown; the arrow keys and Enter reach these only
   let palette = null;
   let chosen = 0;
 
@@ -92,10 +105,11 @@
     const draw = () => {
       const needle = input.value.trim().toLowerCase();
       const found = sessions.filter((s) =>
-        !needle || `${s.name || ""} ${s.where} ${s.state} ${s.id}`.toLowerCase().includes(needle));
+        !needle || `${s.name || ""} ${s.where} ${s.state} ${s.id}`.toLowerCase().includes(needle))
+        .slice(0, MAX_ROWS);
       chosen = Math.max(0, Math.min(chosen, found.length - 1));
       list.innerHTML = "";
-      found.slice(0, 12).forEach((s, index) => {
+      found.forEach((s, index) => {
         const row = document.createElement("a");
         row.href = s.live || s.url;
         row.className = index === chosen ? "palette-row chosen" : "palette-row";

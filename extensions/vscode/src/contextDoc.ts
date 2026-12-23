@@ -44,7 +44,10 @@ export function escalationIdOf(uri: vscode.Uri): string | undefined {
 /** Provider of the context documents. Register it for `CONTEXT_SCHEME`. */
 export class ContextDocuments implements vscode.TextDocumentContentProvider, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<vscode.Uri>();
-  /** Fires when the checker context should be read again (TextDocumentContentProvider contract). */
+  /**
+   * Fires with the URI of a context document (the checker context or an escalation's) that
+   * should be read again (TextDocumentContentProvider contract).
+   */
   readonly onDidChange = this.changed.event;
   private timer: ReturnType<typeof setTimeout> | undefined;
 

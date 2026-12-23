@@ -56,6 +56,8 @@ async def _client(db: Db, channel: str | None) -> tuple[ArcClient, bool]:
 
     Raises:
         psycopg.Error: If the settings cannot be read.
+        TimeoutError: If the database does not answer within the connection's timeout.
+        pydantic.ValidationError: If the stored settings do not match `Config`.
     """
     config = (await ConfigStore(db, Path.cwd(), None).load()).config.arc
     client = ArcClient(
@@ -76,14 +78,16 @@ def _text(params: dict[str, Any], name: str, limit: int) -> str:
 
     Args:
         params: The request's params.
-        name: The parameter's name; a missing one is "".
+        name: The parameter's name. A missing one is "", and so is any empty value (null,
+            false, 0, an empty list or object).
         limit: The most characters it may have.
 
     Returns:
         The text.
 
     Raises:
-        RpcError: `INVALID_PARAMS` if it is no string or longer than `limit`.
+        RpcError: `INVALID_PARAMS` if a value that is not empty is no string or is longer
+            than `limit`.
     """
     value = params.get(name) or ""
     if not isinstance(value, str) or len(value) > limit:
@@ -126,8 +130,10 @@ class ArcIde:
             messages, members}`.
 
         Raises:
-            RpcError: `INVALID_PARAMS` for a channel that is no text; `NEEDS_PASSWORD` or
-                `NO_DATABASE`.
+            RpcError: `INVALID_PARAMS` for a channel that is no text or longer than 64
+                characters; `NEEDS_PASSWORD` or `NO_DATABASE`.
+            TimeoutError: If a query takes longer than the connection's timeout.
+            pydantic.ValidationError: If the stored settings do not match `Config`.
         """
         channel = _text(params, "channel", 64)
 
@@ -149,8 +155,11 @@ class ArcIde:
     async def _line(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.arc.line`: carry out a line the person typed in the view.
 
-        Side effects: as `ArcClient.run`: posts, joins, invites, kicks, sets a topic or a
-        wake, archives, recorded as `client:<user>`.
+        Side effects: as `ArcClient.run`: posts, joins, leaves, invites, kicks, archives,
+        or changes a topic, a nick, a wake or a member's information. Joining, leaving,
+        inviting, kicking and archiving are recorded as `client:<user>`. A message, a topic
+        and a new nick appear in the channel under the person's nick. For a changed wake or
+        changed information, nothing records who changed it.
 
         Args:
             params: `line`: the text; `channel`: the channel in view, "" for none;
@@ -163,6 +172,8 @@ class ArcIde:
         Raises:
             RpcError: `INVALID_PARAMS` for a line or channel that is no text or too long;
                 `NEEDS_PASSWORD` or `NO_DATABASE`.
+            TimeoutError: If a query takes longer than the connection's timeout.
+            pydantic.ValidationError: If the stored settings do not match `Config`.
         """
         line = _text(params, "line", MAX_LINE_CHARS)
         channel = _text(params, "channel", 64)

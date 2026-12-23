@@ -31,7 +31,7 @@ Two things were measured with basedpyright 1.40.2 on calu's own code and shaped 
   the rule `calu.refindex.servers` names for them (`ready_rule`). The client keeps what the rules
   read: log messages, work-done progress (`$/progress`) and status notifications.
 - For about two seconds after it was told about a new file, the server still answers without
-  it. So after `changed` the next question waits `SETTLE_S`.
+  it. So after `changed` the next `start` waits until `SETTLE_S` has passed.
 
 Safety: the server reads files that the supervised coding agent writes. This module runs the
 command it is given and nothing more. Whoever creates the navigator decides which user and
@@ -519,8 +519,9 @@ class LspNavigator:
     suffixes: tuple[str, ...] = (".py", ".pyi")
     """The endings of the file names the server understands."""
     launcher: Launcher = plain
-    """Decides how the server process is started (`calu.refindex.launch`): a session passes
-    `confined`."""
+    """Decides how the server process is started (`calu.refindex.launch`): `plain` as calu's
+    own process would start it, `confined` as the session's user and in a sandbox where that
+    is possible."""
     ready_rule: str = ""
     """How the server shows that it has read the project: one of
     `calu.refindex.servers.READY_RULES`, which explains each. "" means "log" if `ready_log`
@@ -666,7 +667,8 @@ class LspNavigator:
             The definitions, inside or outside the project.
 
         Raises:
-            LspError: If the file cannot be read or the server fails.
+            LspError: If the server is not running (`start` starts it), the file cannot be
+                read or the server fails.
         """
         return self._positions(self._ask("textDocument/definition", at))
 
@@ -674,8 +676,9 @@ class LspNavigator:
         """Tell the server that files were written, created or deleted.
 
         Side effects: sends `workspace/didChangeWatchedFiles` if the server runs; the next
-        question waits until `SETTLE_S` after now. A server that cannot be told is stopped
-        and started again with the next question. Never raises.
+        `start` waits until `SETTLE_S` after now. A server that cannot be told is stopped,
+        and the next `start` starts it again. `definitions` neither waits nor starts the
+        server, so call `start` before the next question. Never raises.
 
         Args:
             paths: The files, relative to the project directory.

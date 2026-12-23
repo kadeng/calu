@@ -1,12 +1,14 @@
 """The allow and deny lists: shell splitting, rule lists, their evaluation and the session."""
 
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
 
 from calu import asuser
-from calu.checkers import Step
+from calu.checkers import Step, search
 from calu.checkers.rules import (
     _DECOY_FILE,  # pyright: ignore[reportPrivateUsage]
     _DECOY_FILTER,  # pyright: ignore[reportPrivateUsage]
@@ -14,7 +16,7 @@ from calu.checkers.rules import (
     parse_rules,
 )
 from calu.checkers.shell import parse_command
-from calu.config import Config
+from calu.config import BuiltInRulesConfig, Config
 from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY, PROJECT_FILE
 from calu.launch import RunAs
 from calu.protocol.messages import (
@@ -113,9 +115,10 @@ class TestRuleFiles:
             bash('cat "$HOME/.ssh/id_rsa"'),
             bash("cd ~ && cat .ssh/id_rsa"),
             read("~/.ssh/id_rsa"),
+            read("~//.ssh/id_rsa"),
             Step(tool_name="mcp__fs__read_file", tool_input={"path": "~/.ssh/id_rsa"}, cwd=""),
         ],
-        ids=["tilde", "variable", "after-cd", "read-tool", "mcp-tool"],
+        ids=["tilde", "variable", "after-cd", "read-tool", "two-slashes", "mcp-tool"],
     )
     def test_as_root_the_home_directory_is_the_agents(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Step
@@ -695,6 +698,31 @@ def test_designsync_uploads_meet_the_read_deny_list(tmp_path: Path) -> None:
     assert not rules.evaluate(sync({"method": "list_projects"})).ask
 
 
+def test_an_upload_of_more_files_than_the_rules_can_list_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checker learns that a protected file may be among those not looked at. A protected
+    file that was found asks as before, without the note."""
+    from calu.checkers import search
+
+    found: list[Path] = [tmp_path / "a.html"]
+    monkeypatch.setattr(
+        "calu.checkers.rules.searched_files",
+        lambda *_args, **_options: search.SearchedFiles(found, complete=False),
+    )
+    step = Step(
+        tool_name="DesignSync",
+        tool_input={"method": "finalize_plan", "localDir": "."},
+        cwd=str(tmp_path),
+    )
+    outcome = default_rules(tmp_path).evaluate(step)
+    assert not outcome.ask and not outcome.allowed
+    assert ["too many files" in note for note in outcome.notes] == [True]
+    found.append(tmp_path / "server.pem")
+    outcome = default_rules(tmp_path).evaluate(step)
+    assert outcome.ask and not outcome.notes
+
+
 def test_discarding_a_worktrees_changes_asks(tmp_path: Path) -> None:
     """D165: like `git reset --hard`, `ExitWorktree(remove, discard_changes)` loses work."""
     rules = default_rules(tmp_path)
@@ -786,8 +814,6 @@ def test_a_listing_that_takes_too_long_is_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """D168: a huge tree (`/`, a Windows drive under WSL) stalled a step for minutes."""
-    from calu.checkers import search
-
     for i in range(5):
         (tmp_path / f"d{i}").mkdir()
         (tmp_path / f"d{i}" / "f.txt").write_text("x\n", encoding="utf-8")
@@ -1424,3 +1450,342 @@ def test_a_linked_config_home_is_protected_under_both_names(
     for target in (link / "calu" / ".env", real / "calu" / ".env"):
         step = Step(tool_name="Read", tool_input={"file_path": str(target)}, cwd="")
         assert "built-in" in rules.evaluate(step).reason, target
+
+
+# ---------------------------------------------------------------- spellings of options
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("sed -i s/a/b/ CLAUDE.md", True),
+        ("sed -Ei s/a/b/ CLAUDE.md", True),
+        ("sed -ni.bak s/a/b/p CLAUDE.md", True),
+        ("sed --in-place=.bak s/a/b/ CLAUDE.md", True),
+        ("perl -pi -e s/a/b/ CLAUDE.md", True),
+        ("perl -0777pi.bak -e s/a/b/ CLAUDE.md", True),
+        ("perl -Mstrict -ne print CLAUDE.md", False),  # the `i` belongs to the module's name
+        ("perl -Ilib -ne print CLAUDE.md", False),
+        ("sed -e s/i/j/ CLAUDE.md", False),
+        ("sed -es/i/j/ CLAUDE.md", False),
+        ("sort -o CLAUDE.md in", True),
+        ("sort -uo CLAUDE.md in", True),
+        ("sort -to CLAUDE.md", False),  # the `o` is the field separator
+        ("sort -u CLAUDE.md", False),
+    ],
+)
+def test_combined_short_options_that_write_a_file(tmp_path: Path, command: str, asks: bool) -> None:
+    """`-i` and `-o` write also after other short options and with a backup suffix; the letter
+    inside another option's value does not."""
+    assert bool(default_rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask) is asks
+
+
+@pytest.mark.parametrize("option", ["-i", "-e", "-l", "-i{}", "-l5", "-n 5", "-I {}"])
+def test_xargs_options_do_not_hide_the_command(tmp_path: Path, option: str) -> None:
+    """`-i`, `-e` and `-l` of xargs take no separate value: the next word is the command."""
+    outcome = default_rules(tmp_path).evaluate(bash(f"ls | xargs {option} sudo cp {{}} /x"))
+    assert outcome.ask
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("grep -r --include='*.py' --include='.e*' KEY .", True),
+        ("grep -r --include='.e*' --include='*.py' KEY .", True),
+        ("grep -r --include='*.py' --include '.e*' KEY .", True),
+        ("grep -r --include='*.py' --include='*.md' KEY .", False),
+        ("rg -g '*.py' -g '*.pem' KEY .", True),
+        ("rg -g '*.pem' -g '*.py' KEY", True),
+        ("rg -g '*.py' '-g*.pem' KEY .", True),
+        ("rg -g '*.py' -g '*.md' KEY .", False),
+        ("rg -g '!docs' -g '*.py' KEY .", False),  # the negated one only takes files away
+        ("rg -g '!docs' -g '*.pem' KEY .", True),
+        ("rg -g '!docs' KEY .", False),  # and k.pem stays git-ignored
+        ("rg --no-ignore -g '!docs' KEY .", True),
+        ("rg --iglob '*.PEM' KEY .", True),
+        ("rg -g '*.py' --iglob='*.PEM' KEY .", True),
+        ("rg --glob-case-insensitive -g '*.PEM' KEY .", True),
+        ("rg --iglob '*.PY' KEY .", False),
+        ("rg --iglob '[J-L].{TXT,PEM}' KEY .", True),
+        ("rg -g '*.PEM' KEY .", False),
+        ("rg -g '*.{py,pem}' -g '*.md' KEY .", True),
+        ("rg -g '*.{py,md}' -g '*.txt' KEY .", False),
+        ("rg -ng '*.pem' KEY .", True),
+        ("rg -ng'*.py' KEY .", False),
+        # rg reads a file that a filter names although it is hidden or git-ignored.
+        ("rg -g '.e*' KEY .", True),
+        ("rg -u -g '.e*' KEY .", True),
+        ("rg --iglob .ENV KEY .", True),
+        ("rg -g '*' KEY .", True),
+        ("rg -g '!*.pem' KEY .", False),
+        # It enters a git-ignored directory only for a filter that names the directory.
+        ("rg -g '*.key' KEY .", False),
+        ("rg -u -g '*.key' KEY .", True),
+        ("grep -r --include='*.key' KEY .", True),
+        # A decoy file that one of the filters names is asked about in both orders.
+        ("grep -r --include=settings.json --include='*.py' KEY .", True),
+        ("grep -r --include='*.py' --include=settings.json KEY .", True),
+        ("grep -r --include='*.py' --include='*.json' KEY .", False),
+        ("rg --iglob SETTINGS.JSON KEY .", True),
+        ("rg -g SETTINGS.JSON KEY .", False),
+        (f"rg --iglob '{DIRECTORY}/**' KEY .", True),
+    ],
+)
+def test_every_filter_of_a_search_counts(tmp_path: Path, command: str, asks: bool) -> None:
+    """A search reads the files of all its filters. In rg a filter also reaches files that are
+    hidden or that git ignores.
+
+    Runs `git init` in a temporary directory."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text(".env\nk.pem\nvendor/\n", encoding="utf-8")
+    for name in (".env", "k.pem", "a.py", "vendor/server.key", PROJECT_DECOY):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("KEY=1\n", encoding="utf-8")
+    outcome = default_rules(tmp_path).evaluate(bash(command, str(tmp_path)))
+    assert bool(outcome.ask) is asks, outcome.ask
+
+
+def test_a_search_with_many_filters_lists_the_tree_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time limit holds for one listing, and each path adds its notes for the checker, so
+    the number of filters must not change either."""
+    listed: list[Path] = []
+
+    def counted(directory: Path, *args: Any, **options: Any) -> search.SearchedFiles:
+        listed.append(directory)
+        return search.searched_files(directory, *args, **options)
+
+    monkeypatch.setattr("calu.checkers.rules.searched_files", counted)
+    rules = default_rules(tmp_path)
+    one = rules.evaluate(bash("grep -r --include='*.ts' KEY .", str(tmp_path)))
+    many = "grep -r --include='*.ts' --include='*.tsx' --include='*.js' KEY ."
+    assert rules.evaluate(bash(many, str(tmp_path))).notes == one.notes
+    assert listed.count(tmp_path) == 2, "once for each of the two commands"
+
+
+@pytest.mark.parametrize(
+    ("options", "asks"),
+    [
+        ("-u", False),  # one `-u` still skips hidden files
+        ("--unrestricted", False),
+        ("-nu", False),
+        ("-uu", True),
+        ("-u -u", True),
+        ("-u --unrestricted", True),
+        ("--unrestricted --unrestricted", True),
+        ("-nuu", True),
+        ("-uui", True),
+        ("-nu -iu", True),
+        ("-uuC 3", True),
+        ("-u -tu", False),  # the second `u` is the file type
+        ("-u -ruu", False),  # the replacement text
+        ("-n.", True),
+        ("-r.", False),
+    ],
+)
+def test_every_u_of_rg_counts(tmp_path: Path, options: str, asks: bool) -> None:
+    """The `-u` options of rg add up, also inside combined short options."""
+    (tmp_path / ".env").write_text("KEY=1\n", encoding="utf-8")
+    outcome = default_rules(tmp_path).evaluate(bash(f"rg {options} KEY .", str(tmp_path)))
+    assert bool(outcome.ask) is asks, outcome.ask
+
+
+# ---------------------------------------------------------------- gaps of single forms
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("node --eval \"fs.readFileSync('.env')\"", True),
+        ("node --print \"fs.readFileSync('.env')\"", True),
+        ("node --eval=\"fs.readFileSync('.env')\"", True),
+        ("node --print=\"fs.readFileSync('.env')\"", True),
+        ("node -e \"fs.readFileSync('.env')\"", True),
+        ("node --eval \"fs.readFileSync('./a.txt')\"", False),
+        ("node --print", False),
+    ],
+)
+def test_inline_code_after_a_long_option_is_read(tmp_path: Path, command: str, asks: bool) -> None:
+    rules = Rules.from_texts(
+        tmp_path, {"command-allow": "^node( |$)", "read-deny": r"(^|/)\.env$", "read-allow": ".*"}
+    )
+    assert bool(rules.evaluate(bash(command, str(tmp_path))).ask) is asks
+
+
+def test_a_diff_file_longer_than_the_limit_asks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A header after the limit is never read, so the cut itself has to ask."""
+    from calu.checkers import rules as module
+
+    text = "--- a/x\n+++ b/x\n" + " line\n" * 20 + "--- a/CLAUDE.md\n+++ b/CLAUDE.md\n"
+    (tmp_path / "big.diff").write_text(text, encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"write-deny": "^CLAUDE.md$"})
+    harmless = Rules(tmp_path)
+    step = bash("patch -p1 < big.diff", str(tmp_path))
+
+    monkeypatch.setattr(module, "DIFF_LIMIT", len(text) - 10)
+    assert "cannot be checked" in rules.evaluate(step).reason
+    monkeypatch.setattr(module, "DIFF_LIMIT", len(text))  # exactly at the limit: read whole
+    assert "write-deny" in rules.evaluate(step).reason
+    assert not harmless.evaluate(step).ask
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("git apply x.diff && git add big", False),
+        ("git apply x.diff > big", False),
+        ("git apply x.diff && make >> big 2>&1", False),
+        ("git apply big", True),
+        ("git apply big > big", True),
+        ("git add big && git apply big", True),
+        ("cd sub && git apply large", True),
+        ("git apply 'my large'", True),
+        ("git -C sub apply large", True),
+        ("patch -ibig", True),
+        ("patch --input=big", True),
+        ("patch < big", True),
+        ("cat big | patch", True),
+    ],
+)
+def test_only_a_file_that_can_be_the_diff_asks_for_its_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, asks: bool
+) -> None:
+    """A log the command writes, or a file another git command gets, is not the diff."""
+    from calu.checkers import rules as module
+
+    text = "--- a/x\n+++ b/x\n"
+    (tmp_path / "x.diff").write_text(text, encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    for name in ("big", "my large", "sub/large"):
+        (tmp_path / name).write_text(text + " line\n", encoding="utf-8")
+    monkeypatch.setattr(module, "DIFF_LIMIT", len(text))
+    asked = Rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask
+    assert any("cannot be checked" in reason for reason in asked) is asks
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker compose -f local-compose.yml ps",
+        "COMPOSE_FILE=local-compose.yml docker compose ps",
+        "docker compose -f - ps <<EOF\nname: calu-db\nEOF",
+        "docker exec calu-db-postgres-1 ls",
+    ],
+)
+def test_the_container_switch_covers_the_compose_file(tmp_path: Path, command: str) -> None:
+    (tmp_path / "local-compose.yml").write_text("name: calu-db\n", encoding="utf-8")
+    rules = Rules(tmp_path)
+    assert rules.evaluate(bash(command, str(tmp_path))).ask
+    rules.built_in = BuiltInRulesConfig(calu_container=False)
+    assert not rules.evaluate(bash(command, str(tmp_path))).ask
+
+
+@pytest.mark.parametrize(
+    ("command", "runs"),
+    [
+        ("python -mcoverage run -m calu resolve 5", True),
+        ("python -Imcoverage run -mcalu resolve 5", True),
+        ("python -mcoverage run -m pytest", False),
+        ("python -mpytest tests/calu", False),
+        ("python -c'import m' -m calu", False),
+        ("python -mpytest calu", False),
+        ("python -mcProfile .venv/bin/calu resolve 5", True),
+        ("python -m cProfile -o out.prof .venv/bin/calu resolve 5", True),
+        ("python -mcProfile -o calu script.py", False),
+        ("python -mpdb src/calu resolve 5", True),
+        ("python -m pdb manage.py src/calu", False),
+        ("python -mtrace -t src/calu", True),
+        ("python -mrunpy calu resolve 5", True),
+        ("python -m runpy calu.cli resolve 5", True),
+        ("python -mrunpy pytest tests/calu", False),
+        ("python -mcProfile -m pdb .venv/bin/calu", True),
+        ("python -mcProfile -m -s time pdb .venv/bin/calu", True),
+        ("python -mtrace -c -m src/calu", True),  # trace's -m is --missing
+        ("python -mcProfile -m pytest tests/calu", False),
+        ("python -mcoverage run --source calu .venv/bin/calu", True),
+        ("python -mcoverage run --source calu -m pytest tests/calu", False),
+        ("python -mcoverage run -pm pytest src/calu", False),
+        ("python -mcoverage report src/calu", False),
+        ("python -mIPython src/calu", True),
+        ("coverage run .venv/bin/calu resolve 5", True),
+        ("uv run -m pdb src/calu", True),
+        ("uv run -m pytest tests/calu", False),
+        ("uv run coverage run src/calu", True),
+        ("uv run coverage run -m pytest tests/calu", False),
+        ("pdm run -g calu resolve 5", True),
+        ("pdm run -p sub calu resolve 5", True),
+        ("pdm run -p calu pytest", False),
+    ],
+)
+def test_attached_modules_and_pdm_flags_before_calu(command: str, runs: bool) -> None:
+    from calu.checkers.rules import runs_calu
+
+    assert runs_calu(command) is runs
+
+
+@pytest.mark.parametrize(
+    ("header", "asks"),
+    [
+        (r'"b/\303\244.txt"', True),
+        ('"b/ä.txt"', True),
+        ("b/ä.txt", True),
+        (r'"b/d\"\303\266/ä.txt"', True),
+        (r'"b/\303\266.txt"', False),
+    ],
+)
+def test_a_quoted_non_ascii_name_in_a_diff_is_decoded(
+    tmp_path: Path, header: str, asks: bool
+) -> None:
+    (tmp_path / "x.diff").write_text(f"--- /dev/null\n+++ {header}\n", encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"write-deny": "(^|/)ä\\.txt$"})
+    assert bool(rules.evaluate(bash("git apply x.diff", str(tmp_path))).ask) is asks
+
+
+@pytest.mark.parametrize(
+    ("glob", "expected"),
+    [
+        ("*.{json,pem}", {"b.json", "config.json", "k.pem"}),
+        ("{config,k}.{json,pem}", {"config.json", "k.pem"}),
+        ("{a,{config,b}}.json", {"b.json", "config.json"}),
+        ("{x,y}.{json,pem}", set[str]()),
+        ("{,}" * 60 + "k.pem", {"k.pem"}),
+        # More alternatives than are tried: every file, since a missed one is read unchecked.
+        ("{a,b}" * 60, {"b.json", "config.json", "k.pem", "notes.txt"}),
+    ],
+)
+def test_every_brace_group_of_a_search_glob_is_expanded(
+    tmp_path: Path, glob: str, expected: set[str]
+) -> None:
+    from calu.checkers.search import searched_files
+
+    for name in ("b.json", "config.json", "k.pem", "notes.txt"):
+        (tmp_path / name).write_text("KEY\n", encoding="utf-8")
+    assert {path.name for path in searched_files(tmp_path, [glob]).files} == expected
+
+
+def test_a_glob_with_two_brace_groups_meets_the_read_deny_list(tmp_path: Path) -> None:
+    (tmp_path / "k.pem").write_text("KEY\n", encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"read-deny": r"\.pem$"})
+    assert rules.evaluate(bash("rg -g '{a,k}.{py,pem}' KEY .", str(tmp_path))).ask
+    assert not rules.evaluate(bash("rg -g '{a,k}.{py,js}' KEY .", str(tmp_path))).ask
+
+
+@pytest.mark.parametrize(("path", "expected"), [(".env", "deny"), ("notes.txt", None)])
+async def test_a_deny_match_of_an_mcp_call_is_recorded_as_the_rules_outcome(
+    tmp_path: Path, path: str, expected: str | None
+) -> None:
+    """The lists do not cover an MCP tool, but a path its input names can match a deny rule. The
+    record says so; a call no rule asked about has no outcome."""
+    session, _rec, _store = make_session(tmp_path, [])
+    call = Step(
+        tool_name="mcp__files__read_file",
+        tool_input={"path": path},
+        tool_use_id="t1",
+        cwd=str(tmp_path),
+    )
+    decided = await session.gate.judge(call, None)
+    assert decided.rules == expected
+    assert (decided.source == "rules") is (expected == "deny")

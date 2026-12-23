@@ -1,10 +1,12 @@
 """An `ArcStore` without a database, for unit tests (`calu.arc.store`).
 
 It keeps the channels, members and messages in lists and follows the rules of
-`DatabaseArcStore` and of migration 0010: the same checks, the same events, the same
-errors. What PostgreSQL announces with `arc_message` and `arc_changed` it tells the
-callbacks registered with `on_message` and `on_changed`, so two sessions in one process can
-chat through one store. Time comes from `clock`, which a test may replace.
+`DatabaseArcStore` and of migrations 0010 and 0011: the same checks, the same events, the
+same errors. One difference: a stored direct message keeps the nick its recipient had when
+it was posted (`Message.to_nick`), while the database gives the present one. What
+PostgreSQL announces with `arc_message` and `arc_changed` it tells the callbacks registered
+with `on_message` and `on_changed`, so two sessions in one process can chat through one
+store. Time comes from `clock`, which a test may replace.
 """
 
 from __future__ import annotations
@@ -247,17 +249,23 @@ class MemoryArcStore:
         room = await self.channel(channel)
         return self._open(room) if room else []
 
-    async def memberships(self, conversation: str) -> list[Member]:
+    async def memberships(self, conversation: str, ended: bool = False) -> list[Member]:
         """List the channels a conversation is in (`ArcStore.memberships`).
 
         Args:
             conversation: Claude's session id.
+            ended: True to include the memberships that have ended.
 
         Returns:
-            The conversation's open memberships, ordered by channel name.
+            The conversation's open memberships, with `ended` also the ended ones, ordered
+            by channel name, then by their begin.
         """
-        mine = [m for m in self.people if m.conversation == conversation and m.left_at is None]
-        return sorted(mine, key=lambda member: member.channel)
+        mine = [
+            m
+            for m in self.people
+            if m.conversation == conversation and (ended or m.left_at is None)
+        ]
+        return sorted(mine, key=lambda member: (member.channel, member.id))
 
     async def person_memberships(self, user_name: str) -> list[Member]:
         """List the channels a person is in (`ArcStore.person_memberships`).
@@ -612,7 +620,8 @@ class MemoryArcStore:
 
         Also removes the memberships that ended before the cutoff, the archived channels
         that ended before it and have no message left, and the memberships of the channels
-        that are removed.
+        that are removed. Tells the `on_changed` callbacks, also when nothing was removed, as
+        the triggers of the database's tables do.
 
         Args:
             keep_days: How many days messages are kept.
@@ -632,4 +641,5 @@ class MemoryArcStore:
         ]
         kept = {room.id for room in self.rooms}
         self.people = [m for m in self.people if m.channel_id in kept]
+        self._changed()
         return before - len(self.lines)

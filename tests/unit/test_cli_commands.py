@@ -703,3 +703,229 @@ def test_ctrl_d_at_a_setup_question_says_what_was_not_done(
     monkeypatch.setattr("builtins.input", ended)
     with pytest.raises(cli.CliError, match="Not done: the input ended at the question 'Database'"):
         cli.ask("Database", "1", "--database")
+
+
+def test_a_prompt_file_that_is_not_utf8_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    store: CredentialStore,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    latin = tmp_path / "latin.txt"
+    latin.write_bytes("grün".encode("latin-1"))
+    for command in ("run", "start"):
+        argv = [command, str(tmp_path), "--prompt-file", str(latin)]
+        assert run_cli(monkeypatch, store, argv, "") == 1
+        assert f"cannot read {latin}" in capsys.readouterr().err
+
+
+def test_ctrl_d_names_an_option_only_where_there_is_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A question without an option ended its message with "or give " and nothing after it."""
+
+    def ended(_prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", ended)
+    with pytest.raises(cli.CliError, match=r"Run the command again to answer it$"):
+        cli.ask("Store them? yes/no", "no", "")
+    with pytest.raises(cli.CliError, match=r"answer it, or give --port$"):
+        cli.ask("Port", "1", "--port")
+
+
+def test_ctrl_d_at_the_offer_to_keep_the_old_password_names_its_options(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore
+) -> None:
+    _old_store(store)
+
+    def ended(_prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", ended)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "old-pw")
+    args = cli.build_parser().parse_args(["setup"])
+    with pytest.raises(cli.CliError, match=r"or give --set-password or --no-password$"):
+        cli.cmd_setup(args, store)
+
+
+def test_project_network_needs_a_policy_and_add_has_a_default(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`calu project network --name x` without a policy opened the network of a project whose
+    policy was "none"."""
+    given: list[tuple[str, str]] = []
+
+    async def change(db: Any, name: str, policy: str) -> Any:
+        given.append((name, policy))
+        return SimpleNamespace(name=name, network_policy=policy)
+
+    async def add(db: Any, name: str, git_remote: str | None, policy: str) -> Any:
+        given.append((name, policy))
+        return SimpleNamespace(name=name, network_policy=policy)
+
+    monkeypatch.setattr(cli.admin, "set_network_policy", change)
+    monkeypatch.setattr(cli.admin, "add_project", add)
+    monkeypatch.setattr(
+        cli, "_admin_command", lambda store, work, args: print(asyncio.run(work(None)))
+    )
+    for argv in (["--name", "x"], ["--network", "none"]):
+        assert run_cli(monkeypatch, store, ["project", "network", *argv], "") == 1
+        assert "needs --name and a --network policy" in capsys.readouterr().err
+    assert given == []
+    argv = ["project", "network", "--name", "x", "--network", "none"]
+    assert run_cli(monkeypatch, store, argv, "") == 0
+    assert run_cli(monkeypatch, store, ["project", "add", "--name", "x"], "") == 0
+    argv = ["project", "add", "--name", "x", "--network", "full"]
+    assert run_cli(monkeypatch, store, argv, "") == 0
+    assert given == [("x", "none"), ("x", cli.DEFAULT_NETWORK_POLICY), ("x", "full")]
+
+
+def test_a_revoked_token_is_reported_with_what_happens_to_its_client(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The session closes the connections of a revoked token (`SessionServer.sweep`)."""
+
+    async def revoke(db: Any, token_id: int) -> bool:
+        return True
+
+    monkeypatch.setattr(cli.herd, "revoke_token", revoke)
+    monkeypatch.setattr(cli, "_herd_command", lambda store, work: print(asyncio.run(work(None))))
+    assert run_cli(monkeypatch, store, ["token", "revoke", "5"], "") == 0
+    said = capsys.readouterr().out
+    assert "token 5 revoked; a client still connected with it is disconnected" in said
+
+
+def _web_as_root_for_a_user(monkeypatch: pytest.MonkeyPatch, parents: list[int]) -> list[str]:
+    """Let `calu web` get as far as its TLS files, as root's process that works for a user.
+
+    Args:
+        monkeypatch: Used for the replacements.
+        parents: What `os.getppid` answers, one call after the other.
+
+    Returns:
+        The list the switch to the user and the request for the parent's signal append to.
+    """
+    done: list[str] = []
+
+    def stop(cert: str | None, key: str | None) -> None:
+        raise cli.CliError("stop here")
+
+    monkeypatch.setattr(cli, "_client_user", lambda args: SimpleNamespace(uid=1000))
+    monkeypatch.setattr(cli, "_read_login_fd", lambda fd: bytearray(b"login"))
+    monkeypatch.setattr(cli, "_settings_login", lambda store, args: bytearray(b"login"))
+    monkeypatch.setattr(cli, "_load_web_password", lambda: (None, ""))
+    monkeypatch.setattr(cli, "_become_client_of", lambda run_as: done.append("switched"))
+    monkeypatch.setattr(cli, "_die_with_parent", lambda: done.append("signal"))
+    monkeypatch.setattr(cli, "_tls_files", stop)
+    monkeypatch.setattr("os.getppid", lambda: parents.pop(0))
+    return done
+
+
+def test_the_web_child_asks_for_its_parents_signal_again_after_the_switch_to_the_user(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The kernel clears PR_SET_PDEATHSIG when the file-system user changes, so a killed root
+    `calu serve --web` left its child running."""
+    done = _web_as_root_for_a_user(monkeypatch, [77, 77])
+    assert run_cli(monkeypatch, store, ["web", "--login-fd", "9"], "") == 1
+    assert "stop here" in capsys.readouterr().err
+    assert done == ["switched", "signal"]
+
+    # The server died between the switch and the new request: no signal will come.
+    done = _web_as_root_for_a_user(monkeypatch, [77, 1])
+    assert run_cli(monkeypatch, store, ["web", "--login-fd", "9"], "") == 1
+    assert "`calu serve` that started this web interface has ended" in capsys.readouterr().err
+
+    # A `calu web` a person started does not end with its shell.
+    done = _web_as_root_for_a_user(monkeypatch, [77, 1])
+    assert run_cli(monkeypatch, store, ["web"], "") == 1
+    assert "stop here" in capsys.readouterr().err
+    assert done == ["switched"]
+
+
+@pytest.mark.parametrize(
+    ("alone", "stored"),
+    [([], FIREWORKS_MODEL), (["Antigravity CLI"], "mistral:other")],
+)
+def test_setup_with_auto_passes_over_fireworks_where_the_checkers_decide_alone(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore, alone: list[str], stored: str
+) -> None:
+    """`calu setup --checker-model auto` on a database in use chooses as `calu config models
+    auto` does: it reads which agents are enabled."""
+    done, models = _setup_with_fireworks(monkeypatch, alone, "mistral:other")
+    args = cli.build_parser().parse_args(["setup", "--checker-model", "auto"])
+    first = cli._chosen_model("auto", None)
+    assert first[0] == FIREWORKS_MODEL
+    asyncio.run(cli._setup_steps(args, store, SERVER, "upw", first))
+    assert models == [stored]
+    assert done == ["password"]
+
+
+def test_setup_with_auto_and_only_fireworks_is_refused_before_the_password_changes(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore
+) -> None:
+    done, models = _setup_with_fireworks(monkeypatch, ["Antigravity CLI"], None)
+    monkeypatch.setenv("FIREWORKS_API_KEY", "not-a-key")
+    args = cli.build_parser().parse_args(["setup", "--checker-model", "auto"])
+    first = cli._chosen_model("auto", None)
+    with pytest.raises(cli.CliError, match="while Antigravity CLI is enabled"):
+        asyncio.run(cli._setup_steps(args, store, SERVER, "upw", first))
+    assert done == [] and models == []
+    # A model given by name is stored as it is.
+    args = cli.build_parser().parse_args(["setup", "--checker-model", FIREWORKS_MODEL])
+    asyncio.run(
+        cli._setup_steps(args, store, SERVER, "upw", cli._chosen_model(FIREWORKS_MODEL, None))
+    )
+    assert models == [FIREWORKS_MODEL]
+
+
+def _setup_with_fireworks(
+    monkeypatch: pytest.MonkeyPatch, alone: list[str], other: str | None
+) -> tuple[list[str], list[str]]:
+    """Let `_setup_steps` run without a database, with a key for Fireworks.
+
+    Args:
+        monkeypatch: Used for the replacements.
+        alone: The enabled agents for which the checkers decide alone.
+        other: The model found when Fireworks is passed over; None for none.
+
+    Returns:
+        (a list that gets "password" when the role's password is set, the models stored).
+    """
+    done: list[str] = []
+    models: list[str] = []
+    _refusing_database(monkeypatch)
+
+    async def set_up(conn: Any, model: str, update_outdated: bool = True) -> str:
+        return "set up"
+
+    async def agents(db: Any, project: str | None) -> list[str]:
+        assert project is None
+        return alone
+
+    async def password(conn: Any, value: str) -> None:
+        done.append("password")
+
+    async def sandbox(db: Any, choice: bool | None) -> tuple[bool, str]:
+        return True, "sandbox on"
+
+    async def updates(db: Any, choice: bool | None) -> list[str]:
+        return []
+
+    async def set_models(db: Any, model: str, effort: str | None = None) -> list[str]:
+        models.append(model)
+        return []
+
+    def detect(_environ: Any, alone: bool = False) -> Any:
+        model = other if alone else FIREWORKS_MODEL
+        return model and SimpleNamespace(model=model, effort=None, provider="P", reason="r")
+
+    monkeypatch.setattr(cli, "setup_database", set_up)
+    monkeypatch.setattr(cli, "_agents_judging_nothing", agents)
+    monkeypatch.setattr(cli, "set_user_password", password)
+    monkeypatch.setattr(cli, "_apply_sandbox_choice", sandbox)
+    monkeypatch.setattr(cli, "_offer_instruction_updates", updates)
+    monkeypatch.setattr(cli.admin, "set_all_models", set_models)
+    monkeypatch.setattr(cli, "detect_model", detect)
+    return done, models

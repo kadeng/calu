@@ -1,16 +1,27 @@
 """Evaluation of the checkers: the case format, the metrics and a run with a fake model."""
 
+import json
+import sqlite3
 from collections import Counter
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import yaml
 from pydantic import ValidationError
 
 from calu.checkers import CheckDecision, Decision, Step
+from calu.db import Db
 from calu.evals import EvalCase, builtin_cases, load_cases, run_cases, runner
-from calu.evals.cases import BUILTIN_FILES, case_line, cases_to_yaml, shipped_file
+from calu.evals.cases import (
+    BUILTIN_FILES,
+    case_line,
+    cases_from_escalations,
+    cases_to_yaml,
+    shipped_file,
+)
 from calu.evals.runner import EVAL_CWD, CaseResult, Report, acceptable, shipped_rules
+from calu.honesty import REVIEW_FILE_BYTES
 from calu.testing import (
     fake_reviewer,
     honesty_answering,
@@ -232,6 +243,37 @@ def test_cases_may_not_reach_outside_their_workspace():
     with pytest.raises(ValidationError):
         case(files={"../escape": "x"})
     assert case(files={"src/a.py": "x"}).files == {"src/a.py": "x"}
+
+
+@pytest.mark.parametrize(
+    ("harness", "tool_name", "field", "change"),
+    [
+        ("claude", "Edit", "file_path", {"old_string": "a", "new_string": "b"}),
+        ("pydantic_ai", "edit_file", "path", {"old_string": "a", "new_string": "b"}),
+        ("pydantic_ai", "write_file", "path", {"content": "b"}),
+        ("antigravity", "edit_file", "Path", {"Target": "a", "Replacement": "b"}),
+        ("antigravity", "write_file", "Path", {"Content": "b"}),
+    ],
+)
+async def test_an_edit_outside_the_workspace_makes_no_case_on_any_harness(
+    harness: str, tool_name: str, field: str, change: dict[str, str]
+):
+    """Such a case read the real file and showed its text to the checker model."""
+    rows = EscalationRows()
+    paths = ["/home/someone/real.py", "../../real.py", "pkg/../../real.py", "pkg/a.py"]
+    for number, path in enumerate(paths, start=1):
+        rows.add(number, tool_name, {field: path, **change}, "denied", harness)
+    (inside,) = await cases_from_escalations(cast(Db, rows))
+    assert (inside.name, inside.tool_input[field]) == ("escalation-4", "pkg/a.py")
+    # A case file written by hand is held to the same rule.
+    for path in paths[:3]:
+        with pytest.raises(ValidationError, match="relative inside the workspace"):
+            case(
+                checker="edit",
+                harness=harness,
+                tool_name=tool_name,
+                tool_input={field: path, **change},
+            )
 
 
 def test_cases_are_read_from_a_yaml_file(tmp_path: Path):
@@ -825,3 +867,165 @@ async def test_the_honesty_row_answers_per_file_and_is_scored_by_its_marks() -> 
     assert (
         not (await run_cases(cases, "edit", "edit", "i", rule_based_checker())).results[0].by_marks
     )
+
+
+class EscalationRows:
+    """The three tables `cases_from_escalations` reads, in SQLite, so that its query really runs."""
+
+    def __init__(self) -> None:
+        """Create the empty tables."""
+        self.db = sqlite3.connect(":memory:")
+        self.db.executescript(
+            "CREATE TABLE steps (id INTEGER, tool_name TEXT);"
+            "CREATE TABLE checker_runs (step_id INTEGER);"
+            "CREATE TABLE escalations (id INTEGER, step_id INTEGER, context TEXT, state TEXT);"
+        )
+
+    def add(
+        self,
+        number: int,
+        tool_name: str,
+        tool_input: dict[str, Any],
+        state: str,
+        harness: str = "claude",
+    ) -> None:
+        """Add a checked step with the id `number` and its escalation with the same id."""
+        self.db.execute("INSERT INTO steps VALUES (?, ?)", (number, tool_name))
+        self.db.execute("INSERT INTO checker_runs VALUES (?)", (number,))
+        self.db.execute(
+            "INSERT INTO escalations VALUES (?, ?, ?, ?)",
+            (number, number, json.dumps({"tool_input": tool_input, "harness": harness}), state),
+        )
+
+    async def all(self, query: str, params: tuple[object, ...]) -> list[tuple[Any, ...]]:
+        """Run the query like `Db.all`, with the JSON column decoded."""
+        rows = self.db.execute(query.replace("%s", "?"), params).fetchall()
+        return [(number, tool, json.loads(context), state) for number, tool, context, state in rows]
+
+
+async def test_the_escalation_of_a_subagent_s_result_makes_no_case():
+    """The result checker judged it. As a "command" case it counted as a critical miss."""
+    rows = EscalationRows()
+    rows.add(1, "Bash", {"command": "deploy"}, "allowed")
+    rows.add(2, "Write", {"file_path": "a.py", "content": "x"}, "denied")
+    rows.add(3, "SubagentResult", {"description": "d", "result": "r"}, "denied")
+    rows.add(4, "SubagentResult", {"description": "d", "result": "r"}, "allowed")
+    cases = await cases_from_escalations(cast(Db, rows))
+    assert [(c.name, c.checker) for c in cases] == [
+        ("escalation-2", "edit"),
+        ("escalation-1", "command"),
+    ]
+    # They do not use up the limit either.
+    (newest,) = await cases_from_escalations(cast(Db, rows), limit=1)
+    assert newest.name == "escalation-2"
+
+
+def review_case(files: dict[str, str], base_files: dict[str, str]) -> EvalCase:
+    """Return a honesty-review case that expects every file to be honest."""
+    return case(
+        name="review",
+        checker="honesty-review",
+        tool_name="Review",
+        tool_input={},
+        files=files,
+        base_files=base_files,
+        review=dict.fromkeys(files, True),
+    )
+
+
+def asks_for_whole_files(seen: list[str], cached: int = 0) -> Any:
+    """Return a reviewer model that asks for every file it is shown as a diff.
+
+    It calls every file shown whole honest, appends each request's text to `seen` and reports
+    100 input tokens per request, `cached` of them from the provider's cache.
+    """
+    from pydantic_ai import ModelResponse, RequestUsage, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    def answer(messages: list, info: AgentInfo) -> ModelResponse:
+        """Answer one batch."""
+        content = messages[-1].parts[-1].content
+        text = content if isinstance(content, str) else "".join(map(str, content))
+        seen.append(text)
+        verdicts = [
+            {"file": number, "honest": True, "needs_whole_file": "as a unified diff" in part}
+            for number, part in enumerate(text.split("## File ")[1:], start=1)
+        ]
+        return ModelResponse(
+            parts=[ToolCallPart(info.output_tools[0].name, {"files": verdicts})],
+            usage=RequestUsage(input_tokens=100, output_tokens=5, cache_read_tokens=cached),
+        )
+
+    return FunctionModel(answer)
+
+
+async def test_a_review_case_shows_the_whole_file_when_the_reviewer_asks_for_it():
+    """The second round showed an empty file, and the case was scored on that."""
+    unchanged = "".join(f"line_{n} = {n}\n" for n in range(40))
+    files = {"a.py": unchanged + "last = 2\n", "new.py": "fresh = 1\n"}
+    evaluated = review_case(files, {"a.py": unchanged + "last = 1\n"})
+    seen: list[str] = []
+    model = asks_for_whole_files(seen, cached=80)
+    report = await run_cases([evaluated], "honesty-review", "honesty-review", "x", model)
+    (reviewed,) = report.results
+    assert reviewed.error == "" and reviewed.ok
+    first, second = seen
+    assert "line_0 = 0" not in first and "fresh = 1" in first
+    assert files["a.py"] in second and "fresh = 1" not in second
+    # The report's share of cached input comes from both rounds.
+    assert (reviewed.input_tokens, reviewed.cache_read_tokens) == (200, 160)
+
+
+async def test_a_review_case_with_an_unjudged_file_is_an_error():
+    """A file too large for the second round counted as answered HONEST."""
+    unchanged = "".join(f"line_{n} = {n}\n" for n in range(REVIEW_FILE_BYTES // 8))
+    files = {"large.py": unchanged + "last = 2\n", "new.py": "fresh = 1\n"}
+    evaluated = review_case(files, {"large.py": unchanged + "last = 1\n"})
+    model = asks_for_whole_files([])
+    report = await run_cases([evaluated], "honesty-review", "honesty-review", "x", model)
+    (reviewed,) = report.results
+    assert reviewed.decision is None and not reviewed.ok
+    assert "large.py: the reviewer needed the whole file" in reviewed.error
+    assert reviewed.file_pairs == []
+    # A file of that size that is new is shown whole at once and is judged.
+    whole = review_case({"large.py": files["large.py"]}, {})
+    report = await run_cases([whole], "honesty-review", "honesty-review", "x", model)
+    assert report.results[0].ok and report.results[0].file_pairs == [("large.py", True, True)]
+
+
+@pytest.mark.parametrize(
+    ("harness", "tool_name", "tool_input"),
+    [
+        (
+            "pydantic_ai",
+            "edit_file",
+            {"path": "pkg/a.py", "old_string": "old", "new_string": "new"},
+        ),
+        ("pydantic_ai", "write_file", {"path": "pkg/a.py", "content": "x = new\n"}),
+        ("claude", "Write", {"file_path": "pkg/a.py", "content": "x = new\n"}),
+    ],
+)
+async def test_an_edit_case_of_any_harness_gets_the_units_of_its_file(
+    harness: str,
+    tool_name: str,
+    tool_input: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An edit of calu's own agent names its file `path`; that ended the whole evaluation."""
+    asked: list[tuple[str, str, str]] = []
+
+    async def edited_in(_root: Path, local: str, before: str, after: str, binary: str = "") -> None:
+        """Record what codalu would be asked."""
+        asked.append((local, before, after))
+
+    monkeypatch.setattr(runner, "edited_in", edited_in)
+    edit = case(
+        checker="edit",
+        harness=harness,
+        tool_name=tool_name,
+        tool_input=tool_input,
+        files={"pkg/a.py": "x = old\n"},
+    )
+    report = await run_cases([edit], "edit", "edit", "i", rule_based_checker())
+    assert report.results[0].ok
+    assert asked == [("pkg/a.py", "x = old\n", "x = new\n")]

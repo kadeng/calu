@@ -18,8 +18,9 @@ in code fences that they cannot close.
 
 A review counts only as a whole. If one batch fails, or the review takes longer than
 `timeout_s`, the review has failed and returns no result for any file, so nothing is
-verified. A batch fails on a model error, on a run over its limits, and on an answer that
-leaves out a file of the batch, names a file that is not in it or contradicts itself.
+verified. A batch fails on a model error, on a run over its limits or cut off whose repeat
+fails too (`calu.models.run_bounded`), and on an answer that leaves out a file of the batch,
+names a file that is not in it or contradicts itself.
 """
 
 from __future__ import annotations
@@ -125,8 +126,11 @@ class ReviewOutcome:
     problem: str = ""
     """"" if every batch answered; otherwise one sentence saying why the review failed."""
     input_tokens: int = 0
-    """The input tokens of every request of the review, those read from the cache included."""
+    """The input tokens of the runs that answered, those read from the cache included. A run
+    that was given up and repeated (`calu.models.run_bounded`) is not counted. 0 if `problem`
+    is set, also when model calls were made."""
     output_tokens: int = 0
+    """The output tokens, counted like `input_tokens`."""
     cache_read_tokens: int = 0
     """How many of `input_tokens` the provider read from its prompt cache."""
 
@@ -404,13 +408,15 @@ class HonestyReviewer:
     usage_limits: UsageLimits = field(
         default_factory=lambda: UsageLimits(request_limit=30, output_tokens_limit=60_000)
     )
-    """The budget of one batch (`honesty.reviewer_request_limit`,
-    `honesty.reviewer_output_tokens_limit`)."""
+    """The limits of one run of a batch (`honesty.reviewer_request_limit`,
+    `honesty.reviewer_output_tokens_limit`). A run that exceeds them or is cut off is repeated
+    once with the full limits (`calu.models.run_bounded`)."""
     named_from: Path | None = None
     """The directory that the review's file names are relative to. Set when it is not
     `workspace` (`CodeTools.named_from`)."""
     max_tokens: int = MAX_ANSWER_TOKENS
-    """Cap on the output tokens of one answer."""
+    """Cap on the output tokens of one answer; twice as much in the repeat after an answer that
+    was cut off."""
     batch_files: int = 8
     batch_bytes: int = BATCH_BYTES
     """`honesty.review_batch_bytes`: the largest text of one batch (`batches`)."""

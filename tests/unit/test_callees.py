@@ -174,3 +174,44 @@ def test_one_object_reads_each_file_once() -> None:
     again = callees.of("src/pkg/app.py", "absolute")
     assert first and again
     assert asked.count("src/pkg/app.py") == 1 and asked.count("src/pkg/store.py") == 1
+
+
+def test_a_bare_name_in_a_method_is_no_member_of_its_class() -> None:
+    """A method that calls an imported function of its own name uses the import, also when the
+    class is asked about."""
+    project = {
+        "a.py": (
+            "from b import load\n\n\nclass Store:\n    def load(self):\n        return load(1)\n"
+        ),
+        "b.py": "def load(x):\n    return x\n",
+    }
+    for symbol in ("Store", "Store.load"):
+        assert used_units(project.get, "a.py", symbol) == [UsedUnit("b.py", "load")]
+
+
+def test_a_bare_name_in_a_class_body_is_a_member() -> None:
+    """The class body, a method's decorator and its defaults see the members of the class; a
+    lambda, a comprehension's element and a nested class do not."""
+    names_ = ("body", "wrap", "default", "late", "each", "nested")
+    project = {
+        "a.py": (
+            f"from b import {', '.join(names_)}\n\n\n"
+            "class Store:\n"
+            + "".join(f"    def {name}(*_):\n        return 1\n\n" for name in names_)
+            + "    table = body()\n"
+            "    key = lambda: late()\n"
+            "    rows = [each(n) for n in (1, 2)]\n\n"
+            "    @wrap(1)\n"
+            "    def run(self, size=default()):\n        return size\n\n"
+            "    class Inner:\n        value = nested()\n"
+        ),
+        "b.py": "".join(f"def {name}(*_):\n    return 1\n\n\n" for name in names_),
+    }
+    assert set(used_units(project.get, "a.py", "Store")) == {
+        UsedUnit("a.py", "Store.body"),
+        UsedUnit("a.py", "Store.wrap"),
+        UsedUnit("a.py", "Store.default"),
+        UsedUnit("b.py", "late"),
+        UsedUnit("b.py", "each"),
+        UsedUnit("b.py", "nested"),
+    }

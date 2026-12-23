@@ -47,10 +47,16 @@
     render();
   }
 
+  // Returns the first waiting entry that was not skipped: the one on screen, or the one to show
+  // next. Returns null if there is none. Changes nothing.
   function next() {
     return queue.find((entry) => !skipped.has(entry.id)) || null;
   }
 
+  // Draws the count, the current entry and the list of the other entries from `queue`. The entry
+  // on screen is not drawn again while it stays the current one, so a typed note survives. Polls
+  // again when the current entry came without its step. Shows a browser notification, if the
+  // user allowed them, when it puts an entry on screen while the page is hidden.
   function render() {
     el("count").textContent = queue.length ? `· ${queue.length} waiting` : "· nothing waiting";
     const entry = next();
@@ -68,7 +74,8 @@
       el("current").innerHTML = '<p class="empty">Nothing is waiting. Sessions run on.</p>';
       shown = null;
     } else if (!entry.complete && entry.id !== shown) {
-      // Nobody can decide a step that is not on screen: no buttons, and no key works.
+      // Nobody can decide a step that is not on screen: there are no buttons, and the keys a
+      // and d do nothing (`answer` compares with `shown`). The key s can still skip it.
       el("current").innerHTML = '<p class="empty">Reading the next step…</p>';
       shown = null;
       poll();
@@ -90,6 +97,9 @@
     }
   }
 
+  // Puts one entry on screen in place of the present one: a question of the agent with its answer
+  // form and Skip, any other step with its text, a note field, Allow, Deny and Skip. Sets `shown`
+  // and `asking`, which decide what the keys do, and moves the focus to the text field.
   function show(entry) {
     shown = entry.id;
     const card = document.createElement("div");
@@ -170,6 +180,12 @@
     note.focus();
   }
 
+  // Sends the decision ("allow", "deny" or "answer") about the entry on screen to the server.
+  // `text` is the answer to a question; without it the text of the note field is sent. If the box
+  // "remember" is ticked, the request also asks for a rule for exactly this command. Does nothing
+  // while another answer is under way or when the current entry is not on screen. Shows an alert
+  // when the answer was not taken. The entry then leaves the queue, also after a refusal with a
+  // message, but stays when the server could not be reached or could not handle the answer.
   async function answer(decision, text) {
     const entry = next();
     if (!entry || entry.id !== shown || busy) return;

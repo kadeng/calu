@@ -371,7 +371,8 @@ struct ReexportEntry {
 /// - Propagates canonical origins across named re-exports and `export *` graphs
 ///   in an `Absent -> Unique -> Ambiguous` lattice so barrel cycles (`a <-> b`)
 ///   and diamond `export *` converge to identical origins without false
-///   ambiguity gaps.
+///   ambiguity gaps. A CommonJS single-value export takes part as the
+///   module's `default`, unless the module exports a `default` of its own.
 /// - Populates `File::module_exports` (kept separate from local lexical scope so
 ///   re-exports never shadow private locals while still resolving `import * as`),
 ///   populates `File::default_export` for CommonJS single-value exports, and
@@ -628,6 +629,19 @@ pub fn link_modules(files: &mut Files) -> Vec<(String, String)> {
                     Origin::Unique(join(&file.module, exported)),
                 );
             }
+        }
+        // ESM importers and barrels read a CommonJS single-value export as `default`.
+        if let Some(cjs_target) = &file.facts.cjs_export
+            && !file.facts.exports.contains("default")
+        {
+            let key = (file.module.clone(), "default".to_owned());
+            origins
+                .entry(key)
+                .or_insert_with(|| Origin::Unique(join(&file.module, cjs_target)));
+            exports
+                .entry(file.module.clone())
+                .or_default()
+                .insert("default".into());
         }
     }
 

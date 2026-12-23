@@ -213,8 +213,9 @@ fun QueuedMessage(text: String) {
 
 /**
  * A tool call: one line with the tool's name, what the call does and the checkers' decision.
- * A tap opens the command, the checker's words and the output. The diffs of an edit are shown
- * below the line without a tap.
+ * A tap opens the command, the checker's words and the output; a call without any such detail,
+ * such as the read of a file, does not open. The honesty checker's status of the changed files
+ * and the diffs of an edit are shown below the line without a tap.
  *
  * @param onOpenAgent For the call that started a subagent: shows that subagent's transcript.
  *   Null for every other call.

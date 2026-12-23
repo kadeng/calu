@@ -9,7 +9,9 @@ that lookup for a random sample of functions and methods of a checkout, twice:
     honesty.codalu.mode "enforce"  codalu, then the sweep's model
 
 For each mode it prints the time waited, the model requests and tokens, and the number
-of units recorded, per unit and in total, and writes the rows as JSON.
+of units recorded, per unit and in total, and writes the rows as JSON. The requests and
+tokens are those of the model calls that succeeded, each counted as one request
+(`counting`).
 
     git clone --local . /tmp/calu-clone
     cd lib/codalu && ~/.cargo/bin/cargo build --locked --release && cd ../..
@@ -61,11 +63,16 @@ RECORDED = re.compile(r"; (\d+) unit\(s\) to judge again(.*)")
 """The session's log line about one lookup: the number of new units and its note."""
 
 USED: dict[str, dict[str, int]] = {}
-"""Model -> requests and tokens of the lookup that is running."""
+"""Model ("judge" or "sweep") -> requests and tokens of the lookup that is running, as
+`counting` counts them."""
 
 
 def counting(name: str, real: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
-    """Wrap a model call so that its request and its tokens are counted in `USED`.
+    """Wrap a model call so that it and its tokens are counted in `USED`.
+
+    A call that returns counts as one request, also when `run_bounded` sent an answer back
+    or ran the agent a second time. A call that raises is not counted, and the tokens of a
+    first run that `run_bounded` discarded are missing, so the sums can be too low.
 
     Args:
         name: "judge" or "sweep".
@@ -76,7 +83,7 @@ def counting(name: str, real: Callable[..., Awaitable[Any]]) -> Callable[..., Aw
     """
 
     async def run(*args: Any, **kwargs: Any) -> Any:
-        """Make the call and count it.
+        """Make the call and count it if it returns.
 
         Args:
             *args: Passed on.

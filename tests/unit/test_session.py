@@ -2425,3 +2425,21 @@ def test_an_image_must_be_a_small_raster_image():
         ChatSendParams(
             text="x", images=[ChatImage(media_type="image/png", data=good)] * (MAX_IMAGES + 1)
         )
+
+
+@pytest.mark.parametrize("given", [False, True])
+async def test_a_reload_changes_the_model_that_folds_the_chat(tmp_path: Path, given: bool) -> None:
+    """A reload with another `context.summarizer_model` applies to the next fold, like the
+    models of the checkers and the narrator. A model the session was given stays."""
+    models = fake_models()
+    models.pop("summarizer", None)
+    from pydantic_ai.models.test import TestModel
+
+    fixed = TestModel()
+    if given:
+        models["summarizer"] = fixed
+    session, _rec, _store = make_session(tmp_path, [], checker_models=models)
+    session.apply_settings(
+        default_settings(tmp_path, Config(context=ContextConfig(summarizer_model="fireworks:x")))
+    )
+    assert session.context.summarizer_model == (fixed if given else "fireworks:x")

@@ -254,7 +254,7 @@ class CodingAgent:
         self._history: list[ModelMessage] = []
         """What the next turn goes on from: the conversation, compacted where it was too long."""
         self._window = 0
-        """The context window of the model of the newest turn; 0 before the first."""
+        """The context window of the model of the newest turn or subagent; 0 before the first."""
         self._claude = ClaudeSettings(ClaudeRules(workspace))
         """What was taken over from Claude Code; nothing unless the settings ask for it."""
         self._servers: list[Server] = []
@@ -291,6 +291,9 @@ class CodingAgent:
 
         Side effects: creates or copies the conversation's file, adds a line to it after every
         turn, sends requests to the model's provider, and does what the approved tool calls do.
+        With the sandbox on, starts bubblewrap once as a test. With `use_claude_settings`, reads
+        Claude Code's settings, and starts or connects to its MCP servers until the end of the
+        session; they run outside the sandbox, and the gate is not asked about their start.
 
         Args:
             gate: Asked before every tool call.
@@ -455,11 +458,14 @@ class CodingAgent:
         await self._report_end(end)
 
     async def _answer_goal_command(self, message: _Message, given: str) -> None:
-        """Say how the goal stands, or end it; to the session this is a turn.
+        """Say how the goal stands, end it, or refuse a condition that is too long.
+
+        To the session this is a turn.
 
         Args:
             message: The command.
-            given: What followed `/goal`.
+            given: What followed `/goal`: nothing, a word of `ENDS`, or a condition that is too
+                long.
         """
         text = self._goal.status() if self._goal else "There is no goal. `/goal <text>` sets one."
         if given in ENDS:
@@ -576,6 +582,9 @@ class CodingAgent:
             end = replace(end, subtype="error", result=str(exc), at_limit=limit)
         finally:
             self._run = None
+        if run is not None:
+            # The request that was cut off may have taken messages in.
+            await self._report_delivered(run)
         # What the turn did not take in any more opens the next one.
         self._queue.extendleft(reversed(self._steering.values()))
         self._steering.clear()
@@ -607,7 +616,8 @@ class CodingAgent:
     async def run_subagent(self, call_id: str, description: str, task: str) -> Outcome:
         """Let a copy of the agent carry out a task in a conversation of its own.
 
-        It has the tools, the prompt, the model and the limits of the main agent. Its
+        It has the tools, the prompt and the limits of the main agent, and the model that is set
+        when it starts: after `set_model` that can be another one than the running turn's. Its
         conversation is not stored; its calls are in calu's record. An interrupt of the turn
         ends it.
 
@@ -666,7 +676,7 @@ class CodingAgent:
         what Claude Code's settings say if they are used here.
 
         Args:
-            model: The model of the coming turn.
+            model: The model of the coming turn or subagent.
 
         Returns:
             The number of tokens at which the conversation is compacted.
@@ -958,7 +968,10 @@ class CodingAgent:
         self._wake.set()
 
     def set_model(self, model: str | Model) -> None:
-        """Use another model from the next turn on.
+        """Use another model from now on; only the running turn and running subagents keep theirs.
+
+        Side questions, checks of the goal and subagents that start later in the running turn
+        use the new one already.
 
         Args:
             model: A Pydantic AI model string or object.

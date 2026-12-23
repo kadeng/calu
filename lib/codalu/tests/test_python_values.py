@@ -781,3 +781,97 @@ def run():
         ]
         self.assertEqual(ob["check"], "compatibility")
         self.assertEqual(len(ob["witnesses"]), 2)
+
+    def test_lookup_cut_short_does_not_hide_later_calls(self):
+        """A call whose type lookup is cut short leaves the shorter lookups after it intact."""
+        for binding, last_name in (
+            ("items: list[Shape] = make()\na23 = items[0]", "a23()"),
+            ("items: list[Shape] = make()\na23 = [items[0]]", "a23[0]()"),
+        ):
+            with self.subTest(binding=binding):
+                chain = "".join(f"a{i} = a{i + 1}\n" for i in range(22, -1, -1))
+                source = (
+                    "class Shape:\n    def __call__(self) -> int: return 1\n"
+                    f"def f():\n    a0()\n    {last_name}\n{binding}\n{chain}"
+                )
+                target = "m.Shape.__call__"
+                found = []
+                for text in (source, source.replace("a0()", "pass")):
+                    r = self.compare(
+                        {"m.py": text}, {"m.py": text.replace("return 1", "return 2")}, [target]
+                    )
+                    # The call a0() itself has no site: calling a value of unknown type
+                    # is no candidate for __call__.
+                    self.assert_calls(r, target, [("m.f", "reaches")])
+                    found.append(
+                        [(s["line"], s["expression"], s["answer"]) for s in r.sites(target)]
+                    )
+                self.assertIn((5, last_name.removesuffix("()"), "reaches"), found[0])
+                self.assertEqual(found[0], found[1])
+
+    def test_project_type_named_like_a_typing_wrapper(self):
+        """A project class Annotated[T] is a class of its own; typing.Annotated is its argument."""
+        r = self.compare_scenario(
+            "python/project_types_named_like_wrappers", ["lib.Annotated.get", "lib.Foo.get"]
+        )
+        project = {"use.project", "use.aliased"}
+        library = {"use.library", "use.optional"}
+        for target, reached, others in (
+            ("lib.Annotated.get", project, library),
+            ("lib.Foo.get", library, project),
+        ):
+            self.assert_calls(
+                r,
+                target,
+                [(o, "reaches") for o in reached] + [(o, "ruled_out") for o in others],
+            )
+
+    def test_tuple_literal_positions(self):
+        """An index selects one item of a tuple literal only where the positions are certain.
+
+        Codalu splits the text of the literal without a parser. Where a comparison, a lambda,
+        a comment or a nested quote could shift the positions, every item is a candidate.
+        """
+        r = self.compare_scenario(
+            "python/tuple_literal_positions",
+            ["shapes.First.go", "shapes.Second.go", "shapes.Third.go"],
+        )
+        uncertain = dict.fromkeys(
+            [
+                "use.compared",
+                "use.compared_both_ways",
+                "use.unpacked",
+                "use.Holder.stored",
+                "use.function",
+                "use.commented",
+                "use.formatted",
+                "use.literal",
+            ],
+            "unknown",
+        )
+        reached = dict.fromkeys(uncertain, "reaches")
+        expected = {
+            # The wrong split joins First() with the comparison or the comment before it, so
+            # its type is unknown there. In the generator, codalu takes the loop variable b
+            # for the parameter b.
+            "First": reached
+            | {
+                "use.plain": "ruled_out",
+                "use.nested": "ruled_out",
+                "use.compared_both_ways": "unknown",
+                "use.commented": "unknown",
+                "use.generated": "reaches",
+            },
+            "Second": reached
+            | {"use.plain": "reaches", "use.nested": "reaches", "use.generated": "unknown"},
+            "Third": uncertain
+            | {
+                "use.plain": "ruled_out",
+                "use.nested": "ruled_out",
+                "use.commented": "reaches",
+                "use.generated": "unknown",
+            },
+        }
+        for name, answers in expected.items():
+            with self.subTest(name=name):
+                self.assert_calls(r, f"shapes.{name}.go", list(answers.items()))

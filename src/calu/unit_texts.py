@@ -93,15 +93,17 @@ class OutlineUnit:
     A unit is what the honesty rules call one: something that can be executed and has a
     name and documentation of its own. Inside a file these are its functions, methods and
     classes (or the language's other types). The file's own top-level code is the module or
-    script; it has no entry here and is named "".
+    script, named `TOP`. An outline can have an entry for it, which gives the names it binds
+    and imports.
     """
 
     name: str
-    """Its dotted name in the file, by nesting: "Parser.parse"."""
+    """Its dotted name in the file, by nesting: "Parser.parse"; `TOP` for the top level."""
     first_line: int
-    """The first line it spans (1-based)."""
+    """The first line it spans (1-based); 0 where the lines are not given, as in an
+    outline's entry for the top level."""
     last_line: int
-    """The last line it spans."""
+    """The last line it spans; 0 where the lines are not given."""
     signature: str = ""
     """Its header as codalu cuts it out of the text, attributes and decorators included."""
     doc: str = ""

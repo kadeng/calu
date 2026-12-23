@@ -2,7 +2,8 @@
 //!
 //! Collects unresolved member calls (`obj.close()`) and attribute reads/writes (`obj.status`)
 //! on receivers typed as unknown, `Any`, `unknown`, or `object`, skipping dunder attributes,
-//! explicit paths, literals, and module/global namespaces. Groups uses by `(path, owner,
+//! explicit paths, literals, module/global namespaces, and receivers whose missing type is not
+//! traced to a project declaration ([`View::duck_types`]). Groups uses by `(path, owner,
 //! receiver)` and aggregates upstream unannotated origins by fan-out, then cross-references
 //! each receiver's observed member set against project protocols and concrete classes so an
 //! engineer or agent can see where formalizing a `Protocol` or type annotation helps most.
@@ -20,7 +21,8 @@ const MAX_MATCHING_CLASSES: usize = 10;
 pub struct DuckTypeOptions<'a> {
     /// Optional checkout-relative file or directory prefix filter.
     pub path: Option<&'a str>,
-    /// Include calls and attribute accesses whose member name does not exist in project units.
+    /// Include calls and attribute accesses whose member name no project class declares as a
+    /// method, accessor or attribute (the name of a top-level function does not count as declared).
     pub include_external: bool,
     /// Minimum distinct members observed on a receiver to emit its profile (clamped to at least 1).
     pub min_members: usize,
@@ -201,7 +203,8 @@ fn is_python_global(name: &str) -> bool {
 /// - `expr`: Receiver expression before the member dot.
 ///
 /// Returns:
-/// True for empty/whitespace strings or string, numeric, list, dict, or parenthesized literals.
+/// True when `expr` is empty or whitespace, or starts with a quote, a digit, `[`, `{` or `(`.
+/// This includes a longer expression that only begins that way, such as `[a, b][0]`.
 fn is_literal_receiver(expr: &str) -> bool {
     let trimmed = expr.trim();
     trimmed.is_empty()
@@ -325,7 +328,8 @@ fn call_fits_method(shapes: &[MemberShape], call: &ObservedCall) -> bool {
 impl CandidateIndex {
     /// Build inverted member-to-protocol and member-to-class maps from the view's type tables.
     ///
-    /// Excludes `@deps/` types and constructors (`__init__`, `__new__`, `constructor`).
+    /// Excludes `@deps/` types, constructors (`__init__`, `__new__`, `constructor`), and static
+    /// methods and accessors that instances cannot use (`Unit::is_static`).
     /// Methods and functions are indexed under both methods and attributes (since a method
     /// can also be read as an attribute), while `get`/`set` accessors and class-level entries
     /// in `Facts::types` are indexed as attributes. Inherited members are expanded via `ancestors`.
@@ -522,6 +526,10 @@ impl View {
     /// Groups unresolved `Call`, `Read`, and `Write` member accesses (excluding dunder names,
     /// `Access::Path`, direct definitions, literals, and namespaces/globals) by
     /// `(path, owner, receiver)` and aggregates upstream unannotated origins by fan-out.
+    /// Also leaves out a receiver whose type is unknown only because it comes from a callable
+    /// without an indexed declaration (`conn = sqlite3.connect(...)`), and a receiver without any
+    /// recorded origin (such as `a or b`), unless its own binding is annotated with a top type
+    /// such as `object`.
     /// Names both called and read/written on the same receiver appear only under
     /// `called_methods`. Each profile truncates `matching_classes` to `MAX_MATCHING_CLASSES`
     /// while reporting the full `matching_class_count`.

@@ -518,3 +518,45 @@ async def test_a_unit_that_calls_itself_is_judged_again_in_any_language(tmp_path
     change = dependents.ContractChange("src/r.rs", "countdown", 0, "counts", "and prints")
     found = await find_dependents(SearchIndex(root), root, change, outlined_by(outline))
     assert set(found.units) == {("src/r.rs", "countdown")}
+
+
+STAR_LINES = {
+    "rust": (
+        "src/step.rs",
+        2,
+        {
+            "src/step.rs": [OutlineUnit("step", 2, 4)],
+            "src/total.rs": [
+                OutlineUnit("add", 3, 5),
+                OutlineUnit("clear", 7, 9),
+                OutlineUnit("noted", 11, 16),
+            ],
+        },
+        {("src/total.rs", "add"), ("src/total.rs", "clear")},
+    ),
+    "c": (
+        "step.c",
+        2,
+        {
+            "step.c": [OutlineUnit("step", 2, 4)],
+            "total.c": [OutlineUnit("put", 3, 5), OutlineUnit("noted", 7, 11)],
+        },
+        # The declaration on line 1 is a place at the top level of the file.
+        {("total.c", "put"), ("total.c", "")},
+    ),
+}
+"""Project of `dependents/star_lines` -> the file and line of `step`, the outlines, and the
+units to judge again."""
+
+
+@pytest.mark.parametrize("project", STAR_LINES)
+async def test_a_line_that_writes_through_a_pointer_is_no_comment(
+    tmp_path: Path, project: str
+) -> None:
+    """The scenario `dependents/star_lines`: a call on a line such as `*p = step(3);` counts
+    as a use, and a mention on a line of a block comment does not."""
+    path, line, outline, want = STAR_LINES[project]
+    root = copy_scenario(f"dependents/star_lines/{project}", tmp_path / "project")
+    change = dependents.ContractChange(path, "step", line, "the next step", "the step before")
+    found = await find_dependents(SearchIndex(root), root, change, outlined_by(outline))
+    assert set(found.units) == want

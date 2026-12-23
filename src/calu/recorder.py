@@ -18,8 +18,8 @@ Guarantees:
 - `attempt`, `attempt_value`, `failed` and `add_step` never raise because the store failed. A
   step is checked also when its row could not be written. Its history is lost then, and it
   does not appear in `step_times`.
-- Every failed write is reported as a `log` error and counted. Only a write that succeeds
-  resets the count (agent/records/PLAN.md D59).
+- Every failed write is reported as a `log` error and counted. Only a store call that succeeds
+  resets the count: a write, or a read through `attempt_value` (agent/records/PLAN.md D59).
 - The stop after too many failures is started once and in a task of its own, because the
   failed write runs inside a call that must not wait for the stop.
 
@@ -189,8 +189,8 @@ class Recorder:
         """Record a tool call in the database before it is checked.
 
         The row holds the project's HEAD commit, which `git_head` reads. When the row is stored,
-        the step's start time is added to `step_times`, and the call's
-        `PerCall` gets the row id and the step's sequence number. When the row cannot be
+        the step's start time is added to `step_times`, and, if the step has a `tool_use_id`,
+        the call's `PerCall` gets the row id and the step's sequence number. When the row cannot be
         stored, the failure is reported and counted (`failed`), and none of this happens: the
         step is still checked, but it has no history and does not appear in `step_times`.
 
@@ -236,7 +236,8 @@ class Recorder:
             step: The tool call.
 
         Returns:
-            The id, or None if the row could not be stored or the call has ended.
+            The id, or None if the row could not be stored, the call has ended, or the step
+            has no `tool_use_id`.
         """
         return self._run().peek(step.tool_use_id or "").step_id
 

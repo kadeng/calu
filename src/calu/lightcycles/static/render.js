@@ -221,8 +221,8 @@ export class Renderer {
   }
 
   /**
-   * Draw the session: the screen of its phase. The main menu's background (the water or
-   * the still title) is drawn by the caller before this.
+   * Draw the session: the screen of its phase. The background of the main menu and of
+   * the bye screen (the water or the still title) is drawn by the caller before this.
    * @param {object} session The session.
    */
   draw(session) {

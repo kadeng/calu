@@ -14,14 +14,17 @@ import os
 import socket
 import sys
 import tempfile
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import anyio
 import pytest
+from anyio.abc import SocketAttribute, SocketStream
+from websockets.asyncio.server import ServerConnection, serve
 
-from calu import __version__, doctor, logins
+from calu import __version__, doctor, logins, session_requests
 from calu.bus import Bus
 from calu.config import BEDROCK_EU_HAIKU
 from calu.credentials import CredentialStore
@@ -29,6 +32,7 @@ from calu.db import place as db_place
 from calu.db.target import Target
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.ide import presets as ide_presets
+from calu.ide.access import Access
 from calu.ide.database import SEVERAL_SESSIONS
 from calu.model_choice import FIREWORKS_MODEL
 from calu.protocol.schema import protocol_schema
@@ -562,3 +566,205 @@ def test_a_bridge_of_root_for_a_user_works_for_that_user(
     monkeypatch.setattr(asuser, "_active", None)
     monkeypatch.setattr(ide_bridge.getpass, "getuser", lambda: "runner")
     assert ide_bridge._os_user() == "runner"
+
+
+@pytest.mark.parametrize(
+    ("state", "ends_as"),
+    [("pending", "withdrawn"), ("claimed", "failed"), ("started", "started")],
+)
+async def test_a_cancelled_start_is_also_taken_back_from_a_server_that_claimed_it(
+    tmp_path: Path,
+    store: CredentialStore,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    ends_as: str,
+):
+    """A cancel withdraws a pending request and marks a claimed one failed, which makes
+    `calu serve` stop the session. An outcome the server wrote first is left as it is."""
+    row = {"state": "pending"}
+    waiting = anyio.Event()
+
+    async def read(_access: Access, work: Any, *_args: Any) -> Any:
+        return await work(None)
+
+    async def file(_db: Any, _wanted: Any) -> int:
+        return 7
+
+    async def wait_for(_db: Any, _request_id: int, *_waits: Any) -> None:
+        row["state"] = state
+        waiting.set()
+        await anyio.sleep_forever()
+
+    async def withdraw(_db: Any, request_id: int) -> bool:
+        assert request_id == 7
+        if row["state"] != "pending":
+            return False
+        row["state"] = "withdrawn"
+        return True
+
+    async def finish(
+        _db: Any, request_id: int, outcome: str, session_id: str | None = None, message: str = ""
+    ) -> bool:
+        assert (request_id, session_id) == (7, None) and message
+        if row["state"] != "claimed":
+            return False
+        row["state"] = outcome
+        return True
+
+    monkeypatch.setattr(Access, "read", read)
+    for stand_in in (file, wait_for, withdraw, finish):
+        monkeypatch.setattr(session_requests, stand_in.__name__, stand_in)
+    async with bridged(tmp_path, store) as editor:
+
+        async def start() -> None:
+            with pytest.raises(Failed) as taken_back:
+                await editor.request("ide.start", {"kind": "new", "prompt": "work"})
+            assert taken_back.value.code == -32018
+
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(start)
+                await waiting.wait()
+                assert await editor.request("ide.start.cancel") == {"cancelled": 1}
+    assert row["state"] == ends_as
+
+
+async def not_a_session(stream: SocketStream) -> None:
+    """Answer a connection as a service that speaks no HTTP."""
+    async with stream:
+        await stream.receive()
+        await stream.send(b"220 mail.example ESMTP\r\n")
+
+
+async def closes_at_once(stream: SocketStream) -> None:
+    """Close an accepted connection, as a forwarded port without a target does."""
+    await stream.aclose()
+
+
+@pytest.mark.parametrize("handler", [not_a_session, closes_at_once])
+async def test_an_address_without_a_websocket_is_an_error_and_the_bridge_goes_on(
+    tmp_path: Path, store: CredentialStore, handler: Callable[[SocketStream], Awaitable[None]]
+):
+    listener = await anyio.create_tcp_listener(local_host="127.0.0.1")
+    port = listener.extra(SocketAttribute.local_port)
+    async with listener, anyio.create_task_group() as tg:
+        tg.start_soon(listener.serve, handler)
+        async with served(tmp_path) as run, bridged(tmp_path, store) as editor:
+            for address in (f"ws://127.0.0.1:{port}", f"http://127.0.0.1:{port}"):
+                with pytest.raises(Failed) as failed:
+                    await editor.request("ide.attach", {"address": address})
+                assert failed.value.code == -32011
+            await editor.request("ide.attach", {"address": run.address, "token": run.token})
+            assert (await editor.call("state.get"))["workspace"] == str(tmp_path)
+        tg.cancel_scope.cancel()
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["ws://127.0.0.1:99999", "ws://127.0.0.1:87a65", "ws://my..host:8765", "ws://[::1", "no"],
+)
+async def test_a_malformed_address_is_an_error_and_the_bridge_goes_on(
+    tmp_path: Path, store: CredentialStore, address: str
+):
+    async with served(tmp_path) as run, bridged(tmp_path, store) as editor:
+        with pytest.raises(Failed) as failed:
+            await editor.request("ide.attach", {"address": address, "token": "any"})
+        assert failed.value.code == -32011
+        await editor.request("ide.attach", {"address": run.address, "token": run.token})
+        assert (await editor.call("state.get"))["workspace"] == str(tmp_path)
+
+
+def echo(message: str | bytes) -> str | bytes:
+    """Send every message back."""
+    return message
+
+
+def null_result(message: str | bytes) -> str | bytes:
+    """Answer every request with the result null."""
+    return json.dumps({"jsonrpc": "2.0", "id": json.loads(message)["id"], "result": None})
+
+
+def binary(_message: str | bytes) -> str | bytes:
+    """Answer with bytes that are not UTF-8."""
+    return b"\xff\xfe\x00"
+
+
+def foreign_id(_message: str | bytes) -> str | bytes:
+    """Answer with an id that calu never gives."""
+    return json.dumps({"jsonrpc": "2.0", "id": "one", "result": {}})
+
+
+Answer = Callable[[str | bytes], str | bytes]
+
+
+@asynccontextmanager
+async def foreign_websocket(answer: Answer, port: int = 0) -> AsyncGenerator[str]:
+    """Run a WebSocket service on 127.0.0.1 that is no calu session.
+
+    Args:
+        answer: Its reply to each message.
+        port: The port; 0 for a free one.
+
+    Yields:
+        Its address.
+    """
+
+    async def handle(connection: ServerConnection) -> None:
+        async for message in connection:
+            await connection.send(answer(message))
+
+    async with serve(handle, "127.0.0.1", port) as server:
+        yield f"ws://127.0.0.1:{next(iter(server.sockets)).getsockname()[1]}"
+
+
+@pytest.mark.parametrize("answer", [echo, null_result, binary, foreign_id])
+async def test_a_websocket_service_that_is_no_session_is_an_error_and_the_bridge_goes_on(
+    tmp_path: Path, store: CredentialStore, answer: Answer
+):
+    async with (
+        foreign_websocket(answer) as address,
+        served(tmp_path) as run,
+        bridged(tmp_path, store) as editor,
+    ):
+        with pytest.raises(Failed) as failed:
+            await editor.request("ide.attach", {"address": address, "token": "any"})
+        assert failed.value.code == -32011
+        assert "no calu session" in failed.value.message
+        await editor.request("ide.attach", {"address": run.address, "token": run.token})
+        assert (await editor.call("state.get"))["workspace"] == str(tmp_path)
+
+
+async def test_a_reconnect_to_a_foreign_websocket_service_ends_as_lost(
+    tmp_path: Path, store: CredentialStore
+):
+    async with bridged(tmp_path, store, reconnect_wait_s=0.5) as editor:
+        async with served(tmp_path) as run:
+            await editor.request("ide.attach", {"address": run.address, "token": run.token})
+            await editor.wait_link("attached")
+            port = int(run.address.rsplit(":", 1)[1])
+        async with foreign_websocket(null_result, port):
+            await editor.wait_link("lost")
+        lost = [p for _, p in editor.notifications if p.get("state") == "lost"]
+        assert [p["cause"] for p in lost] == ["unreachable"]
+        assert "no calu session" in lost[0]["message"]
+
+
+async def test_a_reconnect_to_an_address_without_a_websocket_ends_as_lost(
+    tmp_path: Path, store: CredentialStore
+):
+    """The session ends, and another service answers at its address."""
+    async with bridged(tmp_path, store, reconnect_wait_s=0.5) as editor:
+        async with served(tmp_path) as run:
+            await editor.request("ide.attach", {"address": run.address, "token": run.token})
+            await editor.wait_link("attached")
+            port = int(run.address.rsplit(":", 1)[1])
+        listener = await anyio.create_tcp_listener(
+            local_host="127.0.0.1", local_port=port, reuse_port=False
+        )
+        async with listener, anyio.create_task_group() as tg:
+            tg.start_soon(listener.serve, not_a_session)
+            await editor.wait_link("lost")
+            tg.cancel_scope.cancel()
+        lost = [p for name, p in editor.notifications if p.get("state") == "lost"]
+        assert [p["cause"] for p in lost] == ["unreachable"]
+        assert lost[0]["message"].startswith("connecting failed: ")

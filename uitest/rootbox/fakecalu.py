@@ -11,7 +11,7 @@ Everything else is calu's own code path: the options (`--user`, `--from-sudo`, `
 and `enter`, the sockets and the log file. So `fakecalu serve --user ada` as root runs sessions
 whose files in the project are written with ada's file identity. No `claude`, API key or
 network is needed. The scripted conversations are those of `uitest/fake_server.py`
-(`scenario: <name>` as the first message; anything else plays `tour`).
+(`scenario: <name>` as the first message; one without "scenario:" plays `tour`).
 
 With `FAKECALU_SCRIPT=<file>` every session plays that script instead (JSON as
 `calu.harness.adapters.fake.runner.FakeScript.load` reads it), for a test that needs its own
@@ -20,7 +20,9 @@ steps, such as a command whose `"writes"` create files in the project.
 With `FAKECALU_AGENTS=real` only the checker models are fake, and each session runs on the
 agent that the settings or `--harness` name. If `FAKECALU_PLAYED=<file>` is set too, the
 process of calu's own agent plays that script
-(`test-scenarios/harness/pydantic_ai/played_agent.py`; only from the checkout).
+(`test-scenarios/harness/pydantic_ai/played_agent.py`; only from the checkout). That works
+only in a session that runs for another user (`--user`). Without one, calu's own agent has no
+process of its own: it ignores the script and calls the configured model.
 
 `--sudo` is not passed on to a fake: calu's `--sudo` runs the `calu` of its installation
 again. The same command line is `sudo fakecalu serve --user "$USER" --from-sudo`, which is what
@@ -59,7 +61,9 @@ AGENTS_ENV = "FAKECALU_AGENTS"
 
 
 PLAYED_ENV = "FAKECALU_PLAYED"
-"""Environment variable that names the script of calu's own agent."""
+"""Environment variable that names the script of calu's own agent.
+
+It has an effect only in a session that runs for another user (`--user`)."""
 
 PLAYED_AGENT = (
     Path(__file__).resolve().parents[2] / "test-scenarios/harness/pydantic_ai/played_agent.py"

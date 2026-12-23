@@ -3,8 +3,9 @@
 A terminal offers no reliable clipboard and no selection across the parts of a full-screen
 client, so the client can write what it shows to a file. The document holds what the model
 holds: the user's messages, Claude's texts, one line per step with the verdict and the
-checker's summary, the command or path of the step, the checker's note or reason, and the end
-of each turn. Thinking is left out unless asked for. This module imports nothing from Textual.
+checker's summary, the command, path or search pattern of the step, the checker's note or
+reason, the outcome and note of a decided escalation, and the end of each turn. Thinking is
+left out unless asked for. This module imports nothing from Textual.
 """
 
 from calu.markdown import fence
@@ -29,8 +30,10 @@ def _step_markdown(step: StepBlock, model: SessionModel, tab: str) -> list[str]:
         tab: The exported tab; in the view of all agents the agent is named.
 
     Returns:
-        A list item with verdict, tool and summary; indented under it the command or the
-        path, and what the checker told Claude.
+        A list item with verdict, tool and summary; indented under it the command, path or
+        search pattern (unless the summary is the same text), each checker's note to the agent
+        or, without one, its reason for a deny or escalate, and the outcome and note of an
+        escalation that was closed with a note.
     """
     who = f" ({model.label(step.agent_id)})" if tab == ALL and step.agent_id else ""
     verdict = step.verdict or "RUNNING"

@@ -68,7 +68,7 @@ class RustNames(RustProgram):
     """Look up definitions through crate paths, imports, lexical scopes and edits."""
 
     def test_macro_inputs(self):
-        """Keep identifier tokens in macro groups while skipping string and char literals."""
+        """Keep identifier tokens in macro groups while skipping string literals and comments."""
         source = """fn save() -> bool { true }
 macro_rules! persist { () => { save() } }
 fn run() {
@@ -915,3 +915,94 @@ fn use_other(o: &Other) -> u32 { o.get() }
         unit_names = {u["name"] for u in review.outlines["src/lib.rs"]["units"]}
         self.assertIn("@fn_u32_ret_unit.run", unit_names)
         self.assertIn("@fn_u64_ret_unit.run", unit_names)
+
+    def test_blanket_impl_with_relaxed_sized_bound(self):
+        """`?Sized` requires no trait: alone it leaves a blanket impl unbounded."""
+        review = self.compare_scenario(
+            "rust/blanket_impl_relaxed_sized",
+            [
+                "crate.inline.Helper.help",
+                "crate.predicate.Tool.tool",
+                "crate.bounded.T.draw",
+                "crate.cover.T.label",
+                "crate.cover.T.stamp",
+                "crate.traits.Label.label",
+                "crate.traits.Label.note",
+                "crate.traits.Stamp.stamp",
+                "crate.traits.Twin.twin",
+            ],
+            gaps=["src/inline.rs", "src/predicate.rs", "src/cover.rs"],
+        )
+        self.assertCountEqual(
+            [(g["path"], g["cause"]) for g in review.bindings[False]["coverage_gaps"]],
+            [
+                ("src/cover.rs", "unbounded blanket Rust impl for T at line 2"),
+                ("src/cover.rs", "unbounded blanket Rust impl for T at line 5"),
+                ("src/inline.rs", "unbounded blanket Rust impl for T at line 4"),
+                ("src/predicate.rs", "unbounded blanket Rust impl for T at line 4"),
+            ],
+        )
+        # An unbounded blanket impl is not linked to the types it covers. Its methods and
+        # its trait's default methods stay possible on every type without a member of that
+        # name, also in files that the coverage gap does not name. The same holds for a
+        # bound that codalu has not read, such as `Clone` for `Twin`.
+        self.assert_calls(review, "crate.inline.Helper.help", [("crate.inline.run", "unknown")])
+        self.assert_calls(review, "crate.predicate.Tool.tool", [("crate.predicate.run", "unknown")])
+        for target in ("crate.cover.T.label", "crate.traits.Label.label"):
+            self.assert_calls(
+                review,
+                target,
+                [("crate.user.label", "unknown"), ("crate.user.own_label", "ruled_out")],
+            )
+        for target in ("crate.cover.T.stamp", "crate.traits.Stamp.stamp"):
+            self.assert_calls(review, target, [("crate.user.stamp", "unknown")])
+        self.assert_calls(review, "crate.traits.Label.note", [("crate.user.note", "unknown")])
+        self.assert_calls(review, "crate.traits.Twin.twin", [("crate.user.twin", "unknown")])
+        # Next to a real bound, `?Sized` changes nothing.
+        self.assert_calls(
+            review,
+            "crate.bounded.T.draw",
+            [
+                ("crate.bounded.use_circle", "reaches"),
+                ("crate.bounded.use_plain", "ruled_out"),
+            ],
+        )
+
+    def test_self_before_super(self):
+        """`self::super::x` is `super::x`, in a call and a renamed import, at every depth."""
+        root, inline, nested = (
+            "crate.store.save",
+            "crate.inline.store.save",
+            "crate.nested.store.save",
+        )
+        review = self.compare_scenario("rust/self_super_paths", [root, inline, nested])
+
+        def reaching(target):
+            """List the units whose calls reach a target.
+
+            Args:
+                target: Qualified function name.
+
+            Returns:
+                Sorted owners, one per call.
+            """
+            return sorted(s["owner"] for s in review.sites(target, kind="call", answer="reaches"))
+
+        self.assertEqual(
+            reaching(root),
+            [
+                "crate.inline.direct",
+                "crate.inline.renamed",
+                "crate.nested.deep.two_up",
+                "crate.nested.direct",
+                "crate.nested.renamed",
+            ],
+        )
+        self.assertEqual(reaching(inline), ["crate.inline.own"])
+        self.assertEqual(reaching(nested), ["crate.nested.deep.one_up"])
+        self.assertEqual(
+            sorted((s["owner"], s["answer"]) for s in review.sites(root, kind="import")),
+            [("crate.inline", "reaches"), ("crate.nested", "reaches")],
+        )
+        for target in (root, inline, nested):
+            self.assertFalse(review.sites(target, answer="unknown"))

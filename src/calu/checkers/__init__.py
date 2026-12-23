@@ -1,4 +1,7 @@
-"""Checker agents that review Claude's tool calls before they run.
+"""The checker agents: LLM agents that judge what a supervised coding agent does.
+
+They review its tool calls before they run, the tasks and results of its subagents, changes
+after they were written, and the honesty of changed code.
 
 The data shapes (`Step`, `Decision`, `Route`, ...) are imported with the package. The agents
 (`Checker`, `ResultChecker` and what belongs to them) need Pydantic AI, whose import takes

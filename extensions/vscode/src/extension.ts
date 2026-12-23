@@ -19,6 +19,9 @@
  *   - `calu serve`, only when the user chooses to start the server; the command is typed into
  *     an integrated terminal.
  *   - The uv installer and `uv tool install`, only after the user confirmed them in a modal.
+ *   - `uv tool upgrade calu`, when the user chooses to update calu; no modal asks again.
+ *   - `claude --version`, for the setup check.
+ *   - `taskkill`, on Windows only, to end a bridge that did not stop by itself.
  * Sessions run in `calu serve`; they keep running when the editor closes.
  */
 
@@ -48,7 +51,7 @@ import { ARC_VIEW_ID, ArcViewProvider } from './arc/arcView';
 import type { ChatSettings, WebviewMessage } from './shared/messages';
 import { rootInstallCommand } from './shared/serverCommand';
 import type { FixAction } from './shared/settingsModel';
-import { isSourceRef, splitLine } from './shared/sourceRefs';
+import { isSourceRef, linkTarget } from './shared/sourceRefs';
 import { isAttached, isKnownFile, own, type ViewState } from './shared/viewState';
 
 /** What `activate` returns, for the integration tests. Each member belongs to the pane in front. */
@@ -214,7 +217,11 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
    * Run a fix of the settings dialog's Setup card.
    *
    * @param action The fix.
-   * @returns A promise that resolves when the fix is done.
+   * @returns A promise that resolves when the fix ended. It also resolves when an installation,
+   *   an update or a restart of the bridge failed: the installer shows its errors itself, and
+   *   the chat shows the state of the bridge.
+   * @throws (rejects) Error for "copyRootInstall" if the setting `calu.install.source` starts
+   *   with "-".
    */
   async function fix(action: FixAction): Promise<void> {
     switch (action) {
@@ -300,9 +307,10 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
    * Run the environment check with the bridge of the pane in front and show its result:
    * missing parts as a warning (with the address of Claude Code's instructions if `claude` is
    * missing), else a short confirmation. If calu is not installed, it offers the installation;
-   * if the bridge cannot start, it checks only `claude`.
+   * if the bridge cannot start, it checks only `claude`. In both cases it shows a warning if
+   * `claude` is missing and nothing if it is found; only the chat shows that the bridge failed.
    *
-   * @returns A promise that resolves when the result was shown.
+   * @returns A promise that resolves when the check ended and its warnings were answered.
    */
   async function checkSetup(): Promise<void> {
     const { bridge, host } = front();
@@ -400,7 +408,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   /**
    * Open a link from rendered Markdown. http(s) links open in the browser. Relative links open
    * as files of the pane's root folder (a trailing ":<line>", "#L<line>" or "#<line>" puts the
-   * cursor there, `splitLine`; a line below 1 leaves the cursor where it is). Other schemes and
+   * cursor there, `linkTarget`; a line below 1 leaves the cursor where it is). Other schemes and
    * paths outside the folder are ignored.
    *
    * @param pane The pane whose chat shows the link.
@@ -416,8 +424,8 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
       if ((/^[a-z][a-z0-9+.-]*:/i.test(href) && !isSourceRef(href)) || href.startsWith('#')) return;
       const folder = pane.folder;
       if (!folder) return;
-      const { path, line } = splitLine(decodeURIComponent(href.split('?')[0]));
-      const rel = normaliseRelativePath(path.split('#')[0]);
+      const { path, line } = linkTarget(href);
+      const rel = normaliseRelativePath(path);
       await openFile(vscode.Uri.joinPath(folder.uri, ...rel.split('/')).fsPath, line);
     } catch (error) {
       output.appendLine(`[calu] link not opened (${href}): ${errorText(error)}`);

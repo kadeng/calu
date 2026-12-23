@@ -2,9 +2,10 @@
 
 It keeps everything it is given in lists and dicts, so a test can assert what the session
 recorded. It has no failure of its own, such as a lost connection; asked about a step id it
-was never given (`decide_step`, `finish_step`), it raises `KeyError`. Escalations stay open
-until a test resolves them with `resolve`, which stands for the operator's
-`calu_resolve_escalation`.
+was never given (`decide_step`, `finish_step`, `add_checker_run`), it raises `KeyError`. An
+escalation stays open until the session decides or cancels it (`decide_escalation`,
+`close_escalation`, `end`) or a test resolves it with `resolve`, which stands for the
+operator's `calu_resolve_escalation`.
 """
 
 import itertools
@@ -543,7 +544,9 @@ class MemorySessionStore:
             escalation_id: Id from `open_escalation`.
 
         Returns:
-            A result built from `escalation_context`, or None if the id is unknown.
+            A result built from the entry of `contexts` and the escalation's state, or None if
+            the id is unknown. Unlike the database store, it leaves `reason` and
+            `checker_runs` empty.
         """
         current = self.escalations.get(escalation_id)
         if current is None:
@@ -730,7 +733,10 @@ class MemorySessionStore:
     def resolve(
         self, escalation_id: int, state: EscalationState, note: str = "", by: str = "operator"
     ) -> None:
-        """Resolve an escalation as an operator would (for tests).
+        """Resolve an escalation in an operator's place (for tests).
+
+        Unlike `calu_resolve_escalation`, it does not check that the escalation is known and
+        open: it replaces whatever is recorded under the id.
 
         Args:
             escalation_id: Id from `open_escalation`.

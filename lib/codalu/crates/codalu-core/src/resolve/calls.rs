@@ -211,7 +211,9 @@ impl View {
     /// - `name`: Bare attribute name being called.
     ///
     /// Returns:
-    /// True only when `name` on `ty` cannot resolve to a callable field, property, or override.
+    /// True only when `name` on `ty` cannot resolve to a callable field or property. A project
+    /// override of a built-in's method also gives false; an ordinary method that overrides
+    /// another in a project class does not.
     pub(super) fn bound_method(&self, ty: &str, name: &str) -> bool {
         if python_builtin(ty) {
             let b = last(bare(ty));

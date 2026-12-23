@@ -686,6 +686,9 @@ async def _check_found(session: Session, step: Step, change: FoundChange) -> Non
         UNKNOWN,      all                 the main agent ("the cause is not known")
         OPEN_EDIT
 
+    "all" leaves out the honesty checker with `honesty.judging` "units", where the
+    background review judges the file, and with `honesty.mode` "off" (`_check_written`).
+
     With `EDITS` the checkers of edits judged each edit call when it was made. The
     honesty checker still judges the file as a whole where it did so before: with
     `honesty.mode` on, `honesty.judging` "edits" and `changes.check_edits` "before". So
@@ -773,7 +776,7 @@ async def _tell_late(session: Session) -> None:
     both ended, in whichever order. The narration of a turn's last words is such a task
     and usually ends after the turn.
 
-    It sends the notes as one message of calu's own (`ClaudeRunner.send_note`), which
+    It sends the notes as one message of calu's own (`Runner.send_note`), which
     starts a turn. The message says that it is not from the user, and the runner
     reports it with `NOT_FROM_USER`, so no checker takes it for the user's words.
 
@@ -1153,7 +1156,9 @@ async def _note_edit_before(session: Session, step: Step) -> None:
 
     Only with `changes.check_edits` "after" and while the checkers run (not
     `auto_escalate.unchecked`); then the gate lets the edit pass unjudged and
-    `_check_tool_edit` judges it after the write.
+    `_check_tool_edit` judges it after the write. That includes the edit of a notebook
+    cell (`FileChange.text_edit` False): the check compares the file's text before and
+    after the write.
 
     Side effects: reads the file in a worker thread; adds to `_edit_before` and drops
     the oldest entry beyond `COMMAND_EDIT_CALLS`. Never raises: a file that cannot be
@@ -1167,7 +1172,6 @@ async def _note_edit_before(session: Session, step: Step) -> None:
     if (
         call.kind is not ToolKind.EDIT
         or call.change is None
-        or not call.change.text_edit
         or not call.change.path
         or not step.tool_use_id
         or session.config.changes.check_edits != "after"
@@ -1270,7 +1274,33 @@ async def _check_tool_edit(
         log.exception("checking an edit after its write failed")
 
 
-async def _check_command_edits(session: Session, step: Step) -> None:
+@dataclass(frozen=True)
+class StateBefore:
+    """What was noted about the files of a shell command's checkouts when its check began."""
+
+    contents: dict[Path, dict[str, str]] | None
+    """The command's entry of `Session._contents_before`; None if there is none."""
+    dirty: tuple[dirty_files.Look, list[Checkout]] | None
+    """The command's entry of `Session._dirty_before`; None if there is none."""
+
+
+def _take_state_before(session: Session, tool_use_id: str) -> StateBefore:
+    """Take a finished command's entries out of `_contents_before` and `_dirty_before`.
+
+    Args:
+        session: The session.
+        tool_use_id: The agent's id of the call.
+
+    Returns:
+        The entries, for `_check_command_edits`.
+    """
+    return StateBefore(
+        contents=session._contents_before.pop(tool_use_id, None),
+        dirty=session._dirty_before.pop(tool_use_id, None),
+    )
+
+
+async def _check_command_edits(session: Session, before: StateBefore, step: Step) -> None:
     """Check the files a finished shell command changed like edits (requirement 63).
 
     When the command's check began with `honesty.mode` "off", `_check_dirty_edits` does
@@ -1310,24 +1340,26 @@ async def _check_command_edits(session: Session, step: Step) -> None:
     `COMMAND_EDIT_BYTES`, and what goes beyond `COMMAND_EDIT_FILES` files (named in a
     `log` event). They stay unreviewed, and the honesty review judges them.
 
-    Does nothing while `changes.check_command_edits` is off.
+    Checks nothing while `changes.check_command_edits` is off, also when it was switched
+    off while the command ran.
 
-    Side effects: as `_check_found_changes`; takes the command's entry of
-    `_contents_before` or `_dirty_before`. When the changed files cannot be found, that
+    Side effects: as `_check_found_changes`. When the changed files cannot be found, that
     is logged and nothing is checked. Never raises.
 
     Args:
         session: The session.
+        before: What was noted when the command's check began (`_take_state_before`).
         step: The command, after its tool result.
     """
-    seen = session._dirty_before.pop(step.tool_use_id or "", None)
-    if seen is not None:
-        await _check_dirty_edits(session, step, *seen)
+    looked = before.contents
+    if not session.config.changes.check_command_edits:
         return
-    looked = session._contents_before.pop(step.tool_use_id or "", None)
-    if looked is None or not session.config.changes.check_command_edits:
+    if before.dirty is not None:
+        await _check_dirty_edits(session, step, *before.dirty)
         return
-    before = {key: digest for files in looked.values() for key, digest in files.items()}
+    if looked is None:
+        return
+    digests = {key: digest for files in looked.values() for key, digest in files.items()}
 
     def changed(only: Collection[str] | None) -> tuple[list[FoundChange], list[str]]:
         """Read the files that changed while the command ran, and attribute each.
@@ -1351,7 +1383,7 @@ async def _check_command_edits(session: Session, step: Step) -> None:
         hashed = [one for one in session.checkouts.all() if one.root in looked]
         now = _unreviewed_now(session, hashed)
         for key, digest in now.items():
-            if before.get(key) == digest or (only is not None and key not in only):
+            if digests.get(key) == digest or (only is not None and key not in only):
                 continue
             target = session.workspace / key
             data = read_regular(target) if target.is_file() else None
@@ -1364,7 +1396,7 @@ async def _check_command_edits(session: Session, step: Step) -> None:
                 key,
                 earlier,
                 data.decode("utf-8", errors="replace"),
-                before.get(key, ABSENT),
+                digests.get(key, ABSENT),
                 hashlib.sha256(data).hexdigest(),
                 wait=only is None,
             )

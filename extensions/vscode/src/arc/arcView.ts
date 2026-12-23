@@ -6,9 +6,11 @@
  *                                                                    ide.arc.snapshot, ide.arc.line
  *
  * While the view is visible, the provider asks for a snapshot every `POLL_MS` and after every
- * line the person sends. It asks with `interactive` false, so a poll never opens the password
- * prompt; a line the person sends may. The bridge is the one of the folder whose chat is in
- * front (`PaneGroup.front`), so the person is the OS user of that folder's `calu ide`.
+ * line the person sends. One request runs at a time: a poll that comes while another snapshot
+ * request is in flight is left out, a read for something the person did follows the running one.
+ * A poll asks with `interactive` false, so it never opens the password prompt; a line the person
+ * sends may. The bridge is the one of the folder whose chat is in front (`PaneGroup.front`), so
+ * the person is the OS user of that folder's `calu ide`.
  */
 import * as vscode from 'vscode';
 import type { Bridge } from '../bridge';
@@ -43,8 +45,13 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
   private timer: ReturnType<typeof setInterval> | undefined;
   /** The channel the view shows; "" lets the bridge choose the first. */
   private channel = '';
-  /** True while a snapshot request is in flight, so polls do not pile up. */
+  /** True while a snapshot request is in flight, so requests do not pile up. */
   private reading = false;
+  /**
+   * The read to run once the one in flight has ended, by its `interactive` value; `undefined`
+   * if none was asked for meanwhile.
+   */
+  private readNext: boolean | undefined;
   /** True after a read failed and before one succeeded: the view shows why, until then. */
   private readFailed = false;
 
@@ -86,10 +93,10 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
     this.stop();
   }
 
-  /** Poll while the view is visible, and not while it is hidden. */
+  /** Poll while the view is visible, and not while it is hidden. A poll during a read is left out. */
   private follow(): void {
     if (this.view?.visible) {
-      if (!this.timer) this.timer = setInterval(() => void this.read(false), POLL_MS);
+      if (!this.timer) this.timer = setInterval(() => void (this.reading || this.read(false)), POLL_MS);
       void this.read(false);
     } else {
       this.stop();
@@ -131,22 +138,54 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Ask the bridge for a snapshot and show it, or say why there is none.
+   * Read the channels now (`readOnce`), or, while another read is in flight, once more after it.
+   * Several calls during one read lead to one further read, which is interactive if one of them
+   * was.
    *
    * @param interactive True when the person asked for it: a password prompt may open.
-   * @returns A promise that resolves when the view was told (never rejects).
+   * @returns A promise that resolves when this read and those asked for meanwhile are done, or
+   *   at once if the read has to wait for the one in flight (never rejects).
    */
   private async read(interactive: boolean): Promise<void> {
-    const bridge = this.bridge();
-    if (!this.view || this.reading) return;
-    if (!bridge) {
-      this.post({ type: 'answer', text: 'Open a folder to use calu.', error: true });
+    if (this.reading) {
+      this.readNext = interactive || this.readNext === true;
       return;
     }
     this.reading = true;
     try {
+      let next: boolean | undefined = interactive;
+      while (next !== undefined) {
+        this.readNext = undefined;
+        await this.readOnce(next);
+        next = this.readNext;
+      }
+    } finally {
+      this.reading = false;
+    }
+  }
+
+  /**
+   * Ask the bridge for a snapshot of `channel` and show it, or say why there is none. Does
+   * nothing without a view. The snapshot's channel becomes the channel in view. If the view's
+   * channel changed while the request ran, the snapshot is dropped instead; whoever changed the
+   * channel also asked for the next read.
+   *
+   * @param interactive True when a password prompt may open.
+   * @returns A promise that resolves when the view was told or the snapshot was dropped (never
+   *   rejects).
+   */
+  private async readOnce(interactive: boolean): Promise<void> {
+    if (!this.view) return;
+    const bridge = this.bridge();
+    if (!bridge) {
+      this.post({ type: 'answer', text: 'Open a folder to use calu.', error: true });
+      return;
+    }
+    try {
       await bridge.ensureStarted();
-      const snapshot = await bridge.request('ide.arc.snapshot', this.channel ? { channel: this.channel } : {}, interactive);
+      const asked = this.channel;
+      const snapshot = await bridge.request('ide.arc.snapshot', asked ? { channel: asked } : {}, interactive);
+      if (this.channel !== asked) return;
       this.channel = snapshot.channel ?? '';
       this.post({ type: 'snapshot', snapshot });
       if (this.readFailed) {
@@ -157,17 +196,18 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
     } catch (error) {
       this.readFailed = true;
       this.post({ type: 'answer', text: readFailure(error), error: true });
-    } finally {
-      this.reading = false;
     }
   }
 
   /**
-   * Send a line the person typed, show the answer, and read again.
+   * Send a line the person typed, show the answer, and read again (`read`: after the read in
+   * flight, if there is one). A line that leads to another channel, such as `/join`, changes the
+   * channel in view.
    *
    * @param channel The channel in view.
    * @param line The line.
-   * @returns A promise that resolves when the view was told (never rejects).
+   * @returns A promise that resolves when the answer was shown and `read` returned (never
+   *   rejects).
    */
   private async send(channel: string, line: string): Promise<void> {
     const bridge = this.bridge();

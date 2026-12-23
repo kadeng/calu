@@ -10,7 +10,11 @@ Only with `pydantic_ai.use_claude_settings`, and read once, when a session start
 
 An MCP server is a program that runs with the user's rights, outside the sandbox of the agent's
 commands. So a server of the project's `.mcp.json`, a file that a repository can bring along,
-is taken only if the user approved it in Claude Code.
+is taken only if the user approved it in Claude Code. The approvals are `enabledMcpjsonServers`
+and `enableAllProjectMcpServers` in `~/.claude.json` and in the settings files, except the
+project's `.claude/settings.json`, which a repository can bring along too. A refusal
+(`disabledMcpjsonServers`) counts from every one of these files, and `disabledMcpServers` in
+`~/.claude.json` switches any server off for the project.
 
 Nothing else of the files has an effect: not the `allow` rules
 (`calu.harness.pydantic_ai.claude_rules`), the permission mode, the sandbox or the hooks.
@@ -48,7 +52,8 @@ class ClaudeSettings:
     share: float | None = None
     """The share of that window at which the user wants a compaction."""
     notes: Sequence[str] = ()
-    """What was not taken over, and why; one sentence each."""
+    """What was not taken over, and why; one sentence each. Servers that are disabled in Claude
+    Code are not named."""
 
 
 @dataclass(frozen=True)
@@ -183,7 +188,8 @@ def _servers(
         shared: The project's `.mcp.json`.
         workspace: The project directory.
         environ: Where variables come from.
-        notes: Gets a sentence for every server that is left out.
+        notes: Gets a sentence for every server that is left out, except those that are disabled
+            in Claude Code.
 
     Returns:
         The servers by name.

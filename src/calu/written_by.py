@@ -7,8 +7,8 @@ disk (`calu.session.human_edits._check_written`):
 - an edit of the edit tools while `changes.check_edits` is "after" (requirement 80).
 
 The checkers, Claude and the person who decides an escalation are told which of the two it
-was. `WrittenBy` holds those phrases; `Session` builds the one for commands from its own
-constants, and `BY_EDIT_TOOL` is the one for the edit tools.
+was. `WrittenBy` holds those phrases. `calu.session.found_changes` has the ones for commands
+(`BY_COMMAND`, `by_command`), and `BY_EDIT_TOOL` is the one for the edit tools.
 
 A change found after a command is not always that command's: several agents work at the
 same time (`calu.write_log`). Three more sets of phrases name the other causes:

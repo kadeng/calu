@@ -243,7 +243,7 @@ class DuckTypes(Scenario):
                 self.assertNotIn("<local@", orig["name"])
 
     def test_empty_list_and_lint_branches(self):
-        """Empty list literal retains unknown element uncertainty without collapsing unions."""
+        """A method call on an element of an empty list literal is ``unknown``, not ruled out."""
         source = (
             "class Circle:\n"
             "    def draw(self) -> None: pass\n"

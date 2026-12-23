@@ -51,6 +51,8 @@ def test_a_duration_is_minutes_hours_or_days(text: str | None, expected: timedel
         ("0m", "at least one minute"),
         ("8d", "at most 7 days"),
         ("169h", "at most 7 days"),
+        ("9999999999d", "at most 7 days"),  # more days than a timedelta holds
+        ("9" * 5000 + "m", "at most 7 days"),  # more digits than int() reads
         ("30s", "no duration"),
         ("1.5h", "no duration"),
         ("tomorrow", "no duration"),

@@ -8,7 +8,7 @@ Functions without state, used where a step is recorded:
     edit_place                 the file and lines an edit changes, for a checker's note
     result_summary             a tool result, cut to what the `steps` row keeps
 
-This module reads files of the workspace and changes nothing. It does not know the session.
+This module reads the file an edit names and changes nothing. It does not know the session.
 """
 
 from pathlib import Path
@@ -117,7 +117,11 @@ def files_before(step: Step, workspace: Path, limit: int = 50_000) -> dict[str, 
     if Path(relative).is_absolute():
         return {}
     try:
-        content = (workspace / relative).read_text(encoding="utf-8")
+        # A relative path can leave the workspace too, by `..` or through a symbolic link.
+        path = (workspace / relative).resolve()
+        if not path.is_relative_to(workspace.resolve()):
+            return {}
+        content = path.read_text(encoding="utf-8")
     except OSError, UnicodeDecodeError, ValueError:
         return {}
     return {relative: content} if len(content) <= limit else {}

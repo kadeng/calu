@@ -125,7 +125,8 @@ CFG
 chmod 600 "$KEYDIR/$HOSTCONFIG"
 
 if [ "$desktop_runs" = yes ]; then
-    # The plugin's SSH mode starts the system's `ssh`; the desktop image has none.
+    # The plugin's SSH mode starts the system's `ssh`. A desktop container built before the
+    # image had openssh-client lacks it.
     if ! docker exec "$DESKTOP" sh -c 'command -v ssh >/dev/null'; then
         echo "desktop: no ssh client. Install it once:" >&2
         echo "  \$D shell 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-client'" >&2

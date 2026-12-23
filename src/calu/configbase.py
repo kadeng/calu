@@ -11,7 +11,8 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ANTHROPIC_HAIKU = "anthropic:claude-haiku-5-5"
-"""The model of every role whose model is left blank: the current Haiku on the Anthropic API."""
+"""The model of a role whose model is left blank, outside Bedrock mode: the current Haiku on the
+Anthropic API. The appeal judge has its own default (`ANTHROPIC_OPUS`)."""
 
 BEDROCK_EU_HAIKU = "bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0"
 """The same default in Bedrock mode (`claude.use_bedrock`): Haiku through AWS Bedrock's EU

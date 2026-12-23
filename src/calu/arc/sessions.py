@@ -1,9 +1,10 @@
 """The conversations behind ARC's agent members, read from the table `sessions`.
 
-An agent member is a conversation (Claude's session id), and a conversation has one
-`sessions` row per run. This module reads the newest run of a conversation: what a person
-picks when inviting one into a channel (`find`), and what a member list says about an
-agent (`newest`). It reads only; ARC's own tables are `calu.arc.store`'s.
+An agent member is a conversation (the coding agent's own id of it, kept in the column
+`claude_session_id` for every harness), and a conversation has one `sessions` row per run.
+This module reads the newest run of a conversation: what a person picks when inviting one
+into a channel (`find`), and what a member list says about an agent (`newest`). It reads
+only; ARC's own tables are `calu.arc.store`'s.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ class Run:
     """The newest run of a conversation."""
 
     conversation: str
-    """Claude's session id."""
+    """The coding agent's own id of the conversation."""
     session_id: str
     """The id of the `sessions` row."""
     name: str
@@ -49,9 +50,9 @@ class Run:
     live: bool
     """True if the run has not ended."""
     model: str = ""
-    """The Claude model of the run; "" if not recorded."""
+    """The model of the coding agent in this run; "" if not recorded."""
     effort: str = ""
-    """The reasoning effort of the run; "" for Claude Code's default."""
+    """The reasoning effort of the run; "" if none was recorded (the harness's default)."""
 
     def status(self) -> str:
         """Say in one word or phrase whether the conversation works now, for `/info`.
@@ -115,7 +116,7 @@ async def newest(db: Db, conversations: Sequence[str]) -> dict[str, Run]:
 
     Args:
         db: The connection.
-        conversations: Claude's session ids.
+        conversations: The conversations' ids (`Run.conversation`).
 
     Returns:
         Conversation -> its newest run, for every conversation that has a `sessions` row.
@@ -133,24 +134,26 @@ async def find(db: Db, text: str) -> Run:
 
     Args:
         db: The connection.
-        text: What the person typed: Claude's session id or the start of it, the id of a
-            `sessions` row or the start of it, or a session's name (upper and lower case
-            are the same).
+        text: What the person typed: the conversation's id (`Run.conversation`) or the start
+            of it, the id of a `sessions` row or the start of it, or a session's name (upper
+            and lower case are the same).
 
     Returns:
-        The newest run of the one conversation that matches.
+        The newest run of the one conversation that matches, also when `text` is the id or
+        the name of an older run of it.
 
     Raises:
         ArcError: If `text` is empty, matches no conversation, or matches several; the
-            message then lists them.
+            message then gives their number and lists the first eight.
     """
     wanted = text.strip()
     if not wanted:
         raise ArcError("which session? give its id, the start of it, or its name")
     rows = await db.all(
         _NEWEST.format(
-            where="(starts_with(s.claude_session_id, %s) OR starts_with(s.id::text, %s)"
-            " OR lower(s.name) = lower(%s))"
+            where="s.claude_session_id IN (SELECT f.claude_session_id FROM sessions f"
+            " WHERE starts_with(f.claude_session_id, %s) OR starts_with(f.id::text, %s)"
+            " OR lower(f.name) = lower(%s))"
         ),
         (wanted, wanted, wanted),
     )

@@ -177,3 +177,35 @@ def test_an_encrypted_entry_read_without_a_password_is_an_error(store: Credentia
     with pytest.raises(CorruptStore) as raised:
         store.load("admin")
     assert "without a password" in str(raised.value)
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe", b'{"version": 1, "entries": {"us\xe9r": {}}}'])
+def test_a_store_file_that_is_not_utf8_is_corrupt(store: CredentialStore, content: bytes) -> None:
+    """Bytes that are no text are damage like broken JSON, for every method that reads."""
+    store.path.parent.mkdir(parents=True)
+    store.path.write_bytes(content)
+    with pytest.raises(CorruptStore):
+        store.names()
+    with pytest.raises(CorruptStore):
+        store.load("user", "pw")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("nonce", "AA=="),
+        ("salt", "AA=="),
+        ("memory_cost", 1),
+        ("memory_cost", 2**40),
+        ("time_cost", 2**40),
+    ],
+)
+def test_an_entry_with_values_the_algorithms_refuse_is_corrupt(
+    store: CredentialStore, field: str, value: object
+) -> None:
+    """The entry has the right shape, so it is stored; opening it says that it is damaged."""
+    store.save("user", "postgresql://u:p@h/db", "pw")
+    entry = json.loads(store.path.read_text(encoding="utf-8"))["entries"]["user"]
+    store.put_entry("user", {**entry, field: value})
+    with pytest.raises(CorruptStore, match="user: "):
+        store.load("user", "pw")

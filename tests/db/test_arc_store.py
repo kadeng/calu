@@ -399,3 +399,78 @@ async def test_the_command_line_sends_direct_messages_and_tells_about_members(
             await arc("kai", "info", "dev", "backend", "--set", "task=auth")
     finally:
         await owner.close()
+
+
+@pytest.mark.parametrize("change", ["part", "rename"])
+async def test_a_line_that_waits_for_the_channel_sees_the_members_change(
+    db_url: str, change: str
+) -> None:
+    """A part or rename that holds the channel's lock is what a waiting `post` goes by."""
+    holding = await connect(db_url)
+    posting = await connect(db_url)
+    outcome: list[str] = []
+    try:
+        await migrate(holding)
+        store = DatabaseArcStore(Db(holding))
+        backend = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+
+        async def post() -> None:
+            """Post on the second connection and note the nick, or the refusal."""
+            try:
+                posted = await DatabaseArcStore(Db(posting)).post(backend.id, "hello")
+                outcome.append(posted.nick)
+            except ArcError as exc:
+                outcome.append(str(exc))
+
+        async with anyio.create_task_group() as tasks:
+            async with holding.transaction():
+                if change == "part":
+                    await store.part("#dev", "backend", by="cli:kai")
+                else:
+                    await store.rename("#dev", "backend", "api")
+                tasks.start_soon(post)
+                with anyio.fail_after(10):
+                    blocked = False
+                    while not blocked:
+                        await anyio.sleep(0.02)
+                        cur = await holding.execute(
+                            b"SELECT cardinality(pg_blocking_pids(%s)) > 0",
+                            (posting.info.backend_pid,),
+                        )
+                        row = await cur.fetchone()
+                        blocked = row is not None and row[0]
+        assert outcome == (["this member has left the channel"] if change == "part" else ["api"])
+    finally:
+        await posting.close()
+        await holding.close()
+
+
+async def test_an_older_run_of_a_conversation_leads_to_its_newest_run(db_url: str) -> None:
+    owner = await connect(db_url)
+    try:
+        await setup(owner, db_url, "test:model")
+        db = Db(owner)
+        ids: list[str] = []
+        for directory, name in (("/w/old", "Old name"), ("/w/new", "New name")):
+            row = DatabaseSessionStore(db)
+            ids.append(
+                await row.start(
+                    SessionIdentity(
+                        hostname="box", os_user="u", directory=directory, pid=7, os="Linux"
+                    )
+                )
+            )
+            await row.set_claude_session("aaaa1111-0000-4000-8000-000000000001")
+            await db.execute("UPDATE sessions SET name = %s WHERE id = %s::uuid", (name, ids[-1]))
+        await db.execute(
+            "UPDATE sessions SET ended_at = now(), started_at = now() - interval '1 hour'"
+            " WHERE id = %s::uuid",
+            (ids[0],),
+        )
+        for text in (ids[0], "old NAME", ids[1], "new name", "aaaa1111"):
+            run = await sessions.find(db, text)
+            assert (run.session_id, run.directory, run.live) == (ids[1], "/w/new", True)
+        with pytest.raises(ArcError, match="no session matches"):
+            await sessions.find(db, "no such name")
+    finally:
+        await owner.close()

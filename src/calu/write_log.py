@@ -33,13 +33,14 @@ Rules 1, 2 and 3a are exact: they compare SHA-256 hashes of file contents. Rules
 heuristics.
 
 Rules 1 to 3a need a record that is there. A lost record therefore skips no check. Rules 2,
-3a and 4a need the record of the command. Without it the change still goes to the last
-agent of the file's checkout (rule 4). Without that agent the cause is unknown (rule 5). In
-both cases the change is checked.
+3a and 4a need the record of the command, and so does rule 1 for a change judged in parts.
+Without it such a change still goes to the last agent of the file's checkout (rule 4).
+Without that agent the cause is unknown (rule 5). In both cases the change is checked.
 
-The saves come from `human_diffs.add`, which VSCode and the chat pane's host send after a
-save, with the hash of the file's content after it. The file sync of `calu ide` reports a
-save before it writes, so its saves are not in the log. A save reported after the look that
+The saves come from `human_diffs.add`. The session enters a save only if the file holds the
+saved text when the request arrives, with the hash of the file's bytes. The VSCode extension
+sends the request after a save. The JetBrains plugin sends it when the IDE is about to write
+the file, so its saves can be missing from the log. A save reported after the look that
 found the change explains nothing: that change was attributed already.
 
 `WriteLog` holds the data: one log per run of a session, in memory, of bounded size.
@@ -163,15 +164,19 @@ class Attribution:
     alone: bool = False
     """With `COMMAND`: True if no other command at all ran in the file's checkout
     meanwhile, so the change is this one command's. False if other commands of the same
-    agent ran there. The change then comes from one of that agent's commands."""
+    agent ran there. The change then comes from one of that agent's commands. For a file
+    outside every checkout, the commands of all checkouts count."""
 
 
 @dataclass
 class WriteLog:
     """What a session remembers about the tool calls that write files. See the module.
 
-    Every method returns at once and none raises. The session calls them from its event
-    loop only.
+    Every method returns at once. The session changes the log from its event loop only, but
+    also reads it from worker threads, without a lock (`attribute`, `saved_since`). A read
+    that iterates over the log can raise `RuntimeError` there if the log changes meanwhile;
+    `calu.session.found_changes._attribute` then answers `UNKNOWN`. Otherwise no method
+    raises.
     """
 
     edits: OrderedDict[str, EditRecord] = field(default_factory=OrderedDict[str, EditRecord])
@@ -477,13 +482,15 @@ def attribute(
         3. `OPEN_EDIT`: an edit call of the file is open (only with `wait_for_edits`).
         3a. `USER_SAVE`: a person's editor saved the file with the content `now`, reported
             after the command's check began.
-        4a. `COMMAND`: no command of another agent ran in the file's checkout meanwhile.
+        4a. `COMMAND`: no command of another agent ran in the file's checkout meanwhile;
+            for a file outside every checkout, in any checkout.
         4. `WORKTREE`: the last agent that edited or ran a command in the checkout.
         5. `UNKNOWN`.
 
-        Rules 2, 3a and 4a need the record of the command. Without that record, no edit
-        chain or save explains the change, and no check is skipped. `CHECKED` and
-        `OPEN_EDIT` do not need the command's record.
+        Rules 2, 3a and 4a need the record of the command, and so does rule 1 for a change
+        judged in parts. Without that record, no edit chain or save explains the change,
+        and only a change that was judged as a whole is `CHECKED`. `OPEN_EDIT` does not
+        need the command's record.
     """
     if log.was_checked(file, before, now):
         return Attribution(Cause.CHECKED)

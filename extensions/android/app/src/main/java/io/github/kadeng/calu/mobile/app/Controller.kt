@@ -185,6 +185,9 @@ class Controller(
     private var visible = false
     private var chat: ChatSession? = null
 
+    /** How many requests of the user run now; [AppState.busy] is true while it is not 0. */
+    private var running = 0
+
     /** The review that is open over the chat; null for none. Its state is [AppState.review]. */
     var review: ReviewSession? = null
         private set
@@ -192,7 +195,10 @@ class Controller(
     /** The detach of the chat that was closed last on the open connection; null for none. */
     private var detaching: Job? = null
 
-    /** The ids of the open steps the user was told about, by a notification or on screen. */
+    /**
+     * The ids of the open steps that get no notification any more: the user was told about them,
+     * by a notification or on screen, or they arrived while notifications were muted.
+     */
     private val told = mutableSetOf<Int>()
 
     init {
@@ -204,7 +210,8 @@ class Controller(
 
     /**
      * Tell the controller whether the app's screens are visible. While they are, a new step
-     * appears in the list and gets no notification.
+     * appears in the list and gets no notification, except a step of another session while a
+     * chat is open (see [changed]).
      */
     fun setVisible(shown: Boolean) {
         visible = shown
@@ -286,7 +293,11 @@ class Controller(
         reload(herd)
     }
 
-    /** Choose whether the session list includes the sessions that ended last. */
+    /**
+     * Choose whether the session list includes the sessions that ended last, then read the
+     * lists again. Without an online connection the choice is kept for the next read, and the
+     * state gets "Not connected.".
+     */
     fun setShowEnded(show: Boolean) {
         current.update { it.copy(showEnded = show) }
         act { herd -> reload(herd) }
@@ -378,7 +389,10 @@ class Controller(
 
     /**
      * Attach the chat's session again, e.g. after an attach that failed or after the session
-     * ended. Without an open chat or an online connection it does nothing.
+     * ended. The server continues a session that has ended as a new session (see [openChat]).
+     * If the chat's new session was not started yet, the server is asked for it again (see
+     * [startChat]); that can start a second session if only the answer to the first request
+     * was lost. Without an open chat or an online connection it does nothing.
      */
     fun retryChat() {
         val open = opened?.takeIf { current.value.link is Link.Online } ?: return
@@ -397,6 +411,7 @@ class Controller(
             scope = scope,
             source = { opened?.review?.takeIf { current.value.link is Link.Online } },
             publish = { shown -> if (review === opening) current.update { it.copy(review = shown) } },
+            report = ::say,
         )
         review = opening
         opening.reload()
@@ -440,7 +455,8 @@ class Controller(
     }
 
     /**
-     * Mute or unmute the notifications about steps that wait.
+     * Mute or unmute the notifications about steps that wait. A step that arrived during the
+     * mute gets no notification after it either.
      *
      * @param until A value of [SettingsStore.muteUntil]; 0 unmutes.
      */
@@ -560,9 +576,8 @@ class Controller(
     /**
      * Use a connection until it ends: log in to the database if the server asks for the
      * password, load the lists, attach the open chat's session again, follow the watch and
-     * ask for a sign of life. A report of the
-     * watch notifies the user about the new waiting steps, unless the screens are visible or
-     * notifications are muted.
+     * ask for a sign of life. A report of the watch notifies the user about the new waiting
+     * steps, unless the screens show them or notifications are muted (see [changed]).
      *
      * It returns normally only when the user has to enter the password ([Link.Password]). A
      * remembered password that the server refuses is forgotten.
@@ -616,10 +631,11 @@ class Controller(
     }
 
     /**
-     * Take a report of the watch: notify about the steps the user was not told about yet,
+     * Take a report of the watch: notify about its new steps (those not in [told]),
      * remove the notifications of steps that no longer wait, and read the lists again.
      *
-     * A step gets no notification while notifications are muted, and none while the app's
+     * A step that arrives while notifications are muted gets none, also not after the mute.
+     * A step gets no notification either if it arrives while the app's
      * screens show it: the tabs show every step (the list and its badge), an open chat only
      * the steps of its own session. So a step of another session is notified while a chat
      * is open.
@@ -689,6 +705,7 @@ class Controller(
     private fun act(block: suspend (Herd) -> Unit) {
         val herd = opened?.herd?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
         scope.launch {
+            running += 1
             current.update { it.copy(busy = true) }
             try {
                 block(herd)
@@ -699,7 +716,8 @@ class Controller(
             } catch (failed: Exception) {
                 say(failed.message ?: failed.toString())
             } finally {
-                current.update { it.copy(busy = false) }
+                running -= 1
+                current.update { it.copy(busy = running > 0) }
             }
         }
     }

@@ -40,8 +40,9 @@ Rules (the owner's decisions of 2026-11-25; the locks themselves are FIFO, `calu
   for the issue order, ends at the operation's timeout. An operation that runs out of time
   releases what it holds, gives up its turn if it had not entered yet, and raises
   `LockTimeoutError`. The global lock comes last (the owner's choice of 2026-11-25). A command
-  that waits for a busy worktree then holds nothing, so an edit outside waits only for the
-  commands that run, not for those queued behind them.
+  that waits for a busy worktree then does not hold the global lock, so an edit outside waits
+  only for the commands that run, not for those queued behind them. A command in several
+  worktrees keeps the worktree locks it already has while it waits for the next one.
   This holds for exceptions the calls themselves raise; asynchronous exceptions such as
   KeyboardInterrupt are outside it (`calu.locking.rwlock`: call from worker threads).
 - **Timeouts.** `LockTimeouts` holds a default and a maximum for commands and for edits (both
@@ -804,7 +805,8 @@ class LockingScheme(ABC):
 
     Each lock call blocks until the operation has its locks, then returns a `Lease`, or raises
     `LockTimeoutError` when its timeout runs out, or `LockCancelledError` when its ticket is
-    withdrawn meanwhile. Worktree ids and paths are opaque. Equal strings mean the same worktree
+    withdrawn meanwhile. Errors of the backend (`LockError`, `OSError`) pass through.
+    Worktree ids and paths are opaque. Equal strings mean the same worktree
     or file, so callers pass stable ids (e.g. the resolved git admin directory of a worktree).
     Whatever a lock call raises, its ticket ends ENTERED or WITHDRAWN. A typical caller:
 
@@ -918,8 +920,10 @@ class LockingScheme(ABC):
         Raises:
             LockTimeoutError: The locks were not free within the timeout; none is held.
             LockCancelledError: `ticket` was withdrawn while the call waited; none is held.
-            LockError: `owner` already has a lease or a pending call, or `ticket` serves
-                another lock call or was used or withdrawn already.
+            LockError: `owner` already has a lease or a pending call, `ticket` serves another
+                lock call or was used or withdrawn already, or the backend's state cannot be
+                used.
+            OSError: The backend's state cannot be read or written.
             TypeError: `worktree`, `owner`, `ticket` or `timeout` has the wrong type.
             ValueError: `worktree` or `owner` is empty or reserved, `timeout` is negative, NaN
                 or infinite, or `ticket` belongs to another scheme.
@@ -958,8 +962,10 @@ class LockingScheme(ABC):
         Raises:
             LockTimeoutError: The locks were not free within the timeout; none is held.
             LockCancelledError: `ticket` was withdrawn while the call waited; none is held.
-            LockError: `owner` already has a lease or a pending call, or `ticket` serves
-                another lock call or was used or withdrawn already.
+            LockError: `owner` already has a lease or a pending call, `ticket` serves another
+                lock call or was used or withdrawn already, or the backend's state cannot be
+                used.
+            OSError: The backend's state cannot be read or written.
             TypeError: `worktrees` is a single string or path instead of a collection, or an
                 id, `owner`, `ticket` or `timeout` has the wrong type.
             ValueError: An id or `owner` is empty or reserved, `timeout` is negative, NaN or
@@ -1011,8 +1017,10 @@ class LockingScheme(ABC):
         Raises:
             LockTimeoutError: The locks were not free within the timeout; none is held.
             LockCancelledError: `ticket` was withdrawn while the call waited; none is held.
-            LockError: `owner` already has a lease or a pending call, or `ticket` serves
-                another lock call or was used or withdrawn already.
+            LockError: `owner` already has a lease or a pending call, `ticket` serves another
+                lock call or was used or withdrawn already, or the backend's state cannot be
+                used.
+            OSError: The backend's state cannot be read or written.
             TypeError: `worktree`, `path`, `owner`, `ticket` or `timeout` has the wrong type.
             ValueError: `worktree`, `path` or `owner` is empty, `owner` is reserved, `timeout`
                 is negative, NaN or infinite, or `ticket` belongs to another scheme.
@@ -1054,8 +1062,10 @@ class LockingScheme(ABC):
         Raises:
             LockTimeoutError: The lock was not free within the timeout.
             LockCancelledError: `ticket` was withdrawn while the call waited; none is held.
-            LockError: `owner` already has a lease or a pending call, or `ticket` serves
-                another lock call or was used or withdrawn already.
+            LockError: `owner` already has a lease or a pending call, `ticket` serves another
+                lock call or was used or withdrawn already, or the backend's state cannot be
+                used.
+            OSError: The backend's state cannot be read or written.
             TypeError: `owner`, `ticket` or `timeout` has the wrong type.
             ValueError: `owner` is empty or reserved, `timeout` is negative, NaN or infinite,
                 or `ticket` belongs to another scheme.
@@ -1115,8 +1125,10 @@ class LockingScheme(ABC):
         Raises:
             LockTimeoutError: The locks were not free in time; none is held.
             LockCancelledError: The ticket was withdrawn while the call waited.
-            LockError: The owner already has a lease or a pending call, or the ticket serves
-                another lock call or was used or withdrawn already.
+            LockError: The owner already has a lease or a pending call, the ticket serves another
+                lock call or was used or withdrawn already, or the backend's state cannot be
+                used.
+            OSError: The backend's state cannot be read or written.
             TypeError: The ticket is not a `Ticket`.
             ValueError: The ticket belongs to another scheme.
         """
@@ -1173,6 +1185,9 @@ class LockingScheme(ABC):
         Raises:
             LockTimeoutError: The turn or the locks did not come in time; none is held.
             LockCancelledError: The ticket was withdrawn while the call waited; none is held.
+            LockError: The owner already holds or waits for one of the locks (through another
+                scheme on the same backend), or the backend's state cannot be used.
+            OSError: The backend's state cannot be read or written.
         """
 
 
@@ -1273,6 +1288,9 @@ class RWLockingScheme(LockingScheme):
         Raises:
             LockTimeoutError: The turn or a lock did not come in time; none is held.
             LockCancelledError: The ticket was withdrawn while the call waited; none is held.
+            LockError: The owner already holds or waits for one of the locks (through another
+                scheme on the same backend), or the backend's state cannot be used.
+            OSError: The backend's state cannot be read or written.
         """
         started = time.monotonic()
         deadline = started + timeout_s

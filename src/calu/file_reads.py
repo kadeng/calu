@@ -15,14 +15,15 @@ model of each program:
 | `cat F`, `nl F`, `less F`, `more F`, `bat F` | the whole file |
 
 A command of the table without a file of its own (`cat F | sed -n 5,9p`) narrows the read
-before it in the same command line. A path counts only if it names an existing file; a
-`sed` with `-i` writes and reads nothing here. No model, no import from calu but the shell
-parser.
+of the command directly before it. After any other command (`cat F | grep x | tail -n 5`,
+`cat F && make | tail -n 5`) its input is not that read, and the read stays as it is. Whether
+a pipe joins the two commands is not checked. A path counts only if it names an existing
+file; a `sed` with `-i` writes and reads nothing here. No model is called.
 """
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from calu import asuser
@@ -70,8 +71,9 @@ def reads_of(call: ToolCall, cwd: Path) -> list[ReadRange]:
 
     Returns:
         At most `MAX_READS` reads, in the order of the command line, without repeats; empty
-        for another tool, a call that reads no existing file, or a command line that cannot
-        be parsed.
+        for another tool, a read call without a number of lines (such as `NotebookRead`), a
+        command that is only watched, a call that reads no existing file, or a command line
+        that cannot be parsed.
     """
     if call.kind is ToolKind.READ and call.read is not None and call.read.line_count is not None:
         return _read_tool(call.read, cwd)
@@ -86,14 +88,16 @@ def reads_of(call: ToolCall, cwd: Path) -> list[ReadRange]:
         return []
     found: list[ReadRange] = []
     here = cwd
+    feeds = False
     for argv in argvs:
         if not argv:
             continue
         name = Path(argv[0]).name
         if name in ("cd", "pushd"):
             here = _changed_directory(here, argv[1:], cwd)
+            feeds = False
             continue
-        found = _with_command(found, name, argv[1:], here)
+        found, feeds = _with_command(found, feeds, name, argv[1:], here)
     unique = list(dict.fromkeys(found))
     return unique[:MAX_READS]
 
@@ -124,12 +128,12 @@ def _changed_directory(here: Path, arguments: Sequence[str], start: Path) -> Pat
     Args:
         here: The directory before it.
         arguments: Its arguments.
-        start: The directory the command line started in, for `cd` without a directory
-            that exists.
+        start: The directory the command line started in, used when neither the
+            target nor `here` is an existing directory.
 
     Returns:
-        The new directory; `here` when the target is not an existing directory (a
-        variable, `-`, the home).
+        The new directory; `here` without a target (`cd`, `cd -`) or when the target is
+        not an existing directory (a variable); `start` if `here` does not exist either.
     """
     targets = [word for word in arguments if not word.startswith("-")]
     if not targets:
@@ -139,21 +143,22 @@ def _changed_directory(here: Path, arguments: Sequence[str], start: Path) -> Pat
 
 
 def _with_command(
-    found: list[ReadRange], name: str, arguments: Sequence[str], here: Path
-) -> list[ReadRange]:
+    found: list[ReadRange], feeds: bool, name: str, arguments: Sequence[str], here: Path
+) -> tuple[list[ReadRange], bool]:
     """Add the reads of one simple command.
 
-    A command of the table without a file of its own narrows the last read before it
-    (`cat F | head -n 5`).
+    A command of the table without a file of its own narrows the last read if the command
+    directly before it printed that read (`cat F | head -n 5`).
 
     Args:
         found: The reads of the commands before it.
+        feeds: Whether the command directly before it printed the last read of `found`.
         name: The program's name, without its directory.
         arguments: Its arguments.
         here: The directory it runs in.
 
     Returns:
-        The reads with this command's.
+        The reads with this command's, and whether this command printed the last of them.
     """
     if name == "sed":
         lines, words = _sed(arguments)
@@ -164,17 +169,17 @@ def _with_command(
     elif name in ("awk", "gawk", "mawk"):
         lines, words = _awk(arguments)
     elif name in WHOLE_FILE:
-        lines, words = _whole(arguments)
+        lines, words = _whole(name, arguments)
     else:
-        return found
+        return found, False
     if lines is None:
-        return found
+        return found, False
     files = [path for word in words if (path := _existing_file(word, here)) is not None]
     if not files:
-        if found and words == []:
-            return [*found[:-1], _narrowed(found[-1], lines)]
-        return found
-    return found + [_placed(path, lines) for path in files]
+        if feeds and words == []:
+            return [*found[:-1], _narrowed(found[-1], lines)], True
+        return found, False
+    return found + [_placed(path, lines) for path in files], True
 
 
 @dataclass(frozen=True)
@@ -216,10 +221,15 @@ def _narrowed(read: ReadRange, lines: Printed) -> ReadRange:
         lines: What the later command prints of its input.
 
     Returns:
-        The lines of the file the later command shows.
+        The lines of the file the later command shows. For the last N lines the file's lines
+        are counted; if that fails and the earlier read has no last line, that read unchanged.
     """
     if lines.tail:
-        return replace(_placed(read.path, lines), start_line=max(read.start_line, 1))
+        ends = [end for end in (_line_count(read.path), read.end_line) if end is not None]
+        if not ends:
+            return read
+        end = max(min(ends), read.start_line)
+        return ReadRange(read.path, max(read.start_line, end - lines.tail + 1), end)
     start = read.start_line + lines.first - 1
     end = None if lines.last is None else read.start_line + lines.last - 1
     if read.end_line is not None:
@@ -272,8 +282,8 @@ def _sed(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
         arguments: Its arguments.
 
     Returns:
-        The lines its script prints (the whole file for a script without a line range),
-        None for one with `-i`; and its file arguments.
+        The first line range its script prints; without a line range the whole file, or
+        None with `-n`; and its file arguments. With `-i` None and no files.
     """
     scripts: list[str] = []
     files: list[str] = []
@@ -439,10 +449,11 @@ def _awk(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
     return Printed(start, max(start, end)), files
 
 
-def _whole(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
+def _whole(name: str, arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
     """Read `cat`, `nl`, `less`, `more` or `bat`.
 
     Args:
+        name: The program's name; only for `bat` and `batcat` does `-r` take a value.
         arguments: Its arguments.
 
     Returns:
@@ -456,7 +467,8 @@ def _whole(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
     while index < len(words):
         word = words[index]
         value: str | None = None
-        if word in ("-r", "--line-range") and index + 1 < len(words):
+        ranged = name in ("bat", "batcat") and word in ("-r", "--line-range")
+        if ranged and index + 1 < len(words):
             value = words[index + 1]
             index += 1
         elif word.startswith("--line-range="):

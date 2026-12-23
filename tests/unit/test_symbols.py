@@ -5,6 +5,8 @@ The honesty graph still uses this. The checks of an edit ask codalu (`test_edite
 
 from pathlib import Path
 
+import pytest
+
 from calu.checkers.model import Step
 from calu.checkers.render import render_step
 from calu.checkers.symbols import changed_definitions
@@ -112,3 +114,93 @@ def test_definition_names_lists_what_a_python_file_defines() -> None:
     assert definition_names("x = 1\n", "a.py") == []
     assert definition_names("def broken(:\n", "a.py") is None
     assert definition_names(source, "a.txt") is None
+
+
+def between(before: str, after: str) -> dict[str, str]:
+    """Return the changed definitions of `before` -> `after` as name -> what changed."""
+    return {d.name: d.what_changed for d in changed_definitions(before, after, "a.py")}
+
+
+@pytest.mark.parametrize(
+    ("before", "header"),
+    [
+        ("@dec\ndef f(a): return 1\n", "@dec\ndef f(a):"),
+        ("def f(a,\n      b): return 1\n", "def f(a,\n      b):"),
+        ("def f(ä='ö'): return 1\n", "def f(ä='ö'):"),  # the tree counts columns in bytes
+        ("x = 1\n\x0c\ndef f(a):\n    return 1\n", "def f(a):"),
+        ("x = 1\r\n\r\ndef f(a):\r\n    return 1\r\n", "def f(a):"),
+        ("def f(a):\n    @dec\n    def g(): pass\n    return 1\n", "def f(a):"),
+    ],
+)
+def test_the_header_is_the_text_up_to_the_body(before: str, header: str) -> None:
+    (found,) = changed_definitions(before, before.replace("return 1", "return 2"), "a.py")
+    assert (found.name, found.header) == ("f", header)
+
+
+def test_a_change_of_the_kind_or_the_type_parameters_is_a_changed_header() -> None:
+    plain, coroutine = "def f(a):\n    return a\n", "async def f(a):\n    return a\n"
+    signature = "the signature changed; the body did not; it has no docstring"
+    assert between(plain, coroutine) == {"f": signature}
+    assert between(coroutine, plain) == {"f": signature}
+    generic = "def f[T: int](a: T) -> T:\n    return a\n"
+    assert between(generic, generic.replace("T: int", "T: str")) == {"f": signature}
+    box = "class Box[T: int]:\n    size = 1\n"
+    assert between(box, box.replace("T: int", "T: str")) == {
+        "Box": "the class line changed; the body did not; it has no docstring"
+    }
+    method = "class A:\n    def m(self):\n        return 1\n"
+    assert between(method, method.replace("def m", "async def m")) == {"A.m": signature}
+
+
+@pytest.mark.parametrize(
+    "opening", ["if X:", "try:", "with X:", "for x in X:", "if Y:\n        pass\n    elif X:"]
+)
+def test_a_method_inside_a_block_counts_for_itself_only(opening: str) -> None:
+    ending = "    finally:\n        pass\n" if opening == "try:" else ""
+    source = f"class A:\n    {opening}\n        def m(self):\n            return 1\n{ending}"
+    body = "the body changed; the signature did not; it has no docstring"
+    assert between(source, source.replace("return 1", "return 2")) == {"A.m": body}
+
+
+def test_a_changed_condition_around_a_method_counts_for_the_class() -> None:
+    source = "class A:\n    if X:\n        def m(self):\n            return 1\n"
+    body = "the body changed; the class line did not; it has no docstring"
+    assert between(source, source.replace("if X", "if Y")) == {"A": body}
+    assert between(source, source + "        size = 1\n") == {"A": body}
+
+
+BODY_CHANGED = "the body changed; the signature did not; it has no docstring"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{outer}:\n    if X:\n        def m(self):\n            return 1\n"
+        "    else:\n        def m(self):\n            return 2\n",
+        "{outer}:\n    try:\n        def m(self):\n            return 1\n"
+        "    except E:\n        def m(self):\n            return 2\n",
+        "{outer}:\n    if X:\n        @property\n        def m(self):\n            return 1\n"
+        "        @m.setter\n        def m(self, value):\n            return 2\n",
+    ],
+)
+@pytest.mark.parametrize("outer", ["class A", "def A()"])
+def test_a_change_in_an_earlier_alternative_counts_for_what_is_around_it(
+    source: str, outer: str
+) -> None:
+    """Only the last definition of a name is compared by itself, so a change in another one
+    must not disappear."""
+    source = source.replace("{outer}", outer)
+    around = BODY_CHANGED if outer == "def A()" else BODY_CHANGED.replace("signature", "class line")
+    assert between(source, source.replace("return 1", "return 9")) == {"A": around}
+    assert between(source, source.replace("return 2", "return 9")) == {"A.m": BODY_CHANGED}
+
+
+def test_a_definition_that_only_an_earlier_alternative_has_counts_for_itself() -> None:
+    source = (
+        "class A:\n    if X:\n        class B:\n            size = 1\n"
+        "            def m(self):\n                return 1\n"
+        "    else:\n        class B:\n            pass\n"
+    )
+    assert between(source, source.replace("return 1", "return 9")) == {"A.B.m": BODY_CHANGED}
+    around = BODY_CHANGED.replace("signature", "class line")
+    assert between(source, source.replace("size = 1", "size = 9")) == {"A": around}

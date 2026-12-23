@@ -9,11 +9,12 @@
 
 A client on another machine therefore needs one SSH forward and one server token for all the
 sessions of that server, and can follow `/new`, `/fork` and `/switch`. The relay checks the
-server token itself (`initialize`, again before every request that is not in
-`calu.protocol.server.READ_ONLY_METHODS`, and every `REVALIDATE_S` seconds). The session checks
-its own token on the relay's connection exactly as on any other: the relay adds a check, it
-takes none away. A revoked server token closes the connection with
-`CLOSE_SERVER_TOKEN_REVOKED`. The close code and reason of the session's side are passed on.
+server token itself: at `initialize`, again before `relay.start` and before every request to a
+session that is not in `calu.protocol.server.READ_ONLY_METHODS`, and every `REVALIDATE_S`
+seconds. It answers `relay.sessions` without a new check. The session checks its own token
+on the relay's connection exactly as on any other: the relay adds a check, it takes none away.
+A revoked server token closes the connection with `CLOSE_SERVER_TOKEN_REVOKED`. The close
+code and reason of the session's side are passed on.
 
 With `insecure` (`calu serve --insecure`, D227) a peer on a loopback address needs no server
 token to attach; `relay.start` still needs one, so that only a holder of a token or of a

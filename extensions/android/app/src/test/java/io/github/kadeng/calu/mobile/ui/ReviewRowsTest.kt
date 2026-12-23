@@ -60,4 +60,13 @@ class ReviewRowsTest {
         assertEquals("gone.py, removed line 1", lineLabel(gone, gone.diff.hunks.single().single()))
         assertEquals("new.py, line 2", lineLabel(new, new.diff.hunks.single().last()))
     }
+
+    @Test
+    fun aLineIsAsWideAsItIsDrawn() {
+        assertEquals(3, columns("a b"))
+        assertEquals(9, columns("\tx"))
+        assertEquals(4, columns("日本"))
+        // Drawn as "a⟦RLO⟧⟦PDF⟧b": the two brackets of a sign may be wide.
+        assertEquals(16, columns("a\u202E\u202Cb"))
+    }
 }

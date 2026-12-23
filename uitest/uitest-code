@@ -4,11 +4,13 @@
 # Usage: uitest-code [code arguments...]     e.g. uitest-code /workspace/calu
 #        uitest-code --install-extension /share/x.vsix
 #
-# --no-sandbox: the container has no user namespaces for Chromium's sandbox.
+# --no-sandbox: VSCode then also starts in a container with Docker's default seccomp
+#   profile, which has no user namespaces for Chromium's sandbox (run.sh lifts that profile).
 # --password-store=basic: no keyring daemon runs in the desktop, and without
 #   this flag VSCode shows a keyring dialog.
 # The profile lives in ~/.vscode-uitest (user data) and
 # ~/.vscode-uitest/extensions, so `rm -rf ~/.vscode-uitest` resets VSCode.
+# UITEST_VSCODE_DATA names another directory in place of ~/.vscode-uitest.
 set -euo pipefail
 export DISPLAY="${DISPLAY:-:1}"
 # On a WSL2 host the container shares the Microsoft kernel, and `code` then

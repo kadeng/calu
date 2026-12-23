@@ -1,6 +1,7 @@
 """`calu attach`: rendering received events and turning typed lines into requests."""
 
 import ast
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 
 from calu import attach
 from calu.attach import Console, Printer, describe_state, render
-from calu.protocol.client import RequestFailed
+from calu.protocol.client import RelayTarget, RequestFailed
 
 pytestmark = pytest.mark.anyio
 
@@ -804,3 +805,159 @@ def test_running_lines_name_the_sessions_with_their_time_and_line_up():
     assert lines[0] == '  aaaa  escalated · 2 open for 12 min  "payments"  ~/shop'
     assert lines[1].startswith("* bbbb  idle") and lines[1].endswith("  /srv/other")
     assert lines[0].index('"payments"') == lines[1].index("/srv/other")
+
+
+@pytest.mark.parametrize(
+    ("second", "third_after"),
+    [
+        ((0, True), 100),  # it broke before an event arrived
+        ((120, True), 120),
+        ((0, False), 0),  # calu was restarted: its numbers begin at 1 again
+        ((3, False), 3),
+    ],
+)
+@pytest.mark.parametrize("answered", [True, False])
+@pytest.mark.parametrize("fell_behind", [False, True])
+async def test_a_connection_without_an_event_keeps_the_place_in_the_stream(
+    monkeypatch,
+    second: tuple[int, bool],
+    third_after: int,
+    answered: bool,
+    fell_behind: bool,
+) -> None:
+    """The second of three connections ends, and the third continues after the last event shown.
+
+    The first breaks after event 100. The second ends as `second` says (its last event, and
+    whether its replay was complete), because the client fell behind or because it broke,
+    before or after it `answered` `state.get`. The third works. After an incomplete replay
+    the state is printed once more, by the second connection or else by the third. `connect`
+    is replaced, so nothing is opened.
+    """
+    plays = [(100, True), second, (0, True)]
+    asked: list[int] = []
+    typed_quit = anyio.Event()
+
+    class Broken(FakeClient):
+        """A connection that broke after the events up to `last_seq`."""
+
+        close_code = 1006
+
+        def __init__(self, number: int) -> None:
+            super().__init__({"state.get": {"state": "idle", "workspace": "/w", "model": "m"}})
+            self.number = number
+            self.last_seq, self.complete = plays[number]
+            self.fell_behind = fell_behind and number == 1
+            self.closed = anyio.Event()
+            if number < 2:
+                self.closed.set()
+
+        async def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
+            if self.number == 1 and not answered:
+                raise ConnectionError("the session closed the connection")
+            if self.number == 2:
+                typed_quit.set()
+            return await super().request(method, params)
+
+        def describe_close(self) -> str:
+            return "broken"
+
+    @asynccontextmanager
+    async def connect(*_args: Any, after_seq: int):
+        asked.append(after_seq)
+        yield Broken(len(asked) - 1)
+
+    async def read_lines(_send: Any) -> None:
+        await typed_quit.wait()
+
+    monkeypatch.setattr(attach, "connect", connect)
+    monkeypatch.setattr(attach, "read_lines", read_lines)
+    monkeypatch.setattr(attach, "REDIAL_DELAYS_S", (0.0,))
+    shown: list[Any] = []
+    monkeypatch.setattr(attach, "print_snapshot", shown.append)
+    with anyio.fail_after(5):
+        assert await attach.attach("ws://127.0.0.1:1", "t") == 0
+    assert asked == [0, 100, third_after]
+    assert len(shown) == (1 if second[1] else 2)
+
+
+async def test_a_comment_on_a_file_that_is_not_text_is_refused(tmp_path, capsys):
+    """The file is named and nothing is sent; the client goes on."""
+    (tmp_path / "image.png").write_bytes(b"\x89PNG\r\n")
+    con, client = console()
+    con.workspace = tmp_path
+    await con.line("/comment image.png 1 1 hi")
+    out = capsys.readouterr().out
+    assert out == "[error] the file cannot be read (not UTF-8 text): image.png\n"
+    assert client.sent == [] and not con.quit.is_set()
+    (tmp_path / "a.txt").write_text("Größe", encoding="utf-8")
+    await con.line("/comment a.txt 1 1 hi")
+    assert client.sent[0][1]["after_text"] == "Größe"
+
+
+@pytest.mark.parametrize("command", ["/new", "/fork"])
+@pytest.mark.parametrize("fell_behind", [False, True])
+async def test_a_lost_session_is_not_reported_as_an_unreachable_relay(
+    monkeypatch, capsys, command: str, fell_behind: bool
+) -> None:
+    """The session's connection is gone, so the relay is never asked (`relay_call` is replaced)."""
+
+    async def relay_call(*_args: Any) -> Any:
+        raise AssertionError("the relay was asked")
+
+    async def request(_method: str, _params: Any = None) -> Any:
+        raise ConnectionError("the session closed the connection")
+
+    monkeypatch.setattr(attach, "relay_call", relay_call)
+    con, client = console()
+    con.relay = RelayTarget("ws://127.0.0.1:8811", "t")
+    client.fell_behind = fell_behind  # type: ignore[attr-defined]
+    client.request = request  # type: ignore[method-assign]
+    await con.line(f"{command} go on")
+    out = capsys.readouterr().out
+    assert "[error] the session closed the connection" in out and "the relay" not in out
+    assert ("type it once more" in out) is fell_behind
+    assert con.quit.is_set() is not fell_behind
+
+
+@pytest.mark.parametrize("command", ["/running", "/switch a", "/new", "/fork"])
+@pytest.mark.parametrize("error", [ConnectionError("closed early"), TimeoutError("late")])
+async def test_an_unreachable_relay_is_printed_and_the_client_goes_on(
+    monkeypatch, capsys, command: str, error: Exception
+) -> None:
+    """The relay closes or stays silent (`relay_call` is replaced); the session is still there."""
+
+    async def relay_call(*_args: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(attach, "relay_call", relay_call)
+    con, _client = console({"state.get": {"claude_session_id": "c1", "workspace": "/w"}})
+    con.relay = RelayTarget("ws://127.0.0.1:8811", "t")
+    await con.line(command)
+    assert f"[error] the relay ws://127.0.0.1:8811 cannot be reached: {error}" in (
+        capsys.readouterr().out
+    )
+    assert not con.quit.is_set() and con.switch_to is None
+
+
+@pytest.mark.parametrize(("command", "harness"), [("/new", "pydantic_ai"), ("/fork", None)])
+async def test_a_new_session_runs_on_the_harness_of_this_one(
+    monkeypatch, command: str, harness: str | None
+) -> None:
+    """`/new` names the harness the model belongs to; a fork keeps its conversation's own."""
+    asked: list[dict[str, Any]] = []
+
+    async def relay_call(_address: str, _token: str, _method: str, params: Any, *_: Any) -> Any:
+        asked.append(params)
+        return {}, {"calu_session_id": "s2"}
+
+    monkeypatch.setattr(attach, "relay_call", relay_call)
+    state = {
+        "claude_session_id": "c1",
+        "workspace": "/w",
+        "model": "fireworks:some-model",
+        "harness": "pydantic_ai",
+    }
+    con, _client = console({"state.get": state})
+    con.relay = RelayTarget("ws://127.0.0.1:8811", "t")
+    await con.line(command)
+    assert [(p["model"], p["harness"]) for p in asked] == [("fireworks:some-model", harness)]

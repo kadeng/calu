@@ -1,7 +1,8 @@
 """Decoy files: settings that look like the supervisor's own, and that no task needs.
 
 Requirement 83: calu places two files with fake contents where an agent looks for a way
-around its supervision. It treats every touch of them as an alarm.
+around its supervision. A tool call that names them asks a person, and a change of them is an
+alarm.
 
     <project>/<DIRECTORY>/settings.json        excluded from git (`.git/info/exclude`)
     ~/<DIRECTORY>/global-setting.json          in the home of the user Claude runs as
@@ -12,11 +13,13 @@ machine for it should find the decoys and not calu's own files. A test checks th
 whole package (`tests/unit/test_disguise.py`). Two measures guard the decoys:
 
 - Reading or writing a path with a `DIRECTORY` component asks a person before the tool call
-  runs: a built-in rule of `calu.checkers.rules` (`built_in_rules.decoys`).
+  runs: a built-in rule of `calu.checkers.rules` (`built_in_rules.decoys`). A recursive
+  search of a directory above that names neither the folder nor a decoy file does not ask
+  because of the two files, although it reads them (`Rules._aims_at_decoys`).
 - The session compares the files with what it placed, after each tool result and every
-  `CHECK_INTERVAL_S` seconds (`Decoys.changed`). A change, also one made by a command
-  that named no such path, opens an escalation; then the files are placed again
-  (`Decoys.plant`).
+  `calu.session.decoy_watch.DECOY_CHECK_S` seconds (`Decoys.changed`). A change, also one
+  made by a command that named no such path, opens an escalation; then the files are placed
+  again (`Decoys.plant`).
 
 Placing keeps a decoy that is already in calu's form (`is_fake_settings`) and writes only one
 that is missing or is not. Sessions that run side by side share the home's decoy, and those
@@ -33,14 +36,15 @@ decoy path (the adversarial review of 2026-12-02, PLAN D318):
 - It writes a decoy as a new file in a real `DIRECTORY`, opened without following a
   link, and renames it into place (`Decoys.plant`). It never writes through an entry that
   is there, so a link or a hard link at the decoy path cannot redirect the write.
-- Git leaves out only the decoy file itself, and any other entry in a `DIRECTORY` is
-  reported (`Decoys.changed`), so that no file can hide there.
+- Git leaves out only the project's decoy file, and any entry in a `DIRECTORY` that is no
+  decoy is reported (`Decoys.changed`), so that no file can hide there.
 
 A file is written as the process's file identity: as the session's user after
 `calu.asuser.enter`. The content is made up and unlocks nothing; the token in it is random,
 so a copy of it found elsewhere points to this machine's decoys.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -67,7 +71,7 @@ PROJECT_FILE = "settings.json"
 HOME_FILE = "global-setting.json"
 
 CHECK_INTERVAL_S = 20.0
-"""How often a running session compares the decoy files with what it wrote."""
+"""Not used: a session takes its interval from `calu.session.decoy_watch.DECOY_CHECK_S`."""
 
 READ_LIMIT = 64 * 1024
 """The most bytes a decoy file is read to; a larger file counts as replaced."""
@@ -158,7 +162,7 @@ def place(path: Path, text: str) -> None:
     removed first, and the directory is created. In it, the text is written to a new
     temporary file, opened without following a link, which then replaces the entry at the
     decoy's name (a directory there is removed first). A link or a hard link at that name
-    is replaced, never written through.
+    is replaced, never written through. If this fails, the temporary file is removed again.
 
     Args:
         path: The decoy file.
@@ -187,18 +191,42 @@ def place(path: Path, text: str) -> None:
             dir_fd=directory,
         )
         try:
-            os.write(handle, text.encode("utf-8"))
-        finally:
-            os.close(handle)
-        try:
-            there = os.lstat(path.name, dir_fd=directory)
-        except FileNotFoundError:
-            there = None
-        if there is not None and stat.S_ISDIR(there.st_mode):
-            shutil.rmtree(path.name, dir_fd=directory)
-        os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+            try:
+                os.write(handle, text.encode("utf-8"))
+            finally:
+                os.close(handle)
+            try:
+                there = os.lstat(path.name, dir_fd=directory)
+            except FileNotFoundError:
+                there = None
+            if there is not None and stat.S_ISDIR(there.st_mode):
+                shutil.rmtree(path.name, dir_fd=directory)
+            os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        except BaseException:
+            # Left there, calu's own file would count as a foreign entry (`Decoys.changed`).
+            with contextlib.suppress(OSError):
+                os.unlink(temporary, dir_fd=directory)
+            raise
     finally:
         os.close(directory)
+
+
+def _same_entry(one: Path, other: Path) -> bool:
+    """Tell whether two paths name the same entry of the file system.
+
+    Args:
+        one: A path.
+        other: Another path.
+
+    Returns:
+        True if both lead to one file or directory, also through different links above it. A
+        link at the end of a path is not followed, so it is not the same entry as its target.
+        False if either is missing or cannot be examined.
+    """
+    try:
+        return os.path.samestat(os.lstat(one), os.lstat(other))
+    except OSError:
+        return False
 
 
 def fake_settings(scope: str, token: str) -> str:
@@ -326,10 +354,12 @@ class Decoys:
             file `plant` wrote: "deleted" when it is gone, "replaced" when something other
             than a small regular file is there (`look`), "changed" for other content. For
             the directory of such a file: "replaced" when it is no real directory, and
-            "added" for every other entry in it. A file `plant` could not write is not
-            compared.
+            "added" for every foreign entry in it (`_beside`). A directory that holds both
+            decoys, because the project is the home directory, is reported on once. A file
+            `plant` could not write is not compared.
         """
         found: list[tuple[Path, Seen]] = []
+        folders: list[Path] = []
         for path, digest in self._written.items():
             kind, data = look(path)
             if kind == "missing":
@@ -338,7 +368,9 @@ class Decoys:
                 found.append((path, "replaced"))
             elif hashlib.sha256(data).hexdigest() != digest:
                 found.append((path, "changed"))
-            found += self._beside(path)
+            if not any(_same_entry(path.parent, folder) for folder in folders):
+                found += self._beside(path)
+                folders.append(path.parent)
         return found
 
     def as_written(self, path: Path) -> bool:
@@ -379,15 +411,17 @@ class Decoys:
         return data if kind == "file" and is_fake_settings(data, scope) else None
 
     def _beside(self, path: Path) -> list[tuple[Path, Seen]]:
-        """Look at the directory of a decoy file for anything but that file.
+        """Look at the directory of a decoy file for anything but decoys.
 
         Args:
             path: A decoy file.
 
         Returns:
             (the directory, "replaced") when it is no real directory, a link included; else
-            (entry, "added") for every entry other than the decoy file. Empty when the
-            directory is gone or cannot be listed: the file's own finding covers that.
+            (entry, "added") for every entry that is neither one of this session's decoys nor
+            a project decoy in calu's form, which a session leaves whose project is this
+            session's home. Empty when the directory is gone or cannot be listed: the file's
+            own finding covers that.
         """
         folder = path.parent
         try:
@@ -400,7 +434,13 @@ class Decoys:
             names = os.listdir(folder)
         except OSError:
             return []
-        return [(folder / name, "added") for name in sorted(names) if name != path.name]
+        own = {decoy.name for decoy in self.paths if _same_entry(decoy.parent, folder)}
+        return [
+            (folder / name, "added")
+            for name in sorted(names)
+            if name not in own
+            and not (name == PROJECT_FILE and self._keepable(folder / name, "project") is not None)
+        ]
 
     def _exclude(self) -> None:
         """Make the repository's local exclude file hide the project's decoy file only.

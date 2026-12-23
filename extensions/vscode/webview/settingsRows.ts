@@ -39,6 +39,13 @@ export interface RowHost {
   isPending(key: string): boolean;
 }
 
+/** The models a picker offers, and the one its empty option names. */
+interface OfferedModels {
+  choices: PickerChoice[];
+  /** The model that is used when none is stored; "" if unknown. */
+  fallback: string;
+}
+
 /** The control of a row, independent of its kind. */
 interface RowControl {
   /** The element to insert. */
@@ -51,6 +58,8 @@ interface RowControl {
   write(text: string): void;
   /** True if an entered text should survive a refused save (text fields; not toggles and selects). */
   keepsText: boolean;
+  /** What a "model" control was built with; absent for the other kinds. */
+  offered?: OfferedModels;
 }
 
 /** A rendered row and what is needed to update it. */
@@ -68,7 +77,10 @@ export interface RowHandle {
   reset: HTMLButtonElement;
   errorWrap: HTMLElement;
   error: HTMLElement;
-  /** The text last written to the control from a stored value. */
+  /**
+   * The text of `view.value` at the last refresh, also when the control was left alone because
+   * the user edits it or it holds a refused text. Escape writes it to the control.
+   */
   synced: string;
   /** True while the control holds a text the host refused; a stored value does not overwrite it. */
   holdsRefused: boolean;
@@ -97,6 +109,16 @@ export function presetChoices(presets: readonly ModelPreset[]): PickerChoice[] {
   return presets
     .filter((preset) => presetModel(preset) !== '')
     .map((preset) => ({ value: presetModel(preset), label: preset.label, group: preset.group }));
+}
+
+/**
+ * Read what the model rows offer now.
+ *
+ * @param host The dialog.
+ * @returns The choices of the presets and the default model.
+ */
+function offeredModels(host: RowHost): OfferedModels {
+  return { choices: presetChoices(host.presets()), fallback: host.defaultModel() };
 }
 
 /**
@@ -144,13 +166,13 @@ function createControl(view: SettingsRowView, host: RowHost, onCommit: () => voi
       };
     }
     case 'model': {
-      const fallback = host.defaultModel();
+      const offered = offeredModels(host);
       const picker = modelPicker({
         id,
         testid: `setting-${view.key}`,
         value: '',
-        choices: presetChoices(host.presets()),
-        emptyLabel: fallback ? `Default → ${fallback}` : 'Default',
+        choices: offered.choices,
+        emptyLabel: offered.fallback ? `Default → ${offered.fallback}` : 'Default',
         customLabel: `${view.label}: custom model`,
         describedBy,
         onCommit,
@@ -159,7 +181,7 @@ function createControl(view: SettingsRowView, host: RowHost, onCommit: () => voi
       picker.input.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') onCancel();
       });
-      return { el: picker.el, focus: picker.select, read: picker.read, write: picker.write, keepsText: true };
+      return { el: picker.el, focus: picker.select, read: picker.read, write: picker.write, keepsText: true, offered };
     }
     case 'markdown':
     case 'list':
@@ -378,6 +400,21 @@ function refreshRow(handle: RowHandle, host: RowHost): void {
 }
 
 /**
+ * Tell whether a model row has to be rebuilt because the presets or the default model changed.
+ *
+ * @param handle The row.
+ * @param host The dialog.
+ * @returns True if its picker was built with others. False for the other kinds, and while the
+ *   row has the focus, holds a refused text or shows an error: a rebuild would lose the input
+ *   or the message, so the row waits for a later update.
+ */
+function offersOldModels(handle: RowHandle, host: RowHost): boolean {
+  const { offered } = handle.control;
+  if (!offered || handle.holdsRefused || handle.error.textContent || handle.el.contains(document.activeElement)) return false;
+  return !sameJson(offered, offeredModels(host));
+}
+
+/**
  * Update a row after its setting changed (a `data`, `saved` or `error` message, or an
  * optimistic edit).
  *
@@ -385,12 +422,18 @@ function refreshRow(handle: RowHandle, host: RowHost): void {
  * @param view The new view of the same key.
  * @param host The dialog.
  * @returns The handle to keep: the same one, updated in place, or a new one whose element
- *   replaced the old element in the document (when the control kind, the choices or the integer flag changed).
+ *   replaced the old element in the document (when the control kind, the choices or the integer
+ *   flag changed, or the models a model row offers, see `offersOldModels`).
  */
 export function updateRow(handle: RowHandle, view: SettingsRowView, host: RowHost): RowHandle {
-  const rebuilt = view.control !== handle.view.control || !sameJson(view.choices, handle.view.choices) || view.integer !== handle.view.integer;
+  const rebuilt =
+    view.control !== handle.view.control ||
+    !sameJson(view.choices, handle.view.choices) ||
+    view.integer !== handle.view.integer ||
+    offersOldModels(handle, host);
   if (rebuilt) {
     const next = createRow(view, host);
+    paintRow(next, handle.painted);
     next.el.hidden = handle.el.hidden;
     handle.el.replaceWith(next.el);
     return next;

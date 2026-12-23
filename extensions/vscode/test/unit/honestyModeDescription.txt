@@ -1,0 +1,9 @@
+How strictly calu watches code honesty. The default, `off`, turns it off.
+
+`track`: calu notes which code is dishonest or not checked yet, and shows it. Nothing is blocked.
+
+`enforce-commit`: like `track`, and a `git commit` waits until all changed code is checked and honest.
+
+`enforce`: like `enforce-commit`, and commands that run your code, such as tests, wait too.
+
+Edits are never blocked. See https://github.com/kadeng/calu/blob/main/CODE_HONESTY_EXPLAINER.md

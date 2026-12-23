@@ -188,29 +188,42 @@ export function describePlace(place: QuestionPlace): string {
 export type PlaceLink = (path: string, line: number | undefined) => string | undefined;
 
 /**
+ * The pattern splits a line at its code spans and links (group 1). A link is `[text](target)`
+ * or `[text][label]`. Its text may contain code spans, and its text and its target one level of
+ * nested brackets. A bracket that is still open at the end of the line counts as a link too,
+ * because a link's text may go on in the next line.
+ */
+const SPAN_OR_LINK =
+  /(`[^`]*`|\[(?:`[^`]*`|[^[\]`]|\[[^[\]]*\])*(?:$|\](?:\([^()]*(?:\([^()]*\)[^()]*)*\)|\[[^[\]]*\])))/;
+
+/**
  * Turn the places an answer names (`src/a.py:12`) into Markdown links.
  *
- * Fenced code blocks are left alone. A reference in a code span becomes a link only if it is
- * the whole span. A reference that is already part of a link is left alone.
+ * Fenced code blocks are left alone (`fenceAfter`). A reference in a code span becomes a link
+ * only if it is the whole span. A reference that is already part of a link is left alone. Two
+ * rare forms are not recognised, and a reference in them is linked again: a reference in the
+ * text of a link with brackets nested deeper than `SPAN_OR_LINK` knows, and one on a later line
+ * of a link that goes over several lines, unless it directly follows the link's `](`.
  *
  * @param markdown The answer.
  * @param link Resolves a place; a place it does not resolve stays text.
  * @returns The answer with links.
  */
 export function linkPlaces(markdown: string, link: PlaceLink): string {
-  let fenced = false;
+  let open: string | undefined;
   return markdown
     .split('\n')
     .map((line) => {
-      if (/^\s*(```|~~~)/.test(line)) {
-        fenced = !fenced;
-        return line;
-      }
-      if (fenced) return line;
-      // Odd parts are code spans, even parts the text between them.
+      const before = open;
+      open = fenceAfter(line, before);
+      if (before !== undefined || open !== undefined) return line;
+      // Odd parts are code spans and links, even parts the text between them.
       return line
-        .split(/(`[^`]*`)/)
-        .map((part, index) => (index % 2 === 1 ? linkSpan(part, link) : linkText(part, link)))
+        .split(SPAN_OR_LINK)
+        .map((part, index) => {
+          if (index % 2 === 0) return linkText(part, link);
+          return part.startsWith('`') ? linkSpan(part, link) : part;
+        })
         .join('');
     })
     .join('\n');
@@ -232,9 +245,10 @@ function linkSpan(span: string, link: PlaceLink): string {
 }
 
 /**
- * Link the references in text outside code.
+ * Link the references in text outside code and links. A reference that directly follows `](` is
+ * the target of a link whose text `SPAN_OR_LINK` did not recognise; it is left alone.
  *
- * @param text A piece of a line without code spans.
+ * @param text A piece of a line without code spans and links.
  * @param link Resolves a place.
  * @returns The text with links.
  */
@@ -242,8 +256,7 @@ function linkText(text: string, link: PlaceLink): string {
   let out = '';
   let at = 0;
   for (const ref of findSourceRefs(text)) {
-    const before = text[ref.start - 1];
-    if (before === '[' || before === '(') continue;
+    if (/\]\(\s*<?$/.test(text.slice(at, ref.start))) continue;
     const target = link(ref.path, ref.line);
     if (!target) continue;
     out += `${text.slice(at, ref.start)}[${text.slice(ref.start, ref.end)}](${target})`;
@@ -253,23 +266,33 @@ function linkText(text: string, link: PlaceLink): string {
 }
 
 /**
- * Close a code fence that a text leaves open, so that what is written after the text is not
- * shown as code. An answer that is still being written often ends inside a fence.
+ * Tell which code fence is open after a line.
  *
- * A fence opens with a line of three or more backticks or tildes. It closes with a line of at
- * least as many of the same character and nothing else, as CommonMark has it.
+ * A fence opens with a line that starts with three or more backticks or tildes. It closes with
+ * a line of at least as many of the same character and nothing else, as CommonMark has it.
+ *
+ * @param line The line.
+ * @param open The characters of the fence that is open before the line, if any.
+ * @returns The characters of the fence that is open after it (e.g. "```"), or `undefined`.
+ */
+function fenceAfter(line: string, open: string | undefined): string | undefined {
+  const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!fence) return open;
+  if (open === undefined) return fence[1];
+  const closes = fence[1][0] === open[0] && fence[1].length >= open.length && !fence[2].trim();
+  return closes ? undefined : open;
+}
+
+/**
+ * Close a code fence that a text leaves open (`fenceAfter`), so that what is written after the
+ * text is not shown as code. An answer that is still being written often ends inside a fence.
  *
  * @param markdown The text.
  * @returns The text, with a closing fence line appended if a fence was open at its end.
  */
 export function closeFences(markdown: string): string {
   let open: string | undefined;
-  for (const line of markdown.split('\n')) {
-    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!fence) continue;
-    if (open === undefined) open = fence[1];
-    else if (fence[1][0] === open[0] && fence[1].length >= open.length && !fence[2].trim()) open = undefined;
-  }
+  for (const line of markdown.split('\n')) open = fenceAfter(line, open);
   return open === undefined ? markdown : `${markdown}\n${open}`;
 }
 

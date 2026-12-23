@@ -1,7 +1,8 @@
 // The settings page (templates/settings.html): which pane is shown, the search, what is unsaved,
-// "Reset", and editors that grow with their text. Without this file every pane is shown, one
-// below the other; saving needs JavaScript in any case, because every change carries the
-// login's key (calu.js adds it).
+// "Reset", and editors that grow with their text. Without JavaScript every pane is shown, one
+// below the other. With it, an inline script of the template sets the class `st-js`, which
+// hides the panes until this file shows one. Saving needs JavaScript in any case, because
+// every change carries the login's key (calu.js adds it).
 (() => {
   const root = document.getElementById("st");
   const form = document.getElementById("st-form");
@@ -169,7 +170,8 @@
   });
 
   // ---- "Use the present version": an older shipped text, unchanged, gets the present one
-  // in its editor (agent/records/PLAN.md D248); Save stores it like any edit.
+  // in its editor (agent/records/PLAN.md D248); Save stores it like any edit. Like typing, it
+  // takes back a pending "Reset", with which Save would remove the stored text instead.
   root.addEventListener("click", (event) => {
     const button = event.target.closest("[data-use-shipped]");
     if (!button) return;
@@ -179,11 +181,21 @@
     const el = controls.find((control) => control.name === name);
     if (!source || !el) return;
     el.value = source.content.textContent;
+    pendingReset(button.closest(".st-row"))?.remove();
     if (el.matches("textarea")) fit(el);
     refresh();
   });
 
+  // ---- "Discard": back to the stored values. After a refused save the page holds the refused
+  // text in place of the stored one, so it is loaded again. The address has no fragment: the
+  // page's own address with one would only scroll. The pane is the remembered one (`show`).
+  let leaving = false;
   document.getElementById("st-discard").addEventListener("click", () => {
+    if (form.querySelector(".st-row.has-error")) {
+      leaving = true;
+      location.href = form.action.split("#")[0];
+      return;
+    }
     form.reset();
     form.querySelectorAll('input[name="_reset"]').forEach((marker) => marker.remove());
     fitAll();
@@ -192,7 +204,6 @@
   });
 
   // ---- saving, leaving, the scope and the keyboard
-  let leaving = false;
   form.addEventListener("submit", () => {
     leaving = true;
     // The pane to come back to: a redirect keeps the fragment of the URL that was posted to.

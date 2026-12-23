@@ -2,7 +2,10 @@
 
 Each test creates an empty temporary checkout and spawns a local ``codalu``
 worker (from ``CODALU`` or ``target/release/codalu``), applying fixtures via
-in-memory overlays without executing fixture code. Importing this module adds
+in-memory overlays without executing fixture code. Two tests,
+``test_metaclass_pep562_indirect_ctor_and_source_path`` and
+``test_core_ir_and_soundness_regressions``, also write fixture files to a second
+temporary directory and open it from disk. Importing this module adds
 ``lib/codalu/python`` to ``sys.path`` and reads ``CODALU``.
 """
 
@@ -21,7 +24,7 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 
 
 class Resolution(unittest.TestCase):
-    """Run two-view queries with an empty on-disk checkout and in-memory edits."""
+    """Query one or two views of small projects, mostly in-memory files over an empty checkout."""
 
     def setUp(self):
         """Start a worker and release all views when the test finishes."""
@@ -493,7 +496,7 @@ def sync(store: Store): store.publish()
         )
 
     def test_ts_and_rust_resolution_fixes(self):
-        """Cover TS #methods/generics/Map/utils and Rust traits/.await/?/tuples."""
+        """Cover TS #methods/generics/Map/utils and Rust traits/aliases/.await?/unwrap/expect."""
         view = self.call(
             "view",
             base=self.empty,

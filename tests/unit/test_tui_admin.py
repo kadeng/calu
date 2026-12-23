@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 
 pytest.importorskip("textual")
@@ -1105,3 +1106,145 @@ def test_a_login_held_in_memory_needs_no_typed_password(tmp_path) -> None:
     held = Target.parse("host=127.0.0.1 port=1 dbname=calu user=calu_owner password=pw")
     access = StoreAdmin(CredentialStore(tmp_path / "none.json"), database=held)
     assert access.problem() is None and not access.needs_password()
+
+
+@pytest.mark.parametrize(
+    ("wanted", "loss"),
+    [
+        ("enforce-commit", "no longer wait"),
+        ("track", "may run and be committed again"),
+        ("off", "no marks are recorded"),
+    ],
+)
+async def test_every_weaker_mode_than_enforce_says_what_is_lost_and_is_stored_after_a_yes(
+    wanted: str, loss: str
+) -> None:
+    async with running("simple_turn") as run:
+        access = run.app.admin
+        assert isinstance(access, FakeAdmin)
+        await run.session.emit("honesty.update", {"mode": "enforce", "marks": []})
+        await run.pilot.pause()
+        await command(run, f"/honesty {wanted}")
+        question = run.app.screen
+        assert isinstance(question, ConfirmScreen)
+        assert loss in question.consequences[0] and access.modes == []
+        await run.press("y")
+        await run.pilot.pause()
+        assert access.modes == [(wanted, "myproject")]
+        assert run.app.model.honesty_mode == wanted
+
+
+async def test_a_stored_mode_the_session_does_not_take_names_the_conversations_own_one() -> None:
+    session = FakeSession()
+    access = FakeAdmin(session)
+    access.other_database = True  # stored, and the session keeps its mode
+    async with running("simple_turn", session=session, admin=access) as run:
+        await run.session.emit("honesty.update", {"mode": "track", "marks": []})
+        await run.pilot.pause()
+        await command(run, "/honesty enforce")
+        await run.pilot.pause(0.4)
+        assert access.modes == [("enforce", "myproject")]
+        assert "still reports track" in run.app.message
+        assert "this conversation has a mode of its own" in run.app.message
+
+
+# ------------------------------------------------------------------ a late list of checkers
+
+
+@pytest.mark.parametrize("listed", [True, False])
+async def test_a_list_that_arrives_under_the_open_editor_does_not_change_what_is_saved(
+    listed: bool,
+) -> None:
+    """The text goes to the checker it was opened for, also when the new list lacks it."""
+    checkers = [
+        {"name": name, "version": 1, "instructions": f"Judge the {name}."}
+        for name in ("first", "second", "third")
+    ]
+    answers = [checkers, checkers if listed else [checkers[0], checkers[2]]]
+    release = anyio.Event()
+    asked = 0
+
+    async def load() -> tuple[list[dict[str, Any]], str]:
+        """Answer the first request at once and each later one when the test says so."""
+        nonlocal asked
+        asked += 1
+        if asked > 1:
+            await release.wait()
+        return [dict(checker) for checker in answers[min(asked, 2) - 1]], ""
+
+    async with running("simple_turn") as run:
+        access = FakeAdmin()
+        screen = CheckersScreen(load, access, run.app.palette)
+        run.app.push_screen(screen)
+        await run.pilot.pause()
+        await run.press("r", "down", "e")
+        assert screen.editing and asked == 2
+        release.set()
+        await run.pilot.pause()
+        assert [checker["name"] for checker in screen.checkers] == [
+            checker["name"] for checker in answers[1]
+        ]
+        if listed:
+            assert (screen.current or {})["name"] == "second"
+        await run.press("ctrl+s")
+        assert screen.message == "unchanged; nothing was stored"
+        screen.query_one("#checkers-editor").load_text("New rules.")  # type: ignore[attr-defined]
+        await run.press("ctrl+s")
+        await run.pilot.pause()
+        assert access.saved == [("second", "New rules.")]
+
+
+async def test_a_click_selects_the_checker_on_that_line() -> None:
+    async with running("simple_turn") as run:
+        await command(run, "/checkers")
+        screen = run.app.screen
+        assert isinstance(screen, CheckersScreen)
+        names = [checker["name"] for checker in screen.checkers]
+        assert len(names) == 3
+        for index in (2, 0, 1):
+            # The first row of the list is its padding.
+            await run.pilot.click("#checkers-list", offset=(4, index + 1))
+            await run.pilot.pause()
+            assert (screen.current or {})["name"] == names[index]
+        await run.pilot.click("#checkers-list", offset=(4, 0))
+        await run.pilot.pause()
+        assert (screen.current or {})["name"] == names[1]
+
+
+@pytest.mark.parametrize(
+    ("command_line", "harness"),
+    [("/new", "pydantic_ai"), ("/fork", None), ("/rewind 2", None)],
+)
+async def test_a_new_session_is_asked_for_on_the_harness_of_this_one(
+    command_line: str, harness: str | None
+) -> None:
+    """The model's name belongs to the harness. A conversation keeps its own harness, so a
+    fork and a rewind name none."""
+    session = FakeSession()
+    session.model = "fireworks:some-model"
+    snapshot = session.snapshot
+    session.snapshot = lambda: {**snapshot(), "harness": "pydantic_ai"}  # type: ignore[method-assign]
+    access = FakeAdmin(session)
+    async with running("simple_turn", session=session, admin=access) as run:
+        await command(run, command_line)
+        await run.pilot.pause()
+        (wanted,) = access.requests
+        assert (wanted.model, wanted.harness) == ("fireworks:some-model", harness)
+
+
+def test_a_session_that_names_no_harness_is_not_taken_for_claude_code() -> None:
+    model = SessionModel()
+    raw = FakeSession().snapshot()
+    model.load_snapshot(raw)
+    assert model.harness is None
+    model.load_snapshot({**raw, "harness": "antigravity"})
+    assert model.harness == "antigravity"
+
+
+def test_the_units_to_judge_again_are_read_and_counted() -> None:
+    state = honesty_from({"recheck": ["a.py:f (uses b.py:g)"], "recheck_count": 30})
+    assert (state.recheck, state.recheck_count) == (["a.py:f (uses b.py:g)"], 30)
+    listed = honesty_from({"honesty": {"recheck": ["a.py:f", "a.py:h"]}})
+    assert listed.recheck_count == 2
+    odd = honesty_from({"recheck": "all", "recheck_count": True})
+    assert (odd.recheck, odd.recheck_count) == ([], 0)

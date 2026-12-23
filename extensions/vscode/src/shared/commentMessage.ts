@@ -146,8 +146,9 @@ function afterFence(lines: readonly string[], open: number): number {
  * Read a user message as a comment, if it has the form a session gives a comment.
  *
  * @param text The text of a user message.
- * @returns The comment's place and text, or `undefined` if the message has another form (also
- *   for a comment's message that was cut short).
+ * @returns The comment's place and text, or `undefined` if the message has another form, also
+ *   if it was cut short before the user's text or that text is blank. A cut inside the user's
+ *   text is not noticed: the comment then has the shortened text.
  *
  * @example
  * parseCommentMessage('[User comment on `a.py`, line 2]\n```\nx = 1\n```\n\nComment:\nWhy 1?')

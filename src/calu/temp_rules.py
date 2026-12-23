@@ -170,7 +170,10 @@ def parse_duration(text: str | None) -> timedelta:
         raise RuleError(
             f"{text!r} is no duration: write a number with m, h or d, e.g. 30m, 1h or 3d"
         )
-    duration = int(match.group(1)) * _UNITS[match.group(2)]
+    try:
+        duration = int(match.group(1)) * _UNITS[match.group(2)]
+    except OverflowError, ValueError:  # more than a timedelta holds, or than int() reads
+        duration = timedelta.max
     if duration < MIN_DURATION:
         raise RuleError("a rule lasts at least one minute")
     if duration > MAX_DURATION:
@@ -568,7 +571,8 @@ def prompt_part(rules: Sequence[TemporaryRule], now: datetime) -> str:
     """Render the rules that count at `now` for a checker's prompt.
 
     Args:
-        rules: The session's rules (`active`), possibly read some time ago.
+        rules: The session's rules (those of `for_project` that `applies_to` keeps), possibly
+            read some time ago.
         now: The present time; a rule that expired since it was read is left out.
 
     Returns:

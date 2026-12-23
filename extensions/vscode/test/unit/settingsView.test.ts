@@ -23,6 +23,7 @@ import {
   withRowState,
 } from '../../src/shared/settingsView';
 import { rowView } from '../../src/shared/settingsModel';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 const presets: ModelPreset[] = [
   { id: 'default', label: "calu's default", group: 'Default', model: '', note: 'Stores no model.' },
@@ -217,6 +218,11 @@ describe('modeSentences', () => {
     });
     expect(modeSentences('No markers here.', ['off'])).toEqual({});
   });
+
+  it('ends the text of a choice at the end of its paragraph', () => {
+    const text = 'About `a`.\n\n`a`: one\ntwo.\n \nMore on a.\n\nb: three. `c`: four.\n\nFor all.';
+    expect(modeSentences(text, ['a', 'b', 'c'])).toEqual({ a: 'one two.', b: 'three.', c: 'four.' });
+  });
 });
 
 describe('PendingEdits', () => {
@@ -280,5 +286,79 @@ describe('row helpers', () => {
     expect(sameJson({ a: [1] }, { a: [1] })).toBe(true);
     expect(sameJson(null, undefined)).toBe(true);
     expect(sameJson('1', 1)).toBe(false);
+  });
+});
+
+describe.skipIf(!BROWSER)('the error of a refused setting in the dialog', () => {
+  /** The `data` message of a scope in which the text, the lines and the honesty mode have these values. */
+  const dataOf = (project: string | null, text: string, lines: string[], mode: string) => {
+    const row = (key: string, kind: string, value: unknown, choices: string[] = []): SettingRow => ({ key, kind, choices, type: '', default: '', default_value: 'off', description: '', value, is_set: true });
+    return {
+      type: 'data',
+      project,
+      settings: { schema: {}, projects: ['P'], rows: [row('demo.text', 'text', text), row('demo.lines', 'lines', lines), row('honesty.mode', 'choice', mode, ['off', 'track', 'enforce'])] },
+      presets: null,
+      status: null,
+      serverHelp: null,
+      rootInstallCommand: '',
+      problems: [],
+    };
+  };
+  /** Opens the dialog in the global scope; `row`, `write` and `look` work on the setting rows. */
+  const OPEN = `
+    await import('./webview/settings');
+    const byId = (id) => document.querySelector('[data-testid="' + id + '"]');
+    const field = (key) => byId('setting-row-' + key).querySelector('input, textarea, select');
+    const write = (key, text) => { field(key).value = text; field(key).dispatchEvent(new Event('change', { bubbles: true })); };
+    const look = () => ({
+      fields: ['demo.text', 'demo.lines', 'honesty.mode'].map((key) => field(key).value),
+      errors: ['setting-error-demo.text', 'setting-error-demo.lines', 'setting-error-honesty.mode', 'honesty-error'].map((id) => byId(id).textContent),
+    });
+    send(input.global);`;
+  const input = { global: dataOf(null, 'g', ['g1'], 'track'), project: dataOf('P', 'p', ['p1'], 'off') };
+
+  it('is gone with the refused text after a switch to another scope', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${OPEN}
+      write('demo.text', 'bad');
+      send({ type: 'error', key: 'demo.text', message: 'refused' });
+      write('demo.lines', 'bad');
+      send({ type: 'error', key: 'demo.lines', message: 'refused' });
+      write('honesty.mode', 'enforce');
+      send({ type: 'error', key: 'honesty.mode', message: 'refused' });
+      const refused = look();
+      const scope = byId('scope-select');
+      scope.value = 'P';
+      scope.dispatchEvent(new Event('change', { bubbles: true }));
+      const switched = look();
+      send(input.project);
+      const loaded = look();
+      const sent = posted.length;
+      field('demo.text').dispatchEvent(new Event('change', { bubbles: true }));
+      return { refused, switched, loaded, sentAfter: posted.slice(sent) };`,
+      input,
+    );
+    expect(seen).toEqual({
+      refused: { fields: ['bad', 'bad', 'track'], errors: ['refused', 'refused', 'refused', 'refused'] },
+      // Until the project's values arrive, the stored global ones show.
+      switched: { fields: ['g', 'g1', 'track'], errors: ['', '', '', ''] },
+      loaded: { fields: ['p', 'p1', 'off'], errors: ['', '', '', ''] },
+      sentAfter: [],
+    });
+  });
+
+  it('is gone at the card too when the setting is reset to its default', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${OPEN}
+      write('honesty.mode', 'enforce');
+      send({ type: 'error', key: 'honesty.mode', message: 'refused' });
+      const refused = look().errors;
+      byId('setting-reset-honesty.mode').click();
+      const reset = look().errors;
+      send({ type: 'error', key: 'honesty.mode', message: 'not reset' });
+      return { refused, reset, failed: look().errors };`,
+      input,
+    );
+    expect(seen).toEqual({ refused: ['', '', 'refused', 'refused'], reset: ['', '', '', ''], failed: ['', '', 'not reset', 'not reset'] });
   });
 });

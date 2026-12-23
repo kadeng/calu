@@ -1,13 +1,15 @@
 """ARC's names, limits and shapes (agent/records/notes/arc-design.md, sections 2 and 4).
 
     channel   a named room, "#calu-dev": "#" and 1 to 32 of a-z 0-9 - _
-    member    a conversation of Claude Code (its main agent) or a person, in one channel
+    member    a conversation of a coding agent (its main agent) or a person, in one channel
     nick      the member's name in that channel, unique in it: 1 to 24 of a-z 0-9 - _
     message   one short line a member posted, or an event the channel records
 
 Everything here is pure: it checks and formats text and reads nothing. It imports nothing
 from calu, so every part of ARC (the store, the session's link, the clients) can use it.
-The table definitions of migration 0010 enforce the same forms.
+The table definitions of migrations 0010 and 0011 check these forms too, but less strictly:
+they allow a topic of 1000 characters, the reserved nick "notify", and a message that is
+empty or holds a code fence.
 """
 
 from __future__ import annotations
@@ -21,9 +23,10 @@ from datetime import datetime
 from typing import Any, Literal
 
 Wake = Literal["off", "mention", "all"]
-"""When a channel may start a turn in a member's idle session. "off" never does; "mention"
-does for a message that names the member or comes from a person; "all" does for every
-message."""
+"""When a channel may start a turn in a member's idle session. "off" never does. "mention"
+does for a line that comes from a person, is a direct message to the member, names it (by
+its nick, or with "@" and its session's name or id) or holds "@notify". "all" does for every
+line a member wrote. Events never do (`calu.arc.link.ArcLink`)."""
 
 WAKES: tuple[Wake, ...] = ("off", "mention", "all")
 
@@ -94,7 +97,8 @@ class Member:
     nick: str
     kind: MemberKind
     conversation: str | None
-    """Claude's session id for an agent; None for a person."""
+    """The coding agent's own id of the conversation (`sessions.claude_session_id`) for an
+    agent; None for a person."""
     user_name: str | None
     """The person's name; None for an agent."""
     wake: Wake
@@ -125,19 +129,21 @@ class Message:
     channel: str
     """The channel's name."""
     member_id: int | None
-    """The id of the member who posted it. None when that row is gone or a non-member caused
-    the event."""
+    """The id of the member who posted it. None when that row is gone, and for every topic
+    event, which records only the nick."""
     nick: str
     sender: MemberKind
-    """The sender's kind, copied from the member's row when the message is stored. It is
-    never read from the nick or the text."""
+    """The sender's kind, copied from the member's row when the message is stored; always
+    "user" for a topic event, because only people set topics. It is never read from the nick
+    or the text."""
     kind: MessageKind
     text: str
     created_at: datetime
     to_member_id: int | None = None
     """The recipient of a direct message (`msg`); None for every other message."""
     to_nick: str = ""
-    """The recipient's nick for a direct message; "" for every other message."""
+    """The recipient's nick for a direct message; "" for every other message. A message read
+    from the database has the recipient's present nick, also after a rename."""
 
     def line(self) -> str:
         """Render the message as one line in IRC's manner, without the time and the channel.
@@ -220,18 +226,18 @@ def nick_from(name: str, fallback: str = "agent") -> str:
 
     Args:
         name: Any text, e.g. "Calu Backend (2)".
-        fallback: The nick when `name` holds none of the allowed characters; it must be a
-            valid nick itself.
+        fallback: The nick when `name` gives none; it must be a valid nick itself.
 
     Returns:
         `name` in lower case with every run of other characters replaced by one "-", without
-        "-" at its ends, cut to 24 characters; `fallback` if nothing is left.
+        "-" at its ends, cut to 24 characters; `fallback` if nothing is left or the result is the
+        reserved word of `NOTIFY_TAG`.
 
     Example:
         `nick_from("Calu Backend (2)")` is "calu-backend-2".
     """
     nick = _NOT_NICK.sub("-", name.lower()).strip("-")[:MAX_NICK_CHARS].strip("-")
-    return nick or fallback
+    return fallback if nick in ("", NOTIFY_TAG) else nick
 
 
 def free_nick(nick: str, taken: Collection[str]) -> str:
@@ -307,9 +313,11 @@ def extra_json(text: str) -> dict[str, Any]:
         The object.
 
     Raises:
-        ArcError: If the text is no JSON, no object, or longer than `MAX_EXTRA_CHARS`
-            characters in the form PostgreSQL writes it (", " and ": " between the parts,
-            other characters unescaped), which the table's check constraint measures.
+        ArcError: If the text is no JSON, no object, holds what PostgreSQL's jsonb cannot
+            store (NaN, an infinite number, the character U+0000, half of a surrogate
+            pair), or is longer than `MAX_EXTRA_CHARS` characters in the form PostgreSQL
+            writes it (", " and ": " between the parts, other characters unescaped), which
+            the table's check constraint measures.
     """
     try:
         value = json.loads(text)
@@ -319,7 +327,18 @@ def extra_json(text: str) -> dict[str, Any]:
         ) from None
     if not isinstance(value, dict):
         raise ArcError('the information must be a JSON object, e.g. {"task": "auth"}')
-    if len(json.dumps(value, ensure_ascii=False)) > MAX_EXTRA_CHARS:
+    try:
+        written = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        raise ArcError("the information holds NaN or a number that is too large") from None
+    try:
+        written.encode()
+    except UnicodeEncodeError:
+        raise ArcError("the information holds half of a surrogate pair") from None
+    # Without the escaped backslashes, what is left of "\\u0000" is the character's own escape.
+    if "\\u0000" in written.replace("\\\\", ""):
+        raise ArcError("the information holds the character U+0000")
+    if len(written) > MAX_EXTRA_CHARS:
         raise ArcError(f"the information is longer than {MAX_EXTRA_CHARS} characters as JSON")
     return value
 

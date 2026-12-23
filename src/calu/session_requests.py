@@ -217,6 +217,9 @@ async def claim_served(db: Db, server_id: str, pid: int) -> SessionRequest | Non
     (migration 0039). The caller still checks the resolved directory and refuses what is
     outside. Each request is claimed at most once.
 
+    Side effect: sets `last_seen` of the server's row to now, also when nothing is pending.
+    A server counts as running only while that time is less than 60 seconds old.
+
     Args:
         db: A connection with the user login.
         server_id: The id of the server's `servers` row (`calu.servers.record_start`).

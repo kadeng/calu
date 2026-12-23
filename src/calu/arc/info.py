@@ -7,6 +7,7 @@ and never interpreted.
 
     field        a person              an agent
     nick         the nick              the nick
+    channel      the channel's name    the channel's name
     authority    "person"              "agent"   (who wrote; no message carries authority)
     status       -                     active | idle | waiting for a decision | not running
     model        -                     the model and effort of the newest run

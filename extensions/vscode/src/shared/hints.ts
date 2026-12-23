@@ -5,13 +5,15 @@
  *     calu not found            -> "calu-missing"   button: Install calu
  *     claude not found          -> "claude-missing" button: How to install (opens the docs)
  *     password not given yet    -> "locked"         button: Unlock (asks the calu user password)
- *     database not reachable    -> "database"       button: Open settings (Setup card)
+ *     database not reachable    -> "database"       button: Open settings (Setup card); left out
+ *                                                   while "locked" is shown
  *     no session attached and
  *       the server stopped       -> "server-stopped" button: Start server (setupCards adds Retry,
  *                                                   chatModel.ts)
  *     no session attached and the server not stopped
  *       ide.start or the reattach failed with
- *         -32013 (no server answered) -> "no-server" button: Start calu server
+ *         -32013 (no server answered) -> "no-server" button: Start calu server; one of the next
+ *                                                   two follows it
  *       the remembered session could not be attached again
  *                                 -> "reattach-failed" button: Restart it (setupCards adds
  *                                                   New session and the session list)
@@ -107,7 +109,10 @@ export interface HintInput {
   status: IdeStatusResult | null;
   /** True if a session is attached. */
   attached: boolean;
-  /** True if `ide.start` last failed because no server answered (error -32013). */
+  /**
+   * True if an `ide.start` or an attempt to attach the remembered session again failed because
+   * no server answered (error -32013), and no session was attached since.
+   */
   noServer: boolean;
   /** True if calu's user login needs its password and it was not given yet (default false). */
   locked?: boolean;
@@ -133,7 +138,8 @@ export interface HintInput {
  *   "server-stopped", "no-server", "reattach-failed" and "no-session" hints are left out; with
  *   "server-stopped" the other three are left out as well. With `reattachFailed`, the
  *   "reattach-failed" hint (message `reattachMessage`, action "reattach", label "Restart it")
- *   takes the place of "no-session".
+ *   takes the place of "no-session"; "no-server" comes before either of the two, not instead of
+ *   it. The "database" hint is left out while `locked` is true.
  */
 export function buildHints(input: HintInput): SetupHint[] {
   if (input.caluMissing) {

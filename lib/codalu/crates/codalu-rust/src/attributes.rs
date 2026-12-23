@@ -7,9 +7,16 @@
 //!   follow Rust's default module layout.
 //! - `#[serde(default = "...", with = "...", serialize_with = "...", ...)]`
 //!   generates calls to Rust functions named only inside quoted string literals.
+//!
+//! The predicate of `#[cfg_attr(predicate, ...)]` is not evaluated. Serde options
+//! inside it count like plain ones, and a module path inside it is a coverage gap.
 
 use codalu_core::{Facts, SiteKind, join};
-use syn::{Attribute, Expr, Lit, LitStr, Meta, Token, punctuated::Punctuated, spanned::Spanned};
+use proc_macro2::TokenTree;
+use syn::{
+    Attribute, Expr, Lit, LitStr, Meta, Token, parse::ParseStream, punctuated::Punctuated,
+    spanned::Spanned,
+};
 
 /// Extract a string literal from a `key = "value"` attribute meta item.
 ///
@@ -30,12 +37,89 @@ fn literal(item: &Meta) -> Option<&LitStr> {
     }
 }
 
+/// List attributes together with those written inside `#[cfg_attr(predicate, ...)]`,
+/// also when nested, in source order and without evaluating any predicate.
+///
+/// Records a coverage gap with its line number for a `cfg_attr` whose attributes
+/// cannot be read.
+///
+/// Args:
+/// - `facts`: File-local [`Facts`] table receiving the gaps.
+/// - `attrs`: Attributes of one item, variant, or field.
+///
+/// Returns:
+/// Content of every attribute other than `cfg_attr` itself.
+fn unwrapped<'a>(facts: &mut Facts, attrs: impl IntoIterator<Item = &'a Attribute>) -> Vec<Meta> {
+    /// Append `meta` to `out`, or the attributes inside it when it is a `cfg_attr`.
+    ///
+    /// Args:
+    /// - `facts`: Receives a gap for an unreadable `cfg_attr`.
+    /// - `meta`: Attribute content to unwrap.
+    /// - `out`: Receives the attributes in source order.
+    fn unwrap(facts: &mut Facts, meta: &Meta, out: &mut Vec<Meta>) {
+        if !meta.path().is_ident("cfg_attr") {
+            out.push(meta.clone());
+            return;
+        }
+        let nested = meta.require_list().and_then(|list| {
+            list.parse_args_with(|input: ParseStream| {
+                // The predicate is skipped as plain tokens because it can also be `true`.
+                while !input.peek(Token![,]) {
+                    input.parse::<TokenTree>()?;
+                }
+                input.parse::<Token![,]>()?;
+                Punctuated::<Meta, Token![,]>::parse_terminated(input)
+            })
+        });
+        match nested {
+            Ok(items) => {
+                for item in &items {
+                    unwrap(facts, item, out);
+                }
+            }
+            Err(_) => facts.gaps.push(format!(
+                "unreadable cfg_attr at line {}",
+                meta.span().start().line
+            )),
+        }
+    }
+    let mut out = vec![];
+    for attr in attrs {
+        unwrap(facts, &attr.meta, &mut out);
+    }
+    out
+}
+
+/// Record a coverage gap for a module whose `#[path = "..."]` override is written
+/// inside `#[cfg_attr(...)]` and therefore applies only in some builds.
+///
+/// Args:
+/// - `facts`: File-local [`Facts`] table receiving the gap, and one for each
+///   `cfg_attr` that cannot be read.
+/// - `name`: File-local qualified name of the module.
+/// - `attrs`: Attributes attached to the inline or out-of-line `mod` item.
+pub(super) fn conditional_path(facts: &mut Facts, name: &str, attrs: &[Attribute]) {
+    let conditional = attrs.iter().filter(|a| a.path().is_ident("cfg_attr"));
+    if unwrapped(facts, conditional)
+        .iter()
+        .any(|m| m.path().is_ident("path"))
+    {
+        facts
+            .gaps
+            .push(format!("conditional Rust module path for {name}"));
+    }
+}
+
 /// Record a `#[path = "..."]` override on an out-of-line `mod name;` item.
 ///
 /// Standard `mod name;` declarations without `#[path]` are left untouched here
 /// and follow Rust's default file layout during crate linking. When `#[path]`
 /// is present with a non-literal expression (such as `concat!(...)`), records a
 /// coverage gap instead of guessing.
+///
+/// An override inside `#[cfg_attr(...)]` applies only in some builds. It records a
+/// coverage gap and no alias, so uses through the module resolve as if the
+/// override were not there.
 ///
 /// Paths inside inline `mod` blocks are tagged with `@inline/<mod>/<lit>` while
 /// file-level overrides use `@path/<lit>`, because Rust resolves an inline
@@ -46,7 +130,7 @@ fn literal(item: &Meta) -> Option<&LitStr> {
 ///
 /// Args:
 /// - `facts`: File-local [`Facts`] table receiving the alias and `SiteKind::Import`
-///   site (or a coverage gap on non-literal paths).
+///   site (or a coverage gap on non-literal and conditional paths).
 /// - `owner`: Review unit index containing the out-of-line `mod` declaration.
 /// - `module`: File-local dotted path of enclosing inline `mod` blocks, or `""` at file root.
 /// - `name`: File-local qualified name introduced by `mod`.
@@ -58,6 +142,7 @@ pub(super) fn module_file(
     name: String,
     attrs: &[Attribute],
 ) {
+    conditional_path(facts, &name, attrs);
     let Some(attr) = attrs.iter().find(|a| a.path().is_ident("path")) else {
         return;
     };
@@ -89,15 +174,17 @@ pub(super) fn module_file(
 ///
 /// Recognizes only path-referencing string options:
 /// - `default = "fn"`, `serialize_with = "fn"`, `deserialize_with = "fn"`,
-///   `skip_serializing_if = "fn"`, `from = "Type"`, `try_from = "Type"`,
-///   `into = "Type"`, and `remote = "Type"` emit one `SiteKind::Macro` for the
-///   path.
+///   `skip_serializing_if = "fn"`, `getter = "fn"`, `from = "Type"`,
+///   `try_from = "Type"`, `into = "Type"`, and `remote = "Type"` emit one
+///   `SiteKind::Macro` for the path.
 /// - `with = "mod"` emits `SiteKind::Macro` for `mod`, `mod.serialize`, and
 ///   `mod.deserialize`, because Serde's `with` targets a module supplying both
 ///   hooks.
 ///
 /// Data-only options (such as `rename` or `tag`) and bare flag `default`
 /// (which uses `Default::default` rather than a named function) are ignored.
+/// Options inside `#[cfg_attr(predicate, serde(...))]` count like plain ones,
+/// because the predicate is not evaluated.
 /// If a `#[serde(...)]` attribute cannot be parsed as comma-separated meta
 /// items, records a coverage gap with its line number and continues.
 ///
@@ -106,12 +193,17 @@ pub(super) fn module_file(
 /// - `owner`: Unit index of the struct or enum whose derived code invokes these paths.
 /// - `attrs`: Attributes on the container, one of its variants, or one of its fields.
 pub(super) fn serde(facts: &mut Facts, owner: usize, attrs: &[Attribute]) {
-    for attr in attrs.iter().filter(|a| a.path().is_ident("serde")) {
-        let Ok(items) = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+    for meta in unwrapped(facts, attrs) {
+        if !meta.path().is_ident("serde") {
+            continue;
+        }
+        let Ok(items) = meta
+            .require_list()
+            .and_then(|list| list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated))
         else {
             facts.gaps.push(format!(
                 "unreadable Serde options at line {}",
-                attr.span().start().line
+                meta.span().start().line
             ));
             continue;
         };
@@ -125,6 +217,7 @@ pub(super) fn serde(facts: &mut Facts, owner: usize, attrs: &[Attribute]) {
                 | "serialize_with"
                 | "deserialize_with"
                 | "skip_serializing_if"
+                | "getter"
                 | "from"
                 | "try_from"
                 | "into"

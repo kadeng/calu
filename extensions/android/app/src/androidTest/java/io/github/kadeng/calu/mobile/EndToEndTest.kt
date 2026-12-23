@@ -96,10 +96,12 @@ const val START_ANSWER = "Hello from the scripted session."
  * - [theBridgeAnswersOverSsh] denies the oldest such step with [DENIAL_NOTE].
  * - [aStepIsAllowedThroughTheScreens] allows the oldest such step with [APPROVAL_NOTE].
  * - [aChatDecidesItsStepsAndSendsAMessage] allows every step that waits in the session of the
- *   newest such step with [CHAT_NOTE], and sends that session [CHAT_MESSAGE]. The script
- *   starts two sessions, so that the steps of the first are left to the other two tests.
+ *   newest such step with [CHAT_NOTE], and sends that session [CHAT_MESSAGE] and
+ *   a comment on a changed line ([REVIEW_COMMENT]). The script starts two sessions, so that
+ *   the steps of the first are left to the other two tests.
  * - [aSessionIsStartedFromThePhoneAndTheOneItReplacedShowsItsHistory] starts a session in
- *   [START_DIRECTORY]. The server ends the session that ran there.
+ *   [START_DIRECTORY] with [START_MESSAGE] and sends it [CHAT_MESSAGE]. The server ends the
+ *   session that ran there.
  * - The tests of the screens first end the app's connection and delete the app's saved
  *   settings: the server, the trusted host keys, the mute, the remembered password. The
  *   settings they enter stay afterwards.
@@ -253,6 +255,11 @@ class EndToEndTest {
      * test allows every step that waits there with [CHAT_NOTE], each on its card in the
      * transcript. When the turn has ended it sends [CHAT_MESSAGE] and waits for the session's
      * answer to it.
+     *
+     * Then it reviews the changes in the session's directory, which the script prepared: one
+     * commit that adds `greet.py` and one uncommitted change of that file. It sends
+     * [REVIEW_COMMENT] on the changed line and waits until the transcript shows the comment
+     * as a user message.
      */
     @Test
     fun aChatDecidesItsStepsAndSendsAMessage() = connected { app ->

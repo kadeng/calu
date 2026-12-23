@@ -35,7 +35,11 @@ class ChangedImports(unittest.TestCase):
     """One file with an import, and the same file with another one."""
 
     def setUp(self):
-        """Open a view of a small project in three languages."""
+        """Write a small project in three languages to a temporary directory and open a view.
+
+        Starts a local codalu worker for it (``CODALU`` from the environment or
+        ``target/release/codalu``). Directory and worker are gone after the test.
+        """
         folder = self.enterContext(tempfile.TemporaryDirectory())
         for path, text in FILES.items():
             target = Path(folder, path)
@@ -66,7 +70,10 @@ class ChangedImports(unittest.TestCase):
         return {name: pairs for name, pairs in found.items() if name.count(".") == shortest}
 
     def test_another_source_is_reported(self):
-        """Own files and libraries, renamed, default, module and local imports."""
+        """Top-level imports of own files and libraries.
+
+        The forms are named, renamed, default, module and wildcard imports, and ``require``.
+        """
         for path, before, after, name, pair in (
             ("u.py", "from pkg.a import f", "from pkg.b import f", "u.f", ("pkg.a.f", "pkg.b.f")),
             ("u.py", "from json import loads", "from orjson import loads", "u.loads", None),

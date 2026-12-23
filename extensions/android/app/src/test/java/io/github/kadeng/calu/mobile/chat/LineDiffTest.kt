@@ -17,6 +17,10 @@ class LineDiffTest {
         "$mark${line.text} ${line.oldNumber ?: "."}/${line.newNumber ?: "."}"
     }
 
+    /**
+     * A text of [count] lines, "line 1", "line 2" and so on, with a line break at its end.
+     * [change] gets a line's number and returns the text that replaces the line, or null to keep it.
+     */
     private fun numbered(count: Int, change: (Int) -> String? = { null }): String =
         (1..count).joinToString("\n", postfix = "\n") { change(it) ?: "line $it" }
 
@@ -143,7 +147,10 @@ class LineDiffTest {
         )
     }
 
-    /** The length of the longest run of lines two lists have in common, in order: the reference. */
+    /**
+     * The length of the longest common subsequence of two lists: the most lines they share in
+     * the same order, with other lines allowed between them. The reference for the fewest changes.
+     */
     private fun commonLines(old: List<String>, new: List<String>): Int {
         val common = Array(old.size + 1) { IntArray(new.size + 1) }
         for (i in old.indices.reversed()) {

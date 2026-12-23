@@ -5,12 +5,15 @@ These are the operations behind `calu project`, `calu config`, `calu checker` an
 hands to Claude: the agent cannot change the rules it is judged by. (Before D265 the role of a
 session could only read the configuration, D6, §5.)
 
-Every change announces itself on `config_changed`, so a running session reloads within a
-moment (`calu.store.ConfigStore.reload_loop`), and the audit trigger records who changed what.
+Every change of the configuration, the checker definitions and the rules announces itself on
+`config_changed`, so a running session reloads within a moment
+(`calu.store.ConfigStore.reload_loop`), and the audit trigger records who changed what. A change
+of a `projects` row is neither announced nor audited; a running session finds it when it
+re-reads its settings. `set_chat_summary` announces its change, but nothing audits it.
 
-Validation happens before the write: a configuration value must fit `Config`, a rule pattern
-must compile, and a rule list must be one of the six. A typo would otherwise reach every
-session — an invalid rule list makes every checked step ask the human.
+Validation happens before the write: a configuration value must name a setting of `Config` and
+fit it, a rule pattern must compile, and a rule list must be one of the six. A typo would
+otherwise reach every session — an invalid rule list makes every checked step ask the human.
 """
 
 import json
@@ -27,7 +30,9 @@ from calu.config import (
     DEFAULT_ALLOWED_DOMAINS,
     DEFAULT_NETWORK_POLICY,
     SETTINGS_KEY,
+    CheckerConfig,
     Config,
+    changeset_limits,
     merge_settings,
 )
 from calu.db import Db
@@ -39,7 +44,7 @@ from calu.setup import parse_rule_file, recommended_rules
 NETWORK_POLICIES = ("none", "proxy", "full")
 """Values of `projects.network_policy` (agent/records/PLAN.md §7)."""
 
-ROUTES = ("command", "edit", "subagent", "narrator")
+ROUTES = ("command", "edit", "subagent", "narrator", "changeset")
 """Values of `checker_types.route`."""
 
 
@@ -83,7 +88,8 @@ class CheckerRow:
         """Return the checker as one terminal line.
 
         Returns:
-            Name, route, model, version and whether it is enabled.
+            Name, route, model, version, the limits (requests/output tokens/max tokens), and
+            "(disabled)" for a disabled checker.
         """
         state = "" if self.enabled else "  (disabled)"
         return (
@@ -137,7 +143,7 @@ async def add_project(
     every package install in a new project would fail.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `projects` and `config`.
         name: Name of the project, unique in the database.
         git_remote: Its git remote, for the record.
         network_policy: One of `NETWORK_POLICIES`.
@@ -203,7 +209,7 @@ async def set_chat_summary(db: Db, session_id: str, summary: str) -> None:
     summarizer left off.
 
     Args:
-        db: A connection with write access to `chat_summaries` (the owner).
+        db: A connection with write access to `chat_summaries`.
         session_id: Id of the `sessions` row.
         summary: The new text.
 
@@ -241,7 +247,7 @@ async def set_network_policy(db: Db, name: str, network_policy: str) -> ProjectR
     part of the sandbox that Claude Code was started with.
 
     Args:
-        db: A connection with write access to `projects` (the owner).
+        db: A connection with write access to `projects`.
         name: The project's name.
         network_policy: One of `NETWORK_POLICIES` — "none" (nothing reachable), "proxy" (only
             the configured `claude.sandbox.allowed_domains`) or "full" (everything except
@@ -402,10 +408,12 @@ async def set_setting(db: Db, key: str, value: Any, project: str | None = None) 
     """Set one configuration value of one scope.
 
     The new settings of the scope are validated against `Config` before they are written, so a
-    value that no session could use is refused here.
+    value that no session could use is refused here. A value that is a JSON object is merged into
+    the stored object key by key (`merge_settings`), so entries it does not name stay; to replace
+    the object, call `unset_setting` first.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `config`.
         key: A dotted path into the configuration, e.g. "claude.model" or "context.narrate".
         value: The value to store (see `parse_value`).
         project: The project whose settings to change, or None for the global ones.
@@ -414,15 +422,39 @@ async def set_setting(db: Db, key: str, value: Any, project: str | None = None) 
         The stored settings of that scope after the change.
 
     Raises:
-        AdminError: If the key is malformed, the project is unknown, or the result does not fit
-            `Config`.
+        AdminError: If the key is malformed, the key or a key inside an object value names
+            nothing in `Config`, the project is unknown, or the result does not fit `Config`.
         psycopg.Error: On database errors.
     """
     current = await settings(db, project)
     merged = merge_settings(current, _nest(key, value))
     _validate(merged)
+    _refuse_unknown(effective_value(merged, key), value, key)
     await _write_settings(db, merged, project)
     return merged
+
+
+def _refuse_unknown(node: Any, value: Any, key: str) -> None:
+    """Refuse an object value with a key that `Config` does not have, at any depth.
+
+    `Config` ignores an unknown field, so `_validate` accepts a misspelled one.
+
+    Args:
+        node: What `Config` holds at `key` with `value` stored there. Only a group of
+            settings has fixed keys; those of a mapping such as `tool_routes` are free.
+        value: The value to store.
+        key: The dotted path of the value, for the message.
+
+    Raises:
+        AdminError: If a key names nothing in its group of settings.
+    """
+    if not isinstance(node, BaseModel) or not isinstance(value, dict):
+        return
+    for name, inner in value.items():
+        path = f"{key}.{name}"
+        if name not in type(node).model_fields:
+            raise AdminError(f"the configuration has no {path}")
+        _refuse_unknown(getattr(node, name), inner, path)
 
 
 ENABLE_OFFERS: dict[str, tuple[str, str]] = {
@@ -456,21 +488,40 @@ async def enable_offer(
         from the global scope, else the default); otherwise None.
 
     Raises:
+        pydantic.ValidationError: If the stored settings do not fit `Config`.
         psycopg.Error: On database errors.
     """
     offer = ENABLE_OFFERS.get(key)
     if offer is None or value is not True:
         return None
     other, text = offer
-    stored = await settings(db, None)
-    if project is not None:
-        stored = merge_settings(stored, await settings(db, project))
+    stored = await _effective_settings(db, project)
     try:
         if effective_value(stored, other) is True:
             return None
     except AdminError:
         return None
     return {"key": other, "text": text}
+
+
+async def _effective_settings(db: Db, project: str | None) -> dict[str, Any]:
+    """Read the stored settings that apply in one scope.
+
+    Args:
+        db: A connection that may read `config`.
+        project: The project, or None for the global scope.
+
+    Returns:
+        The global settings, with the project's merged over them.
+
+    Raises:
+        AdminError: If no project has that name.
+        psycopg.Error: On database errors.
+    """
+    stored = await settings(db, None)
+    if project is not None:
+        stored = merge_settings(stored, await settings(db, project))
+    return stored
 
 
 def effective_value(current: dict[str, Any], key: str) -> Any:
@@ -482,15 +533,20 @@ def effective_value(current: dict[str, Any], key: str) -> Any:
     default list instead of replacing it with a single entry.
 
     Args:
-        current: The stored settings of the scope, as `settings` returns them.
+        current: Stored settings: one scope's as `settings` returns them, or several scopes'
+            merged with `merge_settings`. No other scope is read here, so for the value that
+            applies in a project pass the global ones with the project's merged over them.
         key: A dotted path into the configuration, e.g. "claude.sandbox.deny_read".
 
     Returns:
         The value from the stored settings where there is one, else the default of `Config`.
+        For a key below a setting that holds a mapping (e.g. "tool_routes.X"): the mapping's
+        entry, or None if it has none.
 
     Raises:
-        AdminError: If the key names nothing in `Config`, or leads through a value that is not
-            a model (e.g. "claude.model.x").
+        AdminError: If the key names nothing in `Config`, or leads through a value that is
+            neither a model nor a mapping (e.g. "claude.model.x").
+        pydantic.ValidationError: If `current` does not fit `Config`.
     """
     node: Any = Config.model_validate(current)
     walked: list[str] = []
@@ -514,7 +570,7 @@ def _list_at(current: dict[str, Any], key: str) -> list[Any]:
     """Return the list a scope effectively uses for `key`.
 
     Args:
-        current: The stored settings of the scope.
+        current: The stored settings that apply in the scope (`_effective_settings`).
         key: A dotted path into the configuration.
 
     Returns:
@@ -522,6 +578,7 @@ def _list_at(current: dict[str, Any], key: str) -> list[Any]:
 
     Raises:
         AdminError: If the key is unknown or does not hold a list.
+        pydantic.ValidationError: If `current` does not fit `Config`.
     """
     found = effective_value(current, key)
     if not isinstance(found, list):
@@ -537,12 +594,14 @@ async def add_to_setting(
 ) -> tuple[dict[str, Any], bool]:
     """Add one entry to a list-valued setting, keeping the entries it already has.
 
-    The entry is appended to the list the scope **effectively** uses, which is the default list
-    of `Config` when the scope stores nothing for the key -- so adding one denied path does not
-    throw the built-in ones away. Adding an entry that is already there changes nothing.
+    The entry is appended to the list the scope **effectively** uses: the list the scope
+    stores, else (for a project) the global one, else the default list of `Config`. So adding
+    one denied path does not throw the built-in or the global ones away. The scope then stores
+    the whole list, and a project no longer follows later changes of the global one. Adding an
+    entry that is already there changes nothing.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `config`.
         key: A dotted path to a list, e.g. "claude.sandbox.deny_read".
         value: The entry to add (see `parse_value`).
         project: The project whose settings to change, or None for the global ones.
@@ -553,12 +612,12 @@ async def add_to_setting(
     Raises:
         AdminError: If the key is unknown or not a list, the project is unknown, or the result
             does not fit `Config`.
+        pydantic.ValidationError: If the settings stored before do not fit `Config`.
         psycopg.Error: On database errors.
     """
-    current = await settings(db, project)
-    entries = _list_at(current, key)
+    entries = _list_at(await _effective_settings(db, project), key)
     if value in entries:
-        return current, False
+        return await settings(db, project), False
     entries.append(value)
     return await set_setting(db, key, entries, project), True
 
@@ -568,11 +627,12 @@ async def remove_from_setting(
 ) -> dict[str, Any]:
     """Remove one entry from a list-valued setting, keeping the rest.
 
-    Removing an entry that is only in the default list is allowed: the scope then stores the
-    default list without that entry, which is what "remove it" means to a user.
+    Removing an entry that is only in the default list, or for a project only in the global
+    one, is allowed: the scope then stores that list without the entry, which is what "remove
+    it" means to a user. The global list keeps it.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `config`.
         key: A dotted path to a list, e.g. "claude.sandbox.deny_read".
         value: The entry to remove (see `parse_value`).
         project: The project whose settings to change, or None for the global ones.
@@ -583,10 +643,10 @@ async def remove_from_setting(
     Raises:
         AdminError: If the key is unknown or not a list, the entry is not in the list, the
             project is unknown, or the result does not fit `Config`.
+        pydantic.ValidationError: If the settings stored before do not fit `Config`.
         psycopg.Error: On database errors.
     """
-    current = await settings(db, project)
-    entries = _list_at(current, key)
+    entries = _list_at(await _effective_settings(db, project), key)
     if value not in entries:
         raise AdminError(f"{value!r} is not in {key}; it holds {entries!r}")
     entries.remove(value)
@@ -594,10 +654,13 @@ async def remove_from_setting(
 
 
 async def unset_setting(db: Db, key: str, project: str | None = None) -> dict[str, Any]:
-    """Remove one configuration value of one scope, so the default applies again.
+    """Remove one configuration value of one scope, so the inherited value applies again.
+
+    That is the global value for a project's scope, and the default of `Config` where the global
+    scope stores none. A key that is not set changes nothing.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `config`.
         key: A dotted path into the configuration.
         project: The project whose settings to change, or None for the global ones.
 
@@ -638,7 +701,7 @@ async def _write_settings(db: Db, values: dict[str, Any], project: str | None) -
     """Store the settings of one scope, replacing what was there.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `config`.
         values: The settings of the scope.
         project: The project, or None for the global scope.
 
@@ -713,14 +776,15 @@ async def set_checker(
     returns the definition as it is.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `checker_types`.
         name: The checker type's name ("command", "edit", "subagent-result", "narrator", ...).
         instructions_text: New Markdown instructions, or None to keep them.
         model: New Pydantic AI model string, or None to keep it.
         enabled: Whether the checker is used, or None to keep it.
-        request_limit: New limit, or None to keep it.
-        output_tokens_limit: New limit, or None to keep it.
-        max_tokens: New limit, or None to keep it.
+        request_limit: New limit, or None to keep it. A new checker without one gets the
+            default of its route: `changeset_limits` for "changeset", else `CheckerConfig`'s.
+        output_tokens_limit: New limit, as `request_limit`.
+        max_tokens: New limit, as `request_limit`.
         route: Route of a checker that does not exist yet (`ROUTES`); for an existing checker
             it changes the route.
 
@@ -742,9 +806,19 @@ async def set_checker(
             raise AdminError(
                 f"checker {name!r} does not exist; create it with a route and instructions"
             )
+        limits = changeset_limits() if route == "changeset" else CheckerConfig()
         await db.execute(
-            "INSERT INTO checker_types (name, route, instructions, model) VALUES (%s, %s, %s, %s)",
-            (name, route, instructions_text, model or ""),
+            "INSERT INTO checker_types (name, route, instructions, model, request_limit,"
+            " output_tokens_limit, max_tokens) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (
+                name,
+                route,
+                instructions_text,
+                model or "",
+                limits.request_limit,
+                limits.output_tokens_limit,
+                limits.max_tokens,
+            ),
         )
         instructions_text, model, route = None, None, None
     changes = {
@@ -814,6 +888,100 @@ RULE_FILE_HEADER = """\
 """Header of the file that `calu rules edit` opens; `parse_rule_file` drops it."""
 
 
+LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+"""The characters at which `str.splitlines`, and so `parse_rule_file`, ends a line."""
+
+
+def _pattern_parts(pattern: str) -> list[str]:
+    """Split a regular expression into its characters, each with the backslash that escapes it.
+
+    Args:
+        pattern: The regular expression.
+
+    Returns:
+        The parts in order; joined they are the pattern.
+    """
+    return re.findall(r"\\.|.", pattern, re.DOTALL)
+
+
+def _has_line_break(pattern: str) -> bool:
+    r"""Say whether a pattern has a line break that an escape may not replace.
+
+    Verbose mode, which a pattern can also switch on for one group only, ignores an unescaped
+    `\n`, `\r`, `\v` or `\f`, and `\n` ends a comment there. An escape such as `\x0a` would
+    match a line break instead. The other `LINE_BREAKS` mean the same in every mode.
+
+    Args:
+        pattern: The regular expression.
+
+    Returns:
+        True if it has one of these four characters without a backslash before it.
+    """
+    return any(part in "\n\r\v\f" for part in _pattern_parts(pattern))
+
+
+def _refuse_line_breaks(rows: Sequence[RuleRow]) -> None:
+    """Refuse to edit a list with a rule that `_pattern_line` cannot write as one line.
+
+    `add_rule` refuses such a pattern, but earlier versions stored it.
+
+    Args:
+        rows: The enabled rules of the list in the edited scope.
+
+    Raises:
+        AdminError: If the pattern of a rule has an unescaped line break (`_has_line_break`).
+    """
+    for row in rows:
+        if _has_line_break(row.pattern):
+            raise AdminError(
+                f"{row.list} cannot be edited as text, because the pattern of rule {row.id} has"
+                " a line break. `calu rules list` shows it: add it again as one line with"
+                f" `calu rules add`, then remove this one with `calu rules remove {row.id}`"
+            )
+
+
+def _pattern_line(pattern: str) -> str:
+    r"""Write a rule's pattern as a line that `parse_rule_file` reads back with its meaning.
+
+    The parser strips a line, takes one that starts with "#" for a comment, and ends a rule at
+    a line break. So white space at either end and every line break are written as an escape
+    such as `\x20`, and a leading "#" as `\#`. A space or tab that a pattern in verbose
+    mode (`(?x)`) ignores at its end stays as it is.
+
+    Args:
+        pattern: The stored pattern. If it has an unescaped line break, the line may match
+            something else, and it is for display only (`_refuse_line_breaks`).
+
+    Returns:
+        The line without its end; the pattern itself if nothing in it needs an escape.
+    """
+    parts = _pattern_parts(pattern)
+    try:
+        verbose = bool(re.compile(pattern).flags & re.VERBOSE)
+    except re.error:
+        verbose = False  # not usable as a rule, but its list can still be edited
+    for index, part in enumerate(parts):
+        char = part[-1]
+        outer = index in (0, len(parts) - 1) and char.isspace()
+        if char in LINE_BREAKS or (outer and not (verbose and part in " \t")):
+            parts[index] = f"\\x{ord(char):02x}" if ord(char) < 256 else f"\\u{ord(char):04x}"
+    line = "".join(parts)
+    return f"\\{line}" if line.startswith("#") else line
+
+
+def _comment_line(comment: str) -> str:
+    """Write a rule's comment as one line above its pattern.
+
+    Args:
+        comment: The stored comment.
+
+    Returns:
+        "# " and the comment, its lines joined with spaces; "" for an empty comment.
+    """
+    text = " ".join(comment.splitlines())
+    return f"# {text}" if text else ""
+
+
 def render_rule_list(rows: Sequence[RuleRow], rule_list: str, scope: str) -> str:
     """Render the rules of one list as the text that an editor opens.
 
@@ -823,12 +991,18 @@ def render_rule_list(rows: Sequence[RuleRow], rule_list: str, scope: str) -> str
         scope: "global" or the project's name, for the header.
 
     Returns:
-        The header, then one block per rule: its comment lines, then the pattern.
+        The header, then one block per rule: its comment line, then the pattern
+        (`_pattern_line`).
+
+    Raises:
+        AdminError: If a pattern has an unescaped line break, so that the text could not be
+            stored again (`replace_rule_list`).
     """
+    _refuse_line_breaks(rows)
     blocks = [RULE_FILE_HEADER.format(list=rule_list, scope=scope)]
     for row in rows:
-        comment = f"# {row.comment}\n" if row.comment else ""
-        blocks.append(f"{comment}{row.pattern}\n")
+        comment = _comment_line(row.comment)
+        blocks.append((f"{comment}\n" if comment else "") + _pattern_line(row.pattern) + "\n")
     return "\n".join(blocks)
 
 
@@ -841,7 +1015,9 @@ def rule_list_text(rows: Sequence[RuleRow]) -> str:
     the page states once above all lists: one pattern per line, and a rule's comment as a
     `# ...` line directly above it. A blank line goes before each comment except one at the
     top of the text, so that the lists stay readable; `calu.setup.parse_rule_file` reads it
-    back to the same rules.
+    back to rules that match the same (`_pattern_line` escapes what the format cannot hold).
+    The exception is a pattern with an unescaped line break: it is shown with an escape in
+    that place, and `replace_rule_list` refuses to store a changed text of its list.
 
     Args:
         rows: The enabled rules of one list in one scope, in order.
@@ -851,11 +1027,12 @@ def rule_list_text(rows: Sequence[RuleRow]) -> str:
     """
     lines: list[str] = []
     for row in rows:
-        if row.comment:
+        comment = _comment_line(row.comment)
+        if comment:
             if lines:
                 lines.append("")
-            lines.append(f"# {row.comment}")
-        lines.append(row.pattern)
+            lines.append(comment)
+        lines.append(_pattern_line(row.pattern))
     return "\n".join(lines) + "\n" if lines else ""
 
 
@@ -865,10 +1042,12 @@ async def replace_rule_list(
     """Replace the enabled rules of one list in one scope with the rules of `text`.
 
     Every pattern is compiled before anything is deleted, so a typo leaves the list as it was.
-    Disabled rules of that list are not touched and are not part of `text`.
+    Disabled rules of that list are not touched and are not part of `text`. The list is not
+    replaced while an enabled rule of it has an unescaped line break, because `text` cannot
+    hold that rule with its meaning.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `rules`.
         rule_list: One of `RULE_LISTS`.
         text: The list in the line format of `calu.setup.parse_rule_file`.
         project: The project the rules belong to, or None for every project.
@@ -877,8 +1056,8 @@ async def replace_rule_list(
         (number of rules removed, number of rules stored).
 
     Raises:
-        AdminError: If the list name is unknown, a pattern does not compile, or the project is
-            unknown.
+        AdminError: If the list name is unknown, a pattern does not compile, the project is
+            unknown, or a stored rule has an unescaped line break.
         psycopg.Error: On database errors.
     """
     if rule_list not in RULE_LISTS:
@@ -890,6 +1069,9 @@ async def replace_rule_list(
         except re.error as exc:
             raise AdminError(f"not a valid regular expression `{rule.pattern}`: {exc}") from exc
     pid = await project_id(db, project)
+    scope = project or "global"
+    stored = await rules(db, project, rule_list)
+    _refuse_line_breaks([row for row in stored if row.scope == scope and row.enabled])
     async with db.exclusive() as conn:
         async with conn.transaction():
             cur = await conn.execute(
@@ -923,24 +1105,26 @@ RULE_SETS: dict[str, tuple[str, str]] = {
 """Ready-made rule sets: name -> (list, what it covers).
 
 The default rule lists are empty, and none of these sets is loaded unless a user adds it. A
-list of "all" means that the set spans every list. The set `recommended` is the six files
-`calu/defaults/rules/<list>.txt`; they were the default lists before D179. Every other set is
+list of "all" means that the set spans several lists. The set `recommended` is the five files
+`calu/defaults/rules/<list>.txt`, one for every list but `command-allow`
+(`calu.setup.RECOMMENDED_LISTS`, D198); they were default lists before D179. Every other set is
 the file `calu/defaults/rules/sets/<name>.txt` for one list. A user adds a set with one
 command. After that, its rules are ordinary rules that can be removed one by one (D143, D179).
 """
 
 
 def rule_set(name: str) -> tuple[str, list[str], list[str]]:
-    """Read a shipped rule set.
+    """Read a shipped rule set that belongs to one list.
 
     Args:
-        name: One of `RULE_SETS`.
+        name: One of `RULE_SETS`, but not `recommended`, which spans several lists.
 
     Returns:
         (the list it belongs to, its patterns in file order, the comment of each pattern).
 
     Raises:
-        AdminError: If there is no set of that name.
+        AdminError: If there is no set of that name, or it spans several lists (use
+            `rule_set_rows` for it).
     """
     if name not in RULE_SETS:
         raise AdminError(f"no rule set {name!r}; the sets are: {', '.join(RULE_SETS)}")
@@ -989,7 +1173,7 @@ async def add_rule_set(
     undo a person's decision to switch it off.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `rules`.
         name: One of `RULE_SETS`.
         project: The project whose list gets the rules, or None for the global list.
 
@@ -1030,10 +1214,12 @@ async def add_rule(
     """Add one rule to an allow or deny list.
 
     The pattern is compiled before it is stored: an invalid pattern would otherwise make every
-    checked step ask the human until someone fixes it.
+    checked step ask the human until someone fixes it. An unescaped line break is refused,
+    because a list is edited with one pattern per line, and in verbose mode the break has a
+    meaning that no escape has (`_has_line_break`).
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `rules`.
         rule_list: One of `RULE_LISTS`.
         pattern: A Python regular expression, matched with `re.search`.
         comment: Why the rule exists.
@@ -1044,8 +1230,9 @@ async def add_rule(
         The new rule.
 
     Raises:
-        AdminError: If the list name is unknown, the pattern is empty or does not compile, the
-            project is unknown, or the database returns no row for the new rule.
+        AdminError: If the list name is unknown, the pattern is empty, does not compile or
+            has an unescaped line break, the project is unknown, or the database returns no
+            row for the new rule.
         psycopg.Error: On database errors.
     """
     if rule_list not in RULE_LISTS:
@@ -1056,6 +1243,8 @@ async def add_rule(
         re.compile(pattern)
     except re.error as exc:
         raise AdminError(f"not a valid regular expression: {exc}") from exc
+    if _has_line_break(pattern):
+        raise AdminError("a rule's pattern has to be one line; write a line break as \\n")
     pid = await project_id(db, project)
     if position is None:
         row = await db.one(
@@ -1079,7 +1268,7 @@ async def set_rule(db: Db, rule_id: int, enabled: bool) -> bool:
     """Switch one rule on or off.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `rules`.
         rule_id: Id of the rule.
         enabled: Whether the rule applies.
 
@@ -1099,7 +1288,7 @@ async def remove_rule(db: Db, rule_id: int) -> bool:
     """Delete one rule.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `rules`.
         rule_id: Id of the rule.
 
     Returns:
@@ -1121,8 +1310,9 @@ MODEL_KEYS = (
     "context.summarizer_model",
     "traces.redactor_model",
 )
-"""The configuration keys that name a model a session calls (`Config.with_model`), except
-`honesty.reviewer_model`."""
+"""The configuration keys that name the model of a checker, the narrator, the summarizer or the
+redaction agent. Not among them are the honesty models, `honesty.reviewer_model`
+and `honesty.appeal_model`."""
 
 EFFORT_KEYS = (
     "command_checker.effort",
@@ -1136,7 +1326,9 @@ EFFORT_KEYS = (
 async def set_all_models(
     db: Db, model: str, effort: str | None = None, project: str | None = None
 ) -> list[str]:
-    """Point every model role at one model, in one scope (agent/records/PLAN.md D129).
+    """Point the roles of `MODEL_KEYS` at one model, in one scope (agent/records/PLAN.md D129).
+
+    `honesty.reviewer_model` and `honesty.appeal_model` are left as they are.
 
     Two places hold models, and a model set in only one of them is not what runs: the
     configuration's role keys (`MODEL_KEYS`, which win over a definition, D51) and the checker
@@ -1149,7 +1341,7 @@ async def set_all_models(
     Nemotron as a thinking setting it does not have.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection that may change `config` and `checker_types`.
         model: The Pydantic AI model string, or "" to store none, so that every role uses the
             default model (`calu.config.default_model`).
         effort: The checkers' effort, or None to remove any that is set.

@@ -93,6 +93,35 @@ fn has_flag(attrs: &[Attribute], targets: &[&str], flag: &str) -> bool {
     .is_some()
 }
 
+/// Extract the string of the first top-level `key = "..."` option in any
+/// matching PyO3 attribute list.
+///
+/// Args:
+/// - `attrs`: Attributes attached to a PyO3 declaration or field.
+/// - `targets`: Unqualified PyO3 attribute names to inspect.
+/// - `key`: Option name to the left of `=`.
+///
+/// Returns:
+/// The unquoted value, or `None` if the option is absent or not a string literal.
+fn text_option(attrs: &[Attribute], targets: &[&str], key: &str) -> Option<String> {
+    find_option(attrs, targets, |entry| {
+        if let [
+            TokenTree::Ident(k),
+            TokenTree::Punct(eq),
+            TokenTree::Literal(literal),
+            ..,
+        ] = entry
+            && k == key
+            && eq.as_char() == '='
+            && let Ok(text) = syn::parse_str::<LitStr>(&literal.to_string())
+        {
+            Some(text.value())
+        } else {
+            None
+        }
+    })
+}
+
 /// Extract the first top-level `name = "..."` override from `#[pyclass(...)]`,
 /// `#[pyfunction(...)]`, `#[pymodule(...)]`, or `#[pyo3(...)]` attributes.
 ///
@@ -103,51 +132,91 @@ fn has_flag(attrs: &[Attribute], targets: &[&str], flag: &str) -> bool {
 /// The unquoted Python name from the first matching top-level `name = "..."`,
 /// or `None` if no override is present.
 fn rename(attrs: &[Attribute]) -> Option<String> {
-    find_option(
+    text_option(
         attrs,
         &["pyclass", "pyfunction", "pymodule", "pyo3"],
-        |entry| {
-            if let [
-                TokenTree::Ident(k),
-                TokenTree::Punct(eq),
-                TokenTree::Literal(literal),
-                ..,
-            ] = entry
-                && k == "name"
-                && eq.as_char() == '='
-                && let Ok(name) = syn::parse_str::<LitStr>(&literal.to_string())
-            {
-                Some(name.value())
-            } else {
-                None
-            }
-        },
+        "name",
     )
 }
 
-/// Determine whether a named field on a `#[pyclass]` struct exports a Python
+/// Apply a PyO3 `rename_all` rule to a Rust field name.
+///
+/// Words are separated by underscores. PyO3 also starts a word at some
+/// uppercase letters; that is not modelled, so a name with an uppercase letter
+/// has no answer under a rule that depends on words.
+///
+/// Args:
+/// - `rule`: Rule as written, such as `"camelCase"`.
+/// - `name`: Normalized Rust field identifier.
+///
+/// Returns:
+/// The Python name, or `None` for an unrecognized rule or a name whose words
+/// are not known.
+fn apply_rename_all(rule: &str, name: &str) -> Option<String> {
+    match rule {
+        "lowercase" => return Some(name.to_lowercase()),
+        "UPPERCASE" => return Some(name.to_uppercase()),
+        _ if name.chars().any(char::is_uppercase) => return None,
+        _ => {}
+    }
+    let words: Vec<&str> = name.split('_').filter(|w| !w.is_empty()).collect();
+    let capitalized = |words: &[&str]| -> String {
+        words
+            .iter()
+            .map(|w| {
+                let first = w.chars().next().map_or(0, char::len_utf8);
+                w[..first].to_uppercase() + &w[first..]
+            })
+            .collect()
+    };
+    Some(match rule {
+        "snake_case" => words.join("_"),
+        "SCREAMING_SNAKE_CASE" => words.join("_").to_uppercase(),
+        "kebab-case" => words.join("-"),
+        "SCREAMING-KEBAB-CASE" => words.join("-").to_uppercase(),
+        "PascalCase" => capitalized(&words),
+        "camelCase" => {
+            let (first, rest) = words.split_first()?;
+            (*first).to_owned() + &capitalized(rest)
+        }
+        _ => return None,
+    })
+}
+
+/// Determine whether a field on a `#[pyclass]` struct exports a Python
 /// getter and/or setter via `#[pyclass(get_all, set_all)]` or `#[pyo3(get, set)]`.
+///
+/// An explicit `#[pyo3(name = "...")]` on the field is the Python name as
+/// written. Otherwise a `rename_all` rule of the struct, in `#[pyclass(...)]`
+/// or `#[pyo3(...)]`, applies to `rust_name`.
 ///
 /// Args:
 /// - `struct_attrs`: Attributes attached to the enclosing `struct`.
 /// - `field_attrs`: Attributes attached to the field declaration.
-/// - `rust_name`: Normalized Rust field identifier.
+/// - `rust_name`: Normalized Rust field identifier, or the index of a tuple
+///   field (PyO3 accepts accessors on a tuple field only with an explicit name).
 ///
 /// Returns:
-/// `(has_getter, has_setter, python_name)` with any `#[pyo3(name = "...")]` applied.
+/// `(has_getter, has_setter, python_name)`; the name is `None` when
+/// [`apply_rename_all`] has no answer for the struct's rule.
 pub(super) fn field_accessors(
     struct_attrs: &[Attribute],
     field_attrs: &[Attribute],
     rust_name: &str,
-) -> (bool, bool, String) {
+) -> (bool, bool, Option<String>) {
     if !struct_attrs.iter().any(|a| is(a, "pyclass")) {
-        return (false, false, rust_name.to_owned());
+        return (false, false, Some(rust_name.to_owned()));
     }
     let get =
         has_flag(struct_attrs, &["pyclass"], "get_all") || has_flag(field_attrs, &["pyo3"], "get");
     let set =
         has_flag(struct_attrs, &["pyclass"], "set_all") || has_flag(field_attrs, &["pyo3"], "set");
-    let py_name = rename(field_attrs).unwrap_or_else(|| rust_name.to_owned());
+    let py_name = rename(field_attrs).or_else(|| {
+        match text_option(struct_attrs, &["pyclass", "pyo3"], "rename_all") {
+            Some(rule) => apply_rename_all(&rule, rust_name),
+            None => Some(rust_name.to_owned()),
+        }
+    });
     (get, set, py_name)
 }
 
@@ -178,24 +247,26 @@ pub(super) fn export_field(
 /// Determine the Python property name for a `#[getter]` or `#[setter]` method.
 ///
 /// Checks for an explicit argument first (`#[getter(foo)]` or
-/// `#[getter("foo")]`), then falls back to stripping one conventional `get_` or
-/// `set_` prefix from `method`.
+/// `#[getter("foo")]`), then for a `#[pyo3(name = "...")]` rename, which PyO3
+/// uses as written. Without either, strips one conventional `get_` or `set_`
+/// prefix from `method`.
 ///
 /// Args:
 /// - `attr`: The `#[getter]` or `#[setter]` attribute.
-/// - `method`: Method name (after any `#[pyo3(name = "...")]` rename).
+/// - `renamed`: Name from a `#[pyo3(name = "...")]` on the method, if any.
+/// - `method`: Rust method name.
 /// - `prefix`: Conventional Rust prefix to strip (`"get_"` or `"set_"`).
 ///
 /// Returns:
 /// The exposed Python property name.
-fn property(attr: &Attribute, method: &str, prefix: &str) -> String {
+fn property(attr: &Attribute, renamed: Option<String>, method: &str, prefix: &str) -> String {
     if let Ok(ident) = attr.parse_args::<syn::Ident>() {
         return id(&ident);
     }
     if let Ok(literal) = attr.parse_args::<LitStr>() {
         return literal.value();
     }
-    method.strip_prefix(prefix).unwrap_or(method).to_string()
+    renamed.unwrap_or_else(|| method.strip_prefix(prefix).unwrap_or(method).to_owned())
 }
 
 /// Record a [`PythonExport`] entry in `facts.python_exports` when a newly
@@ -225,7 +296,8 @@ fn property(attr: &Attribute, method: &str, prefix: &str) -> String {
 pub(super) fn record(facts: &mut Facts, index: usize, attrs: &[Attribute], methods: bool) {
     let unit = &facts.units[index];
     let rust = codalu_core::resolve::last(&unit.name);
-    let mut name = rename(attrs).unwrap_or_else(|| rust.to_owned());
+    let renamed = rename(attrs);
+    let mut name = renamed.clone().unwrap_or_else(|| rust.to_owned());
     let operation = match unit.kind {
         "class" if attrs.iter().any(|a| is(a, "pyclass")) => PythonOperation::Class,
         "function"
@@ -241,10 +313,10 @@ pub(super) fn record(facts: &mut Facts, index: usize, attrs: &[Attribute], metho
                 name = unit.name.rsplit('.').nth(1).unwrap_or(rust).to_owned();
                 PythonOperation::Constructor
             } else if let Some(attr) = attrs.iter().find(|a| is(a, "getter")) {
-                name = property(attr, &name, "get_");
+                name = property(attr, renamed, rust, "get_");
                 PythonOperation::Getter
             } else if let Some(attr) = attrs.iter().find(|a| is(a, "setter")) {
-                name = property(attr, &name, "set_");
+                name = property(attr, renamed, rust, "set_");
                 PythonOperation::Setter
             } else {
                 PythonOperation::Callable

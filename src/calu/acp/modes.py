@@ -2,8 +2,9 @@
 
 An editor shows a picker for how much the agent may do on its own. calu's equivalent is
 `AutoEscalate` (agent/records/PLAN.md D21, D38): three independent switches that make every command,
-every edit or every subagent result wait for a human, whatever the checker decided. A fourth
-switch, `unchecked`, runs no checker at all (requirement 53, PLAN D299).
+every edit or every subagent result wait for a human, even one the checker approved. A command
+or an edit that a checker denied stays denied. A fourth switch, `unchecked`, runs no checker at
+all (requirement 53, PLAN D299).
 
 ACP has two APIs for this. **Session modes** (`modes`, `session/set_mode`,
 `current_mode_update`) are one flat list of named modes, and the newer **session config
@@ -19,9 +20,10 @@ The two APIs fit calu's switches differently:
   switches have to be flattened. `LADDER` is that flattening: five modes of increasing
   strictness. The first runs no checker; each of the other four is a superset of the one
   before. A user can set a combination that is not on the ladder (commands without edits,
-  for instance) with `calu config set` or the web interface. So the state of a running
-  session need not be on the ladder. For such a state, `mode_of` answers `CUSTOM`. The
-  client is offered `CUSTOM` as a mode only while it is the current one, and cannot select it.
+  for instance) with the boolean options, `calu config set` or the web interface. So the
+  state of a running session need not be on the ladder. For such a state, `mode_of` answers
+  `CUSTOM`. The client is offered `CUSTOM` as a mode only while it is the current one, and
+  cannot select it.
 
 So a client that supports boolean options gets the switches themselves, and one that does
 not gets the ladder.
@@ -80,7 +82,7 @@ LADDER: tuple[Mode, ...] = (
     Mode(
         "writes",
         "Confirm edits and commands",
-        "Every file edit and every command waits for a human, whatever the checkers decided.",
+        "Every file edit and every command waits for a human, even one the checkers approved.",
         AutoEscalate(commands=True, edits=True),
     ),
     Mode(
@@ -123,7 +125,7 @@ SWITCH_NAMES: dict[str, tuple[str, str]] = {
 CUSTOM_MODE = Mode(
     CUSTOM,
     "Custom",
-    "A combination set outside the editor, with `calu config set` or the web interface.",
+    "A combination of the switches that none of the other modes stands for.",
     AutoEscalate(),
 )
 """Shown only while it is the current mode; `settings_for` refuses it as a target."""
@@ -216,8 +218,8 @@ def settings_for(mode_id: str) -> AutoEscalate:
     """
     if mode_id == CUSTOM:
         raise ValueError(
-            "'custom' says that the categories were set outside the editor; it cannot be chosen. "
-            "Pick one of the other modes, or set the categories with calu."
+            "'custom' stands for a combination of the switches that is not one of the modes; it "
+            "cannot be chosen. Pick one of the other modes, or set the categories with calu."
         )
     for mode in LADDER:
         if mode.id == mode_id:

@@ -92,7 +92,8 @@ pub type Files = Map<String, Arc<File>>;
 /// never go stale across body edits.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Witness {
-    /// Class whose MRO selects this implementation for the base/trait declaration.
+    /// Class whose MRO selects this implementation for the base/trait declaration, or the ID
+    /// of the implemented trait for a Rust trait implementation on a type outside the checkout.
     Inheritance(String),
     /// Language-wide convention (such as iteration or equality) detected by the adapter.
     Convention,
@@ -206,7 +207,8 @@ pub struct View {
     resolved_externals: Arc<Map<String, String>>,
     /// Rust glob-import targets (`scope.*` -> expanded module prefixes) for `resolve_name`.
     globs: Map<String, Vec<String>>,
-    /// Bare method names supplied by Rust blanket `impl`s with external unindexed bounds.
+    /// Bare method names supplied by Rust blanket `impl`s that are unbounded or have only
+    /// external unindexed bounds.
     external_blanket_methods: Set<String>,
     /// Out-of-line Rust implementation method ID to its resolved receiver type ID.
     impl_owners: Arc<Map<String, String>>,
@@ -228,7 +230,9 @@ pub struct View {
     protocols: Set<String>,
     /// Caller-supplied oracle verdicts (declared and excluded `(provider, protocol)` pairs).
     protocol_config: ProtocolConfig,
-    /// Named protocols with at least one non-optional member, mapped to their required member names.
+    /// Named protocols with at least one own or inherited member, mapped to their member slots.
+    /// Optional members are included and marked with `RoleDecl::optional`. Constructors and
+    /// methods governed by a language-wide convention are left out.
     protocol_roles: Arc<protocols::Roles>,
     /// All `(class, protocol)` pairs that structurally satisfy required member names and call shapes.
     structural_matches: Arc<Set<(String, String)>>,
@@ -660,14 +664,15 @@ pub fn unit_rows(facts: &Facts) -> Vec<Value> {
 }
 
 /// Check whether two files agree on all externally visible type bindings
-/// (module globals and class attributes), ignoring function-local variables.
+/// (module globals and class attributes). Function-local variables are ignored unless the
+/// same scoped name is an import, a value alias or a type alias in one of the two files.
 ///
 /// Args:
 /// - `a`: Previous file facts with the same unit declarations as `b`.
 /// - `b`: Updated file facts.
 ///
 /// Returns:
-/// True when every module-level and class-level entry in `types` is identical.
+/// True when all entries in `types` that are not ignored are identical.
 fn visible_types_equal(a: &Facts, b: &Facts) -> bool {
     let containers: Set<&str> = a
         .units
@@ -731,10 +736,12 @@ fn unit_interface_equal(x: &Unit, y: &Unit) -> bool {
 impl View {
     /// Derive an updated view after an edit without mutating `self`.
     ///
-    /// When the file set, module links, declarations, imports, visible types, and I/O gap status
+    /// When the file set, module links, declarations, imports, visible types, and incoming `gaps`
     /// are unchanged (for example, edits confined to function bodies or updated `protocol_config`),
     /// reuses all shared symbol/hierarchy tables and only rescans direct transfers for the edited
-    /// files. Otherwise falls back to a full [`View::build`].
+    /// files. Otherwise falls back to a full [`View::build`]. An I/O gap in either snapshot, or an
+    /// edited file with a gap of its own (such as a syntax error) before or after the edit, always
+    /// causes the full rebuild.
     ///
     /// Preserved options:
     /// - Both paths preserve `preserving_decorators`, `checkout`, and `qualified_config_names`.
@@ -1247,79 +1254,98 @@ impl View {
         }
         // Pass 2: recognize `@<prop>.setter`, `@<prop>.deleter`, and `@<prop>.getter` when
         // `<prop>` resolves to an indexed property getter on this class, an ancestor, or a
-        // referenced class (`@Base.prop.setter`).
-        let mut accessors = Map::new();
-        for (id, (path, idx)) in self.defs.iter() {
-            let file = &self.files[path];
-            if !file.language.is_python() {
-                continue;
-            }
-            let u = &file.facts.units[*idx];
-            if u.kind != "method" || u.decorators.is_empty() {
-                continue;
-            }
-            let scope = parent(&u.name);
-            let owner_class = self.declaring_type(id);
-            for dec in &u.decorators {
-                let Some((base, suffix)) = dec.rsplit_once('.') else {
+        // referenced class (`@Base.prop.setter`), or to an accessor of this class. An accessor
+        // found in one round can be the `<prop>` of another, so repeat until none is added.
+        loop {
+            let mut accessors = Map::new();
+            for (id, (path, idx)) in self.defs.iter() {
+                let file = &self.files[path];
+                if !file.language.is_python() {
                     continue;
-                };
-                let target_kind = match suffix {
-                    "setter" => "set",
-                    "deleter" => "delete",
-                    "getter" => "get",
-                    _ => continue,
-                };
-                let is_prop_ref = if let Some((owner_expr, prop_name)) = base.rsplit_once('.') {
-                    let owner_id = self.resolve(file, scope, owner_expr);
-                    self.readable_member(&owner_id, prop_name)
-                        .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
-                        || self.defs.get(&owner_id).is_some_and(|(op, oi)| {
-                            let of = &self.files[op].facts;
-                            let oclass = &of.units[*oi].name;
-                            of.types.get(&join(oclass, prop_name)).is_some_and(|vals| {
-                                vals.iter().any(|v| {
-                                    v.strip_prefix('=')
-                                        .and_then(|e| e.split_once('(').map(|p| p.0))
-                                        .is_some_and(|cal| {
-                                            let r = self.resolve(&self.files[op], oclass, cal);
-                                            matches!(
-                                                self.library_name(&r).unwrap_or(&r),
-                                                "property" | "builtins.property"
-                                            )
-                                        })
-                                })
-                            })
+                }
+                let u = &file.facts.units[*idx];
+                if self.unit_kind(id) != Some("method") || u.decorators.is_empty() {
+                    continue;
+                }
+                let scope = parent(&u.name);
+                let owner_class = self.declaring_type(id);
+                // A read skips a setter or deleter, but `@x.deleter` can follow `@Base.x.setter`.
+                let own_accessor = |name: &str| {
+                    let prefix = join(owner_class, name);
+                    self.defs
+                        .range(prefix.clone()..)
+                        .map(|(n, _)| n)
+                        .take_while(|n| n.starts_with(&prefix))
+                        .any(|n| {
+                            parent(n) == owner_class
+                                && last(n) == name
+                                && matches!(self.unit_kind(n), Some("get" | "set" | "delete"))
                         })
-                } else {
-                    self.readable_member(owner_class, base)
-                        .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
-                        || self.unit_kind(&self.resolve(file, scope, base)) == Some("get")
-                        || file
-                            .facts
-                            .types
-                            .get(&join(scope, base))
-                            .is_some_and(|vals| {
-                                vals.iter().any(|v| {
-                                    v.strip_prefix('=')
-                                        .and_then(|e| e.split_once('(').map(|p| p.0))
-                                        .is_some_and(|cal| {
-                                            let r = self.resolve(file, scope, cal);
-                                            matches!(
-                                                self.library_name(&r).unwrap_or(&r),
-                                                "property" | "builtins.property"
-                                            )
-                                        })
+                };
+                for dec in &u.decorators {
+                    let Some((base, suffix)) = dec.rsplit_once('.') else {
+                        continue;
+                    };
+                    let target_kind = match suffix {
+                        "setter" => "set",
+                        "deleter" => "delete",
+                        "getter" => "get",
+                        _ => continue,
+                    };
+                    let is_prop_ref = if let Some((owner_expr, prop_name)) = base.rsplit_once('.') {
+                        let owner_id = self.resolve(file, scope, owner_expr);
+                        self.readable_member(&owner_id, prop_name)
+                            .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
+                            || self.defs.get(&owner_id).is_some_and(|(op, oi)| {
+                                let of = &self.files[op].facts;
+                                let oclass = &of.units[*oi].name;
+                                of.types.get(&join(oclass, prop_name)).is_some_and(|vals| {
+                                    vals.iter().any(|v| {
+                                        v.strip_prefix('=')
+                                            .and_then(|e| e.split_once('(').map(|p| p.0))
+                                            .is_some_and(|cal| {
+                                                let r = self.resolve(&self.files[op], oclass, cal);
+                                                matches!(
+                                                    self.library_name(&r).unwrap_or(&r),
+                                                    "property" | "builtins.property"
+                                                )
+                                            })
+                                    })
                                 })
                             })
-                };
-                if is_prop_ref {
-                    accessors.insert(id.clone(), target_kind);
-                    break;
+                    } else {
+                        own_accessor(base)
+                            || self
+                                .readable_member(owner_class, base)
+                                .is_some_and(|mid| self.unit_kind(&mid) == Some("get"))
+                            || self.unit_kind(&self.resolve(file, scope, base)) == Some("get")
+                            || file
+                                .facts
+                                .types
+                                .get(&join(scope, base))
+                                .is_some_and(|vals| {
+                                    vals.iter().any(|v| {
+                                        v.strip_prefix('=')
+                                            .and_then(|e| e.split_once('(').map(|p| p.0))
+                                            .is_some_and(|cal| {
+                                                let r = self.resolve(file, scope, cal);
+                                                matches!(
+                                                    self.library_name(&r).unwrap_or(&r),
+                                                    "property" | "builtins.property"
+                                                )
+                                            })
+                                    })
+                                })
+                    };
+                    if is_prop_ref {
+                        accessors.insert(id.clone(), target_kind);
+                        break;
+                    }
                 }
             }
-        }
-        if !accessors.is_empty() {
+            if accessors.is_empty() {
+                break;
+            }
             Arc::make_mut(&mut self.resolved_kinds).extend(accessors);
         }
     }
@@ -1534,7 +1560,8 @@ impl View {
     }
 
     /// Search Rust glob imports (`use foo::*;`) active in `scope`, following transitive
-    /// glob re-exports (`pub use bar::*;`) up to 64 hops.
+    /// glob re-exports (`pub use bar::*;`). One lookup visits at most 64 modules in total,
+    /// the direct globs included, and ignores the rest.
     ///
     /// Args:
     /// - `f`: File in which the lookup occurs.
@@ -1666,7 +1693,8 @@ impl View {
     /// - `expr`: Normalized expression text without whitespace.
     ///
     /// Returns:
-    /// Candidate base class IDs when `expr` is a `super` form, otherwise `None`.
+    /// Candidate base class IDs when `expr` is a `super` form, otherwise `None`. The list is
+    /// `["?"]` when no class encloses `scope`, the class is not indexed, or no base is known.
     pub(super) fn super_candidates(
         &self,
         f: &File,
@@ -1837,15 +1865,17 @@ impl View {
             })
             .find(|id| self.defs.contains_key(id))
     }
-    /// Find a directly declared member on a single `owner` matching `target`'s name and
-    /// accessor kind (never walking further ancestors).
+    /// Find the member that a single `owner` itself declares or binds by an alias in its body,
+    /// matching `target`'s name, static flag and, if `target` is an accessor, accessor kind
+    /// (never walking further ancestors).
     ///
     /// Args:
     /// - `owner`: Qualified class or trait ID.
-    /// - `target`: Reference declaration ID supplying member name and optional accessor kind.
+    /// - `target`: Reference declaration ID supplying member name, static flag and optional
+    ///   accessor kind.
     ///
     /// Returns:
-    /// Member ID declared directly on `owner`, or `None`.
+    /// ID of that member (for an alias, the ID of the definition it stands for), or `None`.
     fn own_corresponding(&self, owner: &str, target: &str) -> Option<String> {
         let name = last(target);
         let target_unit = self.unit(target);
@@ -2148,6 +2178,11 @@ impl View {
     /// Attach one protocol member obligation for `class` and `role` with `witness`,
     /// matching accessor kinds via [`View::corresponding`] and honoring PEP 544 plain
     /// attributes / `@property` getters for `attr_only` and `"get"` protocol slots.
+    ///
+    /// If `class` has no matching member, the obligation names `class` itself as the
+    /// implementation, which [`View::obligation`] reports as `unresolved_member`. Records
+    /// nothing if a plain attribute satisfies the slot, if the member found is the protocol's
+    /// own declaration, or if `witness` is `None`.
     ///
     /// Shared by [`View::assemble_obligations`] and [`View::refresh`] so incremental
     /// witness updates stay identical to cold builds.
@@ -2453,7 +2488,8 @@ impl View {
     /// - `id`: ID of the exported definition.
     ///
     /// Returns:
-    /// Immediate names and destinations in lookup order, empty for other unit kinds.
+    /// Immediate member names, sorted, each with its expanded destination. The first owner in
+    /// lookup order supplies a name that several declare. Empty for other unit kinds.
     fn visible_members(&self, id: &str) -> Map<String, String> {
         let mut members = Map::new();
         if !matches!(self.unit(id).map(|u| u.kind), Some("module" | "class")) {

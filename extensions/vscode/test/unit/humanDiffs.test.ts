@@ -31,6 +31,14 @@ describe('SaveReports', () => {
     expect(reports.line('a.py', null)).toContain('no reason given');
     expect(reports.line('a.py', 'nonsense')).toBeNull();
   });
+
+  it('says "again" only after a save that was not recorded', () => {
+    const recorded = { enabled: true, recorded: true, file: 'agent/x.tmp.diff' };
+    const reports = new SaveReports();
+    expect(reports.line('a.py', recorded)).toBe('[calu] your saves are recorded as diffs: a.py in agent/x.tmp.diff');
+    expect(reports.line('a.py', { enabled: false, reason: 'off' })).toContain('off');
+    expect(reports.line('a.py', recorded)).toBe('[calu] your saves are recorded as diffs again: a.py in agent/x.tmp.diff');
+  });
 });
 
 describe('enableOffer', () => {
@@ -44,7 +52,10 @@ describe('enableOffer', () => {
 
 describe('SaveBases', () => {
   const key = 'file:///w/doc/a.md';
-  /** The params of a save of `after`, diffed against the base the document started from. */
+  /**
+   * Plays a save of `after`: returns its params, diffed against the present base, and records
+   * `after` in `bases` as the new base.
+   */
   const save = (bases: SaveBases, after: string) => {
     const params = humanDiffParams('/w', '/w/doc/a.md', bases.base(key), after);
     bases.saved(key, after);

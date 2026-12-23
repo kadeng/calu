@@ -148,8 +148,9 @@ fun withDiff(diffs: Map<String, List<FileDiff>>, params: JsonObject): Map<String
  * @param compute Runs what can take long: the replay of an attach and the diff of an edit.
  * @param publish Takes every new [ChatState].
  * @param report Takes a one-off message for the user, e.g. a refused request.
- * @param start Set for a chat with a session that does not exist yet: the first [follow]
- *   asks the server to start it. Null for a session that exists.
+ * @param start Set for a chat with a session that does not exist yet: [follow] asks the
+ *   server to start it, until one such request succeeded; an automatic [follow] never asks.
+ *   Null for a session that exists.
  */
 class ChatSession(
     session: SessionInfo,

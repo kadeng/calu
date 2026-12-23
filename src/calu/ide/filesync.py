@@ -8,7 +8,7 @@
                                               │     writes this file" (files.user_edit)
                                               │  4. compare again and replace in one step
                                               └► change {origin: "ide"} ─┐
-    attached session ── edit.diff, tool.result ─► "look now" ─┐           │
+    attached session ── tool.result, turn end ──► "look now" ─┐           │
     every `poll_s` seconds ───────────────────────────────────┴► scan ────┤
                               (listing + lstat; hash what changed)        ▼
                                                               ChangeLog ─► ide.fs.changed
@@ -411,9 +411,11 @@ class FileSync:
     async def _manifest(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.fs.manifest`: one page of the files with their hashes.
 
-        Side effects: the first page lists the files (git, with up to three git calls, or
-        a walk); every page hashes its files in a worker thread unless the hash cache
-        knows them; a listing with further pages is kept (`KEPT_LISTINGS` at most).
+        Side effects: the first page lists the files (up to five git calls, or a walk where
+        git does not answer for the directory); in a git repository every further page asks
+        git for HEAD again (up to three calls); every page hashes its files in a worker
+        thread unless the hash cache knows them; a listing with further pages is kept
+        (`KEPT_LISTINGS` at most).
 
         Args:
             params: `scope` ("all" or "dirty"), `paths` (files or directories; an empty
@@ -578,9 +580,9 @@ class FileSync:
             `{upload_id, chunk_size}`; a chunk carries at most `chunk_size` bytes.
 
         Raises:
-            RpcError: `PATH_REFUSED`, `TOO_LARGE` (`size` above the per-file limit),
-                `HELD`, `BASE_MISMATCH`, `NOT_REGULAR`, `UPLOAD_FAILED` (`reason:
-                "too-many-uploads"`), `INVALID_PARAMS`.
+            RpcError: `PATH_REFUSED`, `TOO_LARGE` (`size`, or the file now at the path, is
+                above the per-file limit), `HELD`, `BASE_MISMATCH`, `NOT_REGULAR`,
+                `UPLOAD_FAILED` (`reason: "too-many-uploads"`), `INVALID_PARAMS`.
         """
         path, base, mode, during_turn = self._write_params(params)
         size = int_param(params, "size", None, 0, BIGGEST)
@@ -688,8 +690,10 @@ class FileSync:
         """Answer `ide.fs.write.commit`: check an upload and put it in its target's place.
 
         Side effects: the upload ends, whatever the outcome; on any refusal its temporary
-        file is removed and the target is untouched. Otherwise as `_write`: hold, base,
-        report to the session, comparison and rename in one step, log, change "ide".
+        file is removed and the target is untouched, except for an `IO_ERROR` after the
+        rename, when the new content is already in place (`Tree.commit`). Otherwise as
+        `_write`: hold, base, report to the session, comparison and rename in one step, log,
+        change "ide".
 
         Args:
             params: `upload_id`.
@@ -700,7 +704,8 @@ class FileSync:
         Raises:
             RpcError: `UPLOAD_FAILED` with `data.reason` ("unknown-upload", "size" if
                 fewer bytes arrived than announced, "sha256" if the content's hash is not
-                the announced one); `HELD`; `BASE_MISMATCH`; `NOT_REGULAR`; `IO_ERROR`.
+                the announced one); `HELD`; `BASE_MISMATCH`; `NOT_REGULAR`; `TOO_LARGE`
+                (the file at the path is above the per-file limit); `IO_ERROR`.
         """
         upload = self._upload(params)
         async with upload.lock:
@@ -811,7 +816,8 @@ class FileSync:
 
         Raises:
             RpcError: `PATH_REFUSED`, `HELD`, `BASE_MISMATCH` (also for a file that is
-                gone: `data.sha256` null), `NOT_REGULAR`, `IO_ERROR`, `INVALID_PARAMS`.
+                gone: `data.sha256` null), `NOT_REGULAR`, `TOO_LARGE` (the file is above the
+                per-file limit), `IO_ERROR`, `INVALID_PARAMS`.
         """
         path = self._path(params)
         base = sha_param(params, "base_sha256", nullable=False) or ""
@@ -841,8 +847,8 @@ class FileSync:
 
         Raises:
             RpcError: `PATH_REFUSED`, `NOT_FOUND` (no file at `from`), `TARGET_EXISTS`
-                (`data.sha256`), `HELD`, `BASE_MISMATCH`, `NOT_REGULAR`, `IO_ERROR`,
-                `INVALID_PARAMS`.
+                (`data.sha256`), `HELD`, `BASE_MISMATCH`, `NOT_REGULAR`, `TOO_LARGE` (the
+                file at `from` is above the per-file limit), `IO_ERROR`, `INVALID_PARAMS`.
         """
         source, target = self._path(params, "from"), self._path(params, "to")
         base = sha_param(params, "base_sha256", nullable=False) or ""
@@ -909,7 +915,8 @@ class FileSync:
             - Stops the watcher.
             - Numbers the changes that were collected but not yet sent and keeps them in the
               replay buffer; they are not sent to the editor.
-            - Forgets the scan baseline, so that a later subscription compares everything.
+            - Forgets the scan baseline. A later subscription takes a new one and reports
+              nothing that changed in between.
             - A later subscription that names a sequence number is answered with
               `complete: false`, because changes are not watched meanwhile.
 
@@ -969,10 +976,11 @@ class FileSync:
         Side effects: holds the write lock; one listing, one `lstat` per file, and a read
         of every file whose signature changed. A changed file whose content is the known
         one is not reported. A file that the scan no longer finds, whether it is deleted or
-        still listed, is reported as deleted only if nothing is at its path any more. A
-        listed path that is skipped now, and was not skipped for the same reason at the scan
-        before, is reported in `skipped`. The editor
-        can then list it at once, without waiting for its next full comparison. Examples:
+        still listed, is reported as deleted only if nothing is at its path any more. A file
+        whose path cannot be looked at now keeps its last known state, so that a later scan
+        reports what became of it. A listed path that is skipped now, and was not skipped
+        for the same reason at the scan before, is reported in `skipped`. The editor can
+        then list it at once, without waiting for its next full comparison. Examples:
 
         - a new file above the size limit
         - a file that grew above the size limit
@@ -1024,6 +1032,8 @@ class FileSync:
                     lambda: {path: tree.kind(path) for path in gone}
                 )
                 for path in gone:
+                    if kinds[path] == "unreadable":
+                        continue
                     _signature, digest = self._known.pop(path)
                     if kinds[path] == "missing":
                         tree.cache.forget(path)

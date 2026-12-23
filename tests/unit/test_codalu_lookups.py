@@ -17,6 +17,7 @@ from calu.codalu.scope import Scope, scope_of
 from calu.codalu.service import CodaluService
 from calu.codalu.views import ViewLedger
 from calu.refindex.launch import plain
+from calu.refindex.model import Unit
 from calu.refindex.search import SearchIndex, checkout_files
 from calu.unit_texts import OutlineUnit
 from tests.unit.scenarios import copy_scenario
@@ -248,3 +249,79 @@ async def test_the_word_search_names_its_users_by_codalus_units(ledger: ViewLedg
         ("src/b.rs", "Greeter.greet"),
         ("src/c.rs", "twice"),
     }
+
+
+def test_of_units_that_begin_on_one_line_the_inner_one_is_around_it() -> None:
+    """A class written on one line with its method has the method's lines: the line belongs
+    to the method. A class that begins on its method's line and ends later is around only
+    the lines after the method, also when it comes last in the outline."""
+    one_line = [OutlineUnit("A", 1, 1), OutlineUnit("A.m", 1, 1)]
+    assert lookups.unit_around(one_line, 1) == "A.m"
+    longer = [OutlineUnit("A", 1, 5), OutlineUnit("A.m", 1, 3)]
+    for units in (longer, longer[::-1]):
+        assert [lookups.unit_around(units, line) for line in (1, 3, 4)] == ["A.m", "A.m", "A"]
+
+
+async def write_project(ledger: ViewLedger, files: dict[str, str]) -> str:
+    """Write files into a ledger's checkout and read it.
+
+    Args:
+        ledger: The ledger.
+        files: Path relative to the checkout's root -> text.
+
+    Returns:
+        The id of the present view.
+    """
+    for name, text in files.items():
+        path = ledger.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+    return await ledger.present()
+
+
+BOXES = """class Box:
+    @property
+    def size(self):
+        return 1
+
+    @size.setter
+    def size(self, value):
+        def check(limit):
+            return limit
+
+        self.kept = check(value)
+"""
+
+
+async def test_a_unit_inside_a_second_definition_is_found_by_its_plain_name(
+    ledger: ViewLedger,
+) -> None:
+    """`check` lies in the setter, codalu's `Box.size#2`. calu names it `Box.size.check`,
+    and its one call is found. `Box.size` with a line nearest to `check` still means the
+    setter and not the function inside it."""
+    view = await write_project(ledger, {"boxes.py": BOXES})
+    inner = await lookups.impact(ledger, view, Unit("boxes.py", "Box.size.check", 8))
+    assert inner is not None and inner.target == "boxes.Box.size#2.check"
+    assert [(s.line, s.unit, s.answer) for s in inner.sites] == [(11, "Box.size#2", "reaches")]
+    outlines = lookups.Outlines(ledger, view)
+    assert await lookups.target_of(outlines, Unit("boxes.py", "Box.size", 8)) == "boxes.Box.size#2"
+
+
+async def test_a_unit_that_moved_into_a_package_is_not_the_one_asked_for(
+    ledger: ViewLedger,
+) -> None:
+    """Only `pkg/words.py` defines `quote`. `words.quote` is the end of its id, but no unit
+    of the view: there is no answer and no contract for it. The whole id has both."""
+    view = await write_project(
+        ledger,
+        {
+            "pkg/__init__.py": "",
+            "pkg/words.py": 'def quote():\n    """Quote."""\n',
+            "speaker.py": "from pkg.words import quote\n\n\ndef say():\n    quote()\n",
+        },
+    )
+    assert await lookups.impact_of(ledger, view, "words.quote") is None
+    assert await lookups.contract_of(ledger, view, "words.quote") == ""
+    impact = await lookups.impact_of(ledger, view, "pkg.words.quote")
+    assert impact is not None and ("speaker.py", "say") in impact.units("reaches")
+    assert await lookups.contract_of(ledger, view, "pkg.words.quote") == "def quote():\nQuote."

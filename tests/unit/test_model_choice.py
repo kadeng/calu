@@ -123,3 +123,12 @@ def test_no_bedrock_without_credentials_that_sts_accepts() -> None:
         raise ImportError("no boto3")
 
     assert bedrock_choice(broken) is None
+
+
+def test_the_reason_does_not_blame_permissions_when_the_listing_worked() -> None:
+    """Every region answers, but none has an EU Haiku profile."""
+    session = FakeSession(True, FakeClient(["eu.anthropic.claude-sonnet-5-5-v1:0"]))
+    choice = bedrock_choice(lambda: session)
+    assert choice is not None and choice.model == f"bedrock:{BEDROCK_FALLBACK_PROFILE}"
+    assert "no EU region listed an active Haiku inference profile" in choice.reason
+    assert "the account may not list" not in choice.reason

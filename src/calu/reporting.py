@@ -1,10 +1,11 @@
-"""How much Claude reports while it works (`claude.report_verbosity`).
+"""How much the coding agent reports while it works (`<harness>.report_verbosity`).
 
-Each level names the reader Claude reports to:
+The setting exists for each harness: `claude`, `antigravity` and `pydantic_ai`. Each level
+names the reader the agent reports to:
 
 | Level | Reader | Instruction |
 |---|---|---|
-| "default" | product owner | none: Claude Code reports as it does on its own |
+| "default" | product owner | none: the agent reports as it does on its own |
 | "technical" | tech lead, software architect | `INSTRUCTIONS["technical"]` |
 | "detailed" | pair programmer | `INSTRUCTIONS["detailed"]` |
 
@@ -38,7 +39,7 @@ INSTRUCTIONS: dict[ReportVerbosity, str] = {
         "follow."
     ),
 }
-"""The instruction to Claude for each level; "" for none."""
+"""The instruction to the agent for each level; "" for none."""
 
 BACK_TO_DEFAULT = (
     "Report at your own usual level of detail; earlier instructions about reporting no longer "
@@ -70,7 +71,7 @@ def system_prompt_part(level: ReportVerbosity) -> str:
 
 
 def change_message(level: ReportVerbosity) -> str:
-    """Word the message that tells Claude, during a run, that the level changed to `level`.
+    """Word the message that tells the agent, during a run, that the level changed to `level`.
 
     Args:
         level: The level chosen now.

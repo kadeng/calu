@@ -13,6 +13,8 @@ from calu.tui.capabilities import CAPABILITIES, NOT_AVAILABLE, capabilities
 from calu.tui.fake import FakeSession
 from calu.tui.model import (
     ALL,
+    BLOCK_LIMIT,
+    BLOCK_SLACK,
     HANDLED,
     MAIN,
     Change,
@@ -359,5 +361,127 @@ def test_a_session_with_the_new_requests_offers_them_and_an_older_one_says_why_n
     }
     old = capabilities(old_snapshot)
     assert not old.has("side_question") and not old.has("permission_mode")
-    assert all(entry.reason.startswith(NOT_AVAILABLE) for entry in old.missing())
+    others = [entry.key for entry in old.missing() if not entry.reason.startswith(NOT_AVAILABLE)]
+    assert others == ["queue_withdraw"], "the only function this client lacks, not the session"
     assert len(old.missing()) == len(CAPABILITIES)
+
+
+def history_with_a_subagent() -> dict[str, Any]:
+    """Return a stored conversation of one ended turn whose subagent `tA` made one call."""
+    return {
+        "calu_session_id": "calu-1",
+        "claude_session_id": "claude-1",
+        "chat_summary": "",
+        "turns": [
+            {
+                "index": 1,
+                "user_inputs": ["Look around."],
+                "answer": "Done.",
+                "ended_at": "2026-11-12T09:14:00Z",
+            }
+        ],
+        "steps": [
+            {
+                "seq": 1,
+                "turn": 1,
+                "tool_use_id": "tA",
+                "tool_name": "Agent",
+                "tool_input": {"description": "look"},
+                "kind": "agent_start",
+                "result_summary": "found it",
+            },
+            {
+                "seq": 2,
+                "turn": 1,
+                "tool_use_id": "tB",
+                "agent_id": "tA",
+                "tool_name": "Bash",
+                "tool_input": {"command": "ls"},
+                "result_summary": "src",
+            },
+        ],
+    }
+
+
+def test_a_subagent_known_from_the_stored_history_alone_counts_as_finished() -> None:
+    """The session of a resumed conversation does not list the subagents of earlier runs."""
+    model = SessionModel()
+    model.load_history(history_with_a_subagent())
+    snapshot = FakeSession().snapshot()
+    model.load_snapshot({**snapshot, "agents": []})
+    model.apply("agents.update", {"agents": []}, 1.0)
+    agent = model.agents["tA"]
+    assert model.activity_of(agent) == "completed" and not agent.running
+    assert model.agents[MAIN].running
+
+    listed = SessionModel()
+    listed.load_history(history_with_a_subagent())
+    info = {"agent_id": "tA", "description": "look", "status": "running"}
+    listed.load_snapshot({**snapshot, "agents": [info]})
+    assert listed.agents["tA"].running, "the session's own list decides"
+
+
+def test_an_event_of_a_subagent_from_the_stored_history_shows_it_running_again() -> None:
+    call = {"tool_use_id": "tC", "agent_id": "tA", "name": "Bash", "input": {"command": "pwd"}}
+    model = SessionModel()
+    model.load_history(history_with_a_subagent())
+    model.apply("tool.use", call, 1.0)
+    assert model.activity_of(model.agents["tA"]) == "checking Bash"
+
+    # A subagent the session itself reported as finished stays finished.
+    info = {"agent_id": "tA", "description": "look", "status": "stopped"}
+    model.apply("agents.update", {"agents": [info]}, 2.0)
+    model.apply("tool.use", {**call, "tool_use_id": "tD"}, 3.0)
+    assert model.agents["tA"].status == "stopped"
+
+    # The replayed result of the Agent call says more than the stored steps.
+    failed = SessionModel()
+    failed.load_history(history_with_a_subagent())
+    failed.apply("tool.result", {"tool_use_id": "tA", "is_error": True, "content": "no"})
+    assert failed.agents["tA"].status == "failed"
+
+
+def test_the_line_above_a_folded_transcript_counts_every_block_that_is_gone() -> None:
+    model = SessionModel()
+
+    def gone_after(total: int) -> str:
+        """Send user inputs until there were `total` of them; return the first line."""
+        for number in range(len(model.blocks), total):
+            model.apply("user.input", {"text": f"input {number}", "source": "user"})
+        line, oldest = model.blocks.kept[0], model.blocks.kept[1]
+        assert isinstance(line, JoinBlock) and isinstance(oldest, UserBlock)
+        gone = int(oldest.text.removeprefix("input "))
+        assert line.text.startswith(f"above: {gone} older blocks ")
+        return oldest.text
+
+    total = BLOCK_LIMIT + BLOCK_SLACK + 1
+    assert gone_after(total) == f"input {BLOCK_SLACK + 2}"
+    # The second fold also drops the line of the first, which stood for one input.
+    assert gone_after(total + BLOCK_SLACK + 1) == f"input {2 * BLOCK_SLACK + 3}"
+
+
+@pytest.mark.parametrize("reason", ["the user's pause", "a spectator's queue of diffs"])
+def test_a_step_held_without_an_open_decision_does_not_name_one(reason: str) -> None:
+    model = SessionModel()
+    model.apply("session.state", {"state": "running"}, 1.0)
+    call = {"tool_use_id": "t1", "name": "Bash", "input": {"command": "ls"}}
+    model.apply("tool.use", call, 1.0)
+    held = {"tool_use_id": "t1", "tool_name": "Bash", "held": True, "reason": reason}
+    model.apply("step.held", held, 2.0)
+    assert model.activity_of(model.agents[MAIN]) == "held"
+    question = {
+        "escalation_id": "q",
+        "agent_id": "a1",
+        "tool_use_id": "t2",
+        "tool_name": "AskUserQuestion",
+        "tool_input": {},
+        "reason": "",
+        "rendered": "",
+        "questions": [{"question": "Which?", "header": "", "options": []}],
+    }
+    model.apply("escalation.request", question, 3.0)
+    assert model.activity_of(model.agents[MAIN]) == "held", "a question holds no step"
+    decision = {**question, "escalation_id": "7", "tool_use_id": "t3", "tool_name": "Bash"}
+    decision |= {"tool_input": {"command": "rm x"}, "questions": []}
+    model.apply("escalation.request", decision, 4.0)
+    assert model.activity_of(model.agents[MAIN]) == "held by a decision"

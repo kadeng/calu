@@ -1,10 +1,13 @@
 """The folder part of the web interface's "new session" dialog (`calu.web.start`, D270).
 
 Works in a temporary projects directory; `git` is a fake that records its arguments and makes
-the folder a clone would make. Nothing else is touched, nothing is printed.
+the folder a clone would make, or a shell script where the test is about real processes.
+Nothing else is touched, nothing is printed.
 """
 
+import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -185,3 +188,99 @@ def test_a_conversation_is_described_in_one_line() -> None:
 def test_a_folder_with_a_nul_character_is_refused(tmp_path: Path) -> None:
     with pytest.raises(start.StartRefused, match="NUL"):
         start.folder(projects_dir(tmp_path), "shop\0x")
+
+
+def test_an_address_without_a_repository_name_needs_a_folder_name(tmp_path: Path) -> None:
+    """Such an address is refused instead of being dropped. With a folder name, git gets it."""
+    root = projects_dir(tmp_path)
+    cloned: list[str] = []
+
+    def git(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        cloned.append(command[-2])
+        Path(command[-1]).mkdir()
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    for url in ("https://github.com/kadeng/.git", "https://"):
+        with pytest.raises(start.StartRefused, match="give the new folder a name"):
+            start.prepare(root, "shop", "", url, git)
+    assert cloned == []
+    url = "https://github.com/kadeng/.git"
+    assert start.prepare(root, "shop", "mine", url, git) == root / "shop" / "mine"
+    assert cloned == [url]
+
+
+def test_a_clone_that_takes_too_long_leaves_no_folder_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git is killed and cannot clean up, so calu does, and the same clone can be tried again.
+    A folder that cannot be removed is named in the message."""
+    root = projects_dir(tmp_path)
+    url = "https://example.org/team/large.git"
+
+    def slow(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        objects = Path(command[-1]) / ".git" / "objects"
+        objects.mkdir(parents=True)
+        (objects / "tmp_pack").write_text("half")
+        raise subprocess.TimeoutExpired(command, start.CLONE_TIMEOUT_S)
+
+    for _ in range(2):
+        with pytest.raises(start.StartRefused, match=r"took longer than 300 s$"):
+            start.prepare(root, "shop", "", url, slow)
+        assert start.listing(root, "shop") == ["web"]
+
+    monkeypatch.setattr(start.shutil, "rmtree", lambda *args, **options: None)
+    with pytest.raises(start.StartRefused, match=r"remove the incomplete .*/shop/large before"):
+        start.prepare(root, "shop", "", url, slow)
+
+
+def git_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    """Put a shell script named `git` first on the PATH.
+
+    Args:
+        tmp_path: The test's directory; the script goes into its folder `bin`.
+        monkeypatch: Restores the PATH after the test.
+        body: The script's lines; `$target` is the folder to clone into.
+    """
+    script = tmp_path / "bin" / "git"
+    script.parent.mkdir()
+    script.write_text(f"#!/bin/sh\nfor target; do :; done\n{body}")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{script.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_a_clone_that_takes_too_long_is_stopped_with_the_processes_it_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child of git, like `git index-pack`, would make the removed folder again."""
+    root = projects_dir(tmp_path)
+    started = tmp_path / "started"
+    git_script(
+        tmp_path,
+        monkeypatch,
+        f"""(
+    for i in $(seq 200); do
+        mkdir -p "$target/.git/objects/pack"
+        echo "$i" >> "{started}"
+        sleep 0.05
+    done
+) &
+wait
+""",
+    )
+    monkeypatch.setattr(start, "CLONE_TIMEOUT_S", 1.0)
+    for _ in range(2):
+        started.unlink(missing_ok=True)
+        with pytest.raises(start.StartRefused, match=r"took longer than 1 s$"):
+            start.prepare(root, "shop", "", "https://example.org/team/large.git")
+        assert started.exists()
+        time.sleep(0.5)
+        assert start.listing(root, "shop") == ["web"]
+
+
+def test_a_failed_clone_gives_the_last_line_git_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real runner hands on git's exit code and its error output."""
+    git_script(tmp_path, monkeypatch, "echo Cloning... >&2\necho 'fatal: no' >&2\nexit 128\n")
+    with pytest.raises(start.StartRefused, match=r"^git clone failed: fatal: no$"):
+        start.prepare(projects_dir(tmp_path), "shop", "", "https://example.org/team/tool.git")
