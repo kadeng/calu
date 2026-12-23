@@ -352,7 +352,7 @@ async def follow(
     """Print a channel's newest messages, then every new one, until cancelled.
 
     A notification is a hint: after each one, and once when `LISTEN` is in force, the
-    channel's messages after the last printed one are read from the store. One read gives
+    channel's messages after the last one read are fetched from the store. One fetch gives
     at most the newest 500; older ones of a larger burst are skipped without a word. A
     direct message is printed only if the person sent or received it as the member the
     person was when the command started; a later join is not noticed.
@@ -361,7 +361,7 @@ async def follow(
         db: The connection for reading, with the user login.
         listening: A second connection in autocommit mode, used for `LISTEN` only.
         channel: The channel's name.
-        lines: How many of the newest messages to print first.
+        lines: How many of the newest messages to print first; 0 or less prints none.
         out: Called with each line to print.
         user: The person who reads; "" shows no direct message.
 
@@ -372,10 +372,11 @@ async def follow(
     store = DatabaseArcStore(db)
     mine = await _person_member(store, channel, user) if user else None
     viewer = mine.id if mine else None
-    last = 0
-    for message in await store.tail(channel, lines, viewer=viewer):
+    # The newest message is read even when none is asked for: the loop starts after it.
+    newest = await store.tail(channel, max(lines, 1), viewer=viewer)
+    last = newest[-1].id if newest else 0
+    for message in newest if lines > 0 else []:
         out(message_line(message))
-        last = message.id
     dirty = Dirty()
     notifier = Notifier(listening)
     notifier.on(ARC_MESSAGE, lambda _payload: dirty.set())
