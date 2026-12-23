@@ -4620,8 +4620,9 @@ Calu chooses the database in this order:
   change Calu's installation, the launcher, the credentials and checker keys in `/etc/calu`,
   and Claude Code's settings, sandbox and the project as that user sees them. It starts
   nothing and creates no directory. As root without `--user` it says that it looked at root's
-  own account. It also reports a bubblewrap that is installed but cannot create a sandbox (a
-  container without the right to create user namespaces).
+  own account. It also reports a bubblewrap that is installed but cannot create the sandbox that
+  Claude Code builds (a container without the right to create user namespaces, or without the
+  right to a new `/proc`).
 - **Stopping.** Ctrl-C and SIGTERM (`kill`, `docker stop`, a service manager) stop `calu run`
   and `calu serve` cleanly: Calu cancels the open escalations, sets the state in the sessions'
   database rows to "stopped" and removes the sessions' sockets.
@@ -4745,7 +4746,7 @@ one.
 - Without them, bubblewrap cannot create its namespaces or mount its own `/proc` in the
   container. The project then needs `claude.sandbox.enabled` off.
 - With them, `calu doctor` run as root in the container still says that bubblewrap cannot start
-  a sandbox. It tries the smallest sandbox as root, and Docker's dropped capabilities refuse
+  a sandbox. It tries Claude Code's sandbox as root, and Docker's dropped capabilities refuse
   that. As an unprivileged user the same sandbox starts.
 - Whether Claude Code's own sandbox starts when Claude Code runs as root in such a container has
   not been tested yet.
@@ -4867,6 +4868,15 @@ started with Docker's defaults has none. It has them when it was created with
 `--security-opt seccomp=unconfined`, on a host with AppArmor also
 `--security-opt apparmor=unconfined`. These options cannot be added to a container that exists.
 
+The sandbox also needs a `/proc` of its own. Docker covers parts of the container's `/proc`, and
+the kernel then refuses a new one: every Bash command of Claude fails with `bwrap: Can't mount
+proc on /newroot/proc`. A warning at the session's start and `calu doctor` say so. There are two
+ways out:
+
+- `--security-opt systempaths=unconfined` for a new container (`calu container create` sets it);
+- `calu config set claude.sandbox.weaker_nested_sandbox true` for one that exists. The commands
+  then see the container's `/proc` with its other processes.
+
 Ubuntu 23.10 and later can also restrict user namespaces in the host's kernel
 (`kernel.apparmor_restrict_unprivileged_userns`). The setting is on by default there and
 applies inside every container, with or without the two options: a user namespace can be
@@ -4886,7 +4896,8 @@ namespace in the container and map its uid in it, and says what it found:
 | has no usable user namespaces because of the host's restriction | names the two changes on the host, or switching the sandbox off. It does not offer bubblewrap |
 | has no user namespaces | only a new container changes that: create it again with the two options, or switch the sandbox off (`calu setup --no-sandbox`, or the setting `claude.sandbox.enabled` of the project). With everything as root it adds what then protects Calu |
 
-A session that finds the sandbox on and unable to start refuses to start and says why.
+A session that finds the sandbox on and no user namespaces refuses to start and says why. A
+sandbox that is only refused its own `/proc` does not stop the start: the session warns.
 
 ### A second database for tests
 

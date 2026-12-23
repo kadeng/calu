@@ -13,12 +13,14 @@ which the runner does not start a session at all
 import os
 import shutil
 import stat
+import subprocess
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import dotenv_values
 
+from calu import asuser
 from calu.codalu import binary as codalu_binary
 from calu.config import (
     KEYLESS_PREFIXES,
@@ -499,6 +501,67 @@ def missing_sandbox_tools() -> list[str]:
         The missing ones in the order of `SANDBOX_TOOLS`; [] when all are installed.
     """
     return [tool for tool in SANDBOX_TOOLS if shutil.which(tool) is None]
+
+
+SANDBOX_PROBE_TIMEOUT_S = 10.0
+"""Longest wait for the trial run of `sandbox_start_problem`."""
+
+OWN_PROC_REMEDY = (
+    "This is usual in a container. Create it with `--security-opt systempaths=unconfined`, or "
+    "set claude.sandbox.weaker_nested_sandbox to true (`calu config set "
+    "claude.sandbox.weaker_nested_sandbox true`): the commands then see the container's /proc, "
+    "with its other processes"
+)
+"""What helps where a sandbox starts, but not with a /proc of its own."""
+
+NAMESPACE_REMEDY = (
+    "A container needs the right to create user namespaces (`--security-opt "
+    "seccomp=unconfined`); a distribution that restricts them needs its setting for "
+    "bubblewrap. Or switch the sandbox off with `calu config set claude.sandbox.enabled "
+    "false`, at the cost of its protection"
+)
+"""What helps where bubblewrap can start no sandbox at all."""
+
+
+def sandbox_start_problem(weaker: bool) -> str:
+    """Say why the sandbox that Claude Code builds around a command cannot start here.
+
+    Claude Code itself tests only whether bubblewrap can create a user namespace
+    (`failIfUnavailable`). Its sandbox needs more: network and pid namespaces, a new `/dev`
+    and a new `/proc`. The kernel refuses the new `/proc` to an unprivileged user while parts
+    of the present one are covered, which is Docker's default. Then a session starts, and every
+    Bash command fails with "bwrap: Can't mount proc". The options here are those of Claude Code
+    2.1.319 (`enableWeakerNestedSandbox` replaces the new `/proc` by the present one).
+
+    Side effect: starts `true` in such a sandbox, for at most `SANDBOX_PROBE_TIMEOUT_S`
+    seconds, as the user the agent runs as.
+
+    Args:
+        weaker: `claude.sandbox.weaker_nested_sandbox`.
+
+    Returns:
+        What bubblewrap printed, on one line of at most 200 characters. "" if the sandbox
+        started, and if the trial could not be made (bubblewrap is missing or did not end).
+    """
+    argv = ["bwrap", "--new-session", "--die-with-parent", "--unshare-net"]
+    argv += ["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--unshare-user"]
+    argv += ["--bind", "/proc", "/proc"] if weaker else ["--proc", "/proc"]
+    try:
+        done = subprocess.run(  # fixed programs, no shell
+            [*argv, "--", "true"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=SANDBOX_PROBE_TIMEOUT_S,
+            check=False,
+            **asuser.child(),  # as the user calu works for; a no-op without --user
+        )
+    except OSError, subprocess.SubprocessError:
+        return ""
+    if done.returncode == 0:
+        return ""
+    said = " ".join((done.stderr or done.stdout).split())
+    return said[:200] or f"bubblewrap ended with exit code {done.returncode}"
 
 
 @dataclass(frozen=True)

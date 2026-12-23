@@ -1,5 +1,9 @@
 """Fixtures of the unit layer."""
 
+import os
+import shlex
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -43,6 +47,32 @@ def isolated_container_registry(tmp_path_factory: pytest.TempPathFactory, monkey
 
 
 @pytest.fixture
+def covered_proc(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Let bubblewrap run as in a container that covers parts of `/proc`, as Docker does.
+
+    The kernel gives an unprivileged user no new `/proc` there: `bwrap: Can't mount proc on
+    /newroot/proc: Operation not permitted`. The `bwrap` this puts first on the path starts
+    the real one inside a sandbox whose `/proc/kcore` is covered. Skips the test where
+    bubblewrap is missing or cannot run inside itself.
+
+    Returns:
+        The program that stands for `bwrap`.
+    """
+    real = shutil.which("bwrap")
+    if real is None:
+        pytest.skip("bubblewrap is not installed")
+    outer = [real, "--unshare-user", "--unshare-pid", "--dev-bind", "/", "/", "--proc", "/proc"]
+    outer += ["--ro-bind", "/dev/null", "/proc/kcore", "--", real]
+    if subprocess.run([*outer, "--ro-bind", "/", "/", "true"], check=False).returncode != 0:
+        pytest.skip("bubblewrap cannot run inside itself here")
+    program = tmp_path_factory.mktemp("bin") / "bwrap"
+    program.write_text(f'#!/bin/sh\nexec {shlex.join(outer)} "$@"\n', encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
+    return program
+
+
+@pytest.fixture
 def units_named(monkeypatch: pytest.MonkeyPatch) -> PythonOutline:
     """Name the units that an edit of a Python file touches, without codalu.
 
@@ -68,8 +98,6 @@ def usual_umask():
     Yields:
         Nothing.
     """
-    import os
-
     before = os.umask(0o022)
     try:
         yield

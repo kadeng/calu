@@ -14,11 +14,14 @@ from calu import asuser
 from calu.credentials import CredentialError, CredentialStore
 from calu.harness.adapters.claude.config import ClaudeConfig, PermissionMode
 from calu.preflight import (
+    NAMESPACE_REMEDY,
+    OWN_PROC_REMEDY,
     SANDBOX_ENTRY_REMEDY,
     SANDBOX_PACKAGES,
     SANDBOX_TOOLS,
     missing_sandbox_tools,
     password_commands,
+    sandbox_start_problem,
 )
 
 if TYPE_CHECKING:
@@ -38,13 +41,17 @@ def claude_home() -> Path:
 def sandbox_warnings(config: Config) -> list[str]:
     """Report missing prerequisites of Claude Code's sandbox (agent/records/PLAN.md D15).
 
+    Side effects: those of `sandbox_start_problem`, once or twice, when the sandbox is on and
+    its programs are installed.
+
     Args:
         config: The session configuration.
 
     Returns:
-        One warning if the sandbox is off, or one warning naming every missing program, or an
-        empty list if all programs are present. With `sandbox.fail_if_unavailable` the
-        warning says that Claude Code will refuse to start.
+        One warning if the sandbox is off, one warning naming every missing program, or one
+        warning that the sandbox cannot start here, with what bubblewrap said and what helps.
+        An empty list if none of these holds. With `sandbox.fail_if_unavailable` the
+        warning about missing programs says that Claude Code will refuse to start.
     """
     sandbox = config.claude.sandbox
     if not sandbox.enabled:
@@ -55,7 +62,14 @@ def sandbox_warnings(config: Config) -> list[str]:
         ]
     missing = missing_sandbox_tools()
     if not missing:
-        return []
+        problem = sandbox_start_problem(sandbox.weaker_nested_sandbox)
+        if not problem:
+            return []
+        own_proc = not sandbox.weaker_nested_sandbox and not sandbox_start_problem(weaker=True)
+        return [
+            f"Claude Code's sandbox cannot start here ({problem}), so every Bash command of "
+            f"Claude fails. {OWN_PROC_REMEDY if own_proc else NAMESPACE_REMEDY}."
+        ]
     consequence = (
         "Claude Code refuses to start without a working sandbox (sandbox.fail_if_unavailable)."
         if sandbox.fail_if_unavailable

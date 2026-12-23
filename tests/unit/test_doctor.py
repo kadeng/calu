@@ -638,16 +638,37 @@ def test_bubblewrap_that_cannot_create_a_namespace_is_reported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """In a plain container `bwrap` is on PATH and every sandboxed command fails."""
-    monkeypatch.setattr(doctor.shutil, "which", lambda tool: f"/usr/bin/{tool}")
-    answers = [
-        subprocess.CompletedProcess([], 1, "", "bwrap: Creating new namespace failed\n"),
-        subprocess.CompletedProcess([], 0, "", ""),
-    ]
-    monkeypatch.setattr(doctor.subprocess, "run", lambda *args, **kwargs: answers.pop(0))
+    code = 1
+
+    def run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        said = "bwrap: Creating new namespace failed\n" if code else ""
+        return subprocess.CompletedProcess([], code, "", said)
+
+    monkeypatch.setattr(doctor.subprocess, "run", run)
     (failed,) = doctor.namespace_findings()
     assert not failed.ok and not failed.essential
-    assert "Creating new namespace failed" in failed.detail
+    assert failed.name == "sandbox start" and "Creating new namespace failed" in failed.detail
+    code = 0
     assert doctor.namespace_findings() == []
+
+
+def test_a_sandbox_that_gets_no_proc_of_its_own_is_reported(
+    covered_proc: Path, store: CredentialStore
+) -> None:
+    """Stabilization run: `calu doctor` said "ok bwrap" and "ready" in a container in which
+    every Bash command of Claude failed with "bwrap: Can't mount proc". The smallest sandbox
+    starts there; the one Claude Code builds does not."""
+    small = subprocess.run(["bwrap", "--ro-bind", "/", "/", "true"], check=False)
+    assert small.returncode == 0, "what the check tried before"
+    (failed,) = doctor.namespace_findings()
+    assert (failed.name, failed.ok) == ("sandbox /proc", False)
+    assert "Can't mount proc" in failed.detail
+    assert "claude.sandbox.weaker_nested_sandbox true" in failed.advice
+    assert "systempaths=unconfined" in failed.advice
+    assert "everything in place" not in doctor.report([failed])
+    # The sandbox runs with that setting, so nothing says that Claude can reach the logins.
+    store.save(logins.USER, "postgresql://calu_admin@localhost/calu", None)
+    assert doctor.self_approval_findings(store) == []
 
 
 def test_the_user_side_of_a_root_calu_is_reported_without_creating_anything(

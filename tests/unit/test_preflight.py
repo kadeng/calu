@@ -104,7 +104,56 @@ def test_missing_sandbox_tools_are_reported(monkeypatch):
     (warning,) = claude_preflight.sandbox_warnings(Config())
     assert "bwrap and socat" in warning and "refuses to start" in warning
     monkeypatch.setattr(preflight.shutil, "which", lambda name: f"/usr/bin/{name}")
+    bubblewrap_says(monkeypatch, "")
     assert claude_preflight.sandbox_warnings(Config()) == []
+
+
+def bubblewrap_says(monkeypatch: pytest.MonkeyPatch, error: str) -> None:
+    """Let every trial run of bubblewrap fail with a message, or work.
+
+    Args:
+        monkeypatch: Replaces `subprocess.run` for the test.
+        error: What bubblewrap prints; "" lets it work.
+    """
+    done = subprocess.CompletedProcess([], 1 if error else 0, "", error)
+    monkeypatch.setattr(preflight.subprocess, "run", lambda *args, **kwargs: done)
+
+
+def test_a_sandbox_without_a_proc_of_its_own_is_warned_about_at_the_start(covered_proc: Path):
+    """Stabilization run: sessions started without a word in a container in which every Bash
+    command failed with "bwrap: Can't mount proc". The weaker sandbox works there."""
+    if preflight.missing_sandbox_tools():
+        pytest.skip("socat is not installed")
+    (warning,) = claude_preflight.sandbox_warnings(Config())
+    assert "sandbox cannot start here (bwrap: Can't mount proc" in warning
+    assert "every Bash command of Claude fails" in warning
+    assert "weaker_nested_sandbox true" in warning and "systempaths=unconfined" in warning
+    assert warning in preflight.warnings(Config(), {})
+    weaker = Config(claude=ClaudeConfig(sandbox=SandboxConfig(weaker_nested_sandbox=True)))
+    assert claude_preflight.sandbox_warnings(weaker) == []
+
+
+@pytest.mark.parametrize("weaker", [False, True])
+def test_a_sandbox_without_user_namespaces_is_warned_about_at_the_start(
+    monkeypatch: pytest.MonkeyPatch, weaker: bool
+):
+    """Where no sandbox can start, the weaker one is no way out and is not recommended."""
+    monkeypatch.setattr(preflight.shutil, "which", lambda name: f"/usr/bin/{name}")
+    bubblewrap_says(monkeypatch, "bwrap: No permissions to create new namespace\n")
+    config = Config(claude=ClaudeConfig(sandbox=SandboxConfig(weaker_nested_sandbox=weaker)))
+    (warning,) = claude_preflight.sandbox_warnings(config)
+    assert "No permissions to create new namespace" in warning
+    assert "seccomp=unconfined" in warning and "weaker_nested_sandbox" not in warning
+
+
+def test_a_trial_of_the_sandbox_that_cannot_be_made_is_no_problem(monkeypatch):
+    """A missing program has a warning of its own, and a machine that is slow has none."""
+
+    def fails(*args: object, **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("bwrap", 1)
+
+    monkeypatch.setattr(preflight.subprocess, "run", fails)
+    assert preflight.sandbox_start_problem(weaker=False) == ""
 
 
 def test_a_temporary_directory_too_long_for_the_sandbox_sockets_is_reported(monkeypatch):
