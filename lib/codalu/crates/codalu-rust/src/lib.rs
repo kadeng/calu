@@ -19,7 +19,7 @@
 mod attributes;
 mod pyo3;
 
-use codalu_core::{Access, Facts, ImplBlock, Scope, SiteKind, Unit, join};
+use codalu_core::{Access, Facts, ImplBlock, LocalKind, Scope, SiteKind, Unit, join};
 use proc_macro2::{Span, TokenTree};
 use std::collections::BTreeMap;
 use syn::{
@@ -1709,7 +1709,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let origin = self.f.scope_name(prev).to_owned();
         self.visit_expr(&x.expr);
         let parent = self.f.scope_name(prev).to_owned();
-        self.scope = self.f.local_scope(&parent);
+        self.scope = self.f.local_scope(&parent, "let", LocalKind::Block);
         let value = format!("={origin}\0{}", self.value(&x.expr));
         self.bind_pattern(&x.pat, &value);
     }
@@ -1724,12 +1724,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_expr(&x.cond);
         let cond_scope = self.scope;
         let then_parent = self.f.scope_name(cond_scope).to_owned();
-        self.scope = self.f.local_scope(&then_parent);
+        self.scope = self.f.local_scope(&then_parent, "then", LocalKind::Block);
         self.visit_block(&x.then_branch);
         self.scope = old;
         if let Some((_, else_branch)) = &x.else_branch {
             let else_parent = self.f.scope_name(old).to_owned();
-            self.scope = self.f.local_scope(&else_parent);
+            self.scope = self.f.local_scope(&else_parent, "else", LocalKind::Block);
             self.visit_expr(else_branch);
             self.scope = old;
         }
@@ -1744,7 +1744,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_expr(&x.cond);
         let cond_scope = self.scope;
         let body_parent = self.f.scope_name(cond_scope).to_owned();
-        self.scope = self.f.local_scope(&body_parent);
+        self.scope = self.f.local_scope(&body_parent, "while", LocalKind::Block);
         self.visit_block(&x.body);
         self.scope = old;
     }
@@ -1755,7 +1755,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Infinite `loop { ... }` expression.
     fn visit_expr_loop(&mut self, x: &ast::ExprLoop) {
         let old = self.scope;
-        self.scope = self.f.local_scope(&self.name(""));
+        self.scope = self.f.local_scope(&self.name(""), "loop", LocalKind::Block);
         self.visit_block(&x.body);
         self.scope = old;
     }
@@ -1769,7 +1769,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Block expression, optionally labeled.
     fn visit_expr_block(&mut self, x: &ast::ExprBlock) {
         let old = self.scope;
-        self.scope = self.f.local_scope(&self.name(""));
+        self.scope = self
+            .f
+            .local_scope(&self.name(""), "block", LocalKind::Block);
         self.visit_block(&x.block);
         self.scope = old;
     }
@@ -1785,7 +1787,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         let origin = self.f.scope_name(old).to_owned();
         let value = format!("={origin}\0{}", self.value(&x.expr));
         for arm in &x.arms {
-            self.scope = self.f.local_scope(&origin);
+            self.scope = self.f.local_scope(&origin, "arm", LocalKind::Block);
             self.bind_pattern(&arm.pat, &value);
             if let Some((_, guard)) = &arm.guard {
                 self.visit_expr(guard);
@@ -1805,7 +1807,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.visit_expr(&x.expr);
         let old = self.scope;
         let origin = self.f.scope_name(old).to_owned();
-        self.scope = self.f.local_scope(&origin);
+        self.scope = self.f.local_scope(&origin, "for", LocalKind::Block);
         self.bind_pattern(&x.pat, &format!("={origin}\0{}#iter", self.value(&x.expr)));
         self.visit_block(&x.body);
         self.scope = old;
@@ -1819,7 +1821,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// - `x`: Closure expression (`|args| body`).
     fn visit_expr_closure(&mut self, x: &ast::ExprClosure) {
         let old = self.scope;
-        self.scope = self.f.local_scope(&self.name(""));
+        self.scope = self
+            .f
+            .local_scope(&self.name(""), "closure", LocalKind::Function);
         for pat in &x.inputs {
             self.bind_pattern(pat, "?");
         }

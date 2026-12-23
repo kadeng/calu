@@ -671,6 +671,27 @@ pub enum Scope {
     Local(u32),
 }
 
+/// What a local scope belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    /// The body of an anonymous function: a lambda, an arrow function, a closure. A name declared
+    /// anywhere inside is not visible outside.
+    Function,
+    /// Everything else, such as a block, a loop, a `match` arm or an anonymous class. In
+    /// JavaScript outside strict mode a function declared in a block is visible after it.
+    Block,
+}
+
+/// A lexical scope that is no reviewable [`Unit`].
+#[derive(Debug)]
+pub struct LocalScope {
+    /// File-local name, unique in the file: the name of the scope around it and
+    /// `<local@LABEL>` ([`Facts::local_scope`]).
+    pub name: String,
+    /// What it belongs to.
+    pub kind: LocalKind,
+}
+
 /// Syntactic namespace constraint on the qualifier before a member name.
 ///
 /// Languages like Rust separate `mod::item` paths from `value.method()` calls in syntax;
@@ -858,8 +879,11 @@ pub struct Facts {
     /// All candidate use sites in source extraction order, including implicit operations,
     /// typed assignments/returns, and parse-failure text fallbacks.
     pub sites: Vec<Site>,
-    /// Synthetic names for non-unit expression scopes (e.g. lambdas), indexed by [`Scope::Local`].
-    pub local_scopes: Vec<String>,
+    /// Non-unit scopes (a lambda, a block with its own names), indexed by [`Scope::Local`].
+    pub local_scopes: Vec<LocalScope>,
+    /// How many local scopes have a name so far, for [`Facts::local_scope`] to keep names apart.
+    /// Emptied by [`Facts::finish`].
+    scope_names: std::collections::HashMap<String, u32>,
     /// Scoped imported name to its raw destination before linking. An empty destination
     /// marks an ambiguous binding whose candidates live in `alternatives`; `"*"` marks a
     /// wildcard import.
@@ -968,7 +992,7 @@ impl Facts {
     /// Units must be in nesting pre-order with the module at index 0. Overlapping or
     /// out-of-bounds child spans are skipped; unit offsets past `text.len()` panic. An empty
     /// `units` table is accepted and gets no hashes. Also calls `shrink_to_fit()` on `sites`
-    /// and `units`.
+    /// and `units`, and empties `scope_names`, so no local scope may be added afterwards.
     ///
     /// Args:
     /// - `text`: Original UTF-8 source buffer from which all unit byte spans were taken.
@@ -1008,6 +1032,7 @@ impl Facts {
         // left by the last growth of the two largest per-file arrays.
         self.sites.shrink_to_fit();
         self.units.shrink_to_fit();
+        self.scope_names = Default::default();
         self
     }
 
@@ -1184,21 +1209,45 @@ impl Facts {
             qualifier: None,
         });
     }
-    /// Allocate a nested expression scope (such as a lambda) without creating a review unit.
+    /// Allocate a nested scope (such as a lambda) without creating a review unit.
     ///
-    /// Scopes are numbered sequentially in syntax order (`<local@0>`, `<local@1>`, ...)
-    /// rather than by byte offset, so unrelated whitespace edits do not rename local scopes
-    /// and invalidate cached binding tables.
+    /// The scope is named after its `label`: `<local@map>`, and `<local@map~2>` for the second
+    /// one with that label in the same scope. The names of the units inside begin with it, and a
+    /// reviewer compares two versions of a file unit by unit, by name. So a scope must keep its
+    /// name when unrelated code is added before it. A number that counts the scopes of the file
+    /// does not: one more callback at the top of a test file would rename every function that is
+    /// local to a later one. With a label only a sibling with the same label can do that.
     ///
     /// Args:
     /// - `parent`: Enclosing file-local lexical scope name.
+    /// - `label`: What the scope is, as specific as the code itself says it: the function a
+    ///   callback is passed to and the title given with it, or else the kind of syntax. Characters
+    ///   other than ASCII letters, digits, `_`, `$` and `-` are left out, because names are split
+    ///   at dots, brackets and `#`.
+    /// - `kind`: Whether the scope is a function's.
     ///
     /// Returns:
     /// [`Scope::Local`] handle valid for this `Facts` instance.
-    pub fn local_scope(&mut self, parent: &str) -> Scope {
+    pub fn local_scope(&mut self, parent: &str, label: &str, kind: LocalKind) -> Scope {
         let index = self.local_scopes.len();
-        self.local_scopes
-            .push(join(parent, &format!("<local@{index}>")));
+        let label: String = label
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .collect();
+        let count = self
+            .scope_names
+            .entry(join(parent, &format!("<local@{label}>")))
+            .or_default();
+        *count += 1;
+        let number = if *count > 1 {
+            format!("~{count}")
+        } else {
+            String::new()
+        };
+        self.local_scopes.push(LocalScope {
+            name: join(parent, &format!("<local@{label}{number}>")),
+            kind,
+        });
         Scope::Local(index as u32)
     }
 
@@ -1212,7 +1261,7 @@ impl Facts {
     pub fn scope_name(&self, scope: Scope) -> &str {
         match scope {
             Scope::Unit(i) => &self.units[i as usize].name,
-            Scope::Local(i) => &self.local_scopes[i as usize],
+            Scope::Local(i) => &self.local_scopes[i as usize].name,
         }
     }
 

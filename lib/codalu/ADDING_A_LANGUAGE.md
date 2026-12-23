@@ -315,7 +315,10 @@ Keep method references distinct from calls — passing `writer.save` to a
 scheduler can still execute it later, so record the reference where it's
 selected. Give lambdas and arrow functions their own lookup scope via
 `Facts::local_scope` so a parameter named `save` can't accidentally resolve to
-an imported function. If your language separates type/module paths from method
+an imported function. Its label ends up in the name of every unit inside, so take
+it from what the code says about the function (the call it is passed to, the title
+of a test) and never from its position: a label that changes when other code is
+added makes unchanged units count as new. If your language separates type/module paths from method
 calls (like Rust's `id::pack()` vs. `id.pack()`), mark sites with
 `Access::Path` and `Access::Method`.
 

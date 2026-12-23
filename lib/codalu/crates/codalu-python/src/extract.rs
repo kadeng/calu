@@ -16,7 +16,9 @@
 //! raw source spellings rather than resolved here, because their destinations
 //! depend on the rest of the checkout and can change across snapshots.
 
-use codalu_core::{CallShape, ConstructorField, Facts, LintKind, Scope, SiteKind, Unit, join};
+use codalu_core::{
+    CallShape, ConstructorField, Facts, LintKind, LocalKind, Scope, SiteKind, Unit, join,
+};
 use ruff_python_ast::{
     self as ast, Expr, ExprContext, Pattern, Stmt,
     visitor::{self, Visitor},
@@ -2256,7 +2258,9 @@ impl<'a> Visitor<'a> for Collector<'_> {
         match e {
             Expr::ListComp(_) | Expr::SetComp(_) | Expr::DictComp(_) | Expr::Generator(_) => {
                 let prefix = self.name("");
-                let comp_scope = self.f.local_scope(&prefix);
+                let comp_scope = self
+                    .f
+                    .local_scope(&prefix, "comprehension", LocalKind::Block);
                 self.local_stack.push((comp_scope, true));
                 visitor::walk_expr(self, e);
                 self.local_stack.pop();
@@ -2277,7 +2281,9 @@ impl<'a> Visitor<'a> for Collector<'_> {
                         }
                     }
                 }
-                let lambda_scope = self.f.local_scope(&outer_scope);
+                let lambda_scope = self
+                    .f
+                    .local_scope(&outer_scope, "lambda", LocalKind::Function);
                 self.local_stack.push((lambda_scope, false));
                 if let Some(params) = &lambda.parameters {
                     for p in params.iter() {
