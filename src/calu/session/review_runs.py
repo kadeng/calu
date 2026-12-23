@@ -57,7 +57,7 @@ from calu.session import (
 )
 from calu.session.shared import CheckoutReviews, ReviewRun, SessionError, log
 from calu.unit_ledger import UnitChange, UnitPlan
-from calu.unit_texts import TOP, own_texts, variants
+from calu.unit_texts import NUMBERED, TOP, own_texts, variants
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -1731,8 +1731,9 @@ async def _follow_unit(
     unit = plan.now.get(change.name)
     if change.promise_changed and unit is not None and unit.parent not in (None, TOP):
         extra.append((plan.path, unit.parent))
-    # A second unit of one name in a file is `name#2`; code refers to it by the name.
-    name = change.name.partition("#")[0]
+    # A second unit of one name in a file is `name#2`; code refers to it by the name. The `#`
+    # of a private method of JavaScript, `Basket.#sum`, is part of its name.
+    name = NUMBERED.sub("", change.name)
     cause = ContractChange(plan.path, name, 0, change.before or name, change.now)
     await _contract_read_from(session, cause.cause, plan.path, read_from)
     return await dependents._judge_dependents(

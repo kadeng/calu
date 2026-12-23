@@ -32,7 +32,7 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 
-from calu.unit_texts import ABOVE_STARTS, NAME, TOP, UnitText, differing
+from calu.unit_texts import ABOVE_STARTS, NAME, NUMBERED, TOP, UnitText, differing
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 """A name in code, for the choice of the changed units a contract question shows: at least
@@ -476,10 +476,11 @@ def _last_name(cause: str) -> str:
         cause: The unit, as "path:dotted.name".
 
     Returns:
-        The last part of its name, without the number of a second definition. For a file's
-        top level, whose name is empty, "".
+        The last part of its name, without the number of a second definition and without the
+        `#` of a private method of JavaScript, which `WORD` does not hold. For a file's top
+        level, whose name is empty, "".
     """
-    return cause.rpartition(":")[2].rpartition(".")[2].partition("#")[0]
+    return NUMBERED.sub("", cause.rpartition(":")[2]).rpartition(".")[2].lstrip("#")
 
 
 def fingerprint(text: str) -> str:
