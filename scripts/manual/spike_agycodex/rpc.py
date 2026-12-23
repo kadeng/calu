@@ -100,6 +100,8 @@ class Peer:
                 self._keep(self.on_notification(msg["method"], msg.get("params")))
             elif "id" in msg and msg["id"] in self.pending:
                 future = self.pending.pop(msg["id"])
+                if future.done():  # `request` gave up waiting; this answer came too late
+                    continue
                 if "error" in msg:
                     future.set_exception(RuntimeError(json.dumps(msg["error"])))
                 else:

@@ -42,7 +42,8 @@
 #                       refuses to replace a command its receipt does not name.
 #                       Root owns it, and only root can write to it; `calu ... --sudo` checks
 #                       this before it runs calu as root. As a user it goes where uv puts tools
-#                       (the command into ~/.local/bin).
+#                       (the command into ~/.local/bin, unless UV_TOOL_BIN_DIR, XDG_BIN_HOME
+#                       or XDG_DATA_HOME moves it).
 #   4a. record_source   writes the source and the ref into calu's own tool environment
 #                       (the file calu-install-source there: `source=URL`, `ref=REF`), so that
 #                       `calu upgrade` (`sudo calu upgrade` for root's) runs this script again
@@ -670,11 +671,30 @@ offer_harnesses() {
     } 3<"$TTY_IN" 4>"$TTY_OUT"
 }
 
+# Prints the directory `install_calu` put the calu command into: ROOT_BIN as root, else the one
+# uv names, which follows UV_TOOL_BIN_DIR, XDG_BIN_HOME and XDG_DATA_HOME. uv's answer can be
+# relative or contain `..` (`$XDG_DATA_HOME/../bin`), so it is printed resolved.
+command_dir() {
+    if is_root; then echo "$ROOT_BIN"; else realpath -m -- "$("$UV" tool dir --bin)"; fi
+}
+
+# Whether the existing directory $1 is on the PATH, under this or another spelling (a link, `..`,
+# a trailing slash).
+on_path() {
+    local entry entries
+    IFS=: read -ra entries <<<"$PATH"
+    for entry in "${entries[@]}"; do
+        if [ "$entry" -ef "$1" ]; then return 0; fi
+    done
+    return 1
+}
+
 # Step 6. Prints the installed version and the next steps. Fails when the installed calu is
 # missing.
 say_next() {
-    local calu_cmd
-    if is_root; then calu_cmd="$ROOT_BIN/calu"; else calu_cmd="$HOME/.local/bin/calu"; fi
+    local bin_dir calu_cmd
+    bin_dir="$(command_dir)"
+    calu_cmd="$bin_dir/calu"
     [ -x "$calu_cmd" ] || fail "calu was installed, but $calu_cmd is missing"
     say "done: $("$calu_cmd" --version 2>/dev/null || echo calu)"
     if is_root; then
@@ -687,10 +707,8 @@ Next steps (as your own user, not as root):
 `sudo calu upgrade` updates calu from the same repository and branch; `sudo calu uninstall` removes it.
 EOF
     else
-        case ":$PATH:" in
-            *":$HOME/.local/bin:"*) ;;
-            *) say "add ~/.local/bin to your PATH (e.g. in ~/.bashrc) to run calu by name" ;;
-        esac
+        on_path "$bin_dir" \
+            || say "add $bin_dir to your PATH (e.g. in ~/.bashrc) to run calu by name"
         cat >&2 <<'EOF'
 
 Next steps:
@@ -706,10 +724,11 @@ EOF
 # set or there is no terminal.
 offer_setup() {
     local calu_cmd how rights answer
+    calu_cmd="$(command_dir)/calu"
     if is_root; then
-        calu_cmd="$ROOT_BIN/calu" how="sudo calu setup" rights="as root, like this script"
+        how="sudo calu setup" rights="as root, like this script"
     else
-        calu_cmd="$HOME/.local/bin/calu" how="calu setup" rights="as $(id -un), like this script"
+        how="calu setup" rights="as $(id -un), like this script"
     fi
     if [ -n "${CALU_INSTALL_NONINTERACTIVE:-}" ]; then
         say "CALU_INSTALL_NONINTERACTIVE is set: not offering \`$how\`; run it yourself"

@@ -230,7 +230,8 @@ report)
     cd "${WT_PROJECT:-$P}"
     echo "== git worktree list"; git worktree list
     echo "== branches"; git branch -a
-    echo "== files"; find "$P" "$HOME/work/wt-outside" -name 'note_*' -o -name 'mod_*' 2>/dev/null
+    # `find` fails while ~/work/wt-outside does not exist: `setup` deletes it, run 1 makes it.
+    echo "== files"; find "$P" "$HOME/work/wt-outside" -name 'note_*' -o -name 'mod_*' 2>/dev/null || true
     for f in "$LOG"/*.jsonl; do
         echo "== $f"
         jq -c '{e: .hook_event_name, cwd, agent: .agent_id, tool: .tool_name,

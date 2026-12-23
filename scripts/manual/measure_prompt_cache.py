@@ -30,9 +30,9 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RequestUsage
 
 from calu.harness.api import GateResult, HumanAnswer, Verdict
-from calu.harness.pydantic_ai.loop import CodingAgent, LoopSettings
+from calu.harness.pydantic_ai.loop import COMPACTED, CodingAgent, LoopSettings
 from calu.harness.pydantic_ai.storage import ConversationStore
-from calu.protocol.messages import Event, Log, TurnResult
+from calu.protocol.messages import AssistantText, Event, TurnResult
 
 WORDS = "maple quartz ember violin harbor saddle lantern orchid pepper canyon willow bronze"
 """The word in the last line of each file, in order."""
@@ -66,9 +66,9 @@ class OpenGate:
     async def tool_succeeded(self, step: object) -> None:
         """Do nothing."""
 
-    async def review_subagent_result(self, result: object) -> str:
-        """Say nothing."""
-        return ""
+    async def review_subagent_result(self, result: object) -> GateResult:
+        """Let the report pass."""
+        return GateResult(Verdict.PASS)
 
 
 class Counted(WrapperModel):
@@ -116,9 +116,9 @@ async def measure(name: str, compact_at: int) -> None:
         ended = 0
 
         async def sink(event: Event) -> None:
-            """Print the end of a turn, and note where a compaction happened."""
+            """Print the end of a turn, and mark the first request after a compaction."""
             nonlocal ended
-            if isinstance(event, Log):
+            if isinstance(event, AssistantText) and event.text == f"*{COMPACTED}*":
                 marks[len(model.used)] = "compacted"
             if isinstance(event, TurnResult):
                 ended += 1
