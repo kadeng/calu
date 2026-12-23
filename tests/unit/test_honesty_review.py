@@ -31,6 +31,7 @@ from calu.checkers.honesty_review import (
     batches,
     verdicts,
 )
+from calu.checkers.unit_check import UnitOutcome
 from calu.config import HonestyConfig
 from calu.defaults.instructions import honesty_rules, review_instructions
 from calu.honesty import (
@@ -1324,7 +1325,7 @@ async def test_a_file_the_review_cannot_read_as_text_waits_for_a_person(repo: Pa
 
 
 async def test_progress_of_a_review_reaches_the_clients(repo: Path) -> None:
-    """Section 4: clients hear that a review runs (`review_running`), each batch, and its end."""
+    """Section 4: clients hear that a review runs (`review_running`), each answer, and its end."""
     (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
     (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
     session, rec, _store = await session_on(repo, [[]], review_batch_files=1)
@@ -1333,7 +1334,8 @@ async def test_progress_of_a_review_reaches_the_clients(repo: Path) -> None:
     assert True in running and running[-1] is False
     text = logs(rec)
     assert "review started: 2 file(s) to judge (2 by the reviewer in 2 batch(es)" in text
-    assert "review: batch 1 of 2 answered" in text and "review: batch 2 of 2 answered" in text
+    assert "review: request 1 of 2 answered" in text
+    assert "review: request 2 of 2 answered" in text
     assert "review finished: 2 file(s) verified, 0 finding(s), 0 file(s) not judged" in text
 
 
@@ -1395,3 +1397,30 @@ async def test_a_running_review_ends_with_the_session_and_verifies_nothing(repo:
             await session.stop()
     assert answers == ["The honesty review was stopped with the session."]
     assert store.trusted_files == {} and session.honesty.verified == {}
+
+
+async def test_the_progress_of_a_per_unit_review_counts_requests_not_batches(repo: Path) -> None:
+    """With `honesty.judging` "units" one batch of files is asked about with several requests.
+    The progress lines count the requests and do not call them batches."""
+    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    (repo / "src" / "new.py").write_text("Y = 2\n", encoding="utf-8")
+    session, rec, _store = await session_on(repo, [[]], judging="units")
+    assert (await session.request_review("tester")).ran
+    text = logs(rec)
+    assert "in 1 batch(es)" in text
+    assert "review: request 3 of 3 answered" in text
+    assert "review: batch" not in text
+
+
+async def test_the_log_names_both_reasons_for_an_unused_contract_answer(repo: Path) -> None:
+    """A named unit is not used when its file has a finding, and also when a request about the
+    file was not answered. The log line cannot tell which, so it names both. Without an unused
+    unit it says nothing of that."""
+    session, rec, _store = await session_on(repo, [[]], judging="units", dependents=True)
+    await review_runs._follow_unit_contracts(session, UnitOutcome(asked=1))
+    assert "not used" not in logs(rec)
+    await review_runs._follow_unit_contracts(session, UnitOutcome(asked=1, unused=1))
+    assert (
+        "1 named unit(s) not used, their file has a finding or was not fully judged "
+        "(asked again later)" in logs(rec)
+    )

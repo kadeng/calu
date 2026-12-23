@@ -143,14 +143,16 @@ async def user_edit(
 
     Args:
         session: The session.
-        paths: The files, relative to the workspace, with "/" separators. May be empty.
+        paths: The files, relative to the workspace, with "/" separators. The list may be
+            empty.
         client: The client's name, for the log.
 
     Returns:
         The directories of the session's own output inside the workspace.
 
     Raises:
-        SessionError: If a path is absolute or has a `..` segment.
+        SessionError: If a path is empty or absolute, or has a `..` segment or a NUL
+            character.
     """
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/") or "\x00" in path:
@@ -180,7 +182,8 @@ async def human_diff(
     - `human_diffs.enabled`: the diff is recorded, if git tracks the file in its checkout.
       It is written as it is, without redaction (`calu.human_diffs.record`).
     - `honesty.check_human_edits` (with `honesty.mode` not "off"): the save is checked for
-      honesty in the background. With `honesty.judging` "edits" that is a check of
+      honesty in the background, unless `auto_escalate.unchecked` is on, because no
+      checker runs at that level. With `honesty.judging` "edits" that is a check of
       this one save (`_check_written`), and this call does not wait for it. With
       "units" the save makes a review of the changed files of its checkout due
       (`_note_change`). The checkout enters the honesty scope (`_used_checkouts`). This
@@ -208,11 +211,14 @@ async def human_diff(
         client: The client's name, written into the block.
 
     Returns:
-        Whether the session wants to hear of saves (one of the two settings is on),
-        whether a diff was written, the file, and the reason when none was.
+        Whether the session wants to hear of saves (one of the two settings is on; the
+        unchecked level changes nothing about that, so an editor goes on reporting saves
+        and they are checked again as soon as the level is left), whether a diff was
+        written, the file, and the reason when none was.
 
     Raises:
-        SessionError: If `path` is absolute, empty or has a `..` segment.
+        SessionError: If `path` is empty or absolute, or has a `..` segment or a NUL
+            character.
     """
     cfg = session.config.human_diffs
     if not path or path.startswith("/") or ".." in path.split("/") or "\x00" in path:
@@ -227,8 +233,9 @@ async def human_diff(
     if saved_now is not None:
         session._run_state.writes.user_saved(*saved_now)
     honesty = session.config.honesty
-    checked = honesty.mode != "off" and honesty.check_human_edits
-    if not cfg.enabled and not checked:
+    wanted = honesty.mode != "off" and honesty.check_human_edits
+    checked = wanted and not session.config.auto_escalate.unchecked
+    if not cfg.enabled and not wanted:
         return HumanDiffAddResult(enabled=False, reason="off")
     own = [cfg.directory, *([session._trace_dir] if session._trace_dir else [])]
     if any(path == mine or path.startswith(mine + "/") for mine in own):
@@ -249,8 +256,9 @@ async def human_diff(
         else:
             events._spawn(session, partial(_check_written, session), path, before, after)
     if not cfg.enabled:
+        check = "checked" if checked else "not checked"
         return HumanDiffAddResult(
-            enabled=True, reason="human_diffs.enabled is off; the save is checked for honesty"
+            enabled=True, reason=f"human_diffs.enabled is off; the save is {check} for honesty"
         )
     file = session.workspace / path
     if not await anyio.to_thread.run_sync(human_diffs.is_tracked, file):

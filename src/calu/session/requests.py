@@ -1114,19 +1114,20 @@ async def _release_held(session: Session) -> None:
     """Write the next held message to Claude Code once a turn has ended (D283).
 
     The messages the user chose to send at once (`RunState.send_now`) are written, in
-    queue order. If there are none, the oldest held message alone is written. The rest
-    stay held and can still be sent at once or retracted. So no message waits in Claude
-    Code's own queue ahead of one that is sent at once later.
+    queue order. If there are none, or none of them could be written, the oldest other
+    held message alone is written. The rest stay held and can still be sent at once or
+    retracted. So no message waits in Claude Code's own queue ahead of one that is sent at
+    once later.
 
     A written message goes as a "later" message and starts the next turn. It stays in
     the queue, no longer held, until Claude takes it in. Does nothing without held
     messages or without a running session. A failed write is reported as a `log` error
     and the message is dropped from the queue. The next held message is then written in
-    its place, unless the user had chosen messages to send at once: then the others stay
-    held.
+    its place, unless a message the user chose to send at once was written: then the
+    others stay held.
 
     Side effects: writes to the runner; empties `RunState.send_now`; sends `chat.queue`;
-    marks the session busy.
+    marks the session busy if a message was written.
 
     Args:
         session: The session.
@@ -1141,9 +1142,10 @@ async def _release_held(session: Session) -> None:
     only = session._run_state.send_now & session._run_state.held.keys()
     session._run_state.send_now.clear()
     written = False
-    for queued, text in list(session._run_state.queue):
-        if (only and queued.id not in only) or (not only and written):
-            continue
+    # The chosen messages first; the sort keeps the queue's order within both groups.
+    for queued, text in sorted(session._run_state.queue, key=lambda entry: entry[0].id not in only):
+        if written and queued.id not in only:
+            break
         images = session._run_state.held.pop(queued.id, None)
         if images is None:
             continue
@@ -1166,7 +1168,8 @@ async def _release_held(session: Session) -> None:
         session._run_state.written[queued.id] = session._run_state.turns_ended
         written = True
     await _emit_queue(session)
-    await events._mark_busy(session)
+    if written:
+        await events._mark_busy(session)
 
 
 async def _take_from_queue(session: Session, text: str) -> list[QueuedMessage]:

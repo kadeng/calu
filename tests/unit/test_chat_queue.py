@@ -6,6 +6,7 @@ import anyio
 import pytest
 
 from calu.protocol.messages import ChatQueue, ChatSendParams, EscalationRequest, TurnResult
+from calu.session import requests
 from tests.unit.helpers import make_session
 
 pytestmark = pytest.mark.anyio
@@ -44,3 +45,45 @@ async def test_messages_left_in_the_queue_are_dropped_when_the_session_ends(tmp_
         assert queue_texts(rec.of(ChatQueue)[-1]) == ["never read"]
         await session.stop()
     assert queue_texts(rec.of(ChatQueue)[-1]) == []
+
+
+async def test_a_failed_write_of_the_chosen_message_releases_the_next_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The message the user chose with "send now" cannot be written. It is dropped, and the
+    oldest other held message is written in its place; the rest stay held. When no message can
+    be written, the session does not count as busy: no turn will start."""
+    session, _rec, _ = make_session(tmp_path, [])
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        runner = session.runner
+        assert runner is not None
+        sent: list[str] = []
+        broken = {"third"}
+
+        async def send(text: str, priority: str, images: object = ()) -> None:
+            """Record the text, or fail for a text in `broken`."""
+            if text in broken:
+                raise ConnectionError("gone")
+            sent.append(text)
+
+        monkeypatch.setattr(runner, "send", send)
+        session._run_state.busy = True  # as during a turn: the messages are held
+        for text in ("first", "second", "third"):
+            await session.send_chat(ChatSendParams(text=text))
+        third = session._run_state.queue[2][0]
+        session._run_state.busy = False
+        await session.send_queued_now(third.id)
+        assert sent == ["first"]
+        assert [(q.text, q.held) for q, _ in session._run_state.queue] == [
+            ("first", False),
+            ("second", True),
+        ]
+        assert session._run_state.busy
+
+        broken.add("second")
+        session._run_state.busy = False
+        await requests._release_held(session)
+        assert sent == ["first"] and not session._run_state.held
+        assert not session._run_state.busy
+        await session.stop()

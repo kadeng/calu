@@ -1350,7 +1350,7 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
 
     Side effects: as `_judge_dependents`; emits a `log` event that says how many files
     were asked which contracts changed, which units were named, and how many named
-    units were not used because their file has a finding.
+    units were not used because their file has a finding or was not fully judged.
 
     Args:
         session: The session.
@@ -1372,7 +1372,7 @@ async def _follow_unit_contracts(session: Session, outcome: ReviewOutcome) -> tu
     if outcome.unused:
         message += (
             f"; {outcome.unused} named unit(s) not used, their file has a finding "
-            "(asked again when it has none)"
+            "or was not fully judged (asked again later)"
         )
     await events._emit_safely(session, Log(level="info", message=message))
     before = _recheck_ids(session)
@@ -1811,18 +1811,19 @@ def _reviewer(
 async def _review_progress(session: Session, done: int, total: int) -> None:
     """Tell the clients how many requests of the running honesty review were answered.
 
-    The numbers count batches with `honesty.judging` "edits" and the tasks about single
-    units or files with "units". The `log` line calls both "batch".
+    What one request asks depends on the reviewer: `HonestyReviewer` (`honesty.judging`
+    "edits") asks about a whole batch of files, `UnitReviewer` ("units") about one task of a
+    batch, such as one unit.
 
     Side effects: emits one `log` event.
 
     Args:
         session: The session.
-        done: How many batches or tasks have answered.
-        total: How many the review has; with "edits", how many are known so far.
+        done: How many requests have been answered.
+        total: How many requests the review has; with "edits", how many are known so far.
     """
     await events._emit_safely(
-        session, Log(level="info", message=f"honesty: review: batch {done} of {total} answered")
+        session, Log(level="info", message=f"honesty: review: request {done} of {total} answered")
     )
 
 

@@ -91,9 +91,13 @@ async def test_a_subagent_result_is_accepted_without_the_result_checker(tmp_path
     task, check = result_checks(rec)
     assert task.decision == "PASS" and task.reason == UNCHECKED_REASON
     assert check.decision == "PASS" and check.step_summary == RESULT_UNCHECKED
+    assert (task.judged, check.judged) == (False, False)
     assert not [u for u in rec.of(UserInput) if "result checker" in u.text]
     reviewed = next(s for s in store.steps.values() if s.row.tool_name == "SubagentResult")
     assert not reviewed.checker_runs
+    assert reviewed.decision is not None
+    assert (reviewed.decision.decision, reviewed.decision.judged) == ("pass", False)
+    assert reviewed.decision.summary == RESULT_UNCHECKED
 
 
 async def test_the_level_set_in_a_running_session_takes_effect_at_the_next_step(
@@ -132,3 +136,26 @@ def test_the_unchecked_level_switches_the_write_set_review_off_and_keeps_the_sna
     assert claude_notes._changes_config(session).snapshot is True
     session.config.auto_escalate = AutoEscalate()
     assert claude_notes._changes_config(session).review is True
+
+
+async def test_an_unchecked_subagent_result_that_a_person_must_see_is_stored_as_escalated(
+    tmp_path: Path,
+) -> None:
+    """`subagents` with `unchecked`: the stored decision is calu's own escalation, so it counts
+    as judged, although no checker ran."""
+    config = Config(auto_escalate=AutoEscalate(subagents=True, unchecked=True))
+    session, rec, store = make_session(tmp_path, agent_turn("All done."), config)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        await session.decide_escalation(request.escalation_id, "allow", None)
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    reviewed = next(s for s in store.steps.values() if s.row.tool_name == "SubagentResult")
+    assert not reviewed.checker_runs
+    assert reviewed.decision is not None
+    assert (reviewed.decision.decision, reviewed.decision.judged) == ("escalate", True)
+    assert "No checker ran" in reviewed.decision.reason
+    _task, check = result_checks(rec)
+    assert (check.decision, check.judged) == ("ESCALATE", True)

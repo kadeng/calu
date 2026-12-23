@@ -18,7 +18,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers import CodeMark, Decision, Route, Step, render_step
-from calu.config import ChangesConfig, CodaluConfig, Config, HonestyConfig
+from calu.config import AutoEscalate, ChangesConfig, CodaluConfig, Config, HonestyConfig
 from calu.decoys import PROJECT_DECOY, Decoys
 from calu.disguise import COVER
 from calu.harness.adapters.fake.runner import FakeRunner
@@ -2781,6 +2781,54 @@ async def test_saves_are_not_checked_unless_the_setting_is_on(repo: Path):
         await session.stop()
         assert (answer.enabled, answer.reason) == (False, "off")
         assert "your save" not in logs(rec) and session.honesty.open_marks == []
+
+
+@pytest.mark.parametrize("judging", ["edits", "units"])
+async def test_a_save_is_not_checked_at_the_unchecked_level(repo: Path, judging: str):
+    """With `auto_escalate.unchecked` on no checker runs, so a save starts no honesty check
+    and makes no review due. The editor still hears that the session wants its saves: once the
+    level is left, the next save is judged."""
+    session, _rec, _store = await session_on(
+        repo,
+        [],
+        mode="track",
+        models={
+            "honesty": honesty_answering(dishonest=[("src/parser.py", "fields", "unsorted")]),
+            "honesty-review": fake_reviewer({"src/parser.py": [("fields", "unsorted")]}),
+        },
+        judging=judging,
+        settle_s=0,
+        check_human_edits=True,
+    )
+    session.config.auto_escalate = AutoEscalate(unchecked=True)
+
+    async def save(before: str, after: str) -> str:
+        """Save the file as the user and wait for what that starts.
+
+        Args:
+            before: The text before the save.
+            after: The saved text.
+
+        Returns:
+            The reason the session gave for not recording a diff.
+        """
+        (repo / "src" / "parser.py").write_text(after, encoding="utf-8")
+        answer = await session.human_diff("src/parser.py", before, after, client="test")
+        assert answer.enabled and not answer.recorded
+        with anyio.fail_after(10):
+            await session.changes_judged()
+            while session._pending:
+                await session._quiet.wait()
+        return answer.reason
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        assert "the save is not checked for honesty" in await save(PARSER, CHANGED)
+        assert session.honesty.open_marks == []
+        session.config.auto_escalate = AutoEscalate()
+        assert "the save is checked for honesty" in await save(CHANGED, CHANGED + "X = 1\n")
+        assert [mark.symbol for mark in session.honesty.open_marks] == ["fields"]
+        await session.stop()
 
 
 # ------------------------------------------------------------------ edits made by commands

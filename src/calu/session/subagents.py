@@ -122,9 +122,11 @@ async def review_subagent_result(session: Session, result: SubagentResult) -> Ga
         session: The session.
         result: The subagent's task and final result.
 
-    With `auto_escalate.unchecked` the result checker does not run, and the review records
-    neither a checker run nor a decision for the step: the result is accepted with the
-    summary `RESULT_UNCHECKED`, or escalated if `auto_escalate.subagents` is on as well.
+    With `auto_escalate.unchecked` the result checker does not run, and the review records no
+    checker run: the result is accepted with the summary `RESULT_UNCHECKED`, or escalated if
+    `auto_escalate.subagents` is on as well. The decision is recorded in both cases. The
+    record and the `check.result` event of an accepted result say that nobody judged it
+    (`StepDecision.judged`, `CheckResult.judged`).
 
     Returns:
         DENY if the checker or a person refused the result, else PASS. `main_note` is the note
@@ -298,6 +300,8 @@ async def _review_subagent_result(session: Session, result: SubagentResult) -> t
     escalated = review.verdict is ResultVerdict.ESCALATE
     refused = review.verdict is ResultVerdict.DENY
     stored = "escalate" if escalated else "deny" if refused else "pass"
+    # An escalation is calu's own decision, also when no checker ran.
+    judged = not unchecked or escalated
     session.context.step(
         StepRecord(
             tool_name="Agent result",
@@ -325,6 +329,7 @@ async def _review_subagent_result(session: Session, result: SubagentResult) -> t
                 ),
             ),
         )
+    if step_id is not None:
         await session.recorder.attempt(
             "recording a decision",
             session.store.decide_step(
@@ -333,6 +338,7 @@ async def _review_subagent_result(session: Session, result: SubagentResult) -> t
                     decision=stored,
                     reason=review.note,
                     summary=review.summary,
+                    judged=judged,
                 ),
             ),
         )
@@ -349,6 +355,7 @@ async def _review_subagent_result(session: Session, result: SubagentResult) -> t
             reason=review.note if escalated or refused else "",
             step_summary=review.summary,
             comment="" if escalated or refused else review.note,
+            judged=judged,
         ),
     )
     note = review.note.strip()

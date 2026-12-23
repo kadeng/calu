@@ -25,6 +25,7 @@ from calu.logfile import one_line
 from calu.protocol.messages import ChatQueue, Log, State
 from calu.session import (
     codalu_link,
+    configuration,
     decoy_watch,
     events,
     found_changes,
@@ -110,7 +111,8 @@ async def start(
     resume and a fork read them from the conversation's newest run; a new conversation
     starts without any. They are laid over the stored settings: `config.honesty` and
     the `report_verbosity` of the harness's section become the stored values with the
-    conversation's own ones on top.
+    conversation's own ones on top. If that changes `config.honesty`, the checkers of the
+    tool calls are built again (`_build_route_checkers`), because their prompts depend on it.
 
     Creates a `sessions` row (state "starting") that records the model, the effort and
     these settings. A `log` line names the settings when there are any. They were audited
@@ -237,7 +239,9 @@ async def start(
         effort=UNSET if effort is None else (None if effort == "default" else effort),
         report_verbosity=bridge.agent(laid).report_verbosity,
     )
-    session.config.honesty = laid.honesty
+    if session.config.honesty != laid.honesty:
+        session.config.honesty = laid.honesty
+        session.checkers = configuration._build_route_checkers(session)
     # The debug log of this run, from the settings of now; it is kept until the next start.
     session._debug = events._open_debug_log(session)
     session._calls_approved.clear()
