@@ -360,7 +360,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
             log.exception("the follow-up of %s failed", event.method)
         finally:
             if isinstance(event, TurnResult):
-                session._run_state.busy = False
+                session._run_state.busy = session._run_state.main_turn = False
                 session._run_state.edits_over()
                 await _refresh_state(session)
                 # Before the release, so that what it writes counts from this turn's end.
@@ -374,9 +374,10 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 # So does a channel message that may wake the session, if it is still idle.
                 await arc_link._arc_wake(session)
             elif isinstance(event, STARTS_WORK):
-                await _mark_busy(session)
+                await _mark_busy(session, main=getattr(event, "agent_id", None) is None)
             elif not isinstance(event, (UsageUpdate, Log)):
                 await _refresh_state(session)
+                await _end_busy_without_turn(session)
 
 
 async def _after_event(session: Session, event: Event) -> None:
@@ -914,14 +915,40 @@ async def _set_state_safely(session: Session, state: State) -> None:
         log.exception("emitting the session state failed")
 
 
-async def _mark_busy(session: Session) -> None:
+async def _mark_busy(session: Session, main: bool = True) -> None:
     """Note that Claude is working and update the state.
 
     Args:
         session: The session.
+        main: Whether the main agent works, or was just written to. False for the work of a
+            subagent, which can go on after the main agent's turn has ended.
     """
     session._run_state.busy = True
+    if main:
+        session._run_state.main_turn = True
+        session._run_state.subagents_stopped = False
     await _refresh_state(session)
+
+
+async def _end_busy_without_turn(session: Session) -> None:
+    """End the busy state after an interrupt that ended the background subagents alone.
+
+    The main agent's turn had ended before, so no turn result follows. Without this the session
+    would stay "running" for good and hold every later message of the user.
+
+    Side effects: if an interrupt came while no turn was open (`RunState.subagents_stopped`) and
+    no background subagent runs any more, clears `busy`, updates the state and writes the next
+    held message (`requests._release_held`). Else none.
+
+    Args:
+        session: The session.
+    """
+    run = session._run_state
+    if not run.subagents_stopped or run.main_turn or requests._background_subagent_runs(session):
+        return
+    run.subagents_stopped = run.busy = False
+    await _refresh_state(session)
+    await requests._release_held(session)
 
 
 async def _emit_safely(session: Session, event: Event) -> None:

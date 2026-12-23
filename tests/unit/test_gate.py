@@ -4,6 +4,7 @@ Most tests name the review finding they close (sg1 ... ga2); the commit findings
 `test_changeset.py` and the snapshot finding (wa1) in `test_changes.py`.
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 import calu.escalations as escalations_module
 import calu.gate as gate_module
 from calu.changes import SnapshotError
-from calu.checkers import Route, Step
+from calu.checkers import CheckContext, Route, Step
 from calu.config import ChangesConfig, Config
 from calu.disguise import COVER
 from calu.harness.adapters.claude.sdk_runner import HOOK_TIMEOUT_S
@@ -558,25 +559,55 @@ async def test_a_write_set_that_cannot_be_measured_is_escalated_not_skipped(tmp_
 # ------------------------------------------------------------------ ga2, second round
 
 
-def slow_checker(delay: float, decision: str = "PASS") -> Any:
-    """A checker model that answers `decision` after `delay` seconds."""
+def slow_checker(answers: anyio.Event) -> Any:
+    """A checker model that answers PASS once `answers` is set."""
     from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
     async def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        await anyio.sleep(delay)
-        fields = {"decision": decision, "reason": "", "step_summary": "s", "comment": ""}
+        await answers.wait()
+        fields = {"decision": "PASS", "reason": "", "step_summary": "s", "comment": ""}
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, fields)])
 
     return FunctionModel(answer)
+
+
+@pytest.mark.parametrize("agrees", [True, False])
+async def test_a_cancelled_checker_decides_nothing(tmp_path: Path, agrees: bool) -> None:
+    """An interrupt can cancel a checker's task alone. The step is over then: no question
+    reaches a person, and the verdict of the other checker does not stand for both.
+
+    Args:
+        agrees: Whether a second checker, for the commit's change, has answered PASS.
+    """
+    from pydantic_ai.messages import ModelMessage, ModelResponse
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    async def cancelled(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """End as a request that is torn down does."""
+        raise asyncio.CancelledError
+
+    session, rec, _store = make_session(
+        tmp_path, [], checker_models={**fake_models(), "command": FunctionModel(cancelled)}
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        diff = "diff --git a/a b/a" if agrees else None
+        with pytest.raises(asyncio.CancelledError):
+            await session.gate.run_checkers(
+                Route.COMMAND, bash("ls", "t1", tmp_path), CheckContext(), changeset_diff=diff
+            )
+        assert rec.of(EscalationRequest) == []
+        await session.stop()
 
 
 async def test_a_step_whose_check_ends_while_an_escalation_is_open_is_not_approved(
     tmp_path: Path,
 ):
     """ga2: the gate looks again after the check, not only before it."""
+    answer = anyio.Event()
     session, rec, _store = make_session(
-        tmp_path, [], checker_models={**fake_models(), "command": slow_checker(0.4)}
+        tmp_path, [], checker_models={**fake_models(), "command": slow_checker(answer)}
     )
     results: list[GateResult] = []
 
@@ -599,7 +630,8 @@ async def test_a_step_whose_check_ends_while_an_escalation_is_open_is_not_approv
         assert (await session.pre_tool_use(first)).verdict is Verdict.ASK
         tg.start_soon(session.ask, first)
         request = (await rec.wait_for(EscalationRequest))[0]
-        await anyio.sleep(0.8)  # the check of agent-b's step has long ended
+        answer.set()
+        await anyio.sleep(0.5)  # the check of agent-b's step has ended
         assert not results, "a step was approved while an escalation was open"
         await session.decide_escalation(request.escalation_id, "deny", None)
         await wait_until(lambda: results)

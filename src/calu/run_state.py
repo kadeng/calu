@@ -207,6 +207,14 @@ class RunState:
     last, and the contents checked after their write (`calu.write_log`). The session reads
     it to decide whose change a change found after a command is. `Session.stop` empties
     it."""
+    main_turn: bool = False
+    """Whether a turn of the main agent is open or about to begin: from its first sign of work,
+    or a message written to it, to the turn's result. False while only background subagents
+    keep the session `busy`."""
+    subagents_stopped: bool = False
+    """An interrupt came while no turn of the main agent was open. It ends the background
+    subagents, and no turn result follows that would end `busy`
+    (`calu.session.events._end_busy_without_turn`)."""
     turns_ended: int = 0
     """How many turns of this run have ended (`TurnResult` events)."""
     written: dict[str, int] = field(default_factory=dict[str, int])

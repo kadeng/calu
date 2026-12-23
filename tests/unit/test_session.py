@@ -26,6 +26,7 @@ from calu.gate import WORKTREES_OFF, combine_decisions
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
 from calu.harness.api import Fork, GateResult, HumanAnswer
 from calu.protocol.messages import (
+    AgentInfo,
     AgentsUpdate,
     AutoEscalateChanged,
     ChatQueue,
@@ -39,10 +40,11 @@ from calu.protocol.messages import (
     QueuedMessage,
     SessionState,
     ToolResult,
+    ToolUse,
     TurnResult,
     UserInput,
 )
-from calu.session import Session, SessionError, tool_gate
+from calu.session import Session, SessionError, events, tool_gate
 from calu.session.found_changes import BY_COMMAND, COMMAND_EDIT_COMMAND_CHARS, by_command
 from calu.session.tool_gate import question_lines
 from calu.store import MemorySessionStore
@@ -338,6 +340,53 @@ def test_the_note_about_a_file_a_command_changed_names_the_command(tmp_path: Pat
     quoted = by_command(Step(tool_name="Bash", tool_input={"command": "echo `id`"}, cwd="/"))
     assert "`echo 'id'`." in quoted.note
     assert by_command(Step(tool_name="Bash", tool_input={}, cwd="/")) is BY_COMMAND
+
+
+async def test_an_interrupt_of_a_background_subagent_alone_leaves_the_session_usable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The main agent's turn has ended and a background subagent goes on. An interrupt ends the
+    subagent, and Claude Code reports no turn after it. The events are those of a real session
+    (2026-12-24), which stayed "running" for good and answered no further message."""
+    session, rec, _store = make_session(tmp_path, [[{"text": "started"}], [{"text": "yes"}]])
+
+    async def state_is(wanted: str) -> None:
+        """Wait for a state; texts of the agent are narrated in between ("checking")."""
+        with anyio.fail_after(5):
+            while session.state != wanted:
+                await anyio.sleep(0.01)
+
+    helper = AgentInfo(agent_id="a1", description="sleeps", background=True, status="running")
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="start a subagent"))
+        await rec.wait_for(TurnResult, 1)
+        runner = session.runner
+        assert runner is not None
+        runner.agents["a1"] = helper
+        await state_is("idle")
+        call = ToolUse(tool_use_id="t1", name="Bash", input={"command": "sleep 9"}, agent_id="a1")
+        await events._on_runner_event(session, call)
+        await state_is("running")
+        await session.send_chat(ChatSendParams(text="are you there?"))
+        assert [m.held for m in rec.of(ChatQueue)[-1].messages] == [True]
+
+        async def interrupt() -> None:
+            """Play Claude Code: the subagent ends, and its call is reported after that."""
+            ended = helper.model_copy(update={"status": "stopped"})
+            runner.agents["a1"] = ended
+            await events._on_runner_event(session, AgentsUpdate(agents=[ended]))
+            await events._on_runner_event(
+                session,
+                ToolResult(tool_use_id="t1", content="rejected", is_error=True, agent_id="a1"),
+            )
+
+        monkeypatch.setattr(runner, "interrupt", interrupt)
+        await session.interrupt()
+        await rec.wait_for(TurnResult, 2)
+        assert [event.text for event in rec.of(UserInput)][-1] == "are you there?"
+        await state_is("idle")
+        await session.stop()
 
 
 async def test_a_held_message_sent_now_interrupts_the_turn(tmp_path: Path):

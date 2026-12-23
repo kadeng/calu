@@ -493,8 +493,9 @@ async def interrupt(session: Session) -> None:
     Side effects: drops the main agent's text and thinking that were not narrated yet;
     forgets the steps counted for open escalations and wakes the held calls; ends
     the pending reviews of foreground subagent results as cancelled, with no note to Claude.
-    Open escalations stay open, and background subagents keep running. Nothing here waits for
-    the database.
+    Open escalations stay open. Background subagents keep running if a turn is open; without
+    one, Claude Code ends them, and the session is idle once they have ended
+    (`events._end_busy_without_turn`). Nothing here waits for the database.
 
     Args:
         session: The session.
@@ -509,7 +510,10 @@ async def interrupt(session: Session) -> None:
     if rows:
         # Beside the interrupt: while the database is away, this write waits.
         events._spawn(session, session.desk.cancel_interrupted, rows)
+    run = session._run_state
+    run.subagents_stopped = run.busy and not run.main_turn
     await runner.interrupt()
+    await events._end_busy_without_turn(session)
 
 
 def _stop_soon(session: Session) -> None:

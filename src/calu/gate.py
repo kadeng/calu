@@ -1159,8 +1159,13 @@ class StepGate:
         runs = [
             (checker, outcome)
             for checker, outcome in zip(checkers, outcomes, strict=True)
-            if outcome
+            if outcome is not None
         ]
+        if len(runs) < len(checkers):
+            # An interrupt of calu's own agent can cancel a checker's task alone, and the task
+            # group then ends as if that checker had finished. The call is over, so there is
+            # nothing to decide, least of all from the verdicts of the others.
+            raise anyio.get_cancelled_exc_class()("a checker was cancelled")
         return combine_decisions([(c.name, o.decision) for c, o in runs]), runs
 
     # ------------------------------------------------------------------ deciding
