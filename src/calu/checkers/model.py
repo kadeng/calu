@@ -552,6 +552,12 @@ class Step(BaseModel):
     did not read. It did not read them because the text was longer than
     `calu.context.narrator.MAX_INPUT_CHARS`. 0 means none. The rendered step says so; with
     `context.escalate_on_cut` an approval becomes an escalation."""
+    forbidden: str = ""
+    """Which rule of the agent's own forbids this call, as a sentence for the person and the
+    agent; "" if none does. The gate then refuses the call without a check, so that it is
+    recorded and shown like every refused call. Only calu's own agent sets it, for the `deny`
+    rules it takes over from Claude Code's settings (`calu.harness.pydantic_ai.claude_rules`).
+    Claude Code applies its rules itself, after the gate."""
     asked_about: str = ""
     """Claude Code's own words for the permission it asks for, when **it** raised the question
     (agent/records/PLAN.md D60).

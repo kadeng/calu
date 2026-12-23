@@ -395,7 +395,7 @@ calu config set pydantic_ai.use_claude_settings true
 |---|---|
 | MCP servers of your user or of the project | Connects to them when the session starts. Their tools are called `mcp__<server>__<tool>`, as in Claude Code, and the checkers judge each call. |
 | MCP servers in the project's `.mcp.json` | Connects only to those you've approved in Claude Code, because a cloned repository can bring this file along. |
-| `permissions.deny` | Refuses the call without asking a checker. Files under a `Read` rule don't show up in its searches either. |
+| `permissions.deny` | Refuses the call without asking a checker. The chat shows DENY and the rule. Files under a `Read` rule don't show up in its searches either. |
 | `permissions.ask` | Asks you, even if the checkers passed the call. |
 | `permissions.allow` | Nothing. The checkers judge every call. |
 | `autoCompactEnabled`, `autoCompactWindow`, and the environment variables for them | The lowest limit counts: Claude Code's, `compact_at_tokens`, or 85% of the window. If you've switched automatic compaction off there, the agent compacts only when the provider refuses a request as too long. |

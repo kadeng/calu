@@ -296,7 +296,7 @@ Someone who has set up Claude Code has MCP servers and permission rules already,
 have to write them down a second time. With `use_claude_settings` the agent reads them once, when
 a session starts.
 
-    a call ──► a deny rule matches? ──► refused, no checker runs
+    a call ──► a deny rule matches? ──► the gate refuses it, no checker runs
                  │ no
                  ▼
                the gate, as for every call ──► refused, or a person decided ──► done
@@ -311,6 +311,7 @@ a session starts.
 |---|---|
 | `allow` has no effect. | The checkers are the reason to run calu, and a repository can bring an `allow` rule along in its `.claude/settings.json`. |
 | Where Claude Code's documentation leaves something open, a `deny` or `ask` rule matches. | A match only ever stops a call or asks about it. |
+| A call that a `deny` rule forbids is a step with the decision DENY and the rule as its reason (`Step.forbidden`). | The chat and the record have to show what was refused and why. Calls that Claude Code's own rules refuse are steps too, because its hooks run before its rules. |
 | A `deny` rule for `Read` also hides the file from `glob_files` and `grep_files`. | Otherwise a search would show what the rule hides. |
 | A server of `.mcp.json` counts only if the user approved it in Claude Code. An approval in the project's own `.claude/settings.json` doesn't count. | A server is a program with the user's rights, outside the sandbox, and the repository brings both files. |
 | `${NAME}` in a server's configuration comes from the environment of the agent's commands. | calu's own keys aren't in there. |
