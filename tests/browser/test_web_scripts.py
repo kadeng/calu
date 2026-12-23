@@ -1,0 +1,353 @@
+"""The page scripts of `calu web` (`calu.js`, `live.js`, `markdown.js`) in a real browser.
+
+The pages and scripts are the real ones. What the server would send is scripted by the test: the
+answers of `/api/sessions` and the messages of the live view's WebSocket. So these tests need the
+browser, but no database and no session.
+"""
+
+import json
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+import calu.web.app as web_app
+from calu import herd
+from tests.browser.conftest import serve
+
+pytestmark = [pytest.mark.browser, pytest.mark.anyio]
+
+SESSION = "11111111-2222-3333-4444-555555555555"
+
+
+class Fleet:
+    """The scripted answers of `/api/sessions`: the test changes them between two polls."""
+
+    def __init__(self) -> None:
+        """Start with no session and nothing waiting."""
+        self.sessions: list[dict[str, Any]] = []
+        self.waiting = 0
+        self.failing = False
+
+    async def answer(self, route: Any) -> None:
+        """Answer one poll with the present state, or with status 500 while `failing`."""
+        if self.failing:
+            await route.fulfill(status=500, body="")
+            return
+        await route.fulfill(json={"sessions": self.sessions, "waiting": self.waiting})
+
+
+class Live:
+    """The scripted server side of the live view's WebSocket."""
+
+    def __init__(self) -> None:
+        """Start without a connection."""
+        self.socket: Any = None
+        self.connections = 0
+        self.received: list[dict[str, Any]] = []
+
+    def connected(self, socket: Any) -> None:
+        """Take a connection of the page and attach it to a running session."""
+        self.socket = socket
+        self.connections += 1
+        socket.on_message(lambda text: self.received.append(json.loads(text)))
+        snapshot = {"state": "running", "agents": [], "escalations": [], "auto_escalate": {}}
+        socket.send(json.dumps({"type": "snapshot", "snapshot": snapshot}))
+
+    def event(self, method: str, **params: Any) -> None:
+        """Send one event of the session to the page."""
+        self.socket.send(json.dumps({"type": "event", "method": method, "params": params}))
+
+    def result(self, method: str, result: dict[str, Any]) -> None:
+        """Send the result of one request of the page."""
+        self.socket.send(json.dumps({"type": "result", "method": method, "result": result}))
+
+
+@pytest.fixture
+def fleet() -> Fleet:
+    """The scripted fleet."""
+    return Fleet()
+
+
+@pytest.fixture
+def live() -> Live:
+    """The scripted live connection."""
+    return Live()
+
+
+@pytest.fixture
+async def base(
+    monkeypatch: pytest.MonkeyPatch, page: Any, fleet: Fleet, live: Live
+) -> AsyncIterator[str]:
+    """Serve the web interface with one running session and script what the page receives."""
+
+    async def session(_db: Any, session_id: str) -> Any:
+        """The one session."""
+        return SimpleNamespace(
+            id=session_id,
+            name="scripted",
+            hostname="box",
+            os_user="ann",
+            directory="/w",
+            address="127.0.0.1:1",
+            claude_session_id="c-1",
+            ended_at=None,
+            stale=False,
+        )
+
+    async def fork_origin(_db: Any, _session_id: str) -> None:
+        """The session is no fork."""
+
+    monkeypatch.setattr(herd, "session", session)
+    monkeypatch.setattr(herd, "fork_origin", fork_origin)
+    await page.route("**/api/sessions", fleet.answer)
+    await page.route_web_socket(lambda url: url.startswith("ws"), live.connected)
+    app = web_app.create_app(db=object())  # type: ignore[arg-type]  # every query is faked
+    async with serve(app) as address:
+        yield address
+
+
+async def attached(page: Any, base: str) -> None:
+    """Open the live view and wait until it is attached."""
+    await page.goto(f"{base}/sessions/{SESSION}/live")
+    await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
+
+
+async def rendered(page: Any, source: str) -> str:
+    """Return the HTML that `markdown.js` builds from a text."""
+    return await page.evaluate(
+        "(source) => { const box = document.createElement('div');"
+        " box.append(window.caluMarkdown.render(source)); return box.innerHTML; }",
+        source,
+    )
+
+
+BACKGROUND_TAB = """
+Object.defineProperty(document, 'hidden', { get: () => true });
+window.notified = [];
+window.Notification = class {
+  static permission = 'granted';
+  constructor(title, options) { window.notified.push(options.body); }
+};
+"""
+"""Makes the page a tab in the background whose notifications are permitted and recorded."""
+
+
+async def test_an_escalation_after_an_empty_queue_is_notified_again(
+    page: Any, base: str, fleet: Fleet
+) -> None:
+    """The count 1 -> 0 -> 1 is a rise: the second escalation needs its notification too."""
+    await page.add_init_script(BACKGROUND_TAB)
+    await page.clock.install()
+
+    async def poll(waiting: int, badge: str) -> list[str]:
+        """Let one poll answer with the count, and return the notifications so far."""
+        fleet.waiting = waiting
+        await page.clock.run_for(4000)
+        await page.wait_for_function(
+            f"document.getElementById('attention').textContent === '{badge}'"
+        )
+        return await page.evaluate("window.notified")
+
+    await page.goto(f"{base}/sessions/{SESSION}/live")
+    assert await poll(1, "1 waiting") == ["1 waiting"]
+    assert await poll(0, "") == ["1 waiting"]
+    assert await poll(1, "1 waiting") == ["1 waiting", "1 waiting"]
+    assert await poll(2, "2 waiting") == ["1 waiting", "1 waiting", "2 waiting"]
+    # A falling count that does not reach 0 is no news.
+    assert await poll(1, "1 waiting") == ["1 waiting", "1 waiting", "2 waiting"]
+
+
+async def test_a_failed_first_poll_does_not_notify_of_the_same_escalation_again(
+    page: Any, base: str, fleet: Fleet
+) -> None:
+    """After a page load the count is 0 until a poll succeeds; that 0 is no empty queue."""
+    await page.add_init_script(BACKGROUND_TAB)
+    await page.add_init_script(
+        "if (!sessionStorage.getItem('calu-waiting')) sessionStorage.setItem('calu-waiting', '1')"
+    )
+    await page.clock.install()
+    fleet.failing = True
+    async with page.expect_response("**/api/sessions"):
+        await page.goto(f"{base}/sessions/{SESSION}/live")
+    fleet.failing = False
+    fleet.waiting = 1
+    await page.clock.run_for(4000)
+    await page.wait_for_function("document.getElementById('attention').textContent === '1 waiting'")
+    assert await page.evaluate("window.notified") == []
+
+
+async def test_the_jump_palette_chooses_only_among_the_rows_it_shows(
+    page: Any, base: str, fleet: Fleet
+) -> None:
+    """The arrow keys stop at the last row shown, and Enter opens the highlighted one."""
+    fleet.sessions = [
+        {"id": f"s{n}", "name": f"n{n:02}", "where": "box:/w", "state": "idle", "url": f"/#s{n}"}
+        for n in range(1, 16)
+    ]
+    fleet.waiting = 1
+    await page.goto(f"{base}/sessions/{SESSION}/live")
+    # The badge shows that the page has read the answer, and with it the sessions.
+    await page.wait_for_function("document.getElementById('attention').textContent === '1 waiting'")
+    await page.keyboard.press("Control+k")
+    await page.wait_for_selector(".palette-row")
+    assert await page.locator(".palette-row").count() == 12
+    for _ in range(14):
+        await page.keyboard.press("ArrowDown")
+    assert await page.locator(".palette-row.chosen").inner_text() == "n12 · box:/w — idle"
+    await page.keyboard.press("ArrowUp")
+    assert await page.locator(".palette-row.chosen").inner_text() == "n11 · box:/w — idle"
+    await page.keyboard.press("ArrowDown")
+
+    async def opened(route: Any) -> None:
+        """Answer for the page the palette opens."""
+        await route.fulfill(body="opened")
+
+    await page.route(f"{base}/", opened)
+    async with page.expect_navigation():
+        await page.keyboard.press("Enter")
+    assert page.url == f"{base}/#s12"
+
+
+async def test_a_side_question_can_be_asked_again_after_the_connection_dropped(
+    page: Any, base: str, live: Live
+) -> None:
+    """The answer went to the connection that ended: the page must not wait for it for ever."""
+    await attached(page, base)
+    await page.fill("#side-text", "why this file?")
+    await page.click("#side-ask")
+    await page.wait_for_function(
+        "document.getElementById('side-answers').textContent.includes('is answering')"
+    )
+    await live.socket.close()
+    await page.wait_for_function(
+        "document.getElementById('side-note').textContent ==="
+        " 'not answered: the connection ended before the answer came'"
+    )
+    assert await page.inner_text("#side-answers") == ""
+    assert await page.input_value("#side-text") == "why this file?"
+
+    # The page attaches again by itself, and the question can be sent again.
+    await page.wait_for_function("!document.getElementById('side-ask').disabled")
+    assert live.connections == 2
+    await page.click("#side-ask")
+    await page.wait_for_function(
+        "document.getElementById('side-answers').textContent.includes('is answering')"
+    )
+    live.result("side.ask", {"answer": "because of the test"})
+    await page.wait_for_function(
+        "document.getElementById('side-answers').textContent.includes('because of the test')"
+    )
+    asked = [sent["params"]["question"] for sent in live.received if sent["method"] == "side.ask"]
+    assert asked == ["why this file?", "why this file?"]
+
+
+async def test_only_a_wait_for_a_decision_is_shown_as_held(
+    page: Any, base: str, live: Live
+) -> None:
+    """A step also waits for a pause or a spectator. No decision ends that wait, so the page
+    shows the session's own reason."""
+    await attached(page, base)
+    paused = "Bash of the main agent waits: the session is paused until 14:05"
+    watched = "Edit of subagent a1 waits: a spectator shows the diffs first"
+    live.event("log", level="info", message=paused)
+    live.event("log", level="info", message=watched)
+    for who in ("the main agent", "subagent a1"):
+        live.event(
+            "log",
+            level="info",
+            message=f"Bash of {who} waits: escalation 4 and an escalation that is being opened is "
+            "not decided yet, and no further step is approved until then",
+        )
+    await page.wait_for_function("document.querySelectorAll('#stream .held').length === 2")
+    assert await page.locator("#stream .log.info .body").all_inner_texts() == [
+        f"info: {paused}",
+        f"info: {watched}",
+    ]
+
+
+async def test_an_empty_text_has_no_lines_in_a_diff(page: Any, base: str, live: Live) -> None:
+    """A new file removes nothing and an emptied one adds nothing, with and without a newline
+    at the end; a file that only loses its final newline still shows a change."""
+    await attached(page, base)
+    changes = [
+        ("", "a", "x: 0 line(s) removed, 1 added (new file)", "+ a\n"),
+        ("", "a\nb\n", "x: 0 line(s) removed, 2 added (new file)", "+ a\n+ b\n"),
+        ("", "\n", "x: 0 line(s) removed, 1 added (new file)", "+ \n"),
+        ("a", "", "x: 1 line(s) removed, 0 added", "- a\n"),
+        ("a\nb\n", "", "x: 2 line(s) removed, 0 added", "- a\n- b\n"),
+        ("a\nb\n", "a\nc\n", "x: 1 line(s) removed, 1 added", "  a\n- b\n+ c\n  \n"),
+        ("a\n", "a", "x: 1 line(s) removed, 0 added", "  a\n- \n"),
+    ]
+    for before, after, _summary, _body in changes:
+        live.event("edit.diff", path="x", before=before, after=after)
+    await page.wait_for_function(
+        f"document.querySelectorAll('#stream .diff').length === {len(changes)}"
+    )
+    shown = await page.evaluate(
+        "() => [...document.querySelectorAll('#stream .diff')].map((row) =>"
+        " [row.querySelector('summary').textContent, row.querySelector('pre').textContent])"
+    )
+    assert shown == [[summary, body] for _before, _after, summary, body in changes]
+
+
+async def test_the_recorded_turns_are_described_as_they_are_shown(
+    page: Any, base: str, live: Live
+) -> None:
+    """The page shows how many tool calls a turn had, and its note promises no more."""
+    await attached(page, base)
+    turn = {"index": 1, "ended_at": "2026-12-01", "user_inputs": ["go"], "steps": [{}, {}]}
+    live.result("session.history", {"turns": [turn]})
+    await page.wait_for_selector("#earlier .earlier-turn", state="attached")
+    text = await page.evaluate("document.getElementById('earlier').textContent")
+    assert "2 tool calls" in text
+    assert "your messages, the number of tool calls and the agent's answer" in text
+
+
+@pytest.mark.parametrize(
+    ("opening", "language"),
+    [
+        ("```c#", "c#"),
+        ('```python title="x"', "python"),
+        ("~~~ objective-c++ `x`", "objective-c++"),
+        ("```", None),
+    ],
+)
+async def test_a_fence_with_any_text_after_it_opens_a_code_block(
+    page: Any, base: str, opening: str, language: str | None
+) -> None:
+    """The text after an opening fence is free; a fence that is not recognised would turn the
+    code into prose and the prose after it into code."""
+    await attached(page, base)
+    source = f"{opening}\nint x;\n{opening[:3]}\nafter **b**"
+    attribute = f' data-language="{language}"' if language else ""
+    assert await rendered(page, source) == (
+        f"<pre><code{attribute}>int x;</code></pre><p>after <strong>b</strong></p>"
+    )
+
+
+async def test_backticks_that_close_on_their_line_open_no_code_block(page: Any, base: str) -> None:
+    """Three backticks can also mark inline code; the next line is prose then."""
+    await attached(page, base)
+    assert await rendered(page, "```a b``` c\nafter") == ("<p><code>a b</code> c</p><p>after</p>")
+
+
+async def test_a_numbered_list_keeps_its_numbers_across_blank_lines_and_code(
+    page: Any, base: str
+) -> None:
+    """A later "step 3" in the text must fit the number the page shows."""
+    await attached(page, base)
+    starts = (
+        "(source) => { const box = document.createElement('div');"
+        " box.append(window.caluMarkdown.render(source));"
+        " return [...box.querySelectorAll('ol, ul')].map((list) =>"
+        " [list.tagName, list.start ?? null, list.children.length]); }"
+    )
+    source = "1. a\n\n2. b\n```\ncode\n```\n3) c\n4) d\n\n- e"
+    assert await page.evaluate(starts, source) == [
+        ["OL", 1, 1],
+        ["OL", 2, 1],
+        ["OL", 3, 2],
+        ["UL", None, 1],
+    ]

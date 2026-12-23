@@ -205,8 +205,15 @@
   // What an edit changed, as the removed and the added lines between the unchanged start and
   // end of the file (two lines of context), folded under a line that names the file.
   function diff(params) {
-    const before = String(params.before || "").split("\n");
-    const after = String(params.after || "").split("\n");
+    // An empty text has no lines. Beside it, the end of the other text's last line is no
+    // line of its own: a new file "a\n" has one added line.
+    const lines = (text, other) => {
+      const all = text ? text.split("\n") : [];
+      if (!other && all[all.length - 1] === "") all.pop();
+      return all;
+    };
+    const before = lines(params.before, params.after);
+    const after = lines(params.after, params.before);
     let head = 0;
     while (head < before.length && head < after.length && before[head] === after[head]) head += 1;
     let tail = 0;
@@ -796,7 +803,7 @@
     box.appendChild(summary);
     const note = document.createElement("p");
     note.className = "muted";
-    note.textContent = "As stored in the database: your messages, one line per tool call and " +
+    note.textContent = "As stored in the database: your messages, the number of tool calls and " +
       "the agent's answer, for the turns that have ended. The stream below shows what arrives now.";
     box.appendChild(note);
     for (const turn of turns) {
@@ -832,9 +839,12 @@
 
   // ------------------------------------------------------------------ events
 
-  // "Bash of subagent <id> waits: ..." is what the session logs for a step that is held back
-  // by an open escalation: the agent list says so, and the stream keeps one line per agent.
-  const HELD = /^\S+ of (?:subagent (\S+)|the main agent) waits: /;
+  // "Bash of subagent <id> waits: escalation 4 is not decided yet, ..." is what the session
+  // logs for a step that is held back by an open escalation: the agent list says so, and the
+  // stream keeps one line per agent.
+  // A step also waits for the user's pause and for a spectator. No decision ends those waits,
+  // so their messages stay ordinary log lines, which name the reason.
+  const HELD = /^\S+ of (?:subagent (\S+)|the main agent) waits: .* is not decided yet/;
   const heldLines = new Map();
   const answeredCalls = new Set();  // tool_use_id of every question answered while attached
 
@@ -1105,6 +1115,8 @@
     socket.onmessage = onMessage;
     socket.onclose = () => {
       attached = false;
+      // The answer went to the connection that ended, so the question can be asked again.
+      if (sideAsking !== null) sideRefused("the connection ended before the answer came");
       if (explained) {
         el("retry").hidden = false;
         onState("not attached");
