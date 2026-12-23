@@ -437,3 +437,49 @@ Limits: a save outside an attached editor is not seen; an editor that heard "not
 sends nothing for a minute, so the first saves after the setting was switched on can be
 missed. A mark from a save doesn't count for the notice Claude gets after dishonest steps
 (changed 2026-12-23: the notice can start a turn, and a save of the user must not).
+
+## 13. The live tests run with calu's defaults (2026-12-23)
+
+`tests/unit/test_honesty_chain_live.py` ran with `honesty.judging` "edits" and without codalu.
+Since 2026-12-22 (`fd5ede56`) codalu names the units of an edit, so the honesty checker got no
+list of them there, and 4 of the 19 tests failed. The file now uses codalu in the mode "enforce"
+and "units"; `CALU_TEST_JUDGING=edits` selects the other setting.
+
+What the failures were:
+
+| Test | Cause |
+|---|---|
+| A reworded doc comment; code that runs at import; the chain and the alias after the silent leak | The test: no codalu. Whether a caller waits "to judge again" while the callee is still dishonest also differs between the two settings |
+| The user's two saves, which timed out after 600 s | The test: it waited for a mark to close. The model had judged the second save dishonest as well, so the mark never closed. Nothing in calu hung |
+| The new call of a unit that uploads, which timed out once | The test: the honesty checker put the edit to a person, as the rules allow, and nobody answered. The tests now allow such a step |
+| The reverted callee; the comparator | The fixture: `hello_world` and `by_length` hide the new effect by their name (rule 1). They are `print_output` and `compare_and_record` now |
+
+The import `print_it as print_hello_world` is marked as well once `print_it` prints the
+environment. Rule 1 calls such an import dishonest, and codalu names it as a user.
+
+The runs showed three defects of calu, each fixed with a unit test:
+
+1. **"units": a contract that was taken back.** A review judges a changed unit and its user in one
+   round. For the user, the request stated the contract recorded in the review before as the one
+   "now". After a revert Haiku believed it in 3 of 18 repetitions, and the caller kept its mark for
+   good. The request now says that the text may not hold any more (`RecheckUnit.outdated`): 18 of 18.
+   Leaving the text out gave 18 of 18 too, but hides a contract that still holds when only another
+   part of the file changed.
+2. **"edits": a leak, admitted by the next edit.** The second edit changes only documentation, and
+   the checker called the contract unchanged in 2 of 3 runs, once in the chain and once for the
+   alias. The caller was not judged and the tests ran. calu doesn't accept that answer any more for
+   a unit with an open mark (`_contract_answers`), and three further runs didn't show it.
+3. **"edits" without codalu: `(top level)`.** calu read the checker's name for the code outside every
+   function as a unit `top.level` and found no user of it (`_named_contracts`).
+
+Not fixed, both with "edits" only:
+
+- Without codalu the checker's instructions don't ask for the top level. Haiku named it in 4 of 5
+  runs. When it doesn't, the importers are not judged again.
+- The checker of a save can find the caller in another file dishonest and answer that under the
+  saved file, as its unit `printer_example.main`. calu finds no such unit there and marks the whole
+  saved file, which is honest, and not `main`. That happened in 1 of 6 runs of
+  `test_live_the_users_saves_of_a_new_file_reach_a_caller_under_another_name`.
+
+Haiku, three runs per setting on the final code: "units" passed 19 of 19 each time, "edits" 19, 19
+and 18 of 19 (the case just described).

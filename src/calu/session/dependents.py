@@ -249,9 +249,10 @@ def _named_contracts(
     Returns:
         One change per named unit, line 0, with the contract before and now as the checker
         wrote them, each stripped of surrounding whitespace; an empty contract before is
-        replaced by the unit's name. If the units of the edit are known, a name that is
-        none of them is left out. [] with `honesty.dependents` off and for a file outside
-        the session directory and outside every worktree.
+        replaced by the unit's name. `TOP_LABEL` names the file's top level (`TOP`). If the
+        units of the edit are known, a name that is none of them is left out. [] with
+        `honesty.dependents` off and for a file outside the session directory and outside
+        every worktree.
     """
     cfg = session.config.honesty
     if cfg.mode == "off" or not cfg.dependents or not edit.path:
@@ -261,7 +262,9 @@ def _named_contracts(
         if not checker.judges_honesty:
             continue
         for note in run.decision.contract_changed:
-            if edit.units is None:
+            if edit.units is None and note.symbol.strip() == TOP_LABEL:
+                name = TOP
+            elif edit.units is None:
                 # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
                 name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", note.symbol))
                 if not name:
@@ -298,11 +301,15 @@ def _contract_answers(
     """Sort the units an edit touches by what is known about their contracts.
 
         signature or documentation   the checker says     the unit is
-        changed or gone              unchanged            the same (not for a gone unit)
+        changed or gone              unchanged            the same (not for a gone unit, and
+                                                          not for one with an open mark)
         changed or gone              anything else        followed
         the same                     changed              followed
 
-    A unit the checker names as changed and as unchanged counts as changed. Only
+    A unit the checker names as changed and as unchanged counts as changed. The checker
+    compares with the file as it was before this edit. If the unit was dishonest there, its
+    users were judged against an earlier contract, which the checker does not see: a leak
+    that an edit adds and the next one admits is "unchanged" for the second edit. Only
     `honesty.judging` "edits" asks: with "units" the review judges an edit after its write.
 
     Args:
@@ -328,6 +335,11 @@ def _contract_answers(
         return ContractAnswers(named, [])
     names = (_touched_name(symbol, edit.units) for symbol in said)
     kept = {NUMBERED.sub("", name) for name in names if name is not None} - called
+    state = honesty_states._known_state(session, edit.path) if kept else None
+    if state is not None:
+        # A mark without a unit is about the whole file.
+        marked = {mark.symbol for mark in state.open_marks if mark.path == edit.path}
+        kept = set[str]() if "" in marked else kept - marked
     follows = cfg.mode != "off" and cfg.dependents
     changed = _changed_promises(edit.path, edit.units) if follows else []
     same = [change for change in changed if change.qualname in kept and change.after]

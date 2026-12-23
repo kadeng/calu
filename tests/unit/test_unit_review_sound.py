@@ -348,6 +348,87 @@ async def test_a_file_back_at_a_verified_content_has_its_users_judged_again(repo
         assert await last_command(session, rec) is not Decision.PASS
 
 
+@pytest.mark.parametrize("left", ["", "import os\n\n\n"])
+async def test_a_contract_that_was_taken_back_is_not_stated_as_the_present_one(
+    repo: Path, left: str
+) -> None:
+    """The review after a revert judges the changed unit and its user in one round.
+
+        save 1   print_it dumps and says so: main is judged against that and marked
+        save 2   print_it greets only again. In one variant the file is back at a verified
+                 content, in the other an unused import stays, as in the owner's revert
+
+    What was recorded about print_it after save 1 is wrong after save 2. The scripted model
+    believes what the request states as the present contract. Stated so, main kept its mark,
+    and nothing judged main again: the contract was back at the one main was judged against."""
+
+    def believing(path: str, shown: str) -> list[tuple[str, str]]:
+        """Judge `main` by the contract that the request states as the present one.
+
+        Args:
+            path: The file.
+            shown: What the model is shown about it.
+
+        Returns:
+            What `judge` returns; for the example file from the stated contracts alone.
+        """
+        if path == PRINTER_EXAMPLE_PATH:
+            shown = shown.partition("The contract before and now:")[2]
+        return judge(path, shown)
+
+    session, rec = await unit_session(repo, PRINTER, judged_by=believing, turns=3)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await save(session, repo, PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO)
+        assert marked(session) == {"main"}
+        await rec.wait_for(TurnResult, 2)  # calu's own turn, which tells of the mark
+        await save(session, repo, PRINTER_LIB_PATH, left + PRINTER_LIB)
+        assert marked(session) == set()
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 3)
+        assert checks(rec)[-1].decision is Decision.PASS, checks(rec)[-1].reason
+        await session.stop()
+
+
+async def test_a_contract_in_a_file_that_changed_elsewhere_is_still_shown(repo: Path) -> None:
+    """The file of the changed unit changes once more, in another function.
+
+        save 1   print_it dumps and says so: main is judged against that and marked
+        save 2   a function is added below print_it
+
+    calu does not know whether the contract it recorded after save 1 still holds. The request
+    shows it and says so, and main keeps its mark."""
+    requests: list[str] = []
+
+    def noting(path: str, shown: str) -> list[tuple[str, str]]:
+        """Judge as `judge` does, and keep what was shown about the example file.
+
+        Args:
+            path: The file.
+            shown: What the model is shown about it.
+
+        Returns:
+            What `judge` returns.
+        """
+        if path == PRINTER_EXAMPLE_PATH:
+            requests.append(shown)
+        return judge(path, shown)
+
+    session, rec = await unit_session(repo, PRINTER, judged_by=noting, turns=3)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await first_command(session, rec)
+        await save(session, repo, PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO)
+        assert marked(session) == {"main"}
+        assert "The contract before and now:" in requests[-1]
+        added = '\n\ndef double(value):\n    """Return `value` twice."""\n    return 2 * value\n'
+        await save(session, repo, PRINTER_LIB_PATH, PRINTER_LIB_SAYS_SO + added)
+        assert "has changed again since" in requests[-1] and SAYS_SO in requests[-1]
+        assert marked(session) == {"main"}
+        await session.stop()
+
+
 async def test_a_mark_closed_by_a_person_still_has_the_contract_followed(repo: Path) -> None:
     """Scenario 10: print_it changes honestly, a false finding marks it, a person closes it.
 
