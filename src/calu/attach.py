@@ -21,7 +21,9 @@ Commands typed instead of a message:
     /interrupt            end Claude's current turn
     /mode [MODE]          Claude Code's permission mode: show it, or switch to default,
                           acceptEdits or auto (`permission_mode.set`)
-    /why <id>             what the checker saw and said when it escalated this step
+    /model [NAME]         the agent's model: show it, or change it for the running session
+                          (`model.set`); "default" takes the agent's default model
+    /why <id>            what the checker saw and said when it escalated this step
     /checkers             the checker definitions this session uses (name, model, version)
     /allow <id> [note]    resolve an escalation (`escalation.decide`)
     /deny <id> [note]     resolve an escalation
@@ -106,7 +108,7 @@ EVENT_TYPES: dict[str, type[Event]] = {event.method: event for event in EVENTS}
 
 HELP = (
     "/help  /quit (or /exit)  /stop  /start [resume id | new]  /interrupt  /mode [mode]  "
-    "/why <id>  "
+    "/model [name]  /why <id>  "
     "/allow <id> [note]  /deny <id> [note]  /answer <id> <text>  "
     "/inject <text>  /to <agent> <text>  /comment <path> <from> <to> <text>  /state  "
     "/checker-context  /checkers  /usage  /sessions  /history [id]  /honesty  "
@@ -480,6 +482,22 @@ class Console:
                     return
                 # The session answers with `permission_mode.changed`, which is printed.
                 await self.client.request("permission_mode.set", {"mode": rest})
+            case "/model":
+                # calu's own command, although Claude Code has one of this name: sent as chat
+                # text, it changes the model behind calu, whose state, settings and record
+                # keep the old one.
+                if not rest:
+                    snapshot = await self.client.request("state.get")
+                    say(
+                        f"[model] {snapshot.get('model') or 'the default model'}; "
+                        "/model <name> changes it, /model default takes the default model",
+                        flush=True,
+                    )
+                    return
+                # The session answers with a `log` event that names the change, which is printed.
+                await self.client.request(
+                    "model.set", {"model": None if rest == "default" else rest}
+                )
             case "/inject":
                 if not rest:
                     say("[error] /inject needs a text", flush=True)

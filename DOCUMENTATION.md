@@ -5260,6 +5260,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/answer <id> TEXT` | answer a question Claude asked (line client) |
 | `/why <id>` | the checker's full input and answer for that step: its verdict, the step as it rendered it, the file before the change, the conversation as the checkers read it |
 | `/mode [default \| acceptEdits \| auto]` | Claude Code's permission mode. Without an argument the full-screen client opens a list of the modes to choose from, with the current one marked; the line client prints the current mode |
+| `/model [name]` | the model for the session. Without a name the full-screen client opens a list; the line client prints the current model. The line client changes the model of a running session only |
 | `/checkers` | the checker definitions (line client: name, model, version; full-screen: read the instructions, `e` edits, `ctrl+s` saves with the user login) |
 | `/checker-context` | the conversation as the checkers read it |
 | `/usage` | the usage panel |
@@ -5285,7 +5286,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 
 | Command or key | Effect |
 |---|---|
-| `/model`, `/effort` | the model for the session; an effort applies at the next start. A resumed or forked conversation runs with the model and effort of its last run, unless you name others |
+| `/effort` | the effort for the session; it applies at the next start. A resumed or forked conversation runs with the model and effort of its last run, unless you name others |
 | `/level [name]` | the supervision level |
 | `/honesty off \| track \| enforce-commit \| enforce` | set `honesty.mode` (user login) |
 | `/agent <part of a name>`, `ctrl+o`, `alt+←/→` | choose an agent |
