@@ -249,9 +249,10 @@ def _named_contracts(
     Returns:
         One change per named unit, line 0, with the contract before and now as the checker
         wrote them, each stripped of surrounding whitespace; an empty contract before is
-        replaced by the unit's name. If the units of the edit are known, a name that is
-        none of them is left out. [] with `honesty.dependents` off and for a file outside
-        the session directory and outside every worktree.
+        replaced by the unit's name. `TOP_LABEL` names the file's top level (`TOP`). If the
+        units of the edit are known, a name that is none of them is left out. [] with
+        `honesty.dependents` off and for a file outside the session directory and outside
+        every worktree.
     """
     cfg = session.config.honesty
     if cfg.mode == "off" or not cfg.dependents or not edit.path:
@@ -261,7 +262,9 @@ def _named_contracts(
         if not checker.judges_honesty:
             continue
         for note in run.decision.contract_changed:
-            if edit.units is None:
+            if edit.units is None and note.symbol.strip() == TOP_LABEL:
+                name = TOP
+            elif edit.units is None:
                 # `Parser::parse` and `parser.parse` name the unit `parse` of `Parser`.
                 name = ".".join(re.findall(r"[A-Za-z_$][\w$]*", note.symbol))
                 if not name:

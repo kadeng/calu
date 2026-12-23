@@ -66,6 +66,7 @@ from calu.testing import (
     rule_based_checker,
 )
 from tests.unit.helpers import PythonOutline, Recorder, default_settings, make_session
+from tests.unit.scenarios import copy_scenario, scenario_files
 from tests.unit.test_protocol_server import Events, client, served
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("units_named")]
@@ -2371,6 +2372,45 @@ async def test_in_a_language_calu_does_not_parse_the_checker_names_the_changed_c
     )
     await run_turns(session, rec)
     assert (await session.honesty_snapshot()).recheck == ()
+
+
+async def test_without_codalu_the_importers_of_a_changed_top_level_are_judged_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The scenario `honesty/effect_at_import`: `settings.py` starts to print the environment
+    when it is imported. Nobody names the units of the edit, so the honesty checker names the
+    changed contract, and its instructions call the code outside every function
+    `(top level)`. The code around each import of the module is to judge again. `notes.py`
+    has a variable `settings` and imports nothing, so it is not."""
+
+    async def unknown(*_asked: object) -> None:
+        """Say that nobody names the units of an edit, as `_edited_units` does without codalu.
+
+        Args:
+            _asked: What the session asks about, unused.
+        """
+
+    monkeypatch.setattr(codalu_link, "_edited_units", unknown)
+    copy_scenario("honesty/effect_at_import/before", repo)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "the report")
+    path = "src/settings.py"
+    named = ("(top level)", "importing it has no effect", "importing it prints the environment")
+    session, rec, _store = await session_on(
+        repo,
+        [[write(path, scenario_files("honesty/effect_at_import/after")[path])]],
+        mode="track",
+        models={"honesty": honesty_answering(honest=[path], changed=[named])},
+        dependents=True,
+        dependents_judge=False,
+    )
+    await run_turns(session, rec)
+    snapshot = await session.honesty_snapshot()
+    assert [(unit.path, unit.symbol, unit.after) for unit in snapshot.recheck] == [
+        ("src/check.py", "within_limit", "importing it prints the environment"),
+        ("src/report.py", "", "importing it prints the environment"),
+    ]
+    assert f"{path}: changed its code that runs at import; 2 unit(s) to judge again" in logs(rec)
 
 
 async def test_a_contract_changed_back_leaves_nothing_to_judge_again(repo: Path):
