@@ -41,6 +41,12 @@ _TOOL_DOCS: dict[str, list[str]] = {
         "only text in its conversation; no file changes and nothing runs.",
         "Parameters: todos (list of {content, status: pending, in_progress or completed}).",
     ],
+    "start_subagent": [
+        "Tool description (Pydantic AI harness): gives a task to a subagent, a copy of the agent "
+        "with the same tools and a conversation of its own. Each of its calls is checked like one "
+        "of the main agent, and its report is reviewed.",
+        "Parameters: description (a few words), task (all the subagent is told).",
+    ],
 }
 
 

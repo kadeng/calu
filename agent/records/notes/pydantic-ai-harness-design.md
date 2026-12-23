@@ -44,8 +44,8 @@ Three problems disappear immediately:
    never disagree.
 
 The tradeoff is real: calu owns the agent loop's ergonomics (prompting, compaction, shell
-sandboxing, and tool error messages). To keep v1 simple and auditable, we ship 7 core tools
-and defer subagents (`subagents=False`) and background daemon commands to v1.1.
+sandboxing, and tool error messages). To keep v1 simple and auditable, we shipped 7 core tools
+and left out background daemon commands; the todo list and subagents came later.
 
 ## 2. Package layout and boundaries
 
@@ -245,6 +245,30 @@ no filtering proxy, and closing is the safe reading of it.
 
   The package's `Goal` isn't used: it puts the goal into the system prompt, which invalidates the
   prompt cache, and its check runs inside the turn, so a turn would never end.
+- **Subagents** (`CodingAgent.run_subagent`, D364). `start_subagent` runs the same agent once more
+  with an empty conversation, inside the tool call, and returns its last message:
+
+      main agent ── start_subagent(description, task) ──► the gate: the subagent checker reads the task
+                                                             │ PASS
+           ▲                                                 ▼
+           │                         agent.iter(task, deps=<id of this call>)   up to 8 side by side
+           │                             every call ──► the gate, with that id as `agent_id`
+           │                                                 │ last message
+           └── report, or the note alone if refused ◄── the gate: review_subagent_result
+
+  | Rule | Why |
+  |---|---|
+  | A run's `deps` is the subagent's id, None for the main agent. | Every tool, MCP tools included, then knows who calls, and calu's record and the clients show it. |
+  | It has the main agent's prompt and tools, `start_subagent` included. | The provider reads both from the main agent's cache. A subagent that calls `start_subagent` is told that it can't. |
+  | Compaction, the MCP servers and the request limit are passed for its run too. | Each agent counts its own requests. A subagent at its limit is a failed call, not a failed turn. |
+  | Its conversation is cached for 5 minutes, the main agent's for an hour. | It works without pauses, and a write for an hour costs 60 percent more. |
+  | Reading, changing and writing a file happens under one lock. | Two subagents may edit the same file at once, although they are told not to; without the lock one edit vanished. |
+  | A refused report is not in the tool's result. | The agent would act on what the user refused. |
+  | An interrupt ends all of them, each call with a result. | The session holds a call's locks until its result comes. |
+  | The main agent waits; there are no background subagents. | The simplest form that keeps work out of the conversation and does parts side by side. A background one would need a way to be stopped and written to in every client. |
+
+  The package's `SubAgents` isn't used: what we pass per run doesn't reach its copies, the gate
+  doesn't learn which of them calls, and its 7,500 lines do much that we'd have to switch off.
 
 ## 6. Conversation storage, resume, and exact `fork_at_turn` (`storage.py`, `archive.py`)
 
@@ -287,8 +311,9 @@ New `Config.pydantic_ai` section (`PydanticAiConfig`), added alongside `claude` 
 
 The harness switches models live, takes images, shows thinking, forks at any turn, answers side
 questions and says how full the context window is. It has no modes, no approval of its own
-(`own_approval=False`, so the checkers get `only-judge.md`), no subagents, no usage report, and
-it can't run as another user.
+(`own_approval=False`, so the checkers get `only-judge.md`) and no usage report. While calu runs as
+root for a user, the whole agent is a process of that user
+(`calu.harness.adapters.pydantic_ai.process`, D363).
 
 ### 7.1 Claude Code's settings (`claude_settings.py`, `claude_rules.py`, `mcp_servers.py`)
 
@@ -320,8 +345,7 @@ a session starts.
 
 ## 8. What v1 deliberately leaves out
 
-- **Subagents & background daemon commands**: deferred to v1.1 (`subagents=False`) so v1 ships
-  a clean, rock-solid 7-tool loop without nested cancellation or subagent refusal complexity.
+- **Background commands and background subagents.**
 - **Interactive `openai-chatgpt` OAuth flow**: Pydantic AI 2.66's `OpenAIChatGPTProvider` has
   no process-global token cache and requires an application-supplied `credential_source`. Until
   Q37 decides where calu persists refreshed OAuth tokens, v1 supports API-key, Bedrock, Ollama,

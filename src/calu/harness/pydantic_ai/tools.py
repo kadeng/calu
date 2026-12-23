@@ -1,8 +1,8 @@
-"""The eight tools of calu's own coding agent, each behind the session's gate.
+"""The nine tools of calu's own coding agent, each behind the session's gate.
 
 `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`, `grep_files`, `ask_user`,
-`write_todos`. The docstrings of the functions in `register_tools` are what the model reads about
-its tools, so they are written for it and don't name calu (requirement 82).
+`write_todos`, `start_subagent`. The docstrings of the functions in `register_tools` are what the
+model reads about its tools, so they are written for it and don't name calu (requirement 82).
 
 The file tools run inside calu's process, not in the sandbox. So each of them checks that the
 file lies in the project, links followed (`confine_path`). A search reads exactly the files the
@@ -16,7 +16,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,7 @@ import anyio
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 
-from calu.checkers.model import Step
+from calu.checkers.model import Step, SubagentResult
 from calu.checkers.search import SearchedFiles, searched_files
 from calu.harness.api.runner import NOT_FROM_USER, ToolGate, Verdict
 from calu.harness.api.tools import FileChange, Replacement
@@ -54,6 +54,16 @@ NOTE_HEAD = "---\nSupervisor note (not part of the tool's output):\n"
 Outcome = tuple[bool, str]
 """Whether a tool worked, and its output or what went wrong."""
 
+type Caller = str | None
+"""Who makes a call: the id of a subagent, which is the id of the call that started it, or None
+for the main agent. It is the `deps` of a run, so every tool has it in its context."""
+
+NESTED = (
+    "You are a subagent yourself and cannot start another one. Do the work, or say in your report "
+    "what is left."
+)
+"""What a subagent is told that wants to start one."""
+
 
 @dataclass
 class ToolRuntime:
@@ -72,6 +82,12 @@ class ToolRuntime:
     network: bool
     rules: ClaudeRules
     """Claude Code's `deny` and `ask` rules; none unless the user wants them here."""
+    subagent: Callable[[str, str, str], Awaitable[Outcome]]
+    """Runs a subagent to its end (`CodingAgent.run_subagent`): the id of the call that starts it,
+    its description and its task."""
+    changing: anyio.Lock = field(default_factory=anyio.Lock)
+    """Held while a file is read, changed and written: subagents that work side by side may
+    change the same one."""
 
 
 class UserQuestion(BaseModel):
@@ -300,10 +316,11 @@ def find_lines(
 
 async def gated(
     rt: ToolRuntime,
-    ctx: RunContext[None],
+    ctx: RunContext[Caller],
     name: str,
     given: dict[str, Any],
     act: Callable[[], Awaitable[Outcome]],
+    remarks: list[str] | None = None,
 ) -> str:
     """Ask the gate about a call, carry it out if it may run, and report both.
 
@@ -317,25 +334,27 @@ async def gated(
         name: The tool.
         given: Its input, as the gate and the clients see it.
         act: Does the work.
+        remarks: What calu says about the call besides the gate; `act` may add to the list.
 
     Returns:
         The text the model gets: the output or why there is none, and calu's remarks below
         `NOTE_HEAD`.
     """
-    call_id = ctx.tool_call_id or ""
+    call_id, agent_id = ctx.tool_call_id or "", ctx.deps
     denied = rt.rules.denied(name, given)
     step = Step(
         tool_name=name,
         tool_input=given,
         cwd=str(rt.workspace),
         tool_use_id=call_id,
+        agent_id=agent_id,
         harness="pydantic_ai",
         forbidden=f"The rule `{denied.text}` in {denied.source} forbids this call."
         if denied
         else "",
     )
-    await rt.emit(ToolUse(tool_use_id=call_id, name=name, input=given))
-    remarks: list[str] = []
+    await rt.emit(ToolUse(tool_use_id=call_id, name=name, input=given, agent_id=agent_id))
+    remarks = [] if remarks is None else remarks
 
     async def carry_out() -> Outcome:
         """Take the gate's decision and act on it.
@@ -369,7 +388,7 @@ async def gated(
             note = await rt.gate.review_write_set(step)
             if note:
                 remarks.append(note)
-                await rt.emit(UserInput(text=note, source=NOT_FROM_USER))
+                await rt.emit(UserInput(text=note, source=NOT_FROM_USER, to=agent_id or "main"))
         elif done:
             await rt.gate.tool_succeeded(step)
         return done, output
@@ -379,18 +398,25 @@ async def gated(
     except anyio.get_cancelled_exc_class():
         # The session waits for a result to every call: it holds the call's locks until then.
         with anyio.CancelScope(shield=True):
-            await rt.emit(ToolResult(tool_use_id=call_id, content="Interrupted.", is_error=True))
+            ended = ToolResult(
+                tool_use_id=call_id, content="Interrupted.", is_error=True, agent_id=agent_id
+            )
+            await rt.emit(ended)
         raise
-    await rt.emit(ToolResult(tool_use_id=call_id, content=output, is_error=not done))
+    await rt.emit(
+        ToolResult(tool_use_id=call_id, content=output, is_error=not done, agent_id=agent_id)
+    )
     said = "\n\n".join(remark for remark in remarks if remark)
     return f"{output}\n\n{NOTE_HEAD}{said}" if said else output
 
 
-def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
+def register_tools(agent: Agent[Caller, str], rt: ToolRuntime) -> None:
     """Give the agent its tools.
 
-    A tool that writes runs alone (`sequential`): two edits of one file at the same time would
-    lose one of them, and a command's changes could not be told from an edit's.
+    A tool that writes runs alone among the calls of its agent (`sequential`): a command's
+    changes could not be told from an edit's. Subagents work side by side, as in Claude Code; the
+    session finds out whose a change was, and `ToolRuntime.changing` keeps two edits of one file
+    apart.
 
     Args:
         agent: The agent.
@@ -409,9 +435,30 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
         """
         return lambda: anyio.to_thread.run_sync(work, *args)
 
+    def changing(change: FileChange) -> Callable[[], Awaitable[Outcome]]:
+        """Make the work of a tool that changes a file.
+
+        Args:
+            change: The change.
+
+        Returns:
+            A coroutine function that carries it out while no other agent changes a file.
+        """
+
+        async def act() -> Outcome:
+            """Carry the change out.
+
+            Returns:
+                Whether the file was written, and a sentence about it.
+            """
+            async with rt.changing:
+                return await anyio.to_thread.run_sync(change_file, rt.workspace, change)
+
+        return act
+
     @agent.tool(sequential=True)
     async def shell(
-        ctx: RunContext[None], command: str, description: str = "", timeout_s: int = 120
+        ctx: RunContext[Caller], command: str, description: str = "", timeout_s: int = 120
     ) -> str:
         """Run a bash command in the project directory.
 
@@ -445,7 +492,9 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
         return await gated(rt, ctx, "shell", given, run)
 
     @agent.tool
-    async def read_file(ctx: RunContext[None], path: str, offset: int = 1, limit: int = 500) -> str:
+    async def read_file(
+        ctx: RunContext[Caller], path: str, offset: int = 1, limit: int = 500
+    ) -> str:
         """Read lines of a text file of the project.
 
         Args:
@@ -464,7 +513,7 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
 
     @agent.tool(sequential=True)
     async def edit_file(
-        ctx: RunContext[None],
+        ctx: RunContext[Caller],
         path: str,
         old_string: str,
         new_string: str,
@@ -489,11 +538,10 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
             "replace_all": replace_all,
         }
         change = FileChange(path, replacements=(Replacement(old_string, new_string, replace_all),))
-        work = in_thread(change_file, rt.workspace, change)
-        return await gated(rt, ctx, "edit_file", given, work)
+        return await gated(rt, ctx, "edit_file", given, changing(change))
 
     @agent.tool(sequential=True)
-    async def write_file(ctx: RunContext[None], path: str, content: str) -> str:
+    async def write_file(ctx: RunContext[Caller], path: str, content: str) -> str:
         """Create a file of the project, or replace all of its content.
 
         Args:
@@ -504,11 +552,11 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
         Returns:
             Whether the file was written.
         """
-        work = in_thread(change_file, rt.workspace, FileChange(path, whole=content))
+        work = changing(FileChange(path, whole=content))
         return await gated(rt, ctx, "write_file", {"path": path, "content": content}, work)
 
     @agent.tool
-    async def glob_files(ctx: RunContext[None], pattern: str, path: str = ".") -> str:
+    async def glob_files(ctx: RunContext[Caller], pattern: str, path: str = ".") -> str:
         """List files of the project by name. Files that git ignores are left out.
 
         Args:
@@ -525,7 +573,7 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
 
     @agent.tool
     async def grep_files(
-        ctx: RunContext[None], pattern: str, path: str = ".", glob: str = ""
+        ctx: RunContext[Caller], pattern: str, path: str = ".", glob: str = ""
     ) -> str:
         """Search the text files of the project. Files that git ignores are left out.
 
@@ -543,7 +591,7 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
         return await gated(rt, ctx, "grep_files", given, work)
 
     @agent.tool(sequential=True)
-    async def write_todos(ctx: RunContext[None], todos: list[Todo]) -> str:
+    async def write_todos(ctx: RunContext[Caller], todos: list[Todo]) -> str:
         """Write your todo list; it replaces the one you wrote before.
 
         Use it for work with three or more steps, and not for a small task. Write the list before
@@ -570,7 +618,51 @@ def register_tools(agent: Agent[None, str], rt: ToolRuntime) -> None:
         return await gated(rt, ctx, "write_todos", given, write)
 
     @agent.tool
-    async def ask_user(ctx: RunContext[None], questions: list[UserQuestion]) -> str:
+    async def start_subagent(ctx: RunContext[Caller], description: str, task: str) -> str:
+        """Give a task to a subagent and wait for its report.
+
+        A subagent is a copy of you with the same tools and an empty conversation. It is worth it
+        for work that fills your conversation with things you will not need again, such as a
+        search through many files, and for parts that do not depend on each other: several calls
+        in one answer run at the same time. Do not use it for what a few calls of your own do.
+        Two subagents must not change the same files.
+
+        Args:
+            ctx: The call.
+            description: What it is to do, in three to five words; the user sees it.
+            task: The task. The subagent knows nothing of your conversation, so write everything
+                it needs: the goal, the files, what you know already, and what to report.
+
+        Returns:
+            Its report. The user does not see it, so tell them what matters.
+        """
+        if ctx.deps is not None:
+            return NESTED
+        call_id = ctx.tool_call_id or ""
+        remarks: list[str] = []
+
+        async def work() -> Outcome:
+            """Let the subagent work, and have its report reviewed.
+
+            Returns:
+                Whether it came to an end, and its report. A refused report stays out.
+            """
+            done, report = await rt.subagent(call_id, description, task)
+            review = await rt.gate.review_subagent_result(
+                SubagentResult(call_id, description, prompt=task, result=report)
+            )
+            if review.main_note:
+                await rt.emit(UserInput(text=review.main_note, source=NOT_FROM_USER))
+            if review.verdict is Verdict.DENY:
+                return False, review.main_note
+            remarks.append(review.main_note)
+            return done, report
+
+        given = {"description": description, "task": task}
+        return await gated(rt, ctx, "start_subagent", given, work, remarks)
+
+    @agent.tool
+    async def ask_user(ctx: RunContext[Caller], questions: list[UserQuestion]) -> str:
         """Ask the user one or more questions and wait for the answer.
 
         Args:

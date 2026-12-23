@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from calu.harness.adapters.pydantic_ai import tool_docs
 from calu.harness.api.tools import (
+    AgentCall,
     Command,
     FileChange,
     FileRead,
@@ -33,6 +34,7 @@ PYDANTIC_AI_KNOWN_TOOLS: frozenset[str] = frozenset(
         "grep_files",
         "ask_user",
         "write_todos",
+        "start_subagent",
     }
 )
 """The built-in tools of `calu.harness.pydantic_ai`."""
@@ -41,6 +43,9 @@ _READ_FLAGS = frozenset(
     {Flag.UNCHECKED_BY_DEFAULT, Flag.NEVER_EXECUTES, Flag.WRITES_NO_PROJECT_FILE}
 )
 _PASSIVE_FLAGS = frozenset({Flag.NEVER_EXECUTES, Flag.WRITES_NO_PROJECT_FILE})
+_AGENT_FLAGS = frozenset({Flag.UNCHECKED_BY_DEFAULT, Flag.WRITES_NO_PROJECT_FILE})
+"""Starting a subagent: the subagent checker reads the task, not the command checker, and every
+call the subagent makes is checked itself."""
 
 
 def _str(value: Any) -> str:
@@ -271,6 +276,17 @@ class PydanticAiVocabulary:
                 flags=_READ_FLAGS,
             )
 
+        if name == "start_subagent":
+            description = _str(raw.get("description"))
+            return ToolCall(
+                kind=ToolKind.AGENT_START,
+                name=name,
+                raw=raw,
+                subject=description,
+                agent=AgentCall(description, prompt=_str(raw.get("task")), background=False),
+                flags=_AGENT_FLAGS,
+            )
+
         return ToolCall(kind=ToolKind.OTHER, name=name, raw=raw, subject=name)
 
     def whole_file(self, path: str, content: str) -> tuple[str, dict[str, Any]]:
@@ -340,7 +356,7 @@ class PydanticAiVocabulary:
         return out
 
     def relay_instruction(self, name: str, to: str, text: str) -> str:
-        """Return a plain relay prompt (v1 Pydantic AI harness has no subagents).
+        """Return a plain relay prompt; unused, because these subagents take no messages.
 
         Args:
             name: Subagent label.

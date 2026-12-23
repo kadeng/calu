@@ -22,6 +22,8 @@ class Gate:
     steps: list[Step] = field(default_factory=list)
     """The steps `pre_tool_use` was asked about."""
     results: list[SubagentResult] = field(default_factory=list)
+    """The subagents' results it was asked about; the answer is `review`."""
+    review: GateResult = field(default_factory=lambda: GateResult(Verdict.PASS))
     context: str = ""
     main_note: str = ""
     denied: set[str] = field(default_factory=set)
@@ -59,10 +61,10 @@ class Gate:
         """Record the success."""
         self.seen.append(f"succeeded:{step.tool_name}")
 
-    async def review_subagent_result(self, result: SubagentResult) -> str:
-        """Record the result and say nothing about it."""
+    async def review_subagent_result(self, result: SubagentResult) -> GateResult:
+        """Record the result and return `review`."""
         self.results.append(result)
-        return ""
+        return self.review
 
 
 @dataclass

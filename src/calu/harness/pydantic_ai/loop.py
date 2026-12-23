@@ -66,9 +66,11 @@ from calu.harness.pydantic_ai.goals import ENDS, MAX_CONDITION_CHARS, Goal, goal
 from calu.harness.pydantic_ai.prompts import build_system_prompt
 from calu.harness.pydantic_ai.sandbox import clean_shell_env, sandbox_problem
 from calu.harness.pydantic_ai.storage import ConversationStore
-from calu.harness.pydantic_ai.tools import ToolRuntime, register_tools
+from calu.harness.pydantic_ai.tools import Caller, Outcome, ToolRuntime, register_tools
 from calu.models import resolve_model
 from calu.protocol.messages import (
+    AgentInfo,
+    AgentsUpdate,
     AssistantText,
     AssistantThinking,
     ChatImage,
@@ -88,7 +90,23 @@ CACHED_FOR = "1h"
 nearest shorter time or have none to choose. Keeping it for an hour makes a write cost 2 times
 the normal input instead of 1.25, but a pause of 5 to 60 minutes no longer means writing the whole
 conversation again. One such pause usually pays for the hour, and a conversation with a person
-has several. An agent that works without pauses, such as a subagent, is cheaper with "5m"."""
+has several."""
+
+SUBAGENT_CACHED_FOR = "5m"
+"""The same for a subagent, which works without pauses. What it shares with the main agent, the
+tools and the system prompt, it reads from the main agent's cache."""
+
+PARALLEL_SUBAGENTS = 8
+"""How many subagents work at the same time; the next one waits. Each has a request to the model's
+provider open nearly all the time."""
+
+SUBAGENT_TASK = (
+    "You are a subagent. Another agent works on something larger and gives you the task below. "
+    "Do this task only. You do not see that agent's conversation, and it sees nothing of your "
+    "work but your last message: that is your report. Say in it what you did and found, with the "
+    "files and lines, and what is left open.\n\n# Your task\n\n"
+)
+"""What stands before the task of a subagent."""
 
 
 def cache_keys(conversation: str) -> ModelSettings:
@@ -245,15 +263,18 @@ class CodingAgent:
         self._wake = anyio.Event()
         self._stopped = False
         self._interrupted = False
-        self._agent: Agent[None, str] | None = None
+        self._agent: Agent[Caller, str] | None = None
         """The Pydantic AI agent; None before `run`."""
-        self._run: AgentRun[None, str] | None = None
+        self._run: AgentRun[Caller, str] | None = None
         """The running turn."""
         self._steering: dict[str, _Message] = {}
         """What the running turn was given and has not taken in, by Pydantic AI's id."""
         self._goal: Goal | None = None
         self._check: anyio.CancelScope | None = None
         """The running check whether the goal is met."""
+        self.agents: dict[str, AgentInfo] = {}
+        """The subagents of this run of the session, by the id of the call that started each."""
+        self._subagents = anyio.CapacityLimiter(PARALLEL_SUBAGENTS)
         self._events_in, self._events = anyio.create_memory_object_stream[
             tuple[Event, anyio.Event]
         ](math.inf)
@@ -324,7 +345,7 @@ class CodingAgent:
         self._goal = Goal(condition) if condition else None
         return resume_id
 
-    def _build_agent(self, gate: ToolGate) -> Agent[None, str]:
+    def _build_agent(self, gate: ToolGate) -> Agent[Caller, str]:
         """Build the Pydantic AI agent with its prompt and its tools.
 
         Side effects: starts bubblewrap once, to see whether it works here. Reads Claude Code's
@@ -352,6 +373,7 @@ class CodingAgent:
             sandbox_problem=problem,
             network=network,
             rules=self._claude.rules,
+            subagent=self.run_subagent,
         )
         if self._claude.servers:
             # Imported here because it takes half a second and few sessions need it.
@@ -363,7 +385,8 @@ class CodingAgent:
         capabilities: list[Any] = [Caching(CACHED_FOR)]
         if given.effort is not None:
             capabilities.append(Thinking(given.effort))
-        agent = Agent(
+        agent: Agent[Caller, str] = Agent(
+            deps_type=Caller,
             instructions=build_system_prompt(self._workspace, self._system_append),
             capabilities=capabilities,
             model_settings=cache_keys(self.session_id or ""),
@@ -406,7 +429,7 @@ class CodingAgent:
                     await server.settled.wait()
         return [server.tools for server in self._servers if server.tools is not None]
 
-    async def _take_up(self, agent: Agent[None, str], message: _Message) -> None:
+    async def _take_up(self, agent: Agent[Caller, str], message: _Message) -> None:
         """Carry out one message: a turn and, while there is a goal, the check after it.
 
         The turn's end is reported after the check, so that the session does not look idle in
@@ -514,7 +537,7 @@ class CodingAgent:
             f"message, and `/goal clear` ends it. The goal: {goal.condition}"
         )
 
-    async def _run_turn(self, agent: Agent[None, str], message: _Message) -> _TurnEnd:
+    async def _run_turn(self, agent: Agent[Caller, str], message: _Message) -> _TurnEnd:
         """Run one turn, and store what it added to the conversation.
 
         Args:
@@ -526,8 +549,8 @@ class CodingAgent:
         """
         self._interrupted = False
         await self._report_input(message)
-        run: AgentRun[None, str] | None = None
-        start = compactions = 0
+        run: AgentRun[Caller, str] | None = None
+        start = 0
         end = _TurnEnd("success", "", acted=False, at_limit=False)
         try:
             model = infer_model(resolve_model(self._model))
@@ -544,13 +567,7 @@ class CodingAgent:
                 start = len(run.all_messages()) - len(run.new_messages())
                 if self._interrupted:
                     run.cancel()
-                async for node in run:
-                    await self._report_delivered(run)
-                    if len(run.compactions) > compactions:
-                        compactions = len(run.compactions)
-                        await self._say(f"*{COMPACTED}*")
-                    if Agent.is_call_tools_node(node):
-                        await self._report_response(node.model_response)
+                await self._follow(run)
             end = replace(end, result=run.result.output if run.result else "")
         except RunCancelled:
             end = replace(end, subtype="interrupted")
@@ -569,6 +586,78 @@ class CodingAgent:
             end = replace(end, acted=acted)
             await self._keep(message, added, compacted=bool(run.compactions))
         return end
+
+    async def _follow(self, run: AgentRun[Caller, str], agent_id: Caller = None) -> None:
+        """Carry a run out to its end, and report what happens in it.
+
+        Args:
+            run: The run, just begun.
+            agent_id: The subagent whose run it is; None for the main agent.
+        """
+        compactions = 0
+        async for node in run:
+            if agent_id is None:
+                await self._report_delivered(run)
+            if len(run.compactions) > compactions:
+                compactions = len(run.compactions)
+                await self._say(f"*{COMPACTED}*", agent_id)
+            if Agent.is_call_tools_node(node):
+                await self._report_response(node.model_response, agent_id)
+
+    async def run_subagent(self, call_id: str, description: str, task: str) -> Outcome:
+        """Let a copy of the agent carry out a task in a conversation of its own.
+
+        It has the tools, the prompt, the model and the limits of the main agent. Its
+        conversation is not stored; its calls are in calu's record. An interrupt of the turn
+        ends it.
+
+        Side effects: lists the subagent and its end in `agents` and reports both; does what its
+        approved calls do. Waits first while `PARALLEL_SUBAGENTS` others work.
+
+        Args:
+            call_id: The call that starts it, which is its id.
+            description: What it does, in a few words.
+            task: Its task.
+
+        Returns:
+            Whether it came to an end, and its last message or why it has none.
+        """
+        assert self._agent is not None
+        async with self._subagents:
+            info = AgentInfo(agent_id=call_id, description=description, task=task)
+            await self._list_subagent(info)
+            status: Literal["completed", "failed", "stopped"] = "stopped"
+            try:
+                model = infer_model(resolve_model(self._model))
+                async with self._agent.iter(
+                    SUBAGENT_TASK + task,
+                    deps=call_id,
+                    model=model,
+                    usage_limits=UsageLimits(request_limit=self._settings.max_requests_per_turn),
+                    capabilities=[
+                        Caching(SUBAGENT_CACHED_FOR),
+                        *compaction_at(self._limit(model), by_itself=self._claude.compacts),
+                    ],
+                    toolsets=await self._toolsets(),
+                ) as run:
+                    await self._follow(run, call_id)
+                status = "completed"
+                return True, run.result.output if run.result else ""
+            except Exception as exc:
+                status = "failed"
+                return False, f"The subagent failed before it could report: {exc}"
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await self._list_subagent(info.model_copy(update={"status": status}))
+
+    async def _list_subagent(self, info: AgentInfo) -> None:
+        """Note what a subagent does now, and report the list.
+
+        Args:
+            info: The subagent.
+        """
+        self.agents[info.agent_id] = info
+        await self._emit(AgentsUpdate(agents=list(self.agents.values())))
 
     def _limit(self, model: Model) -> int:
         """Decide how long the conversation may get, and note the size of the context window.
@@ -688,7 +777,7 @@ class CodingAgent:
             )
         )
 
-    async def _report_delivered(self, run: AgentRun[None, str]) -> None:
+    async def _report_delivered(self, run: AgentRun[Caller, str]) -> None:
         """Report the messages that the running turn has taken in since the last step.
 
         Args:
@@ -716,25 +805,27 @@ class CodingAgent:
             )
         )
 
-    async def _say(self, text: str) -> None:
-        """Show a text in the chat that the model did not write as its answer.
+    async def _say(self, text: str, agent_id: Caller = None) -> None:
+        """Show a text in the chat.
 
         Args:
-            text: The text.
+            text: The text; the model's, or one it did not write as its answer.
+            agent_id: The subagent in whose chat it belongs; None for the main agent.
         """
-        await self._emit(AssistantText(text=text, uuid=str(uuid.uuid4())))
+        await self._emit(AssistantText(text=text, uuid=str(uuid.uuid4()), agent_id=agent_id))
 
-    async def _report_response(self, response: ModelResponse) -> None:
+    async def _report_response(self, response: ModelResponse, agent_id: Caller = None) -> None:
         """Report what the model wrote and thought, before its tool calls run.
 
         Args:
             response: The model's answer to one request.
+            agent_id: The subagent that wrote it; None for the main agent.
         """
         for part in response.parts:
             if isinstance(part, TextPart) and part.content:
-                await self._emit(AssistantText(text=part.content, uuid=str(uuid.uuid4())))
+                await self._say(part.content, agent_id)
             elif isinstance(part, ThinkingPart) and part.content:
-                await self._emit(AssistantThinking(text=part.content))
+                await self._emit(AssistantThinking(text=part.content, agent_id=agent_id))
 
     # ------------------------------------------------------------------ Requests
 

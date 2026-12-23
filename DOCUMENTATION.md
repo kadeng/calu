@@ -299,8 +299,8 @@ beside the checkers' keys, in `/etc/calu/.env` for a root installation and in
 #### Calu's built-in Pydantic AI harness (`--harness pydantic_ai`)
 
 1. **No extra agent CLI required.** The agent is a loop inside Calu, built on Pydantic AI.
-   It has eight tools: `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
-   `grep_files`, `ask_user` and `write_todos`, its todo list for longer work. Open a
+   It has nine tools: `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
+   `grep_files`, `ask_user`, `start_subagent`, and `write_todos`, its todo list for longer work. Open a
    `write_todos` row in the chat to see which steps are done, in progress and open. The file
    tools reach only files inside the project.
 2. **Add your provider credentials.** Put the API key for your chosen model provider in
@@ -382,6 +382,15 @@ The goal pauses until your next message if it needs a decision from you, if you 
 agent, if a turn or a check fails, after three turns in which the agent only talked, and after 50
 turns without a message from you. If you want an earlier end, write it into the goal: "… or stop
 after 10 turns". Every check is one more request, mostly read from the cache.
+
+**Subagents.** The agent can give parts of its work to copies of itself, each with a conversation
+of its own. That keeps a long search out of the main conversation, and up to eight of them work at
+the same time. Your clients list them and show each one's chat, as for Claude Code. The subagent
+checker reads the task before one starts and its report before the main agent gets it; a report
+that you or the checker refuse stays out of the conversation. Every call a subagent makes is
+checked like the main agent's. The main agent waits for its subagents, so a message you send
+meanwhile reaches it when they are done, or at once if you interrupt. A subagent can't start
+another one.
 
 **Using what you've set up for Claude Code.** If you already have MCP servers and permission
 rules in Claude Code, the agent can use them, so you don't need a second configuration:
@@ -520,7 +529,7 @@ can talk to each other over [ARC](#arc-chat-channels-for-agents-and-people).
 |---|---|---|---|---|
 | `claude` (default) | Headless `claude` CLI | Your `claude` sign-in (Pro/Max, API, Bedrock, Vertex) | Claude Code's Bash sandbox (`claude.sandbox.*`) | Full feature set: auto mode, skills, MCP, subagents, `/btw` side questions, IDE code questions, foreign transcript import. |
 | `antigravity` | `agy acp`, version 1.6.x | Your `agy login` | `agy`'s own (`antigravity.sandbox`, off by default and not tested with Calu) | Asked twice before each tool call, by a hook and by `agy`'s permission request. Live model switching, subagents. No `/btw` or code questions yet. |
-| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). Keeps a todo list, works towards a `/goal`, and answers `/btw` side questions. No subagents yet. |
+| `pydantic_ai` | A coding loop inside Calu, built on Pydantic AI | A provider's API key, AWS credentials for Bedrock, or a local Ollama | `bubblewrap` without network (`pydantic_ai.sandbox`, on by default) | Forks a conversation at any turn. Can use the MCP servers and the `deny` and `ask` rules of your Claude Code (`pydantic_ai.use_claude_settings`). Keeps a todo list, starts subagents, works towards a `/goal`, and answers `/btw` side questions. |
 
 **Which harnesses and models there are to choose from**
 

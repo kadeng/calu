@@ -107,7 +107,7 @@ RESULT_REFUSED = (
 Its instructions do not ask for that answer; it stays possible (requirement 51)."""
 
 
-async def review_subagent_result(session: Session, result: SubagentResult) -> str:
+async def review_subagent_result(session: Session, result: SubagentResult) -> GateResult:
     """Review a subagent's final result against the conversation (ToolGate).
 
     Side effects: records a step and a checker run, emits `check.result` (route "subagent";
@@ -127,11 +127,13 @@ async def review_subagent_result(session: Session, result: SubagentResult) -> st
     `auto_escalate.subagents` is on as well.
 
     Returns:
-        The note for the main agent ("" if the result was accepted without remarks or the
-        review is disabled by `check_subagent_results = false`). The result checker's own
-        words in it have calu's name replaced (`calu.disguise`); the rest stays as written.
+        DENY if the checker or a person refused the result, else PASS. `main_note` is the note
+        for the main agent ("" if the result was accepted without remarks or the review is
+        disabled by `check_subagent_results = false`). The result checker's own words in it have
+        calu's name replaced (`calu.disguise`); the rest stays as written.
     """
-    return (await _reviewed(session, result))[0]
+    note, denied = await _reviewed(session, result)
+    return GateResult(Verdict.DENY if denied else Verdict.PASS, main_note=note)
 
 
 async def _reviewed(session: Session, result: SubagentResult) -> tuple[str, bool]:
@@ -146,8 +148,8 @@ async def _reviewed(session: Session, result: SubagentResult) -> tuple[str, bool
         result: The subagent's task and its final result or handed-back report.
 
     Returns:
-        (the note for the main agent, as `review_subagent_result` returns it; True if a
-        person denied the result after an escalation).
+        (the note for the main agent, as in `review_subagent_result`; True if the checker or a
+        person refused the result).
     """
     try:
         return await _review_subagent_result(session, result)

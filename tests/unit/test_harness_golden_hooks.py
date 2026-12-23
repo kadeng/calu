@@ -95,10 +95,10 @@ class RecordingGate:
         self.calls.append({"method": "ask", "step": step.model_dump(mode="json")})
         return self.answer
 
-    async def review_subagent_result(self, result: SubagentResult) -> str:
+    async def review_subagent_result(self, result: SubagentResult) -> GateResult:
         """Record `result` and return the configured review note."""
         self.calls.append({"method": "review_subagent_result", "result": asdict(result)})
-        return self.subagent_note
+        return GateResult(Verdict.PASS, main_note=self.subagent_note)
 
     async def review_write_set(self, step: Step) -> str:
         """Record `step` and return the configured write-set note."""

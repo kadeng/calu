@@ -165,7 +165,7 @@ def compaction_at(limit: int, *, by_itself: bool = True) -> list[Any]:
     return [CompactionThreshold(tokens=limit), compaction] if by_itself else [compaction]
 
 
-def turn_messages(run: AgentRun[None, str], start: int) -> list[ModelMessage]:
+def turn_messages(run: AgentRun[Any, str], start: int) -> list[ModelMessage]:
     """Collect everything a run added, with what a compaction has taken out of its history.
 
     Args:

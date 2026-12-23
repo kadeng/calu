@@ -791,7 +791,7 @@ class FakeRunner:
                 await self._actions(list(spec.get("actions", [])), tool_use_id, gate, sink)
                 info.status = "failed" if failed else "completed"
                 await sink(AgentsUpdate(agents=list(self.agents.values())))
-                return await gate.review_subagent_result(
+                review = await gate.review_subagent_result(
                     SubagentResult(
                         agent_id=tool_use_id,
                         description=tool_input["description"],
@@ -800,6 +800,7 @@ class FakeRunner:
                         background=tool_input["run_in_background"],
                     )
                 )
+                return review.main_note
 
             if spec.get("detach") and self._tasks is not None:
 

@@ -35,7 +35,7 @@ class AllowAll:
         return HumanAnswer(allow=True)
 
     async def review_subagent_result(self, result):
-        return ""
+        return GateResult(Verdict.PASS)
 
     async def review_write_set(self, step):
         return ""
@@ -333,7 +333,7 @@ async def test_a_workflow_agents_result_is_reviewed_with_its_task(tmp_path: Path
     class Recording(AllowAll):
         async def review_subagent_result(self, result):
             reviewed.append(result)
-            return ""
+            return GateResult(Verdict.PASS)
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     hooks = runner._options(Recording(), None).hooks  # type: ignore[arg-type]
@@ -370,7 +370,7 @@ async def test_the_fork_that_answers_a_side_question_is_no_subagent(tmp_path: Pa
     class Recording(AllowAll):
         async def review_subagent_result(self, result):
             reviewed.append(result.result)
-            return ""
+            return GateResult(Verdict.PASS)
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     hooks = runner._options(Recording(), None).hooks  # type: ignore[arg-type]
@@ -643,7 +643,7 @@ async def test_the_agent_that_summarises_a_compaction_is_no_subagent(tmp_path: P
     class Recording(AllowAll):
         async def review_subagent_result(self, result):
             reviewed.append(result.result)
-            return ""
+            return GateResult(Verdict.PASS)
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     hooks = runner._options(Recording(), None).hooks  # type: ignore[arg-type]
@@ -814,7 +814,7 @@ class RecordingReviews(AllowAll):
             "" (no note).
         """
         self.reviewed.append(result)
-        return ""
+        return GateResult(Verdict.PASS)
 
 
 @pytest.mark.anyio

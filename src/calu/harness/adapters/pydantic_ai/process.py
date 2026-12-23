@@ -365,7 +365,8 @@ class AgentProcess(PydanticAiBase):
             try:
                 if method == "review_subagent_result":
                     result = SUBAGENT_RESULT.validate_python(subject)
-                    return await self._gate.review_subagent_result(result)
+                    review = await self._gate.review_subagent_result(result)
+                    return GATE_RESULT.dump_python(review, mode="json")
                 step = Step.model_validate(subject)
                 if method == "pre_tool_use":
                     decision = await self._gate.pre_tool_use(step)
@@ -549,17 +550,17 @@ class _RemoteGate:
         """
         await self._ask("tool_succeeded", step.model_dump(mode="json"))
 
-    async def review_subagent_result(self, result: SubagentResult) -> str:
+    async def review_subagent_result(self, result: SubagentResult) -> GateResult:
         """Have a subagent's result reviewed.
 
         Args:
             result: The result.
 
         Returns:
-            A note for the main agent, or "".
+            Whether the main agent may have it, and a note for the main agent.
         """
         subject = SUBAGENT_RESULT.dump_python(result, mode="json")
-        return str(await self._ask("review_subagent_result", subject) or "")
+        return GATE_RESULT.validate_python(await self._ask("review_subagent_result", subject))
 
 
 class _Hosted:

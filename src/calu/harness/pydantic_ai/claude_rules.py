@@ -32,6 +32,7 @@ TOOL_NAMES: Mapping[str, tuple[str, ...]] = {
     "edit_file": ("Edit",),
     "write_file": ("Write", "Edit"),
     "write_todos": ("TodoWrite",),
+    "start_subagent": ("Agent", "Task"),
 }
 """The agent's tools and the names under which Claude Code's rules mean them."""
 
@@ -193,6 +194,8 @@ class ClaudeRules:
                 return rule
         if tool == "shell":
             return self._on_command(rules, str(given.get("command", "")))
+        if tool in ("write_todos", "start_subagent"):
+            return None  # it names no file
         path = Path(str(given.get("path") or "."))
         if tool in ("edit_file", "write_file"):
             found = self._on_path(rules, "Edit", path)

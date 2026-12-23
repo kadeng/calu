@@ -116,4 +116,4 @@ def test_pydantic_ai_harness_resolves_and_builds_runner(tmp_path: Path) -> None:
     assert runner.mode is None
     assert runner.capabilities.fork_at_turn is True
     assert runner.capabilities.model_switch is True
-    assert runner.capabilities.subagents is False
+    assert runner.capabilities.subagents is True

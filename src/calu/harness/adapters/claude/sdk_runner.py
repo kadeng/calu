@@ -1213,7 +1213,7 @@ class SdkRunner:
                 prompt=str(tool_input.get("prompt", "")),
                 result=tool_result_text(response.get("content"), limit=SUBAGENT_RESULT_CHARS),
             )
-            note = await gate.review_subagent_result(result)
+            note = (await gate.review_subagent_result(result)).main_note
             await self._send_note(note)
             return {}
 
@@ -1328,7 +1328,7 @@ class SdkRunner:
 
                 async def review() -> None:
                     """Review the result and send the checker's note to the main agent."""
-                    await self._send_note(await gate.review_subagent_result(result))
+                    await self._send_note((await gate.review_subagent_result(result)).main_note)
 
                 if self._side_pending and not input_data.get("agent_type"):
                     # Probably the fork that answers a side question (measured with CLI
@@ -1350,7 +1350,7 @@ class SdkRunner:
                 result=last[:SUBAGENT_RESULT_CHARS],
                 background=True,
             )
-            note = await gate.review_subagent_result(result)
+            note = (await gate.review_subagent_result(result)).main_note
             self._reviewed_at_stop.add(info.agent_id)
             await self._send_note(note)
             return {}

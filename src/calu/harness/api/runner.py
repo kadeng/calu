@@ -284,17 +284,18 @@ class ToolGate(Protocol):
         """
         ...
 
-    async def review_subagent_result(self, result: SubagentResult) -> str:
+    async def review_subagent_result(self, result: SubagentResult) -> GateResult:
         """Review a subagent's final result before the main agent acts on it.
 
-        The runner holds the result back while this runs (it may wait for a human) and sends
-        a non-empty return value to the main agent as a priority "next" message.
+        The runner holds the result back while this runs (it may wait for a human). It gives
+        `main_note`, if there is one, to the main agent before its next step.
 
         Args:
             result: The subagent's task and final result.
 
         Returns:
-            A note for the main agent, or "" if there is nothing to say.
+            PASS, or DENY if a checker or a person refused the result. A runner that can still
+            keep a refused result from the main agent does so.
         """
         ...
 

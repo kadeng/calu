@@ -28,7 +28,7 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 from pydantic_core import to_json
 
-from calu.harness.pydantic_ai.tools import Outcome, ToolRuntime, gated
+from calu.harness.pydantic_ai.tools import Caller, Outcome, ToolRuntime, gated
 
 log = logging.getLogger(__name__)
 
@@ -41,12 +41,12 @@ tokens."""
 
 
 @dataclass
-class GatedTools(WrapperToolset[None]):
+class GatedTools(WrapperToolset[Caller]):
     """The tools of a server. Each call goes through the gate, as the agent's own tools do."""
 
     rt: ToolRuntime
 
-    async def get_tools(self, ctx: RunContext[None]) -> dict[str, ToolsetTool[None]]:
+    async def get_tools(self, ctx: RunContext[Caller]) -> dict[str, ToolsetTool[Caller]]:
         """List the tools; each runs alone, because calu can't know which of them writes.
 
         Args:
@@ -61,7 +61,11 @@ class GatedTools(WrapperToolset[None]):
         }
 
     async def call_tool(
-        self, name: str, tool_args: dict[str, Any], ctx: RunContext[None], tool: ToolsetTool[None]
+        self,
+        name: str,
+        tool_args: dict[str, Any],
+        ctx: RunContext[Caller],
+        tool: ToolsetTool[Caller],
     ) -> Any:
         """Ask the gate about a call and send it to the server if it may run.
 
@@ -160,7 +164,9 @@ class Server:
             until: Set at the end of the session.
         """
         try:
-            toolset = MCPToolset[None](self._transport(), id=self.name, tool_error_behavior="error")
+            toolset = MCPToolset[Caller](
+                self._transport(), id=self.name, tool_error_behavior="error"
+            )
             with anyio.move_on_after(CONNECT_S) as limit:
                 async with toolset:
                     self.count = len(await toolset.list_tools())

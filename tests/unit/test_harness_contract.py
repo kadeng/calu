@@ -85,10 +85,10 @@ class ContractGate:
         """Record a post-edit success notification."""
         self.succeeded_calls.append(step)
 
-    async def review_subagent_result(self, result: SubagentResult) -> str:
+    async def review_subagent_result(self, result: SubagentResult) -> GateResult:
         """Record a subagent result review call."""
         self.subagent_calls.append(result)
-        return ""
+        return GateResult(Verdict.PASS)
 
 
 RunnerBuilder = Callable[[Path, list[list[dict[str, Any]]]], Runner]

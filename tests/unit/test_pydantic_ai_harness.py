@@ -563,7 +563,7 @@ class Gate:
         """Record the success."""
         self.seen.append(f"succeeded:{step.tool_name}")
 
-    async def review_subagent_result(self, result: SubagentResult) -> str:
+    async def review_subagent_result(self, result: SubagentResult) -> GateResult:
         """Fail: this harness has no subagents."""
         raise AssertionError(result)
 
@@ -1447,6 +1447,6 @@ async def test_the_agent_reads_the_projects_rules_and_never_calus_name(tmp_path:
     assert "Keep functions small." in prompts[0]
     assert "[cut here; read the rest in AGENTS.md]" in prompts[0]
     assert "# Honest code" in prompts[0] and "name: honest-code" not in prompts[0]
-    assert len(prompts) == 9, "the system prompt and the eight tools"
+    assert len(prompts) == 10, "the system prompt and the nine tools"
     assert not any(NAME.search(prompt) for prompt in prompts)
     assert os.sep + "calu" not in prompts[0]

@@ -1481,7 +1481,7 @@ class Session:
         """
         return await tool_gate.ask(self, step)
 
-    async def review_subagent_result(self, result: SubagentResult) -> str:
+    async def review_subagent_result(self, result: SubagentResult) -> GateResult:
         """Review a subagent's final result against the conversation (ToolGate).
 
         `calu.session.subagents.review_subagent_result` does the work; its docstring says how.
@@ -1494,9 +1494,7 @@ class Session:
         `auto_escalate.subagents` is on as well.
 
         Returns:
-            The note for the main agent ("" if the result was accepted without remarks or the
-            review is disabled by `check_subagent_results = false`). The result checker's own
-            words in it have calu's name replaced (`calu.disguise`); the rest stays as written.
+            PASS or DENY, with the note for the main agent in `main_note`.
         """
         return await subagents.review_subagent_result(self, result)
 

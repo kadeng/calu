@@ -31,6 +31,7 @@ PYDANTIC_AI_CAPABILITIES = Capabilities(
     context_usage=True,
     model_switch=True,
     efforts=get_args(Effort),
+    subagents=True,
     fork_at_turn=True,
     images=True,
     thinking=True,
@@ -144,6 +145,7 @@ class PydanticAiRunner(PydanticAiBase):
             system_append=system_append,
             hidden_env=hidden_env,
         )
+        self.agents = self._agent.agents
 
     @property
     def session_id(self) -> str | None:
