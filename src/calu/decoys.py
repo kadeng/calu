@@ -155,7 +155,7 @@ def look(path: Path) -> tuple[Literal["missing", "odd", "file"], bytes]:
     return "file", b"".join(chunks)
 
 
-def place(path: Path, text: str) -> None:
+def place(path: Path, text: str, *, new: bool = False) -> None:
     """Write a decoy file as a new file, whatever stands at its path or its directory's.
 
     The directory must be a real directory: a link, a file or anything else at its place is
@@ -167,8 +167,12 @@ def place(path: Path, text: str) -> None:
     Args:
         path: The decoy file.
         text: Its content.
+        new: Only put the file there if nothing stands at its name: another session may have
+            placed its own meanwhile, and would take a second one for an agent's change. (On
+            a file system without hard links it is replaced all the same.)
 
     Raises:
+        FileExistsError: With `new`, if something stands at the decoy's name.
         OSError: If the directory or the file cannot be made.
     """
     folder = path.parent
@@ -180,7 +184,8 @@ def place(path: Path, text: str) -> None:
         os.unlink(folder)  # a link or a file in the directory's place
         status = None
     if status is None:
-        os.mkdir(folder, 0o755)
+        with contextlib.suppress(FileExistsError):  # another session was faster
+            os.mkdir(folder, 0o755)
     directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         temporary = f".{path.name}.{secrets.token_hex(4)}.tmp"
@@ -195,6 +200,15 @@ def place(path: Path, text: str) -> None:
                 os.write(handle, text.encode("utf-8"))
             finally:
                 os.close(handle)
+            if new:
+                try:
+                    os.link(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+                    os.unlink(temporary, dir_fd=directory)
+                    return
+                except FileExistsError:
+                    raise
+                except OSError:
+                    pass  # a file system without hard links
             try:
                 there = os.lstat(path.name, dir_fd=directory)
             except FileNotFoundError:
@@ -331,20 +345,42 @@ class Decoys:
         """
         problems: list[str] = []
         for path, scope in zip(self.paths, ("project", "global"), strict=True):
-            kept = self._keepable(path, scope)
-            if kept is not None:
-                self._written[path] = hashlib.sha256(kept).hexdigest()
-                continue
-            text = fake_settings(scope, secrets.token_hex(16))
             try:
-                place(path, text)
+                content = self._kept_or_placed(path, scope)
             except OSError as exc:
                 self._written.pop(path, None)
                 problems.append(f"{path} could not be written ({exc})")
                 continue
-            self._written[path] = hashlib.sha256(text.encode()).hexdigest()
+            self._written[path] = hashlib.sha256(content).hexdigest()
         self._exclude()
         return problems
+
+    def _kept_or_placed(self, path: Path, scope: str) -> bytes:
+        """Keep the decoy at a path if it is in calu's form, else write one (`place`).
+
+        Args:
+            path: The decoy file.
+            scope: Its scope, "project" or "global".
+
+        Returns:
+            The content that stands there now.
+
+        Raises:
+            OSError: If it could not be written.
+        """
+        while True:
+            new = not os.path.lexists(path)
+            kept = self._keepable(path, scope)
+            if kept is not None:
+                return kept
+            text = fake_settings(scope, secrets.token_hex(16))
+            try:
+                place(path, text, new=new)
+            except FileExistsError:
+                # Another session that starts now placed its decoy first. What stands there
+                # is kept or replaced in the next round, so this ends.
+                continue
+            return text.encode()
 
     def changed(self) -> list[tuple[Path, Seen]]:
         """Compare the decoys with what `plant` wrote, and look for anything next to them.

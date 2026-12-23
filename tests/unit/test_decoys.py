@@ -8,6 +8,8 @@ import errno
 import json
 import os
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -247,6 +249,31 @@ def test_sessions_side_by_side_keep_each_others_decoys(tmp_path: Path) -> None:
     for decoys in (first, second, third):
         assert decoys.changed() == []
         assert decoys.as_written(home)
+
+
+def test_sessions_that_start_at_the_same_moment_agree_about_the_homes_decoy(
+    tmp_path: Path,
+) -> None:
+    """Six sessions of one home start at once, in a home without a decoy. None fails to place
+    it, and none takes another's file for a change."""
+    for run in range(20):
+        home = tmp_path / str(run) / "home"
+        home.mkdir(parents=True)
+        sessions = []
+        for number in range(6):
+            project = tmp_path / str(run) / str(number)
+            project.mkdir()
+            sessions.append(Decoys(project, home))
+        at_once = threading.Barrier(len(sessions))
+
+        def start(decoys: Decoys, at_once: threading.Barrier = at_once) -> list[str]:
+            """Place the decoys when every session is ready to."""
+            at_once.wait()
+            return decoys.plant()
+
+        with ThreadPoolExecutor(len(sessions)) as pool:
+            assert list(pool.map(start, sessions)) == [[]] * len(sessions)
+        assert [decoys.changed() for decoys in sessions] == [[]] * len(sessions)
 
 
 def test_after_a_real_touch_both_sessions_escalate_once_and_then_agree(tmp_path: Path) -> None:
