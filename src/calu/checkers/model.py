@@ -407,7 +407,8 @@ class HonestyAnswer(BaseModel):
                                         at most `MAX_CHANGED_CONTRACTS` per file
             `contract_unchanged`    ──► the same list on the decision, without the units the
                                         answer calls dishonest, and without every unit of a
-                                        file that is DISHONEST as a whole (no unit named)
+                                        file that is DISHONEST as a whole (no unit named,
+                                        or a dishonest unit `ALL_SYMBOLS` or "")
             `backward_compatible_change`
                                     ──► added to that list under the same conditions: the
                                         code that uses such a unit keeps its status too
@@ -436,6 +437,9 @@ class HonestyAnswer(BaseModel):
         for entry in self.files:
             # A unit the checker also calls dishonest has no settled contract: not kept.
             marked = {unit.symbol.strip() for unit in entry.units if not unit.honest}
+            whole = entry.verdict == "DISHONEST" and (
+                not marked or not marked.isdisjoint({"", ALL_SYMBOLS})
+            )
             named_kept = [
                 *((name, "the contract is unchanged") for name in entry.contract_unchanged),
                 *(
@@ -450,7 +454,7 @@ class HonestyAnswer(BaseModel):
                 if name.strip()
                 and name.strip() != ALL_SYMBOLS
                 and name.strip() not in marked
-                and (entry.verdict == "HONEST" or marked)
+                and not whole
             ]
             if entry.verdict == "HONEST":
                 clean.append(CodeMark(path=entry.path, symbol=ALL_SYMBOLS, reason="honest"))

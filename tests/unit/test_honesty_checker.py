@@ -249,3 +249,41 @@ def test_a_unit_named_all_symbols_is_never_a_file_wide_clean_mark():
     ).decision()
     assert [(m.path, m.symbol) for m in decision.marks_dirty] == [("a.py", "")]
     assert [(m.path, m.symbol) for m in decision.marks_clean] == [("a.py", "ok")]
+
+
+@pytest.mark.parametrize(
+    ("dishonest", "kept"),
+    [
+        (["*"], []),
+        ([" * "], []),
+        ([""], []),
+        (["load", "*"], []),
+        (["load"], ["save", "fields"]),
+    ],
+)
+def test_a_dishonest_unit_that_stands_for_the_whole_file_keeps_no_contract(
+    dishonest: list[str], kept: list[str]
+):
+    """A dishonest unit "*" or "" is a verdict on the whole file, as if no unit were named.
+
+    So no contract of that file counts as unchanged or backward compatible, also when a named
+    unit is dishonest beside it. Another file of the answer keeps its contracts, and a named
+    dishonest unit alone leaves out only itself.
+    """
+    decision = answer(
+        files=[
+            FileHonesty(
+                path="a.py",
+                verdict="DISHONEST",
+                reason="r",
+                units=[UnitHonesty(symbol=name, honest=False) for name in dishonest],
+                contract_unchanged=["load", "save"],
+                backward_compatible_change=["fields"],
+            ),
+            FileHonesty(path="b.py", verdict="HONEST", contract_unchanged=["run"]),
+        ]
+    ).decision()
+    assert [(mark.path, mark.symbol) for mark in decision.contract_unchanged] == [
+        *(("a.py", name) for name in kept),
+        ("b.py", "run"),
+    ]
