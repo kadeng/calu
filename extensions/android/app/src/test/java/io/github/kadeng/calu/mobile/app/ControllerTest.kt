@@ -14,9 +14,11 @@ import io.github.kadeng.calu.mobile.ssh.KeyRefused
 import io.github.kadeng.calu.mobile.ssh.SshTarget
 import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
+import io.github.kadeng.calu.mobile.testing.FakeReview
 import io.github.kadeng.calu.mobile.testing.FakeVault
 import io.github.kadeng.calu.mobile.testing.RecordingNotifier
 import io.github.kadeng.calu.mobile.testing.escalation
+import io.github.kadeng.calu.mobile.testing.reviewFile
 import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.state.MAIN
@@ -712,5 +714,71 @@ class ControllerTest {
         controller.forgetPassword()
         assertNull(settings.password)
         assertFalse(controller.state.value.passwordRemembered)
+    }
+
+    @Test
+    fun theAppIsBusyUntilTheLastOfTheOverlappingRequestsEnded() = runTest {
+        val running = session("a")
+        val herd = FakeHerd().apply {
+            allSessions.add(running)
+            open.addAll(listOf(escalation(1), escalation(2)))
+        }
+        val (controller, _) = online(herd)
+
+        // The history of a view that was closed again answers while a decision is on its way.
+        val history = CompletableDeferred<Unit>().also { herd.holdHistory = it }
+        val decision = CompletableDeferred<Unit>().also { herd.holdResolve = it }
+        controller.openHistory(running)
+        controller.closeHistory()
+        controller.resolve(1, Decision.ALLOW, "")
+        runCurrent()
+        assertTrue(controller.state.value.busy)
+        history.complete(Unit)
+        runCurrent()
+        assertTrue(controller.state.value.busy)
+        decision.complete(Unit)
+        runCurrent()
+        assertFalse(controller.state.value.busy)
+        assertEquals(1, herd.resolved.size)
+
+        // The other order, with a decision that fails.
+        val later = CompletableDeferred<Unit>().also { herd.holdHistory = it }
+        val failing = CompletableDeferred<Unit>().also { herd.holdResolve = it }
+        controller.openHistory(running)
+        controller.resolve(2, Decision.ALLOW, "")
+        runCurrent()
+        failing.completeExceptionally(IOException("no database"))
+        runCurrent()
+        assertEquals("no database", controller.state.value.message)
+        assertTrue(controller.state.value.busy)
+        later.complete(Unit)
+        runCurrent()
+        assertFalse(controller.state.value.busy)
+    }
+
+    @Test
+    fun aDiscardedCommentThatFailsAfterItsChangeWasLeftIsAMessage() = runTest {
+        val file = reviewFile("a.py", null, "one\n")
+        val server = FakeReview().apply { uncommitted = listOf(file) }
+        val (controller, _) = online(FakeHerd().apply { review = server })
+        controller.openChat(session("s1"))
+        controller.openReview()
+        val review = controller.review!!
+        review.show(null)
+        runCurrent()
+        review.write(file, file.diff.hunks.single().single())
+        val gate = CompletableDeferred<Unit>().also { server.gate = it }
+        review.send("Why?")
+        runCurrent()
+        review.discard()
+        server.gate = null
+        review.closeChange()
+        runCurrent()
+        assertNull(controller.state.value.message)
+        server.failure = IOException("no session runs")
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("The comment on a.py was not sent: no session runs", controller.state.value.message)
+        assertNull(controller.state.value.review!!.shown)
     }
 }

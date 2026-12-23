@@ -100,6 +100,12 @@ class FakeHerd(private val password: String? = null) : Herd {
     /** How many times the app asked for a sign of life. */
     var pings = 0
 
+    /** If set, every [history] waits for it before it answers. */
+    var holdHistory: CompletableDeferred<Unit>? = null
+
+    /** If set, every [resolve] waits for it after it kept the decision in [resolved] and before it answers. */
+    var holdResolve: CompletableDeferred<Unit>? = null
+
     /** False makes [ping] never answer. */
     var answersPings = true
 
@@ -165,6 +171,7 @@ class FakeHerd(private val password: String? = null) : Herd {
     override suspend fun resolve(id: Int, decision: Decision, note: String): Boolean {
         check()
         resolved.add(Triple(id, decision, note))
+        holdResolve?.await()
         val found = open.removeAll { it.id == id }
         if (found) report(emptyList())
         return found
@@ -177,6 +184,7 @@ class FakeHerd(private val password: String? = null) : Herd {
 
     override suspend fun history(sessionId: String, limit: Int): History {
         check()
+        holdHistory?.await()
         val recorded = turns[sessionId].orEmpty()
         return History(recorded.takeLast(limit), recorded.size)
     }

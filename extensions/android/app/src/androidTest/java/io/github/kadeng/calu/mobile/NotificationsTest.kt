@@ -176,4 +176,25 @@ class NotificationsTest {
         assertEquals("rm -rf build\nThe command deletes files.", shown(1_004)!!.text())
         assertTrue(manager.activeNotifications.none { it.id == 1_003 })
     }
+
+    @Test
+    fun aNotificationOfAnEarlierProcessIsRemovedOnceItsStepIsDecided() {
+        shown(CONNECTION_NOTIFICATION)!!
+        instrumentation.waitForIdleSync()
+        activity.moveToState(Lifecycle.State.CREATED)
+        // Another notifier posts them, so the app's own one does not know of them.
+        val earlier = EscalationNotifier(app)
+        earlier.escalation(escalation(7))
+        earlier.escalation(escalation(8))
+        shown(1_007)!!
+        shown(1_008)!!
+
+        // The next report of the server names step 8 only.
+        instrumentation.runOnMainSync { herd.add(escalation(8)) }
+        eventually("the notification of the decided step is removed") {
+            manager.activeNotifications.none { it.id == 1_007 }
+        }
+        shown(1_008)!!
+        shown(CONNECTION_NOTIFICATION)!!
+    }
 }

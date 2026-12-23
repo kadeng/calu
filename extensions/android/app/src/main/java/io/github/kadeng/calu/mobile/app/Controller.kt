@@ -185,6 +185,9 @@ class Controller(
     private var visible = false
     private var chat: ChatSession? = null
 
+    /** How many requests of the user run now; [AppState.busy] is true while it is not 0. */
+    private var running = 0
+
     /** The review that is open over the chat; null for none. Its state is [AppState.review]. */
     var review: ReviewSession? = null
         private set
@@ -408,6 +411,7 @@ class Controller(
             scope = scope,
             source = { opened?.review?.takeIf { current.value.link is Link.Online } },
             publish = { shown -> if (review === opening) current.update { it.copy(review = shown) } },
+            report = ::say,
         )
         review = opening
         opening.reload()
@@ -701,6 +705,7 @@ class Controller(
     private fun act(block: suspend (Herd) -> Unit) {
         val herd = opened?.herd?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
         scope.launch {
+            running += 1
             current.update { it.copy(busy = true) }
             try {
                 block(herd)
@@ -711,7 +716,8 @@ class Controller(
             } catch (failed: Exception) {
                 say(failed.message ?: failed.toString())
             } finally {
-                current.update { it.copy(busy = false) }
+                running -= 1
+                current.update { it.copy(busy = running > 0) }
             }
         }
     }

@@ -1,8 +1,11 @@
 package io.github.kadeng.calu.mobile
 
 import android.Manifest
-import android.content.pm.PackageManager
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -24,9 +27,10 @@ import kotlinx.coroutines.launch
  * The app's one screen. It shows the controller of [CaluApp] and tells it while the screen is
  * visible. Each time the connection comes online while the screen is visible, and each time
  * the screen becomes visible while the connection is online, it starts the [WatchService],
- * which keeps the app's process alive off screen. The activity then also asks for the
- * permission to post notifications if the app does not have it. Android itself stops showing
- * that question after the user refused it twice.
+ * which keeps the app's process alive off screen. From Android 13 on the activity then also
+ * asks for the permission to post notifications if the app does not have it. Android itself
+ * stops showing that question after the user refused it twice. Android 12 has no such
+ * permission: an app may post notifications until the user turns them off in the settings.
  *
  * When the screen becomes visible while the connection is online, the activity also has the
  * controller read the lists from the server again.
@@ -45,7 +49,12 @@ class MainActivity : ComponentActivity() {
         val controller = (application as CaluApp).controller
         setContent {
             CaluScreen(controller, notificationsAllowed) {
-                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (!askForPermission()) {
+                    startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                    )
+                }
             }
         }
         lifecycleScope.launch {
@@ -54,7 +63,7 @@ class MainActivity : ComponentActivity() {
                     if (!online) return@collect
                     // On screen here, which is when Android lets an app start a foreground service.
                     WatchService.start(this@MainActivity)
-                    if (!mayNotify()) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    if (!mayNotify()) askForPermission()
                 }
             }
         }
@@ -75,5 +84,17 @@ class MainActivity : ComponentActivity() {
 
     /** Whether Android lets the app post notifications. */
     private fun mayNotify(): Boolean =
-        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+    /**
+     * Ask Android for the permission to post notifications. Android 12 does not know it; there
+     * nothing is asked.
+     *
+     * @return Whether Android was asked.
+     */
+    private fun askForPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return true
+    }
 }

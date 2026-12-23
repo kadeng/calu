@@ -33,6 +33,8 @@ import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Turn
 import io.github.kadeng.calu.mobile.review.CommitInfo
 import io.github.kadeng.calu.mobile.rpc.RpcError
+import io.github.kadeng.calu.mobile.ssh.KeyVault
+import io.github.kadeng.calu.mobile.ssh.SshIdentity
 import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
 import io.github.kadeng.calu.mobile.testing.FakeVault
@@ -919,5 +921,37 @@ class ScreensTest {
         compose.onNodeWithText("Connect now").performClick()
         compose.awaitGone(Tags.LINK_STATUS)
         assertEquals(Link.Online("1.2.3"), controller.state.value.link)
+    }
+
+    @Test
+    fun aMessageStaysOnScreenForAWhileAndIsShownOnce() {
+        val herd = FakeHerd().apply { open.add(escalation(1)) }
+        val controller = online(herd)
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        // Decided elsewhere, and the watch has not reported it yet.
+        compose.runOnUiThread { herd.open.clear() }
+        compose.onNodeWithTag(Tags.ALLOW).performClick()
+
+        compose.awaitText("This step was decided already.")
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("This step was decided already.").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(20_000)
+        compose.waitUntil(5_000) { controller.state.value.message == null }
+        compose.onNodeWithText("This step was decided already.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aKeyThatCannotBeReadIsSaidOnTheConnectionScreen() {
+        val broken = object : KeyVault {
+            override fun identity(): SshIdentity = throw java.io.IOException("the key store is locked")
+            override fun regenerate(): SshIdentity = identity()
+        }
+        val controller = Controller(settings, broken, FakeConnector(HOST_KEY), notifier, scope)
+        compose.setContent { CaluScreen(controller) }
+
+        compose.awaitText("the key store is locked")
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("The app's SSH key could not be read: the key store is locked").assertIsDisplayed()
+        compose.onNodeWithTag(Tags.CONNECT).assertExists()
     }
 }

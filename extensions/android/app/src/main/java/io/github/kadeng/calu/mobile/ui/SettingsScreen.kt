@@ -32,7 +32,8 @@ private const val HOUR_MS = 3_600_000L
  * @param controller Applies the changes.
  * @param now Milliseconds since the epoch.
  * @param notificationsAllowed False if Android does not let the app post notifications.
- * @param onAllowNotifications Asks Android for that permission.
+ * @param onAllowNotifications Asks Android for that permission, or opens the app's notification
+ *   settings where Android has no such permission (Android 12).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

@@ -139,4 +139,17 @@ class RpcClientTest {
         val failure = runCatching { broken.request("ide.ping") }.exceptionOrNull()
         assertEquals("broken pipe", (failure as IOException).message)
     }
+
+    @Test
+    fun anErrorThatIsNoObjectFailsItsRequestAsUnknown() = runTest {
+        for (error in listOf("\"refused\"", "[1, 2]", "false")) {
+            val answer = async { runCatching { rpc.request("ide.ping") } }
+            runCurrent()
+            rpc.feed("""{"jsonrpc":"2.0","id":${lastId()},"error":$error}""")
+
+            val failure = answer.await().exceptionOrNull()
+            assertEquals(-32603, failure?.rpcCode())
+            assertEquals("unknown error", failure?.message)
+        }
+    }
 }

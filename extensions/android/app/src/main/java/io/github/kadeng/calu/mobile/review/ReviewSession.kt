@@ -36,7 +36,8 @@ data class CommentDraft(
  *
  * @property commit The commit; null for the uncommitted changes.
  * @property change Its files; null while they load or if they could not be read.
- * @property failure Why they could not be read; null for none.
+ * @property failure Why they could not be read, or that a comment the user had discarded was
+ *   not sent; null for none.
  * @property comments What the user sent about it since it was opened, oldest first.
  * @property draft The comment that is being written, or null.
  */
@@ -74,11 +75,13 @@ data class ReviewState(
  * @param scope Where the requests run.
  * @param source The review of the open connection; null while the app is not connected.
  * @param publish Takes each new state.
+ * @param report Takes a one-off message for the user: that a discarded comment was not sent.
  */
 class ReviewSession(
     private val scope: CoroutineScope,
     private val source: () -> Review?,
     private val publish: (ReviewState) -> Unit,
+    private val report: (String) -> Unit,
 ) {
     /** What the review shows now. */
     var state = ReviewState()
@@ -149,12 +152,18 @@ class ReviewSession(
     /** Begin a comment on a line of the shown change. */
     fun write(file: ReviewFile, line: DiffLine) = draft { CommentDraft(file, line) }
 
-    /** Give up the comment that is being written. One that is on its way is sent all the same. */
+    /**
+     * Give up the comment that is being written. One that is on its way is sent all the same.
+     * If that fails, a one-off message says so, also when the change was left meanwhile. While
+     * the change is open, its `failure` says so too, until something of the change is read.
+     * After [close] nothing is said.
+     */
     fun discard() = draft { null }
 
     /**
      * Send the comment that is being written into the session's chat. When it has arrived, the
      * draft becomes one of the change's comments; if it fails, the draft stays and says why.
+     * A comment the user begins after discarding this one is left alone in both cases.
      *
      * @param text What the user wrote; blank sends nothing.
      */
@@ -162,15 +171,26 @@ class ReviewSession(
         val shown = state.shown ?: return
         val draft = shown.draft?.takeIf { !it.sending } ?: return
         if (text.isBlank()) return
-        draft { draft.copy(sending = true, failure = null) }
-        ask({ message -> inChange(shown.commit) { it.copy(draft = draft.copy(failure = message)) } }) { review ->
+        val sent = draft.copy(sending = true, failure = null)
+        draft { sent }
+        ask({ message ->
+            // Compared as an object: another comment on the same line is not this one.
+            if (this.shown?.draft === sent) {
+                inChange(shown.commit) { it.copy(draft = draft.copy(failure = message)) }
+            } else {
+                val lost = "The comment on ${draft.file.path} was not sent: $message"
+                // Both: the dialog of a new comment can hide the message, and `failure` ends with the change.
+                report(lost)
+                inChange(shown.commit) { it.copy(failure = lost) }
+            }
+        }) { review ->
             review.comment(shown.commit?.id, draft.file, draft.line, text.trim())
             update {
                 it.inChange(shown.commit) { now ->
                     now.copy(
                         comments = now.comments + SentComment(draft.file.path, draft.line, text.trim()),
-                        // Another line may have been tapped after this comment was discarded.
-                        draft = now.draft?.takeIf { d -> d.line != draft.line || d.file.path != draft.file.path },
+                        // Another comment may have been begun after this one was discarded.
+                        draft = now.draft.takeIf { it !== sent },
                     )
                 }
             }
@@ -206,7 +226,7 @@ class ReviewSession(
     /**
      * Run a request on the open connection.
      *
-     * @param failed Puts the reason of a failure into the state.
+     * @param failed Puts the reason of a failure into the state, and may [report] it. Not called after [close].
      * @param block The request.
      */
     private fun ask(failed: ReviewState.(String) -> ReviewState, block: suspend (Review) -> Unit): Job = scope.launch {
