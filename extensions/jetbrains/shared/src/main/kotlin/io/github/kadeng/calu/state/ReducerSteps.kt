@@ -199,8 +199,8 @@ internal fun ensureTool(state: ViewState, id: String, agentKey: String, name: St
  * The subagent's list key is the `tool_use_id` of the Agent/Task call. If the list already
  * starts with a launch item, it is replaced (keeping its id); otherwise the item is inserted
  * before any events of the subagent that arrived earlier. The prompt is stored in full. A
- * result already stored for the subagent is kept. The subagent's tab is created if it does
- * not exist yet.
+ * result already stored for the subagent is kept. The call makes no agent: a refused task starts
+ * none. The agent comes with `agents.update`, or with the subagent's first event.
  *
  * @param state The current state (not modified).
  * @param toolUseId The id of the Agent/Task tool call.
@@ -233,7 +233,7 @@ internal fun recordLaunch(state: ViewState, toolUseId: String, input: JsonObject
         task = prompt,
         result = previous?.result?.copy(final = !background),
     )
-    return ensureAgent(state, toolUseId).copy(
+    return state.copy(
         subagents = withEntry(state.subagents, toolUseId, subagent),
         items = withEntry(state.items, toolUseId, listOf<Item>(launch) + rest),
         nextId = if (existing != null) state.nextId else state.nextId + 1,
