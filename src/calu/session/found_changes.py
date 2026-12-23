@@ -73,7 +73,7 @@ LATE_NOTE_TURNS = 3
 
 LATE_NOTE_LIMIT = (
     "calu started {limit} turns in a row for its checkers' findings. Further findings wait "
-    "for Claude's next tool call, which needs a message of yours."
+    "for the agent's next tool call, which needs a message of yours."
 )
 """The log line when `LATE_NOTE_TURNS` is reached (`found_changes._tell_late`)."""
 

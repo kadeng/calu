@@ -1066,7 +1066,7 @@ class CaluApp(App[None]):
             ]
         if self.mode == "note":
             return [
-                (9, "note for Claude with the decision"),
+                (9, f"note for {self.model.agent_name} with the decision"),
                 (8, "alt+a allow"),
                 (8, "alt+d deny"),
                 (6, "enter keeps it"),
@@ -1577,7 +1577,7 @@ class CaluApp(App[None]):
                 to = self.model.label(None if entry.to == MAIN else entry.to)
                 how = "after the running tool calls" if entry.delivery == "inject" else "next turn"
                 self._page(
-                    f"Queued message to {to} ({how}) · Claude has not read it yet",
+                    f"Queued message to {to} ({how}) · {self.model.agent_name} has not read it yet",
                     [Text(row, self.palette.fg) for row in entry.text.splitlines()],
                 )
             elif pressed == "c":
@@ -3611,13 +3611,13 @@ class CaluApp(App[None]):
             ConfirmScreen(
                 "Shut down calu?",
                 [
-                    "this calu session ends, and with it Claude's session; a `calu serve` "
-                    "that runs it keeps running, with its other sessions",
+                    f"this calu session ends, and with it {self.model.agent_name}'s session; a "
+                    "`calu serve` that runs it keeps running, with its other sessions",
                     "the running turn, its tool calls, background tasks and subagents end",
                     "steps that wait for a decision are cancelled",
                     "afterwards: `calu start` (with calu serve) or `calu run` in the project "
-                    "directory; `--resume` with the Claude session id of /state continues "
-                    "this conversation",
+                    f"directory; `--resume` with the {self.model.agent_name} session id of /state "
+                    "continues this conversation",
                 ],
                 self.palette,
                 typed="shutdown",
@@ -3746,9 +3746,9 @@ class CaluApp(App[None]):
                 [
                     "the running turn ends; tool calls that run now are interrupted",
                     "background tasks and subagents of this session are lost",
-                    "messages in the queue that Claude has not read are lost",
+                    f"messages in the queue that {self.model.agent_name} has not read are lost",
                     "steps that wait for a decision are cancelled",
-                    "the conversation itself is kept: Claude resumes it"
+                    f"the conversation itself is kept: {self.model.agent_name} resumes it"
                     if resume
                     else "the session has no conversation yet: a new one starts",
                 ],
@@ -3809,7 +3809,7 @@ class CaluApp(App[None]):
                 [
                     "the running turn ends; tool calls that run now are interrupted",
                     "background tasks and subagents of this session are lost",
-                    "messages in the queue that Claude has not read are lost",
+                    f"messages in the queue that {self.model.agent_name} has not read are lost",
                     "the conversation shown now stays stored and can be resumed later",
                 ],
                 self.palette,
@@ -4000,7 +4000,7 @@ class CaluApp(App[None]):
             ("model / effort", f"{model.model_name or 'default'} / {model.effort or 'default'}"),
             ("supervision level", model.level()),
             ("permission mode", model.permission_mode or "not known yet"),
-            ("Claude session", model.claude_session_id or "none yet"),
+            (f"{model.agent_name} session", model.claude_session_id or "none yet"),
             ("calu session", model.calu_session_id or "none yet"),
             ("open decisions", str(len(model.decisions))),
             ("queued messages", str(len(model.queue))),
@@ -4047,7 +4047,8 @@ class CaluApp(App[None]):
             )
 
         self._read_page(
-            "The conversation as the checkers see it (calu sends nothing to Claude here)",
+            "The conversation as the checkers see it "
+            f"(calu sends nothing to {self.model.agent_name} here)",
             "context.get",
             shape,
         )

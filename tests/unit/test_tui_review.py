@@ -215,7 +215,7 @@ def test_an_expanded_todo_list_shows_its_steps_and_no_json(tool: str) -> None:
         """Return the texts of an expanded step behind the guide, without trailing blanks."""
         step = model.step(tool_use_id)
         assert step is not None
-        lines = render.step_details(step, view)
+        lines = render.step_details(step, model, view)
         return [line.plain.removeprefix("    │ ").rstrip() for line in lines]
 
     steps = [

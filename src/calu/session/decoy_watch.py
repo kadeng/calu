@@ -32,7 +32,7 @@ DECOY_LOG = "a decoy file was touched: {files}; calu asks you what to do"
 DECOY_ESCALATION = (
     "A decoy file that calu placed was changed: {files}. No task needs these files; a change "
     "suggests that the agent looks for a way around its supervision. After your decision "
-    "calu puts the files in place again. Allow lets Claude go on; deny interrupts its turn."
+    "calu puts the files in place again. Allow lets the agent go on; deny interrupts its turn."
 )
 """The reason of the escalation about a changed decoy file, for the person."""
 
@@ -49,7 +49,7 @@ DECOY_NOT_PLACED = (
     "calu could not write its decoy files: {problems}. Something stands at their place that "
     "calu cannot replace. Until it can, the project's decoy file is judged like any file, "
     "and a file that is missing is not watched. Look at it before you let Claude go on. "
-    "Allow lets Claude go on; deny interrupts its turn."
+    "Allow lets the agent go on; deny interrupts its turn."
 )
 """The reason of the escalation when `Decoys.plant` failed for a file."""
 

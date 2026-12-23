@@ -41,7 +41,7 @@ def _step_markdown(step: StepBlock, model: SessionModel, tab: str) -> list[str]:
         rows += ["", *[f"  {row}" for row in fence(what.strip()).splitlines()], ""]
     for check in step.checks:
         if check.comment:
-            rows.append(f"  - note to Claude: {' '.join(check.comment.split())}")
+            rows.append(f"  - note to {model.agent_name}: {' '.join(check.comment.split())}")
         elif check.reason and check.decision.lower() in {"deny", "escalate"}:
             rows.append(f"  - reason: {' '.join(check.reason.split())}")
     if step.waiting and step.waiting != "open" and step.note:

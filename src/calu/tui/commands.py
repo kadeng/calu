@@ -91,7 +91,7 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         "deny", "Deny the step that waits", "d,d · alt+d", "/deny [id] [note]", group="Decisions"
     ),
-    Command("note", "Write a note for Claude, then decide", "n,n · alt+n", group="Decisions"),
+    Command("note", "Write a note for the agent, then decide", "n,n · alt+n", group="Decisions"),
     Command(
         "answer",
         "Answer a question of the agent",
@@ -278,7 +278,7 @@ COMMANDS: tuple[Command, ...] = (
         "/rule [duration] [--project | --global] <text>",
         about=(
             "1m to 7d, default 1d; for this session unless --project or --global. Stored "
-            "with this machine's calu login, never sent to Claude."
+            "with this machine's calu login, never sent to the agent."
         ),
     ),
     Command("rules", "List the active temporary rules", "", "/rules"),
@@ -332,7 +332,7 @@ COMMANDS: tuple[Command, ...] = (
         about="The new session knows the conversation up to the turn before; this one stays "
         "as it is, and files that later turns changed are not changed back.",
     ),
-    Command("stop", "Stop the Claude session (calu keeps running)", "", "/stop"),
+    Command("stop", "Stop the agent's session (calu keeps running)", "", "/stop"),
     Command("shutdown", "Shut down calu (asks for the word shutdown)", "", "/shutdown"),
     # ---- view
     Command(

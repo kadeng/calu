@@ -710,7 +710,7 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
     if started is not None:
         lines.append(_under("agent", agent_progress(started, model), palette.muted, view))
     if step.id in view.expanded:
-        lines += step_details(step, view)
+        lines += step_details(step, model, view)
     return lines
 
 
@@ -908,11 +908,12 @@ def input_lines(step: StepBlock, view: View, limit: int | None = INPUT_LINES) ->
     return lines
 
 
-def step_details(step: StepBlock, view: View) -> list[Text]:
+def step_details(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
     """Render what an expanded step shows under its line.
 
     Args:
         step: The step.
+        model: The model, for the agent's name.
         view: Width and colours.
 
     Returns:
@@ -937,7 +938,8 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
             head.append(f"  {check.reason}", palette.fg)
         body += wrap(head, inner.width)
         if check.comment:
-            body += wrap(Text(f"note to Claude: {check.comment}", palette.accent), inner.width)
+            note = f"note to {model.agent_name}: {check.comment}"
+            body += wrap(Text(note, palette.accent), inner.width)
         for status in check.honesty:
             dishonest = status.verdict != "HONEST"
             text = Text.assemble(
@@ -1646,7 +1648,7 @@ def _step_room(decision: Decision, max_lines: int) -> int:
 ARMED_TEXT = {
     "allow": "press a again to allow",
     "deny": "press d again to deny",
-    "note": "press n again or enter: write a note for Claude first",
+    "note": "press n again or enter: write a note for the agent first",
     "detail": "press w again or enter: everything the checker saw",
     "own": "press o again or enter: write your own answer",
     "send": "press enter again to send your answer",
@@ -1757,10 +1759,11 @@ def card_lines(
             )
         )
     if decision.note:
+        label = f"  note for {model.agent_name}: "
         lines.append(
             Text.assemble(
-                ("  note for Claude: ", palette.accent),
-                (cut(decision.note, view.width - 22), palette.fg),
+                (label, palette.accent),
+                (cut(decision.note, view.width - len(label) - 3), palette.fg),
             )
         )
     if decision.error:
@@ -2376,7 +2379,7 @@ def start_card_lines(
         "SESSION FAILED" if failed else "SESSION STOPPED",
         f"bold {palette.red if failed else palette.orange}",
     )
-    head.append("  ·  calu keeps running, Claude does not", palette.muted)
+    head.append(f"  ·  calu keeps running, {model.agent_name} does not", palette.muted)
     resumes = (
         f"resumes the conversation {model.claude_session_id[:8]}"
         if model.claude_session_id
@@ -2451,8 +2454,8 @@ def side_lines(model: SessionModel, view: View) -> list[Text]:
     lines = [Text("SIDE QUESTIONS", f"bold {palette.fg}")]
     lines += wrap(
         Text(
-            "Answered beside the running work. Not part of the conversation: Claude's work "
-            "goes on and does not see them.",
+            "Answered beside the running work. Not part of the conversation: "
+            f"{model.agent_name}'s work goes on and does not see them.",
             palette.faint,
         ),
         width,

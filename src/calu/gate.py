@@ -1852,14 +1852,15 @@ class StepGate:
             and source == "checker"
             and decided.decision.decision.approves
         ):
+            agent = harness_registry.get(step.harness).agent_name
             decided.decision = CheckDecision(
                 decision=Decision.ESCALATE,
                 reason=(
-                    f"Claude's thinking and text before this step were {step.narration_cut} "
+                    f"{agent}'s thinking and text before this step were {step.narration_cut} "
                     "characters longer than "
                     + ("calu shows" if step.verbatim else "the narrator reads")
                     + ", so the checker did not see all "
-                    "of what Claude intended (context.escalate_on_cut). The checker decided "
+                    f"of what {agent} intended (context.escalate_on_cut). The checker decided "
                     + decided.decision.decision.value
                     + (f": {decided.decision.reason}" if decided.decision.reason else ".")
                 ),

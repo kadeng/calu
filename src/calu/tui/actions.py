@@ -510,7 +510,7 @@ class Actions:
             },
         )
         if outcome.ok:
-            outcome.message = f"comment on {path}:{first}-{last} sent to Claude"
+            outcome.message = f"comment on {path}:{first}-{last} sent to {self.model.agent_name}"
         return outcome
 
     async def comment_diff(
@@ -552,7 +552,8 @@ class Actions:
         if outcome.ok:
             lines = f"{first}" if first == last else f"{first}-{last}"
             which = "" if side == "after" else " (old content)"
-            outcome.message = f"comment on {diff.path}:{lines}{which} sent to Claude"
+            to = self.model.agent_name
+            outcome.message = f"comment on {diff.path}:{lines}{which} sent to {to}"
         return outcome
 
     async def restart(

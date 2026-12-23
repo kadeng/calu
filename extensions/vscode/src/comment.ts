@@ -38,7 +38,7 @@ export type CommentTextProvider = (description: string) => Thenable<string | und
  */
 export const inputBoxProvider: CommentTextProvider = (description) =>
   vscode.window.showInputBox({
-    title: 'Comment for Claude',
+    title: 'Comment for the agent',
     prompt: description,
     placeHolder: 'Your comment on the selected lines',
     ignoreFocusOut: true,
@@ -200,7 +200,7 @@ export async function addCommentCommand(
     if (text === undefined || !text.trim()) return undefined;
     const params = buildCommentParams({ ...input, text });
     const result = await bridge.session('comment.add', params);
-    void vscode.window.setStatusBarMessage('Comment sent to Claude.', 4000);
+    void vscode.window.setStatusBarMessage('Comment sent to the agent.', 4000);
     return { params, result };
   } catch (error) {
     void vscode.window.showErrorMessage(`calu: comment not sent: ${errorText(error)}`);

@@ -152,7 +152,7 @@ export class DiffStore implements vscode.TextDocumentContentProvider {
     const line = start ?? firstChangedLine(diff.before, diff.after);
     const before = this.uriFor(diff, 'before');
     const after = this.uriFor(diff, 'after');
-    const what = diff.origin === 'command' ? 'changed by a command' : "Claude's edit";
+    const what = diff.origin === 'command' ? 'changed by a command' : "the agent's edit";
     await vscode.commands.executeCommand('vscode.diff', before, after, `${name} (${what})`, {
       preview: true,
       preserveFocus: options.preserveFocus ?? false,

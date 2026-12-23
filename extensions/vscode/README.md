@@ -138,10 +138,10 @@ folder.
   Below the modes, "Check my own saves" stores `honesty.check_human_edits`: each save you make
   in this editor is then checked for honesty like an edit of Claude's (one checker call per
   save). It is disabled while the mode is off.
-- **Ask Claude to fix the marks**: this entry of the honesty menu sends Claude a chat message
-  that lists the open marks (file, unit and reason; at most 20, then "and N more"). It asks
-  Claude to make name, documentation and code agree for each mark and to say which of them it
-  changed. The message shows in the chat like one you typed and waits in the queue while
+- **Ask Claude to fix the marks** (in a session on another agent, the entry names that agent):
+  this entry of the honesty menu sends Claude a chat message that lists the open marks (file,
+  unit and reason; at most 20, then "and N more"). It asks Claude to make name, documentation
+  and code agree for each mark and to say which of them it changed. The message shows in the chat like one you typed and waits in the queue while
   Claude works. The entry is disabled while there is no open mark.
 - **Add Comment for Claude** (context menu of an editor or a diff): the comment shows in the
   chat as your message, with the label "Comment on <path>:<lines>" above it. It shows as soon

@@ -918,7 +918,8 @@ def _require_running(session: Session) -> Runner:
         SessionError: If no session accepts messages (stopped or still starting).
     """
     if session.state in ("stopped", "failed", "starting") or session.runner is None:
-        raise SessionError("no Claude session is running (send session.start first)")
+        agent = session._harness.agent_name
+        raise SessionError(f"no {agent} session is running (send session.start first)")
     return session.runner
 
 

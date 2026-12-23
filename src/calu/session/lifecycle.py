@@ -304,7 +304,9 @@ async def start(
         )
     if not ready.is_set():
         await runner.stop()
-        raise SessionError(f"Claude session was not ready within {START_TIMEOUT_S} s")
+        raise SessionError(
+            f"{session._harness.agent_name} session was not ready within {START_TIMEOUT_S} s"
+        )
     # As early as possible: a session that stops before its first turn (an escalation that
     # timed out, for example) must still be resumable by its Claude session id (D27). An
     # id calu chose is known now, and so is the id of a plain resume, which Claude Code
@@ -392,7 +394,7 @@ async def _run(
                 reviews.run.scope.cancel()
         with anyio.CancelScope(shield=True):
             session.locks.close()  # every lock and ticket of the session (D276)
-            await session.desk.cancel_all("The Claude session ended.")
+            await session.desk.cancel_all(f"The {session._harness.agent_name} session ended.")
             if session._run_state.queue:  # messages Claude did not read are lost with the session
                 session._run_state.queue.clear()
                 session._run_state.held.clear()
@@ -409,7 +411,8 @@ async def _run(
             await session.write_sets.discard()
         tg = session._run_state.tg
         if session.auto_resume and session._stops == stops and tg is not None:
-            why = session._run_state.run_error or "Claude Code ended the session"
+            agent = session._harness.product_name
+            why = session._run_state.run_error or f"{agent} ended the session"
             tg.start_soon(partial(_resume_after_end, session), tg, stops, why)
 
 
@@ -562,6 +565,7 @@ async def _resume_after_end(session: Session, tg: TaskGroup, stops: int, why: st
     claude_id = session.session_id
     if session._stops != stops or session.state not in ("stopped", "failed") or claude_id is None:
         return
+    agent = session._harness.product_name
     now = anyio.current_time()
     session._auto_resumed = [t for t in session._auto_resumed if now - t < AUTO_RESUME_WINDOW_S]
     if len(session._auto_resumed) >= AUTO_RESUME_LIMIT:
@@ -569,7 +573,7 @@ async def _resume_after_end(session: Session, tg: TaskGroup, stops: int, why: st
             session,
             Log(
                 level="error",
-                message=f"Claude Code ended the session again ({one_line(why)}); it was "
+                message=f"{agent} ended the session again ({one_line(why)}); it was "
                 f"resumed {AUTO_RESUME_LIMIT} times within "
                 f"{AUTO_RESUME_WINDOW_S / 60:.0f} minutes, so it stays stopped. "
                 f"`/start {claude_id}` in a client or `calu run --resume {claude_id}` takes "
@@ -578,7 +582,7 @@ async def _resume_after_end(session: Session, tg: TaskGroup, stops: int, why: st
         )
         return
     session._auto_resumed.append(now)
-    await _resume_now(session, tg, f"Claude Code ended the session ({one_line(why)}).")
+    await _resume_now(session, tg, f"{agent} ended the session ({one_line(why)}).")
 
 
 async def _resume_now(session: Session, tg: TaskGroup, cause: str) -> None:

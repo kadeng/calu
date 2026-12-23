@@ -100,7 +100,7 @@ export function toggleCommand(s: StatusbarView): 'on' | 'off' {
 export function statusbarTitle(s: StatusbarView): string {
   return s.enabled
     ? `Status bar on (${intervalText(s)}): click to switch it off`
-    : 'Status bar: a short summary of what Claude is doing, asked beside the work on a schedule (/statusbar)';
+    : 'Status bar: a short summary of what the agent is doing, asked beside the work on a schedule (/statusbar)';
 }
 
 /**

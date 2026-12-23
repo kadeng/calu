@@ -373,6 +373,28 @@ def test_side_questions_are_drawn_as_question_and_answer_and_say_what_they_are()
     assert "  no answer: no Claude session is running" in plain(render.side_lines(model, view(60)))
 
 
+def test_the_texts_name_the_sessions_own_agent() -> None:
+    """A session on another agent than Claude Code said "Claude does not see them"."""
+    model = showcase()
+    snapshot = {**FakeSession().snapshot(), "agent_name": "Pydantic AI", "escalations": []}
+    decision = model.decisions["e1"]
+    decision.note = "only this once"
+    edited = next(step for step in steps(model) if any(check.comment for check in step.checks))
+    model.load_snapshot(snapshot)
+    drawn = [
+        *render.side_lines(model, view(90)),
+        *render.card_lines(decision, model, view(76), (1, 1), max_lines=12),
+        *render.step_details(edited, model, view(90)),
+        *render.start_card_lines(model, view(76), None, None),
+    ]
+    text = "\n".join(plain(drawn))
+    assert "Pydantic AI's work goes on" in text
+    assert "note for Pydantic AI: only this once" in text
+    assert "note to Pydantic AI: the docstring" in text
+    assert "calu keeps running, Pydantic AI does not" in text
+    assert "Claude" not in text
+
+
 def test_small_formats() -> None:
     assert render.clock_text(42) == "0:42" and render.clock_text(3725) == "1:02:05"
     assert render.duration_text(0.24) == "0.2s" and render.duration_text(72) == "1m12s"
