@@ -244,6 +244,22 @@ async def a_member_carries_the_information_attached_to_it(store: ArcStore) -> No
         await store.set_extra("#dev", "nobody", {"a": 1})
 
 
+async def ended_memberships_are_listed_only_when_asked_for(store: ArcStore) -> None:
+    """`memberships(ended=True)` adds the memberships that a part or an archive ended."""
+    first = await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+    await store.join("#dev", "frontend", by="cli:kai", conversation="conv-b")
+    await store.part("#dev", "backend", by="cli:kai")
+    second = await store.join("#dev", "api", by="cli:kai", conversation="conv-a")
+    closed = await store.join("#closed", "backend", by="cli:kai", conversation="conv-a")
+    await store.archive("#closed", by="cli:kai")
+
+    assert [m.id for m in await store.memberships("conv-a")] == [second.id]
+    ever = await store.memberships("conv-a", ended=True)
+    assert [m.id for m in ever] == [closed.id, first.id, second.id]
+    assert [m.left_at is None for m in ever] == [False, False, True]
+    assert await store.memberships("conv-x", ended=True) == []
+
+
 CASES: tuple[Callable[[ArcStore], Awaitable[None]], ...] = (
     join_creates_a_channel_and_gives_no_history,
     a_member_reads_the_others_messages_once,
@@ -256,5 +272,6 @@ CASES: tuple[Callable[[ArcStore], Awaitable[None]], ...] = (
     the_rate_counts_a_members_own_lines,
     a_direct_message_reaches_its_recipient_only,
     a_member_carries_the_information_attached_to_it,
+    ended_memberships_are_listed_only_when_asked_for,
 )
 """Every scenario. Each one takes an empty store."""

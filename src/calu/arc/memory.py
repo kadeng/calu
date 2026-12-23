@@ -249,17 +249,23 @@ class MemoryArcStore:
         room = await self.channel(channel)
         return self._open(room) if room else []
 
-    async def memberships(self, conversation: str) -> list[Member]:
+    async def memberships(self, conversation: str, ended: bool = False) -> list[Member]:
         """List the channels a conversation is in (`ArcStore.memberships`).
 
         Args:
             conversation: Claude's session id.
+            ended: True to include the memberships that have ended.
 
         Returns:
-            The conversation's open memberships, ordered by channel name.
+            The conversation's open memberships, with `ended` also the ended ones, ordered
+            by channel name, then by their begin.
         """
-        mine = [m for m in self.people if m.conversation == conversation and m.left_at is None]
-        return sorted(mine, key=lambda member: member.channel)
+        mine = [
+            m
+            for m in self.people
+            if m.conversation == conversation and (ended or m.left_at is None)
+        ]
+        return sorted(mine, key=lambda member: (member.channel, member.id))
 
     async def person_memberships(self, user_name: str) -> list[Member]:
         """List the channels a person is in (`ArcStore.person_memberships`).

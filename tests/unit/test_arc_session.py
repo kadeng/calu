@@ -226,3 +226,88 @@ async def test_without_a_store_a_session_runs_as_before(tmp_path: Path, wake: Wa
         await session.stop()
     assert result is not None and not result.ok and "not available" in result.text
     assert rec.of(ArcMessage) == []
+
+
+async def test_a_history_shows_the_agents_own_lines_as_its_own(tmp_path: Path):
+    store = MemoryArcStore()
+    turns: list[list[dict[str, Any]]] = [
+        [{"text": "/arc #dev pushed to main"}],
+        [{"text": "/arc msg #dev frontend please rebase\n/arc history #dev 20"}],
+        [{"tool": "Bash", "input": {"command": "make"}, "result": "ok"}, {"text": "Built."}],
+    ]
+    session, rec = joined(tmp_path, "s", turns, store)
+
+    async def turn(text: str, lines: int) -> None:
+        """Play the next turn and wait until the channel holds `lines` lines."""
+        done = len(rec.of(TurnResult))
+        await session.send_chat(ChatSendParams(text=text))
+        await until(lambda: len(rec.of(TurnResult)) > done, f"the turn {text!r} ended")
+        await until(lambda: len(store.lines) == lines, f"{lines} lines after {text!r}")
+
+    posted = 0
+    recorded: list[str] = []
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, session_id="conv-a")
+        await store.join("#dev", "backend", by="cli:kai", conversation="conv-a", wake="off")
+        frontend = await store.join("#dev", "frontend", by="cli:kai", conversation="conv-b")
+        await turn("Push.", 3)
+        await store.part("#dev", "backend", by="cli:kai")
+        await store.join("#dev", "api", by="cli:kai", conversation="conv-a", wake="off")
+        await store.post(frontend.id, "which branch?", to_nick="api")
+        await turn("Tell frontend.", 7)
+        await until(lambda: session.arc._history, "the history waits for the next note")
+        posted = len(rec.of(ArcMessage))
+        await turn("Build.", 7)
+        # The history has all seven lines; the unread direct message is told once more.
+        await until(lambda: len(rec.of(ArcMessage)) == posted + 8, "the note is shown")
+        recorded = entries(session)[posted:]
+        await session.stop()
+
+    shown = rec.of(ArcMessage)[posted:]
+    assert [m.text for m in shown if m.own] == ["pushed to main", "please rebase"]
+    assert [m.text for m in shown if m.kind in ("say", "msg") and not m.own] == [
+        "which branch?",
+        "which branch?",
+    ]
+    heads = [entry.partition(": ")[0] for entry in recorded]
+    assert heads.count("In the ARC channel #dev Claude, this session's agent, wrote") == 1
+    direct = "In the ARC channel #dev Claude, this session's agent, wrote directly to frontend"
+    assert heads.count(direct) == 1
+    received = "In the ARC channel #dev the agent frontend wrote directly to this session's agent"
+    assert heads.count(received) == 2
+    assert not any("the agent backend wrote" in head for head in heads)
+    # The agent joined twice and was taken out once, but others did that.
+    assert heads.count("In the ARC channel #dev the agent backend caused the event") == 2
+    assert heads.count("In the ARC channel #dev the agent api caused the event") == 1
+    assert not any("this session's agent, caused" in head for head in heads)
+
+
+async def test_a_message_whose_note_could_not_be_sent_is_told_in_the_next_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    store = MemoryArcStore()
+    session, rec = joined(tmp_path, "s", [[{"text": "Ok."}]] * 2, store)
+    failed: list[str] = []
+
+    async def broken(text: str) -> None:
+        """Fail as the pipe of an agent that has just died does."""
+        failed.append(text)
+        raise OSError("broken pipe")
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg, session_id="conv-a")
+        await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+        other = await store.join("#dev", "frontend", by="cli:kai", conversation="conv-b")
+        monkeypatch.setattr(session.runner, "send_note", broken)
+        await store.post(other.id, "@backend the build is red")
+        await until(lambda: failed, "the note was tried")
+        await session.stop()
+        assert rec.of(ArcMessage) == []
+
+        # The user goes on; the channel's note starts a turn after that one.
+        await session.start(tg, resume_id="conv-a")
+        await session.send_chat(ChatSendParams(text="Go on."))
+        await until(lambda: rec.of(ArcMessage), "the line is shown")
+        await session.stop()
+    assert "@backend the build is red" in failed[0]
+    assert "@backend the build is red" in [m.text for m in rec.of(ArcMessage)]

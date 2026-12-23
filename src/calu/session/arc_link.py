@@ -171,7 +171,8 @@ def _arc_arrived(session: Session, text: str) -> str:
     For each note of `_arc_sent` that the text holds: its channel messages are
     recorded in the checkers' chat log (`_arc_record`), shown to the clients
     (`arc.message`), and marked as read in the store (`ArcLink.settle`, in the
-    background).
+    background). A history can hold lines of the session's own agent (`Delivery.own`);
+    they are recorded and shown as its own.
 
     Args:
         session: The session.
@@ -189,11 +190,12 @@ def _arc_arrived(session: Session, text: str) -> str:
         if delivery.messages:
             text = text.replace(note, "").strip()
         for message in delivery.messages:
-            _arc_record(session, message)
+            own = message.id in delivery.own
+            _arc_record(session, message, own=own)
             events._spawn(
                 session,
                 partial(events._emit_safely, session),
-                _arc_event(session, message, own=False),
+                _arc_event(session, message, own=own),
             )
         events._spawn(session, session.arc.settle, delivery)
     return text
@@ -209,8 +211,8 @@ async def _arc_wake(session: Session) -> None:
     The runner reports it as not from the user.
 
     Side effects: takes the note; writes to the runner; marks the session busy. Never
-    raises: a failed write is logged, and the messages it took are told again in a
-    later run.
+    raises: a failed write is logged, and the unread messages it took are told again in a
+    later run. Answers and histories in the note are lost.
 
     Args:
         session: The session.

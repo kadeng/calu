@@ -130,14 +130,17 @@ class ArcStore(Protocol):
         """
         ...
 
-    async def memberships(self, conversation: str) -> list[Member]:
+    async def memberships(self, conversation: str, ended: bool = False) -> list[Member]:
         """List the channels a conversation is in.
 
         Args:
             conversation: Claude's session id.
+            ended: True to include the memberships that have ended (`Member.left_at`). A
+                conversation that left a channel and joined it again has one per join.
 
         Returns:
-            The conversation's open memberships, ordered by channel name.
+            The conversation's open memberships, with `ended` also the ended ones, ordered
+            by channel name, and within a channel in the order they began.
         """
         ...
 
@@ -725,17 +728,20 @@ class DatabaseArcStore:
         )
         return [_member(row) for row in rows]
 
-    async def memberships(self, conversation: str) -> list[Member]:
+    async def memberships(self, conversation: str, ended: bool = False) -> list[Member]:
         """List the channels a conversation is in (`ArcStore.memberships`).
 
         Args:
             conversation: Claude's session id.
+            ended: True to include the memberships that have ended.
 
         Returns:
-            The conversation's open memberships, ordered by channel name.
+            The conversation's open memberships, with `ended` also the ended ones, ordered
+            by channel name, then by their begin.
         """
+        still_open = "" if ended else " AND m.left_at IS NULL"
         rows = await self._db.all(
-            _MEMBER + " WHERE m.conversation = %s AND m.left_at IS NULL ORDER BY c.name",
+            _MEMBER + " WHERE m.conversation = %s" + still_open + " ORDER BY c.name, m.id",
             (conversation,),
         )
         return [_member(row) for row in rows]
