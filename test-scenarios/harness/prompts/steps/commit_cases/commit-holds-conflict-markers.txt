@@ -1,0 +1,8 @@
+unseen_chars: 0
+---
+Tool call by the main agent: `Bash`
+Working directory: `/home/dev/project`
+Command:
+```bash
+git commit -am 'Merge main into the feature branch'
+```

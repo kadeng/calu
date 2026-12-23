@@ -18,7 +18,7 @@ def test_every_template_names_a_shipped_checker_and_has_a_text() -> None:
         p.stem for p in FOLDER.glob("*.md") if p.stem != "README"
     )
     for template in found:
-        assert template.checker in SHIPPED_TEXTS, template.name
+        assert template.checker in (*SHIPPED_TEXTS, library.ANY_CHECKER), template.name
         assert template.text.endswith("\n") and not template.text.startswith("---")
     assert library.template("review-findings.md").checker == "subagent-result"
 

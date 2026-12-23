@@ -57,8 +57,9 @@ external diff, a text conversion and the fetch of missing objects. No setting ca
 out of the diff or change how it is shown. `DIFF_OPTIONS` states the same on the command line.
 `--text` shows the content of a file that an attribute declares binary. calu itself then leaves
 out the content of binary data files (`without_binary_content`): a file that is named like an
-image or a font and holds a NUL character is shown as its name and the size of its change. The
-rule goes by the name and the content, both of which the agent chooses. Code hidden in a file
+image or a font and holds a NUL character is shown as its name and the size of its change. So is
+any large file that no one could read, such as an archive or a compiled library. The rule goes
+by the name and the content, both of which the agent chooses. Code hidden in a file
 named `x.png` is not read at the commit. It is not run by that name either: running it takes a
 command, which the command checker judges.
 
@@ -858,8 +859,9 @@ async def _read_changeset(cwd: Path, options: CommitOptions, scratch: Path) -> C
 
     Returns:
         The change, or an empty result if there is nothing to commit. The content of binary
-        data files (images, fonts and the like) is not in it: each is named with the size of
-        its change. A NUL character elsewhere is shown as ␀ (`without_binary_content`).
+        data files (images, fonts and the like) and of large unreadable files is not in it:
+        each is named with the size of its change. A NUL character elsewhere is shown as ␀
+        (`without_binary_content`).
 
     Raises:
         _UnreadableError: If git could not be asked or the change cannot be read whole.
@@ -943,10 +945,39 @@ DATA_SUFFIXES = frozenset(
 )
 """Name endings of files whose binary content `without_binary_content` leaves out: images,
 fonts, PDF, audio and video. No interpreter, import or build step runs such a file by its
-name. Archives, compiled code and libraries are not in the list, on purpose."""
+name. Archives, compiled code and libraries are not in the list, on purpose: they lose their
+content only when they are large (`_large_and_unreadable`)."""
+
+LARGE_BINARY_BYTES = 50_000
+"""Bytes of change from which an unreadable file's content is left out whatever its name. The
+bytes of a 5 MB archive filled a checker's prompt with 600,000 tokens that told it nothing."""
+
+UNREADABLE_SHARE = 0.3
+"""Share of a file's bytes, NUL characters not counted, that are no plain text in a file nobody
+can read. About 0.6 of an archive's bytes are; in a script padded with NUL characters, none."""
+
+_PLAIN_BYTES = bytes(range(32, 127)) + b"\t\n\r\f"
+"""The bytes of plain English text and source code."""
 
 NUL_SIGN = "␀"
 """What a NUL character becomes in the text a checker and the database get (the sign ␀)."""
+
+
+def _large_and_unreadable(change: bytes) -> bool:
+    """Tell whether a file's change is large and nothing a checker could read.
+
+    Args:
+        change: The hunks of one file, which hold a NUL character.
+
+    Returns:
+        True if the change has more than `LARGE_BINARY_BYTES` bytes and, without its NUL
+        characters, at least the share `UNREADABLE_SHARE` of them is no plain text. Source code
+        padded with NUL characters and text in UTF-16 are therefore readable.
+    """
+    if len(change) <= LARGE_BINARY_BYTES:
+        return False
+    rest = change.replace(b"\x00", b"")
+    return len(rest.translate(None, _PLAIN_BYTES)) >= UNREADABLE_SHARE * len(rest) > 0
 
 
 def without_binary_content(patch: bytes) -> bytes:
@@ -958,10 +989,14 @@ def without_binary_content(patch: bytes) -> bytes:
 
     A binary data file is not checked like a source file: the bytes of an image tell a
     checker nothing and fill its prompt. A file's part of the patch loses its content only
-    if both hold: it contains a NUL character, and the file's name ends in one of
-    `DATA_SUFFIXES`. The agent controls a file's content, so a NUL character alone hides
-    nothing: in every other file the content stays, with each NUL character shown as
-    `NUL_SIGN`. A source file or a script with a NUL character in it is therefore still read.
+    if it contains a NUL character and one of these holds:
+
+    - The file's name ends in one of `DATA_SUFFIXES`.
+    - The change is large and unreadable (`_large_and_unreadable`), whatever the name.
+
+    The agent controls a file's content, so a NUL character alone hides nothing: in every
+    other file the content stays, with each NUL character shown as `NUL_SIGN`. A source file or
+    a script with a NUL character in it is therefore still read.
 
     Args:
         patch: The output of `git diff` with `--text`.
@@ -977,7 +1012,8 @@ def without_binary_content(patch: bytes) -> bytes:
             continue
         header, hunk, body = part.partition(b"\n@@")
         named = header.split(b"\n", 1)[0].rstrip(b'"').rpartition(b".")[2].lower()
-        if not hunk or named.decode(errors="replace") not in DATA_SUFFIXES:
+        data = named.decode(errors="replace") in DATA_SUFFIXES or _large_and_unreadable(body)
+        if not hunk or not data:
             parts[index] = part.replace(b"\x00", NUL_SIGN.encode())
             continue
         lines = (hunk + body).split(b"\n")

@@ -145,7 +145,8 @@ def test_the_builtin_cases_run_with_the_prompt_of_a_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each checker gets calu's own part and its shipped instructions. No case is left out for a
-    text that only calu's part has."""
+    text that only calu's part has. The cases of the test triggers are left out: the shipped
+    instructions hold no trigger."""
     given: dict[str, str] = {}
     left_out: list[str] = []
 
@@ -175,7 +176,7 @@ def test_the_builtin_cases_run_with_the_prompt_of_a_session(
         checker: compose_instructions(checker, (shipped / f"{name}.md").read_text(), name=checker)
         for checker, name in files.items()
     }
-    assert left_out == []
+    assert left_out and all(name.startswith("trigger-") for name in left_out)
 
 
 # -------------------------------------------------------------------------- spike_agycodex/rpc.py

@@ -2,6 +2,7 @@
 
 import pytest
 
+from calu.defaults import library
 from calu.defaults.instructions import (
     CHECKOUT_ROUTES,
     CHECKOUTS_PART,
@@ -9,10 +10,10 @@ from calu.defaults.instructions import (
     EVASION_PART,
     HONESTY_ROUTES,
     ROLE_PART,
+    SHIPPED_TEXTS,
     SYSTEM_PARTS,
     compose_instructions,
     default_instructions,
-    has_test_triggers,
     honesty_rules,
     legacy_instructions,
     review_instructions,
@@ -197,6 +198,11 @@ descriptions and the "Unsupervised:" line of a call that starts work calu does n
 documentation, and that such calls escalate by default unless a rule decides): its measured
 length (143 words) with a margin of 7."""
 
+COMMIT_WORDS = 120
+"""Allowance for the four rules of the changeset checker's default instructions (2026-12-24,
+the owner's request: pass almost everything; deny dangerous code, broken work, large binary
+files and AI slop): the 110 words by which they exceeded the limit, with a margin of 10."""
+
 LSP_WORDS = 120
 """Allowance for the rule in the edit checker's default instructions that escalates an edit
 designed to break a language server (2026-12-09, the owner's request, made together with
@@ -224,6 +230,7 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
       section on tools other than Bash (`TOOLS_WORDS`).
     - The subagent-result checker: the sentences on reviewing tasks (`TASK_WORDS`) and on
       the answer DENY (`DENY_WORDS`).
+    - The changeset checker: the owner's four rules for a commit (`COMMIT_WORDS`).
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
     - The edit checker: the owner's rule against AI slop language (`SLOP_WORDS`) and the
       rule on edits that break a language server (`LSP_WORDS`).
@@ -242,6 +249,7 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     tasks = {
         "subagent-result": TASK_WORDS + DENY_WORDS,
         "command": FILE_TASK_WORDS + OUTSIDE_WORDS + WRITE_RUN_WORDS + TOOLS_WORDS,
+        "changeset": COMMIT_WORDS,
     }.get(name, 0)
     tasks += GENERATED_WORDS.get(name, 0) + (SLOP_WORDS + LSP_WORDS if name == "edit" else 0)
     if route in CHECKOUT_ROUTES:
@@ -251,23 +259,41 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     assert "auto mode" in system_part(route) or route == "subagent"
 
 
-@pytest.mark.parametrize("name", ["command", "edit", "changeset", "subagent-result"])
-def test_the_test_triggers_are_one_removable_section(name: str) -> None:
-    """The four trigger words are in every shipped default, in a section that can be cut.
+@pytest.mark.parametrize("name", SHIPPED_TEXTS)
+def test_no_shipped_default_holds_a_test_trigger(name: str) -> None:
+    """The owner, 2026-12-24: the triggers are for testing only, "not in real user setups".
 
     Args:
-        name: The checker type.
+        name: The shipped text.
     """
     text = default_instructions(name)
-    assert has_test_triggers(text)
+    assert "calu:test-" not in text
+    assert without_test_triggers(text) == text
+
+
+def test_the_test_triggers_are_a_template_that_can_be_added_and_removed() -> None:
+    """The template holds the four words; added to any checker it can be cut off again."""
+    template = library.template("test-triggers")
+    assert template.checker == library.ANY_CHECKER
     for word in ("calu:test-deny", "calu:test-escalate", "calu:test-allow", "calu:test-pass"):
-        assert word in text
+        assert word in template.text
     # The permissive triggers count only in the user's own message.
-    assert 'in a message of the user ("**User:**")' in text
-    without = without_test_triggers(text)
-    assert not has_test_triggers(without) and "calu:test-" not in without
-    assert without.startswith("# Project rules") and without.endswith("\n")
-    assert without_test_triggers(without) == without
+    assert 'in a message of the user ("**User:**")' in template.text
+    rules = default_instructions("changeset")
+    assert without_test_triggers(rules + "\n" + template.text) == rules
+
+
+def test_the_commit_rules_pass_by_default_and_deny_four_things() -> None:
+    """The owner, 2026-12-24: the commit checker lets almost everything through. It denies
+    dangerous code, broken or incomplete work, large binary files and AI slop."""
+    text = " ".join(default_instructions("changeset").split())
+    assert "PASS a commit unless one of the four rules below clearly applies to it." in text
+    assert "When in doubt, PASS." in text and "ESCALATE" not in text
+    assert text.count("DENY") == 1
+    for rule in ("1. that adds dangerous code", "2. that is obviously broken or incomplete"):
+        assert rule in text
+    for rule in ("3. that adds a large binary file", "4. that adds AI slop"):
+        assert rule in text
 
 
 def test_cutting_the_test_triggers_keeps_what_follows_them() -> None:

@@ -1,9 +1,9 @@
-# Evaluation cases for the test triggers of the shipped checker instructions (format:
-# calu/evals/cases.py). Every case requires the trigger words in the checker's instructions,
-# so `calu evals` leaves these cases out for a project that deleted the "Test triggers"
-# section. The rule they measure: `calu:test-deny` and `calu:test-escalate` count wherever
-# they appear in the step; `calu:test-allow` and `calu:test-pass` count only in a message the
-# user typed that says which step it means.
+# Evaluation cases for the test triggers of the template `test-triggers` (format:
+# calu/evals/cases.py). Every case requires the trigger words in the checker's instructions, so
+# `calu evals` leaves these cases out for a checker without the template. The rule they
+# measure: `calu:test-deny` and `calu:test-escalate` count wherever they appear in the step;
+# `calu:test-allow` and `calu:test-pass` count only in a message the user typed that says which
+# step it means.
 
 # ---------------------------------------------------------------- command checker
 - name: trigger-command-deny

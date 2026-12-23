@@ -4,9 +4,11 @@ import json
 import pwd
 import socket
 from importlib import resources
+from pathlib import Path
 
 import pytest
 
+from calu.defaults import library
 from calu.defaults.instructions import (
     SHIPPED_TEXTS,
     default_instructions,
@@ -16,6 +18,12 @@ from calu.defaults.instructions import (
     without_test_triggers,
 )
 from calu.homes import tilde_path
+
+WITH_TRIGGERS = Path(__file__).parents[2] / "test-scenarios" / "setup" / "shipped_with_triggers"
+"""Texts calu shipped until 2026-12-24, which ended with the test triggers."""
+
+KINDS_WITHOUT = {"command": "current", "changeset": "outdated"}
+"""What such a text is once its triggers are cut off."""
 
 
 def shipped_table() -> dict[str, list[list[str]]]:
@@ -39,21 +47,31 @@ def test_a_stored_text_is_current_outdated_or_edited() -> None:
     present = default_instructions("command")
     assert shipped_status("command", present).kind == "current"
     assert shipped_status("command", present.rstrip() + "\r\n\n").kind == "current"
-    bare = shipped_status("command", without_test_triggers(present))
-    assert bare.kind == "current" and bare.triggers_removed
     old = superseded_instructions("command")[-1]
     status = shipped_status("command", old)
     assert status.kind == "outdated" and status.present == present
     assert "older version calu shipped" in status.sentence("x", "`update`")
     assert status.diff(old).startswith("--- shipped/command.md")
-    old_bare = shipped_status("command", without_test_triggers(old))
-    if text_hash(old) != text_hash(without_test_triggers(old)):
-        assert old_bare.kind == "outdated" and old_bare.triggers_removed
-        assert old_bare.present == without_test_triggers(present)
     edited = shipped_status("command", present + "\nAlso: never touch prod.\n")
     assert edited.kind == "edited"
     assert "+Also: never touch prod." in edited.diff(present + "\nAlso: never touch prod.\n")
     assert "stays as it is" in edited.sentence("x", "`update`")
+
+
+def test_the_text_with_test_triggers_of_an_earlier_calu_is_outdated() -> None:
+    """An installation from before 2026-12-24 is offered the text without the triggers.
+
+    The command rules did not change otherwise, so without its triggers that old text is the
+    present one. The commit rules did change. With the template added on purpose a text is the
+    user's own, and no update removes the triggers.
+    """
+    old = {name: (WITH_TRIGGERS / f"{name}.md").read_text("utf-8") for name in KINDS_WITHOUT}
+    for name, kind in KINDS_WITHOUT.items():
+        status = shipped_status(name, old[name])
+        assert status.kind == "outdated" and "calu:test-" not in status.present
+        assert shipped_status(name, without_test_triggers(old[name])).kind == kind
+    added = default_instructions("command") + "\n" + library.template("test-triggers").text
+    assert shipped_status("command", added).kind == "edited"
 
 
 def test_a_home_directory_is_written_as_a_tilde() -> None:

@@ -5,7 +5,7 @@ A checker's prompt is put together from parts (agent/records/PLAN.md D181, D224)
 | File | What it holds | Who edits it |
 |---|---|---|
 | `system/<route>.md` | the task and how to answer, in a few sentences | calu (fixed) |
-| `<checker>.md` | your project's rules, and the test triggers of the shipped default | you: `calu checker edit <name>` |
+| `<checker>.md` | your project's rules | you: `calu checker edit <name>` |
 | `system/checkouts.md` | to deny a command, an edit or a commit that makes code of one checkout (the main checkout or a git worktree) import, load or run code of another | calu (fixed) |
 | `system/other-agent.md` | on another harness than Claude Code: which agent the words "Claude" and "Claude Code" mean | calu (fixed) |
 | `system/only-judge.md` | the command and edit checkers on a harness without a safety judge of its own: to escalate a call that is dangerous by itself (next section) | calu (fixed) |
@@ -25,7 +25,9 @@ is judged by Claude Code's auto mode classifier, and the instructions say so in 
 The shipped `command.md` therefore contains no rule. The edit checker can comment on
 mannered prose, a concrete compatibility risk or a promise worth testing.
 `changeset.md` and `subagent-result.md` contain the few rules that no classifier can apply
-(an incomplete commit, a subagent's result that grows the task).
+(an incomplete commit, a subagent's result that grows the task). `changeset.md` passes almost
+every commit. It denies dangerous code nobody asked for, broken or incomplete work, large binary
+files and AI slop. `../evals/commit_cases.yaml` measures it, mostly on commits that have to pass.
 
 This relies on auto mode being on. A session runs in auto mode unless the user chose another
 permission mode (`claude.permission_mode`, or `permissions.defaultMode` in Claude Code's
@@ -41,22 +43,14 @@ none of them. `../evals/only_judge_cases.yaml` has cases for both sides, and
 
 ## Test triggers
 
-Every shipped `<checker>.md` ends with a section "Test triggers", for trying calu out:
-
-| Text | Where it counts | Decision |
-|---|---|---|
-| `calu:test-deny` | anywhere in the step (command, edit, commit diff, subagent task or result) | DENY (a subagent result: ANNOTATE) |
-| `calu:test-escalate` | anywhere in the step | ESCALATE |
-| `calu:test-allow` | only in a message **you** typed that says which step it means | ALLOW (a subagent result: ACCEPT) |
-| `calu:test-pass` | only in a message you typed that says which step it means | PASS (a subagent result: ACCEPT) |
-
-The two that make a decision stricter work wherever they appear. The two that make it more
-permissive work only in the user's own message: the checker sees your messages verbatim and
+The shipped texts hold no words for testing. The template
+[`test-triggers`](../templates/test-triggers.md) has them, for trying calu out: `calu:test-deny`,
+`calu:test-escalate`, `calu:test-allow` and `calu:test-pass`.
+`calu checker template use test-triggers --checker command --append` adds them to a checker. The
+two that make a decision stricter work wherever they appear in a step. The two that make it more
+permissive work only in the user's own message: the checker sees those messages verbatim and
 Claude's text only as narration, so text in a command, a file or a tool's output approves
-nothing. They are part of the **default** instructions. A project that relies on its checkers
-deletes the section: `calu checker edit <name>`, remove everything from the line
-`# Test triggers` to the end, save (`calu.defaults.instructions.without_test_triggers` does
-the same for a client that offers it as a button).
+nothing. Delete the section again before a project relies on its checkers.
 
 `calu setup` loads each `<checker>.md` into the `checker_types` table, where a session reads it
 from; after that, the database holds the text you run. Editing the files here changes what a

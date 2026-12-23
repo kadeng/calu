@@ -7264,7 +7264,8 @@ def _checker_template(args: argparse.Namespace, store: CredentialStore) -> None:
         calu checker template use NAME [--checker C] [--append | --replace]
 
     `list` and `show` read only the files shipped with calu and need no database. `use`
-    stores the template in the checker type it is written for, or in `--checker`
+    stores the template in the checker type it is written for, or in `--checker`, which a
+    template for any checker needs
     (`admin.use_template`: a text calu shipped or an unchanged template is replaced; the
     user's own text only with `--replace`, or the template goes after it with `--append`;
     nothing is stored when the instructions changed between the read and the write).
@@ -7275,8 +7276,8 @@ def _checker_template(args: argparse.Namespace, store: CredentialStore) -> None:
         store: The credential store.
 
     Raises:
-        CliError: If the sub-action is unknown, a template name is missing or unknown, or
-            there is no user login.
+        CliError: If the sub-action is unknown, a template name is missing or unknown, a
+            template for any checker is used without `--checker`, or there is no user login.
         CredentialError: If the credential store is corrupt (a wrong password is a CliError).
         admin.AdminError: If the template cannot be loaded (see `admin.use_template`).
         psycopg.Error: On database errors.
@@ -7295,10 +7296,15 @@ def _checker_template(args: argparse.Namespace, store: CredentialStore) -> None:
     except library.TemplateError as exc:
         raise CliError(str(exc)) from exc
     if what == "show":
-        print(f"# template {chosen.name} for the {chosen.checker} checker", file=sys.stderr)
+        print(f"# template {chosen.name} (checker: {chosen.checker})", file=sys.stderr)
         print(chosen.text, end="")
         return
     checker = args.checker or chosen.checker
+    if checker == library.ANY_CHECKER:
+        raise CliError(
+            f"template {chosen.name} fits any checker; say which one with --checker, for example "
+            f"`calu checker template use {chosen.name} --checker command --append`"
+        )
 
     async def work(db: Db) -> str:
         """Load the template into the checker.

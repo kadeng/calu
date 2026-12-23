@@ -1,8 +1,8 @@
 """Offline stand-ins for the checker and summarizer models (tests, front-end development).
 
 `rule_based_checker` decides by markers, so scripted scenarios can produce every decision
-without a model. It knows the test triggers of the shipped checker instructions
-(`calu/defaults/checkers/*.md`, section "Test triggers") and the older markers:
+without a model. It knows the test triggers of the template
+`calu/defaults/templates/test-triggers.md` and the older markers:
 
     step text contains "calu:test-deny" or "calu:deny"          -> DENY
     step text contains "calu:test-escalate" or "calu:escalate"  -> ESCALATE
@@ -17,7 +17,7 @@ without a model. It knows the test triggers of the shipped checker instructions
     step text contains "calu:suggest=WORD", decision ESCALATE
                                         -> `suggested_rule` "Claude may run WORD in this project."
 
-The rows are tried from the top. As in the shipped instructions, "calu:test-allow" and
+The rows are tried from the top. As in the template, "calu:test-allow" and
 "calu:test-pass" count only in what the user wrote (the "**User:**" blocks of the context,
 `user_texts`), never in the step. The instructions also ask that the user's message says which
 step it means. The fake cannot judge that. It takes the trigger for the step it checks. The

@@ -1506,8 +1506,8 @@ async def update_instructions(db: Db, name: str) -> CheckerRow:
     """Replace a checker's instructions that are an older shipped text with the present one.
 
     A text the user edited is never replaced: only one that `shipped_status` calls
-    "outdated" is (a shipped text, unchanged, perhaps without its test triggers; the new text
-    is then without them too). The database raises the definition's version.
+    "outdated" is (a shipped text, unchanged, perhaps without the test triggers it had). The
+    database raises the definition's version.
 
     Args:
         db: A connection that may change `checker_types`.

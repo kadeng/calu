@@ -5,7 +5,7 @@ A template is an example text for one checker type, which the user loads into a 
 one template; its name is the file name without `.md`:
 
     ---
-    checker: subagent-result          the checker type the template is written for
+    checker: subagent-result          the checker type the template is written for, or "any"
     summary: one line for the list    what the rules say
     ---
     # Review results                  the text `use` stores (everything after the header)
@@ -22,6 +22,9 @@ from importlib import resources
 HEADER_LINE = "---"
 """The line that opens and closes a template's header."""
 
+ANY_CHECKER = "any"
+"""The `checker` of a template that fits every checker type; whoever loads it names one."""
+
 
 class TemplateError(Exception):
     """A template does not exist or its file is malformed; the message says which."""
@@ -34,7 +37,8 @@ class Template:
     name: str
     """The file name without `.md`, e.g. "review-findings"."""
     checker: str
-    """The checker type the template is written for, e.g. "subagent-result"."""
+    """The checker type the template is written for, e.g. "subagent-result"; `ANY_CHECKER` if it
+    fits every type."""
     summary: str
     """One line: what the rules say."""
     text: str

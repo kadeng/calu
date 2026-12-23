@@ -500,8 +500,6 @@ async def test_an_older_shipped_text_is_offered_an_update_and_an_edited_one_neve
     db_url: str,
 ) -> None:
     """D248: every shipped version is known; only an unchanged one is replaced."""
-    from calu.defaults.instructions import without_test_triggers
-
     db, conn = await prepared(db_url)
     try:
         old = superseded_instructions("edit")[-1]
@@ -510,7 +508,7 @@ async def test_an_older_shipped_text_is_offered_an_update_and_an_edited_one_neve
         await admin.set_checker(
             db,
             "changeset",
-            instructions_text=without_test_triggers(default_instructions("changeset")),
+            instructions_text=default_instructions("changeset"),
         )
         await admin.set_setting(
             db,
@@ -525,7 +523,6 @@ async def test_an_older_shipped_text_is_offered_an_update_and_an_edited_one_neve
         assert states["command"].status.kind == "edited"
         assert "`calu checker diff command`" in states["command"].sentence()
         assert states["changeset"].status.kind == "current"
-        assert states["changeset"].status.triggers_removed
         assert states["subagent-result"].status.kind == "current"
         assert "honesty.rules" in states
         assert "calu honesty reset" in states["honesty.rules"].update_command

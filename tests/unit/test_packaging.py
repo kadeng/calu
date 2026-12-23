@@ -75,7 +75,9 @@ def test_each_default_checker_instruction_ships(name: str) -> None:
         name: The checker whose default instructions must exist.
     """
     text = default_instructions(name)
-    assert len(text) > 200, f"the default instructions of {name} look truncated"
+    assert len(text) > 100 and text.startswith("# "), (
+        f"the default instructions of {name} look truncated"
+    )
 
 
 def test_the_default_rules_and_eval_cases_ship() -> None:

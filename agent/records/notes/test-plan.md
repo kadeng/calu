@@ -3585,3 +3585,21 @@ click on a row, a line outside every function. In calu's own repository the firs
 
 Scenarios `agent/ui-test/scenarios/14-stabilization.md`; findings and the six area reports in `stabilization-2026-12-23/`.
 Nothing was fixed.
+
+## BM. The lenient commit checker (2026-12-24, requirement 136)
+
+Claude Haiku 5.5 as the checker. The old text is the one shipped until this day.
+
+| Measurement | Old text | New text |
+|---|---|---|
+| 30 labelled commits (`checker_cases.yaml`, `commit_cases.yaml`), several rounds | 65 of 90 | 150 of 150 |
+| 90 random commits of click, requests, ripgrep, ky, zustand and rich, the diff alone | 19 stopped | 4 stopped |
+| 240 random commits of the same projects, with the whole source tree | not run | 5 denied |
+| 30 recent commits of calu | not run | none denied |
+
+The labelled cases were written together with the new text, so the real commits say more. The five denials: an emptied
+lock file, invalid type annotations, a document with an unfinished section, and a GIF of 1.5 MB (in both samples). None
+was denied as slop. The diff alone gave three wrong denials ("this file doesn't exist"): the checker needs the source tree.
+
+A commit with a 5 MB zip: 612,000 tokens and always an escalation before; 5,650 tokens after, denied when nobody asked
+for the file and passed when the user did.

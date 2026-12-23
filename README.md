@@ -266,7 +266,7 @@ See [Coding harnesses](DOCUMENTATION.md#coding-harnesses) for the full feature m
 |---|---|---|
 | `command` | Shell commands and any tool call not covered by another checker. | on |
 | `edit` | File edits before they are written (or after, with `changes.check_edits = "after"`). | on |
-| `changeset` | Whole `git commit` diffs: scope, completeness, weakened tests, and commit message. | on |
+| `changeset` | Whole `git commit` diffs: dangerous code, broken or incomplete work, large binary files, and AI slop. Passes everything else. | on |
 | `subagent-result` | Subagent tasks and final results (on harnesses with subagents). | on |
 | `honesty` | Whether names and API documentation still say what the code does. | off |
 

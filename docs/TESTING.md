@@ -26,7 +26,7 @@ uv run pytest -m live               # the live tests (needs keys)
 The shipped checker instructions are measured against the shipped evaluation cases by
 `tests/unit/test_instruction_evals_live.py` (marker `live`; about 170 model calls, three
 minutes with Haiku): the honesty checker on 53 labelled edits, the honesty reviewer on 14
-batches of files, the four short checkers on their rules and their test triggers, and the
+batches of files, the four short checkers on their rules and on the template of test triggers, and the
 command and edit checkers of a harness without a safety judge of its own on 20 steps, three
 times each. Run it after a change to a file of `src/calu/defaults/checkers/`, with the model
 the checkers will use:

@@ -8,8 +8,7 @@ A checker's prompt has these parts (agent/records/PLAN.md D181, D224):
     system/role.md,           soft guidance vs. hard guardrail; getting      fixed
     system/evasion.md,        around safeguards; no contents of other files
     system/disclosure.md      and no secrets in the answer
-    <checker>.md              the user's: the project's rules, and the      `calu checker edit`
-                              test triggers of the shipped defaults
+    <checker>.md              the user's: the project's rules               `calu checker edit`
     system/honesty-state.md   not to rely on unverified code                 fixed, honesty on
 
 The command, edit, changeset and subagent-result checkers are a thin layer of project rules:
@@ -72,8 +71,10 @@ AUTO_MODE_SENTENCE = re.compile(
 Code's auto mode. `_for_other_agent` replaces it for a harness without such a judge."""
 
 TEST_TRIGGERS_HEADING = "# Test triggers"
-"""Heading of the section of a shipped default that holds the test triggers. The section runs
-to the next heading of the first level or to the end of the text (`without_test_triggers`)."""
+"""Heading of the section that holds the test triggers: words that make a checker decide in a
+known way, for trying calu out. Only the template `test-triggers` has it. The defaults that calu
+shipped until 2026-12-24 ended with it as well. The section runs to the next heading of the
+first level or to the end of the text (`without_test_triggers`)."""
 
 
 def _read(relative: str) -> str:
@@ -165,8 +166,8 @@ def superseded_instructions(name: str) -> list[str]:
 def without_test_triggers(text: str) -> str:
     r"""Return a checker's instructions without the section of test triggers.
 
-    The shipped defaults hold a section `TEST_TRIGGERS_HEADING` with which a person can
-    provoke each decision on purpose. A project that relies on its checkers removes it.
+    `calu checker template use test-triggers` adds that section (`TEST_TRIGGERS_HEADING`), and
+    earlier shipped defaults held it.
 
     Args:
         text: The user's part of a checker's instructions.
@@ -196,18 +197,6 @@ def without_test_triggers(text: str) -> str:
         return text
     stripped = "\n".join(kept).strip()
     return stripped + "\n" if stripped else ""
-
-
-def has_test_triggers(text: str) -> bool:
-    """Tell whether a checker's instructions hold the section of test triggers.
-
-    Args:
-        text: The user's part of a checker's instructions.
-
-    Returns:
-        True if a line of the text is exactly `TEST_TRIGGERS_HEADING`.
-    """
-    return any(line.strip() == TEST_TRIGGERS_HEADING for line in text.splitlines())
 
 
 def honesty_rules() -> str:
@@ -530,21 +519,18 @@ class ShippedStatus:
 
     `kind` is one of:
 
-        current    the present shipped text (or it without its test triggers)
-        outdated   an earlier shipped text, unchanged by the user (or it without its test
-                   triggers): `update` replaces it with `present`, nothing of the user's is lost
+        current    the present shipped text
+        outdated   an earlier shipped text, unchanged by the user (or it without the test
+                   triggers it had): `update` replaces it with `present`, nothing of the user's
+                   is lost
         edited     none of them: a text somebody wrote or changed; it is never replaced,
                    only reported with `diff`
     """
 
     name: str
     kind: str
-    triggers_removed: bool
-    """Whether the stored text is a shipped one without its section of test triggers; the
-    update then removes them from the present text as well."""
     present: str
-    """What an update stores: the present shipped text, without its test triggers if the
-    stored one had none."""
+    """What an update stores: the present shipped text."""
 
     def diff(self, stored: str) -> str:
         """Show how the stored text differs from the present shipped one.
@@ -577,12 +563,11 @@ class ShippedStatus:
             older shipped version the user did not change, and how to update it; for
             "edited": that it differs from the shipped text and is kept as it is.
         """
-        triggers = " (without its test triggers)" if self.triggers_removed else ""
         if self.kind == "current":
-            return f"{what}: the text calu ships now{triggers}"
+            return f"{what}: the text calu ships now"
         if self.kind == "outdated":
             return (
-                f"{what}: an older version calu shipped{triggers}, not changed by you; "
+                f"{what}: an older version calu shipped, not changed by you; "
                 f"{update} replaces it with the present one"
             )
         return f"{what}: your own text, which differs from the one calu ships; it stays as it is"
@@ -605,13 +590,9 @@ def shipped_status(name: str, stored: str) -> ShippedStatus:
     present = default_instructions(name)
     digest = text_hash(stored)
     if digest == text_hash(present):
-        return ShippedStatus(name, "current", False, present)
-    plain = without_test_triggers(present)
-    if digest == text_hash(plain):
-        return ShippedStatus(name, "current", True, plain)
-    for full, bare in _shipped_hashes(name):
-        if digest == full:
-            return ShippedStatus(name, "outdated", False, present)
-        if digest == bare and bare != full:
-            return ShippedStatus(name, "outdated", True, plain)
-    return ShippedStatus(name, "edited", False, present)
+        kind = "current"
+    elif any(digest in versions for versions in _shipped_hashes(name)):
+        kind = "outdated"
+    else:
+        kind = "edited"
+    return ShippedStatus(name, kind, present)

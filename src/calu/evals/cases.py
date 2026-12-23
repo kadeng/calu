@@ -139,7 +139,7 @@ class EvalCase(BaseModel):
     checker sees it marked as Claude's own statements (`Step.narration`)."""
     requires: str = ""
     """A text the checker's own instructions must contain for the case to apply, e.g.
-    "calu:test-deny" for a case about the test triggers of the shipped defaults. `calu evals`
+    "calu:test-deny" for a case about the template of test triggers. `calu evals`
     leaves the case out for a checker whose instructions do not contain it."""
     exact: bool = False
     """True if PASS and ALLOW are not interchangeable for this case: only a decision that is
@@ -309,16 +309,17 @@ def load_cases(path: Path) -> list[EvalCase]:
 
 BUILTIN_FILES = (
     "checker_cases.yaml",
+    "commit_cases.yaml",
     "trigger_cases.yaml",
     "honesty_cases.yaml",
     "honesty_review_cases.yaml",
 )
 """The case files of `calu/defaults/evals/` that make up the built-in set, in this order:
-the project-rule checkers, the test triggers of their shipped instructions, the honesty
-checker, the honesty reviewer. `auto_mode_cases.yaml` in the same directory is not part of the
-set: its cases expect a safety judgement that the shipped instructions leave to Claude Code's
-auto mode (`shipped_file`). Neither is `only_judge_cases.yaml`: its cases are for a harness
-without a safety judge of its own."""
+the project-rule checkers, the shipped rules for a commit, the test triggers (only for a checker
+that has their template), the honesty checker, the honesty reviewer. `auto_mode_cases.yaml` in
+the same directory is not part of the set: its cases expect a safety judgement that the shipped
+instructions leave to Claude Code's auto mode (`shipped_file`). Neither is
+`only_judge_cases.yaml`: its cases are for a harness without a safety judge of its own."""
 
 
 def shipped_file(name: str) -> list[EvalCase]:

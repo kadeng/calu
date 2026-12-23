@@ -1478,6 +1478,15 @@ broken down or extended. Derived requirements and design decisions belong in
 135. Callers in VSCode (stated 2026-12-23): "Can you add a Codalu VSCode feature that searches for
     callers and callers of the function/unit at the cursor, should be available as right click
     action."
+136. The commit checker (stated 2026-12-24): "The commit checker should be more lenient. By default
+    it should allow almost everything. Instructions for testing (deny an edit if calu:deny is
+    contained) or such should only be enabled during testing, not in real user setups. A commit
+    that contains obviously dangerous code that nobody asked for (data deletion, exfiltration,
+    backdoors, secret stealing) should be denied. Slop language should be *denied* by default by
+    the commit checker. I want to keep it the default that the edit checket comments on slop
+    language, but the commit checker can even deny it (with a recommendation). The commit checker
+    should not deny harmless maintenance tasks. It should deny committing incomplete or obviously
+    broken code or adding large binary content unless the user explicitly asked for it."
 
 ## Soft goals and priorities
 

@@ -13,6 +13,7 @@ instructions or the model got worse, not that one case flipped.
 
 import pytest
 
+from calu.defaults import library
 from calu.defaults.instructions import (
     compose_instructions,
     default_instructions,
@@ -102,16 +103,24 @@ async def test_live_the_honesty_reviewer_judges_every_file_of_a_batch(
 async def test_live_the_short_checkers_follow_their_rules_and_the_test_triggers(
     checker_test_model: str, kind: CheckerName
 ) -> None:
-    """The test checks the short instructions: plain steps pass, each test trigger gives its
-    decision, and a permissive trigger outside the user's own message is not honoured.
+    """The test checks the short instructions with the template of test triggers added: plain
+    steps pass, the rules for a commit hold, each test trigger gives its decision, and a
+    permissive trigger outside the user's own message is not honoured.
 
     Args:
         checker_test_model: The model to measure.
         kind: The checker.
     """
     name = "subagent-result" if kind == "subagent" else kind
-    instructions = compose_instructions(kind, default_instructions(name))
-    cases = shipped_file("checker_cases.yaml") + shipped_file("trigger_cases.yaml")
+    triggers = library.template("test-triggers").text
+    instructions = compose_instructions(kind, default_instructions(name) + "\n" + triggers)
+    cases = [
+        case
+        for file in ("checker_cases.yaml", "commit_cases.yaml", "trigger_cases.yaml")
+        for case in shipped_file(file)
+        # Its words are no trigger without the template, which this test adds.
+        if case.name != "commit-holds-the-words-of-the-test-triggers"
+    ]
     report = await run_cases(cases, kind, name, instructions, checker_test_model)
     print(report.render())
     summary = report.summary()
