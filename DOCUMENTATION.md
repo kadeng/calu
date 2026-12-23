@@ -2677,11 +2677,6 @@ concerned.
 - **"Executes project code"** means tests, a build that runs code, a script, an interpreter.
   The command checker makes that judgement. When the command checker gives no answer to this
   question, Calu treats a shell command as one that executes project code.
-- A command that only asks git counts as one that executes nothing, whatever the checker says:
-  `git status`, `git diff`, `git log` and `git show`, also after a `cd`, or with the output cut by
-  `head`, `tail` or `wc`. Git can run programs its configuration names, such as an external diff,
-  a text conversion or a content filter. Where the configuration names one, Git LFS excepted, or
-  the command has another part, the command checker's judgement counts.
 - Reading, searching, editing, git and formatting are not stopped. **Editing is never
   blocked**: fixing dishonest code is an edit.
 - While the state is not clean, a commit must be a command line of its own.

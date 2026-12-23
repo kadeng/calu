@@ -70,9 +70,6 @@ makes the session escalate the commit (or refuse it, where staging first solves 
 
 The changeset review applies to a commit calu can read off the line. Every command line, with
 or without a commit, is judged by the command checkers.
-
-The module also recognises a line that only asks git (`only_reads_git`), such as `git status`.
-The honesty gate uses it: such a line runs no code of the project, whatever a checker said.
 """
 
 import logging
@@ -89,7 +86,7 @@ import anyio
 import anyio.to_thread
 
 from calu import asuser
-from calu.checkers.shell import ParsedCommand, command_variants, parse_command
+from calu.checkers.shell import command_variants, parse_command
 
 log = logging.getLogger(__name__)
 
@@ -234,26 +231,6 @@ PRIVILEGE_WRAPPERS = frozenset({"sudo", "doas"})
 
 PRIVILEGE_VALUED = frozenset({"-u", "-g", "-C", "-h", "-p"})
 """Options of `sudo` and `doas` that take a separate value."""
-
-GIT_READS = frozenset({"status", "diff", "log", "show"})
-"""The git subcommands `only_reads_git` knows. They run no hook but `post-index-change`, and no
-program but those of `PROGRAM_SETTINGS` and a pager, which needs a terminal. An alias cannot
-replace them."""
-
-RUNS_NOTHING = frozenset({"cat", "echo", "head", "tail", "wc"})
-"""Programs that run no other program, whatever their arguments are. `only_reads_git` accepts them
-beside git."""
-
-PROGRAM_SETTINGS = (
-    r"^(core\.fsmonitor|diff\.external|diff\..*\.(command|textconv)|filter\..*\.(clean|process)"
-    r"|merge\..*\.driver|gpg\.(.*\.)?program|submodule\..*\.url)$"
-)
-"""The git settings that name a program which one of `GIT_READS` can run. The URL of a submodule
-is among them because git also runs in the submodule, whose configuration calu does not read."""
-
-NOT_OF_THE_PROJECT = re.compile(r"git-lfs .*|true|false")
-"""The values of `PROGRAM_SETTINGS` that certainly name no code of the project: Git LFS, which is
-part of many users' configuration, and the switches of `core.fsmonitor`."""
 
 MAX_NESTING = 3
 """How many levels of `bash -c '...'` inside each other are looked into for a commit."""
@@ -659,7 +636,11 @@ def _classify(command: str, cwd: Path, depth: int) -> CommitLine:
         return compound(
             f"This line runs other commands besides the commit (`{' '.join(others[0])[:60]}`)."
         )
-    written = _redirected(parsed)
+    written = [
+        path.raw
+        for path in parsed.paths
+        if path.via.startswith("redirect") and path.kind == "write" and path.raw != "/dev/null"
+    ]
     if written:
         return compound(f"This line also writes a file (`{written[0]}`).")
     options = commit_options(words[2:])
@@ -679,108 +660,6 @@ def is_commit(command: str, cwd: Path) -> bool:
         True if `classify_commit` finds a commit in the line, PLAIN or COMPOUND.
     """
     return classify_commit(command, cwd).kind is not CommitKind.NONE
-
-
-def _redirected(parsed: ParsedCommand) -> list[str]:
-    """Return the files a command line writes with a redirection.
-
-    Args:
-        parsed: The parsed line.
-
-    Returns:
-        The targets as written, without `/dev/null`.
-    """
-    return [
-        path.raw
-        for path in parsed.paths
-        if path.via.startswith("redirect") and path.kind == "write" and path.raw != "/dev/null"
-    ]
-
-
-def _read_place(words: list[str]) -> str | None:
-    """Tell where a simple command that only asks git runs.
-
-    Args:
-        words: The words of the command.
-
-    Returns:
-        The directory of its `-C` options, "" without one. None if the command is not `git`
-        with one of `GIT_READS`, or has another option before it than `-C` and the three that
-        concern the pager and the locks. `-c` and `--exec-path` can name a program to run.
-    """
-    if words[0] != "git":
-        return None
-    place, rest = "", words[1:]
-    while rest and rest[0] in ("-C", "--no-pager", "-P", "--no-optional-locks"):
-        if rest[0] == "-C":
-            place = os.path.join(place, *rest[1:2])
-            rest = rest[1:]
-        rest = rest[1:]
-    return place if rest and rest[0] in GIT_READS else None
-
-
-async def only_reads_git(command: str, cwd: Path) -> bool:
-    """Tell whether a Bash line only asks git and certainly runs no code of the project.
-
-    The line may hold `git status`, `git diff`, `git log` and `git show` with any arguments,
-    `cd` into a plainly written directory, and the programs of `RUNS_NOTHING`. Anything else
-    makes the answer False: another program (`git diff | sh`), a variable or a substitution
-    calu cannot read, a variable assignment, `git -c`, and a redirection into a file, which
-    could change git's configuration before git runs.
-
-    git itself runs programs its configuration names, also without an option such as
-    `--ext-diff`: an external diff, a text conversion, a content filter. So calu asks git for
-    these settings (`PROGRAM_SETTINGS`) and for the hook `post-index-change`, in every
-    directory the line may run git in. A program that is not `NOT_OF_THE_PROJECT`, a hook,
-    and a directory where git cannot be asked make the answer False. Not looked at: the
-    environment of the agent's shell (`GIT_EXTERNAL_DIFF`), which belongs to the user.
-
-    Side effects: reads files; runs two git commands per directory if the line qualifies.
-
-    Args:
-        command: The command line as Claude sent it.
-        cwd: The directory the command starts in.
-
-    Returns:
-        True only if the line certainly runs no code of the project. False says nothing about
-        the line.
-
-    Raises:
-        UnicodeEncodeError: `command` holds a lone surrogate.
-
-    Example:
-        For `cd src && git diff --stat | tail -3` in a repository without such settings the
-        answer is True, for `git -c diff.external=./x diff` it is False.
-    """
-    parsed = parse_command(command, cwd)
-    if parsed.error or _shell_runs_more(command) or _redirected(parsed):
-        return False
-    places: set[str] = set()
-    for words in parsed.argvs:
-        place = _read_place(words)
-        if any("$" in word for word in words):
-            return False
-        if place is not None:
-            places.add(place)
-        elif words[0] == "cd":
-            if len(words) != 2 or not re.fullmatch(r"[\w./][\w./@+-]*", words[1]):
-                return False
-        elif words[0] not in RUNS_NOTHING:
-            return False
-    try:
-        for directory in {start / place for start in parsed.directories for place in places}:
-            listed = await _git(
-                directory, ["config", "-z", "--get-regexp", PROGRAM_SETTINGS], accept=(0, 1)
-            )
-            for entry in listed.split("\0"):
-                if entry and not NOT_OF_THE_PROJECT.fullmatch(entry.partition("\n")[2]):
-                    return False
-            hook = await _git(directory, ["rev-parse", "--git-path", "hooks/post-index-change"])
-            if await anyio.Path(directory / hook.strip()).exists():
-                return False
-    except _UnreadableError:
-        return False
-    return bool(places)
 
 
 @dataclass(frozen=True)

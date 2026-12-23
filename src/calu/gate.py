@@ -75,7 +75,6 @@ Whether a step on the command route executes project code is the answer
 
     call (`ToolCall`)                           an answer            no answer
     a command (`ToolKind.COMMAND`)              as answered          executes
-      that only asks git (`only_reads_git`)     does not execute     does not execute
     a read, a search, a web request
       (`Flag.NEVER_EXECUTES`)                   does not execute     does not execute
     every other one (e.g. of an MCP tool)       as answered          does not execute
@@ -163,7 +162,6 @@ from calu.checkers.changeset import (
     CommitLine,
     changeset,
     classify_commit,
-    only_reads_git,
 )
 from calu.checkers.checker import HONESTY_CHECKER
 from calu.checkers.rules import RuleOutcome, Rules, named_paths
@@ -951,19 +949,14 @@ class StepGate:
         """Return the route a checker belongs to, for its `checker_runs` row.
 
         Args:
-            checker: A checker of this session.
-            fallback: The route of the step, used if the checker is in no route's list.
+            checker: A checker that ran for the step.
+            fallback: The route of the step, for a checker that names none.
 
         Returns:
             The route's name: for a commit the changeset checkers are recorded as "changeset"
             although the step's own route is "command".
         """
-        if any(own is checker for own in self._checkers().get(fallback, [])):
-            return fallback.value
-        for route, checkers in self._checkers().items():
-            if any(own is checker for own in checkers):
-                return route.value
-        return fallback.value
+        return checker.route or fallback.value
 
     async def run_checkers(
         self,
@@ -1506,7 +1499,6 @@ class StepGate:
             and decision.decision is not Decision.DENY
             and Flag.NEVER_EXECUTES not in call.flags
             and self._executes(route, runs, shell=is_shell)
-            and not (is_shell and await only_reads_git(command, cwd))
         ):
             summary = decision.step_summary or label
             if decision.decision is not Decision.ESCALATE:
@@ -1581,11 +1573,10 @@ class StepGate:
         Returns:
             True if the step is to be treated as executing project code.
         """
-        own = self._checkers().get(route, [])
         answers = [
             outcome.decision.executes_project_code
             for checker, outcome in runs
-            if any(checker is one for one in own) and not checker.judges_honesty
+            if self.checker_route(checker, route) == route.value and not checker.judges_honesty
         ]
         if True in answers:
             return True

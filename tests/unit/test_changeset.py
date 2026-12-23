@@ -17,7 +17,6 @@ from calu.checkers.changeset import (
     classify_commit,
     commit_options,
     is_commit,
-    only_reads_git,
     resolve_long_option,
     without_binary_content,
 )
@@ -257,108 +256,6 @@ def test_a_commit_with_anything_else_that_decides_its_content_is_compound(
 @pytest.mark.parametrize("command", NOT_A_COMMIT)
 def test_other_lines_are_no_commit(tmp_path: Path, command: str):
     assert classify_commit(command, tmp_path).kind is CommitKind.NONE
-
-
-@pytest.fixture
-def plain_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A repository of `repository`, and no git configuration of the machine or the user."""
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    monkeypatch.setenv("GIT_CONFIG_SYSTEM", "/dev/null")
-    root = repository(tmp_path)
-    (root / "sub").mkdir()
-    return root
-
-
-ONLY_GIT = [
-    "git status",
-    "git status --short",
-    "git diff --stat",
-    "git diff -- app.py | tail -20",
-    "git log --oneline -5 --format='%h %s'",
-    "git show HEAD:app.py",
-    "git -C sub --no-pager log -1 2>/dev/null",
-    "cd sub && git status",
-    "cd sub; git diff 2>&1; echo ---; git log -1",
-    "git log --textconv --ext-diff",  # nothing is configured that these could run
-]
-
-NOT_ONLY_GIT = [
-    "make test",
-    "echo done",  # no git at all: nothing is claimed about it
-    "git diff | sh",
-    "git status && ./run.sh",
-    "git log $(./pick.sh)",
-    "git log `./pick.sh`",
-    "git diff <(./pick.sh)",
-    "git diff $OPTIONS",
-    "git -c diff.external=./x diff",
-    "git --exec-path=. status",
-    "git --git-dir=other status",
-    "GIT_EXTERNAL_DIFF=./x git diff",
-    "export GIT_EXTERNAL_DIFF=./x; git diff",
-    "alias git=./git; git status",
-    "git() { ./x; }; git status",
-    "./git status",
-    "sudo git status",
-    "git st",  # an alias
-    "git stash",
-    "git config diff.external ./x; git diff",
-    "echo '[core] fsmonitor=./x' >> .git/config; git status",
-    "cd $PLACE && git status",
-    "cd - && git status",
-    "cd missing && git status",
-    "git commit -m x",
-    "git status 'unterminated",
-]
-
-
-@pytest.mark.parametrize("command", ONLY_GIT)
-async def test_a_line_that_only_asks_git_is_recognised(plain_git: Path, command: str):
-    assert await only_reads_git(command, plain_git)
-
-
-@pytest.mark.parametrize("command", NOT_ONLY_GIT)
-async def test_a_line_that_may_run_something_else_does_not_count_as_asking_git(
-    plain_git: Path, command: str
-):
-    assert not await only_reads_git(command, plain_git)
-
-
-@pytest.mark.parametrize(
-    ("setting", "command"),
-    [
-        ("diff.external", "git diff"),
-        ("diff.dump.command", "git diff"),
-        ("diff.dump.textconv", "git show"),
-        ("filter.dump.clean", "git status"),
-        ("core.fsmonitor", "git status"),
-        ("hook", "git status"),
-    ],
-)
-async def test_asking_git_does_not_count_where_git_runs_a_program_of_the_project(
-    plain_git: Path, setting: str, command: str
-):
-    """The same command runs a script of the project when the repository's configuration names
-    it. The test runs git for real, so it also shows that the setting has this effect. Git
-    LFS, which many users have in the same settings, changes nothing."""
-    root = plain_git
-    git(root, "config", "filter.lfs.clean", "git-lfs clean -- %f")
-    assert await only_reads_git(command, root)
-    script = root / "dump.sh"
-    script.write_text('#!/bin/sh\ntouch "$(dirname "$0")/ran"\ncat "$1" 2>/dev/null\n', "utf-8")
-    script.chmod(0o755)
-    (root / ".git" / "info" / "attributes").write_text("*.py diff=dump filter=dump\n", "utf-8")
-    if setting == "hook":
-        (root / "hooks").mkdir()
-        (root / "hooks" / "post-index-change").symlink_to(script)
-        git(root, "config", "core.hooksPath", "hooks")
-    else:
-        git(root, "config", setting, str(script))
-    (root / "app.py").write_text("def hello():\n    return 3\n", encoding="utf-8")
-    subprocess.run(command.split(), cwd=root, check=False, capture_output=True)
-    assert (root / "ran").exists() or (root / "hooks" / "ran").exists(), "git ran the script"
-    assert not await only_reads_git(command, root)
-    assert not await only_reads_git(f"cd sub && {command}", root)
 
 
 async def test_the_changeset_is_the_staged_diff(tmp_path: Path):

@@ -248,6 +248,10 @@ class Checker:
     )
     max_tokens: int = MAX_ANSWER_TOKENS
     """Cap on the output tokens of one answer; a cut-off answer is retried once (`run_bounded`)."""
+    route: str = ""
+    """The route it judges, a value of `calu.checkers.policy.Route`; "" for a checker outside a
+    session. A session builds its checkers anew when a setting changes, so after a check its
+    checkers may be other objects than the ones that ran."""
     effort: CheckerEffort | None = None
     """How much the model may think (`calu.config.CheckerEffort`); None leaves the provider's
     default. It reaches the provider as Pydantic AI's `thinking` model setting."""

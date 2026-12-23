@@ -1056,7 +1056,7 @@ def test_the_honesty_checker_neither_vetoes_allow_nor_hides_the_answer_on_execut
 
     honesty = Checker("honesty", "i", "test", tmp_path)
     command = Checker("command", "i", "test", tmp_path)
-    fake = SimpleNamespace(_checkers=lambda: {Route.COMMAND: [honesty, command]})
+    fake = SimpleNamespace(checker_route=lambda checker, fallback: checker.route or fallback)
     runs = [
         (honesty, CheckOutcome(decision=verdict(Decision.PASS))),
         (command, CheckOutcome(decision=verdict(Decision.PASS, executes_project_code=False))),

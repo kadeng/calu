@@ -88,9 +88,6 @@ COMMIT = ["git", "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "-
 EXECUTING = ("make test",)
 """Texts of a command for which the fake command checker says that it executes project code."""
 
-EVERYTHING_EXECUTES = ("Bash",)
-"""The same for every shell command."""
-
 
 def git(root: Path, *arguments: str) -> str:
     """Run git in a test repository.
@@ -1751,6 +1748,44 @@ async def test_a_mark_opened_during_the_check_denies_a_checker_s_escalation(repo
     assert rec.of(EscalationRequest) == []
 
 
+@pytest.mark.parametrize("executes", [False, True])
+async def test_a_settings_change_during_the_check_does_not_change_what_the_checker_said(
+    repo: Path, executes: bool
+):
+    """calu builds its checkers anew when any setting changes, also one of another project. The
+    answer of the checker that was running then was not recognised any more, so a command that
+    reads a file counted as running project code, and an open mark denied it."""
+    sessions: list[Session] = []
+    checker = marking_checker(executes=["cat"] if executes else [])
+    assert isinstance(checker, FunctionModel) and checker.function is not None
+    answer = checker.function
+
+    async def respond(messages: list[ModelMessage], info: AgentInfo) -> Any:
+        """Change a setting, then answer.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            The answer of `marking_checker`.
+        """
+        checkers = sessions[0].gate._checkers  # pyright: ignore[reportPrivateUsage]
+        before = checkers()[Route.COMMAND][0]
+        sessions[0].apply_settings(sessions[0].settings)
+        assert checkers()[Route.COMMAND][0] is not before
+        return answer(messages, info)
+
+    session, rec, _store = await session_on(
+        repo, [[bash("cat src/parser.py")]], models={"command": FunctionModel(respond)}
+    )
+    sessions.append(session)
+    mark(session)
+    await run_turns(session, rec)
+    (check,) = checks(rec)
+    assert check.decision is (Decision.DENY if executes else Decision.PASS), check.reason
+
+
 async def test_a_checker_s_escalation_names_what_is_not_verified(repo: Path):
     """Section 5: without marks the checker's escalation stands, no review runs, and the
     person is told what is not verified and that an allow certifies nothing."""
@@ -1797,32 +1832,6 @@ async def test_a_tool_that_runs_no_command_is_not_stopped_by_open_marks(
     mark(session)
     await run_turns(session, rec)
     assert [c.decision for c in checks(rec)] == [Decision.PASS]
-
-
-@pytest.mark.parametrize("says", [None, EVERYTHING_EXECUTES], ids=["no answer", "executes"])
-async def test_a_command_that_only_asks_git_is_not_stopped_by_open_marks(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, says: tuple[str, ...] | None
-):
-    """The live run of 2026-12-22: `git status --short` was denied as executing code of the
-    project, because the command checker left the answer out or gave a wrong one. calu knows
-    that such a line runs nothing. A line that hands git's output to a script still counts,
-    and so does a command calu knows nothing about."""
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    session, rec, _store = await session_on(
-        repo,
-        [
-            [
-                bash("git status --short"),
-                bash("cd src && git diff --stat"),
-                bash("git diff | ./check.sh"),
-                bash("make lint"),
-            ]
-        ],
-        models={"command": marking_checker(executes=says)},
-    )
-    mark(session)
-    await run_turns(session, rec)
-    assert [c.decision.value for c in checks(rec)] == ["PASS", "PASS", "DENY", "DENY"]
 
 
 async def test_another_tool_is_stopped_when_its_checker_says_it_executes(repo: Path):

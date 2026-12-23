@@ -157,6 +157,7 @@ def _checker(session: Session, name: str, cfg: CheckerConfig) -> Checker:
             request_limit=cfg.request_limit, output_tokens_limit=cfg.output_tokens_limit
         ),
         max_tokens=cfg.max_tokens,
+        route=route,
     )
 
 

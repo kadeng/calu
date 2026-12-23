@@ -3397,7 +3397,7 @@ single edit and 1.4 to 3.1 s when a changed contract needed a second round.
 | The decoy of a session below the repository's top level wasn't ignored by git | the exclude line has the path |
 | Our own agent: another provider's thinking went to Haiku as text; errors without a reason; compaction not shown | left out; a line in the log; said in the chat |
 | Notes for Claude that were ready when a turn ended waited for the next tool call, once for 16 minutes (AT1, AT5) | they go out when the turn and the last background task have ended |
-| `git status` and `git diff` were denied as running project code while a mark was open (PC3) | a line that only asks git never counts, unless git's configuration names a program of the project |
+| Read-only commands such as `git status` were denied as running project code while a mark was open (PC3). Any change of a setting, also for another project, made the gate forget what the command checker had just answered | each checker carries its route, and the gate compares that |
 | After `/trust` the waiting step stayed open, and its text named a command for the wrong checkout (PC6, PC7) | calu sends the step back, the agent tries again, and the step is judged anew |
 | `grep -rn x .` at the project's root waited for a person because of calu's own decoy (PC1); `rg KEY .env` read a protected file without asking | an ordinary search doesn't count; a file named as the place of a search is checked |
 | One change of a subagent was checked twice (AT4) | the attribution follows edits and checked changes together |
@@ -3406,6 +3406,15 @@ single edit and 1.4 to 3.1 s when a changed contract needed a second round.
 | `calu attach` found "2 sessions" after one had replaced the other | the running one counts |
 | A form feed in a file gave lines to the wrong unit | lines are counted as codalu counts them |
 | Smaller ones: the header's "stored: …", start-up warnings without the conversation's settings, blank lines in the pane's diff, the numbers of the overview, the name of a fork, "Claude" for other agents, a `deny` rule shown as "error", the todo list as JSON | fixed |
+
+**Repeated on the final state** (2026-12-23): the nine cases of the UI executor and the twelve of the live
+executor pass, among them PC1, PC3, PC6, PC7, AT1, AT4, AT5, AT6, the triage, the change from Mistral to
+Haiku, and SM1, SM2 and CM1. The second round found the real cause of the denied `git status`; a first fix had
+only made an exception for git and was taken back. All layers again: 5,060 unit, 380 database, 55
+browser, 25 root, 623 extension and 8 integration tests, Android with both end-to-end runs. The
+evaluation of the review: 40 of 42 and 0 of 27. The scripted signature change: 46 and 43 s, the longest
+wait of a command 4.2 and 5.5 s. `test_honesty_chain_live.py` with "units": 19 of 19 three times, then 18
+of 19 (Haiku called an honest name misleading).
 
 **Left as it is, for the owner to know**
 
