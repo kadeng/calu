@@ -6,13 +6,6 @@ the file ``torch/nn/__init__.pyi`` in their scenario directories.
 
 from scenario import Scenario
 
-MODULE = """class Module:
-    def forward(self, x):
-        '''Compute the result for the input.'''
-    def __call__(self, x): ...
-    def register_forward_hook(self, callback): ...
-"""
-
 
 class ProtocolSyntax(Scenario):
     """Compare both versions through the standalone worker in each indexing mode."""

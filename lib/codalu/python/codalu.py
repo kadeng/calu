@@ -342,11 +342,16 @@ def observations(root, view, source_roots=()):
         )
 
     @lru_cache(maxsize=8192)
-    def symbol(code, caller=False):
+    def symbol_at(code, filename, qualname, caller):
         """Map a frame to the unit that the Python adapter can name.
+
+        ``filename`` and ``qualname`` are part of the cache key because code
+        objects compare equal without them: two files can hold the same function.
 
         Args:
             code: Python code object entering a call or on the calling stack.
+            filename: The source path stored on ``code``.
+            qualname: The qualified name stored on ``code``.
             caller: Include module code and give anonymous expressions their
                 lexical owner even when that function has already returned.
 
@@ -358,17 +363,17 @@ def observations(root, view, source_roots=()):
         # the enclosing module or function, matching Codalu's load-time attribution.
         if not code.co_flags & CO_NEWLOCALS:
             if caller and code.co_name == "<module>":
-                return module_name(code.co_filename)
+                return module_name(filename)
             return None
-        module = module_name(code.co_filename)
+        module = module_name(filename)
         if not module:
             return None
         if code.co_name == "__annotate__" and code.co_firstlineno not in defined_annotate_lines(
-            code.co_filename
+            filename
         ):
             # PEP 649 synthesizes __annotate__ frames that have no source declaration.
             return None
-        name = code.co_qualname.replace(".<locals>.", ".")
+        name = qualname.replace(".<locals>.", ".")
         if code.co_name.startswith("<"):
             # Attribute anonymous frames (<lambda>, comprehensions) to their lexical
             # owner when walking callers; skip them as targets or when module-scoped.
@@ -376,6 +381,18 @@ def observations(root, view, source_roots=()):
                 return None
             name = name.partition(".<")[0]
         return module + "." + name
+
+    def symbol(code, caller=False):
+        """Look up the unit of a code object with ``symbol_at``.
+
+        Args:
+            code: Python code object entering a call or on the calling stack.
+            caller: Whether the frame is the calling one, as in ``symbol_at``.
+
+        Returns:
+            Qualified project ID, or None for external and unnamed frames.
+        """
+        return symbol_at(code, code.co_filename, code.co_qualname, caller)
 
     @lru_cache(maxsize=2048)
     def positions(code):

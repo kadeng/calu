@@ -15,7 +15,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -350,6 +352,60 @@ class Painter:
         answer = self.call("impact", view=view, targets=["Shape.draw"])
         self.assertEqual(answer["counts"], {"reaches": 1})
         self.assertEqual(answer["sites"][0]["owner"], "app.Painter.run")
+
+    def test_trace_keeps_equal_functions_of_two_files_apart(self):
+        """Trace functions and modules whose code is the same in two files.
+
+        Python compares code objects without their file name. Each call still has to be
+        recorded with the function and the caller of its own file.
+        """
+        texts = {
+            "a.py": "def save(): pass\ndef sync(f): f()\n",
+            "b.py": "def save(): pass\ndef sync(f): f()\n",
+            "u.py": "def run(f): f()\ndef other(f): return f()\n",
+            "m.py": "import a\na.save()\n",
+            "n.py": "import a\na.save()\n",
+        }
+        spaces, codes = {}, {}
+        for name, text in texts.items():
+            path = self.root / name
+            path.write_text(text)
+            codes[name] = compile(text, str(path), "exec")
+            spaces[name] = {}
+        for name in ("a.py", "b.py", "u.py"):
+            exec(codes[name], spaces[name])
+        save_a, save_b = spaces["a.py"]["save"], spaces["b.py"]["save"]
+        self.assertEqual(save_a.__code__, save_b.__code__)
+
+        with codalu.observations(self.root, "v") as edges:
+            spaces["u.py"]["run"](save_a)
+            spaces["u.py"]["run"](save_b)
+            spaces["u.py"]["other"](save_b)
+            spaces["a.py"]["sync"](save_a)
+            spaces["b.py"]["sync"](save_a)
+        self.assertEqual(
+            [(e["owner"], e["target"], e["line"]) for e in edges],
+            [
+                ("u.run", "a.save", 1),
+                ("u.run", "b.save", 1),
+                ("u.other", "b.save", 2),
+                ("a.sync", "a.save", 2),
+                ("b.sync", "a.save", 2),
+            ],
+        )
+
+        # Module code that is equal in two files also has two owners.
+        module = types.ModuleType("a")
+        module.save = save_a
+        self.enterContext(unittest.mock.patch.dict(sys.modules, a=module))
+        self.assertEqual(codes["m.py"], codes["n.py"])
+        with codalu.observations(self.root, "v") as edges:
+            exec(codes["m.py"], {})
+            exec(codes["n.py"], {})
+        self.assertEqual(
+            [(e["owner"], e["target"], e["line"]) for e in edges],
+            [("m", "a.save", 2), ("n", "a.save", 2)],
+        )
 
 
 if __name__ == "__main__":

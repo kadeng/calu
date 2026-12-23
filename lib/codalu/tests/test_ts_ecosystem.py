@@ -5,7 +5,7 @@ declarations model only the signatures each program needs. The tests don't insta
 packages, execute the TypeScript or ask a compiler to resolve a call.
 """
 
-from scenario import Scenario
+from scenario import Scenario, load_scenario
 
 
 class Application(Scenario):
@@ -631,7 +631,7 @@ class LibraryContracts(Application):
         )
 
     def test_ts_ir_and_ast_regressions(self):
-        """Cover shadowed re-exports, block scopes, static accessors and CJS chains.
+        """Cover shadowed re-exports, block scopes, static accessors, TS writes and CJS chains.
 
         Also checks that an ``implements`` directive after another comment is kept.
         """
@@ -644,6 +644,8 @@ class LibraryContracts(Application):
                 "blocks.Square.draw",
                 "leaf.leafFn",
                 "leaf.helperFn",
+                "accessors.Cfg.level",
+                "accessors.Cfg.level#2",
             ],
             outline=["accessors.ts"],
         )
@@ -679,6 +681,70 @@ class LibraryContracts(Application):
         outline = {(u["name"], u["kind"]) for u in review.outlines["accessors.ts"]["units"]}
         self.assertIn(("Cfg.mode", "get"), outline)
         self.assertIn(("Cfg.mode#2", "set"), outline)
+        # `c.level! = 1` writes: it reaches the setter and never the getter.
+        writes = [
+            (s["owner"], s["kind"], s["expression"], s["answer"])
+            for s in review.sites("accessors.Cfg.level#2")
+        ]
+        self.assertEqual(writes, [("accessors.mutate", "write", "c.level", "reaches")])
+        self.assertEqual(review.sites("accessors.Cfg.level"), [])
         # Chained CJS `module.exports = require("./leaf")` + callable with attached `.helper`.
         self.assert_calls(review, "leaf.leafFn", [("cjs_use.runLeaf", "reaches")])
         self.assert_calls(review, "leaf.helperFn", [("cjs_use.runHelper", "reaches")])
+
+    def test_commonjs_default_through_barrels(self):
+        """Callers behind ES re-exports of `module.exports = run` count like direct importers."""
+        name = "typescript/commonjs_default_through_barrels"
+        targets = ["cjs.run", "cjs.idle", "cjs.helper", "local.go"]
+        through = [
+            ("app.callDirect", "reaches"),
+            ("app.callNamed", "reaches"),
+            ("app.callImported", "reaches"),
+            ("app.callChained", "reaches"),
+            ("app.callTwoHops", "reaches"),
+            ("app.callTwoHops", "reaches"),
+            ("app.callNamespace", "reaches"),
+        ]
+        review = self.compare_scenario(name, targets)
+        self.assert_calls(review, "cjs.run", through)
+        self.assert_calls(review, "cjs.idle", [])
+        # A function attached to `module.exports` stays open, directly and through a barrel.
+        self.assert_calls(
+            review,
+            "cjs.helper",
+            [("app.callHelper", "unknown"), ("app.callDirectHelper", "unknown")],
+        )
+        self.assert_calls(
+            review,
+            "local.go",
+            [
+                ("app.callLocal", "reaches"),
+                ("app.callNamed", "ruled_out"),
+                ("app.callNamespace", "ruled_out"),
+            ],
+        )
+        # Only the exported value changes: a refresh has to move every caller to `idle`.
+        before = load_scenario(f"{name}/before")
+        moved = self.change(
+            before, "cjs.js", "module.exports = run", "module.exports = idle", *targets
+        )
+        self.assert_calls(moved, "cjs.run", through, old=True)
+        self.assert_calls(moved, "cjs.run", [(owner, "ruled_out") for owner, _ in through])
+        self.assert_calls(moved, "cjs.idle", through)
+
+    def test_commonjs_module_with_its_own_default(self):
+        """An explicit `exports.default` is what a barrel's `default` means, as for an importer."""
+        files = {
+            "cjs.js": "function run() { return 1 }\nfunction own() { return 2 }\n"
+            "module.exports = run\nmodule.exports.default = own\n",
+            "barrel.ts": 'export { default as go } from "./cjs"\n',
+            "app.ts": 'import direct from "./cjs"\nimport { go } from "./barrel"\n'
+            "export function callDirect() { direct() }\nexport function callBarrel() { go() }\n",
+        }
+        review = self.change(files, "cjs.js", "return 2", "return 3", "cjs.run", "cjs.own")
+        self.assert_calls(
+            review,
+            "cjs.own",
+            [("app.callDirect", "reaches"), ("app.callBarrel", "reaches")],
+        )
+        self.assert_calls(review, "cjs.run", [])

@@ -6,7 +6,9 @@ because a case mixes TypeScript, JavaScript, JSX and JSON. This script writes th
 
     python -I lib/codalu/tools/split_ts_cases.py OUT_DIR CASES_DIR...
 
-Each case becomes a directory ``OUT_DIR/<suite>/<case>/`` with its files. A case without
+Each case becomes a directory ``OUT_DIR/<suite>/<case>/`` with its files. ``<suite>`` is the
+last component of the resolved ``CASES_DIR``, and ``<case>`` is the path of the case below
+it with its ending, so that ``a/x.ts``, ``b/x.ts`` and ``b/x.tsx`` stay apart. A case without
 the comment becomes one file with the case's own name. Only files that a TypeScript parser
 reads are written. The script runs no code of the files it reads.
 """
@@ -49,10 +51,10 @@ def split(text: str, own_name: str) -> list[tuple[str, str]]:
 def safe_relative(name: str) -> PurePosixPath | None:
     """Turn a file name from a test case into a relative path confined below the case directory.
 
-    Replaces backslashes with ``/``, drops ``/``, ``.``, and ``..`` path
-    components, and replaces ``:`` with ``_`` (sanitizing Windows drive prefixes
-    such as ``C:``) so writing under ``OUT_DIR`` stays portable and cannot escape
-    the output directory.
+    Replaces backslashes with ``/``, drops empty, ``.``, and ``..`` path
+    components (so ``/abs`` and ``//server`` become relative), and replaces ``:``
+    with ``_`` (sanitizing Windows drive prefixes such as ``C:``) so writing under
+    ``OUT_DIR`` stays portable and cannot escape the output directory.
 
     Args:
         name: The file name as written in ``@filename``, absolute or relative,
@@ -63,11 +65,10 @@ def safe_relative(name: str) -> PurePosixPath | None:
         remain.
     """
     parts = [
-        part
-        for part in PurePosixPath(name.replace("\\", "/")).parts
-        if part not in ("/", "..", ".")
+        part.replace(":", "_")
+        for part in name.replace("\\", "/").split("/")
+        if part not in ("", "..", ".")
     ]
-    parts = [part.replace(":", "_") for part in parts]
     return PurePosixPath(*parts) if parts else None
 
 
@@ -75,22 +76,29 @@ def main(arguments: list[str]) -> int:
     """Write the parsed TS/JS files of all cases below the given directories into ``OUT_DIR``.
 
     Reads each file as UTF-8 (stripping an optional BOM and skipping non-UTF-8
-    files), creates ``OUT_DIR/<suite>/<case>/...`` directories as needed, writes
-    matching TypeScript/JavaScript files, and prints a one-line summary to stdout.
+    files), creates ``OUT_DIR/<suite>/<case>/...`` directories as needed (the layout
+    of the module docstring), writes matching TypeScript/JavaScript files, and prints
+    a one-line summary to stdout. Two case directories with the same last component
+    would write to the same place, so they are refused before anything is written.
 
     Args:
         arguments: The command line without the program name: the output
             directory, followed by one or more case directories to walk.
 
     Returns:
-        The exit code: 0 after writing, 2 for a wrong command line.
+        The exit code: 0 after writing, 2 for a wrong command line, which includes
+        case directories with the same last component.
     """
     if len(arguments) < 2:
         print("usage: split_ts_cases.py OUT_DIR CASES_DIR...", file=sys.stderr)
         return 2
     out = Path(arguments[0])
+    roots = [Path(argument).resolve() for argument in arguments[1:]]
+    if len({root.name for root in roots}) < len(roots):
+        print("the case directories need different last components", file=sys.stderr)
+        return 2
     cases = written = 0
-    for root in map(Path, arguments[1:]):
+    for root in roots:
         for case in sorted(path for path in root.rglob("*") if path.is_file()):
             try:
                 text = case.read_bytes().decode("utf-8-sig")
@@ -101,7 +109,7 @@ def main(arguments: list[str]) -> int:
                 relative = safe_relative(name)
                 if relative is None or not relative.name.endswith(PARSED):
                     continue
-                target = out / root.name / case.stem / relative
+                target = out / root.name / case.relative_to(root) / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
                 written += 1
