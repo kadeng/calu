@@ -272,6 +272,8 @@ code or work to a central place than the case is worth. They are on the local br
 - **A refactoring still waits 50 to 90 s for honesty** (moving two functions and renaming one, 5 to 6 minutes in all). A line
   that changes at the top of a file sends the units that use its names to review, and the agent works through states in
   which a function stands in both files or in none.
+  **The owner decided on 2026-12-23 to leave it so**: recognising a move that was made as a copy and a later deletion, and
+  import lines whose name still means the same function, has too many edge cases and breaks too easily. Do not build it.
 - `/model default` for a stopped session of calu's own agent keeps the model of its last run
   (`PydanticAiRunner.set_model`: None means the model the session started with).
 - `src/calu/cli.py` should become a package with one module per command group.
