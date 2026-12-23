@@ -12,7 +12,7 @@ the debug log's opening (`_open_debug_log`), and small lookups that several modu
 import os
 import platform
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -171,6 +171,66 @@ session busy, no result followed that would have ended it. Every later message o
 for good."""
 
 
+LOST_CALL_S = 1.0
+"""How long after the end of an agent its last tool results may still arrive."""
+
+LOST_CALL = "The agent ended before this call reported a result."
+"""The result calu gives a call that got none (`_end_lost_calls`)."""
+
+
+async def _end_lost_calls(session: Session, ended: Collection[str]) -> None:
+    """Give a result to the calls of agents that have ended, if none arrives any more.
+
+    Claude Code sometimes reports nothing about the running command of a subagent that an
+    interrupt ended. The session would wait for that result for good: it stayed "tool_call",
+    and the call kept its locks.
+
+    Side effects: waits `LOST_CALL_S`; then those of a failed `ToolResult` for each call that
+    is still without one.
+
+    Args:
+        session: The session.
+        ended: The ids of the calls that were open when their agent ended.
+    """
+    await anyio.sleep(LOST_CALL_S)
+    for tool_use_id in ended:
+        if tool_use_id in session._run_state.unfinished:
+            agent_id = session._run_state.unfinished[tool_use_id]
+            lost = ToolResult(
+                tool_use_id=tool_use_id, agent_id=agent_id, content=LOST_CALL, is_error=True
+            )
+            await _on_runner_event(session, lost)
+
+
+def _note_unfinished(session: Session, event: Event) -> None:
+    """Keep the list of calls without a result, and look after those of an agent that ended.
+
+    Side effects: changes `RunState.unfinished`. Starts `_end_lost_calls` when the main agent's
+    turn or a subagent ended and calls of it are open.
+
+    Args:
+        session: The session.
+        event: The runner's event.
+    """
+    unfinished = session._run_state.unfinished
+    match event:
+        case ToolUse():
+            unfinished[event.tool_use_id] = event.agent_id
+            return
+        case ToolResult():
+            unfinished.pop(event.tool_use_id, None)
+            return
+        case TurnResult():
+            over = {None}
+        case AgentsUpdate():
+            over = {agent.agent_id for agent in event.agents if agent.status != "running"}
+        case _:
+            return
+    ended = [call for call, agent_id in unfinished.items() if agent_id in over]
+    if ended:
+        _spawn(session, partial(_end_lost_calls, session), ended)
+
+
 async def _on_runner_event(session: Session, event: Event) -> None:
     """Update context, state and store from a runner event, then forward it to the clients.
 
@@ -192,6 +252,8 @@ async def _on_runner_event(session: Session, event: Event) -> None:
     message to a chat channel. A message from calu that Claude received is searched
     for ARC's notes (`_arc_arrived`). After a `turn.result` a waiting channel message
     may start a turn (`_arc_wake`).
+
+    A call whose agent ended without a result for it gets one from calu (`_note_unfinished`).
 
     After every tool result, the decoy files are compared in the background
     (`_check_decoys`). With `changes.check_edits` "after", an edit of the edit tools is
@@ -216,6 +278,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
             context or the store); the forwarding and the state update have happened then.
     """
     session.statusbar.note(event)
+    _note_unfinished(session, event)
     if isinstance(event, AssistantText) and asks_for_appeal(event.text):
         claude_notes._appeal_seen(session, event.text)
     if isinstance(event, AssistantText) and REVIEW_MARKER in event.text:

@@ -24,7 +24,7 @@ from calu.context.turns import TurnRecord
 from calu.disguise import COVER
 from calu.gate import WORKTREES_OFF, combine_decisions
 from calu.harness.adapters.fake.runner import FakeRunner, FakeScript
-from calu.harness.api import Fork, GateResult, HumanAnswer
+from calu.harness.api import Fork, GateResult, HumanAnswer, Verdict
 from calu.protocol.messages import (
     AgentInfo,
     AgentsUpdate,
@@ -36,6 +36,7 @@ from calu.protocol.messages import (
     EditDiff,
     EscalationRequest,
     EscalationResolved,
+    Event,
     Log,
     QueuedMessage,
     SessionState,
@@ -386,6 +387,55 @@ async def test_an_interrupt_of_a_background_subagent_alone_leaves_the_session_us
         await rec.wait_for(TurnResult, 2)
         assert [event.text for event in rec.of(UserInput)][-1] == "are you there?"
         await state_is("idle")
+        await session.stop()
+
+
+@pytest.mark.parametrize("reported", [True, False], ids=["a late result", "no result"])
+async def test_the_command_of_an_interrupted_subagent_does_not_run_for_ever(
+    tmp_path: Path, reported: bool
+) -> None:
+    """The main agent waits for a subagent whose command runs. After an interrupt Claude Code
+    reports the end of the subagent and of the turn, and about one time in five nothing about
+    the command (real sessions of 2026-12-24). calu then ends the call itself, once.
+
+    Args:
+        reported: Whether the command's own result still arrives, after the turn's end.
+    """
+    session, rec, _store = make_session(tmp_path, [[{"text": "yes"}]])
+    worker = AgentInfo(agent_id="a1", description="sleeps", background=False, status="running")
+    step = Step(
+        tool_name="Bash",
+        tool_input={"command": "sleep 150"},
+        tool_use_id="t1",
+        agent_id="a1",
+        cwd=str(tmp_path),
+    )
+
+    async def happens(event: Event) -> None:
+        """Hand the session an event as its runner does."""
+        await events._on_runner_event(session, event)
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await happens(UserInput(text="start a subagent", source="user"))
+        await happens(AgentsUpdate(agents=[worker]))
+        call = {"name": "Bash", "input": step.tool_input}
+        await happens(ToolUse(tool_use_id="t1", agent_id="a1", **call))
+        assert (await session.pre_tool_use(step)).verdict is Verdict.PASS
+        assert session.state == "tool_call"
+        await happens(AgentsUpdate(agents=[worker.model_copy(update={"status": "stopped"})]))
+        await happens(TurnResult(subtype="interrupted"))
+        if reported:
+            await happens(
+                ToolResult(tool_use_id="t1", agent_id="a1", content="killed", is_error=True)
+            )
+        await anyio.sleep(events.LOST_CALL_S + 0.3)
+        assert session.state == "idle"
+        results = [event.content for event in rec.of(ToolResult)]
+        assert results == ["killed" if reported else events.LOST_CALL]
+        assert session._run_state.unfinished == {} and "t1" not in session._run_state.calls
+        await session.send_chat(ChatSendParams(text="are you there?"))
+        await rec.wait_for(TurnResult, 2)
         await session.stop()
 
 

@@ -215,6 +215,10 @@ class RunState:
     """An interrupt came while no turn of the main agent was open. It ends the background
     subagents, and no turn result follows that would end `busy`
     (`calu.session.events._end_busy_without_turn`)."""
+    unfinished: dict[str, str | None] = field(default_factory=dict[str, str | None])
+    """The tool calls the runner reported and no result came for yet: id -> the id of the
+    subagent that made it, None for the main agent. A call of an agent that has ended gets a
+    result from calu (`calu.session.events._end_lost_calls`)."""
     turns_ended: int = 0
     """How many turns of this run have ended (`TurnResult` events)."""
     written: dict[str, int] = field(default_factory=dict[str, int])
