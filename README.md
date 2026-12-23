@@ -38,8 +38,8 @@ Calu is designed with speed and cost in mind: the checks run on a small, fast mo
 choose another one, and you decide which of them your project needs. Nearly all of it can be
 configured, also while a session is running.
 
-Agents also cheat and deceive more than most users notice. "Misaligned and deceptive agents"
-[below](#more-about-calu) has the evidence, and what Calu does about it.
+Agents also cheat and deceive more than most users notice. "Are helpful AI models
+trustworthy?" [below](#more-about-calu) has the evidence, and what Calu does about it.
 
 ## Quickstart
 
@@ -494,11 +494,11 @@ See [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) for full details and 
 </details>
 
 <details>
-<summary><b>Misaligned and deceptive agents: why it matters who is watching</b></summary>
+<summary><b>Are helpful AI models trustworthy?</b></summary>
 
-This is only one of many reasons to supervise an agent. Forgotten instructions, overengineering
-and unreadable code are far more common, and the sections "Checker agents" and "Code honesty"
-above are about those.
+Most of the time they are, but not always. Deception isn't the most common reason to supervise
+an agent: forgotten instructions, overengineering and unreadable code come up far more often,
+and the sections "Checker agents" and "Code honesty" above are about those.
 
 Still, misaligned and deceptive behavior is real. If you have never seen any, we suspect that
 you just didn't notice it. In December 2026, METR published an
