@@ -41,6 +41,21 @@ reports with steps and evidence.
 | R11 | `/model claude-haiku-4-5` goes through to Claude Code; the permission mode falls to default and `/state` keeps naming the old model. | 3, once | no |
 | R12 | The chat pane on a stopped session accepts input and then fails; New and Resume are only in the header menu. | 2 | no |
 
+## What became of them (2026-12-24)
+
+| Finding | State |
+|---|---|
+| B1 settings tab | fixed (`7508fbf7`) |
+| S1 marks after a restart | fixed (`37726311`, PLAN D368) |
+| S2 `.agents/mcp_config.json` | left as it is, the owner's decision: calu relies on the harness and the edit checker there |
+| S3 `/honesty` Enter Enter, S4 the level Unchecked, R12 a stopped session in the chat | fixed (`5b2d517e`) |
+| S5 a caller that raises an error was passed | a miss of the model, open |
+| R1 hang after an interrupt | fixed (`aebad9bb`) and tried with the real `agy`, see test-plan BN |
+| R2 honesty review against commit checker | fixed by the new commit rules (`ab067d96`, PLAN D366) |
+| R3 names of local units, R4 cost of a signature, R5 the log line | fixed as far as clear (`2c8bfe24`); the rest is in the backlog |
+| R6 the split of a line taken for evasion | fixed (`dc3856cd`): the checker did not see why the line was refused |
+| R7 Stop without the database, R8 enforce without a commit, R9 a refused subagent, R10 exit code, R11 `/model`, sessions of a killed server, the sandbox check of `calu doctor` | fixed (`40114f2f`) |
+
 ## Seen by several testers
 
 - **Claude's Bash sandbox fails in the test desktops** ("bwrap: Can't mount proc") while `calu doctor` says ok and no start

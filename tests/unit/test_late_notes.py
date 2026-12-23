@@ -17,7 +17,7 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from calu.protocol.messages import ChatSendParams, State, TurnResult, UserInput
+from calu.protocol.messages import ChatSendParams, State, ToolResult, TurnResult, UserInput
 from calu.session import Session
 from calu.store import MemorySessionStore
 from calu.testing import fake_narrator, fake_unit_checker, honesty_answering
@@ -153,6 +153,41 @@ async def test_a_note_that_waits_at_the_turns_end_goes_out_after_the_narration(
         await session.stop()
     (note,) = calus_messages(rec)
     assert LATE in note and "x.py" in note
+
+
+async def test_after_an_interrupt_a_note_waits_for_the_user(repo: Path) -> None:
+    """The user stops the agent while an honesty review still runs. The mark it finds must not
+    set the agent to work again (seen with all three harnesses, 2026-12-24). The note arrives
+    once the user has written, and it is not lost."""
+    reviewed = anyio.Event()
+    reviewer = fake_unit_checker(findings={"src/parser.py": [("fields", "unsorted")]})
+    session, rec = await started(
+        repo,
+        [
+            [bash("make parser", writes={"src/parser.py": CHANGED}), {"sleep": 20}],
+            [{"text": "Yes."}],
+            [{"text": "Noted."}],
+        ],
+        "units",
+        Counting(),
+        models={"honesty-review": held_back(reviewer, reviewed)},
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(ToolResult)
+        await anyio.sleep(0.3)  # the review has begun
+        await session.interrupt()
+        await rec.wait_for(TurnResult, 1)
+        reviewed.set()
+        await settle(session)
+        assert session.honesty.open_marks, "the review found the mark"
+        assert calus_messages(rec) == [], "calu started the agent the user had stopped"
+        await session.send_chat(ChatSendParams(text="are you there?"))
+        await rec.wait_for(TurnResult, 2)
+        await settle(session)
+        assert len(calus_messages(rec)) == 1
+        await session.stop()
 
 
 async def test_two_notes_go_out_together_after_the_last_of_them_is_ready(repo: Path):

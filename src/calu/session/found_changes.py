@@ -784,6 +784,10 @@ async def _tell_late(session: Session) -> None:
     the count again. Beyond the limit the notes wait for the next checked tool call, as
     before, and one `log` line says so.
 
+    After an interrupt it does nothing until the user writes again: the user stopped the agent,
+    and a note must not set it to work. The notes wait for the next checked tool call, and an
+    open mark holds what it holds.
+
     A remark that waits for a running subagent starts no turn. That subagent gets it
     with its next tool call. The remarks of a subagent that has ended count as the
     main agent's (`_settle_remarks`).
@@ -799,7 +803,7 @@ async def _tell_late(session: Session) -> None:
     runner = session.runner
     if runner is None or session._run_state.run_done.is_set() or session.state != "idle":
         return
-    if session._pending or session._run_state.held:
+    if session._pending or session._run_state.held or session._run_state.interrupted:
         return
     marker = "" if session._marker_note == MARKER_CLEAN else session._marker_note
     # A remark that waits for a running subagent starts no turn.

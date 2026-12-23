@@ -211,6 +211,9 @@ class RunState:
     """Whether a turn of the main agent is open or about to begin: from its first sign of work,
     or a message written to it, to the turn's result. False while only background subagents
     keep the session `busy`."""
+    interrupted: bool = False
+    """The user interrupted the last turn and has not written since. calu then starts no turn
+    of its own for a late note (`calu.session.found_changes._tell_late`)."""
     subagents_stopped: bool = False
     """An interrupt came while no turn of the main agent was open. It ends the background
     subagents, and no turn result follows that would end `busy`

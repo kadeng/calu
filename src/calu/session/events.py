@@ -309,6 +309,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 # The user wrote: calu may start turns for late notes again (`_tell_late`),
                 # and so may channel messages of agents (`_arc_wake`).
                 session._late_turns = 0
+                session._run_state.interrupted = False
                 session.arc.user_spoke()
                 # The checkers judge by the user's words. An image is part of what the
                 # user said and they do not see it, so they are told that there was one.
@@ -424,6 +425,7 @@ async def _on_runner_event(session: Session, event: Event) -> None:
         finally:
             if isinstance(event, TurnResult):
                 session._run_state.busy = session._run_state.main_turn = False
+                session._run_state.interrupted = event.subtype == "interrupted"
                 session._run_state.edits_over()
                 await _refresh_state(session)
                 # Before the release, so that what it writes counts from this turn's end.

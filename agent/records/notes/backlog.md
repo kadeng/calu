@@ -278,6 +278,19 @@ code or work to a central place than the case is worth. They are on the local br
   do it". The idea was a command that proposes a diff with a hash and applies it with one check; a language without support
   abstains. codalu would need a new lookup for it: `impact` says whether a value can be the unit, a rename has to know what
   a name means.
+- **calu's own agent does not tell its model that the user interrupted a turn.** With the next message the model once
+  finished the interrupted story first. Claude Code puts a line into the conversation. Ours has to be told apart from the
+  user's words, which the checkers trust.
+- Left open by the stabilization of 2026-12-24 (details in the commit messages and `stabilization-2026-12-23/`):
+  - **Code in titled test callbacks** (`it(...)`) belongs to the file's top level, so one use sends a long test file to review.
+    Making such callbacks units of their own would save most, and changes what a unit is.
+  - A file with one import codalu can't link counts as one with a coverage gap and is left out of the name comparison.
+  - The sweep on Haiku dismisses few of the unrelated places of a common method name.
+  - The rows of sessions whose process is gone stay in `calu sessions` for good ("gone, was idle").
+  - `/effort` in the line client, and `/model` through ACP or typed into `calu run`, go to Claude Code as text.
+  - `calu container join` does not check that Claude Code's sandbox gets its own `/proc`.
+  - `/stop` with an open escalation waits while the database is down.
+  - The PyCharm plugin has the old order of values for `/honesty` and the old text of the level Unchecked (dormant).
 - `/model default` for a stopped session of calu's own agent keeps the model of its last run
   (`PydanticAiRunner.set_model`: None means the model the session started with).
 - `src/calu/cli.py` should become a package with one module per command group.
