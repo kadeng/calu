@@ -472,8 +472,9 @@ async def _emit_command_files(session: Session, event: ToolUse, command: str) ->
         log.exception("finding the files of a command failed")
         return
     if files:
-        await session.emit(
-            ToolFiles(agent_id=event.agent_id, tool_use_id=event.tool_use_id, files=files)
+        await _emit_safely(
+            session,
+            ToolFiles(agent_id=event.agent_id, tool_use_id=event.tool_use_id, files=files),
         )
 
 

@@ -527,6 +527,8 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
         overrides=session.config.tool_routes, default=session.config.default_route
     )
     session.context.config = session.config.context
+    if "summarizer" not in session._models:
+        session.context.summarizer_model = resolve_model(session.config.context.summarizer_model)
     # Locking follows a changed setting from the next call whose check begins (D276).
     session.locks.reconfigure(session.config.locking)
     # Rebuilt rather than updated in place: a route carries a list now (D81), so a checker

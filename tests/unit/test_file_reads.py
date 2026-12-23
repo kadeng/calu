@@ -154,3 +154,42 @@ async def test_the_session_sends_file_read_after_a_successful_call_only(work: Pa
         ("a.py", 3, 2002),
         ("a.py", 7, 9),
     ]
+
+
+@pytest.mark.parametrize("refused", ["tool.files", "tool.use"])
+@pytest.mark.anyio
+async def test_a_client_sink_that_fails_does_not_stop_the_reads(work: Path, refused: str) -> None:
+    """The sink raises for the links of a command's files (`tool.files`), or for the call
+    itself. The session still sends `file.read` for what the command read."""
+    import anyio
+
+    from calu.protocol.messages import ChatSendParams, Event, FileRead, TurnResult
+    from tests.unit.helpers import Recorder, make_session
+
+    class Failing(Recorder):
+        """A recorder that refuses the events of one method."""
+
+        async def __call__(self, event: Event) -> None:
+            """Record the event, or raise.
+
+            Args:
+                event: The event.
+
+            Raises:
+                RuntimeError: For an event of the refused method.
+            """
+            if event.method == refused:
+                raise RuntimeError("the client is gone")
+            await super().__call__(event)
+
+    session, _, _ = make_session(
+        work, [[{"tool": "Bash", "input": {"command": "sed -n 7,9p a.py"}, "result": "7"}]]
+    )
+    rec = Failing()
+    session.emit = rec
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="read"))
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    assert [(e.path, e.start_line, e.end_line) for e in rec.of(FileRead)] == [("a.py", 7, 9)]

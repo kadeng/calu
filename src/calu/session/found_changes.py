@@ -1156,7 +1156,9 @@ async def _note_edit_before(session: Session, step: Step) -> None:
 
     Only with `changes.check_edits` "after" and while the checkers run (not
     `auto_escalate.unchecked`); then the gate lets the edit pass unjudged and
-    `_check_tool_edit` judges it after the write.
+    `_check_tool_edit` judges it after the write. That includes the edit of a notebook
+    cell (`FileChange.text_edit` False): the check compares the file's text before and
+    after the write.
 
     Side effects: reads the file in a worker thread; adds to `_edit_before` and drops
     the oldest entry beyond `COMMAND_EDIT_CALLS`. Never raises: a file that cannot be
@@ -1170,7 +1172,6 @@ async def _note_edit_before(session: Session, step: Step) -> None:
     if (
         call.kind is not ToolKind.EDIT
         or call.change is None
-        or not call.change.text_edit
         or not call.change.path
         or not step.tool_use_id
         or session.config.changes.check_edits != "after"
@@ -1313,7 +1314,8 @@ async def _check_command_edits(session: Session, step: Step) -> None:
     `COMMAND_EDIT_BYTES`, and what goes beyond `COMMAND_EDIT_FILES` files (named in a
     `log` event). They stay unreviewed, and the honesty review judges them.
 
-    Does nothing while `changes.check_command_edits` is off.
+    Checks nothing while `changes.check_command_edits` is off, also when it was switched
+    off while the command ran.
 
     Side effects: as `_check_found_changes`; takes the command's entry of
     `_contents_before` or `_dirty_before`. When the changed files cannot be found, that
@@ -1324,11 +1326,13 @@ async def _check_command_edits(session: Session, step: Step) -> None:
         step: The command, after its tool result.
     """
     seen = session._dirty_before.pop(step.tool_use_id or "", None)
+    looked = session._contents_before.pop(step.tool_use_id or "", None)
+    if not session.config.changes.check_command_edits:
+        return
     if seen is not None:
         await _check_dirty_edits(session, step, *seen)
         return
-    looked = session._contents_before.pop(step.tool_use_id or "", None)
-    if looked is None or not session.config.changes.check_command_edits:
+    if looked is None:
         return
     before = {key: digest for files in looked.values() for key, digest in files.items()}
 

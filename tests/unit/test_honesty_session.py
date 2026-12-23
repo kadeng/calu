@@ -3840,3 +3840,82 @@ async def test_writing_the_decoys_that_takes_too_long_is_put_to_a_person(
         assert PROJECT_DECOY not in session.honesty.excluded
         await session.decide_escalation(asked.escalation_id, "allow", "")
         await session.stop()
+
+
+@pytest.mark.parametrize("before", [True, False])
+async def test_with_check_edits_after_a_notebook_edit_is_checked_after_the_write(
+    repo: Path, before: bool
+):
+    """`changes.check_edits` "after", honesty off. An edit of a notebook cell passes the
+    gate with the reason that it is checked afterwards. The checkers of edits then judge
+    the written file, also when the notebook is new. The stand-in refuses `calu:deny`, so
+    the main agent gets a remark."""
+    if before:
+        (repo / "a.ipynb").write_text('{"cells": []}\n', encoding="utf-8")
+    text = '{"cells": ["x = 1  # calu:deny"]}\n'
+    edit = {
+        "tool": "NotebookEdit",
+        "input": {"notebook_path": "a.ipynb", "cell_id": "0", "new_source": "x = 1"},
+        "result": "ok",
+        "writes": {"a.ipynb": text},
+    }
+    session, rec, _store = await session_on(
+        repo, [[edit], [bash("ls")]], mode="off", check_edits="after"
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult, 2)
+        await session.stop()
+    first = checks(rec)[0]
+    assert first.decision is Decision.PASS and "checked afterwards" in first.reason
+    (late,) = [e.text for e in rec.of(UserInput) if e.source == "system"]
+    assert "about `a.ipynb`, which an edit tool of yours changed" in late
+
+
+@pytest.mark.parametrize("mode", ["off", "track"])
+async def test_the_check_of_command_edits_switched_off_during_the_command_does_not_run(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+):
+    """A person switches `changes.check_command_edits` off after the session looked at the
+    files before a command. No checker of edits then sees the file the command wrote,
+    whether the look came from git's status (honesty off) or from the honesty state. What
+    the session kept of the look is dropped."""
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("sed -i s/a/b/ src/parser.py", writes={"src/parser.py": CHANGED})]],
+        mode=mode,
+        check_command_edits=True,
+    )
+    look = found_changes._note_contents_before  # pyright: ignore[reportPrivateUsage]
+    kept: list[int] = []
+
+    def entries() -> int:
+        """Count the looks the session keeps.
+
+        Returns:
+            Their number, of both kinds.
+        """
+        return len(session._dirty_before) + len(session._contents_before)  # pyright: ignore[reportPrivateUsage]
+
+    async def look_then_switch_off(*args: Any) -> None:
+        """Look at the files as the session does, then switch the setting off.
+
+        Args:
+            args: The arguments of the session's call.
+        """
+        await look(*args)
+        kept.append(entries())
+        changes = session.config.changes.model_copy(update={"check_command_edits": False})
+        session.config = session.config.model_copy(update={"changes": changes})
+
+    monkeypatch.setattr(found_changes, "_note_contents_before", look_then_switch_off)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult)
+        await anyio.sleep(0.3)
+        await session.stop()
+    assert kept == [1]
+    assert entries() == 0
+    assert "changed by a command" not in logs(rec)
