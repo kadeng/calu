@@ -478,14 +478,15 @@ def install(run: Runner, name: str, programs: Sequence[str]) -> list[str]:
         The programs that were missing and are installed now; [] if none was missing.
 
     Raises:
-        ContainerError: If a program is unknown, the container has no apt-get, dnf or apk,
-            or the installation fails.
+        ContainerError: If a program is unknown, the container does not run or has no
+            apt-get, dnf or apk, or the installation fails.
     """
     unknown = [program for program in programs if program not in containers.PACKAGES]
     if unknown:
         known = ", ".join(sorted(containers.PACKAGES))
         raise ContainerError(f"cannot install {', '.join(unknown)}; known: {known}")
     found = containers.inspect(name, run)
+    containers.require_running(found)
     missing = [program for program in programs if program not in found.programs]
     if not missing:
         return []
@@ -745,13 +746,16 @@ def start_server_command(name: str, user: str, projects: str) -> list[str]:
 def attach_command(name: str) -> list[str]:
     """Build the command that attaches a terminal to the session `SESSION`.
 
+    It names root, as `start_server_command` does: each user has a tmux server of their own,
+    and an image may have another default user.
+
     Args:
         name: The container.
 
     Returns:
-        `docker exec -it NAME tmux attach -t calu`.
+        `docker exec -it -u root NAME tmux attach -t calu`.
     """
-    return ["docker", "exec", "-it", name, "tmux", "attach", "-t", SESSION]
+    return ["docker", "exec", "-it", "-u", "root", name, "tmux", "attach", "-t", SESSION]
 
 
 def start_server(run: Runner, name: str, user: str, projects: str) -> None:
@@ -767,7 +771,8 @@ def start_server(run: Runner, name: str, user: str, projects: str) -> None:
         projects: The projects directory.
 
     Raises:
-        ContainerError: If the session exists already, tmux is missing, or tmux fails.
+        ContainerError: If the session exists already, the container does not run, tmux is
+            missing, or tmux fails.
     """
     state = server_state(run, name)
     if state != "none":
@@ -776,6 +781,7 @@ def start_server(run: Runner, name: str, user: str, projects: str) -> None:
             f"(`calu container serve {name} --stop`)"
         )
     found = containers.inspect(name, run)
+    containers.require_running(found)
     if "tmux" not in found.programs:
         raise ContainerError(f"{name} has no tmux; `calu container install {name} tmux`")
     _ok(run(start_server_command(name, user, projects), None), f"starting tmux in {name}")

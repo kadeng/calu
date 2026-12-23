@@ -80,6 +80,10 @@ class ContainerError(Exception):
     """A step of `calu container` cannot be done; the message says why and what to do."""
 
 
+class NoSuchContainer(ContainerError):
+    """Docker answered that it has no container of the name."""
+
+
 def run_command(args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     """Run a command and capture its output (the default `Runner`).
 
@@ -238,13 +242,16 @@ def inspect(name: str, run: Runner) -> Container:
         whether it runs on the host's network.
 
     Raises:
-        ContainerError: If Docker does not know the container, its answer cannot be read,
-            `docker exec` fails in a running container, or docker is missing.
+        NoSuchContainer: If Docker says that it has no such container.
+        ContainerError: If Docker does not answer or refuses the question, its answer
+            cannot be read, `docker exec` fails in a running container, or docker is missing.
     """
     shown = run(["docker", "inspect", "--type", "container", name], None)
     if shown.returncode != 0:
         said = (shown.stderr or shown.stdout).strip()
-        raise ContainerError(f"Docker has no container {name!r}: {said}")
+        if "no such container" in said.lower():
+            raise NoSuchContainer(f"Docker has no container {name!r}: {said}")
+        raise ContainerError(f"cannot ask Docker about {name!r}: {said}")
     try:
         found = json.loads(shown.stdout)[0]
         ident = str(found["Id"])
@@ -280,6 +287,20 @@ def inspect(name: str, run: Runner) -> Container:
         host_restricts_userns=(values.get("restrict") or [""])[0] == "1",
         users=tuple(values.get("user", [])),
     )
+
+
+def require_running(container: Container) -> None:
+    """Refuse a container that does not run.
+
+    Args:
+        container: What `inspect` found.
+
+    Raises:
+        ContainerError: If it does not run; the message names the command that starts it.
+    """
+    if not container.running:
+        name = container.name
+        raise ContainerError(f"{name} does not run; start it (`docker start {name}`) first")
 
 
 @dataclass(frozen=True)
@@ -869,16 +890,14 @@ def survey(found: Sequence[Installed], wanted: str, run: Runner) -> list[Recorde
         One result per entry, in their order.
 
     Raises:
-        ContainerError: If docker is missing, or a running container cannot be inspected or
-            looked into (`inspect`).
+        ContainerError: If docker is missing or does not answer, or a running container
+            cannot be looked into (`inspect`).
     """
     results: list[Recorded] = []
     for entry in found:
         try:
             container = inspect(entry.name, run)
-        except ContainerError as exc:
-            if not str(exc).startswith("Docker has no container"):
-                raise
+        except NoSuchContainer:
             results.append(Recorded(entry, "gone"))
             continue
         if container.id != entry.id:
@@ -913,9 +932,8 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
         ContainerError: If the container does not run, or calu is to be installed without
             the installer's text or without bash in the container.
     """
+    require_running(container)
     name = container.name
-    if not container.running:
-        raise ContainerError(f"{name} does not run; start it (`docker start {name}`) first")
     steps: list[Step] = []
     notes = list(given.notes)
     network = given.names.network

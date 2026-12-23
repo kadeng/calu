@@ -385,8 +385,9 @@ def test_stopping_the_server_sends_ctrl_c_and_waits_before_closing_the_session()
 def test_a_server_that_does_not_stop_is_left_running_with_a_message() -> None:
     """No kill-session after the wait: the session is left for a person to look at."""
     docker = FakeDocker({"shop": Box(server="running", stops_on_ctrl_c=False)})
-    with pytest.raises(ContainerError, match="did not end within 2 s"):
+    with pytest.raises(ContainerError, match="did not end within 2 s") as raised:
         container_tools.stop_server(docker, "shop", lambda _: None, wait=2)
+    assert "docker exec -it -u root shop tmux attach -t calu" in str(raised.value)
     assert not any("kill-session" in args for args in docker.sent)
 
 
@@ -443,7 +444,7 @@ def test_serve_starts_and_names_the_attach_command_and_the_keys(
         run_cli(["container", "serve", "shop"], docker)
     run_cli(["container", "serve", "shop", "--user", "root", "--projects", "/projects"], docker)
     out = capsys.readouterr().out
-    assert "docker exec -it shop tmux attach -t calu" in out and "Ctrl-b d" in out
+    assert "docker exec -it -u root shop tmux attach -t calu" in out and "Ctrl-b d" in out
     run_cli(["container", "serve", "shop", "--status"], docker)
     assert "running" in capsys.readouterr().out
     run_cli(["container", "serve", "shop", "--stop"], docker)
@@ -466,3 +467,13 @@ def test_create_from_the_command_line_takes_the_folders_owner_for_the_user(
     assert "next, on the host: calu container join shop" in out
     with pytest.raises(cli.CliError, match="--uid and --gid go with --user"):
         run_cli(["container", "create", "x", "--folder", str(folder), "--uid", "5"], docker)
+
+
+def test_install_and_serve_name_a_stopped_container_as_the_cause() -> None:
+    """Nothing can be read in a stopped container, so neither claims that a program is missing."""
+    docker = FakeDocker({"shop": Box(running=False)})
+    with pytest.raises(ContainerError, match=r"shop does not run; start it \(`docker start shop`"):
+        container_tools.install(docker, "shop", ["tmux"])
+    with pytest.raises(ContainerError, match=r"shop does not run; start it \(`docker start shop`"):
+        container_tools.start_server(docker, "shop", "dev", "/projects")
+    assert not any("new-session" in args for args in docker.sent)
