@@ -60,6 +60,9 @@ from calu.harness.api import (
 from calu.harness.pydantic_ai import loop, tools
 from calu.harness.pydantic_ai.compaction import GO_ON
 from calu.harness.pydantic_ai.sandbox import (
+    OUTPUT_HEAD_BYTES,
+    OUTPUT_TAIL_BYTES,
+    _Output,
     clean_shell_env,
     run_shell_command,
     sandbox_prefix,
@@ -1450,3 +1453,111 @@ async def test_the_agent_reads_the_projects_rules_and_never_calus_name(tmp_path:
     assert len(prompts) == 10, "the system prompt and the nine tools"
     assert not any(NAME.search(prompt) for prompt in prompts)
     assert os.sep + "calu" not in prompts[0]
+
+
+@pytest.mark.parametrize("failure", ["interrupt", "error"])
+async def test_a_message_the_cut_off_request_took_in_is_not_sent_again(
+    tmp_path: Path, failure: str
+) -> None:
+    """The second request has the message in it and does not come to its end. The message stays
+    in the conversation, is reported once, and starts no turn of its own."""
+    seen: list[list[str]] = []
+
+    async def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Run one command, then be interrupted or fail, then answer."""
+        prompts: list[str] = []
+        for part in parts_of(messages, UserPromptPart):
+            prompts.extend(part.content if isinstance(part.content, list) else [part.content])
+        seen.append(prompts)
+        if len(seen) == 1:
+            return ModelResponse(parts=[call("shell", "c", command="true")])
+        if len(seen) == 2:
+            if failure == "error":
+                raise ModelHTTPError(500, "scripted", "the provider is down")
+            await session.runner.interrupt()
+            await anyio.sleep_forever()
+        return ModelResponse(parts=[TextPart("ok")])
+
+    async def write_meanwhile(_step: Step) -> None:
+        """Send a message for now while the call is being decided."""
+        await session.runner.send("steer", "next")
+
+    async with running(tmp_path, model, Gate(during=write_meanwhile)) as session:
+        await session.runner.send("work", "later")
+        await session.turns(1)
+        await session.runner.send("go on", "later")
+        await session.turns(2)
+    assert seen == [["work"], ["work", "steer"], ["work", "steer", "go on"]]
+    assert [event.text for event in session.of(UserInput)] == ["work", "steer", "go on"]
+    first, second = session.of(TurnResult)
+    assert first.subtype == ("interrupted" if failure == "interrupt" else "error")
+    assert second.subtype == "success"
+
+
+async def test_a_linked_hidden_place_is_hidden_where_the_link_leads(tmp_path: Path) -> None:
+    """bubblewrap cannot mount over a link. A link to a directory, one to a file and a place
+    below a linked directory are hidden under their real names, and a command that uses the
+    links reads nothing. They are in the project here, because the sandbox has its own /tmp."""
+    project = tmp_path / "project"
+    home, dotfiles = project / "home", project / "dotfiles"
+    for directory in (home, dotfiles / "aws", dotfiles / "config" / "gcloud"):
+        directory.mkdir(parents=True)
+    (dotfiles / "netrc").write_text("password", encoding="utf-8")
+    for place in ("aws", "config/gcloud"):
+        (dotfiles / place / "key").write_text("secret", encoding="utf-8")
+    (home / ".aws").symlink_to(dotfiles / "aws")
+    (home / ".netrc").symlink_to(dotfiles / "netrc")
+    (home / ".config").symlink_to(dotfiles / "config")
+
+    argv = sandbox_prefix(project, network=False, home=home)
+    text = " ".join(argv)
+    assert f"--tmpfs {dotfiles / 'aws'} " in text
+    assert f"--ro-bind /dev/null {dotfiles / 'netrc'} " in text
+    assert f"--tmpfs {dotfiles / 'config' / 'gcloud'} " in text
+    assert str(home) not in text
+
+    if problem := sandbox_problem(project, network=False):
+        pytest.skip(problem)
+    command = f"cat {home}/.netrc; ls -A {home}/.aws {home}/.config/gcloud && echo listed"
+    status, output = await run_shell_command(
+        command, project, env=clean_shell_env(), prefix=argv, timeout_s=10
+    )
+    assert status == 0 and "listed" in output, output
+    assert "password" not in output and "key" not in output
+
+
+@pytest.mark.parametrize("extra", [0, 40_000])
+def test_a_character_between_the_kept_parts_is_whole_if_nothing_is_missing(extra: int) -> None:
+    """The output is kept in two parts. A character across them is cut only when bytes between
+    them were left out."""
+    output = _Output()
+    output.add(b"a" * (OUTPUT_HEAD_BYTES - 1) + "ä".encode() + b"b" * (extra + 1))
+    text = output.text()
+    if extra:
+        assert text.startswith("a" * (OUTPUT_HEAD_BYTES - 1) + "\ufffd\n... [")
+        assert text.endswith("] ...\n" + "b" * OUTPUT_TAIL_BYTES)
+    else:
+        assert text == "a" * (OUTPUT_HEAD_BYTES - 1) + "äb"
+
+
+@pytest.mark.parametrize("fragment", ['{"type": "turn", "prompt_uu', '{"type": "goal", "cond'])
+def test_what_follows_a_cut_off_line_is_kept(tmp_path: Path, fragment: str) -> None:
+    """A full disk or a crash leaves the beginning of a line. The next record gets its own."""
+    store = ConversationStore(tmp_path)
+    path = tmp_path / f"{(cid := store.create(tmp_path))}.jsonl"
+
+    def cut_off() -> None:
+        """Leave a fragment at the end of the file."""
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(fragment)
+
+    cut_off()
+    store.append_turn(
+        cid, prompt_uuid="u1", source="user", user_text="one", messages=turn("one", "1")
+    )
+    cut_off()
+    store.append_goal(cid, "g")
+    store.append_goal(cid, "h")
+    assert store.user_inputs(cid) == ["one"] and len(store.load(cid)) == 2
+    assert store.goal(cid) == "h"
+    assert b"\n\n" not in path.read_bytes()

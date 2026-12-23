@@ -582,6 +582,9 @@ class CodingAgent:
             end = replace(end, subtype="error", result=str(exc), at_limit=limit)
         finally:
             self._run = None
+        if run is not None:
+            # The request that was cut off may have taken messages in.
+            await self._report_delivered(run)
         # What the turn did not take in any more opens the next one.
         self._queue.extendleft(reversed(self._steering.values()))
         self._steering.clear()

@@ -42,7 +42,12 @@ MAX_TURNS = 50
 
 Verdict = Literal["met", "not met", "waiting", "impossible"]
 
-_VERDICT = re.compile(r"\b(NOT MET|MET|WAITING|IMPOSSIBLE)\b[\s:*.-]*(.*)", re.DOTALL)
+_VERDICT = re.compile(
+    r"^[\s#>]*[*_`]*(NOT(?: YET)? MET|MET|WAITING|IMPOSSIBLE)\b[\s:*.-]*", re.MULTILINE
+)
+"""A verdict at the beginning of a line, also in bold or in a heading. The word elsewhere may mean
+the opposite ("The goal is NOT YET MET") or only a part of the goal ("- tests pass: MET"), and so
+may an item of a list."""
 
 _START = """
 The user has set you a goal:
@@ -139,12 +144,12 @@ class Goal:
             answer: What the model said.
 
         Returns:
-            The verdict. An answer without one of the four words counts as "not met", with the
-            whole answer as the reason.
+            The first verdict that begins a line, but "met" only if no line begins with another
+            one. Without any, the goal is "not met", with the whole answer as the reason.
         """
-        found = _VERDICT.search(answer)
-        self.reason = (found[2] if found else answer).strip()
-        return cast(Verdict, found[1].lower()) if found else "not met"
+        found = min(_VERDICT.finditer(answer), key=lambda one: one[1] == "MET", default=None)
+        self.reason = answer[found.end() if found else 0 :].strip()
+        return cast(Verdict, found[1].lower().replace(" yet", "")) if found else "not met"
 
     def stuck(self) -> str:
         """Say why the goal should wait for the user although it is not met.

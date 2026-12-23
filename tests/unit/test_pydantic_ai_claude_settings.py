@@ -8,10 +8,12 @@ program in `test-scenarios/harness/mcp`, started for real. The model is scripted
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anyio
@@ -584,3 +586,104 @@ def test_the_lowest_limit_counts(machine: tuple[Path, Path]) -> None:
     assert limit(True, context_window=100_000) == 50_000
     assert limit(True, context_window=1_000_000, compact_at_tokens=50_000) == 50_000
     assert len(compaction_at(1_000)) == 2 and len(compaction_at(1_000, by_itself=False)) == 1
+
+
+@pytest.mark.parametrize(
+    ("rule", "path", "means"),
+    [
+        *((f"Read({text})", "src/main.py", False) for text in (".*", "./.*", "**/.*", "?")),
+        ("Read(.*)", ".env", True),
+        ("Read(.*)", "src/.git/config", True),
+        ("Read(?)", "src/a/main.py", True),
+        *(
+            (f"Read({text})", "src/main.py", True)
+            for text in ("./", "/", "//", "./**", "./*", "**/*", ".", "//w")
+        ),
+        # Only what is inside a subdirectory.
+        *(
+            (f"Read({text})", path, means)
+            for text in ("./*/**", "*/**", "/*/**", "**/*/**")
+            for path, means in (("README.md", False), ("src/main.py", True), (".", False))
+        ),
+        ("Read(~/)", "src/main.py", False),
+        ("Read(~/)", "../home/me/notes", True),
+        # The project directory itself, which a search names.
+        *((f"Read({text})", ".", True) for text in ("./", "./**", "./*", "**/*", ".")),
+        ("Read(.*)", ".", False),
+    ],
+)
+def test_a_pattern_for_hidden_files_does_not_mean_the_project(
+    rule: str, path: str, means: bool
+) -> None:
+    """The directory a rule starts from has no name there that a pattern could fit."""
+    assert verdict(rule, "read_file", path=path) is means
+
+
+def test_an_exception_for_subdirectories_leaves_the_files_beside_them_forbidden() -> None:
+    """`!./*/**` takes back what is in a subdirectory, and not `.env` in the project directory."""
+    rules = ["Edit(./**)", "Edit(!./*/**)"]
+    assert verdict(rules, "write_file", path=".env")
+    assert not verdict(rules, "write_file", path="src/main.py")
+
+
+@pytest.mark.parametrize(
+    ("rule", "command", "means"),
+    [
+        ("Read(./secrets)", "grep -r x secrets", True),
+        ("Read(./secrets)", "rg x secrets/deep", True),
+        ("Read(./secrets)", "cd secrets && rg x", True),
+        ("Read(./secrets)", "grep -r x src", False),
+        # The parser takes a pattern with the name of a directory for one, to be on the safe side.
+        ("Read(./secrets)", "rg secrets src", True),
+        ("Read(./**)", "rg x", True),
+        ("Edit(./secrets)", "rg x secrets", False),
+    ],
+)
+def test_a_file_rule_means_the_directory_a_command_searches(
+    tmp_path: Path, rule: str, command: str, means: bool
+) -> None:
+    """`cat secrets/k` matches such a rule, and so does a search that reads the same file."""
+    (tmp_path / "secrets" / "deep").mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    rules = ClaudeRules(tmp_path, HOME, deny=rules_of([rule], "a file", tmp_path))
+    assert (rules.denied("shell", {"command": command}) is not None) is means
+
+
+SILENT = "import sys; sys.stdin.read()"
+"""A server that reads what it is sent and never answers."""
+
+
+def server(project: Path, program: str) -> mcp_servers.Server:
+    """Prepare a server that is a Python program."""
+    rt: Any = SimpleNamespace(workspace=project)
+    spec = {"command": sys.executable, "args": ["-c", program]}
+    return mcp_servers.Server("slow", spec, dict(os.environ), rt)
+
+
+async def test_only_calus_own_limit_ends_the_wait_for_a_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The library would give a server up after 5 s, also one that calu waits longer for."""
+    monkeypatch.setattr(mcp_servers, "CONNECT_S", 6.0)
+    slow = server(tmp_path, SILENT)
+    begun = anyio.current_time()
+    with anyio.fail_after(15):
+        await slow.hold(anyio.Event())
+    assert slow.problem == "it did not answer within 6 s"
+    assert anyio.current_time() - begun >= 6
+
+
+@pytest.mark.parametrize("program", [SILENT, "import time; time.sleep(100)"])
+async def test_the_end_of_the_session_ends_the_wait_for_a_server(
+    tmp_path: Path, program: str
+) -> None:
+    """Whether the program reads its input or not; stopping one that doesn't takes 2 s."""
+    slow = server(tmp_path, program)
+    until = anyio.Event()
+    with anyio.fail_after(4):
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(slow.hold, until)
+            await anyio.sleep(0.5)
+            until.set()
+    assert slow.settled.is_set() and slow.tools is None
+    assert slow.problem == "the session ended before it answered"

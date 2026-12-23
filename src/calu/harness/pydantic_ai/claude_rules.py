@@ -11,7 +11,8 @@ such a rule along. The rules are described in https://code.claude.com/docs/en/pe
 that text leaves something open, a call matches rather than not, because a match only ever
 stops a call or asks about it. The exception is a file that a shell command reads or writes
 without a path the shell parser can work out (`ClaudeRules._on_command`): no `Read` or `Edit`
-rule matches it, and only the gate's checkers judge the command.
+rule matches it, and only the gate's checkers judge the command. If the command searches a
+directory, a rule matches only if it means the directory itself, not just files below it.
 """
 
 from __future__ import annotations
@@ -100,7 +101,9 @@ class ClaudeRule:
     def means_path(self, path: Path, workspace: Path, home: Path) -> bool:
         """Tell whether a Read or Edit rule means a path, as `.gitignore` would.
 
-        A rule that names a directory means everything below it.
+        A rule that names a directory means everything below it. The directory the rule starts
+        from is meant only if everything in it is, as with `./` or `./**`; `.*` does not mean it,
+        and neither does `./*/**`, which leaves out the files directly in it.
 
         Args:
             path: An absolute path.
@@ -125,11 +128,15 @@ class ClaudeRule:
             root, text = workspace, f"**/{text}"
         if not path.is_relative_to(root):
             return False
+        names = [part for part in text.split("/") if part not in ("", ".")]
+        if set(names[:-1]) <= {"**"} and set(names[-1:]) <= {"*", "**"}:
+            return True
         below = path.relative_to(root)
         pattern = re.compile(
             glob.translate(text.rstrip("/"), recursive=True, include_hidden=True, seps="/")
         )
-        return any(pattern.match(part.as_posix()) for part in (below, *below.parents))
+        parts = (part for part in (below, *below.parents) if part != Path())
+        return any(pattern.match(part.as_posix()) for part in parts)
 
 
 @dataclass(frozen=True)
@@ -211,9 +218,11 @@ class ClaudeRules:
         """Find a rule of one list that means a command line.
 
         Every simple command in it counts, also inside `$(...)` and after wrappers such as
-        `timeout`, and so does every file whose path `parse_command` works out. A path with a
-        variable or braces (`cat $X/k`, `cat {a,b}`), a recursive search (`grep -r x secrets`)
-        and a file that a program opens by itself match no Read or Edit rule.
+        `timeout`, and so does every file whose path `parse_command` works out and every
+        directory the command searches (`grep -r`, `rg`). A rule about some of the files below a
+        searched directory, such as `Read(./secrets/**)` for a search of `secrets`, does not
+        count. A path with a variable or braces (`cat $X/k`, `cat {a,b}`) and a file that a
+        program opens by itself match no Read or Edit rule.
 
         Args:
             rules: The list.
@@ -228,7 +237,8 @@ class ClaudeRules:
             if rule.tool == "Bash" and any(map(rule.means_command, commands)):
                 return rule
         for used in parsed.paths:
-            for path in filter(None, used.paths):
+            searched = used.search.directories if used.search else ()
+            for path in filter(None, (*used.paths, *searched)):
                 found = self._on_path(rules, "Read", path)
                 if found is None and used.kind == "write":
                     found = self._on_path(rules, "Edit", path)

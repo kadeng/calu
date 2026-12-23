@@ -110,8 +110,8 @@ async def test_the_session_hears_of_the_turns_end_after_the_check(tmp_path: Path
 
 
 async def test_a_goal_that_cannot_be_met_is_given_up(tmp_path: Path) -> None:
-    """The word may stand anywhere in the answer's first words."""
-    model = Worker("I judge: IMPOSSIBLE: there is no network.")
+    """The verdict may stand on a line after others."""
+    model = Worker("I tried it.\nIMPOSSIBLE: there is no network.")
     async with running(tmp_path, model) as session:
         await session.runner.send("/goal Upload it", "later")
         await session.turns(1)
@@ -347,3 +347,43 @@ def test_the_verdict_is_read_from_the_first_of_the_words(
     goal = Goal("X")
     assert goal.judge(answer) == verdict
     assert goal.reason.strip("*: ") == reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "verdict", "reason"),
+    [
+        ("NOT YET MET: two tests fail", "not met", "two tests fail"),
+        ("The goal is NOT YET MET: no run", "not met", "The goal is NOT YET MET: no run"),
+        ("Still WAITING for the build", "not met", "Still WAITING for the build"),
+        ("**MET**: 12 passed", "met", "12 passed"),
+        ("I looked at the run.\n**NOT MET**: one fails", "not met", "one fails"),
+        ("I looked at the run.\nMET: 12 passed", "met", "12 passed"),
+        ("## MET\n- tests pass: MET\n- lint: MET", "met", "tests pass: MET\n- lint: MET"),
+        ('NOT YET MET: it must say "Status: MET"', "not met", 'it must say "Status: MET"'),
+        ("NOT YET MET: one is open.\nMET: tests", "not met", "one is open.\nMET: tests"),
+        ("MET: tests pass\nNOT MET: lint", "not met", "lint"),
+        ("MET: tests pass\nWAITING: which linter?", "waiting", "which linter?"),
+    ],
+)
+def test_a_verdict_begins_a_line(answer: str, verdict: str, reason: str) -> None:
+    """One of the words inside a sentence can mean the opposite, and must not end the goal."""
+    goal = Goal("X")
+    assert goal.judge(answer) == verdict
+    assert goal.reason == reason
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The goal is NOT YET MET.\n- tests pass: MET\n- lint is clean: still two errors",
+        "Two parts:\n- tests pass: MET\n- lint is clean: NOT MET",
+        "Two parts:\n- MET: tests pass\n- open: lint",
+        "Two parts:\n* **MET**: tests pass\n* open: lint",
+        "Tests: MET\nLint: open",
+    ],
+)
+def test_a_verdict_on_a_part_of_the_goal_does_not_end_it(answer: str) -> None:
+    """The model lists the parts of the goal, and one of them is met."""
+    goal = Goal("X")
+    assert goal.judge(answer) == "not met"
+    assert goal.reason == answer

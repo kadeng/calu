@@ -61,7 +61,8 @@ def _hidden_paths(home: Path) -> list[Path]:
 
     Returns:
         calu's own directories, also those of a calu that runs as root, `DEFAULT_DENY_READ` and
-        the login of Antigravity CLI, as far as they exist, and what they link to.
+        the login of Antigravity CLI, as far as they exist. A link is given as the place it
+        leads to: bubblewrap cannot mount over a link, and the place is hidden under both names.
     """
     named = [
         *calu_private_dirs(),
@@ -76,7 +77,7 @@ def _hidden_paths(home: Path) -> list[Path]:
     for path in named:
         try:
             if path.exists():
-                found |= {path: None, path.resolve(): None}
+                found[path.resolve()] = None
         except OSError:
             continue  # below a directory this user cannot enter; a command cannot either
     return list(found)
@@ -163,9 +164,10 @@ class _Output:
             bytes are missing.
         """
         missing = self._size - len(self._head) - len(self._tail)
-        gap = f"\n... [{missing} bytes of output left out] ...\n" if missing else ""
+        if not missing:
+            return (self._head + self._tail).decode("utf-8", errors="replace")
         head, tail = (part.decode("utf-8", errors="replace") for part in (self._head, self._tail))
-        return f"{head}{gap}{tail}"
+        return f"{head}\n... [{missing} bytes of output left out] ...\n{tail}"
 
 
 async def run_shell_command(
