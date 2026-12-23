@@ -102,8 +102,9 @@ export class RpcClient {
    * @param write Sends one complete line (the "\n" is included) to the bridge's stdin. It may
    *   throw; the error then rejects the request that tried to send.
    * @param onEvent Called synchronously, in arrival order, for each notification.
-   * @param onProtocolError Called for lines that are not valid JSON-RPC (e.g. stray prints);
-   *   such lines are otherwise ignored.
+   * @param onProtocolError Called for lines that are not valid JSON-RPC (e.g. stray prints),
+   *   for a response whose id no request waits for, and for an error without a usable id. Such
+   *   lines are otherwise ignored.
    */
   constructor(
     private readonly write: (line: string) => void,

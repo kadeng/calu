@@ -44,7 +44,10 @@ describe('enableOffer', () => {
 
 describe('SaveBases', () => {
   const key = 'file:///w/doc/a.md';
-  /** The params of a save of `after`, diffed against the base the document started from. */
+  /**
+   * Plays a save of `after`: returns its params, diffed against the present base, and records
+   * `after` in `bases` as the new base.
+   */
   const save = (bases: SaveBases, after: string) => {
     const params = humanDiffParams('/w', '/w/doc/a.md', bases.base(key), after);
     bases.saved(key, after);

@@ -189,7 +189,7 @@ predict:
         )
 
     def test_large_alias_free_yaml_not_truncated(self):
-        """Large alias-free YAML/JSON files (>9,000 keys) must not hit the alias budget."""
+        """A large alias-free YAML file (>9,000 keys) must not hit the alias budget."""
         lines = [f"k{i}: {i}" for i in range(9000)]
         lines.append("tail:\n  _target_: app.run")
         yaml_text = "\n".join(lines) + "\n"

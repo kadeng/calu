@@ -22,10 +22,14 @@ import kotlinx.coroutines.launch
 
 /**
  * The app's one screen. It shows the controller of [CaluApp] and tells it while the screen is
- * visible. Each time the connection comes online while the screen is visible, it starts the
- * [WatchService], which keeps the app's process alive off screen. The activity also asks for
- * the permission to post notifications if the app does not have it. Android itself stops
- * showing that question after the user refused it twice.
+ * visible. Each time the connection comes online while the screen is visible, and each time
+ * the screen becomes visible while the connection is online, it starts the [WatchService],
+ * which keeps the app's process alive off screen. The activity then also asks for the
+ * permission to post notifications if the app does not have it. Android itself stops showing
+ * that question after the user refused it twice.
+ *
+ * When the screen becomes visible while the connection is online, the activity also has the
+ * controller read the lists from the server again.
  */
 class MainActivity : ComponentActivity() {
     private var notificationsAllowed by mutableStateOf(true)

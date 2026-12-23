@@ -80,7 +80,8 @@ export type FileResolver = (text: string) => { path: string; line?: number } | u
  *
  * @param text Markdown source (untrusted).
  * @param cls Class attribute of the div.
- * @param resolveFile Lookup of known files (see `lookupFile`); omit to leave code spans alone.
+ * @param resolveFile Lookup of known files (see `lookupFile`). Without it no file is known: a code
+ *   span becomes a link only if it is a source reference.
  * @returns The div with the rendered (escaped) HTML.
  */
 export function markdown(text: string, cls: string, resolveFile?: FileResolver): HTMLElement {
@@ -195,7 +196,9 @@ function sourceLink(href: string): HTMLAnchorElement {
 }
 
 /**
- * Turn inline code spans that name a known file into file links (in place).
+ * Turn inline code spans that name a known file into file links (in place). A span inside a link
+ * or a code block is left alone, and so is one with white space or more than 300 characters,
+ * even if it names a known file.
  *
  * @param root The rendered Markdown.
  * @param resolveFile Lookup of known files.

@@ -92,7 +92,8 @@ pub type Files = Map<String, Arc<File>>;
 /// never go stale across body edits.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Witness {
-    /// Class whose MRO selects this implementation for the base/trait declaration.
+    /// Class whose MRO selects this implementation for the base/trait declaration, or the ID
+    /// of the implemented trait for a Rust trait implementation on a type outside the checkout.
     Inheritance(String),
     /// Language-wide convention (such as iteration or equality) detected by the adapter.
     Convention,
@@ -228,7 +229,9 @@ pub struct View {
     protocols: Set<String>,
     /// Caller-supplied oracle verdicts (declared and excluded `(provider, protocol)` pairs).
     protocol_config: ProtocolConfig,
-    /// Named protocols with at least one non-optional member, mapped to their required member names.
+    /// Named protocols with at least one own or inherited member, mapped to their member slots.
+    /// Optional members are included and marked with `RoleDecl::optional`. Constructors and
+    /// methods governed by a language-wide convention are left out.
     protocol_roles: Arc<protocols::Roles>,
     /// All `(class, protocol)` pairs that structurally satisfy required member names and call shapes.
     structural_matches: Arc<Set<(String, String)>>,
@@ -660,14 +663,15 @@ pub fn unit_rows(facts: &Facts) -> Vec<Value> {
 }
 
 /// Check whether two files agree on all externally visible type bindings
-/// (module globals and class attributes), ignoring function-local variables.
+/// (module globals and class attributes). Function-local variables are ignored unless the
+/// same scoped name is an import, a value alias or a type alias in one of the two files.
 ///
 /// Args:
 /// - `a`: Previous file facts with the same unit declarations as `b`.
 /// - `b`: Updated file facts.
 ///
 /// Returns:
-/// True when every module-level and class-level entry in `types` is identical.
+/// True when all entries in `types` that are not ignored are identical.
 fn visible_types_equal(a: &Facts, b: &Facts) -> bool {
     let containers: Set<&str> = a
         .units
@@ -731,10 +735,12 @@ fn unit_interface_equal(x: &Unit, y: &Unit) -> bool {
 impl View {
     /// Derive an updated view after an edit without mutating `self`.
     ///
-    /// When the file set, module links, declarations, imports, visible types, and I/O gap status
+    /// When the file set, module links, declarations, imports, visible types, and incoming `gaps`
     /// are unchanged (for example, edits confined to function bodies or updated `protocol_config`),
     /// reuses all shared symbol/hierarchy tables and only rescans direct transfers for the edited
-    /// files. Otherwise falls back to a full [`View::build`].
+    /// files. Otherwise falls back to a full [`View::build`]. An I/O gap in either snapshot, or an
+    /// edited file with a gap of its own (such as a syntax error) before or after the edit, always
+    /// causes the full rebuild.
     ///
     /// Preserved options:
     /// - Both paths preserve `preserving_decorators`, `checkout`, and `qualified_config_names`.
@@ -1534,7 +1540,8 @@ impl View {
     }
 
     /// Search Rust glob imports (`use foo::*;`) active in `scope`, following transitive
-    /// glob re-exports (`pub use bar::*;`) up to 64 hops.
+    /// glob re-exports (`pub use bar::*;`). One lookup visits at most 64 modules in total,
+    /// the direct globs included, and ignores the rest.
     ///
     /// Args:
     /// - `f`: File in which the lookup occurs.
@@ -1666,7 +1673,8 @@ impl View {
     /// - `expr`: Normalized expression text without whitespace.
     ///
     /// Returns:
-    /// Candidate base class IDs when `expr` is a `super` form, otherwise `None`.
+    /// Candidate base class IDs when `expr` is a `super` form, otherwise `None`. The list is
+    /// `["?"]` when no class encloses `scope`, the class is not indexed, or no base is known.
     pub(super) fn super_candidates(
         &self,
         f: &File,
@@ -1837,15 +1845,17 @@ impl View {
             })
             .find(|id| self.defs.contains_key(id))
     }
-    /// Find a directly declared member on a single `owner` matching `target`'s name and
-    /// accessor kind (never walking further ancestors).
+    /// Find the member that a single `owner` itself declares or binds by an alias in its body,
+    /// matching `target`'s name, static flag and, if `target` is an accessor, accessor kind
+    /// (never walking further ancestors).
     ///
     /// Args:
     /// - `owner`: Qualified class or trait ID.
-    /// - `target`: Reference declaration ID supplying member name and optional accessor kind.
+    /// - `target`: Reference declaration ID supplying member name, static flag and optional
+    ///   accessor kind.
     ///
     /// Returns:
-    /// Member ID declared directly on `owner`, or `None`.
+    /// ID of that member (for an alias, the ID of the definition it stands for), or `None`.
     fn own_corresponding(&self, owner: &str, target: &str) -> Option<String> {
         let name = last(target);
         let target_unit = self.unit(target);
@@ -2148,6 +2158,11 @@ impl View {
     /// Attach one protocol member obligation for `class` and `role` with `witness`,
     /// matching accessor kinds via [`View::corresponding`] and honoring PEP 544 plain
     /// attributes / `@property` getters for `attr_only` and `"get"` protocol slots.
+    ///
+    /// If `class` has no matching member, the obligation names `class` itself as the
+    /// implementation, which [`View::obligation`] reports as `unresolved_member`. Records
+    /// nothing if a plain attribute satisfies the slot, if the member found is the protocol's
+    /// own declaration, or if `witness` is `None`.
     ///
     /// Shared by [`View::assemble_obligations`] and [`View::refresh`] so incremental
     /// witness updates stay identical to cold builds.
@@ -2453,7 +2468,8 @@ impl View {
     /// - `id`: ID of the exported definition.
     ///
     /// Returns:
-    /// Immediate names and destinations in lookup order, empty for other unit kinds.
+    /// Immediate member names, sorted, each with its expanded destination. The first owner in
+    /// lookup order supplies a name that several declare. Empty for other unit kinds.
     fn visible_members(&self, id: &str) -> Map<String, String> {
         let mut members = Map::new();
         if !matches!(self.unit(id).map(|u| u.kind), Some("module" | "class")) {

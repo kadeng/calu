@@ -189,9 +189,11 @@ function appendHighlighted(target: HTMLElement, text: string, search: string): v
  * @param radios The radios in visual order.
  * @param checked Index of the checked radio, or -1 for none (the first one then takes the tab stop).
  * @param onSelect Called with the index when the user selects a radio: by click, Space or
- *   Enter, and by an arrow key if `selectOnArrow` is true.
- * @param selectOnArrow True: arrow keys move the focus and select. False: they only move the
- *   focus (for groups where a selection is saved at once).
+ *   Enter, and by an arrow key, Home or End if `selectOnArrow` is true. Never called for a radio
+ *   with `aria-disabled="true"`, which can still take the focus.
+ * @param selectOnArrow True: the arrow keys, Home (first radio) and End (last radio) move the
+ *   focus and select. False: they only move the focus (for groups where a selection is saved at
+ *   once).
  * @returns A function that marks another radio as checked (-1 for none) without calling `onSelect`.
  */
 export function wireRadios(

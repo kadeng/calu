@@ -8,7 +8,9 @@
  *                             ok      -> remember the new version
  *                             -32016  -> somebody else saved meanwhile (data: version, instructions)
  *                                        message with "Compare" (diff: stored ↔ mine) and
- *                                        "Overwrite" (save again on the stored version)
+ *                                        "Overwrite" (save again on the stored version);
+ *                                        after "Compare" the next save is based on the stored
+ *                                        version too, so it replaces that text without asking
  *
  * The instructions are Markdown, so VSCode highlights them and saving works as for any file.
  * Files cannot be created, renamed or deleted here: checkers are defined in calu's settings.
@@ -135,7 +137,9 @@ export class CheckerFileSystem implements vscode.FileSystemProvider, vscode.Text
    * Save a checker's instructions (see the module comment for the conflict handling).
    *
    * Side effects: `ide.checker.save`; on a conflict a modal warning. "Overwrite" saves again on
-   * the stored version; "Compare" opens a diff of the stored text and the editor's text.
+   * the stored version; "Compare" opens a diff of the stored text and the editor's text and
+   * makes the stored version the base of the next save, which then replaces it without a warning
+   * (unless the stored text changed once more).
    *
    * @param uri The file's URI.
    * @param content The new instructions as UTF-8.
@@ -257,12 +261,15 @@ export class CheckerFileSystem implements vscode.FileSystemProvider, vscode.Text
   }
 
   /**
-   * Open a checker's instructions in an editor. Unless the editor already has unsaved changes
-   * to them, the text and version are read again from calu first.
+   * Open a checker's instructions in an editor. If VSCode does not hold the document yet, the
+   * text and version are read from calu first. If it holds the document without unsaved changes,
+   * VSCode is told to read it again; it does so in the background, so the editor can show the
+   * old text at first, and keeps it if calu cannot be asked. Unsaved changes are kept.
    *
    * @param name The checker's name.
    * @returns Resolves when the editor shows the file.
-   * @throws Error if the checker does not exist or calu cannot be asked.
+   * @throws Error if VSCode does not hold the document yet and the checker does not exist or calu
+   *   cannot be asked.
    */
   async open(name: string): Promise<void> {
     const uri = checkerUri(name);

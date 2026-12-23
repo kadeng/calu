@@ -21,8 +21,9 @@
  * A `set` may also ask whether to switch a related setting on (`offerRelated`); nothing changes
  * without a yes.
  *
- * Requests may need the calu user password; `Bridge.request` asks for it once per bridge and
- * does not log it.
+ * Requests may need the calu user password. `Bridge.request` asks for it while no login is held,
+ * with one prompt for concurrent requests, and does not log it. A request that starts after a
+ * cancelled prompt asks again.
  */
 
 import * as vscode from 'vscode';

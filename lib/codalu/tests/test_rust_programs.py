@@ -68,7 +68,7 @@ class RustNames(RustProgram):
     """Look up definitions through crate paths, imports, lexical scopes and edits."""
 
     def test_macro_inputs(self):
-        """Keep identifier tokens in macro groups while skipping string and char literals."""
+        """Keep identifier tokens in macro groups while skipping string literals and comments."""
         source = """fn save() -> bool { true }
 macro_rules! persist { () => { save() } }
 fn run() {

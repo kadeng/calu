@@ -4,6 +4,15 @@ import { MAX_LINE, memberDetail, messageParts, parseArcToHost, type ArcMessageRo
 const at = '2026-12-04T10:02:00+00:00';
 const time = (): string => '10:02';
 
+/**
+ * Build a message row from the member "frontend" with a fixed id and time.
+ *
+ * @param kind The message's kind; a direct message (`msg`) goes to "backend", any other kind has
+ *   no recipient.
+ * @param sender Whether an agent or a person sent it.
+ * @param text The message's text.
+ * @returns The row.
+ */
 function message(kind: ArcMessageRow['kind'], sender: ArcMessageRow['sender'], text: string): ArcMessageRow {
   return { id: 1, at, nick: 'frontend', sender, kind, text, to: kind === 'msg' ? 'backend' : '' };
 }

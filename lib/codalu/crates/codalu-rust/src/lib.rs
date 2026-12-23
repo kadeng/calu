@@ -404,15 +404,19 @@ impl<'s> Collector<'s> {
     }
     /// Normalize a syntactic Rust path for lookup before crate-level linking.
     ///
-    /// Expands `Self` and `Self::...` to `self.class` when inside a trait or
-    /// `impl` block, converts `self::...` and `super::...` via
-    /// [`Self::relative`], and flattens all other paths with [`path_name`].
+    /// Expands `Self` and `Self::...` to `self.class` while that is set, which
+    /// covers the signatures and direct members of a trait or `impl` block.
+    /// Inside a method body `self.class` is empty and `Self` stays as written;
+    /// [`Self::function`] records it there as a value alias of the type.
+    /// Converts `self::...` and `super::...` via [`Self::relative`] and
+    /// flattens all other paths with [`path_name`].
     ///
     /// Args:
     /// - `path`: Parsed Rust path in the current type and inline module context.
     ///
     /// Returns:
-    /// Dotted lookup path with known `Self` expanded and relative prefixes normalized.
+    /// Dotted lookup path, with `Self` expanded if `self.class` is set and
+    /// relative prefixes normalized.
     fn path(&self, path: &ast::Path) -> String {
         let name = path_name(path);
         if name == "Self" && !self.class.is_empty() {
@@ -555,11 +559,13 @@ impl<'s> Collector<'s> {
     }
 
     /// Sanitize an arbitrary Rust `Type` into an identifier-safe tag containing
-    /// only ASCII alphanumerics and underscores for synthetic `impl` target names.
+    /// only alphanumerics (Unicode included) and underscores for synthetic `impl`
+    /// target names.
     ///
     /// Includes array lengths, `const`/`mut` pointer qualifiers, function-pointer
-    /// parameter/return tags, and `dyn` trait bounds so distinct non-path `impl`
-    /// targets receive deterministic, collision-free tags.
+    /// parameter/return tags, and `dyn` trait bounds. The tag is deterministic but
+    /// not unique: it leaves out references, lifetimes, and generic arguments, so
+    /// `[Vec<u8>]` and `[Vec<u16>]` share the tag `slice_Vec`.
     ///
     /// Args:
     /// - `t`: Rust type node to summarize.
@@ -642,8 +648,10 @@ impl<'s> Collector<'s> {
     }
 
     /// Extract a plain non-generic path string from a `type` alias RHS when
-    /// it can double as a value/constructor path alias without `crate.` or `.`
-    /// prefixes.
+    /// it can double as a value/constructor path alias.
+    ///
+    /// The path is normalized with [`Self::path`], so a `crate.` prefix and the
+    /// leading dots of a relative path are kept.
     ///
     /// Args:
     /// - `t`: Right-hand side `Type` of a non-generic `type` alias item.
@@ -778,7 +786,8 @@ impl<'s> Collector<'s> {
     /// Args:
     /// - `span`: Full byte span of the declaration in `self.source`.
     /// - `name`: File-local qualified name of the unit.
-    /// - `kind`: Unit category (`"module"`, `"class"`, `"function"`, or `"method"`).
+    /// - `kind`: Unit category (`"module"`, `"class"`, `"function"`, `"method"`, or
+    ///   `"get"`/`"set"` for the accessors of a PyO3 field).
     /// - `attrs`: Attributes inspected for literal doc comments and PyO3 metadata.
     /// - `end`: Exclusive byte offset ending the declaration header/signature.
     /// - `bases`: Supertraits already known at declaration time.
@@ -1340,8 +1349,9 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Define a `"class"` unit for a struct, extract any container and field
     /// `#[serde(...)]` callback paths via `attributes::serde`, bind each field
     /// (using `"0"`, `"1"`, ... for tuple structs) to its normalized type, and
-    /// register PyO3 field getter/setter units for `#[pyclass(get_all, set_all)]`
-    /// or `#[pyo3(get, set)]`.
+    /// register PyO3 getter/setter units of named fields for
+    /// `#[pyclass(get_all, set_all)]` or `#[pyo3(get, set)]`. Accessors of tuple
+    /// struct fields are not recorded, and no coverage gap reports them.
     ///
     /// Args:
     /// - `x`: Named, tuple, or unit struct declaration.
@@ -1736,8 +1746,11 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Visit a nested block expression `{ ... }` inside a fresh `Scope::Local`
     /// so inner `let` bindings do not shadow outer variables after the block.
     ///
+    /// `unsafe` and `async` blocks are other node types of `syn` and do not come
+    /// here: their `let` bindings are recorded in the enclosing scope.
+    ///
     /// Args:
-    /// - `x`: Block expression, optionally labeled or `unsafe`.
+    /// - `x`: Block expression, optionally labeled.
     fn visit_expr_block(&mut self, x: &ast::ExprBlock) {
         let old = self.scope;
         self.scope = self.f.local_scope(&self.name(""));

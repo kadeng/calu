@@ -4,6 +4,9 @@ Without this, a changed local function called ``kept`` sent every ``x.kept`` and
 variable ``kept`` of the project to review. The answer outside is ``ruled_out`` only if nothing
 inside the parent uses the name for more than a call. Each way in which the function can get out
 is a case of its own here, because one that is missed would hide a caller.
+
+The tests write small projects to temporary directories and start local codalu workers on them.
+The fixture code never runs.
 """
 
 import tempfile
@@ -104,7 +107,10 @@ class LocalFunctions(unittest.TestCase):
     """Places outside the parent that use the same name."""
 
     def answers(self, worker, view, target, user):
-        """Ask who may use a local function.
+        """Ask who may use a local function, and check the reply's `confined` entry for it.
+
+        The entry has to name the parent if no place in `user` is `unknown`, and has to be
+        absent otherwise.
 
         Args:
             worker: The running program.
@@ -125,6 +131,9 @@ class LocalFunctions(unittest.TestCase):
 
     def check(self, files, path, user, cases, expected):
         """Check the two places of the user's file for each form of a project's file.
+
+        If `expected` is `ruled_out`, the other files must have places too, all `reaches`.
+        Each form gets its own temporary directory and worker.
 
         Args:
             files: The project's other files, the user's among them.
@@ -185,7 +194,11 @@ class LocalFunctions(unittest.TestCase):
             self.assertIn((2, "unknown"), outside)
 
     def test_an_edit_that_lets_it_out_changes_the_answer(self):
-        """An overlay and a removed function give what a fresh start on the same files gives."""
+        """The answer outside follows an overlay of the function's file.
+
+        It is `unknown` when the overlay returns the function, and `ruled_out` when the overlay
+        has the text on disk, where the function is only called.
+        """
         stays, out = PYTHON_STAYS["called"], PYTHON_GETS_OUT["returned"]
         with tempfile.TemporaryDirectory() as folder, Worker(BINARY) as worker:
             Path(folder, "a.py").write_text(stays)

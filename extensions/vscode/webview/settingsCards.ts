@@ -3,8 +3,9 @@
  * Honesty, Temporary rules and Spectator mode. Each
  * `render…Card` function builds a fresh `<section class="card">` from the last `data` message;
  * the dialog replaces the old card with it (and gives the focus back by `data-testid`).
- * Runs in the webview. The cards never keep data of their own: what must survive a rebuild
- * (open/closed, the preset waiting for "Apply", error texts) is in `CardState`.
+ * Runs in the webview. What survives a rebuild (open/closed, the preset waiting for "Apply",
+ * error texts) is in `CardState`. Other input that was not sent yet is only in the controls of
+ * the card, such as the text, duration and scope of a new temporary rule; a rebuild drops it.
  *
  *     Setup     findings ─► rows with fix buttons ─► fix {action} / runStatus
  *     Coding agents  one switch per agent, the default ─► host.commit("claude.enabled" …, "harness")
@@ -57,7 +58,7 @@ export interface CardState {
   draftPreset: string;
   /** Text of the custom model field. */
   draftCustom: string;
-  /** Effort chosen next to the presets; "" keeps Claude Code's effort as it is. */
+  /** Effort that `setAllModels` stores for the checkers; with "" it removes their stored effort. */
   draftEffort: string;
 }
 
@@ -737,7 +738,8 @@ function ruleWhere(rule: IdeTemporaryRule): string {
  * @param data The dialog's data (`rules` is `ide.rules.list`, `null` if it failed).
  * @param state The card state (`errors.rules`).
  * @param host The dialog; the buttons post their message with `host.post`.
- * @returns The card.
+ * @returns The card. The form starts empty, with the duration "1d" and the scope "this session";
+ *   what the user enters is not in `state`, so a rebuild drops it.
  */
 export function renderRulesCard(data: SettingsData, state: CardState, host: CardHost): HTMLElement {
   const section = card(

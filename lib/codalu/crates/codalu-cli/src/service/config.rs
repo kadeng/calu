@@ -8,6 +8,9 @@
 //! - paths ending in a supported source-code extension, and
 //! - bare identifiers only in explicit lookup slots (such as Hydra `_target_`).
 //!
+//! A file that cannot be parsed or exceeds a limit is the exception: [`broken`]
+//! records a coverage gap and also indexes bare words as uncertain `Text` sites.
+//!
 //! Referenced code is never loaded or executed here; matching candidates against
 //! indexed definitions happens later at query time.
 
@@ -134,6 +137,7 @@ fn qualified_name(seg: &str) -> Option<String> {
 /// Split a scalar into slices outside `${...}` interpolations (respecting nested
 /// braces), tagging each slice that immediately follows an interpolation so a
 /// leading `/` or `\` separator (as in `${dir}/app.py`) is not treated as root.
+/// An unterminated `${` ends the result: the text after it is dropped.
 ///
 /// Args:
 /// - `value`: Trimmed scalar string.
@@ -262,18 +266,20 @@ pub(super) fn broken(text: &str, cause: String) -> Facts {
 /// Record candidate code-reference sites for one decoded configuration scalar.
 ///
 /// Text inside `${...}` interpolations is skipped without dropping surrounding
-/// qualified names or source paths in the same scalar. When `value` appears
+/// qualified names or source paths in the same scalar; after an unterminated
+/// `${` the rest of the scalar is skipped. When `value` appears
 /// literally inside `text[range]`, each matched token keeps its exact
 /// sub-range; otherwise (for example, YAML block scalars `|`/`>`) each token
 /// is searched sequentially inside `text[range]` with identifier-boundary checks
 /// before falling back to the full token `range` (as for escaped strings or
 /// YAML aliases). Recognizes:
 /// - full source paths containing whitespace (`SiteKind::SourcePath`),
-/// - bare identifiers when `lookup` is true (`SiteKind::Lookup`), and
+/// - a bare identifier that is the whole scalar when `lookup` is true
+///   (`SiteKind::Lookup`), and
 /// - dotted or colon-separated tokens inside larger strings as `SourcePath`
 ///   and/or `NameInText` (normalizing `\` to `/`, stripping numeric `:line`
 ///   suffixes and leading punctuation, splitting `/` path prefixes, and
-///   normalizing `::`/`:` to `.`).
+///   normalizing `::`/`:` to `.`). Tokens containing `://` are ignored.
 ///
 /// Args:
 /// - `facts`: File facts receiving module-owned sites (owner `0`).
@@ -442,8 +448,10 @@ fn xml_qname<'a>(node: roxmltree::Node<'_, '_>, text: &'a str) -> (&'a str, Rang
 ///
 /// Inspects dotted or namespaced element tag names (such as qualified Python
 /// class tags or `<app:run />`), attribute qnames and values, and element text
-/// nodes while ignoring comments and processing instructions. Nesting deeper
-/// than 128 elements or any XML parse error falls back to [`broken`].
+/// nodes while ignoring comments and processing instructions. Namespace
+/// declarations (`xmlns="..."`, `xmlns:p="..."`) are not inspected, because
+/// `roxmltree` does not list them as attributes. Nesting deeper than 128
+/// elements or any XML parse error falls back to [`broken`].
 ///
 /// Args:
 /// - `text`: UTF-8 XML document.

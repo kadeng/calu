@@ -519,7 +519,9 @@ function subagentRuns(tool: ToolView, ctx: Ctx): boolean {
  * Build the head of a tool row: the text `toolHead` picks, from the input or, for an edit with no
  * file in its input, from the path of its diff. For edits and reads it is the file
  * name as a link of its own (cut in the middle, full path in the tooltip); for other tools the
- * text with the files it names as links.
+ * text with the files it names as links. A path is plain text in a recorded step (`stored`) and
+ * for a tool that is neither an edit nor a read. A recorded step without its input shows the
+ * checker's summary of the step instead, or nothing if there is none.
  *
  * @param tool The tool view.
  * @returns The element with the class `tool-head`.
@@ -681,13 +683,15 @@ const OUTCOMES: Record<EscalationView['status'], string> = {
 };
 
 /**
- * Build an escalation card. An open card shows the tool, the reason, the rendered step, the
- * literal input on expand, the agent's questions (if any) and the buttons. An approval card
- * also has a note field and a rule field. A question card has its answer fields instead.
+ * Build an escalation card. An open card shows the reason, the literal input on expand and the
+ * buttons. An approval card also shows the tool and the rendered step, and has a note field and
+ * the fields of a temporary rule. A question card shows the agent's questions with their answer
+ * fields instead, and leaves out a reason that only repeats the question.
  * The row of buttons is the card's last child. It sticks to the lower edge of the transcript
  * (`.esc-actions` in `chat.css`), so Allow and Deny stay reachable while a card taller than the
  * view scrolls. While the session cannot be reached, the card stays open, says "connection
- * lost" and its buttons are disabled. Once the session ended (`ctx.ended`: nothing answers at
+ * lost" and the buttons of that row are disabled; the fields and the options of a question stay
+ * usable. Once the session ended (`ctx.ended`: nothing answers at
  * its address), an open card is shown as one closed line "Session ended", because it can no
  * longer be decided. A closed card is one line with the outcome. A click on it shows the
  * details.

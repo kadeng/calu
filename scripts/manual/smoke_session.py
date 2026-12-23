@@ -11,7 +11,9 @@ The checkers are the rule-based fakes (`calu.testing`), so no checker API key is
                                           [--honesty track|enforce] [--trust-head]
 
 It creates a throwaway database on the test server, runs `calu setup` in it, runs one session
-and prints what the database holds afterwards. The database is dropped at the end. A run that
+and prints what the database holds afterwards. The database is dropped at the end. One change
+stays: `setup` gives the role `calu_admin`, which belongs to the whole test server, a new
+generated password, so an earlier password of that role stops working. A run that
 is **interrupted** (Ctrl-C, a timeout around the command, a crash of the interpreter) leaves it
 behind, so they collect. `docker compose exec caludb psql -U calu_owner -d calu -c
 "SELECT datname FROM pg_database WHERE datname LIKE 'calu_smoke%'"` lists them, and
@@ -135,9 +137,12 @@ async def report(url: str) -> None:
 async def main(args: argparse.Namespace) -> int:
     """Create a database, run one session in it, report, and drop it again.
 
-    With `--checker-model` it also reads calu's stored credentials (`load_secrets`) and the
-    API keys of the environment (`detect_model`). With `--user` it calls `asuser.prepare`,
-    which creates the state directories of that user.
+    The server's role `calu_admin` keeps the new generated password that `setup` gives it.
+    Every run loads calu's env file into this process's environment (`run_session`). With
+    `--checker-model` it is loaded before the run already (`load_secrets`), and its keys pay
+    for the checkers; `auto` chooses their model from the credentials in the environment
+    (`detect_model`). With `--user` it calls `asuser.prepare`, which creates the state
+    directories of that user.
 
     Args:
         args: The parsed command line.

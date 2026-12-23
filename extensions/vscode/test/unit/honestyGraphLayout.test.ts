@@ -35,7 +35,10 @@ function at(layout: GraphLayout, id: string): PlacedNode {
   return found;
 }
 
-/** Returns `count` callers c0 to c(count-1) of the unit "t". The default is two more than the group limit. */
+/**
+ * Returns a graph of the dishonest unit "t" and `count` callers c0 to c(count-1) that use it.
+ * Only the edge of c0 is certain. The default is two more than the group limit.
+ */
 function manyCallers(count = GROUP_LIMIT + 2): { nodes: LayoutNodeInput[]; edges: LayoutEdgeInput[] } {
   const callers = Array.from({ length: count }, (_, i) => `c${i}`);
   return {

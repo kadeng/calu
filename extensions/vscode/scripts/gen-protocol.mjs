@@ -3,9 +3,10 @@
 // Usage (from extensions/vscode, on Linux):  npm run gen:protocol
 // Optional: CALU_SCHEMA_FILE=<file> reads the schema from a file instead of running uv.
 //
-// Output: one TypeScript interface per model in the schema's `$defs`, plus the maps
-// `RequestParams`, `RequestResults`, `EventParams` (method name -> type) and the
-// `PROTOCOL_VERSION` constant. The generated file is committed; rerun after protocol changes.
+// Output: one TypeScript interface per model and one type alias per enum in the schema's
+// `$defs`, plus the maps `RequestParams`, `RequestResults`, `EventParams` (method name -> type),
+// the types `RequestMethod` and `EventMethod` (the method names) and the `PROTOCOL_VERSION`
+// constant. The generated file is committed; rerun after protocol changes.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -18,11 +19,13 @@ const extensionDir = join(here, '..');
 const repoRoot = join(extensionDir, '..', '..');
 
 /**
- * Read the protocol schema document.
+ * Read the protocol schema document: from the file `CALU_SCHEMA_FILE` names if that variable is
+ * set, otherwise from the output of `uv run calu protocol` in this repository.
  *
  * @returns The parsed schema object with the keys `version`, `requests`, `events`, `results`
  *   and `$defs` (see `src/calu/protocol/schema.py`).
- * @throws Error if `uv run calu protocol` fails or prints invalid JSON.
+ * @throws Error if the file cannot be read, if `uv run calu protocol` fails, or if the text is
+ *   not valid JSON.
  */
 function readSchema() {
   if (process.env.CALU_SCHEMA_FILE) {

@@ -20,6 +20,10 @@ class ReviewSessionTest {
     private val server = FakeReview()
     private var online = true
 
+    /**
+     * A review of [server], connected while [online] is true, that has already asked for the
+     * newest commits. A `server.failure` set before the call hits that request.
+     */
     private fun TestScope.review() =
         ReviewSession(backgroundScope, { server.takeIf { online } }, {}).also {
             it.reload()

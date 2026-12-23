@@ -1,7 +1,8 @@
 """TypeScript review scenarios using synthetic checkouts in temporary directories.
 
-Each test writes fixture files into a temporary directory and runs four local
-``codalu`` workers without compiling or executing TypeScript.
+Each comparison writes fixture files into a temporary directory and runs four
+local ``codalu`` workers without compiling or executing TypeScript. One test also
+runs a worker of its own on a second temporary directory.
 """
 
 import tempfile
@@ -23,7 +24,7 @@ TARGET = "drawing.Circle.draw"
 
 
 class TypeScriptProjects(Scenario):
-    """Check structural dispatch, code run at import time and TypeScript syntax."""
+    """Check dispatch, module and tsconfig resolution, implements comments and syntax forms."""
 
     def drawing(self, body, **options):
         """Run all four temporary indexing modes for a change to Circle.draw's JSDoc.
@@ -185,7 +186,7 @@ function both(c: Count) { c.value++; c.value += 1 }
             self.assert_calls(result, target, [("app.run", "reaches")], old=old)
 
     def test_module_forms(self):
-        """Follow named, default and namespace imports and retain nested calls."""
+        """Follow default and namespace imports and retain nested calls."""
         module = """export default function write(x: string) { return x }
 export class File { read(): string { return "" } }
 export function open(): File { return new File() }
@@ -227,7 +228,7 @@ function report(values: [number, number]) { printVal(...values) }
         self.assert_calls(result, "app.printVal", [("app.report", "reaches")])
 
     def test_broken_only_caller(self):
-        """An edit adding the only use must survive a parser failure in either version."""
+        """The only use, added by an edit that breaks parsing, is unknown and its file a gap."""
         result = self.compare(
             {"store.ts": "export function save() {}", "app.ts": "// empty"},
             {"app.ts": "save("},

@@ -43,7 +43,7 @@ fun connectionText(state: AppState): String = when (val link = state.link) {
  *
  * A foreground service with an ongoing notification that says what the connection does. It
  * holds no connection itself: the connection belongs to the app's [io.github.kadeng.calu.mobile.app.Controller].
- * The service ends itself when the user no longer wants a connection.
+ * The service ends itself when the user disconnects, and after a failure that needs the user.
  */
 class WatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

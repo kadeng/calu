@@ -3,8 +3,8 @@
  * `vscode`, shared with the tests.
  *
  *     open / save / reload or revert (document not dirty) ──► SaveBases: base = document text
- *     onWillSaveTextDocument ── gate.wanted()? ── base (or, if unknown, the file on disk)
- *                                                 ──► before (kept per uri)
+ *     onWillSaveTextDocument ── session attached? ── base (or, if unknown, the file on disk)
+ *                                                     ──► before (kept per uri)
  *     onDidSaveTextDocument  ── before + document text ──► humanDiffParams ──► session.call
  *                                                          human_diffs.add {path, before, after}
  *     answer {recorded, file, reason} ──► SaveReports.line: one log line when the outcome
@@ -44,7 +44,7 @@ export interface HumanDiffParams {
  *
  *     line("a.py", {enabled: false, reason: "off"})                    -> "... a.py not recorded: off"
  *     line("b.py", {enabled: false, reason: "off"})                    -> null
- *     line("a.py", {enabled: true, recorded: true, file: "agent/..."}) -> "... recorded in agent/..."
+ *     line("a.py", {enabled: true, recorded: true, file: "agent/..."}) -> "... recorded as diffs again: a.py in agent/..."
  */
 export class SaveReports {
   private last: string | null = null;
@@ -82,7 +82,8 @@ export function normaliseLineEnds(text: string): string {
  *
  * @param folder Absolute path of the workspace folder.
  * @param file Absolute path of the saved file.
- * @param before The text before the save (as read from disk), or undefined if unknown.
+ * @param before The text the document started from (`SaveBases`), or the file's text on disk
+ *   before the save if that is not known; undefined if neither is known.
  * @param after The saved text.
  * @returns The params; null if the file is outside the folder, `before` is unknown, either
  *   text is longer than `MAX_CHARS`, or the texts are equal after normalising the line ends.

@@ -186,7 +186,9 @@ export class Spectator implements vscode.Disposable {
 
   /**
    * Ask for the mode with a QuickPick and set it; a mode other than Off then asks for the
-   * checkout as `setMode` does.
+   * checkout as `setMode` does when it leaves Off. When a mode is already on, choosing Edits or
+   * Git diffs (also the current one) first turns the mode Off, with the effects `setMode` names,
+   * so the checkout is asked for again. If the person cancels that question, the mode stays Off.
    *
    * @returns A promise that resolves when the person chose or cancelled.
    */
@@ -295,10 +297,13 @@ export class Spectator implements vscode.Disposable {
   /**
    * Open one entry. A read opens its file as a preview tab with its lines selected and in the
    * middle of the editor. A diff opens the way the mode says; in mode Git diffs a file outside
-   * a git repository, or one HEAD does not have, shows its edit diff instead.
+   * a git repository, or one HEAD does not have, shows its edit diff instead. So does every file
+   * when the git extension is unavailable, and a relative path of a pane without a folder.
    *
    * @param entry The diff or read.
    * @returns The opened tab's documents.
+   * @throws (rejects) Error if the file of a read has a relative path in a pane without a folder
+   *   or cannot be opened, or if the edit diff to show is not in the `DiffStore`.
    */
   private async open(entry: SpectatorEntry): Promise<Opened> {
     if (isRead(entry)) {

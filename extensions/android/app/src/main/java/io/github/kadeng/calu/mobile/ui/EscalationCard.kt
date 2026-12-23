@@ -56,7 +56,9 @@ fun closedText(escalation: EscalationView): String {
 
 /**
  * The input of an escalated tool call, literally: the command and the file it names, then the
- * whole input as JSON. Characters that change the direction of writing are shown as signs.
+ * whole input as JSON. Characters that change the direction of writing are shown as signs. The
+ * app keeps at most the first 4000 characters of each string of an input; a longer one ends
+ * with a line that says how many are missing.
  *
  * @return "" if calu sent no input with the escalation.
  */
@@ -69,8 +71,8 @@ fun literalInput(escalation: EscalationView): String {
  * A step that waits for the user, inside the transcript.
  *
  * While it is open the card shows why calu asks and the step as calu rendered it, a line
- * that opens the tool's input as Claude sent it, a note field, and Deny and Allow. For
- * questions Claude asked, it shows each question with its
+ * that opens the tool's input as Claude sent it, with long strings cut (see [literalInput]),
+ * a note field, and Deny and Allow. For questions Claude asked, it shows each question with its
  * options and a field for another answer, and "Answer". Once the escalation is closed the
  * card is one line that says how.
  *

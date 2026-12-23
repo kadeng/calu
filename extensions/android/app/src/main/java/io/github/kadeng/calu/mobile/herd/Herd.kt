@@ -65,6 +65,12 @@ class TooOld(message: String) : Exception(message)
 /**
  * What the app asks of a calu server: the steps that wait, their decision, the sessions and
  * their history. [BridgeHerd] talks to `calu ide` over a connection; tests use a scripted one.
+ *
+ * Every suspending method except [awaitEnd] throws [io.github.kadeng.calu.mobile.rpc.RpcError]
+ * if the server refuses, [io.github.kadeng.calu.mobile.rpc.RpcClosed] if the connection ended,
+ * and the transport's own exception if the request cannot be sent. [waiting], [resolve],
+ * [sessions] and [history] throw [NeedsPassword] if the server needs the calu user password
+ * first. These four and [watch] throw [TooOld] if the server does not know the request.
  */
 interface Herd {
     /**
@@ -75,7 +81,8 @@ interface Herd {
     suspend fun unlock(password: String): Boolean
 
     /**
-     * List the steps that wait for a decision, oldest first.
+     * List the steps that wait for a decision, oldest first. The server first closes the
+     * waiting steps of sessions that are gone.
      *
      * @throws NeedsPassword if the server needs the calu user password first.
      */
@@ -90,7 +97,8 @@ interface Herd {
     suspend fun resolve(id: Int, decision: Decision, note: String): Boolean
 
     /**
-     * List the sessions of every host.
+     * List the sessions of every host. The server first closes the waiting steps of sessions
+     * that are gone.
      *
      * @param all True adds the sessions that ended last.
      */

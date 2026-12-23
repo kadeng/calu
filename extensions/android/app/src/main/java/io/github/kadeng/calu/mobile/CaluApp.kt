@@ -14,7 +14,8 @@ import kotlinx.coroutines.SupervisorJob
 
 /**
  * The app's process owns the one [Controller]. The activity shows it, and the watch service
- * keeps it alive.
+ * keeps it alive. When the process starts, it creates the app's notification channels
+ * ([createChannels]).
  */
 class CaluApp : Application() {
     /**

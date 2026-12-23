@@ -236,7 +236,9 @@ impl View {
     /// to register all explicitly bound and pending concrete providers under their protocols.
     ///
     /// Args:
-    /// - `roles`: Non-empty required member sets per named protocol (empty marker protocols omitted).
+    /// - `roles`: Required and optional members per named protocol (empty marker protocols omitted).
+    ///   A protocol with only optional members takes bindings and exclusions but never matches
+    ///   structurally.
     /// - `providers`: Inheritance-expanded class sets per type, updated in place with protocol providers.
     /// - `direct_transfers`: Direct typed hand-over triples `(provider, protocol, witness)`.
     ///
@@ -513,8 +515,9 @@ impl View {
 
     /// Format one `(class, protocol)` structural match as JSON for `changes` and `protocol_matches`.
     ///
-    /// Only required members backed by a `Unit` on `class` appear in `methods`; a read-only
-    /// protocol `@property` satisfied by a plain attribute is omitted from `methods`.
+    /// `methods` lists the protocol members, required or optional, that a `Unit` on `class` or
+    /// an ancestor implements. Attribute-only members, and a read-only protocol `@property`
+    /// satisfied by a plain attribute, are omitted from `methods`.
     ///
     /// Args:
     /// - `class`: Concrete project class ID.
@@ -594,7 +597,8 @@ impl View {
     /// `added_matches` reports every pair present in `self.pending_protocol_matches` that was
     /// not pending in `old` (whether newly matching or no longer bound/excluded). `unmatches`
     /// reports pairs that structurally matched in `old` and no longer match in `self`, only
-    /// when both the class and the protocol still exist in `self` (deleting either is not an unmatch).
+    /// when the class still exists and the protocol still has a required member in `self`
+    /// (deleting either, or making every member optional, is not an unmatch).
     ///
     /// Args:
     /// - `old`: Earlier view of the same checkout.

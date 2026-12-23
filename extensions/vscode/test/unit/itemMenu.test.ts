@@ -1,3 +1,6 @@
+// The tool items of the chat: their kind, menu and click actions (src/shared/itemMenu.ts), the
+// view state's fields they read (git HEAD, edit range, file links), and the parsing of the
+// `itemAction` and `openToolFile` messages. Pure functions; nothing is read or written.
 import { describe, expect, it } from 'vitest';
 import {
   describeRange,
@@ -22,7 +25,10 @@ function ev(method: string, params: Record<string, unknown> = {}): ViewEvent {
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567';
 
-/** State with one edit and one command, as produced by the session's events. */
+/**
+ * State with an allowed edit (e1), a denied command (c1) and a Grep call (g1, a tool without a
+ * menu), as produced by the session's events.
+ */
 const state = applyEvents(initialViewState(), [
   ev('tool.use', { tool_use_id: 'e1', name: 'Edit', input: { file_path: '/w/proj/src/a.py' } }),
   ev('edit.diff', { tool_use_id: 'e1', path: 'src/a.py', before: 'x', after: 'y', start_line: 12, end_line: 15 }),

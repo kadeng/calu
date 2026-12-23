@@ -131,8 +131,9 @@ export function buildServerHelp(input: ServerCommandInput): ServerHelp {
  * The extension only shows this command; it needs sudo and is never run by the extension.
  *
  * @param source What to install (`calu.install.source`).
- * @returns The shell command of DOCUMENTATION.md that installs calu for root with uv (below
- *   /usr/local/lib/calu, linked from /usr/local/bin).
+ * @returns A shell command that installs calu for root with `uv tool install` (below
+ *   /usr/local/lib/calu, linked from /usr/local/bin). It is not the `install.sh` command of
+ *   DOCUMENTATION.md and does not build codalu as that script does.
  */
 export function rootInstallCommand(source: string): string {
   return (

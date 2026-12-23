@@ -41,8 +41,9 @@ export interface ItemMenu {
  * Classify a tool call.
  *
  * @param tool The tool view.
- * @returns "edit" for file-changing tools (or any tool with a diff), "read" for tools that read
- *   one file, "command" for Bash, else "other".
+ * @returns The kind the session reported (`tool.toolKind`) if it is "edit", "read" or "command".
+ *   Otherwise the tool's name and diff decide: "edit" for file-changing tools (or any tool with
+ *   a diff), "read" for tools that read one file, "command" for Bash, else "other".
  */
 export function toolKind(tool: Pick<ToolView, 'name' | 'diffPath' | 'toolKind'>): ToolKind {
   if (tool.toolKind === 'edit') return 'edit';
@@ -77,8 +78,8 @@ export function describeRange(range: ToolView['editRange']): string {
 }
 
 /**
- * Return the file path of an edit or read: the `edit.diff` path, else the tool input's
- * `file_path` / `notebook_path`.
+ * Return the file path of an edit or read: the `edit.diff` path, else the path the session
+ * reported with the call (`tool.path`), else the tool input's `file_path` / `notebook_path`.
  *
  * @param tool The tool view.
  * @returns The path as calu reported it, or undefined.

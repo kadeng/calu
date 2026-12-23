@@ -24,7 +24,7 @@ places.
 
 It prints one line per unit and every dismissed place with an observed call, with the
 model's reason, and writes the same as JSON. The last line is the sum. It exits with 1 if
-such a place was dismissed. The contract shown as "now" is the unit's contract with one
+such a place was dismissed or a sweep had a problem, such as a failed model request. The contract shown as "now" is the unit's contract with one
 made-up sentence added, because the question to the model is what a place uses, not what
 changed.
 
@@ -32,7 +32,9 @@ One run is not a measurement of a model: two runs differ. A place counted here i
 caller that a test has run and that calu would not judge again. A run without one does
 not show that the model cannot make that mistake.
 
-The script reads the checkout and writes only the report. It prints no environment value.
+The script changes no source file. It writes the report and a temporary file, and it has the
+effects of the tests it runs: their temporary files and pytest's cache in the checkout. It
+prints no environment value.
 """
 
 import argparse

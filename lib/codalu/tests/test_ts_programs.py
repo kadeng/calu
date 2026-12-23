@@ -394,7 +394,11 @@ function persist() { flush(new FileSink()) }
 
 
 class FunctionValues(Scenario):
-    """Separate choosing a function from calling through a value or a typed receiver."""
+    """Separate choosing a function from calling through a value or a typed receiver.
+
+    Further tests check the doc comment of an exported arrow function, dynamic imports
+    with their lint, and the outline and calls of namespaces, enums and class expressions.
+    """
 
     def test_parameter_shadows_import(self):
         """An identically named callback parameter can hold the imported function."""

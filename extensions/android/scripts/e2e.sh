@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The end-to-end test of calu's Android app. The app in the emulator logs in to the SSH test
-# box with its own key, starts `calu ide` there and decides two steps of a scripted session.
+# box with its own key and starts `calu ide` there. It decides steps of two scripted sessions,
+# chats with one of them, reviews the changes in its directory and starts a session of its own.
 #
 # Usage: extensions/android/scripts/e2e.sh [--password]
 #
@@ -19,10 +20,11 @@
 #      permission to post notifications.
 #   3. Reads the app's public key (EndToEndTest#reportThePublicKey) and appends it to
 #      /home/dev/.ssh/authorized_keys in the box, if it is not there.
-#   4. Starts two scripted sessions in the box, one after the other, in ~/project and in
-#      ~/chat-project (created if missing). In each, three commands ask for a decision at
-#      the same time. It waits up to 30 s for each session's steps. Then it starts a third
-#      session in ~/phone-project, which is idle after one sentence.
+#   4. Deletes ~/chat-project in the box and makes it anew. Starts two scripted sessions in the
+#      box, one after the other, in ~/project (created if missing) and in ~/chat-project. In each,
+#      three commands ask for a decision at the same time. It waits up to 30 s for each
+#      session's steps. Then it starts a third session in ~/phone-project (created if
+#      missing), which is idle after one sentence.
 #   5. Runs EndToEndTest in the emulator against the box. The test denies one step of the
 #      first session through the bridge and allows one through the app's list of waiting
 #      steps. In the chat with the second session it allows all three steps and sends a
@@ -35,12 +37,16 @@
 # What it changes:
 #   - the box: ~/chat-project, made anew as a git repository with one commit and one change;
 #     authorized_keys of dev, four new sessions (the test's own ends the third),
-#     five decided steps (the third step of the first session stays open), one more turn in
-#     the second session and two turns in the test's own;
+#     five decided steps (the third step of the first session stays open), two more turns in
+#     the second session (the message and the comment) and two turns in the test's own;
 #   - the toolchain container: it joins the network `calu-uitest-net`, and a socat process
 #     keeps forwarding port 2222 until the container ends;
 #   - the emulator: the app and its test APK are installed anew, the app may post
 #     notifications, and the test deletes the app's saved settings.
+#
+# Environment:
+#   CALU_SSHBOX_NAME      the SSH box's container (default calu-sshbox-android)
+#   CALU_ANDROID_NAME     the toolchain container (default calu-android)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

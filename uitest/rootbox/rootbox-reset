@@ -2,7 +2,8 @@
 # Put one of the box's two databases back to "never set up", with its credential store.
 #
 #   rootbox-reset root   cluster on port 5432 and root's calu: /etc/calu, /var/lib/calu, /run/calu
-#   rootbox-reset ada    cluster on port 5433 and ada's own calu: ~ada/.config/calu, ~ada/.local/state/calu
+#   rootbox-reset ada    cluster on port 5433 and ada's own calu: ~ada/.config/calu, ~ada/.local/state/calu,
+#                        /tmp/calu-1000 (the sockets of ada's `--insecure` sessions)
 #
 # Stop the calu processes that use the database first. Run as root.
 set -euo pipefail

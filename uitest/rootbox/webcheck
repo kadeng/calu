@@ -1,5 +1,20 @@
 #!/bin/bash
-# webcheck PORT 'web command' [terminal password] [browser password]
+# Start calu's web interface in the background and check its front page with curl.
+#
+#   webcheck PORT 'web command' [terminal password] [browser password]
+#
+# Runs `web command --port PORT` on a terminal of its own and types the terminal password after
+# 5 s. After 12 s it prints the command's output so far (lines cut to 250 characters; it can
+# hold the access token). Then it requests the front page without a login, and with the token if
+# the output has one. If a browser password is given, it tries a login with a wrong password,
+# logs in with the given one and requests the front page again. It prints the status codes,
+# the title and login form of the page without a login, the number of sessions on the last
+# page it requested with the token or after the login, and the user and command line (cut to
+# 80 characters) of each running `calu ... web` process.
+#
+# The script does not stop the web command. The command's input ends about 27 s after the
+# start. Its whole output, with the token, stays in /tmp/web-PORT-PID.out; the other temporary
+# files are removed.
 port=$1; cmd=$2; tpw=${3-}; bpw=${4-}
 out=/tmp/web-$port-$$.out
 ( (sleep 5; [ -n "$tpw" ] && echo "$tpw"; sleep 22) | script -qec "$cmd --port $port" /dev/null > $out 2>&1 &)

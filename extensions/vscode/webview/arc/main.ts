@@ -69,7 +69,7 @@ function say(text: string, error: boolean): void {
 }
 
 /**
- * Draw a snapshot into the view.
+ * Draw a snapshot into the view and keep it: the next typed line goes to its channel.
  *
  * @param view The snapshot.
  */

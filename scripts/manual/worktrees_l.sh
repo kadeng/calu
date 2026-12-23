@@ -7,12 +7,14 @@
 # Usage (from the host; V is `ign` (.claude/worktrees/ in .gitignore) or `noign`):
 #   X="docker exec -u cua -e HOME=/home/cua calu-uitest bash /workspace/calu/scripts/manual/worktrees_l.sh"
 #   $X setup V        # projects ~/work/wtl-V (L1, L2, L4, L5, L6) and ~/work/wtl-V-par (L3)
+#                     # (deletes both directories and their hook logs first)
 #   $X s1 V           # session 1 in wtl-V: L1 (main agent in a worktree, merge) and L2
 #   $X s2 V           # session 2 in wtl-V: L4 (ends at its escalation, which nobody decides)
 #   $X s3 V           # session 3 in wtl-V: L5 and L6 (ends at the --force escalation)
 #   $X s4 V           # wtl-V-par: L3, two background worktree subagents
 #   $X setup-repo     # ~/work/wtl-repo: a clone of the mounted checkout with its own .venv
 #                     # (uv sync), registered as the project wtl-repo, its HEAD trusted
+#                     # (deletes that directory and its hook log first)
 #   $X s5 V           # wtl-repo: a worktree subagent syncs its own .venv, adds a module and
 #                     # its test, runs them, commits; the main agent merges and runs the test.
 #                     # uv gets its cache in the command's temporary directory: the sandbox
@@ -67,6 +69,11 @@ $(for event in SessionStart PreToolUse PostToolUse SubagentStart SubagentStop Cw
 EOF
 }
 
+# Make a small project for the runs s1 to s4. It deletes the directory and its hook log, and
+# creates a git repository there with calc.py, its test, CLAUDE.md and the logging hooks of
+# `settings`, all in one commit. The directory is registered as a calu project under its own
+# name, with honesty.mode enforce, traces and changes.snapshot on, and an escalation timeout of
+# 90 s. Then HEAD is certified as honest (calu honesty trust).
 make_project() { # $1: directory
     local q="$1" name
     name="$(basename "$q")"
@@ -127,6 +134,9 @@ make_repo() {
     echo "project $REPO ready at $(git log --oneline -1)"
 }
 
+# Start a real `calu run --batch` session in the detached tmux session `wtl` and return without
+# waiting for it. Its output goes to $OUT/<log name>.log. If `wtl` still runs, the whole script
+# ends with status 1.
 start() { # $1: directory, $2: prompt file, $3: log name
     # "=wtl" is the exact name: "wtl" alone also matches a session whose name starts with it.
     if tmux has-session -t =wtl 2>/dev/null; then echo "tmux session wtl still runs" >&2; exit 1; fi

@@ -33,13 +33,14 @@ pub(super) fn includes(facts: &Facts) -> impl Iterator<Item = &str> {
         .map(|s| s.expr.as_str())
 }
 
-/// Yield inline `mod name { ... }` unit names declared in one Rust file.
+/// Collect the module unit names of one Rust file: its inline `mod name { ... }`
+/// blocks and `""` for the file's own top-level unit.
 ///
 /// Args:
 /// - `facts`: Extracted syntax facts for one Rust source file.
 ///
 /// Returns:
-/// Set of file-local inline module names.
+/// Set of file-local inline module names, plus `""` for the file root.
 pub(super) fn inline_modules(facts: &Facts) -> BTreeSet<&str> {
     facts
         .units
@@ -166,16 +167,19 @@ fn enclosing_mod<'a>(name: &'a str, inline_mods: &BTreeSet<&str>) -> &'a str {
 /// without reading `Cargo.toml`.
 ///
 /// For each Rust file, clears prior link tables and wires up:
-/// 1. `"crate"` to the file's local crate root (propagated to a fixed point
-///    across multi-hop `#[path]` chains so files mounted from `bin/*` or
-///    integration tests inherit their mounting crate root).
+/// 1. `"crate"` to the file's local crate root. A file with a single `#[path]`
+///    mount from its own project inherits the mounting crate root, for example
+///    that of a `bin/*` binary or an integration test. A file mounted ambiguously
+///    or from another project keeps its own root. The root is propagated through
+///    chains of at most 16 mounts; a longer chain is cut without a gap.
 /// 2. Explicit `#[path = "..."]` declarations (`@path/` and `@inline/`),
 ///    binding both the raw key and (within the declaring scope) the child module
 ///    name to the target module, or recording a `"Rust module path not indexed"`
 ///    gap and binding `"?"` so later lookup does not misresolve under `crate::`.
 ///    Also populates `File::parent_modules` with the logical ancestor module
 ///    chain for `#[path]`-mounted files (or `["?"]` plus an `"ambiguous Rust
-///    module mount"` gap when mounted at multiple distinct locations).
+///    module mount"` gap when mounted at multiple distinct locations). The chain
+///    follows at most 16 mounts and also ends there without a gap.
 /// 3. Literal `include!` checks, recording `"included Rust source not indexed"`
 ///    when the target is outside the checkout or absent from `files`.
 /// 4. Local child submodules (`use bar as b;` in `foo.rs` in `File::links`, and

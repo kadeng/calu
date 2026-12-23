@@ -8,8 +8,9 @@ no API key and no network are needed, and the VSCode extension's "New session" p
 conversation below.
 
 The default projects directory is the home directory (`--projects`), so a session can run in
-any project below it. The scripted Edit of `tour` and `graph` really writes `greeter.py` in the
-project of the session. `graph` also writes `callers.py` and commits it with git.
+any project below it. The scripted Edit of `tour` and two scripted shell commands of `graph`
+really write `greeter.py` in the project of the session. `graph` also writes `callers.py` and
+commits it with git. `late`, `latask` and `spectator` write the files named below.
 
 Run it inside the UI-testing desktop, from a checkout that has calu's dependencies::
 
@@ -23,8 +24,9 @@ the terminal, or read as one line from stdin when stdin is no terminal. With an 
 nothing is asked. `--dsn` skips the store.
 
 A session plays one scripted turn per user message. The first message chooses the scenario:
-`scenario: <name>` (anything else plays `tour`). After the last scripted turn every message is
-answered with "Echo: <message>".
+`scenario: <name>`. An unknown name is answered with the list of the scenarios, and nothing is
+played after it. A first message without "scenario:", a "/" command included, chooses `tour`.
+After the last scripted turn every message is answered with "Echo: <message>".
 
     tour         turn 1: thinking; streamed Markdown with a code block; Read and Edit of
                  `greeter.py` (the edit is really written, so the diff view has a before and
@@ -64,8 +66,9 @@ answered with "Echo: <message>".
     nousage      as `levels`, but the session reports no context usage.
     honesty      turn 1: an edit that the fake honesty checker calls dishonest and a test
                  run; turn 2: a correcting edit and the test run again. Needs the honesty
-                 checker enabled (`calu checker set honesty --enable`) and `honesty.mode` track
-                 or enforce.
+                 checker enabled (`calu checker set honesty --enable`), `honesty.mode` track
+                 or enforce, and `honesty.judging` edits. With the default, units, no mark
+                 appears: the review reads the file, and these edits are not written.
     graph        for the honesty graph: turn 1 commits `callers.py` (eight callers of
                  `greet`; trust HEAD afterwards), turn 2 changes `greeter.py` for real and
                  marks the unit `greet` dishonest, turn 3 clears the mark. Turn 4 repeats
@@ -84,7 +87,8 @@ answered with "Echo: <message>".
     spectator    for the VSCode extension's spectator mode (requirement 110): two edits of
                  `greeter.py` (edit tool), then six shell commands that each write their own
                  `spectator_<n>.py` (a diff per command, "changed by a command"). Each run
-                 writes new texts. Needs a git repository as the project.
+                 of one server process writes new texts; after a restart of the server, delete
+                 the files first. Needs a git repository as the project.
     hello        one turn with one sentence and no tool call: a session that is idle at
                  once, for a client's test that starts a session and writes to it.
 
@@ -503,7 +507,9 @@ LATE_FILES = {"deny": "notes_deny.py", "escalate": "notes_ask.py"}
 """The file the scenario of each marker writes with a shell command (`late`, `latask`)."""
 
 _late_runs = itertools.count(1)
-"""Numbers the runs of `late` and `latask`, so that each run writes a text the file had not."""
+"""Numbers the runs of `late` and `latask` in this process, so that each writes a new text.
+
+A restarted server begins at 1 again and can write the text a file already holds."""
 
 
 def late_finding(marker: str) -> FakeScript:
@@ -515,9 +521,11 @@ def late_finding(marker: str) -> FakeScript:
     or puts it to a person ("escalate") after the turn has ended. calu starts a turn of its
     own with the finding. Turn 2 is the scripted answer to that message.
 
-    The text names the run, so a second run in the same project still changes the file. Each
-    marker has its own file, so the diff never shows the other marker in a removed line (the
-    fake checker would answer to that one).
+    The text names the run, so a second run in the same project still changes the file. The
+    numbers begin at 1 in every server process: after a restart the file may already hold the
+    text, and then there is no finding unless the file is deleted first. Each marker has its
+    own file, so the diff never shows the other marker in a removed line (the fake checker
+    would answer to that one).
 
     Args:
         marker: "deny" or "escalate": the fake edit checker's decision.
@@ -538,7 +546,9 @@ def late_finding(marker: str) -> FakeScript:
 
 
 _spectator_runs = itertools.count(1)
-"""Numbers the runs of `spectator`, so that every run changes the files it writes."""
+"""Numbers the runs of `spectator` in this process, so that each changes the files it writes.
+
+A restarted server begins at 1 again and can write the texts the files already hold."""
 
 
 def spectator(workspace: Path) -> FakeScript:
@@ -687,9 +697,11 @@ def levels(workspace: Path) -> FakeScript:
 def honesty(workspace: Path) -> FakeScript:
     """Build the scenario `honesty`: an edit the fake honesty checker calls dishonest, then its fix.
 
-    Needs the honesty checker enabled and `honesty.mode` "track" or "enforce" (the chat's
-    honesty menu sets the mode); the fake checker answers DISHONEST for a step that contains
-    `calu.testing.DISHONEST_MARKER` and HONEST for every other edit.
+    Needs the honesty checker enabled, `honesty.mode` "track" or "enforce" (the chat's
+    honesty menu sets the mode) and `honesty.judging` "edits"; the fake checker answers
+    DISHONEST for a step that contains `calu.testing.DISHONEST_MARKER` and HONEST for every
+    other edit. With the default "units" no mark appears: a review of the file judges edits
+    then, and the edits of this scenario are not written.
 
     Args:
         workspace: The project directory of the session.
@@ -697,7 +709,7 @@ def honesty(workspace: Path) -> FakeScript:
     Returns:
         The script: turn 1 edits `EDITED_FILE` with the marker and runs the tests (denied in
         "enforce" while the mark is open); turn 2 edits it again without the marker, which
-        clears the mark, and runs the tests again; later turns repeat turn 2.
+        clears the mark, and runs the tests again; turns 3 and 4 repeat turn 2.
     """
     doc = '"""Return the greeting for `name`."""'
     dishonest = [
@@ -1131,10 +1143,11 @@ def context_after(turns: int) -> ContextUsage:
 class ScenarioRunner(FakeRunner):
     """A scripted runner whose first message chooses the scenario (see the module docstring).
 
-    It differs from `FakeRunner` in three more points: its messages carry transcript uuids,
+    It differs from `FakeRunner` in four more points: its messages carry transcript uuids,
     so that the session records fork points; the context usage it reports grows per turn (no
-    usage at all in the scenario `nousage`, and none before the first turn); a message that
-    begins with "/" gets a fixed answer and uses up no scripted turn.
+    usage at all in the scenario `nousage`, and none before the first turn); every turn
+    begins with a report of the five-hour limit (`limit`); a message that begins with "/"
+    gets a fixed answer and uses up no scripted turn.
     """
 
     def __init__(self, workspace: Path) -> None:
@@ -1192,7 +1205,8 @@ def limit(turns: int) -> dict[str, Any]:
         turns: How many turns have started.
 
     Returns:
-        The five-hour limit, used 30 % plus 7 % per turn; "allowed_warning" from 80 % on.
+        The five-hour limit, used 30 % plus 7 % per turn, at most 99 %; "allowed_warning"
+        from 80 % on.
     """
     used = min(0.3 + 0.07 * turns, 0.99)
     status = "allowed_warning" if used >= 0.8 else "allowed"
@@ -1238,15 +1252,19 @@ def main(argv: list[str] | None = None) -> int:
     """Run the scripted server until SIGINT or SIGTERM.
 
     Side effects: everything `calu.serve.serve` does (database connections, one task and one
-    protocol endpoint per session, lines about the sessions on stdout); the scripted Edit
-    writes `EDITED_FILE` in the project directory of each session.
+    protocol endpoint per session, lines about the sessions on stdout); some scenarios write
+    files in the project directory of their session, and `graph` commits there with git (see
+    the module docstring). May ask for the calu user password (`server_login`).
 
     Args:
         argv: The command line without the program name; None reads `sys.argv`.
 
     Returns:
-        The exit code: 0 after a stop by signal, 1 if the login is missing or refused, or the
-        projects directory is refused.
+        The exit code: 0 after a stop by signal, 1 if the login is missing or refused, the
+        projects directory is refused, or the relay's port cannot be bound.
+
+    Raises:
+        psycopg.Error: If the database cannot be reached at the start.
     """
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--dsn", help="the calu_admin connection string (default: the store)")

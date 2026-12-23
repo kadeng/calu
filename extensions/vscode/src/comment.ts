@@ -163,7 +163,10 @@ function describe(path: string, editor: vscode.TextEditor, side?: 'before' | 'af
   return `${path}, ${lines}${where}`;
 }
 
-/** Result of a completed comment command (returned for tests). */
+/**
+ * What a completed comment command sent, and the session's answer. The extension shows the
+ * comment in the chat from the answer.
+ */
 export interface CommentCommandResult {
   params: CommentAddParams;
   result: CommentAddResult;

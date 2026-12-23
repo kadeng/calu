@@ -126,7 +126,11 @@ class ReviewSession(
         reload()
     }
 
-    /** Read all lines of a file whose diff was cut. A failure leaves the file as it is and shows in the change's `failure`. */
+    /**
+     * Read more lines of a file whose diff was cut, as many as the bridge gives for one file; a
+     * very long diff is still cut. A failure leaves the file as it is and shows in the change's
+     * `failure`.
+     */
     fun whole(file: ReviewFile) {
         val commit = state.shown?.commit
         ask({ message -> inChange(commit) { shown -> shown.copy(failure = message) } }) { review ->

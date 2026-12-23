@@ -1,7 +1,8 @@
 #!/bin/bash
 # ptyrun 'command' [line ...]: run the command on a terminal of its own, type each line after
-# a pause (PAUSE seconds, default 4), and print what the terminal showed (last TAIL lines),
-# followed by how many password prompts appeared.
+# a pause (PAUSE seconds, default 4), and print what the terminal showed, without the lines
+# that begin with "[warning]" (last TAIL lines, default 6, each cut at CUT characters, default
+# 200), followed by how many password prompts appeared.
 cmd="$1"; shift
 out=$(mktemp)
 { for line in "$@"; do sleep "${PAUSE:-4}"; printf '%s\n' "$line"; done; sleep "${PAUSE:-4}"; } \

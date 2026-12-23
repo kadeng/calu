@@ -200,7 +200,11 @@ private fun MainScreen(
     }
 }
 
-/** The line above the tabs while the connection is not online: its state, and a "Connect now" button that connects again. */
+/**
+ * The line at the top of the tabs, the chat and the review while the connection is not online:
+ * its state, and a "Connect now" button that connects again. The button is disabled while a
+ * connection is being opened.
+ */
 @Composable
 internal fun OfflineLine(link: Link, controller: Controller) {
     val text = when (link) {

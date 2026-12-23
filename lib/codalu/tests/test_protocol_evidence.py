@@ -1,6 +1,7 @@
 """Keep evidence of compatible use separate from promises a class makes.
 
-The fixtures use a Shape hierarchy and an independent Drawable protocol.
+Most fixtures use a Shape hierarchy and an independent Drawable protocol. The last
+four tests have small projects of their own.
 The worker only reads the snippets. Calu decides what any docstring promises
 and whether incompatible behavior also contradicts an actual promise.
 """
@@ -126,7 +127,7 @@ class ProtocolEvidence(Scenario):
         self.assertIn((CIRCLE, DRAWABLE), r.obligations(old=True))
 
     def test_prose_and_oracle_verdicts(self):
-        """Structural matches surface once for an LLM oracle and respect bound/excluded verdicts."""
+        """Structural matches surface for an LLM oracle and respect bound/excluded verdicts."""
         r = self.compare_scenario("python/prose_and_oracle_verdicts", [CIRCLE])
         self.assertIn("shapes.Shape", r.diff["candidates"])
         for old in (True, False):
@@ -187,7 +188,7 @@ class ProtocolEvidence(Scenario):
         self.assertEqual(unmatch["mismatched_members"], ["draw"])
 
     def test_family_test(self):
-        """A Shape-typed test upgrades the family from potential to compatibility."""
+        """Widening a test's variable from Circle to Shape gives the whole family compatibility."""
         r = self.compare_scenario(
             "python/family_test",
             [SHAPE, CIRCLE, SQUARE, DRAWABLE],
@@ -325,12 +326,18 @@ def take_p2(x: P2): x.m1()
         )
 
     def test_asyncio_protocol_attr_alias_all_optional_getattr_and_ambiguous_config(self):
-        """Cover asyncio.Protocol, attr/alias protocols, optional hooks, __getattr__, and gaps."""
+        """Cover asyncio.Protocol, attr/alias protocols, __getattr__, and configuration gaps.
+
+        The fixture also declares that HookImpl implements OptionalHooks although its method
+        `on_done` is missing. No assertion looks at that pair. The test adds two files to its
+        temporary project and starts one more worker with an ambiguous declared binding. One of
+        its coverage gaps has to give "missing" or "ambiguous" as the cause.
+        """
         r = self.compare_scenario(
             "python/asyncio_protocol_attr_alias_all_optional_getattr_and_ambiguous_config",
             ["app._draw", "app.DrawAlias.draw", "app.NetProto.data_received"],
         )
-        # Canvas.draw = _draw reaches via DrawAlias even with AttrOnly present, while
+        # Canvas.draw = _draw is covered through DrawAlias even with AttrOnly present, while
         # DynChild degrades safely to unknown rather than false ruled_out.
         self.assertEqual(
             r.answers("app._draw", expression="d.draw"),

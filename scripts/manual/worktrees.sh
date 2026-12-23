@@ -7,7 +7,7 @@
 # Usage (from the host):
 #   docker exec -u cua -e HOME=/home/cua calu-uitest bash /workspace/calu/scripts/manual/worktrees.sh setup
 #   ... worktrees.sh plain             # run 1: plain `claude -p` in ~/work/wt, no calu
-#   ... worktrees.sh report            # run 1's hook log, worktrees, files
+#   ... worktrees.sh report            # worktrees, run 1's files, the hook logs of all runs
 #   ... worktrees.sh calu-setup wt2    # project ~/work/wt2 (worktrees not ignored)
 #   ... worktrees.sh calu wt2          # run 2: calu session (tmux session wt-spike)
 #   ... worktrees.sh calu-setup wt3    # project ~/work/wt3 (.claude/worktrees/ ignored)
@@ -24,6 +24,10 @@
 # log directory $LOG. It creates the project and the log directory again; ~/work/wt-outside is
 # made by run 1's `git worktree add`. `calu-setup NAME` deletes ~/work/NAME and
 # $LOG/NAME.jsonl and creates the project again.
+#
+# `report` lists the worktrees and branches of the project directory in WT_PROJECT (default
+# ~/work/wt), the files note_* and mod_* in ~/work/wt and ~/work/wt-outside, and every *.jsonl
+# in $LOG, those of the calu runs included.
 #
 # The project ~/work/wt is recreated by `setup`. Its committed CLAUDE.md and
 # .claude/settings.json differ from the main checkout's working copies, so the logs show

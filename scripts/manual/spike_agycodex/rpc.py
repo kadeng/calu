@@ -1,7 +1,8 @@
 """A line-delimited JSON-RPC peer over a child process's stdio, for protocol probes.
 
-Used by the probes of `codex app-server` and `agy acp`. Every line in either direction is
-appended to a log file with a time and a direction, so a probe's transcript can be read later.
+Used by the probes of `codex app-server` and `agy acp`. Every line in either direction, and
+every line of the child's stderr, is written to a log file with a time and a direction, so a
+probe's transcript can be read later. Each run starts the file anew.
 """
 
 import asyncio
@@ -17,10 +18,12 @@ class Peer:
     """One child process spoken to with JSON-RPC 2.0, one JSON document per line."""
 
     def __init__(self, log_path: str, on_request: Handler, on_notification: Handler) -> None:
-        """Remember where to log and who answers the child's requests.
+        """Open the log file and remember who answers the child's requests.
 
         Args:
-            log_path: File that gets one line per message in either direction.
+            log_path: File that gets one line per message in either direction ("->" to the
+                child, "<-" from it) and per line of the child's stderr ("!!"). An existing
+                file is emptied.
             on_request: Called with (method, params) for a request of the child; its return
                 value is sent as the result.
             on_notification: Called with (method, params) for a notification of the child.
@@ -41,6 +44,7 @@ class Peer:
         task.add_done_callback(self.tasks.discard)
 
     def _log(self, direction: str, line: str) -> None:
+        """Write a line to the log file with the seconds since the peer was created."""
         self.log.write(f"{time.monotonic() - self.t0:8.3f} {direction} {line}\n")
         self.log.flush()
 
@@ -67,11 +71,19 @@ class Peer:
         self._errors = asyncio.create_task(self._read_stderr())
 
     async def _read_stderr(self) -> None:
+        """Log each line of the child's stderr with the mark "!!" until the stream ends."""
         assert self.proc and self.proc.stderr
         async for raw in self.proc.stderr:
             self._log("!!", raw.decode(errors="replace").rstrip())
 
     async def _read(self) -> None:
+        """Log and dispatch each line of the child's output until the stream ends.
+
+        A request or a notification of the child is handled in a task of its own, so handlers
+        can overlap. An answer completes the pending request with its id: with the result, or
+        with a RuntimeError that has the error as JSON. A line that is not JSON is only logged.
+        When the output ends, the requests pending at that moment fail with a RuntimeError.
+        """
         assert self.proc and self.proc.stdout
         async for raw in self.proc.stdout:
             line = raw.decode(errors="replace").rstrip()
@@ -97,6 +109,13 @@ class Peer:
                 future.set_exception(RuntimeError("the child closed its output"))
 
     async def _answer(self, msg: dict[str, Any]) -> None:
+        """Answer a request of the child with what `on_request` returns.
+
+        An exception of the handler becomes a JSON-RPC error with code -32000 and its text.
+
+        Args:
+            msg: The child's request.
+        """
         try:
             result = await self.on_request(msg["method"], msg.get("params"))
             await self._send({"jsonrpc": "2.0", "id": msg["id"], "result": result})
@@ -110,6 +129,14 @@ class Peer:
             )
 
     async def _send(self, msg: dict[str, Any]) -> None:
+        """Log a message and write it as one line to the child's input.
+
+        Args:
+            msg: The JSON-RPC message.
+
+        Raises:
+            ConnectionError: If the child has closed its input or ended.
+        """
         assert self.proc and self.proc.stdin
         line = json.dumps(msg)
         self._log("->", line)
@@ -128,8 +155,11 @@ class Peer:
             The `result` member of the answer.
 
         Raises:
-            RuntimeError: If the child answered with an error or closed its output.
-            TimeoutError: If no answer came in time.
+            RuntimeError: If the child answered with an error, or closed its output while the
+                request was pending.
+            TimeoutError: If no answer came in time, also when the child had closed its output
+                before the request.
+            ConnectionError: If the child has closed its input or ended.
         """
         request_id = self.next_id
         self.next_id += 1

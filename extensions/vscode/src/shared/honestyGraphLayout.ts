@@ -22,7 +22,8 @@
  * 5. Places: a layer that is wider than `maxWidth` wraps into rows. A node stands above the
  *    nodes it uses where there is room.
  * 6. Edges: one cubic curve per edge, from the lower edge of the source to the upper edge of
- *    the target.
+ *    the target. An edge of a cycle whose source is not above its target is drawn the other way
+ *    round, or below both nodes if they are in the same row (`curve`).
  */
 
 /** A node as the layout needs it. */
@@ -75,7 +76,10 @@ export interface PlacedNode {
   label: string;
   /** The count of a file node that stands for several units, else "". */
   badge: string;
-  /** 0 for a node that uses nothing; a caller has a higher layer than what it uses. */
+  /**
+   * 0 for a node that uses nothing; a caller has a higher layer than what it uses. An edge that
+   * closes a cycle is ignored for this.
+   */
   layer: number;
   /** Set for a group of collapsed callers: the unit they use and their ids, sorted. */
   group?: { target: string; members: string[] };

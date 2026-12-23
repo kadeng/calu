@@ -6,7 +6,8 @@
  *
  *     ┌ header (sticky) ─ title · scope · save status ─ search · "Modified" chip ──────────┐
  *     ├ nav (sticky) ──┬ content ───────────────────────────────────────────────────────────┤
- *     │ Common         │ cards:    Setup · Models · Checkers · Honesty · Temporary rules     │
+ *     │ Common         │ cards:    Setup · Coding agents · Models · Checkers · Honesty ·     │
+ *     │                │           Temporary rules · Spectator mode                          │
  *     │ All settings   │ sections: one per first key segment, one row per setting          │
  *     └────────────────┴─────────────────────────────────────────────────────────────────────┘
  *
@@ -14,7 +15,10 @@
  *     data    ─► replace `data`, re-apply open edits, update cards and rows (rows one by one)
  *     edit    ─► optimistic: row shows the value ─► post set ─┬─ saved ─► value from calu
  *                                                            └─ error ─► roll back + message at the row
- *     search  ─► rows and sections are hidden or shown; nothing is rebuilt
+ *     status  ─► replace the environment check's result and rebuild the cards (Setup card)
+ *     editor  ─► replace VSCode's own settings and rebuild the cards (Spectator mode card)
+ *     busy    ─► show or clear the text of the progress line
+ *     search  ─► rows, sections and cards are hidden or shown; nothing is rebuilt
  *
  * All data is inserted as text (`textContent`). View-only state (search, scope, scroll
  * position, open parts) and the last `data` are kept with `vscode.setState`.
@@ -113,7 +117,10 @@ const ui: UiState = {
 const pending = new PendingEdits();
 /** Text of the value last sent per key, to show it again when calu refuses it. */
 const attempted = new Map<string, string>();
-/** Row views by key, from the last `data`. */
+/**
+ * Row views by key as the dialog shows them now: from the last `data`, with the edits made since
+ * (optimistic, saved or rolled back).
+ */
 let views = new Map<string, SettingsRowView>();
 /** Rendered rows by key. */
 const rows = new Map<string, RowHandle>();
@@ -123,7 +130,10 @@ const sections = new Map<string, SectionHandle>();
 let structure = '';
 /** Text of the host's running long request; "" for none. */
 let busyText = '';
-/** True from a `load` until its `data`. */
+/**
+ * True from a `load` the user waits for (start, scope switch, "Try again") until the next `data`
+ * or an `error` that belongs to no setting and no card. `reloadSoon` does not set it.
+ */
 let loading = true;
 /** Error of the last `load`; "" for none. */
 let loadError = '';
@@ -246,7 +256,7 @@ function persist(): void {
 }
 
 /**
- * Return the rows of the last `data`.
+ * Return the rows of the last `data`, with the edits made since.
  *
  * @returns The rows; empty if the settings were not loaded.
  */

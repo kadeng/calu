@@ -16,7 +16,7 @@
 export interface PanelLimit {
   type: string;
   status: string;
-  /** Used share, 0..1 (or 0..100 from `get_usage`); `null` if unknown. */
+  /** Used share, 0..1; `null` if unknown. */
   utilization: number | null;
   resetsAt: string | null;
   /** When Claude Code reported the figure; `null` if unknown. */
@@ -123,7 +123,8 @@ function millis(text: string | null): number | null {
 }
 
 /**
- * Describe one limit.
+ * Describe one limit. A `utilization` above 1 is read as a percentage and shown as it is, so
+ * exactly 1 is shown as 100%.
  *
  * @param limit The limit.
  * @param now Milliseconds since the epoch to measure ages and resets from.

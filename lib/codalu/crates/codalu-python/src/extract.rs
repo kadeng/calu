@@ -438,7 +438,7 @@ enum DecoratorRole {
 /// Mutable traversal state for extracting [`Facts`] from a single decoded file.
 ///
 /// Every nested declaration or expression scope must restore `scope`, `owner`,
-/// `local`, and the scope stacks before returning so sibling statements see the
+/// `local_stack`, and the scope stacks before returning so sibling statements see the
 /// enclosing context. Nothing here evaluates Python or reads imported modules.
 struct Collector<'s> {
     /// Decoded UTF-8 source buffer for slicing exact AST spans.
@@ -1040,8 +1040,10 @@ impl<'s> Collector<'s> {
     ///
     /// Functions and methods become both the new `scope` and the new `owner`,
     /// and their parameters are inserted into `self.f.types` after
-    /// `self.f.define` so they attach to the finalized name (which may have been
-    /// disambiguated for property accessors or overloads). Classes update only
+    /// `self.f.define` so they attach to the finalized name. That name has a
+    /// `#2`, `#3`, ... suffix when an earlier declaration has the same name, such
+    /// as a property getter or a conditional definition; an overload set is
+    /// merged into one unit and gets no suffix for it. Classes update only
     /// `scope`, keeping `owner` at the enclosing unit because class-body
     /// statements execute during class creation. Panics if `stmt` or `body`
     /// offsets are not valid UTF-8 boundaries in `self.text`.
@@ -1062,8 +1064,8 @@ impl<'s> Collector<'s> {
         self.scope = self.f.define(unit, self.text);
         if !class {
             self.owner = self.scope;
-            // Insert parameter types after `define` so property accessors and
-            // overloads use their finalized disambiguated unit name.
+            // Insert parameter types after `define` so a repeated declaration, such
+            // as a property setter, uses its finalized name with the `#N` suffix.
             let unit = &self.f.units[self.scope];
             for (param, ty) in &unit.params {
                 self.f
@@ -1121,11 +1123,12 @@ impl<'s> Collector<'s> {
     /// `[a, b] = expr`, `*head, last = expr`, `self.a, self.b = expr`) to a deferred
     /// expression or exact literal sequence element.
     ///
-    /// When the RHS is a spread-free tuple or list literal, elements match up by
-    /// exact index (including before and after a single `*rest`). Otherwise, elements
-    /// before `*rest` use `#i`, `*rest` binds `[{value}#iter]`, and trailing elements
-    /// after `*rest` bind `{value}#iter` so an unknown iterable length never shifts
-    /// indices or falsely rules out the true slot type.
+    /// When the RHS is a spread-free tuple or list literal whose length fits the
+    /// targets, elements match up by exact index (including before and after a
+    /// single `*rest`). Otherwise, elements before `*rest` use `#i`, `*rest` binds
+    /// `[{value}#iter]`, and trailing elements after `*rest` bind `{value}#iter` so
+    /// an unknown iterable length never shifts indices or falsely rules out the
+    /// true slot type.
     ///
     /// Args:
     /// - `dest`: Target expression (name, attribute, starred, tuple, or list).
@@ -1146,12 +1149,18 @@ impl<'s> Collector<'s> {
         }
     }
     /// Unpack a sequence target (`Tuple` or `List` elements) against `value_expr` or
-    /// `value_str`, preserving exact indices around at most one `Expr::Starred`.
+    /// `value_str`, with at most one `Expr::Starred` among the targets.
+    ///
+    /// Targets before and after the star match elements by exact index only when
+    /// `value_expr` is a spread-free tuple or list literal whose length fits the
+    /// targets. Otherwise `value_str` is projected: `#i` for targets before the star
+    /// (or for all targets without a star), `[{value_str}#iter]` for the starred
+    /// target, and `#iter` for targets after it.
     ///
     /// Args:
     /// - `elts`: Target elements in source order.
     /// - `value_expr`: Optional RHS expression for exact literal tuple/list matching.
-    /// - `value_str`: Deferred expression string used when `value_expr` is not a literal sequence.
+    /// - `value_str`: Deferred expression string to project when `value_expr` does not match by index.
     fn unpack_seq(&mut self, elts: &[Expr], value_expr: Option<&Expr>, value_str: &str) {
         let star_pos = elts.iter().position(|e| matches!(e, Expr::Starred(_)));
         let rhs_elts = match value_expr {
@@ -1518,7 +1527,8 @@ impl<'s> Collector<'s> {
     ///
     /// Handles several special Python patterns:
     /// - PEP 613 `: TypeAlias = ...` declarations record `type_aliases` without
-    ///   emitting a bogus `type_claim` or `TypeAlias` variable type.
+    ///   emitting a bogus `type_claim` or `TypeAlias` variable type. A name,
+    ///   attribute, or subscript value is also stored as a deferred value binding.
     /// - Sequence targets (`Tuple` and `List`) delegate to [`Self::unpack`].
     /// - `self.<field>` and `@classmethod` `cls.<field>` writes bind under the
     ///   enclosing class via [`Self::enclosing_class_receiver_target`], while
@@ -1527,15 +1537,16 @@ impl<'s> Collector<'s> {
     /// - Module-level `dict` literals whose values are names or attributes are
     ///   indexed in `self.f.callback_tables` for dispatch lookup.
     /// - Resolved `TypeVar(...)` calls record `bound=` or positional constraints
-    ///   joined with `" | "` in `self.f.type_bounds` and return early.
+    ///   joined with `" | "` in `self.f.type_bounds` (`"?"` when there are
+    ///   neither) and return early.
     /// - Unannotated resolved `cast(T, x)` calls record the claimed type in
     ///   `self.f.types` and `self.f.claims` and return early.
     /// - Annotated assignments record the annotation, delegate decorated-class
     ///   fields to [`Self::constructor_field`], and emit `SiteKind::Assign` +
     ///   `claims` when an initial value exists.
-    /// - Value bindings are stored for unannotated targets and also for
-    ///   annotated calls whose callee ends with an uppercase name. Primitive
-    ///   literals map directly to `builtins.*`/`None`.
+    /// - Otherwise, value bindings are stored for unannotated targets and also
+    ///   for annotated calls whose callee's last name starts with an uppercase
+    ///   letter. Primitive literals map directly to `builtins.*`/`None`.
     /// - Module- and class-level `Name`/`Attribute` assignments record
     ///   `value_aliases`, and non-literal subscripts or PEP 604 `A | B` unions
     ///   record `type_aliases`.
@@ -2187,9 +2198,16 @@ impl<'a> Visitor<'a> for Collector<'_> {
     /// - Two-argument `isinstance(x, T)` calls record type guards (unpacking
     ///   tuple second arguments).
     /// - `getattr`/`setattr`/`hasattr`/`delattr` and `*.patch.object` emit
-    ///   `SiteKind::Lookup` when the second positional argument is a dot-free
-    ///   string literal, or `LintKind::DynamicLookup` when the attribute name is
-    ///   computed or absent.
+    ///   `SiteKind::Lookup` when the attribute name is a dot-free string literal,
+    ///   or `LintKind::DynamicLookup` when it is computed or absent. The name is
+    ///   the second positional argument, else the keyword `name=` (`attribute=`
+    ///   for `patch.object`). `operator.methodcaller` follows the same rule with
+    ///   its first positional argument.
+    /// - `operator.attrgetter` emits one `SiteKind::Lookup` per dotted segment of
+    ///   each string literal argument, and `LintKind::DynamicLookup` when it has no
+    ///   positional argument or one that is not a string literal.
+    /// - A walrus expression binds its target through [`Collector::assign`] and
+    ///   also binds its own source text to the assigned value.
     /// - Direct call callees skip re-visiting bare `Name` callees so the callee
     ///   is not double-counted as a `Reference`, while attribute callees pass
     ///   their object through [`Collector::receiver`].

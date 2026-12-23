@@ -25,7 +25,7 @@
 # sandbox?". calu does not rely on the measurement alone. While
 # `claude.sandbox.fail_if_unavailable` is set and a loaded settings file holds such an entry,
 # a session does not start and a Bash step waits for a human
-# (`calu.preflight.settings_file_sandbox_findings`).
+# (`calu.harness.adapters.claude.preflight.settings_file_sandbox_blockers`).
 #
 # Not covered: the user's own ~/.claude/settings.json. Measuring it means editing the file every
 # other Claude Code session of this user reads, or running the CLI with a copy of the login.

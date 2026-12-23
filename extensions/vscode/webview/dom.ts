@@ -20,9 +20,9 @@ const TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'placeholder', 'alt']);
 /**
  * Prepare a text from calu for display. Bidirectional control characters become visible
  * placeholders (`neutraliseBidi`), so the text is drawn in the order it is stored in.
- * Every text node and tooltip of the chat goes through this function. `el()` applies
- * it, `markdown()` applies it to its source, and code that sets `textContent` or appends a
- * string itself calls it.
+ * Every text from calu that the chat shows as a text node or tooltip should go through this
+ * function. `el()` applies it, `markdown()` applies it to its source, and code that sets
+ * `textContent` or `title` or appends a string itself has to call it.
  *
  * @param text Any text.
  * @returns The text to show.
@@ -236,8 +236,9 @@ export async function copyText(text: string): Promise<boolean> {
  *
  * @param container The scrolling ancestor of `target` (it scrolls vertically, horizontally or both).
  * @param target The element to show; nothing happens if it is not inside `container`.
- * @param block "nearest" scrolls as little as needed; "center" puts the element in the middle
- *   of the container's height.
+ * @param block "nearest" scrolls as little as needed, but an element taller than the container
+ *   is always scrolled to its upper edge; "center" puts the element in the middle of the
+ *   container's height.
  * @returns Nothing.
  */
 export function reveal(container: HTMLElement, target: Element | null | undefined, block: 'nearest' | 'center' = 'nearest'): void {

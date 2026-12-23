@@ -68,7 +68,10 @@ export interface RowHandle {
   reset: HTMLButtonElement;
   errorWrap: HTMLElement;
   error: HTMLElement;
-  /** The text last written to the control from a stored value. */
+  /**
+   * The text of `view.value` at the last refresh, also when the control was left alone because
+   * the user edits it or it holds a refused text. Escape writes it to the control.
+   */
   synced: string;
   /** True while the control holds a text the host refused; a stored value does not overwrite it. */
   holdsRefused: boolean;

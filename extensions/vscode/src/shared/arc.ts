@@ -43,7 +43,7 @@ export interface ArcMemberRow {
   kind: 'agent' | 'user';
   /** An agent's session state ("idle", "running", "not running", ...); "you" or a name for a person. */
   state: string;
-  /** An agent's project or directory and host; "" for a person. */
+  /** An agent's project or directory and host, "" if no run of its conversation is known; "" for a person. */
   where: string;
   wake: string;
 }
@@ -68,7 +68,8 @@ export type ArcToHost = { type: 'ready' } | { type: 'channel'; channel: string }
 /**
  * A message of the extension host to the view's script. An answer with `toLine` true answers
  * the line the person sent last: what it did, or why it was refused; the view puts a refused
- * line back into the input. An answer without it says why the channels cannot be read.
+ * line back into the input. An answer without it says why the channels cannot be read; with an
+ * empty text and `error` false it clears that reason, because they can be read again.
  */
 export type ArcToView =
   | { type: 'snapshot'; snapshot: ArcSnapshot }
@@ -139,7 +140,8 @@ export function messageParts(message: ArcMessageRow, timeOf: (iso: string) => st
  *
  * @param member The member.
  * @returns The second line under the nick: for an agent its place and its wake setting
- *   ("calu on box · wake mention"), for a person "".
+ *   ("calu on box · wake mention"), or only the wake setting if the place is not known; for a
+ *   person "".
  */
 export function memberDetail(member: ArcMemberRow): string {
   if (member.kind !== 'agent') return '';

@@ -275,7 +275,10 @@ class ClientTests(unittest.TestCase):
                             self.assertEqual(changes, expected_changes)
 
     def test_incomplete_edits(self):
-        """Prefixes stay valid, malformed ones emit gaps, and full files outline cleanly."""
+        """Every prefix of a file can be outlined, and the full file outlines without a gap.
+
+        At least one incomplete prefix per file has to emit a coverage gap.
+        """
         base = self.call("open", root=str(self.root))["view"]
         samples = {
             "x.py": (

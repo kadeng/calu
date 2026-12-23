@@ -3,8 +3,8 @@
  *
  *     webview                               extension host                      calu ide
  *     load {project}  ------------------->  ide.settings.get, ide.models.presets,
- *                                           ide.status
- *                     <-------------------  data {settings, presets, status, project, serverHelp}
+ *                                           ide.status, ide.rules.list
+ *                     <-------------------  data {the members of SettingsData}
  *     set {key, value, project}  -------->  ide.settings.set    (password prompt on -32010)
  *                     <-------------------  saved {key, value}  or  error {key, message}
  *     unset {key, project}  ------------->  ide.settings.unset  -> saved {key} + data
@@ -34,7 +34,10 @@ export const MAX_VALUE_JSON = 2_000_000;
 
 /** Messages from the settings webview to the extension host. */
 export type SettingsWebviewMessage =
-  /** Load everything; `project`: the scope to show (`null` = global). Sent once after start. */
+  /**
+   * Load everything; `project`: the scope to show (`null` = global). Sent at the start, when
+   * the scope is switched, and whenever the webview wants the data again.
+   */
   | { type: 'load'; project: string | null }
   /** Store `value` (a JSON value) for `key` in the scope `project` (`null` = global). */
   | { type: 'set'; key: string; value: unknown; project: string | null }
@@ -122,7 +125,8 @@ export function parseSettingsMessage(raw: unknown): SettingsWebviewMessage | und
   /**
    * Read the `project` member.
    *
-   * @returns `{ok: true, project}` for a missing, `null` or valid name; `{ok: false}` otherwise.
+   * @returns `{ok: true, project: null}` (the global scope) for a missing, `null` or empty
+   *   member; `{ok: true, project}` for a valid name; `{ok: false}` otherwise.
    */
   const project = (): { ok: true; project: string | null } | { ok: false } => {
     if (m.project === undefined || m.project === null || m.project === '') return { ok: true, project: null };

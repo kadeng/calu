@@ -355,10 +355,13 @@ export interface SetupItem {
 /**
  * Turn the findings of `ide.status` into the rows of the Setup card.
  *
- * @param findings The findings (untrusted shape: entries without a string `name` are dropped).
- * @returns One item per finding, in the given order. A finding named `claude` that is not ok
- *   gets the fix "How to install Claude Code", because the extension never installs it. A
- *   finding named `calu` that is not ok gets "Update calu". Other findings get no button.
+ * @param findings The findings (untrusted shape: entries without a string `name` are dropped;
+ *   a message or advice that is not a string becomes "").
+ * @returns One item per finding, in the given order. Only the finding's `level` decides whether
+ *   it is ok, not its field `ok`; a level other than "missing" and "note" counts as "ok".
+ *   A finding named `claude` that is not ok gets the fix "How to install Claude Code", because
+ *   the extension never installs it. A finding named `calu` that is not ok gets "Update calu".
+ *   Other findings get no button.
  */
 export function setupItems(findings: readonly Finding[] | undefined | null): SetupItem[] {
   if (!Array.isArray(findings)) return [];

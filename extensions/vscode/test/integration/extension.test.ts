@@ -8,11 +8,12 @@
 //
 //   activation      the extension is active, its commands exist, `calu ide` initializes
 //   chat view       the webview resolves and reports the state it rendered
-//   attach          the transcript and the header follow the attached session
+//   attach          the link is attached, the session has its id, the status bar says idle
 //   turn 1          "hello": text, `ls` (PASS), an escalated `git push` -> Allow -> text
 //   held steps      a `step.held` event marks the step in the reducer the webview shares
 //   status bar      "calu: N waiting" while the card is open, "calu: idle" after the turn
-//   bridge restart  `calu ide` killed: the chat says so, Restart attaches again, no prompt
+//   bridge restart  `calu ide` killed: the chat says so, Restart attaches to the same
+//                   session again, the transcript is kept and a second turn runs
 //   server stopped  the session's process ended: "The calu server stopped" (Start server,
 //                   Retry), the transcript kept under "Session ended"; a new attach ends it
 

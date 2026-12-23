@@ -102,6 +102,8 @@ export class Installer {
    * that copies it. The extension does not run it.
    *
    * @returns A promise that resolves after the user's choice was handled.
+   * @throws (rejects) Error if `calu.install.source` starts with "-" (see `source`); nothing is
+   *   shown then.
    */
   async showRootInstall(): Promise<void> {
     const command = rootInstallCommand(this.source());

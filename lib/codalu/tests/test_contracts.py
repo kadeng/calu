@@ -55,14 +55,17 @@ class Contracts(unittest.TestCase):
                                 self.check_signature(node, doc)
 
     def check_signature(self, function, doc):
-        """Check named inputs and whether a function returns or yields a value.
+        """Check named inputs and that a returned or yielded value is documented.
+
+        A result section on a function that returns or yields nothing is not detected.
 
         Args:
             function: Parsed callable whose receiver is implicit in method docs.
             doc: Cleaned Google-style docstring attached to that callable.
 
         Raises:
-            AssertionError: The parameter list or result section doesn't match.
+            AssertionError: The parameter list doesn't match, or the ``Returns:`` or
+                ``Yields:`` section is missing.
         """
         args = function.args
         parameters = [*args.posonlyargs, *args.args, args.vararg, *args.kwonlyargs, args.kwarg]

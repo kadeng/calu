@@ -201,7 +201,10 @@ fun isOnServer(session: SessionInfo, host: String): Boolean =
 fun opensChat(session: SessionInfo, host: String): Boolean =
     session.endedAt == null && !session.stale && isOnServer(session, host)
 
-/** The title of a session in the lists: its name, or else the last part of its directory. */
+/**
+ * The title of a session in the lists: its name, or else the last part of its directory, or its
+ * id if the directory has no last part, as for "/".
+ */
 fun sessionTitle(session: SessionInfo): String {
     val directory = session.where.substringAfter(':').trimEnd('/').substringAfterLast('/')
     return session.name.ifBlank { directory.ifBlank { session.id } }

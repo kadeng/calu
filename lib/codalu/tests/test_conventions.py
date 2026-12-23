@@ -1,6 +1,7 @@
 """Exercise implicit calls in temporary Python projects without importing them.
 
-The framework tests use a small stub so no PyTorch installation is needed.
+The framework tests use a small stub so no PyTorch installation is needed. It is
+the file ``torch/nn/__init__.pyi`` in their scenario directories.
 """
 
 from scenario import Scenario

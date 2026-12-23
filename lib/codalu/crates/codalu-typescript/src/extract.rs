@@ -318,9 +318,9 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Collect comments from `self.comments` immediately preceding `decl_start`
-    /// with only whitespace (and no blank lines) separating consecutive comments
-    /// and the declaration.
+    /// Collect the comments from `self.comments` that precede `decl_start` with only
+    /// whitespace in between. Blank lines may separate the last comment from the
+    /// declaration; a blank line between two comments ends the collection.
     ///
     /// Args:
     /// - `at`: Declaration start byte offset before keyword stripping.
@@ -559,6 +559,10 @@ impl<'s> Collector<'s> {
     /// TypeScript tuple syntax (`[A, B]`) into `tuple[A, B]` so element
     /// projections (`#0`, `#1`) resolve fixed-position tuple members uniformly.
     ///
+    /// Only a tuple without a rest element is converted, and only at the top of the
+    /// type, in parentheses, or as an element of another converted tuple. Every other
+    /// type, including one that contains a tuple (`[A, B] | null`), keeps its source text.
+    ///
     /// Args:
     /// - `ty`: Parsed TypeScript type AST node.
     ///
@@ -646,12 +650,17 @@ impl<'s> Collector<'s> {
     }
 
     /// Recursively bind a destructuring [`BindingPattern`] against `base`,
-    /// emitting `SiteKind::Read` for each object property extracted and
-    /// recording index projections (`#0`, `#1`, ...) for array patterns.
+    /// emitting `SiteKind::Read` for each statically named object property of a known
+    /// `base` and recording index projections (`#0`, `#1`, ...) for array patterns.
+    ///
+    /// Rest elements, targets of computed keys and everything below an unknown `base`
+    /// are bound to `"?"`; a computed key also records a `LintKind::DynamicLookup` lint.
+    /// A default value is bound in addition to the extracted value.
     ///
     /// Args:
     /// - `pat`: Destructuring or identifier binding pattern.
-    /// - `base`: Normalized expression or synthetic temp representing the pattern's input.
+    /// - `base`: Normalized expression or synthetic temp representing the pattern's input,
+    ///   or `"?"` when it is unknown.
     /// - `assign_scope`: Lexical scope name where `base` resolves (for cross-scope defaults/bindings).
     /// - `alias_top`: When `true` and `base` is a static path at module scope, also record `value_aliases`.
     fn bind_pattern(
@@ -745,6 +754,10 @@ impl<'s> Collector<'s> {
     /// Recursively bind an [`AssignmentTarget`] (`x`, `({ close } = obj)`,
     /// `[a, b] = pair`, or member target) against `base` in each target
     /// identifier's declaring scope.
+    ///
+    /// Object patterns also emit `SiteKind::Read` for each statically named property of a
+    /// known `base`. A computed key in a pattern records a `LintKind::DynamicLookup` lint,
+    /// and its target, like a rest element, is bound to `"?"`.
     ///
     /// Args:
     /// - `target`: Left-hand assignment target pattern or expression.
@@ -975,16 +988,18 @@ impl<'s> Collector<'s> {
     /// Compute the qualified binding key in `self.f.types` for a member
     /// assignment target (`this.field`, `obj.field`, `obj.nested.field`).
     ///
-    /// Resolves `this.<field>` to the enclosing class scope (honoring nested
-    /// regular functions vs arrows/methods/static blocks), and resolves
-    /// identifier-rooted member chains in the root identifier's declaring scope.
+    /// Resolves `this.<field>` to the nearest enclosing class, and identifier-rooted
+    /// member chains in the root identifier's declaring scope. A nested regular
+    /// function is treated like an arrow or a method: its `this` counts as the
+    /// surrounding class, although it can be another object at run time.
     ///
     /// Args:
     /// - `object`: Receiver expression of the member target.
     /// - `property`: Final property name being assigned.
     ///
     /// Returns:
-    /// Scoped key for `self.f.types`, or `None` for non-identifier compound receivers.
+    /// Scoped key for `self.f.types`, or `None` for `this` outside every class and for
+    /// receivers that are not such a member chain (calls, computed members).
     fn member_target_key(&self, object: &Expression, property: &str) -> Option<String> {
         let mut chain = vec![property];
         let mut cur = object;
@@ -993,9 +1008,9 @@ impl<'s> Collector<'s> {
                 Expression::ParenthesizedExpression(p) => cur = &p.expression,
                 Expression::TSNonNullExpression(n) => cur = &n.expression,
                 Expression::ThisExpression(_) => {
-                    // Walk enclosing units from `self.scope` / `self.owner` to find the
-                    // nearest `kind == "class"` owner so nested helper functions or
-                    // top-level `function init(this: Box)` don't bind to a wrong scope.
+                    // Walk enclosing units from `self.scope` / `self.owner` to the nearest
+                    // `kind == "class"` unit, also out of nested functions. A top-level
+                    // `function init(this: Box)` has none, so nothing is bound for it.
                     let start_name = match self.scope {
                         Scope::Unit(u) => self.f.units[u as usize].name.as_str(),
                         Scope::Local(_) => self.f.units[self.owner].name.as_str(),
@@ -1032,14 +1047,19 @@ impl<'s> Collector<'s> {
     }
 
     /// Resolve a static RHS alias string suitable for [`Facts::alias_value`] on a
-    /// module-level binding when the RHS is a module-scope identifier or member path.
+    /// module-level binding when the RHS is an identifier or a static member path.
+    ///
+    /// The root identifier may be declared in the scope of any unit (module, namespace,
+    /// function, ...). The alias is the plain spelling when that scope is `target_scope`,
+    /// and otherwise starts with the declaring unit's name.
     ///
     /// Args:
     /// - `expr`: Assigned RHS expression.
     /// - `target_scope`: Declaring scope of the assigned variable (`Scope::Unit`).
     ///
     /// Returns:
-    /// Qualified file-local alias spelling when static, otherwise `None`.
+    /// File-local alias spelling, or `None` for any other expression and for a root
+    /// declared in a local scope (a block, loop or anonymous callback).
     fn static_value_alias(&self, expr: &Expression, target_scope: Scope) -> Option<String> {
         let mut cur = expr;
         loop {
@@ -1082,9 +1102,12 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Bind formal parameters (including `this` parameter, destructured patterns,
-    /// default initializers, and rest parameters) in the current scope and populate
-    /// signature metadata on named units.
+    /// Bind formal parameters (including destructured patterns, default initializers,
+    /// and rest parameters) in the current scope and populate signature metadata on
+    /// named units. A `this` parameter is not handled here; [`Self::function_in`] binds it.
+    ///
+    /// Takes a pending `self.callback_elem` and binds the first parameter to it when
+    /// that parameter has no annotation.
     ///
     /// When `id` is `Some`:
     /// - Copies parameters onto `unit.params` and binds TypeScript constructor
@@ -1441,12 +1464,14 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Normalize a class or interface member key into a single dotted-ID segment.
+    /// Normalize a class or interface member key for use in a dotted unit ID.
     ///
     /// Strips surrounding single/double quotes and rewrites well-known symbols
     /// (`Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toPrimitive`) to
     /// `[Symbol::iterator]`, etc. Replacing `.` with `::` keeps the symbol name
-    /// inside one component when Codalu splits qualified unit IDs on `.`.
+    /// inside one component when Codalu splits qualified unit IDs on `.`. Every other
+    /// key keeps its source text, a computed key that of its expression without the
+    /// brackets, so a dot in it (`"a.b"`, `[Keys.id]`) splits the ID into more components.
     ///
     /// Args:
     /// - `key`: AST property key from a class, interface, or object-type member.
@@ -1463,11 +1488,15 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Build a normalized lookup spelling for an expression, consistently
-    /// normalizing optional chaining (`?.` -> `.`), stripping TypeScript
-    /// non-null assertions (`!`), unwrapping grouping parentheses, `satisfies`,
-    /// and `as const`, and preserving `expr as Type` spellings consistently
-    /// between call/member sites, `visit_ts_as_expression`, and variable bindings.
+    /// Build a normalized lookup spelling for an expression, so that call/member sites,
+    /// `visit_ts_as_expression`, and variable bindings spell it alike.
+    ///
+    /// Follows member accesses, callees, `await` operands and assertions, and in these
+    /// writes optional chaining as `.`, strips non-null assertions (`!`), grouping
+    /// parentheses, `satisfies` and `as const`, writes `x["y"]` as `x.y`, and writes
+    /// both `expr as Type` and `<Type>expr` as `expr as Type`. Call arguments keep their
+    /// source text. So does every other expression, such as `items![0]`, except that
+    /// `?.` is replaced by `.` in it.
     ///
     /// Args:
     /// - `expr`: Arbitrary expression AST node.
@@ -1521,7 +1550,9 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Normalize a [`ChainElement`] inside an optional-chaining expression.
+    /// Normalize a [`ChainElement`] inside an optional-chaining expression by the
+    /// rules of [`Self::expr_key`], with the same exceptions for call arguments and
+    /// computed members whose key is not a string literal.
     ///
     /// Args:
     /// - `elem`: Optional-chaining element node.
@@ -1889,14 +1920,20 @@ impl<'s> Collector<'s> {
         lit.value.as_str()
     }
 
-    /// Bind CommonJS `const { a, b: c } = require("./mod")` or
-    /// `const { save: s } = await import("./a")` destructured imports into
-    /// `self.f.imports`, `self.f.specifiers`, and `Import`/`Alias` sites.
+    /// Bind the target of `const ... = require("./mod")` or `const ... = await import("./a")`
+    /// into `self.f.imports`, `self.f.specifiers`, and `Import`/`Alias` sites.
+    ///
+    /// - A plain identifier (`const m = ...`) becomes an alias of the whole module.
+    /// - Each property of an object pattern (`{ a, b: c }`) becomes an alias of that
+    ///   export; nested patterns are bound through a synthetic base. A computed key
+    ///   records a `LintKind::DynamicLookup` lint, and its target, like a rest element,
+    ///   is bound to `"?"`.
+    /// - An array pattern is bound through a synthetic alias of the whole module.
     ///
     /// Args:
-    /// - `pat`: Destructuring target pattern.
+    /// - `pat`: Identifier or destructuring target pattern.
     /// - `source`: Static module specifier string.
-    /// - `span`: Enclosing declarator span for fallback sites.
+    /// - `span`: Enclosing declarator span, used for the site of a whole-module import.
     fn bind_destructured_module_import(&mut self, pat: &BindingPattern, source: &str, span: Span) {
         match pat {
             BindingPattern::BindingIdentifier(id) => {
@@ -2246,7 +2283,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// record aliases and specifiers so type annotations can resolve them, but
     /// do not emit runtime `Import`/`Alias` sites. Side-effect imports
     /// (`import "./init"`) emit `SiteKind::Import` with an empty export name;
-    /// renamed named imports emit `SiteKind::Alias`.
+    /// renamed named imports emit `SiteKind::Alias`, except `{ default as X }`, which
+    /// emits `SiteKind::Import` like a default import.
     ///
     /// Args:
     /// - `x`: Import declaration (default, named, namespace, side-effect, or type-only).
@@ -2669,6 +2707,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// function-expression field initializers to real `"method"` units (with
     /// `is_static` set for `static` fields) and class `this` bound, while binding
     /// ordinary fields to their declared type or normalized initializer expression.
+    /// An ordinary field with both an annotation and an initializer also emits
+    /// `SiteKind::Assign` against the annotation.
     ///
     /// Args:
     /// - `x`: Class field definition with optional annotation, initializer, and decorators.
@@ -2791,8 +2831,9 @@ impl<'a> Visit<'a> for Collector<'_> {
         (self.owner, self.scope) = before;
     }
 
-    /// Model a TypeScript `enum` declaration as a `"class"` unit binding every
-    /// member back to the enum type and walking member initializers.
+    /// Model a TypeScript `enum` declaration as a `"class"` unit binding its
+    /// members back to the enum type and walking member initializers. A member
+    /// named by a computed template string (``[`a`]``) is not bound.
     ///
     /// Args:
     /// - `x`: TypeScript `enum` declaration node.
@@ -2886,6 +2927,11 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// destructuring via [`Collector::bind_pattern`], recognizing CommonJS `require`
     /// and static `import(...)` imports, and promoting arrow, function, or
     /// class-expression initializers to named review units.
+    ///
+    /// The import forms, including `const y = require("m").prop`, emit an `Import` or
+    /// `Alias` site. A declarator with both an annotation and an initializer emits
+    /// `SiteKind::Assign` against the annotation; for a plain identifier the
+    /// annotation is also recorded in `self.f.claims`.
     ///
     /// Args:
     /// - `x`: Variable declarator with target pattern, optional type annotation, and initializer.
@@ -3175,6 +3221,11 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// (intercepting unbound CommonJS `require(...)` calls as `SiteKind::Import`
     /// or `LintKind::DynamicLookup`), then visit the receiver and all arguments.
     ///
+    /// When the called member has the name of a collection method (`forEach`, `map`,
+    /// `filter`, `find`, `some`, `every`, `flatMap`, `findIndex`, `findLast`), whatever
+    /// the receiver's type, an inline function as first argument gets its first
+    /// unannotated parameter bound to the receiver's element (`{receiver}#iter`).
+    ///
     /// Args:
     /// - `x`: Function or method call expression, including optional calls (`f?.()`).
     fn visit_call_expression(&mut self, x: &CallExpression<'a>) {
@@ -3329,8 +3380,12 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     /// Record CommonJS exports (`exports.x = ...`, `module.exports = ...`) or
     /// resolve assignment targets (`x = ...`, `({ a } = obj)`, `this.field = ...`)
-    /// into each variable's declaring scope, propagating RHS mutations and
-    /// module-level `value_aliases`, then walk LHS and RHS.
+    /// into each variable's declaring scope, then walk LHS and RHS.
+    ///
+    /// `=`, `||=`, `&&=` and `??=` bind the right side to the targets, and `=` also
+    /// records module-level `value_aliases`; arithmetic and bitwise compound operators
+    /// bind nothing. A member as the target is marked as written for `=`, and as read
+    /// and written for every other operator.
     ///
     /// Args:
     /// - `x`: Simple or compound assignment expression.
@@ -3439,8 +3494,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
     /// Record a bracket property access (`obj[expr]`): string-literal keys
     /// dispatch to [`Collector::member`] (using `""` on lone UTF-16 surrogates),
-    /// while dynamic keys emit `LintKind::DynamicLookup`. Always walks both the
-    /// object and key expressions.
+    /// while every other key, a numeric literal (`items[0]`) included, emits
+    /// `LintKind::DynamicLookup`. Always walks both the object and key expressions.
     ///
     /// Args:
     /// - `x`: Computed member expression.
@@ -3527,9 +3582,9 @@ impl<'a> Visit<'a> for Collector<'_> {
 mod tests {
     use super::*;
 
-    /// Verify that `return` inside lexical `if`/`for`/`catch`/`switch` blocks
-    /// still emits `SiteKind::Return` for the enclosing unit, while `return`
-    /// inside inline arrow or function callbacks does not leak into it.
+    /// Verify that `return` inside lexical `if`/`for`/`catch` blocks still emits
+    /// `SiteKind::Return` for the enclosing unit, while `return` inside inline
+    /// arrow or function callbacks does not leak into it.
     #[test]
     fn return_sites_track_callbacks_separately_from_block_scopes() {
         let source = r#"

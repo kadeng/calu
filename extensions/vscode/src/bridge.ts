@@ -12,8 +12,10 @@
  *
  * The password store that `paneGroup.ts` passes in is shared by all bridges of the window
  * (`shared/sharedPassword.ts`, spec section 10). The password lives in the extension host until
- * the window closes, so a restarted or new bridge is unlocked without asking. `calu ide` never
- * starts sessions and never prompts; the extension asks for the password (`inputBoxPasswordDeps`).
+ * the window closes or it is forgotten (a bridge refused it), so a restarted or new bridge is
+ * unlocked without asking. `calu ide` starts no supervised session itself: it asks `calu serve`
+ * for one. It does start the read-only sessions that answer code questions (`ide.question.ask`).
+ * It never prompts; the extension asks for the password (`inputBoxPasswordDeps`).
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -32,6 +34,7 @@ export { errorCode, errorText, type PasswordDeps } from './host/bridgeCore';
  *
  * @param p Absolute path.
  * @returns True if the file exists, is a regular file and is executable by this process.
+ *   On Windows the execute permission is not checked: every existing regular file counts.
  *   Never throws.
  */
 export function isExecutable(p: string): boolean {

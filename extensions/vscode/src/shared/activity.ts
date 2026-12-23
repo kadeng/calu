@@ -8,7 +8,7 @@
  *     | ✻    | Combobulating…               | 12s     |   busy (spinner and verb change)
  *     | ‖    | Waiting for you…             | 40s     |   waiting (an approval is open)
  *     | ✓    | Done                         | 52s     |   idle after a turn
- *     |      | Idle / Starting… / Stopped / Not connected |
+ *     |      | Idle / Starting… / Stopped / Failed / Not connected |
  */
 
 /** Spinner frames, played forward and back (like Claude Code's terminal UI). */
@@ -65,7 +65,7 @@ export interface Activity {
   label: string;
   /** Third column: elapsed time ("12s") or "". */
   elapsed: string;
-  /** All parts as one text, e.g. "✻ Combobulating… 12s" (for screen readers and tests). */
+  /** All parts as one text, e.g. "✻ Combobulating… 12s" (for tests; the view shows the columns). */
   text: string;
   /** True while Claude works or waits (the line animates and the timer keeps running). */
   active: boolean;

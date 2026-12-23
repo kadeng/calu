@@ -1,4 +1,4 @@
-"""The scripted server of `fake_server.py` with two more scenarios, for the terminal clients.
+"""The scripted server of `fake_server.py` with four more scenarios, for the terminal clients.
 
 It adds to `fake_server.SCENARIOS` and then runs `fake_server.main`, so the command line and
 everything else are those of `fake_server.py`::

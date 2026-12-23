@@ -6,9 +6,10 @@
  *                                                                    ide.arc.snapshot, ide.arc.line
  *
  * While the view is visible, the provider asks for a snapshot every `POLL_MS` and after every
- * line the person sends. It asks with `interactive` false, so a poll never opens the password
- * prompt; a line the person sends may. The bridge is the one of the folder whose chat is in
- * front (`PaneGroup.front`), so the person is the OS user of that folder's `calu ide`.
+ * line the person sends, except while another snapshot request is in flight. A poll asks with
+ * `interactive` false, so it never opens the password prompt; a line the person sends may. The
+ * bridge is the one of the folder whose chat is in front (`PaneGroup.front`), so the person is
+ * the OS user of that folder's `calu ide`.
  */
 import * as vscode from 'vscode';
 import type { Bridge } from '../bridge';
@@ -131,10 +132,12 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Ask the bridge for a snapshot and show it, or say why there is none.
+   * Ask the bridge for a snapshot and show it, or say why there is none. Does nothing without
+   * a view or while another read is in flight. The snapshot's channel becomes the channel in view.
    *
    * @param interactive True when the person asked for it: a password prompt may open.
-   * @returns A promise that resolves when the view was told (never rejects).
+   * @returns A promise that resolves when the view was told or the read was skipped (never
+   *   rejects).
    */
   private async read(interactive: boolean): Promise<void> {
     const bridge = this.bridge();
@@ -163,7 +166,8 @@ export class ArcViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Send a line the person typed, show the answer, and read again.
+   * Send a line the person typed, show the answer, and read again (skipped while
+   * another read is in flight).
    *
    * @param channel The channel in view.
    * @param line The line.

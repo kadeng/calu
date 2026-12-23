@@ -1,12 +1,15 @@
-"""Run the small programs below and compare calls with independent static results.
+"""Run small checked-in programs and compare calls with independent static results.
 
-Each test creates a fresh temporary directory, starts a local ``codalu`` worker
-(from ``CODALU`` or ``target/release/codalu``), and executes the embedded
-Python (via ``exec()`` + ``sys.setprofile``), TypeScript (via ``node``), or
-Rust (compiled with ``rustc`` and run) fixture. Only these embedded fixture
-strings are executed; nothing from a checkout under analysis is imported, and
-no runtime trace is ever sent to the worker. Importing this module adds
-``lib/codalu/python`` to ``sys.path`` and reads ``CODALU``.
+The programs are the scenarios ``python/runtime_trace``,
+``python/runtime_generated_registry``, ``typescript/runtime_trace`` and
+``rust/runtime_trace`` below ``lib/codalu/test-scenarios``. Each test creates a
+fresh temporary directory, writes one program into it, starts a local
+``codalu`` worker (from ``CODALU`` or ``target/release/codalu``), and executes
+the Python (via ``exec()`` + ``sys.setprofile``), TypeScript (via ``node``), or
+Rust (compiled with ``rustc`` and run) program. No other project code is
+executed, and no runtime trace is ever sent to the worker. Importing this
+module adds ``lib/codalu/python`` to ``sys.path``, reads ``CODALU`` and loads
+the source of the three ``runtime_trace`` programs.
 """
 
 import json
@@ -38,7 +41,7 @@ RUST = load_scenario("rust/runtime_trace")["main.rs"]
 
 
 class TraceRecall(unittest.TestCase):
-    """Validate actual dispatch at a source line, before feeding back evidence."""
+    """Check that Codalu's static answers account for each observed call at its source line."""
 
     def setUp(self):
         """Start a read-only worker and create an empty directory for one program."""
@@ -46,7 +49,7 @@ class TraceRecall(unittest.TestCase):
         self.worker = self.enterContext(Worker(BINARY))
 
     def snapshot(self, name, body):
-        """Write the embedded fixture to this test's temporary directory and index it.
+        """Write one program to this test's temporary directory and index it.
 
         Args:
             name: Relative filename selecting the language.
@@ -64,7 +67,7 @@ class TraceRecall(unittest.TestCase):
         return result["view"]
 
     def test_python_calls(self):
-        """Trace the embedded Python program in this thread, including a lambda and with."""
+        """Trace the Python program in this thread, including a lambda and with."""
         view = self.snapshot("fixture.py", PYTHON)
         namespace = {}
         exec(compile(PYTHON, str(self.root / "fixture.py"), "exec"), namespace)
@@ -99,7 +102,7 @@ class TraceRecall(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable")
     def test_node_calls(self):
-        """Execute the TypeScript fixture in Node and check the six recorded calls."""
+        """Execute the TypeScript fixture in Node and check every call it prints."""
         node = shutil.which("node")
         if "--experimental-strip-types" not in subprocess.check_output(
             [node, "--help"], text=True, env={"PATH": os.defpath}, timeout=10

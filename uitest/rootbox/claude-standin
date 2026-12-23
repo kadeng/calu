@@ -3,6 +3,8 @@
 # nothing. One JSON document per start in /var/tmp/standin/<epoch>-<pid>.json:
 # uid, gid, groups, cwd, the arguments and the NAMES of its environment variables (plus HOME,
 # USER and PATH with their values, which are no secrets), and which of them are empty.
+# The arguments are joined with spaces, without their quotes and backslashes, and each line is
+# cut at 8000 characters.
 # /var/tmp/standin/hang (any content) makes it read its input until that closes instead of
 # ending at once, for a session that should stay in its start.
 out="/var/tmp/standin/$(date +%s%N)-$$.json"

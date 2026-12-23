@@ -112,9 +112,14 @@ export function previewLines(text: string, count: number, from: 'head' | 'tail')
 }
 
 /**
- * Describe a tool input in one line: the command of Bash, the file of an edit or read (or the
- * diff's path), else the description, pattern, query, URL, skill or prompt of the input, the
- * first question of `AskUserQuestion`, else the input as JSON.
+ * Describe a tool input in one line. The first of these that is there is taken:
+ *
+ *     1. the command (the `subject` of a "command" call), or the file of an edit or read
+ *     2. the input's `command`, the input's path, `diffPath`, `path`
+ *     3. `subject`
+ *     4. the description, pattern, query, URL, skill or prompt of the input
+ *     5. the first question of `AskUserQuestion`
+ *     6. the input as JSON, "" for an empty input
  *
  * @param tool The tool view.
  * @returns `text` for display and `isPath` true if the text is a file path (it is then cut in
@@ -158,7 +163,8 @@ const TODO_TOOLS = ['write_todos', 'TodoWrite'];
  * same input: `{todos: [{content, status}, ...]}`.
  *
  * @param tool The tool view.
- * @returns The steps in order; null for another tool, and for an input without steps.
+ * @returns The steps in order; null for another tool, for an input without steps, and
+ *   if any entry has no text as `content` or an unknown status.
  */
 export function todoSteps(tool: Pick<ToolView, 'name' | 'input'>): TodoStep[] | null {
   const listed = tool.input.todos;
@@ -209,8 +215,8 @@ export function splitByFiles(text: string, files: readonly { raw: string; path: 
  *
  * @param decision The decision a tool row shows ("PASS", "ALLOW", "DENY", "ESCALATE", or
  *   "UNJUDGED" from `shownDecision`), or `undefined` while the step is not checked.
- * @returns "pass" (a rule let it through), "unjudged" (nobody judged it: the level without
- *   checkers), "allow", "deny", "escalate" or "pending".
+ * @returns "pass" (no objection, from a rule or a checker), "unjudged" (nobody judged it: the
+ *   level without checkers), "allow", "deny", "escalate" or "pending".
  */
 export function decisionKind(decision: string | undefined): 'pass' | 'unjudged' | 'allow' | 'deny' | 'escalate' | 'pending' {
   const d = (decision ?? '').toUpperCase();
@@ -242,9 +248,10 @@ export function showsErrorChip(tool: Pick<ToolView, 'name' | 'toolKind' | 'check
 /**
  * Word the outcome of a turn for its separator line.
  *
- *     success                         -> "turn done"
+ *     success or "", no error         -> "turn done"
  *     interrupted                     -> "turn interrupted"
  *     any other subtype, or an error  -> "turn ended: <subtype, underscores as spaces>"
+ *                                        ("turn ended: error" for the subtype "")
  *
  * @param turn The turn item's `subtype` (of `turn.result`) and `isError`.
  * @returns The text.
@@ -274,7 +281,8 @@ export function turnCost(turn: { costUsd: number | null; costDelta?: number | nu
 }
 
 /**
- * Word the session line of the usage popover.
+ * Word the cost of a session and the model calls of its last turn in one line. Only the unit
+ * tests call this; the usage panel words its lines in `usagePanel.ts`.
  *
  *     (0.005, 2) -> "Cost $0.0050 (Claude Code, whole session) · last turn: 2 model calls"
  *     (null, 0)  -> "Cost unknown"
@@ -326,9 +334,10 @@ export type SessionMenuAction = 'new' | 'resume' | 'fork' | 'rename' | 'refresh'
  *     This workspace        (heading, if a session of the workspace runs)
  *       ● name              one row per running session, the attached one marked; the
  *         directory · started 5 min ago [· first 8 characters of the id, if another row has the same name]
- *     Other sessions        (heading, if sessions of other directories run)
- *       ...
- *     (note: "No session is running." / the list's error)
+ *     Other sessions        (heading, if sessions of other directories run; "Running sessions"
+ *       ...                  if none of the workspace runs)
+ *     (note: "No session is running." / "Loading the sessions…" before the first list / the
+ *      list's error)
  *     New session… · Resume a stored conversation… · Fork conversation · Rename session… ·
  *     Refresh · Detach
  *
@@ -426,6 +435,8 @@ export function sessionActionMessage(action: SessionMenuAction, attachedId: stri
  *   modifier of the state dot ("starting" while the bridge starts, "off" while it is not
  *   running, "detached", "lost", "reconnecting", or the session's phase). While a slow action changes the session
  *   (`sessionChangeBusy`), `dot` is "connecting" and `title` ends with the action's text.
+ *   While the bridge is not running, `label` is always "calu" and `title` names the bridge's
+ *   status.
  */
 export function sessionLabel(state: ViewState): { label: string; title: string; dot: string } {
   if (state.bridge.status !== 'running') {
@@ -541,7 +552,7 @@ export const TAB_FOLD_LIMIT = 6;
  *
  * @param tabs The result of `tabList` (Main first).
  * @param active Key of the visible tab.
- * @param limit Number of subagent tabs that never fold (default `TAB_FOLD_LIMIT`).
+ * @param limit Up to this number of subagent tabs nothing folds (default `TAB_FOLD_LIMIT`).
  * @returns `shown`: the tabs of the bar, in order; `folded`: the finished tabs of the menu, in
  *   order (empty while nothing folds).
  *
@@ -694,12 +705,13 @@ export function heldStripText(count: number, reasons: readonly string[]): { text
  * another step is open (`calu.escalations.EscalationDesk.hold`). The same rule as the
  * full-screen terminal client (`calu.tui.model.SessionModel.held`):
  *
- *     a call the session named as held (step.held) and that has no result       -> held
+ *     a call with a result, from the record, or itself waiting for a decision   -> not held
+ *     else a call the session named as held (step.held)                         -> held
  *     else, while an escalation that is no question is open:
- *       a call without check and result, not from the record, not itself waiting,
- *       no question of the agent, no launch whose subagent runs                  -> held
+ *       a call without check, no question of the agent, no launch whose
+ *       subagent runs                                                           -> held
  *
- * The second rule covers sessions that do not send `step.held`; a question of the agent holds
+ * The last rule covers sessions that do not send `step.held`; a question of the agent holds
  * nothing. A transcript of a session that ended (`transcriptEnded`) holds nothing either: its
  * steps will never run, so nothing waits for a decision.
  *
@@ -813,8 +825,9 @@ export interface SetupCard {
   /** True while the card stands for a request that runs (it shows a spinner). */
   busy: boolean;
   /**
-   * True for a card that is shown as one line with a "Dismiss" button: a hint that matters
-   * before the first session but not for the one that is attached and working.
+   * True for a card that is shown as one line, while a session is attached: a hint that
+   * matters before the first session but not for the one that is attached and working, with a
+   * "Dismiss" button, or the busy card (`busyCard`), without one.
    */
   compact: boolean;
   /** For a compact card: the few words shown in the line (`message` is the tooltip). */
@@ -1091,9 +1104,11 @@ export function usageMeter(usage: ViewState['usage'], working = false): UsageMet
 }
 
 /**
- * Describe one account limit for the usage popover.
+ * Describe one account limit in one line. Only the unit tests call this; the usage panel uses
+ * `usageLimitLine` of `usagePanel.ts`.
  *
- * @param limit A rate limit of `ViewState.usage.rateLimits`.
+ * @param limit A rate limit of `ViewState.usage.rateLimits`. A `utilization` up to 1 is read as
+ *   a share, a larger one as a percentage.
  * @returns e.g. "five hour: 63% used, allowed, resets 2026-12-07 14:30 UTC" (underscores in the
  *   type and status become spaces); parts that are unknown are left out, "no data" if none is known.
  */
@@ -1119,7 +1134,7 @@ export function rateLimitLine(limit: { type?: string; status?: string; utilizati
  * @param href The link's `href` attribute (untrusted).
  * @returns `openLink` for http(s) and relative links, including a source reference such as
  *   "hello.py:12" (the host opens a browser or a workspace file); `undefined` for an empty
- *   link, a fragment ("#…") and every other scheme.
+ *   link, a fragment ("#…"), a link that starts with "//" and every other scheme.
  */
 export function linkMessage(href: string | null | undefined): WebviewMessage | undefined {
   const target = (href ?? '').trim();

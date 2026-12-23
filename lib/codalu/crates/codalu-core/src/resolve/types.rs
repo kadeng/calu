@@ -216,12 +216,15 @@ pub(super) fn kept_callable_return(ty: &str) -> Option<Vec<&str>> {
 /// variadic tuples (`tuple[T, ...]`), mappings (`dict`/`Mapping`/`Map`/`Record`, selecting
 /// key at 0 when `!subscript` and value at 1 when `subscript`), and single-element
 /// containers (`list`, `Sequence`, `Set`, `Iterable`/`Iterator`/`Generator`, `Async*`,
-/// `Array`/`ReadonlyArray`, `Vec`, `Option`, `Result` — all selecting type argument 0).
-/// Splits the selected type argument on `|`.
+/// `Array`/`ReadonlyArray`, `Vec`, `Option` — all selecting type argument 0). `Result`
+/// selects type argument `index`, or 0 when `index` is `None`. Splits the selected type
+/// argument on `|`; the item of `T[]` and the positions of a fixed tuple with `index`
+/// `None` are returned as written, unions included.
 ///
 /// Args:
 /// - `ty`: Container type with already-resolved type arguments.
-/// - `index`: Fixed tuple position, or `None` to return every element position.
+/// - `index`: Position in a fixed tuple or type argument of `Result`. `None` returns every
+///   tuple position. Other containers ignore it.
 /// - `subscript`: For mappings, `true` selects the value type and `false` selects the key type.
 ///
 /// Returns:
@@ -518,14 +521,16 @@ impl<'a> Lookup<'a> {
     /// Calling a class (`called == true`) returns `[id]` (an instance). Referencing a Python
     /// class without calling it (`!called`) returns `[type[id]]` so class-object aliases
     /// (`cls = MyClass`, `CLASSES = [MyClass]`) stay distinct from instances (`x = MyClass()`).
-    /// Other non-getter units return `["?"]` when `!called` because referencing a function
-    /// does not invoke it. Recognizes `@contextlib.contextmanager` and
+    /// In TypeScript and Rust an uncalled class reference returns `[id]`, the same as an instance.
+    /// Units that are neither classes nor getters return `["?"]` when `!called` because
+    /// referencing a function does not invoke it. Recognizes `@contextlib.contextmanager` and
     /// `@contextlib.asynccontextmanager` (including alongside safe stacked decorators such as
     /// `@staticmethod`/`@classmethod`, wrapping the yielded type in `ContextManager`).
     /// When `u.overloads` is non-empty, resolves return types from the overload signatures
     /// (including `u` itself when `u.overload` is true for `.pyi` stub-only overloads).
     /// Records origins for unrecognized decorators, missing return annotations, and imprecise
-    /// (`Any`/`any`/`unknown`/`object`) returns.
+    /// (`Any`/`any`/`unknown`/`object`) returns. A recognized context-manager function records
+    /// no origin for a missing or imprecise return annotation.
     ///
     /// Args:
     /// - `id`: Qualified declaration ID.
@@ -623,7 +628,8 @@ impl<'a> Lookup<'a> {
     /// - `depth`: Current recursion depth, starting at 0.
     ///
     /// Returns:
-    /// Candidate types, possibly including `"?"` or `"?budget"`. An empty list literal yields `[]`.
+    /// Candidate types, possibly including `"?"` or `"?budget"`. An empty list literal
+    /// yields `["list[?]"]`.
     fn infer(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         if depth > 24 || self.remaining == 0 {
             return vec![BUDGET.into()];
@@ -666,11 +672,13 @@ impl<'a> Lookup<'a> {
     /// Handles `await` unwrapping (`Promise`/`Awaitable`/`Coroutine` last type arg), `super`,
     /// adapter projection suffixes (`#0`, `#iter`, `#aiter`), local bindings (with cycle
     /// detection, type-claim recording, and `=` deferred expressions in their original scope),
-    /// list literals, subscripts, stdlib special forms (`iter`/`aiter`, `contextlib.closing`/
-    /// `aclosing`, `copy.copy`/`deepcopy`, `typing.cast`), direct definitions, imported module
+    /// list literals, tuple literals (typed as one `list[item]` candidate per item type, without
+    /// positions; an empty one is `tuple[]`), subscripts, stdlib special forms
+    /// (`iter`/`aiter`, `contextlib.closing`/`aclosing`, `copy.copy`/`deepcopy`, `typing.cast`), direct definitions, imported module
     /// globals/class attributes, `__call__` on local callables, and dotted member/field lookup
     /// (with `typing.Self`, `ContextManager.__enter__`, `dict` views, and caller-scope
-    /// `type_bounds` substitution). Records `"missing callable declaration"` for unresolved calls.
+    /// `type_bounds` substitution). Records `"missing callable declaration"` for an unresolved call
+    /// without a receiver; an unresolved dotted call such as `lib.make()` does not record it.
     ///
     /// Args:
     /// - `f`: File containing the expression.
@@ -679,7 +687,8 @@ impl<'a> Lookup<'a> {
     /// - `depth`: Current recursion depth, starting at 0.
     ///
     /// Returns:
-    /// Candidate types, possibly including `"?"` or `"?budget"`. An empty list literal yields `[]`.
+    /// Candidate types, possibly including `"?"` or `"?budget"`. An empty list literal
+    /// yields `["list[?]"]`.
     fn infer_uncached(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         self.remaining -= 1;
         let raw = ungroup(expr.trim());
@@ -1165,10 +1174,16 @@ impl<'a> Lookup<'a> {
     /// Expands `|` and `Union[...]` into separate candidates, unwraps single-argument
     /// wrappers (`Optional`, `Annotated`, `Final`, `ClassVar`, `Required`, `NotRequired` —
     /// dropping `None` from `Optional[T]` since `dispatch` rules out `None` anyway), maps
-    /// `typeof X` to `type[X]` and `T[]` to `Array[T]`, drops type arguments on `Callable`
-    /// and indexed classes in `View::bases` (keeping only the base name), preserves arguments
-    /// on standard collections/managers, and expands local `type_bounds` and cross-file
-    /// `type_aliases`.
+    /// `typeof X` to `type[X]` and `T[]` to `Array[T]`, and drops type arguments on
+    /// indexed classes in `View::bases` (keeping only the base name).
+    /// A Python library `Callable[P, R]` becomes `Callable[R]` when every arm of `R` is `None`,
+    /// a built-in type or an indexed class; every other `Callable` keeps only its base name.
+    ///
+    /// Unless an indexed class has the name, `Readonly[T]` and `Partial[T]` become `T`,
+    /// `NonNullable[T]` becomes `T` without `null`, `undefined` and `None` (`"?"` when nothing
+    /// is left), and `Awaited[T]` becomes the last type argument of a `Promise`, `Awaitable` or
+    /// `Coroutine`, or `T` itself for other types. Preserves arguments on other generic types and
+    /// expands local `type_bounds` and cross-file `type_aliases`.
     ///
     /// Args:
     /// - `f`: File containing the annotation.

@@ -12,7 +12,12 @@ type Answer = (params: Record<string, unknown>) => unknown;
 /** An answer that ends the scripted bridge without a reply, as a crash of `calu ide` would. */
 const CRASH = Symbol('crash');
 
-/** A bridge that answers JSON-RPC requests from a table, over a `Launcher`. */
+/**
+ * A bridge that answers JSON-RPC requests from a table, over a `Launcher`, and records every
+ * request in `requests`. A method without an entry is answered with `{}`, where the real bridge
+ * answers with the error -32601. An answer that throws becomes an error reply with the error's
+ * `code` (-32000 without one). The answer `CRASH` ends the bridge without a reply.
+ */
 class ScriptedBridge implements Launcher {
   readonly requests: { method: string; params: Record<string, unknown> }[] = [];
   /** How often the bridge was started. */
@@ -81,6 +86,17 @@ interface Script {
   asked: string[];
 }
 
+/**
+ * Build the platform's dialogs from a script; nothing is shown.
+ *
+ * Confirmations, input boxes and pickers are answered from `script`; each input box removes the
+ * first entry of `script.inputs` and is cancelled when none is left. The questions, the titles of
+ * the input boxes, the notifications and the offered coding agents are appended to
+ * `script.asked`. No other call is recorded, `error`, `info` and `log` included.
+ *
+ * @param script The answers, and the list `asked` that this function's dialogs append to.
+ * @returns The user interface for `ChatHost` and its sessions.
+ */
 function fakeUi(script: Script): HostUi & SessionsUi {
   return {
     log: () => undefined,
@@ -126,7 +142,8 @@ const ATTACH = { session_id: 's1', events: [], complete: true };
  * its first requests to finish. The caller must call `host.dispose()`.
  *
  * @param answers Replaces or adds the scripted bridge's answers by method name.
- * @param script Replaces defaults of the scripted user interface (confirm, inputs).
+ * @param script Replaces or adds members of the scripted user interface (see `Script`). By
+ *   default every confirmation is accepted, and every input box and picker is cancelled.
  * @param remembered The session id the host remembered from an earlier run, if any.
  * @returns The bridge, core, view, host, user interface script and the ids the host stored.
  */

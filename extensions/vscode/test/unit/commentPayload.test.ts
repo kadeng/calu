@@ -1,3 +1,6 @@
+// The parameters of a comment on a selection (src/commentPayload.ts): the selected lines, the path
+// inside the workspace folder, the path and ref of a `git:` URI, and the `comment.add` params of a
+// file or diff comment.
 import { describe, expect, it } from 'vitest';
 import {
   buildCommentParams,

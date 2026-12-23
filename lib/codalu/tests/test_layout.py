@@ -607,7 +607,11 @@ class Layout(Scenario):
 
     @unittest.skipUnless(os.name == "posix", "POSIX inode and ctime metadata required")
     def test_unix_stamp_cache_hit_and_full_hash(self):
-        """Reuse stale-mtime stamps unless ctime changes or full_hash=True is requested."""
+        """A refresh notices an edit that keeps a file's length and old mtime, by its ctime.
+
+        A further refresh with ``full_hash=True`` gives the same view ID, because no file
+        changed. The test doesn't observe whether a refresh reuses a cached stamp.
+        """
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             a_py = root / "a.py"

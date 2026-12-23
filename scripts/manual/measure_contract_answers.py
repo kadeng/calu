@@ -1,13 +1,17 @@
 """Measure whether the honesty checker says correctly which contracts an edit changes.
 
-Every edit is judged by the honesty checker before it is written. For each unit the edit
-touches it also says whether the unit's contract changed, which decides whether the code that
-uses the unit is judged again:
+With `honesty.judging` "edits", the honesty checker judges every edit before it is written. (With
+the default, "units", the review judges it afterwards; this script does not measure that.) For
+each unit the edit touches the checker also says whether the unit's contract changed, which
+decides whether the code that uses the unit is judged again:
 
     said wrongly "changed"      needless reviews; the first real session of requirement 123
                                 judged 75 units because of one such answer
     said wrongly "unchanged"    a caller that may be wrong now is not looked at
     not said                    the next review asks
+
+If the checker says nothing about a unit whose signature or documentation the edit changes, that
+counts as the answer "changed", because calu then follows the unit by itself.
 
 This script puts the edits of `test-scenarios/honesty/contract_answers/cases.yaml` to the
 checker with the shipped instructions, in Python, TypeScript and Rust, and counts the three.
@@ -56,7 +60,9 @@ async def answer(case: dict[str, Any], file: str, checker: Checker, project: Pat
         project: An empty directory.
 
     Returns:
-        One of `RIGHT`, `NEEDLESS`, `MISSED` and `OPEN`.
+        One of `RIGHT`, `NEEDLESS`, `MISSED` and `OPEN`. If the checker does not name the unit,
+        the result is `OPEN` when the edit leaves the unit's signature and documentation as they
+        are; otherwise the silence counts as the answer "changed".
 
     Raises:
         AssertionError: The edit does not apply, or codalu does not name the unit.

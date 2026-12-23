@@ -47,6 +47,8 @@ TEST_SERVER = "postgresql://calu_owner:calu-dev@127.0.0.1:55432/calu"
 async def converse(db: Db, wanted: SessionRequest, name: str) -> tuple[str, str, str]:
     """Ask the server for a session, wait for the answer to its prompt, and shut it down.
 
+    Side effects: files the request, stores a client token for the session and prints the answer.
+
     Args:
         db: The requester's connection.
         wanted: The request; it has a prompt.
@@ -54,6 +56,12 @@ async def converse(db: Db, wanted: SessionRequest, name: str) -> tuple[str, str,
 
     Returns:
         Claude's answer, the Claude session id and the session's address.
+
+    Raises:
+        SystemExit: The server answered that it did not start the session.
+        calu.session_requests.NoServer: No server took the request in time.
+        TimeoutError: The server did not finish the request in time, or the turn did not end
+            within 180 s.
     """
     done = await session_requests.wait_for(db, await session_requests.file(db, wanted))
     if done.state != "started" or done.session_id is None:

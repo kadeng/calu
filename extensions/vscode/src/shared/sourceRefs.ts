@@ -7,10 +7,12 @@
  *     "see src/app.py:12 and docs/x.md"  ──findSourceRefs()──►  [{path: "src/app.py", line: 12},
  *                                                                {path: "docs/x.md"}]
  *
- * A reference must end in one of `SOURCE_EXTENSIONS`. It must not be part of a URL or of a
- * longer word, and it must not be absolute (`/etc/x.conf` and `C:\x.py` are left alone).
+ * A reference must end in one of `SOURCE_EXTENSIONS`, and it must not be absolute
+ * (`/etc/x.conf` and `C:\x.py` are left alone). The usual URLs and longer words are left alone
+ * too; `SOURCE_REF` names the exceptions.
  * Whether the file exists is decided when the link is clicked. The host opens only files
- * inside the workspace folder. The JetBrains plugin uses the same pattern (`logic/Markdown.kt`).
+ * inside the workspace folder. The JetBrains plugin uses the same pattern (`logic/Markdown.kt`),
+ * except that its match also includes the end of a line range (`src/app.py#L1-L3`).
  */
 
 /** File extensions that make a path a source reference (code, configuration and text files). */
@@ -26,8 +28,9 @@ export const SOURCE_EXTENSIONS = [
 /**
  * The pattern matches one reference. Group 1 is the path, group 2 the line (or undefined).
  * The path is not preceded by a word character, `.`, `/`, `\`, `:`, `@` or `-`. That rules
- * out URLs, absolute paths and e-mail addresses. After the reference, no word character, `/`
- * or `\` may follow.
+ * out absolute paths, e-mail addresses and the usual URLs, but not a path after another
+ * character of a URL (`src/app.py` in `https://x.org/?file=src/app.py`). After the reference,
+ * no word character, `/` or `\` may follow. A `.` may, so `foo.md` matches in `foo.md.bak`.
  */
 export const SOURCE_REF = new RegExp(
   String.raw`(?<![\w./\\:@-])((?:\.{1,2}/)?(?:[\w.-]+/)*[\w-][\w.-]*\.(?:` +

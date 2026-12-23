@@ -6,7 +6,7 @@
  *     ide.models.presets ──groupPresets──────► preset cards by provider
  *                        ──selectedPresetId──► which card is marked (all roles equal its model)
  *     ide.status + problems ──setupRows──────► rows of the Setup card with fix buttons
- *     honesty.mode description ──modeSentences──► one sentence per mode
+ *     honesty.mode description ──modeSentences──► the text of each mode that has one
  *     search text ──highlightRanges(text)────► [start, end) ranges to mark in a label
  *
  *     user edit ──PendingEdits.begin──► optimistic value shown ──┬─ saved ──► settle(value)
@@ -222,7 +222,7 @@ export function effectiveSearch(search: string, onlyModified: boolean): string {
 }
 
 /**
- * Tell whether a card (Setup, Models, Checkers, Honesty) stays visible during a search.
+ * Tell whether a card of the settings dialog (e.g. Setup or Models) stays visible during a search.
  *
  * @param keywords Words that describe the card, e.g. "models presets anthropic bedrock".
  * @param search The effective search text (see `effectiveSearch`).
@@ -442,15 +442,17 @@ export const HONESTY_LINKS = [
 /**
  * Split the description of a choice setting into one text per choice.
  *
- * The description of `honesty.mode` has the form "`off`: text. `track`: text. `enforce`: text.
- * Default `off`." (with or without the backticks).
+ * The description of `honesty.mode` has the form "Introduction. `track`: text.
+ * `enforce-commit`: text. `enforce`: text. Closing remark." (with or without the backticks).
+ * The introduction is dropped; it alone describes `off`, which has no marker. The closing
+ * remark becomes part of the last choice's text.
  *
  * @param description The setting's description.
  * @param choices The allowed values, e.g. `["off", "track", "enforce-commit", "enforce"]`.
  * @returns For each choice whose marker "<choice>:" occurs in the description (at the start or
- *   after white space, optionally in backticks): the text up to the next choice's marker,
- *   without backticks and without a trailing "Default <value>." sentence. Choices without a
- *   marker are absent from the result.
+ *   after white space, optionally in backticks): the text up to the next choice's marker or
+ *   the end of the description, on one line, without backticks and without a trailing
+ *   "Default <value>." sentence. Choices without a marker are absent from the result.
  *
  * @example modeSentences("`a`: first. `b`: second. Default `a`.", ["a", "b"]) // {a: "first.", b: "second."}
  */
@@ -495,8 +497,9 @@ export interface RowState {
  *     settle(key, stateFromHost)            open -= 1; confirmed = stateFromHost
  *     fail(key)                             open -= 1; returns confirmed when open reaches 0
  *
- * Invariant: `isPending(key)` is true exactly while more `begin` than `settle` + `fail` calls
- * were made for the key.
+ * A `settle` or `fail` for a key without an open edit changes nothing. `clear()` forgets all
+ * open edits. Invariant: `isPending(key)` is true exactly while more `begin` than `settle` +
+ * `fail` calls were counted for the key since the last `clear()`.
  */
 export class PendingEdits {
   private readonly entries = new Map<string, { open: number; confirmed: RowState; optimistic: RowState }>();
@@ -567,7 +570,8 @@ export class PendingEdits {
    * Tell whether an edit of a key is open.
    *
    * @param key The setting.
-   * @returns True while a `begin` of the key has no `settle` or `fail` yet.
+   * @returns True while a `begin` of the key since the last `clear` has no `settle` or `fail`
+   *   yet.
    */
   isPending(key: string): boolean {
     return this.entries.has(key);

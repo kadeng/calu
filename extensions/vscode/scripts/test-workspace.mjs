@@ -2,9 +2,14 @@
 // .vscode-test.mjs read them).
 //
 // Environment variables (all optional):
-//   CALU_TEST_WORKSPACE  the workspace VSCode opens (default <tmpdir>/calu-vscode-test/ws);
+//   CALU_TEST_ROOT       the directory of everything the tests create except VSCode's user data
+//                        (default <tmpdir>/calu-vscode-test); prepare-test-workspace.mjs
+//                        deletes it with everything in it and creates it again
+//   CALU_TEST_WORKSPACE  the workspace VSCode opens (default CALU_TEST_ROOT/ws). It has to be a
+//                        direct child of CALU_TEST_ROOT: it is deleted only as part of that
+//                        directory, and the tests read test-config.json from its parent
+//   CALU_TEST_USER_DATA  VSCode's user-data directory (default <tmpdir>/calu-vsc-ud); also
 //                        deleted and created again by prepare-test-workspace.mjs
-//   CALU_TEST_ROOT       the directory of everything the tests create (default <tmpdir>/calu-vscode-test)
 //   CALU_TEST_CALU       JSON array: the command that runs calu (default: `uv run --project
 //                        <repository> --frozen calu`); prepare-test-workspace.mjs wraps it so
 //                        that calu sees only directories below CALU_TEST_ROOT
@@ -21,10 +26,10 @@ export const extensionDir = resolve(dirname(fileURLToPath(import.meta.url)), '..
 /** Root of the repository. */
 export const repoRoot = resolve(extensionDir, '..', '..');
 
-/** Directory of everything the tests create. */
+/** Directory of everything the tests create except `testUserDataDir`; deleted by each preparation. */
 export const testRoot = process.env.CALU_TEST_ROOT ?? join(tmpdir(), 'calu-vscode-test');
 
-/** The workspace VSCode opens. */
+/** The workspace VSCode opens; a direct child of `testRoot`. */
 export const testWorkspace = process.env.CALU_TEST_WORKSPACE ?? join(testRoot, 'ws');
 
 /**

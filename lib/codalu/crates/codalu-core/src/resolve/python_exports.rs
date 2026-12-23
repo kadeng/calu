@@ -20,7 +20,8 @@ use std::borrow::Cow;
 pub(super) struct PythonNames {
     /// Exported spelling or alias basename to the candidate [`PythonExport`] metadata entries.
     names: Map<String, Vec<PythonExport>>,
-    /// Unscoped qualified alias paths (e.g. `ext.exported_name`) targeting this native export.
+    /// Qualified alias paths (e.g. `ext.exported_name`) that expand to this target, each both
+    /// with and without its project prefix.
     aliased_qualified: Set<String>,
     /// Python class names exported by this target or its owning `#[pyclass]`.
     class_names: Set<String>,
@@ -112,7 +113,8 @@ impl View {
     /// - `other`: Companion snapshot of the same checkout (or `self` for a single-view query).
     ///
     /// Returns:
-    /// [`PythonNames`] for Python and config files, or empty when `id` has no Python export.
+    /// [`PythonNames`] for Python and config files. Its spellings and class names are empty
+    /// when `id` has no Python export in either view.
     pub(super) fn python_names(&self, id: &str, other: &Self) -> PythonNames {
         let mut result = PythonNames::default();
         let mut add = |export: PythonExport| {
@@ -213,8 +215,9 @@ impl PythonNames {
     ///
     /// Operation filtering:
     /// - `Text`, `Lookup`, and `NameInText` pass through for any export operation.
-    /// - `Class` and `Constructor` map `Call` to [`SiteKind::Construct`]; `Constructor` ignores
-    ///   non-call sites because merely referencing a class name does not invoke `#[new]`.
+    /// - `Class` and `Constructor` map `Call` to [`SiteKind::Construct`]. `Constructor` also maps
+    ///   `Reference` to [`SiteKind::Select`], because a class that is only named does not invoke
+    ///   `#[new]` there, and ignores the remaining kinds.
     /// - `Getter` matches only `Read`; `Setter` matches only `Write`.
     /// - `Class` and `Callable` ignore `Write` and `Delete`; `Alias` maps to `Import` and
     ///   `Receiver` maps to `Reference`.

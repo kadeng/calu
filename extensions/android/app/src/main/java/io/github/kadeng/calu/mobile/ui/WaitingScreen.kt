@@ -41,7 +41,9 @@ import io.github.kadeng.calu.mobile.herd.Escalation
 
 /**
  * The steps that wait for a decision: the list, and the decision view of the one that was
- * tapped. A step that stops waiting while its view is open closes the view.
+ * tapped. A step that stops waiting while its view is open closes the view. A decision closes
+ * it at once, without waiting for the outcome of the request; if the request fails, the note
+ * is lost.
  *
  * @param state The app's state.
  * @param now Milliseconds since the epoch, for the ages.

@@ -308,7 +308,7 @@ internal fun styled(text: String, codeBackground: Color, linkColor: Color): Anno
  *
  * @param markdown The text.
  * @param modifier For the column of blocks.
- * @param body The style of paragraphs, list items and quotes.
+ * @param body The style of paragraphs, list items, quotes and the cells of tables.
  */
 @Composable
 fun Markdown(markdown: String, modifier: Modifier = Modifier, body: TextStyle = MaterialTheme.typography.bodyMedium) {

@@ -1,8 +1,9 @@
 """Compare Python call sites to PyO3 declarations without compiling an extension.
 
 Each pair runs with an overlay, a disk update, two cold views and a restart.
-The fixtures deliberately omit runtime registration. The names give candidates
-only, even when there is exactly one definition with this spelling.
+Most fixtures deliberately omit the runtime registration; those of the two tests
+with `pymodule` in their name have a `#[pymodule]`. The names give candidates only,
+even when there is exactly one definition with this spelling.
 """
 
 from scenario import Scenario

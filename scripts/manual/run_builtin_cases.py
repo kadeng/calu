@@ -1,4 +1,7 @@
-"""Run the whole built-in evaluation set against a real checker model, all four checkers.
+"""Run the built-in evaluation cases of four checkers against a real checker model.
+
+The four are the command, edit, changeset and subagent checkers. The cases of the honesty checker
+and of the honesty review are not run, but the number of cases printed first counts them.
 
 What `calu evals` does, without a database: it reads the instructions from
 `src/calu/defaults/checkers/` and the cases from `src/calu/defaults/evals/`, so it measures what

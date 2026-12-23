@@ -24,7 +24,9 @@
  *
  * The decisions of the password flow are in `shared/unlock.ts`; this file connects them to the
  * prompt and the password store (`PasswordDeps`). A password goes from the prompt or the store to
- * `ide.unlock` only: it is never logged, never put into an event and never kept in a field.
+ * `ide.unlock`. The first entered password that a bridge accepts also goes to
+ * `PasswordDeps.store` if `PasswordDeps.offerRemember` agrees. This file never logs a password,
+ * never puts it into an event and never keeps it in a field.
  *
  * No `vscode` and no Node.js import: the module runs in the extension host and in a browser.
  */
@@ -164,7 +166,7 @@ export interface Launcher {
 export interface BridgeLog {
   /** Append a line to the log. */
   line(text: string): void;
-  /** Append text as it came (the bridge's stderr). */
+  /** Append text as it came. `BridgeCore` does not call it; a launcher handles the bridge's stderr. */
   append(text: string): void;
   /** Show a warning to the user (a protocol version mismatch). */
   warn(text: string): void;
@@ -200,7 +202,10 @@ export interface BridgeStatusEvent {
   version?: string;
 }
 
-/** The bridge client. Create one per window or browser tab. */
+/**
+ * The client of one bridge. Create one per root folder of a VSCode window (`paneGroup.ts`) or
+ * one per browser tab.
+ */
 export class BridgeCore {
   private readonly notificationEmitter = new Emitter<RpcEvent>();
   private readonly statusEmitter = new Emitter<BridgeStatusEvent>();
@@ -228,7 +233,8 @@ export class BridgeCore {
   readonly onPasswordCheck: Listen<boolean> = this.passwordCheckEmitter.event;
 
   /**
-   * @param log Where lifecycle messages and the bridge's stderr go.
+   * @param log Where lifecycle messages, protocol errors, failures of the password flow and the
+   *   version warning go. The bridge's stderr does not come here.
    * @param client The client name sent in `ide.initialize` ("vscode", "web").
    * @param clientVersion Version string sent in `ide.initialize`.
    * @param launcher Opens the connection to the bridge.
@@ -277,8 +283,9 @@ export class BridgeCore {
    * Postcondition on success: `status === "running"` and `initializeResult` is set.
    *
    * @returns The `ide.initialize` result.
-   * @throws (rejects) Error if the launcher fails (`status` "missing" or "error") or
-   *   `ide.initialize` fails (`status` "error"). The message is on `onStatus` and in the log.
+   * @throws (rejects) Error if the launcher fails (`status` "missing" or "error"),
+   *   `ide.initialize` fails, or the bridge ends before the start is finished (both `status`
+   *   "error"). The message is on `onStatus` and in the log.
    */
   ensureStarted(): Promise<IdeInitializeResult> {
     if (this.running && this.initializeResult && this.currentStatus === 'running') {
@@ -355,8 +362,9 @@ export class BridgeCore {
    * Starts the bridge if it does not run. Joins a prompt that is already open. Asks nothing if
    * a login is held.
    *
-   * @returns True if the bridge holds a login afterwards, false after a cancel or after too
-   *   many wrong passwords.
+   * @returns True if the bridge holds a login afterwards. False after a cancel, after too many
+   *   wrong passwords, or if the prompt or `ide.unlock` failed for another reason (for example,
+   *   the bridge ended); such an error is only logged.
    * @throws (rejects) Like `ensureStarted` if the bridge cannot be started.
    */
   async unlock(): Promise<boolean> {

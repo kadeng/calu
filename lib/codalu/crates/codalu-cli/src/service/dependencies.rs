@@ -339,8 +339,10 @@ fn follow_symbol(
 /// as a base class, parameter/return type, or alias RHS) and enqueue its target.
 ///
 /// If the leading segment is imported in `file.facts.imports`, resolves it and
-/// queues the full target via [`request_target`]; if it is a bare local name
-/// defined in the same module, queues `(file.module, head)` in `pending_symbols`.
+/// queues the full target via [`request_target`]. Any other bare name is queued
+/// as `(file.module, head)` in `pending_symbols` without checking that the module
+/// defines it; [`follow_symbol`] looks it up later. A dotted reference whose
+/// leading segment is not imported is ignored.
 ///
 /// Args:
 /// - `path`: Synthetic `@deps/` path of the file containing `reference`.

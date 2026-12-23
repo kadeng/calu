@@ -187,8 +187,9 @@ export interface QuestionView {
  * An escalated tool call.
  *
  * `key` is the map key in `ViewState.escalations` and is unique within the state;
- * `escalationId` is calu's id. `status` is "open" until `escalation.resolved` arrives; a closed
- * escalation is never reopened.
+ * `escalationId` is calu's id. `status` is "open" until `escalation.resolved` arrives. It becomes
+ * "cancelled" without that event when the session stops, fails or is detached, or when an attach
+ * finds that the session no longer lists the escalation. A closed escalation is never reopened.
  */
 export interface EscalationView {
   key: string;
@@ -218,7 +219,10 @@ export interface EscalationView {
   suggestedRule?: string;
   /** "answered": closed by the user's answer to the agent's questions. */
   status: 'open' | 'allow' | 'deny' | 'cancelled' | 'answered';
-  /** True after the user decided, until `escalation.resolved` or `ui.decisionFailed`. */
+  /**
+   * True after the user decided, until `escalation.resolved` or `ui.decisionFailed`, or until the
+   * card is cancelled or the bridge or the connection to the session is lost.
+   */
   pending?: boolean;
   /** The answer text the user sent for the questions (kept after the card closed). */
   answer?: string;
@@ -441,7 +445,10 @@ export interface SetupHint {
 export interface UsageView {
   /** One entry per limit Claude Code reported (the newest state of each). */
   rateLimits: RateLimit[];
-  /** Cost of the last finished turn's session total, as `turn.result` reported it. */
+  /**
+   * The session's total cost so far, as the newest `turn.result`, answer of `usage.get` or answer
+   * of the usage panel gave it; `null` until one did.
+   */
   costUsd: number | null;
   numTurns: number;
   /** Context window of the main agent (from `usage.get`); `null` until asked. */
@@ -493,12 +500,14 @@ export interface ViewState {
    */
   link: { status: LinkStatus; message?: string; cause?: LostCause };
   /**
-   * The attached session. All `null`/"stopped" while `link.status` is "detached"; after a
-   * detach the transcript of the last session stays visible until the next attach.
+   * The attached session, or what is still known of the last one. Before the first attach it is
+   * `noSession()`; after `ui.detached` too, but with the `workspace` kept. When the bridge stops,
+   * only `state` changes, to "stopped". For a lost link see `ui.link` in `ViewEvent`. The
+   * transcript of the last session stays visible until the next attach.
    */
   session: {
     state: SessionStateName;
-    /** calu's session id; `null` if none is attached. */
+    /** calu's session id; it stays after a lost link or a stopped bridge. `null` if there is none. */
     sessionId: string | null;
     claudeSessionId: string | null;
     /** The directory the session works in. */
@@ -510,7 +519,7 @@ export interface ViewState {
     effort: string | null;
     /** How much Claude reports (`claude.report_verbosity`); it follows a change during a run. */
     reportVerbosity: string;
-    /** Background tasks still running at the end of the last turn. */
+    /** Background tasks still running at the end of the last turn; 0 from an attach to the next `turn.result`. */
     backgroundTasks: number;
     /** The coding agent the session runs. */
     agent: AgentView;
@@ -518,7 +527,10 @@ export interface ViewState {
   /** The running sessions of this machine (for the dropdown), sessions of the workspace first. */
   sessions: {
     list: SessionEntry[];
-    /** Id of the attached session; `null` if none. Equal to `session.sessionId`. */
+    /**
+     * Id of the attached session, equal to `session.sessionId`; `null` if none is attached, also
+     * after a lost link or a stopped bridge, when `session.sessionId` keeps the last id.
+     */
     attachedId: string | null;
     /** Why the list could not be loaded; `undefined` if it could. */
     error?: string;
@@ -589,7 +601,8 @@ export interface ViewState {
   /**
    * Request to show a tab: set when an escalation arrives, so the view can switch to the tab
    * that contains the card. `seq` increases with every request; a view switches tabs only for a
-   * `seq` it has not handled yet. The replay at attach keeps the previous value.
+   * `seq` it has not handled yet. An attach requests the tab of the first open escalation;
+   * without one it keeps the previous value.
    */
   focus: { tab: AgentKey; seq: number } | null;
   /** Chat messages sent but not taken in by Claude yet (`chat.queue`), oldest first. */
@@ -650,6 +663,8 @@ export interface ViewState {
  *   session; the recorded turns that the replay does not cover are put above the transcript
  *   (see `applyHistory`);
  * - `ui.honestyStored` `{mode}`: `honesty.mode` as calu's settings store it (`null` = unknown);
+ * - `ui.reviewAsked` `{asked: boolean}`: the user asked for an honesty review / that request
+ *   returned (`ViewState.reviewAsked`);
  * - `ui.checkHumanEdits` `{value}`: `honesty.check_human_edits` as calu's settings store it (`null` = unknown);
  * - `ui.starting` `{title, slow}` or `{}`: a session request waits for the server / is over;
  * - `ui.busy` `{id, text}` or `{id}`: a slow action of the host (`BUSY_IDS`) runs with that
@@ -792,7 +807,8 @@ function agentOf(snapshot: Record<string, unknown>): AgentView {
 /**
  * Return the session part of the state while no session is attached.
  *
- * @returns State "stopped" and every other field `null` or 0.
+ * @returns State "stopped", `reportVerbosity` "default", `agent` `CLAUDE_AGENT`,
+ *   `backgroundTasks` 0 and every other field `null`.
  */
 function noSession(): ViewState['session'] {
   return {
@@ -904,14 +920,15 @@ export function truncate(text: string, limit = MAX_STORED_TEXT): string {
  * `truncate`. Inputs that are not objects, arrays included, become `{}`.
  *
  * @param input The tool input from calu.
- * @returns A new object of the same shape with bounded strings.
+ * @returns A new object of the same shape with bounded strings, except that a value other than a
+ *   string nested deeper than 20 levels becomes "…".
  */
 export function boundInput(input: unknown): Record<string, unknown> {
   /**
    * Recursively copy a JSON value with bounded strings.
    *
    * @param v Any JSON value.
-   * @param depth Nesting depth (values deeper than 20 levels become "…").
+   * @param depth Nesting depth (below 20 levels, every value other than a string becomes "…").
    * @returns The bounded copy.
    */
   const bound = (v: unknown, depth: number): unknown => {
@@ -1036,8 +1053,9 @@ function isAnswerNote(note: string): boolean {
  * @param choices Per question (same index) the chosen option labels and/or a free text; a
  *   missing entry counts as no answer.
  * @returns For one question the answer alone; for several, one line "<header or question>:
- *   <answer>" per question. Chosen labels are joined with ", "; a free text is appended after
- *   them. "" if nothing was chosen or written.
+ *   <answer>" per question, with "(no answer)" for a question without one. Chosen labels are
+ *   joined with ", "; a free text is appended after them. "" if nothing was chosen or written
+ *   for any question.
  *
  * @example formatAnswer([{question: "Which?", ...}], [{labels: ["A", "B"], text: ""}]) === "A, B"
  */
@@ -1743,8 +1761,11 @@ function addEscalation(state: ViewState, e: EscalationRequest, focus: boolean): 
 /**
  * Apply one event to the view state.
  *
- * Unknown methods and events with missing required fields leave the state unchanged. The input
- * state is not modified. A session event with a higher `seq` than `lastSeq` sets `lastSeq` to it.
+ * Unknown methods leave the state unchanged. An event with a missing or malformed member is
+ * ignored or read with a default: without `escalation_id` an `escalation.request` changes
+ * nothing, but `auto_escalate.changed` without `settings` switches all four flags off, and
+ * `bridge.status` without a `status` counts as a bridge that does not run.
+ * The input state is not modified. A session event with a higher `seq` than `lastSeq` sets `lastSeq` to it.
  * For any JSON value as `event.params` the function returns a state; it is designed not to throw (malformed values are converted or ignored), and unit tests cover
  * malformed input, but it relies on the invariants of `state` that it creates itself.
  *
@@ -2077,8 +2098,9 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       return launched ? recordAgentResult(next, e.tool_use_id, content, Boolean(e.is_error)) : next;
     }
     case 'step.held': {
-      // The session holds a step back while a decision about another one is open, and says
-      // so when the hold begins and when it ends (agent/records/PLAN.md D237 (6)).
+      // The session holds a step back while a decision about another one is open, while the user
+      // paused the session or while a spectator holds it, and says so when the hold begins and
+      // when it ends (agent/records/PLAN.md D237 (6)).
       const e = p as unknown as StepHeld;
       if (!str(e.tool_use_id)) return state;
       if (e.held === true) {
@@ -2359,15 +2381,17 @@ function pauseOf(p: Record<string, unknown>): ViewState['pause'] {
  *        a restart of the bridge. The transcript then stays and the events continue it
  *     2. replay `events` (the recorded events of the session, oldest first)  -> transcript
  *     3. apply `snapshot` (authoritative for what is true now):
- *          session state, model, effort, agents, queue, auto-escalation, permission mode,
- *          honesty, limits;
+ *          session state, workspace, project, model, effort, reporting level, coding agent,
+ *          subagents, queue, auto-escalation, permission mode, pause, status bar, honesty,
+ *          the conversation's own settings, limits;
  *          escalations: one that the replay left open but the snapshot does not list is
  *          closed as "cancelled"; one that the snapshot lists but the replay did not produce
  *          is added
  *
  * Postconditions: `link.status` is "attached"; `session.sessionId` and `sessions.attachedId`
  * are `session_id`; exactly the snapshot's escalations are open; nothing is streaming;
- * `serverHelp` is cleared; `focus` is the value before the call, or a request for the tab of
+ * `serverHelp` and `starting` are cleared; `session.backgroundTasks` is 0, whatever the replayed
+ * turns said; `focus` is the value before the call, or a request for the tab of
  * the first open escalation if there is one.
  *
  * @param state The current state (not modified).

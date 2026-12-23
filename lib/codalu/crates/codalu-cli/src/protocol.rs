@@ -146,7 +146,7 @@ enum Command {
         source_roots: Option<Vec<String>>,
         /// Standalone checkout-relative import roots whose files are classified as tests. Cannot be combined with `projects`.
         test_roots: Option<Vec<String>>,
-        /// Checkout-relative files or directory trees excluded from both disk scans and overlays. Exclusions take precedence over `analysis` and `projects`.
+        /// Checkout-relative files, directory trees or glob patterns (`*`, `?`, `**`; a pattern of one segment matches at any depth) excluded from both disk scans and overlays. Exclusions take precedence over `analysis` and `projects`.
         exclude: Option<Vec<String>>,
         /// How configuration files (YAML, JSON, XML) are matched for code references. Defaults to `"lookups"`; source-code sites are unaffected.
         config_names: Option<ConfigNames>,
@@ -335,12 +335,15 @@ pub fn validate(request: &Value) -> Result<(), String> {
 /// `codalu query` accepts a single JSON object combining `open` options, optional
 /// `view` overlay options (`files`, `full_hash`), and the target query method's
 /// own parameters. This partitions keys into the `open`, optional `view`, and
-/// final query parameter objects, attaches `old` only for two-view-capable query
-/// methods (`impact` and `changes`) when an overlay is present, and validates each
-/// step through [`validate`].
+/// final query parameter objects and validates each step through [`validate`].
+///
+/// Validation uses copies with empty placeholder handles: `base` for the `view`
+/// step, `old` and `new` for `changes`, and `view` for every other query method,
+/// plus `old` for `impact` when `files` is given and not null. The returned
+/// objects do not contain these placeholders.
 ///
 /// Args:
-/// - `method`: CLI query method name (excluding `open`, `view`, and `release`).
+/// - `method`: CLI query method name (excluding `open`, `view`, `release`, and `parse`).
 /// - `root`: Checkout root path passed on the command line.
 /// - `params`: Parsed `JSON_PARAMS` object supplied on the command line.
 ///

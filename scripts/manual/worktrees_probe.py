@@ -15,7 +15,11 @@ $CALU_WTL_PROBE_DIR/<pid>.jsonl (only if that directory exists):
 The records hold command text and file paths of the session. `worktrees_l.sh collect` copies
 them to /share/worktrees-l/ with the rest of the evidence.
 
-It changes no return value and swallows its own errors.
+It changes no return value and swallows its own errors. If a function cannot be wrapped, it
+writes a record of the kind `probe-error` with the module's name and the error.
+
+Importing this module puts a finder first in `sys.meta_path` (`_Finder`), which wraps the
+functions when their modules are imported.
 """
 
 import importlib.abc
@@ -119,6 +123,11 @@ _PATCHES = {
 
 
 class _Loader(importlib.abc.Loader):
+    """Runs a module with its own loader and then applies the module's patch from `_PATCHES`.
+
+    A patch that fails is logged as `probe-error`; the module stays imported.
+    """
+
     def __init__(self, inner, name):
         self.inner, self.name = inner, name
 
@@ -134,6 +143,11 @@ class _Loader(importlib.abc.Loader):
 
 
 class _Finder(importlib.abc.MetaPathFinder):
+    """Finds the modules of `_PATCHES` through the other finders and wraps their loader.
+
+    For every other module it returns None, so the import goes on as without the probe.
+    """
+
     def find_spec(self, name, path, target=None):
         if name not in _PATCHES:
             return None

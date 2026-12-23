@@ -108,6 +108,11 @@ class ScreensTest {
     private fun ComposeContentTestRule.awaitGone(tag: String) =
         waitUntil(5_000) { onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
 
+    /**
+     * The public key is on the screen, and the copy button puts it on the device's clipboard.
+     * The test replaces the clipboard's content and reads it back. If the clipboard holds
+     * another text than the key, the failure message shows that text.
+     */
     @Test
     fun thePublicKeyIsShownAndCopied() {
         val controller = show()
@@ -339,7 +344,10 @@ class ScreensTest {
         compose.onAllNodesWithTag(Tags.HISTORY).assertCountEquals(0)
     }
 
-    /** The events of a short conversation: a request, an edit the checkers allowed, and the answer. */
+    /**
+     * Add the running session "a", named "release", to the server's list, and record the events
+     * of a short conversation: a request, an edit the checkers allowed, and the answer.
+     */
     private fun FakeHerd.holdsAnEdit() {
         allSessions.add(session("a", name = "release"))
         chat.recorded += listOf(

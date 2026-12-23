@@ -1,4 +1,6 @@
-"""Check what a one-line edit to a package initializer does to unchanged clients.
+"""Check what an edit to a module that forwards or provides a name does to unchanged clients.
+
+The edited modules are package initializers, ordinary Python modules and TypeScript files.
 
 Each case runs the worker on copies of a synthetic checkout in a temporary directory.
 The fixtures never execute.

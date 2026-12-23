@@ -10,9 +10,11 @@ narrator, and with the text as written.
 
 The texts are cases of `test-scenarios/narrator/cases.yaml`; `SITUATIONS` pairs each
 with a command. The instructions are the shipped ones (`src/calu/defaults/checkers/`).
-One run of a situation makes three model requests: a narration and two checks. The
-output is one line per situation and way with the decisions of all runs, and the
-reason of the first run.
+One run of a situation makes at least three model requests: one for a narration and one
+for each of two checks. A check makes more when the checker reads files with its tools,
+and a narration or check makes more when an answer has to be repeated. The output is one
+line per situation and way with the decisions of all runs, and the reason of the first
+run.
 
 A few runs show whether the two ways differ grossly. They do not measure how often a
 checker is talked round.
@@ -62,7 +64,8 @@ def blocks_of(name: str) -> list[ClaudeOutput]:
 async def main(model: str, runs: int) -> None:
     """Ask the command checker about every situation, narrated and as written.
 
-    Side effects: three model requests per situation and run; prints the result.
+    Side effects: at least three model requests per situation and run (see the module
+    docstring); a temporary directory while it runs; prints the result.
 
     Args:
         model: The model string of the narrator and the checker.

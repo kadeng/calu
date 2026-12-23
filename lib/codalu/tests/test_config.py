@@ -1,7 +1,9 @@
 """Check name and path prefiltering in YAML, JSON and XML client files.
 
-Only the worker reads these fixtures. None of their paths should cause a
-second read of the source, or a read outside the caller's chosen checkout.
+``ProtocolAndCli`` also checks the worker's request validation, a refresh from
+disk and the ``codalu query`` command. Only codalu processes read the fixtures.
+None of the paths in the client files should cause a second read of the source,
+or a read outside the caller's chosen checkout.
 """
 
 import json
@@ -116,7 +118,10 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
             self.assertFalse(r.sites(target, path="conf.json"))
 
     def test_scoped_names(self):
-        """Resolve a literal through a declared project dependency in the current view."""
+        """Resolve a literal through a declared project dependency.
+
+        The edit puts another prefix before the name, and the new view then has no site.
+        """
         r = self.compare(
             {"lib/" + PATH: SOURCE, "site/c.xml": f"<plugin name='{TARGET}'/>"},
             {"site/c.xml": f"<plugin name='another.{TARGET}'/>"},
@@ -236,7 +241,11 @@ other: [unrelated.{TARGET}, '{TARGET}', "See {TARGET}()"]
 
 
 class ProtocolAndCli(unittest.TestCase):
-    """Verify strict protocol validation, error codes, non-UTF8 config handling and CLI queries."""
+    """Verify strict protocol validation, error codes, non-UTF8 config handling and CLI queries.
+
+    Each test writes its fixtures to a temporary directory and runs local codalu
+    worker or command-line processes on it.
+    """
 
     def test_non_utf8_config_preserves_qualified_names(self):
         """Preserve qualified tokens in non-UTF8 configs even under config_names='qualified'."""
@@ -385,7 +394,10 @@ class ProtocolAndCli(unittest.TestCase):
             )
 
     def test_single_token_source_path_sub_span_and_cli_full_hash(self):
-        """Strip `:42` from single-token source paths and honor `full_hash` in CLI queries."""
+        """Strip `:42` from single-token source paths and accept `full_hash` in a CLI query.
+
+        That the option hashes every file again is not checked.
+        """
         yaml_text = "entry: app.py:42\n"
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

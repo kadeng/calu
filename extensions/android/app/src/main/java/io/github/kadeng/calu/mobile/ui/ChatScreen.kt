@@ -78,7 +78,7 @@ import kotlinx.coroutines.launch
  * The chat with one session, over the whole screen.
  *
  *     ┌──────────────────────────────┐
- *     │ ←  project            idle   │  the session and where it runs
+ *     │ ←  project         Changes   │  the session, where it runs, and the way to the review
  *     ├──────────────────────────────┤
  *     │            the user's text ▐ │  the transcript: messages, tool calls with the
  *     │ Claude's answer              │  checkers' decisions, diffs, steps that wait
@@ -96,7 +96,8 @@ import kotlinx.coroutines.launch
  * @param link The connection to the server, for the line that says it is not online.
  * @param messages Shows the app's one-off messages.
  * @param controller The app's actions.
- * @param canReview Whether the button "Changes" is shown, which opens the review.
+ * @param canReview Whether the server can show commits and diffs. If so, the main transcript
+ *   has the button "Changes", which opens the review, while the session is attached.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

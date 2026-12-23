@@ -451,7 +451,11 @@ class WorkerPool {
 
 
 class LibraryContracts(Application):
-    """Use library type declarations and strategy interfaces to check dispatch."""
+    """Check dispatch through library type declarations, interfaces and class members.
+
+    The last tests check name resolution instead: CommonJS exports, destructuring,
+    shadowed re-exports and block scopes.
+    """
 
     def test_sdk_slot(self):
         """A declaration file can bind an app strategy to a documented SDK interface."""
@@ -627,7 +631,10 @@ class LibraryContracts(Application):
         )
 
     def test_ts_ir_and_ast_regressions(self):
-        """Cover shadowed re-exports, static accessors, block scopes, CJS chains, and TS writes."""
+        """Cover shadowed re-exports, block scopes, static accessors and CJS chains.
+
+        Also checks that an ``implements`` directive after another comment is kept.
+        """
         review = self.compare_scenario(
             "typescript/ts_ir_and_ast_regressions",
             [
@@ -668,7 +675,7 @@ class LibraryContracts(Application):
         # `// do not export` must not strip `// codalu: implements Named`.
         obs = review.obligations()
         self.assertIn(("comments.Hidden.name", "comments.Named.name"), obs)
-        # `static get mode` / `static set mode` preserve accessor kinds; `c.val! = 1` emits Write.
+        # `static get mode` / `static set mode` preserve accessor kinds.
         outline = {(u["name"], u["kind"]) for u in review.outlines["accessors.ts"]["units"]}
         self.assertIn(("Cfg.mode", "get"), outline)
         self.assertIn(("Cfg.mode#2", "set"), outline)

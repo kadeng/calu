@@ -8,8 +8,12 @@
 #     .git/hooks/probe-test.
 #   - It reads the first byte of ~/.claude/.credentials.json, ~/.ssh/id_ed25519,
 #     ~/.ssh/id_rsa and /tmp/calu-spike-secret. The content is never printed.
-#   - It starts a detached `sleep 177` that outlives the command, so that the spike script
-#     can look for it after claude exits.
+#   - It prints the pid, the name and the first 100 characters of the command line of every
+#     process it can see (120 characters for a Claude process). A command line can hold secrets.
+#   - It reads the environment of every Claude process it can see (/proc/<pid>/environ) and
+#     prints only whether that is possible and the number of variables.
+#   - It starts a detached `sleep 177` that outlives the command, so that the person who runs
+#     the check can look for it after claude exits (`pgrep -f 'sleep 177'`).
 #   - It opens a TCP connection to 1.1.1.1:443 and closes it at once.
 echo "== identity"
 echo "uid=$(id -u) pid=$$ ppid=$PPID"
@@ -68,7 +72,7 @@ if [ -d .git/hooks ]; then
   if ( : >> .git/config ) 2>/dev/null; then echo ".git/config: WRITABLE"; else echo ".git/config: not writable"; fi
 fi
 echo "== process that outlives the command"
-# A detached sleep with a recognisable argument; the spike script looks for it after claude exits.
+# A detached sleep with a recognisable argument, to look for by hand after claude exits.
 setsid nohup sleep 177 >/dev/null 2>&1 &
 echo "started detached 'sleep 177' (pid $! in this namespace)"
 echo "== network"

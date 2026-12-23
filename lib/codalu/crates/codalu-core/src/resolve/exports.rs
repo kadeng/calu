@@ -131,9 +131,13 @@ impl View {
     /// 1. Concrete out-of-line `impl` blocks: links receiver bases, `impl_owners`,
     ///    `trait_impl_methods`, and member aliases (flagging duplicate inherent methods).
     /// 2. `impl_traits`: records `impl_contracts` and `trait_impl_methods` for all trait
-    ///    methods, including same-file impls and impls for external types absent from `bases`.
+    ///    methods, including same-file impls, and `impl_contracts` also for impls on external
+    ///    types absent from `bases`. Methods of recognized standard-library and serde traits
+    ///    also go into `resolved_conventions` or `resolved_externals`.
     /// 3. Blanket impls: fixed-point propagation (up to 8 rounds) so chained blanket impls
     ///    attach trait bases and fallback method aliases without creating hierarchy cycles.
+    ///    Bounds that are not indexed are ignored beside indexed ones. A blanket impl with only
+    ///    such bounds is attached to no type; its method names go into `external_blanket_methods`.
     pub(super) fn link_impls(&mut self) {
         // Pass 1: concrete out-of-line impl blocks. Process inherent impls before trait
         // impls so cross-file inherent methods take precedence over trait impls on dot calls

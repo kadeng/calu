@@ -10,7 +10,9 @@
  *                                     keeping the focused item's position
  *
  * Items are the enabled buttons and links inside the content, and its selects and inputs,
- * disabled or not. The content's `role` ("menu", "dialog") and labels are set by the caller.
+ * disabled or not. While the focus is in a select or an input, the arrow keys, Home and End keep
+ * their own meaning there and do not move between the items. The content's `role` ("menu",
+ * "dialog") and labels are set by the caller.
  */
 
 import { el } from './dom';

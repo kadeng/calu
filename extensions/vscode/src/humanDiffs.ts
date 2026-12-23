@@ -28,15 +28,17 @@ export interface SaveTarget {
 }
 
 /**
- * Listen to saves and send `human_diffs.add` for each one while a session is attached in the
- * pane of the file's root folder.
+ * Listen to saves and send `human_diffs.add` for each one that changed the text while a session
+ * is attached in the pane of the file's root folder.
  *
  * Side effects: keeps the base text of each open `file` document in memory (see `SaveBases`);
  * before a save of a document without a known base, the file's text on disk is read (the save
  * waits for it, at most `READ_WAIT_MS`); after the save, one `human_diffs.add` goes to that
- * pane's bridge as `session.call`. Every save is sent while the pane's session is attached, whatever earlier answers
- * said. A failed request is logged, and so is each change in the outcome of a bridge's
- * answers (`SaveReports`). Nothing is shown: a save never fails because of this.
+ * pane's bridge as `session.call`, whatever earlier answers said. A save is skipped without a
+ * log line if its old text is unknown (e.g. the file could not be read in time), if the old or
+ * the new text is longer than `MAX_CHARS`, or if at most line ends changed. A failed request
+ * is logged, and so is each change in the outcome of a bridge's answers (`SaveReports`).
+ * Nothing is shown: a save never fails because of this.
  *
  * @param target Names the pane of a file; `undefined` if no pane's folder holds it.
  * @param log Receives the log lines.

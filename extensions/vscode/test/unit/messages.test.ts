@@ -130,6 +130,8 @@ describe('package.json', () => {
 });
 
 describe('parseWebviewMessage', () => {
+  // The list leaves out three types: `usagePanel` is checked in usagePanel.test.ts, `rulesList`
+  // in slashCommands.test.ts, and `cancelStart` by no parser test.
   it('accepts the messages without fields', () => {
     for (const type of [
       'ready', 'attach', 'newSession', 'refreshSessions', 'detach', 'startServer', 'retryServer', 'reattach', 'copyServerCommand', 'install',

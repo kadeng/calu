@@ -162,8 +162,10 @@ export class Sessions {
    * @param dispatch Applies a view event (`ui.sessions`, `ui.serverHelp`, `ui.detached`,
    *   `ui.starting`, `ui.notice`) to the chat view.
    * @param onAttached Called with the result of every successful `ide.attach` / `ide.start`.
-   * @param onChanged Called when `status`, `noServer` or `attachedId` changed (the caller
-   *   recomputes the setup hints).
+   *   `resumed` is true if the result holds only the events after those the chat view has
+   *   (`reattach`), so the transcript is continued instead of rebuilt.
+   * @param onChanged Called when `status`, `noServer`, `attachedId` or `reattachFailure` may
+   *   have changed (the caller recomputes the setup hints).
    * @param ui The platform's dialogs, picker and server help.
    * @param sessionName Returns the display name of a running session by its id (its name, else
    *   its directory's last segment), or `undefined` if the session is not known.
@@ -245,7 +247,8 @@ export class Sessions {
    * Start a new session in the workspace. The only question asked is which coding agent and
    * model it runs on, and only if calu's settings leave a choice. The first message is typed
    * into the chat's input like every other one, and a name is given later with "Rename
-   * session". This way the user learns where the chat input is.
+   * session". This way the user learns where the chat input is. A session of this server that
+   * runs in the workspace stops when the new one starts (`serve.one_session_per_directory`).
    *
    * @returns True if the session started and is attached; false if the user cancelled the
    *   choice or the start failed (the failure was shown).
@@ -276,8 +279,10 @@ export class Sessions {
 
   /**
    * Start a new session that continues a conversation from before one of its turns (the chat's
-   * "Rewind to before this message" and "Fork from here"). The session it was cut from keeps
-   * running; files are not reverted.
+   * "Rewind to before this message" and "Fork from here"). The stored conversation it was cut
+   * from stays as it is, and files are not reverted. A session of this server that runs in the
+   * workspace, also the one it was cut from, stops when the new one starts, unless
+   * `serve.one_session_per_directory` is off.
    *
    * @param claudeSessionId Claude Code's id of the conversation.
    * @param turn Number of the first turn the new session does not keep (at least 2).
@@ -305,7 +310,9 @@ export class Sessions {
   }
 
   /**
-   * Start a new session from a copy of a whole conversation; the original stays as it is.
+   * Start a new session from a copy of a whole conversation; the original conversation stays as
+   * it is. A session of this server that runs in the workspace stops then
+   * (`serve.one_session_per_directory`).
    *
    * @param claudeSessionId Claude Code's id of the conversation.
    * @returns True if the session started and is attached; failures are shown to the user.
@@ -347,9 +354,11 @@ export class Sessions {
    *
    * @param afterSeq Sequence number of the last event the chat view applied for that session.
    * @param automatic True if the editor reattaches by itself; false for a person's action.
-   * @returns True if that session, or the session that resumed it, is attached. False in
-   *   three cases: there was none; it is gone and could not be resumed (e.g. no server
-   *   runs); an automatic reattach may not resume it.
+   * @returns True if that session, or the session that resumed it, is attached. False if
+   *   there was none, or if the attempt failed for any reason. Examples: the session is gone and
+   *   could not be resumed (e.g. no server runs), an automatic reattach may not resume it, the
+   *   bridge is locked or does not start, the database cannot be asked. `reattachFailure` then
+   *   says why (null for a locked bridge).
    */
   async reattach(afterSeq: number, automatic = false): Promise<boolean> {
     const session = this.lastAttachedId;
@@ -410,7 +419,9 @@ export class Sessions {
    * @param session Id or id prefix of the session; null = the session of the workspace.
    * @param quiet True for the attempt at start-up: no password prompt, no picker, and no error
    *   message when no session matches, several match or the database cannot be asked.
-   * @returns True if a session is attached afterwards. While `ide.attach` runs, the chat shows
+   * @returns True if the attach succeeded. False if it failed; a session attached before may
+   *   then still be attached. If several sessions matched `null`: true if any session is attached
+   *   afterwards (after the picker, unless `quiet`). While `ide.attach` runs, the chat shows
    *   "Attaching to <name>…", or for `null` that the database is asked for this folder's
    *   session (`ui.busy` "attach").
    */

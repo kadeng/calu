@@ -9,12 +9,14 @@
 //! the checkout on disk. Queries run against the exact view(s) named by the
 //! caller, including any recorded coverage gaps.
 //!
-//! Disk scans include hidden and `.gitignore`-ignored files (skipping `.git`
-//! directories and symlinks) and may read configured Python dependency
-//! directories outside the checkout. The service never writes project files or
-//! executes project code. Commands other than `schema` initialize the
-//! process-wide Rayon pool (respecting `RAYON_NUM_THREADS`, capped at 8 threads
-//! by default). Caught parser panics are converted into coverage gaps, though
+//! Disk scans include hidden and `.gitignore`-ignored files and may read
+//! configured Python dependency directories outside the checkout. They skip
+//! `.git` entries, symlinks, and every directory below the root that has its own
+//! `.git` entry (nested checkouts, worktrees, submodules); no coverage gap
+//! reports such a directory. The service never writes project files or executes
+//! project code. Commands other than `schema` and `protocol-version` initialize
+//! the process-wide Rayon pool (respecting `RAYON_NUM_THREADS`, capped at 8
+//! threads by default). Caught parser panics are converted into coverage gaps, though
 //! the default panic hook may still emit diagnostics to stderr.
 
 mod config;
@@ -172,8 +174,10 @@ fn tsconfig_facts(text: &str) -> Facts {
     facts.finish(text)
 }
 
-/// Check whether `path` is a `package.json` or `package-lock.json` manifest that
-/// should not be exposed to `oxc_resolver` unless explicitly extended by a tsconfig.
+/// Check whether `path` is a `package.json` or `package-lock.json` manifest.
+///
+/// [`parse`] keeps no raw text for these files, so `oxc_resolver` never sees
+/// them, not even when a tsconfig extends one.
 ///
 /// Args:
 /// - `path`: Checkout-relative path.
@@ -319,14 +323,16 @@ fn resolve_ts_config_target(
     })
 }
 
-/// Discover non-`tsconfig*` `.json` files transitively referenced via `"extends"`
-/// or `"references"` from any `tsconfig*`/`jsconfig*` file in `files`.
+/// Discover the `.json` files (including `tsconfig*`/`jsconfig*` files)
+/// transitively referenced via `"extends"` or `"references"` from any config
+/// that [`is_ts_config`] accepts in `files`.
 ///
 /// Args:
 /// - `files`: Indexed snapshot files.
 ///
 /// Returns:
 /// Set of checkout-relative `.json` paths reachable from TS/JS config roots.
+/// It is empty when `files` has no JavaScript or TypeScript source file.
 fn ts_extended_configs(files: &Files) -> BTreeSet<String> {
     let mut extended = BTreeSet::new();
     if !files.values().any(|f| f.language.is_js_ts()) {
@@ -374,6 +380,9 @@ fn ts_extended_configs(files: &Files) -> BTreeSet<String> {
 /// Promote `.json` files referenced by `tsconfig.json` `extends`/`references`
 /// to raw JSONC tsconfig [`Facts`] (suppressing YAML JSONC parse gaps), and
 /// restore YAML config extraction if a later overlay drops the reference.
+///
+/// Only files whose raw text [`parse`] kept are promoted. A referenced package
+/// manifest or `.json` file above 512 KiB stays as it is, without a gap from here.
 ///
 /// Uses the explicit `Facts::ts_config` flag so ordinary `.json` files (such as
 /// `{"port": 8080}` with no dotted sites) are never re-parsed or evicted from
@@ -439,6 +448,12 @@ fn walk_error_path(err: &ignore::Error) -> Option<&Path> {
 ///    panics fall back to [`config::broken`] for non-tsconfig configuration files
 ///    and `Facts::broken` otherwise. The global panic hook is not suppressed
 ///    here, so caught panics may still print to stderr.
+///
+/// The text of a config that [`is_ts_config`] accepts is stored without parsing
+/// it, so its syntax errors are not found here;
+/// `codalu_typescript::link_modules` reports them. Other `.json` files also keep
+/// their raw text (`Facts::raw_config`) for a tsconfig that extends them, except
+/// package manifests and files above 512 KiB.
 ///
 /// Args:
 /// - `path`: Path used to select the adapter, dialect, and provisional module name.
@@ -682,7 +697,10 @@ impl Snapshot {
     ///
     /// - **Disk scan** (`base` is `None`, or `p` has no `"files"` key): walks
     ///   `root` including hidden and `.gitignore`-ignored files, skipping `.git`
-    ///   directories and symlinks. On Unix with `full_hash != true`, files whose
+    ///   entries, symlinks, and every directory below `root` that has its own
+    ///   `.git` entry (nested checkouts, worktrees, submodules). Skipped symlinks
+    ///   to directories or supported files are recorded as gaps; skipped nested
+    ///   checkouts are not. On Unix with `full_hash != true`, files whose
     ///   [`Stamp`] matches `base` and whose `mtime` was already more than 2
     ///   seconds older than `base.scanned` skip rereading; all other files are
     ///   read and bracketed with `Stamp::read` to catch concurrent edits.
@@ -690,6 +708,9 @@ impl Snapshot {
     ///   or deletes only the specified checkout-relative paths in memory,
     ///   validating each path against [`layout::Layout::includes`] and dropping
     ///   its cached disk `Stamp`.
+    /// - With a `base`, the root and the settings come from `base`, except that
+    ///   `declared_bindings` and `excluded_bindings` in `p` replace the inherited
+    ///   lists (`null` clears a list).
     /// - Both paths may read configured Python `search_roots` outside the
     ///   checkout when full linking runs. No project files are written and no
     ///   project code is executed.
@@ -1288,9 +1309,11 @@ impl Server {
 ///   error). Valid requests omitting `"id"` are treated as notifications and
 ///   produce no reply even on error.
 /// - One-shot commands (`stats`, `lint`, `duck_types`, `impact`, `query`): open
-///   `ROOT`, apply an in-memory overlay if `JSON_PARAMS` includes `"files"`
-///   (setting `old` to the base view), run the requested method, and print
-///   pretty JSON to stdout. Indexing may read hidden/ignored files and
+///   `ROOT`, derive a second view if `JSON_PARAMS` includes `"files"` (an
+///   in-memory overlay) or `"full_hash"` without `"files"` (a second disk scan),
+///   run the requested method on the last view, and print pretty JSON to stdout.
+///   `changes` and `impact` compare it with the first view as `old`; the other
+///   methods get only the last view. Indexing may read hidden/ignored files and
 ///   configured dependency directories outside `ROOT`, never modifies files,
 ///   and never runs project code.
 ///

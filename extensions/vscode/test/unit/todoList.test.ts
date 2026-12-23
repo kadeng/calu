@@ -4,7 +4,7 @@ import { todoSteps } from '../../src/shared/chatModel';
 import { applyEvents, initialViewState } from '../../src/shared/viewState';
 import { renderItem, type Ctx } from '../../webview/items';
 
-/** The few parts of a DOM element that `el` and `icon` use; `lines` reads the texts back. */
+/** The few parts of a DOM element that rendering a tool row uses; `all` and `text` read the elements and their texts back. */
 class FakeElement {
   className = '';
   textContent = '';

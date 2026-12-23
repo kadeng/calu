@@ -19,6 +19,9 @@
  *   - `calu serve`, only when the user chooses to start the server; the command is typed into
  *     an integrated terminal.
  *   - The uv installer and `uv tool install`, only after the user confirmed them in a modal.
+ *   - `uv tool upgrade calu`, when the user chooses to update calu; no modal asks again.
+ *   - `claude --version`, for the setup check.
+ *   - `taskkill`, on Windows only, to end a bridge that did not stop by itself.
  * Sessions run in `calu serve`; they keep running when the editor closes.
  */
 
@@ -214,7 +217,11 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
    * Run a fix of the settings dialog's Setup card.
    *
    * @param action The fix.
-   * @returns A promise that resolves when the fix is done.
+   * @returns A promise that resolves when the fix ended. It also resolves when an installation,
+   *   an update or a restart of the bridge failed: the installer shows its errors itself, and
+   *   the chat shows the state of the bridge.
+   * @throws (rejects) Error for "copyRootInstall" if the setting `calu.install.source` starts
+   *   with "-".
    */
   async function fix(action: FixAction): Promise<void> {
     switch (action) {
@@ -300,9 +307,10 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
    * Run the environment check with the bridge of the pane in front and show its result:
    * missing parts as a warning (with the address of Claude Code's instructions if `claude` is
    * missing), else a short confirmation. If calu is not installed, it offers the installation;
-   * if the bridge cannot start, it checks only `claude`.
+   * if the bridge cannot start, it checks only `claude`. In both cases it shows a warning if
+   * `claude` is missing and nothing if it is found; only the chat shows that the bridge failed.
    *
-   * @returns A promise that resolves when the result was shown.
+   * @returns A promise that resolves when the check ended and its warnings were answered.
    */
   async function checkSetup(): Promise<void> {
     const { bridge, host } = front();

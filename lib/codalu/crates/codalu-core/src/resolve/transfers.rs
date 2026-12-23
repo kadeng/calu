@@ -13,7 +13,11 @@ use rayon::prelude::*;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Function ID to (parameter position, parameter name, resolved slot type) entries.
+/// Function ID, or class ID for a generated dataclass constructor, to (parameter position,
+/// parameter name, resolved slot type) entries.
+///
+/// Function positions count an explicit receiver. Generated constructors have none, and
+/// `usize::MAX` marks their keyword-only fields.
 pub(super) type Slots = Map<String, Vec<(usize, String, String)>>;
 /// Per-file direct hand-overs `(provider, role, site_index)` and optional budget gap.
 pub(super) type FileTransfers = (Vec<(String, String, usize)>, Option<Value>);
@@ -67,7 +71,8 @@ pub(super) fn split_kwarg(arg: &str) -> Option<(&str, &str)> {
 /// - `depth`: Current generic container nesting depth (stops at 12).
 ///
 /// Returns:
-/// True when `expected` can match at least one protocol in `roles`.
+/// True when a protocol in `roles` was found, or when a generic at depth 12 cut off the
+/// search. In the second case `match_types` reports the limit.
 fn contains_role(expected: &str, roles: &Roles, depth: usize) -> bool {
     if roles.contains_key(expected) {
         return true;
@@ -221,7 +226,8 @@ impl View {
     /// - `role_names`: Spellings that can refer to roles, including import aliases.
     ///
     /// Returns:
-    /// Annotated slots by function. Positions still count any explicit receiver.
+    /// Annotated slots by function ID, and by class ID for generated dataclass constructors.
+    /// [`Slots`] says how positions are counted.
     fn parameter_slots(&self, role_names: &Set<String>) -> Slots {
         let mut slots = Slots::new();
         for (id, (p, i)) in self.defs.iter() {

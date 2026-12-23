@@ -1,7 +1,9 @@
 """Compare Python programs where a caller and a callback live in different units.
 
-Each test compiles the fixture strings for syntax, then uses Scenario to write
-a temporary checkout and run local codalu workers. The programs don't run.
+The programs are source strings in the test or checked-in projects below
+``lib/codalu/test-scenarios/python``. The helpers ``edit`` and ``edit_scenario``
+compile them to check their syntax; ``compare_scenario`` does not. Scenario then
+writes a temporary checkout and runs local codalu workers. The programs don't run.
 """
 
 from scenario import Scenario, load_scenario, load_scenario_pair

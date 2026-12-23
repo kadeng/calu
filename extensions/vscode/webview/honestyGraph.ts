@@ -2,15 +2,17 @@
  * The honesty graph of the chat webview: the honesty state of the attached session as a
  * layered graph, drawn as SVG in place of the transcript (browser context).
  *
- *     main.ts render() ──update({visible, attached, sessionId, honesty})──► HonestyGraphView
+ *     main.ts render() ──update({visible, attached, sessionId, honesty, steps})──► HonestyGraphView
  *         hidden         nothing is asked, nothing is drawn, the elements are removed
- *         shown          asks `honestyGraphGet` when it opens, when `honesty` changes and when
- *                        the session changes (`GraphRefresh`: one request at a time)
+ *         shown          asks `honestyGraphGet` when it opens, when `honesty` changes, when a
+ *                        tool call finished (`steps`) and when the session changes
+ *                        (`GraphRefresh`: one request at a time)
  *     host "honestyGraph" ──receive()──► readGraph ──► settle (ghosts) ──► layoutGraph ──► SVG
  *
  *     root .honesty-graph
  *       .hg-bar      notes (review running, one node per file, …) | − + Fit
- *       .hg-notice   the text of a state without a graph (off, clean, error with "Try again")
+ *       .hg-notice   the text of a state without a graph (no session, off, loading, clean, error
+ *                    with "Try again")
  *       .hg-canvas   the scrolling area with the <svg>: drag pans, Ctrl + wheel zooms
  *       .hg-legend   the six states, the settled node and what the marks mean
  *       .hg-tip      the tooltip of the node under the pointer or with the focus
@@ -577,7 +579,9 @@ export class HonestyGraphView {
   }
 
   /**
-   * Zoom by a factor around a point of the window: what is under the point stays there.
+   * Zoom by a factor around a point of the window: what is under the point stays there
+   * as far as the canvas can scroll. A drawing narrower than the canvas stays centred in its
+   * width instead.
    *
    * @param factor Above 1 to zoom in, below 1 to zoom out; the zoom stays in its limits.
    * @param clientX The point's x; default: the middle of the canvas.
@@ -603,8 +607,8 @@ export class HonestyGraphView {
   }
 
   /**
-   * Choose the zoom at which the whole graph is visible (never above 1) and scroll to its
-   * upper left corner.
+   * Choose the zoom at which the whole graph is visible (never above 1 and never below
+   * `ZOOM_MIN`, so a very large graph may still not fit) and scroll to its upper left corner.
    *
    * @returns Nothing.
    */
@@ -755,11 +759,12 @@ export class HonestyGraphView {
   /**
    * Show the tooltip of a node: its full id, its state in words, its detail text and how
    * many of its callers the graph leaves out. For a group of collapsed callers it shows the
-   * target and the first members of the group instead.
+   * target and the first members of the group instead. Does nothing while a node menu is open.
    *
    * @param placed The node.
    * @param x Left edge of the tooltip in the window, before it is moved into the window.
-   * @param y Upper edge of the tooltip in the window.
+   * @param y Upper edge of the tooltip in the window; without room below, the tooltip is placed
+   *   above this point.
    * @returns Nothing.
    */
   private showTip(placed: PlacedNode, x: number, y: number): void {

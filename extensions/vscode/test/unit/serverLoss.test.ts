@@ -30,7 +30,10 @@ function stateOf(...events: ViewEvent[]): ViewState {
   return applyEvents(initialViewState(), events);
 }
 
-/** An `ide.status` with the given server counts and a reachable database. */
+/**
+ * An `ide.status` with the given server counts. `servers` undefined leaves out
+ * `servers_running`; the database is reachable unless `reachable` is false.
+ */
 function status(sessions: number, servers: number | null | undefined, reachable = true): IdeStatusResult {
   return {
     findings: [],

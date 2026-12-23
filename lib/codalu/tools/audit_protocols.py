@@ -28,9 +28,10 @@ from codalu import Worker  # ruff: ignore[module-import-not-at-top-of-file]
 def _break_first_method(source: str, match: dict) -> tuple[str, str] | None:
     """Mutate one matched method's signature in memory so the class stops matching its protocol.
 
-    Only single-line, parenthesis-free parameter lists are matched by the regex
-    inside the class byte span; methods whose headers cannot be rewritten are
-    skipped in favor of later matched methods.
+    Adds a required keyword-only parameter, or renames the method when its
+    parameter list contains ``*``. Only parenthesis-free parameter lists, on one
+    or several lines, are matched by the regex inside the class byte span; methods
+    whose headers cannot be rewritten are skipped in favor of later matched methods.
 
     Args:
         source: Original decoded UTF-8 file text defining the matching class.

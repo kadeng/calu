@@ -29,7 +29,9 @@
 #                       where it came from: it takes the default and says so
 #   3. get_uv           uses the `uv` on PATH (as a user), or downloads uv UV_VERSION from
 #                       its GitHub release and checks the archive's SHA-256 against the value
-#                       written below before anything of it runs
+#                       written below before anything of it runs. A uv of that version that an
+#                       earlier run left in the target directory (~/.local/bin, or
+#                       /usr/local/lib/calu/bin as root) is used without a download or a check
 #   4. install_calu     `uv tool install --reinstall git+<source>@<ref>`: uv downloads calu's
 #                       source from that repository, its Python packages from PyPI and, if
 #                       needed, a Python build. From PyPI it takes only files uploaded at least
@@ -105,8 +107,9 @@
 # nothing outside the places named above. Those run only when you answer yes. Running the
 # script again updates calu; `calu upgrade` does that for you (skipping step 5a). `calu
 # uninstall` (or `sudo calu uninstall`) removes calu, its logins and its local database, but
-# none of the programs of steps 2, 3, 5 and 5a. Every function is defined before the last line
-# calls `main`, so a download that breaks off runs nothing.
+# none of the programs of steps 2, 3, 5 and 5a, except root's own uv: it lies in
+# /usr/local/lib/calu, which `sudo calu uninstall` deletes. Every function is defined before the
+# last line calls `main`, so a download that breaks off runs nothing.
 #
 # To install exactly what you have read: download the script of one commit, read it, run it.
 #   curl -fsSLo install.sh https://raw.githubusercontent.com/kadeng/calu/<commit>/install.sh
@@ -115,7 +118,7 @@
 set -euo pipefail
 
 CALU_SOURCE_DEFAULT="https://github.com/kadeng/calu"
-ROOT_HOME="/usr/local/lib/calu"      # the root installation (agent/records/PLAN.md D211)
+ROOT_HOME="/usr/local/lib/calu"      # the root installation (agent/records/PLAN.md D212, D264)
 ROOT_BIN="/usr/local/bin"
 RECORD_NAME="calu-install-source"   # in calu's tool environment; read by `calu upgrade`
 
@@ -299,8 +302,10 @@ choose_source() {
 }
 
 # Step 3. Sets UV to the uv program to use. As a user, takes the uv on PATH if there is one.
-# Otherwise, or as root, it downloads uv UV_VERSION from GitHub into ~/.local/bin (a user) or
-# ROOT_HOME/bin (root) and fails before installing anything when the archive's SHA-256 differs.
+# Otherwise, or as root, it uses the uv in ~/.local/bin (a user) or ROOT_HOME/bin (root) if that
+# one reports the version UV_VERSION; its hash is not checked. Without such a uv it downloads uv
+# UV_VERSION from GitHub into that directory, and fails before installing anything when the
+# archive's SHA-256 differs.
 get_uv() {
     if ! is_root && command -v uv >/dev/null 2>&1; then
         UV="$(command -v uv)"

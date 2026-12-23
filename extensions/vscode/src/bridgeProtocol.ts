@@ -40,13 +40,22 @@ export const BridgeError = {
    * to a wrong password.
    */
   NEEDS_PASSWORD: -32010,
-  /** `ide.attach`: no session matches. */
+  /**
+   * `ide.attach`: no session matches, an automatic reattach may not resume the session, or the
+   * session cannot be reached. `ide.session.rename`: no session has the id.
+   */
   NO_SESSION: -32011,
   /** `ide.attach`: several sessions match (`data.sessions`). */
   AMBIGUOUS_SESSION: -32012,
-  /** `ide.start`: no `calu serve` answered the request. */
+  /**
+   * `ide.start`, and `ide.attach` when it resumes a stopped session: no `calu serve` answered
+   * the request.
+   */
   NO_SERVER: -32013,
-  /** `ide.start`: the server refused the request (its message). */
+  /**
+   * `ide.start`, and `ide.attach` when it resumes a stopped session: the server did not start
+   * the session (its message).
+   */
   SERVER_REFUSED: -32014,
   /** `session.call`: no session is attached. */
   NOT_ATTACHED: -32015,
@@ -54,7 +63,10 @@ export const BridgeError = {
   CHECKER_CONFLICT: -32016,
   /** No usable database credential is stored, or the database cannot be reached. */
   NO_DATABASE: -32017,
-  /** `ide.start`: the editor took the request back with `ide.start.cancel`. */
+  /**
+   * `ide.start`, and `ide.attach` when it resumes a stopped session: the editor took the
+   * request back with `ide.start.cancel`.
+   */
   START_CANCELLED: -32018,
   /** `ide.question.ask`: the read-only session could not be started, or the answer failed. */
   QUESTION_FAILED: -32020,
@@ -101,7 +113,7 @@ export interface IdeInitializeResult {
 
 /** One line of the environment check (`ide.status`). */
 export interface Finding {
-  /** What was checked, e.g. "claude", "uv", "git", "tmux", "screen", "bubblewrap". */
+  /** What was checked, e.g. "claude", "uv", "git", "tmux", "screen", "bwrap". */
   name: string;
   /** True if nothing is missing. */
   ok: boolean;
@@ -126,8 +138,9 @@ export interface IdeStatusResult {
     /** Number of sessions running on this host. */
     sessions_running: number;
     /**
-     * Number of `calu serve` processes of this host that are recorded and not known to be
-     * gone; null (or missing, from an older calu) when the bridge cannot tell.
+     * Number of `calu serve` processes of this host that run: recorded and not ended, with a
+     * heartbeat within the last minute, and not known to be gone; null (or missing, from an
+     * older calu) when the bridge cannot tell.
      */
     servers_running?: number | null;
   };
@@ -162,7 +175,10 @@ export interface RunningSession {
   started_at: string;
   /** True if the session's process seems to be gone. */
   stale: boolean;
-  /** True if the session's directory is the workspace folder or an ancestor of it. */
+  /**
+   * True if the session runs on this host and its directory is the workspace folder or an
+   * ancestor of it.
+   */
   here: boolean;
 }
 
@@ -215,7 +231,10 @@ export interface IdeStartParams {
   kind: 'new' | 'resume' | 'fork';
   /** The conversation to resume or fork. */
   claude_session_id?: string | null;
-  /** For "fork": the turn before which the conversation is cut. */
+  /**
+   * Only with kind "resume": continue in a branch of the conversation that is cut before this
+   * turn. The bridge refuses it with any other kind.
+   */
   fork_before_turn?: number | null;
   /** First message of the session. */
   prompt?: string | null;
@@ -455,6 +474,11 @@ export interface BridgeRequestParams {
   'ide.settings.set': { key: string; value: unknown; project?: string | null } & WithPassword;
   'ide.settings.unset': { key: string; project?: string | null } & WithPassword;
   'ide.models.presets': { project?: string | null } & WithPassword;
+  /**
+   * Stores one model for every role of `ide.models.presets`. `model`: a preset id, "default"
+   * (stores none, so the default model is used) or a model string. `effort`: the checkers'
+   * effort; leaving it out removes a stored one.
+   */
   'ide.models.set_all': { model: string; effort?: string; project?: string | null } & WithPassword;
   'ide.models.set': { role: string; model: string; project?: string | null } & WithPassword;
   'ide.checker.get': { name: string } & WithPassword;

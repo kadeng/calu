@@ -45,7 +45,7 @@ import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 
-/** An escalation for tests; every field has a plain default. */
+/** An escalation for tests, of the session `session-<id>`; every parameter but [id] has a plain default. */
 fun escalation(
     id: Int,
     about: String = "rm -rf build",
@@ -56,7 +56,7 @@ fun escalation(
     createdAt: String = "2026-12-03T10:00:00+00:00",
 ) = Escalation(id, "session-$id", where, about, reason, rendered, createdAt, unanswerable)
 
-/** A running session for tests. */
+/** A session for tests: running, or ended if [endedAt] is given. */
 fun session(
     id: String,
     name: String = "",
@@ -137,10 +137,15 @@ class FakeHerd(private val password: String? = null) : Herd {
         end.complete(reason)
     }
 
+    /**
+     * Report the open steps, without their rendered text, to the watch, with the ids in [new]
+     * as the new ones. Before [watch] was called it does nothing.
+     */
     private fun report(new: List<Int>) {
         if (watching) reports.tryEmit(Changed(open.map { it.copy(rendered = "") }, new))
     }
 
+    /** Throw [RpcClosed] if the connection has ended, or [NeedsPassword] while the server is locked. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun check() {
         if (end.isCompleted) throw RpcClosed(end.getCompleted())
@@ -257,11 +262,11 @@ class FakeSessionLink : SessionLink {
      */
     var recordedAttach: JsonObject? = null
 
-    /** If set, the next [attach] or [call] throws it once. */
+    /** If set, the next [attach], [start] or [call] throws it once. */
     var failure: Exception? = null
 
     /**
-     * If set, an attach runs it once after its answer is made and before the app has it:
+     * If set, the next attach or start runs it once after its answer is made and before the app has it:
      * what the session does while the answer travels. An event it emits is not in that
      * answer, as with the real bridge, which replays an event or sends it live, never both.
      */
@@ -299,12 +304,16 @@ class FakeSessionLink : SessionLink {
 
     private val live = MutableSharedFlow<ViewEvent>(extraBufferCapacity = 256)
 
-    /** Let the session report an event now, and hold it for later attaches. */
+    /**
+     * Let the session report an event now, and hold it for later attaches. An event of the
+     * bridge itself (`ui.*`) is only reported, not held.
+     */
     fun emit(event: ViewEvent) {
         if (!event.method.startsWith("ui.")) recorded.add(event)
         live.tryEmit(event)
     }
 
+    /** Throw [failure] and clear it, if it is set. */
     private fun fail() {
         failure?.let {
             failure = null
@@ -323,7 +332,7 @@ class FakeSessionLink : SessionLink {
     }
 
     /**
-     * Do what the bridge does after it wrote the answer of an attach: it reports its link to
+     * Do what the bridge does after it wrote the answer of an attach or a start: it reports its link to
      * the session as attached, with the answer's `complete`, and passes on what the session
      * did meanwhile ([whileAttaching]).
      *
@@ -410,8 +419,9 @@ class FakeSessionLink : SessionLink {
 }
 
 /**
- * The scripted way to the server gives the next herd of [herds] on each [open]. It makes the
- * host key check that a real connection makes first.
+ * The scripted way to the server gives the next herd of [herds] on each [open]. It
+ * throws [UnknownHostKey] unless the trusted host key is [hostKey]. For another trusted key a
+ * real connection throws `ChangedHostKey`; a test sets [failure] to play that.
  *
  * @param hostKey The fingerprint the server shows.
  * @param herds The connections to hand out, in order; a test adds more for reconnects.
@@ -515,6 +525,7 @@ class FakeReview : Review {
     /** One comment that arrived. */
     data class Sent(val commit: String?, val path: String, val line: DiffLine, val text: String)
 
+    /** What every request does before it answers: wait for [gate], then throw [failure] once, each if set. */
     private suspend fun answer() {
         gate?.await()
         failure?.let {

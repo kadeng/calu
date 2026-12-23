@@ -123,7 +123,8 @@ export function after() {}
 /// Verify that `MODULE` parses with no errors (`fatal == false`) and lists
 /// ambient declarations, interfaces, types, enums, dotted namespace segments
 /// and their members, overload signatures, classes, and default functions in
-/// source order.
+/// source order. Variable declarations (`declare const VERSION`) and class
+/// members are not in the list, because `check` omits them.
 #[test]
 fn a_realistic_module_parses_clean_and_gives_every_declaration() {
     let checked = check(MODULE, Path::new("module.ts")).unwrap();
