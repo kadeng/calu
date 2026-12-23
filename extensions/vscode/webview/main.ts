@@ -77,7 +77,7 @@ import {
   type OutgoingImage,
   type WebviewMessage,
 } from '../src/shared/messages';
-import { allCommands, completions, resolveSlash, type Completion, type SlashUiAction } from '../src/shared/slashCommands';
+import { allCommands, completions, presentValues, resolveSlash, type Completion, type SlashUiAction } from '../src/shared/slashCommands';
 import { statusbarLine, statusbarTitle, toggleCommand } from '../src/shared/statusbar';
 import {
   MAIN,
@@ -1639,7 +1639,7 @@ function buildFooterControls(): HTMLElement[] {
     [...new Set(['default', ...offered, now])].map((v) => [v, v === 'default' ? `${what}: default` : v]);
   // The effort the conversation chose for its next start, else the one it runs with.
   const running = view.session.effort ?? 'default';
-  const effort = view.conversation.own[`${agent.harness}.effort`] ?? running;
+  const { effort } = presentValues(view);
   const effortTitle =
     effort === running
       ? 'Thinking effort of this conversation. A change applies when the conversation is resumed or forked; other sessions keep the default in Settings.'
@@ -2035,21 +2035,25 @@ function openUi(action: SlashUiAction): void {
 
 let completionRows: Completion[] = [];
 let completionIndex = 0;
+/** The composer text the list was made for. */
+let completionText = '';
 /** The composer text for which the list was dismissed with Escape. */
 let completionDismissedFor: string | undefined;
 
 /**
- * Recompute and redraw the completion list for the composer text.
+ * Recompute and redraw the completion list for the composer text. Another text than before
+ * selects the first row: the arrow keys that chose "/level" say nothing about its values.
  *
  * @returns Nothing.
  */
 function updateCompletions(): void {
   const text = input.value;
   if (completionDismissedFor !== undefined && completionDismissedFor !== text) completionDismissedFor = undefined;
-  completionRows = ui.side || completionDismissedFor === text ? [] : completions(text, allCommands(view.session.agent));
+  completionRows = ui.side || completionDismissedFor === text ? [] : completions(text, allCommands(view.session.agent), isAttached(view) ? presentValues(view) : {});
   // Nothing to complete once the text is exactly the only row's text.
   if (completionRows.length === 1 && completionRows[0].insert === text && completionRows[0].kind === 'value') completionRows = [];
-  completionIndex = Math.min(completionIndex, Math.max(0, completionRows.length - 1));
+  completionIndex = completionText === text ? Math.min(completionIndex, Math.max(0, completionRows.length - 1)) : 0;
+  completionText = text;
   drawCompletions();
 }
 
@@ -2849,7 +2853,6 @@ function onInput(event: Event): void {
   if (target === input) {
     storeDraft();
     growInput();
-    completionIndex = 0;
     updateCompletions();
     renderComposer();
     return;
