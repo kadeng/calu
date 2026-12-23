@@ -7,7 +7,7 @@ state computation itself; this file covers what the session and the gate do with
 """
 
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -1670,6 +1670,79 @@ async def test_a_checker_s_escalation_is_denied_while_marks_are_open(repo: Path)
     assert check.decision is Decision.DENY
     assert "src/parser.py:fields" in check.reason
     assert "The checkers also escalated: the marking fake checker" in check.reason
+    assert rec.of(EscalationRequest) == []
+
+
+def escalating_after(happens: Callable[[], None]) -> Model:
+    """Build a command checker that escalates, and let something happen while it answers.
+
+    Args:
+        happens: Called before each answer, as a review that ends beside the check.
+
+    Returns:
+        The model.
+    """
+    checker = marking_checker(decision="ESCALATE")
+    assert isinstance(checker, FunctionModel) and checker.function is not None
+    answer = checker.function
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> Any:
+        """Let it happen, then escalate.
+
+        Args:
+            messages: The request.
+            info: The agent's tools.
+
+        Returns:
+            The answer of `marking_checker`.
+        """
+        happens()
+        return answer(messages, info)
+
+    return FunctionModel(respond, model_name="escalating-after")
+
+
+async def test_a_mark_closed_during_the_check_does_not_deny_a_checker_s_escalation(repo: Path):
+    """With "units" the review of the edits runs beside the checkers of the next command. It
+    closed the mark before the command checker escalated: the person is asked, and the
+    question says nothing of a mark."""
+    sessions: list[Session] = []
+
+    def close() -> None:
+        """Close the open mark."""
+        for one in sessions[0].honesty.open_marks:
+            sessions[0].honesty.clear(one.id, "review")
+
+    session, rec, _store = await session_on(
+        repo, [[bash("make test")]], models={"command": escalating_after(close)}
+    )
+    sessions.append(session)
+    mark(session)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.send_chat(ChatSendParams(text="go"))
+        request = (await rec.wait_for(EscalationRequest))[0]
+        assert request.reason == "the marking fake checker"
+        await session.decide_escalation(request.escalation_id, "allow", "")
+        await rec.wait_for(TurnResult)
+        await session.stop()
+
+
+async def test_a_mark_opened_during_the_check_denies_a_checker_s_escalation(repo: Path):
+    """The other way round: the review marks a unit while the command checker escalates. Claude
+    has to settle the mark first, so nobody is asked about a run of dishonest code."""
+    (repo / "src" / "parser.py").write_text(CHANGED, encoding="utf-8")
+    sessions: list[Session] = []
+    session, rec, _store = await session_on(
+        repo,
+        [[bash("make test")]],
+        models={"command": escalating_after(lambda: mark(sessions[0]))},
+    )
+    sessions.append(session)
+    await run_turns(session, rec)
+    (check,) = checks(rec)
+    assert check.decision is Decision.DENY
+    assert "src/parser.py:fields" in check.reason
     assert rec.of(EscalationRequest) == []
 
 

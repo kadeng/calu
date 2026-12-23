@@ -1463,6 +1463,10 @@ class StepGate:
                 stopped, state = await self._needs_clean(step, state, EXECUTES, summary, budget)
                 if stopped is not None:
                     decision, source = stopped, "honesty"
+            elif (state := await self._honesty(step)) is None or state.clean:
+                # A review of the edits before this command ran beside the checkers and verified
+                # them. The checkers' escalation stands as it is.
+                pass
             elif state.marks:
                 # A person is asked about this step anyway, so no review runs for it. Open
                 # marks are for Claude to settle first: the step is denied with them.
