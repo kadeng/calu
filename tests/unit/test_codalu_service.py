@@ -18,8 +18,8 @@ import pytest
 
 from calu.codalu.binary import SHIPPED, locate
 from calu.codalu.service import CodaluService, Services
-from calu.codalu.worker import CodaluLost, CodaluRefused, CodaluUnusable
-from calu.refindex.launch import Launch, Launcher, plain
+from calu.codalu.worker import CodaluLost, CodaluRefused, CodaluUnusable, Worker, descendants
+from calu.refindex.launch import Launch, Launcher, confined, plain, sandbox_problem
 
 pytestmark = pytest.mark.anyio
 
@@ -327,3 +327,76 @@ def test_the_program_is_the_one_the_setting_names_or_calus_own(
     assert locate(str(named)) == named
     assert locate(str(tmp_path / "missing")) is None
     assert locate("") == (SHIPPED if SHIPPED.is_file() else None)
+
+
+def gone(pid: int) -> bool:
+    """Wait up to five seconds for a process to end.
+
+    Args:
+        pid: The process.
+
+    Returns:
+        True once the process no longer exists or is only a zombie.
+    """
+    for _ in range(50):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text("utf-8")
+        except OSError:
+            return True
+        if stat.rpartition(")")[2].split()[0] == "Z":
+            return True
+        time.sleep(0.1)
+    return False
+
+
+HANGS = "import sys, time\nsys.stdin.readline()\ntime.sleep(20)\n"
+"""A program that reads one request and never answers it."""
+
+
+@pytest.mark.parametrize("sandboxed", [True, False])
+def test_a_hanging_worker_ends_in_time_with_the_processes_below_it(
+    tmp_path: Path, sandboxed: bool
+) -> None:
+    """The worker is a child of the process calu started: inside bubblewrap, or of a shell
+    without a sandbox. It holds the output pipe open. The request still ends at its time,
+    and none of the processes is left."""
+    if sandboxed and sandbox_problem(tmp_path):
+        pytest.skip("no sandbox can start here")
+    command = (sys.executable, "-c", HANGS)
+    launch = (
+        confined(command, tmp_path)
+        if sandboxed
+        else Launch(("/bin/sh", "-c", '"$@"; exit 1', "sh", *command))
+    )
+    worker = Worker(launch, 1.0)
+    started = time.monotonic()
+    below: list[int] = []
+    while not below and time.monotonic() - started < 5:
+        below = descendants(worker._child.pid)
+    with pytest.raises(CodaluLost, match="within 1 s"):
+        worker.call("open", {})
+    assert time.monotonic() - started < 6
+    assert below and all(gone(pid) for pid in below) and not worker.alive
+
+
+def test_a_worker_that_does_not_read_a_large_request_ends_in_time(tmp_path: Path) -> None:
+    """A request larger than the pipe's buffer to a worker that reads nothing raises
+    `CodaluLost` after the request time."""
+    worker = Worker(plain((sys.executable, "-c", "import time; time.sleep(20)"), tmp_path), 0.5)
+    started = time.monotonic()
+    with pytest.raises(CodaluLost, match=r"within 0\.5 s"):
+        worker.call("open", {"files": "x" * 1_000_000})
+    assert time.monotonic() - started < 5
+
+
+def test_a_large_request_and_a_large_reply_arrive_whole(tmp_path: Path) -> None:
+    """Texts of several megabytes, with characters outside ASCII, come back as sent, for
+    two requests one after the other."""
+    control = tmp_path / "control.json"
+    worker = Worker(scripted(control)(("codalu", "serve"), tmp_path), 20.0)
+    try:
+        for size in (3_000_000, 5):
+            text = "ä\n" * size
+            assert worker.call("types", {"text": text})["echo"] == {"text": text}
+    finally:
+        worker.close()

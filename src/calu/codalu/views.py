@@ -23,8 +23,8 @@ Two rules keep a session from waiting on a worker that does not work:
   whose failure is ignored. After `FAILURES_ALLOWED` of them the ledger gives up for the
   rest of the session: every further request raises `CodaluLost` at once. A worker that
   another session lost does not count.
-- A request that fails leaves no view behind that the ledger still believes in. The next
-  `present()` starts from the disk.
+- A view that is gone with its worker is not used again. The next `present()` opens the
+  checkout anew, whoever lost the worker.
 """
 
 import re
@@ -181,7 +181,7 @@ class ViewLedger:
         """Bring the present view up to date with the disk.
 
         Side effects: lists the checkout's files (`scope`). Opens the checkout in the
-        worker if the ledger holds no view, the worker was started again, or the scope
+        worker if the ledger holds no view, the view's worker has ended, or the scope
         changed since the view was opened; otherwise asks the worker to read the changed
         files again. Frees the view it replaces. An opening is written to the current
         debug log at level INFO, with the reason, the number of files and the time.
@@ -204,36 +204,58 @@ class ViewLedger:
             CodaluError: The files could not be listed.
         """
         scope = await anyio.to_thread.run_sync(self._scope, frozenset(also))
-        self._forget_if_restarted()
-        if self._present is None or scope != self._opened:
-            if self._opened is None:
-                why = "the session holds no view of it"
-            elif scope != self._opened:
-                why = "a file was added or removed, or an import root changed"
-            else:
-                why = "the view was lost with its worker"
-            started = time.monotonic()
-            await self._free(self._present)
-            self._present = None
-            reply = await self._call("open", scope.open_params(self.root), fresh=True)
-            self._opened = scope
-            self._files = frozenset(scope.analysis)
-            self._present = str(reply["view"])
-            debuglog.current().info(
-                f"codalu: opened {self.root} ({why}): {len(scope.analysis)} file(s) read, "
-                f"users reported in {len(scope.judgement)}",
-                time.monotonic() - started,
-            )
-            return self._present
-        earlier = self._present
+        if self._present is not None and scope == self._opened:
+            try:
+                return await self._refresh(self._present, full_hash)
+            except CodaluLost as exc:
+                if not exc.stale:
+                    raise
+        if self._opened is None:
+            why = "the session holds no view of it"
+        elif scope != self._opened:
+            why = "a file was added or removed, or an import root changed"
+        else:
+            why = "the view was lost with its worker"
+        started = time.monotonic()
+        await self._free(self._present)
+        self._present = None
+        reply = await self._call("open", scope.open_params(self.root), fresh=True)
+        self._opened = scope
+        self._files = frozenset(scope.analysis)
+        self._present = str(reply["view"])
+        debuglog.current().info(
+            f"codalu: opened {self.root} ({why}): {len(scope.analysis)} file(s) read, "
+            f"users reported in {len(scope.judgement)}",
+            time.monotonic() - started,
+        )
+        return self._present
+
+    async def _refresh(self, earlier: str, full_hash: bool) -> str:
+        """Make the worker read the changed files again, and free the view this replaces.
+
+        Side effects: replaces the present view. The earlier one is freed also if the
+        caller is cancelled meanwhile, because nobody knows its id afterwards.
+
+        Args:
+            earlier: The present view.
+            full_hash: As `present`.
+
+        Returns:
+            The id of the new present view.
+
+        Raises:
+            CodaluLost: No reply came, or, with `stale` set, the view's worker has ended.
+            CodaluRefused: The worker refused the request.
+        """
         refresh: dict[str, Any] = {"base": earlier}
         if full_hash:
             refresh["full_hash"] = True
         reply = await self._call("view", refresh)
-        self._present = str(reply["view"])
+        self._present = view = str(reply["view"])
         # The refresh acquired the new view, also when it is the same one.
-        await self._free(earlier)
-        return self._present
+        with anyio.CancelScope(shield=True):
+            await self._free(earlier)
+        return view
 
     @asynccontextmanager
     async def derived(self, base: str, files: Mapping[str, str | None]) -> AsyncGenerator[str]:
@@ -312,11 +334,6 @@ class ViewLedger:
             await self._free(self._present)
         self._present = None
         self._opened = None
-
-    def _forget_if_restarted(self) -> None:
-        """Drop the view of a worker that is gone, without counting a failure."""
-        if self._present is not None and self._generation != self.service.generation:
-            self._present = None
 
     async def _call(
         self, method: str, params: dict[str, Any], fresh: bool = False

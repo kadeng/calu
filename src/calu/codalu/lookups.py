@@ -18,9 +18,10 @@ Two outcomes look alike and are kept apart:
 `callees`, `definitions_in`, `contract_of` and `module_of` return an empty value where the
 others return None.
 
-A function that takes codalu's id of a unit passes it on as it is. If the view has no unit
-with this id, codalu takes the id as the end of a longer one: with one match, `text.quote`
-is answered for `pkg.text.quote`. It refuses the id if no unit or several match.
+If a view has no unit with the id it is asked for, codalu takes the id as the end of a
+longer one: with one match, `text.quote` is answered for `pkg.text.quote`. It refuses the id
+if no unit or several match. `definition_of`, `impact_of` and `contract_of` accept only the
+unit with exactly the id. The other functions that take or build an id pass it on as it is.
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -30,7 +31,7 @@ from typing import Any, Literal
 from calu.codalu.views import ViewLedger
 from calu.codalu.worker import CodaluRefused
 from calu.refindex.model import Place, Referrers, Unit
-from calu.unit_texts import TOP, OutlineUnit
+from calu.unit_texts import NUMBERED, TOP, OutlineUnit
 
 MODULE = "module"
 """The kind of an outline entry that is no unit of its own: the file's top level, and a
@@ -388,10 +389,15 @@ def unit_around(units: Sequence[OutlineUnit], line: int) -> str:
 
     Returns:
         The dotted name of the unit with the latest first line among those that span the
-        line; `TOP` if none does.
+        line; `TOP` if none does. Of several that begin on the same line it is the one that
+        ends first, and of those with the same lines, such as a class written on one line
+        with its method, the last one in `units`: codalu lists an outer unit before the
+        units inside it.
     """
-    inside = [unit for unit in units if unit.first_line <= line <= unit.last_line]
-    return max(inside, key=lambda unit: unit.first_line).name if inside else TOP
+    inside = [unit for unit in reversed(units) if unit.first_line <= line <= unit.last_line]
+    if not inside:
+        return TOP
+    return max(inside, key=lambda unit: (unit.first_line, -unit.last_line)).name
 
 
 async def units_around(
@@ -505,8 +511,9 @@ async def target_of(outlines: Outlines, unit: Unit) -> str | None:
 
     Args:
         outlines: The outlines of the view.
-        unit: The unit. With several definitions of its name in the file (a property's
-            getter and setter, a definition per branch), the one that begins nearest to
+        unit: The unit, its name without codalu's numbers such as "#2". With several
+            definitions of that name in the file (a property's getter and setter, a
+            definition per branch, a function inside each of these), the one that begins nearest to
             `unit.line` is meant, and the first one if the line is not known.
 
     Returns:
@@ -524,7 +531,7 @@ async def target_of(outlines: Outlines, unit: Unit) -> str | None:
     named = [
         entry
         for entry in reply["units"]
-        if entry["kind"] != MODULE and str(entry["name"]).split("#")[0] == unit.qualname
+        if entry["kind"] != MODULE and NUMBERED.sub("", str(entry["name"])) == unit.qualname
     ]
     if not named:
         return None
@@ -553,6 +560,32 @@ async def impact(ledger: ViewLedger, view: str, unit: Unit) -> Impact | None:
     return None if target is None else await impact_of(ledger, view, target)
 
 
+async def definition_of(ledger: ViewLedger, view: str, target: str) -> Mapping[str, Any] | None:
+    """Ask codalu for the definition with exactly the given id.
+
+    codalu itself also takes the end of an id: asked for `text.quote`, it answers for
+    `pkg.text.quote` if the view has no `text.quote` and no second such unit. For calu
+    that is another unit.
+
+    Args:
+        ledger: The checkout's ledger.
+        view: A view of the ledger.
+        target: codalu's id of the unit.
+
+    Returns:
+        The definition of codalu's reply to `unit`; None if the view has no unit with this
+        id, or codalu refused the request.
+
+    Raises:
+        CodaluLost: No reply came.
+    """
+    try:
+        found = (await ledger.ask("unit", view=view, target=target))["definition"]
+    except CodaluRefused:
+        return None
+    return found if found and found["id"] == target else None
+
+
 async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None:
     """Ask codalu which places of a view may use the unit with a given id.
 
@@ -562,13 +595,14 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
         target: codalu's id of the unit: its module and its dotted name.
 
     Returns:
-        codalu's answer. None if codalu refused the target. For an id the view does not
-        have, the answer can be about the only unit whose id ends in it (see the module
-        docstring); `Impact.target` is then still the id asked for.
+        codalu's answer. None if the view has no unit with exactly this id, or codalu
+        refused the target.
 
     Raises:
         CodaluLost: No reply came.
     """
+    if await definition_of(ledger, view, target) is None:
+        return None
     outlines = Outlines(ledger, view)
     try:
         reply = await ledger.ask("impact", view=view, targets=[target])
@@ -689,19 +723,15 @@ async def contract_of(ledger: ViewLedger, view: str, target: str) -> str:
 
     Returns:
         The signature, and the doc comment on the lines after it if there is one. "" for
-        an empty id and a refused request. For an id the view does not have, the contract
-        can be that of the only unit whose id ends in it (see the module docstring).
+        an empty id, an id that no unit of the view has exactly, and a refused request.
 
     Raises:
         CodaluLost: No reply came.
     """
     if not target:
         return ""
-    try:
-        described = (await ledger.ask("unit", view=view, target=target))["definition"]
-    except CodaluRefused:
-        return ""
-    if not described:
+    described = await definition_of(ledger, view, target)
+    if described is None:
         return ""
     unit = described["unit"]
     return "\n".join(part for part in (str(unit["signature"]), str(unit["doc"])) if part)

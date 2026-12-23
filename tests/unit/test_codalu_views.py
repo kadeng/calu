@@ -5,8 +5,11 @@ every query, so the tests can tell whether the ledger frees what it replaces.
 """
 
 import json
+import os
+import signal
 from pathlib import Path
 
+import anyio
 import pytest
 
 from calu.codalu.scope import Scope
@@ -228,3 +231,67 @@ async def test_files_that_cannot_be_listed_are_an_incomplete_answer(tmp_path: Pa
     with pytest.raises(CodaluError, match="could not be listed"):
         await ledger.present()
     assert ledger.failures == 0 and sent(control) == []
+
+
+@pytest.mark.parametrize("lost_by", ["parse", "another ledger", "itself"])
+async def test_present_opens_the_checkout_anew_when_its_worker_has_ended(
+    tmp_path: Path, lost_by: str
+) -> None:
+    """The worker ends on a `parse` of the ledger, on a request of another ledger, or by
+    itself. No new worker runs yet. The next `present` returns a view of a new one, and
+    only the ledger's own request counts as its failure."""
+    control = tmp_path / "control.json"
+    service = service_on(control)
+    ledger, other = ViewLedger(service, fixed()), ViewLedger(service, fixed())
+    try:
+        first = await ledger.present()
+        if lost_by == "itself":
+            worker = service._worker
+            assert worker is not None
+            os.kill(worker._child.pid, signal.SIGKILL)
+            worker._child.wait()
+        else:
+            control.write_text(json.dumps({"die_on": "parse"}), "utf-8")
+            with pytest.raises(CodaluLost):
+                await (ledger if lost_by == "parse" else other).parse("a.py", "x = 1\n")
+            control.write_text("{}", "utf-8")
+        again = await ledger.present()
+        assert again != first and service.generation == 2
+        assert ledger.failures == (1 if lost_by == "parse" else 0)
+        assert (await ledger.ask("stats", view=again))["handles"] == {again: 1}
+    finally:
+        await service.close()
+
+
+async def test_a_refresh_without_a_reply_is_not_repeated(tmp_path: Path) -> None:
+    """A worker that dies on the refresh itself is a failure of this ledger: `present`
+    raises and does not open the checkout in the same call."""
+    control = tmp_path / "control.json"
+    service = service_on(control)
+    ledger = ViewLedger(service, fixed())
+    try:
+        await ledger.present()
+        control.write_text(json.dumps({"die_on": "view"}), "utf-8")
+        with pytest.raises(CodaluLost):
+            await ledger.present()
+        assert ledger.failures == 1 and methods(control) == ["open", "view"]
+    finally:
+        await service.close()
+
+
+async def test_a_cancelled_refresh_frees_the_view_it_replaces(tmp_path: Path) -> None:
+    """The caller is cancelled while the worker answers the refresh. The handle the refresh
+    added is freed all the same, so none is left after `close`."""
+    control = tmp_path / "control.json"
+    service = service_on(control)
+    ledger = ViewLedger(service, fixed())
+    try:
+        first = await ledger.present()
+        control.write_text(json.dumps({"slow": {"view": 0.4}}), "utf-8")
+        with anyio.move_on_after(0.1) as scope:
+            await ledger.present()
+        assert scope.cancel_called and methods(control) == ["open", "view", "release"]
+        await ledger.close()
+        assert (await service.call("types", {})).result["handles"] == {first: 0}
+    finally:
+        await service.close()

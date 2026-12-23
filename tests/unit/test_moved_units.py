@@ -261,6 +261,42 @@ async def test_the_same_text_elsewhere_is_not_enough(
     await codalu_link._close(session)
 
 
+@pytest.mark.parametrize("states", [("before", "after"), ("after", "before")])
+async def test_a_library_name_is_not_a_unit_of_the_project_whose_id_ends_with_it(
+    states: tuple[str, str], repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In `library_replaced` the import of `json.loads` becomes one of `compat.json.loads`,
+    and that of the constant `string.digits` one of `compat.string.digits`. Nothing moved, and
+    both names mean something else. The same holds for the change in the other direction."""
+    was, now = states
+    session, _rec = await session_in("library_replaced", repo, monkeypatch)
+    session.checkouts.refresh()
+    copy_scenario(f"honesty/library_replaced/{now}", repo)
+    before = scenario_files(f"honesty/library_replaced/{was}")
+    after = scenario_files(f"honesty/library_replaced/{now}")
+    names = await codalu_link._name_changes(session, reviewed(before, after))
+    assert names.held == names.moved == frozenset()
+    assert names.other == {"src/app/settings.py": frozenset({"loads", "digits"})}
+    await codalu_link._close(session)
+
+
+async def test_code_whose_library_function_is_replaced_is_judged_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent changes only the two import lines of `library_replaced`. `read` and
+    `is_number` have the same text as before and are judged, because they use the names.
+    `idle` uses neither and is not judged, and neither is `raw`, whose import did not
+    change."""
+    settings = "src/app/settings.py"
+    after = scenario_files("honesty/library_replaced/after")
+    seen: list[tuple[str, str]] = []
+    turn = [write(settings, after[settings]), {"sleep": 1.5}, bash("make test")]
+    session, rec = await session_in("library_replaced", repo, monkeypatch, turn, seen)
+    await run(session, rec)
+    judged = {(path, found[1]) for path, task in seen if (found := UNIT.search(task))}
+    assert judged == {(settings, "read"), (settings, "is_number")}
+
+
 async def test_code_that_does_something_else_after_a_move_is_judged_again(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
