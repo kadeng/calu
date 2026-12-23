@@ -979,6 +979,9 @@ async def test_enforce_refuses_a_command_that_writes_code_and_runs_it_in_one_lin
         if expected is Decision.DENY:
             assert "writes code and runs it in the same line" in checks(rec)[0].reason
             assert (repo / "src/parser.py").read_text(encoding="utf-8") == PARSER
+            # The checker of the next step sees that splitting the line was calu's advice.
+            turn = session.context.turns[0].render()
+            assert "**Claude was told:**" in turn and "as its own command" in turn
         git(repo, "checkout", "--", "src/parser.py")
 
 

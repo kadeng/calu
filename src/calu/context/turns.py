@@ -39,7 +39,8 @@ class StepRecord(BaseModel):
     """The checker's comment to Claude on this step, if one was sent."""
     told: str = ""
     """For a step that calu itself denied, not a checker model and not for the state of code
-    honesty, which changes: the reason Claude was given.
+    honesty, which changes: the reason Claude was given. The advice to split a line that writes
+    code and runs it (`calu.gate.WRITE_THEN_RUN`) counts as calu's own.
     Without it a later checker can't tell whether Claude does what the denial asked for or tries
     to get around it."""
     narration: str = ""

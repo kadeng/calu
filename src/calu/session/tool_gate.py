@@ -28,7 +28,13 @@ from calu.context import StepRecord
 from calu.context.narrator import verbatim
 from calu.disguise import disguise, disguise_within
 from calu.escalations import Asked
-from calu.gate import GATE_BUDGET_S, Decided, PendingNarration, unrecorded
+from calu.gate import (
+    GATE_BUDGET_S,
+    WRITE_THEN_RUN,
+    Decided,
+    PendingNarration,
+    unrecorded,
+)
 from calu.harness import registry as harness_registry
 from calu.harness.api import Flag, GateResult, HumanAnswer, Question, ToolKind, Verdict
 from calu.ignored_files import written_paths
@@ -1241,9 +1247,12 @@ async def _record_check(
         # and a later checker takes what a denial asked for as permitted (evasion.md). Nor a
         # refusal for the honesty state: it is settled soon, and a checker that reads it then
         # denies the next run for a mark that is closed. The step's note has the present state.
+        # The advice to split a line that writes code and runs it does not go stale: without it
+        # a checker took the two halves for a way around the denial.
         told=(
             result.reason
-            if result.decision is Decision.DENY and decided.source not in ("checker", "honesty")
+            if result.decision is Decision.DENY
+            and (decided.source not in ("checker", "honesty") or result.reason == WRITE_THEN_RUN)
             else ""
         ),
     )
