@@ -1534,10 +1534,15 @@ class CaluApp(App[None]):
                     ("w", "see all of it", "Show everything"),
                 )
             ]
+        colours = self.palette
         row.show(
             buttons,
-            f"{self.palette.fg} on {self.palette.surface}",
+            f"{colours.fg} on {colours.button}",
             key(again) if again else "",
+            {
+                key("a"): f"{colours.bg} on {colours.green}",
+                key("d"): f"{colours.bg} on {colours.red}",
+            },
         )
 
     def on_panel_list_moved(self) -> None:

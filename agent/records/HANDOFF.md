@@ -32,14 +32,11 @@ Requirement 130 is built (D363; `test-plan.md`, section BI). The full test run b
 section BH. How the review of honesty works since 2026-12-22 is `change-review-design.md`,
 section 17.
 
-1. **Next: subagents for our own agent** (requirements 122 and 131), with checks and in every
-   client. `Runner.agents`, `AgentsUpdate` and `ToolGate.review_subagent_result` are what the
-   session needs; the connection of `adapters/pydantic_ai/process.py` already carries all three.
-   The `SubAgents` of `pydantic-ai-harness` can start a copy of our agent (`include_self`), but
-   what we pass per run doesn't get there: the compaction and the MCP servers.
-2. **Then the terminal client** (requirement 132): mouse as well as keys for decisions, a better
-   layout, color and separators. From now on it is part of every run with a real agent, like VSCode
-   and the web interface.
+1. **Subagents for our own agent are built** (D364) and tried with Mistral Small in the root box and
+   the terminal client. Still to do: VSCode and the web pane with a real model.
+2. **The terminal client** (requirement 132) has begun: coloured decision buttons (they took clicks
+   before, the second one decides) and rules between the panel's sections. The layout as a whole is
+   open. The client is part of every run with a real agent from now on.
 3. Waiting for the owner: Q37, Q38.
 
 The owner pushes commits of this checkout to `main` now and then: every commit has to be

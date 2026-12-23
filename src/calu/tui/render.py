@@ -1960,12 +1960,12 @@ def slash_lines(
 
 
 def _section(title: str, count: int | None, view: View, extra: str = "") -> Text:
-    """Render the title line of a section of the side panel.
+    """Render the title line of a section of the side panel, with a rule up to its right edge.
 
     Args:
         title: The title in capitals.
         count: The number of entries, or None for a section without a count.
-        view: Colours.
+        view: Colours and the panel's width.
         extra: A muted word after the count.
 
     Returns:
@@ -1977,7 +1977,8 @@ def _section(title: str, count: int | None, view: View, extra: str = "") -> Text
         line.append(f" ({count})", palette.muted)
     if extra:
         line.append(f"  {extra}", palette.muted)
-    return line
+    rule = view.width - line.cell_len - 1
+    return line.append(" " + "─" * rule, palette.faint) if rule > 1 else line
 
 
 def panel_lines(

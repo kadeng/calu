@@ -99,7 +99,7 @@ def test_a_step_without_a_check_is_held_while_another_steps_escalation_is_open()
     assert lines[0].startswith("  held      Bash   make test")
     assert lines[1] == "    held    calu approves no step while decision #7 is open"
     panel, _ = render.panel_lines(model, view(34), Capabilities())
-    assert plain(panel)[0] == "NEEDS YOU (1)  1 step held"
+    assert plain(panel)[0].startswith("NEEDS YOU (1)  1 step held ─")
 
 
 def test_the_held_line_names_several_decisions_in_the_plural() -> None:

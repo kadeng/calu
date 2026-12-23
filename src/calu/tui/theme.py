@@ -62,7 +62,8 @@ class Palette:
     `fg` is ordinary text, `muted` secondary text, `faint` rules and hints. `accent` marks the
     user's own input and what runs, `green` an explicit allow and added lines, `orange` what
     waits for the user, `red` a denial, an error and removed lines, `cyan` a running check.
-    `user_bg` is the background of the user's messages, `wait_bg` of a step that waits.
+    `user_bg` is the background of the user's messages, `wait_bg` of a step that waits, `button`
+    of a button without a meaning of its own.
     """
 
     fg: str
@@ -77,6 +78,7 @@ class Palette:
     cyan: str
     user_bg: str
     wait_bg: str
+    button: str
 
 
 def _blend(first: str, second: str, share: float) -> str:
@@ -137,6 +139,7 @@ def palette_for(variables: Mapping[str, str]) -> Palette:
         cyan=colour("secondary", "#5ccfe6"),
         user_bg=_blend(bg, accent, 0.16),
         wait_bg=_blend(bg, orange, 0.13),
+        button=_blend(bg, fg, 0.2),
     )
 
 

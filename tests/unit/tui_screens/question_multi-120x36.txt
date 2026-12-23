@@ -1,16 +1,16 @@
  calu  myproject   ● ESCALATED 0:00   1 needs you   opus / high   Checkers decide   mode auto   ctx 21%   attached
   main 1!
-▌ you  Add tests for the gate.                                                      ▏ NEEDS YOU (1)
+▌ you  Add tests for the gate.                                                      ▏ NEEDS YOU (1) ──────────────────
                                                                                     ▏ >#e1 main Question          0:00
   Before I start I need three decisions.                                            ▏    Which test runner should th…
                                                                                     ▏
-  QUESTION  Ask    Which test runner should the new tests use?        waiting 0:00  ▏ AGENTS (1)
+  QUESTION  Ask    Which test runner should the new tests use?        waiting 0:00  ▏ AGENTS (1) ─────────────────────
                                                                                     ▏ >main         waits for you
                                                                                     ▏   no subagents
                                                                                     ▏
-                                                                                    ▏ QUEUE (0)
+                                                                                    ▏ QUEUE (0) ──────────────────────
                                                                                     ▏
-                                                                                    ▏ SESSION
+                                                                                    ▏ SESSION ────────────────────────
                                                                                     ▏  cost     no turn has ended yet
                                                                                     ▏  context  21% of 1000k tokens
                                                                                     ▏           ━━━━╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌

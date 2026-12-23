@@ -6,6 +6,7 @@ message with it; they hold no session data.
 """
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from rich.cells import cell_len
@@ -283,6 +284,7 @@ class Buttons(Static):
         self._buttons: list[tuple[str, str, str]] = []
         self._style = ""
         self._strong = ""
+        self._styles: dict[str, str] = {}
         self._laid_for = -1
         """The width the buttons were last laid out for; -1 before the first layout."""
         self._spans: list[tuple[int, int, int, str, str]] = []
@@ -290,7 +292,13 @@ class Buttons(Static):
         self.text = ""
         """The plain text of the buttons as last shown, one line per row joined with newlines."""
 
-    def show(self, buttons: list[tuple[str, str, str]], style: str, strong: str = "") -> None:
+    def show(
+        self,
+        buttons: list[tuple[str, str, str]],
+        style: str,
+        strong: str = "",
+        styles: Mapping[str, str] | None = None,
+    ) -> None:
         """Replace the buttons and lay them out for the current width.
 
         Before the widget has a size (it was just mounted), the buttons are laid out on one
@@ -301,8 +309,10 @@ class Buttons(Static):
             style: The Rich style of a button.
             strong: The key of the button drawn bold (the one a second click carries out);
                 "" for none.
+            styles: Rich styles of single buttons by their key, in place of `style`.
         """
         self._buttons, self._style, self._strong = list(buttons), style, strong
+        self._styles = dict(styles or {})
         self._lay_out(self.size.width)
 
     def _lay_out(self, width: int) -> None:
@@ -325,7 +335,8 @@ class Buttons(Static):
                 lines.append(line)
             line.append(" " * gap)
             start = line.cell_len
-            line.append(cell, f"{self._style} bold" if key == self._strong else self._style)
+            style = self._styles.get(key, self._style)
+            line.append(cell, f"{style} bold underline" if key == self._strong else style)
             spans.append((len(lines) - 1, start, line.cell_len, kind, key))
         self._spans = spans
         self.text = "\n".join(line.plain for line in lines) if self._buttons else ""

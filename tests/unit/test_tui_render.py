@@ -214,15 +214,15 @@ def test_the_panel_lists_what_needs_the_user_the_agents_and_the_queue() -> None:
     model = showcase()
     lines, targets = render.panel_lines(model, view(34), Capabilities(), selected="e1")
     text = plain(lines)
-    assert text[0] == "NEEDS YOU (2)"
+    assert text[0].startswith("NEEDS YOU (2) ─")
     assert text[1].startswith(">#e1 main Bash") and text[1].endswith("0:42")
     assert text[3].startswith(" #e2 tests Question") and text[3].endswith("0:05")
-    assert "AGENTS (3)  alt+←/→" in text
+    assert any(line.startswith("AGENTS (3)  alt+←/→ ─") for line in text)
     assert ">main         waits for you" in text
     assert " explore      tool call Grep bg" in text
-    assert "QUEUE (2)" in text
+    assert any(line.startswith("QUEUE (2) ─") for line in text)
     assert any(row.startswith(" next") and "also bump" in row for row in text)
-    assert "HONESTY (1)  enforce" in text
+    assert any(line.startswith("HONESTY (1)  enforce ─") for line in text)
     assert targets[1] == ("decision", "e1") and ("agent", "a1") in targets.values()
 
 
