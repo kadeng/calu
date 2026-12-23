@@ -47,7 +47,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import anyio
 
@@ -152,7 +152,8 @@ class _Waiting:
     """The other members of the channel."""
     messages: list[Message] = field(default_factory=list)
     older: int = 0
-    """How many older unread messages the backlog limit left out."""
+    """How many older messages the backlog limit left out, of those that are unread and that
+    no note has held."""
 
 
 def history_line(message: Message) -> str:
@@ -302,7 +303,11 @@ class ArcLink:
             async with self._lock:
                 found: list[_Waiting] = []
                 for member in await store.memberships(conversation):
-                    messages, older = await store.unread(member, self._settings().backlog)
+                    # What a note already held is not unread, even before `settle` stores that.
+                    through = max(member.read_through, self._taken.get(member.id, 0))
+                    messages, older = await store.unread(
+                        replace(member, read_through=through), self._settings().backlog
+                    )
                     others = [m for m in await store.members(member.channel) if m.id != member.id]
                     found.append(_Waiting(member, others, messages, older))
                 self._waiting = found
@@ -379,9 +384,9 @@ class ArcLink:
         chat log, but not in its read positions.
 
         Side effects: what the note holds is not handed out again; the answers and the
-        histories are emptied. With `starts_turn`, it counts the turn. A person's message
-        among the waking ones starts the count of turns from agents' messages again;
-        otherwise the count grows.
+        histories are emptied. A person's message among the unread ones starts the count of
+        turns from agents' messages again, also when the note starts no turn; without one,
+        the count grows with `starts_turn`.
 
         Args:
             starts_turn: True when the note starts a turn in an idle session
@@ -393,9 +398,14 @@ class ArcLink:
         """
         if not self.active():
             return None
-        if starts_turn:
-            person, _agent = self._waking()
-            self._agent_wakes = 0 if person else self._agent_wakes + 1
+        if any(
+            message.sender == "user" and message.kind in ("say", "me", "msg")
+            for waiting in self._waiting
+            for message in self._fresh(waiting)
+        ):
+            self._agent_wakes = 0
+        elif starts_turn:
+            self._agent_wakes += 1
         parts: list[str] = []
         for waiting in self._waiting:
             member = waiting.member
@@ -418,7 +428,7 @@ class ArcLink:
             fresh = self._fresh(waiting)
             if not fresh:
                 continue
-            if waiting.older and not self._taken.get(waiting.member.id):
+            if waiting.older:
                 lines.append(
                     f"{waiting.member.channel}: {waiting.older} older message(s) that you "
                     "missed were left out."

@@ -614,7 +614,8 @@ class MemoryArcStore:
 
         Also removes the memberships that ended before the cutoff, the archived channels
         that ended before it and have no message left, and the memberships of the channels
-        that are removed.
+        that are removed. Tells the `on_changed` callbacks, also when nothing was removed, as
+        the triggers of the database's tables do.
 
         Args:
             keep_days: How many days messages are kept.
@@ -634,4 +635,5 @@ class MemoryArcStore:
         ]
         kept = {room.id for room in self.rooms}
         self.people = [m for m in self.people if m.channel_id in kept]
+        self._changed()
         return before - len(self.lines)

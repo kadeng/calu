@@ -490,3 +490,60 @@ async def test_a_person_reads_a_history_from_the_sessions_chat() -> None:
     ]
     (member,) = await store.memberships("conv-b")
     assert member.read_through < store.lines[-1].id, "the agent's read position is untouched"
+
+
+@pytest.mark.parametrize("settled", [True, False])
+async def test_a_later_backlog_in_the_same_run_also_counts_what_was_left_out(settled: bool) -> None:
+    store = MemoryArcStore()
+    backend, _frontend = await two_agents(store, settings=ArcConfig(backlog=3))
+    member = (await store.memberships("conv-b"))[0]
+    await store.post(member.id, "first")
+    await backend.sync()
+    first = backend.take()
+    assert first is not None and "left out" not in first.text
+    if settled:
+        await backend.settle(first)
+
+    # Only what no note has held counts, also while the read position is not stored yet.
+    for n in range(8):
+        await store.post(member.id, f"m{n}")
+    await backend.sync()
+    second = backend.take()
+    assert second is not None
+    assert second.text.splitlines()[1:] == [
+        "#dev: 5 older message(s) that you missed were left out.",
+        "#dev <frontend, an agent> m5",
+        "#dev <frontend, an agent> m6",
+        "#dev <frontend, an agent> m7",
+    ]
+    await store.post(member.id, "last")
+    await backend.sync()
+    third = backend.take()
+    assert third is not None
+    assert third.text.splitlines()[1:] == ["#dev <frontend, an agent> last"]
+
+
+async def test_a_persons_message_starts_the_count_again_also_during_a_turn() -> None:
+    store = MemoryArcStore()
+    backend, frontend = await two_agents(store, wake="all", settings=ArcConfig(wake_turns=1))
+    backend.take()
+
+    async def agent_wakes(text: str) -> bool:
+        """Post an agent's line and tell whether it may start a turn."""
+        await frontend.agent_text(f"/arc #dev {text}")
+        await backend.sync()
+        return backend.wants_turn()
+
+    assert await agent_wakes("one")
+    backend.take(starts_turn=True)
+    kai = await store.join("#dev", "kai", by="cli:kai", user_name="kai", wake="off")
+    await backend.sync()
+    backend.take()
+    assert not await agent_wakes("two")  # a person's join is no message
+    backend.take()
+    await store.post(kai.id, "go on")
+    await backend.sync()
+    backend.take()  # with a tool call of the running turn
+    assert await agent_wakes("three")
+    backend.take(starts_turn=True)
+    assert not await agent_wakes("four")

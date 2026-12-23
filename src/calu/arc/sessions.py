@@ -139,7 +139,8 @@ async def find(db: Db, text: str) -> Run:
             and lower case are the same).
 
     Returns:
-        The newest run of the one conversation that matches.
+        The newest run of the one conversation that matches, also when `text` is the id or
+        the name of an older run of it.
 
     Raises:
         ArcError: If `text` is empty, matches no conversation, or matches several; the
@@ -150,8 +151,9 @@ async def find(db: Db, text: str) -> Run:
         raise ArcError("which session? give its id, the start of it, or its name")
     rows = await db.all(
         _NEWEST.format(
-            where="(starts_with(s.claude_session_id, %s) OR starts_with(s.id::text, %s)"
-            " OR lower(s.name) = lower(%s))"
+            where="s.claude_session_id IN (SELECT f.claude_session_id FROM sessions f"
+            " WHERE starts_with(f.claude_session_id, %s) OR starts_with(f.id::text, %s)"
+            " OR lower(f.name) = lower(%s))"
         ),
         (wanted, wanted, wanted),
     )

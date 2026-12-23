@@ -226,18 +226,18 @@ def nick_from(name: str, fallback: str = "agent") -> str:
 
     Args:
         name: Any text, e.g. "Calu Backend (2)".
-        fallback: The nick when `name` holds none of the allowed characters; it must be a
-            valid nick itself.
+        fallback: The nick when `name` gives none; it must be a valid nick itself.
 
     Returns:
         `name` in lower case with every run of other characters replaced by one "-", without
-        "-" at its ends, cut to 24 characters; `fallback` if nothing is left.
+        "-" at its ends, cut to 24 characters; `fallback` if nothing is left or the result is the
+        reserved word of `NOTIFY_TAG`.
 
     Example:
         `nick_from("Calu Backend (2)")` is "calu-backend-2".
     """
     nick = _NOT_NICK.sub("-", name.lower()).strip("-")[:MAX_NICK_CHARS].strip("-")
-    return nick or fallback
+    return fallback if nick in ("", NOTIFY_TAG) else nick
 
 
 def free_nick(nick: str, taken: Collection[str]) -> str:
@@ -313,9 +313,11 @@ def extra_json(text: str) -> dict[str, Any]:
         The object.
 
     Raises:
-        ArcError: If the text is no JSON, no object, or longer than `MAX_EXTRA_CHARS`
-            characters in the form PostgreSQL writes it (", " and ": " between the parts,
-            other characters unescaped), which the table's check constraint measures.
+        ArcError: If the text is no JSON, no object, holds what PostgreSQL's jsonb cannot
+            store (NaN, an infinite number, the character U+0000, half of a surrogate
+            pair), or is longer than `MAX_EXTRA_CHARS` characters in the form PostgreSQL
+            writes it (", " and ": " between the parts, other characters unescaped), which
+            the table's check constraint measures.
     """
     try:
         value = json.loads(text)
@@ -325,7 +327,18 @@ def extra_json(text: str) -> dict[str, Any]:
         ) from None
     if not isinstance(value, dict):
         raise ArcError('the information must be a JSON object, e.g. {"task": "auth"}')
-    if len(json.dumps(value, ensure_ascii=False)) > MAX_EXTRA_CHARS:
+    try:
+        written = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        raise ArcError("the information holds NaN or a number that is too large") from None
+    try:
+        written.encode()
+    except UnicodeEncodeError:
+        raise ArcError("the information holds half of a surrogate pair") from None
+    # Without the escaped backslashes, what is left of "\\u0000" is the character's own escape.
+    if "\\u0000" in written.replace("\\\\", ""):
+        raise ArcError("the information holds the character U+0000")
+    if len(written) > MAX_EXTRA_CHARS:
         raise ArcError(f"the information is longer than {MAX_EXTRA_CHARS} characters as JSON")
     return value
 

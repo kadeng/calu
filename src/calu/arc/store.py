@@ -595,6 +595,26 @@ async def _open_member(conn: psycopg.AsyncConnection, channel: Channel, nick: st
     return _member(row)
 
 
+async def _present_member(conn: psycopg.AsyncConnection, member_id: int) -> Member:
+    """Read a member by its id.
+
+    Args:
+        conn: The connection.
+        member_id: The member's id.
+
+    Returns:
+        The member.
+
+    Raises:
+        ArcError: If there is no such member, or it has left its channel.
+    """
+    cur = await conn.execute((_MEMBER + " WHERE m.id = %s").encode(), (member_id,))
+    row = await cur.fetchone()
+    if row is None or row[11] is not None:
+        raise ArcError("this member has left the channel")
+    return _member(row)
+
+
 async def _insert_message(
     conn: psycopg.AsyncConnection,
     channel: Channel,
@@ -994,12 +1014,10 @@ class DatabaseArcStore:
         """
         line = message_text(text, max_chars)
         async with self._db.exclusive() as conn, conn.transaction():
-            cur = await conn.execute((_MEMBER + " WHERE m.id = %s").encode(), (member_id,))
-            row = await cur.fetchone()
-            if row is None or row[11] is not None:
-                raise ArcError("this member has left the channel")
-            member = _member(row)
+            member = await _present_member(conn, member_id)
             room = await _locked_channel(conn, member.channel)
+            # The member may have left or been renamed while this waited for the lock.
+            member = await _present_member(conn, member_id)
             if room.archived_at is not None:
                 raise ArcError(f"{room.name} is archived")
             to = None

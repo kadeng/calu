@@ -62,3 +62,17 @@ async def test_the_rate_and_pruning_go_by_the_stores_clock() -> None:
     assert [line.text for line in store.lines] == ["today"]
     assert [room.name for room in await store.channels(archived=True)] == ["#dev"]
     assert [m.channel for m in store.people] == ["#dev"]
+
+
+async def test_pruning_tells_the_listeners_of_changes() -> None:
+    now = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+    store = MemoryArcStore(clock=lambda: now)
+    await store.join("#dev", "backend", by="cli:kai", conversation="conv-a")
+    await store.part("#dev", "backend", by="cli:kai")
+    changes: list[str] = []
+    store.on_changed(lambda: changes.append("changed"))
+    now += timedelta(days=15)
+    await store.prune(14)
+    assert store.people == [] and changes == ["changed"]
+    await store.prune(14)  # the triggers of the tables also fire for a DELETE without rows
+    assert changes == ["changed", "changed"]

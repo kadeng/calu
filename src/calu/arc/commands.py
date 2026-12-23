@@ -67,7 +67,9 @@ DEFAULT_HISTORY = 20
 MAX_HISTORY = 100
 """The most messages one `/arc history` shows."""
 
-_FENCE = re.compile(r" {0,3}(```|~~~)")
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+"""A line that may open or close a fenced block: its marker, and the rest of the line."""
+
 _PEOPLE_ONLY = frozenset({"join", "part", "wake", "nick", "invite", "kick", "topic", "archive"})
 
 
@@ -229,7 +231,10 @@ def arc_lines(text: str) -> list[str]:
 
     A line counts when it starts with "/arc" at the very beginning of a line, followed by
     white space or the end of the line, and stands outside a code fence. A line inside a
-    fenced block is an example or a quotation, not a command.
+    fenced block is an example or a quotation, not a command. As in Markdown, a block ends
+    with a line that holds only a marker of the same character, at least as long as the one
+    that opened it, and lasts to the end of the text without one. A line that starts with a
+    code span of three or more backticks opens no block.
 
     Args:
         text: The agent's text, any number of lines.
@@ -245,14 +250,14 @@ def arc_lines(text: str) -> list[str]:
     found: list[str] = []
     fence = ""
     for line in text.splitlines():
-        marker = _FENCE.match(line)
-        if marker:
-            if not fence:
-                fence = marker.group(1)
-            elif marker.group(1) == fence:
+        match = _FENCE.match(line)
+        marker, rest = match.groups() if match else ("", "")
+        if fence:
+            if marker.startswith(fence) and not rest.strip():
                 fence = ""
             continue
-        if fence:
+        if marker and not (marker[0] == "`" and "`" in rest):
+            fence = marker
             continue
         if line == PREFIX or line.startswith((PREFIX + " ", PREFIX + "\t")):
             found.append(line[len(PREFIX) :].strip())
@@ -339,7 +344,9 @@ def parse_arc(arguments: str, agent: bool) -> Command:
     if word == "who" and len(words) == 1:
         return Who(channel_name(words[0]))
     if word == "history" and 1 <= len(words) <= 2:
-        count = int(words[1]) if len(words) == 2 and words[1].isdigit() else -1
+        # `int` refuses digits such as "²" and a number of thousands of digits.
+        number = len(words) == 2 and re.fullmatch(r"\d{1,9}", words[1])
+        count = int(words[1]) if number else -1
         if len(words) == 2 and not 1 <= count <= MAX_HISTORY:
             raise ArcError(f"/arc history takes a number of messages from 1 to {MAX_HISTORY}")
         return History(channel_name(words[0]), count if len(words) == 2 else DEFAULT_HISTORY)

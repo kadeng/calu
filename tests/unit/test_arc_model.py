@@ -5,6 +5,7 @@ import pytest
 from calu.arc.model import (
     ArcError,
     channel_name,
+    extra_json,
     free_nick,
     mentions,
     message_text,
@@ -121,3 +122,33 @@ def test_a_message_that_names_a_member_mentions_it(text: str) -> None:
 )
 def test_a_longer_nick_or_a_plain_word_is_no_mention(text: str) -> None:
     assert not mentions(text, "backend")
+
+
+def test_a_nick_is_never_made_from_the_reserved_word() -> None:
+    assert nick_from("Notify") == "agent" and nick_from("@notify!", "user") == "user"
+    assert nick_from("notify-me") == "notify-me"  # only the whole word is reserved
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"a": NaN}',
+        '{"a": [1, {"b": -Infinity}]}',
+        '{"a": 1e999}',
+        r'{"a": "x\u0000"}',
+        r'{"a": [{"\u0000": 1}]}',
+        r'{"a": "\\\u0000"}',
+        r'{"a": "\ud800"}',
+        r'{"a": {"\udc00": 1}}',
+    ],
+)
+def test_information_the_database_cannot_hold_is_refused(text: str) -> None:
+    with pytest.raises(ArcError, match="the information holds"):
+        extra_json(text)
+
+
+def test_information_may_hold_what_only_looks_like_it() -> None:
+    assert extra_json(r'{"a": "\\u0000", "NaN": "😀 \u0001"}') == {
+        "a": "\\u0000",
+        "NaN": "\U0001f600 \x01",
+    }

@@ -183,3 +183,25 @@ def test_a_client_has_ircs_commands() -> None:
 def test_a_client_refuses_what_it_does_not_know(line: str) -> None:
     with pytest.raises(ArcError):
         parse_client(line)
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("````\n```\n/arc #x quoted\n```\n````\n/arc #x hi", ["#x hi"]),  # a longer fence
+        ("```\n~~~\n/arc #x quoted\n```\n/arc #x hi", ["#x hi"]),  # another character
+        ("```\n```text\n/arc #x quoted\n```\n/arc #x hi", ["#x hi"]),  # no fence with a text ends
+        ("~~~~ a `b`\n/arc #x quoted\n~~~\n/arc #x quoted\n~~~~~ \n/arc #x hi", ["#x hi"]),
+        ("```x``` is it\n/arc #x hi", ["#x hi"]),  # a code span opens no block
+        ("```\n/arc #x never closed", []),
+    ],
+)
+def test_a_fence_ends_only_with_a_fence_that_closes_it(text: str, found: list[str]) -> None:
+    assert arc_lines(text) == found
+
+
+@pytest.mark.parametrize("count", ["²", "③", "x", "-1", "101", "1" * 5000])
+@pytest.mark.parametrize("agent", [True, False])
+def test_a_history_refuses_what_is_no_number_it_allows(count: str, agent: bool) -> None:
+    with pytest.raises(ArcError, match="from 1 to 100"):
+        parse_arc(f"history #x {count}", agent=agent)
