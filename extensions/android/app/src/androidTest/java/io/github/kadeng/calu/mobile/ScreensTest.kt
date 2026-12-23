@@ -46,6 +46,7 @@ import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.mobile.ui.CaluScreen
 import io.github.kadeng.calu.mobile.ui.Tags
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -247,9 +248,10 @@ class ScreensTest {
         compose.onNodeWithTag(Tags.NOTE).performTextInput("only this once")
         compose.onNodeWithTag(Tags.ALLOW).performClick()
 
-        compose.awaitGone(Tags.escalation(1))
+        // The view closes when the step waits no longer; the list has the other one.
+        compose.await(Tags.escalation(2))
+        compose.onAllNodesWithTag(Tags.escalation(1)).assertCountEquals(0)
         assertEquals(listOf(Triple(1, Decision.ALLOW, "only this once")), herd.resolved)
-        compose.onNodeWithTag(Tags.escalation(2)).assertIsDisplayed()
     }
 
     @Test
@@ -953,5 +955,59 @@ class ScreensTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithText("The app's SSH key could not be read: the key store is locked").assertIsDisplayed()
         compose.onNodeWithTag(Tags.CONNECT).assertExists()
+    }
+
+    @Test
+    fun aDecisionThatCannotBeSentKeepsItsViewAndTheNote() {
+        val step = escalation(1, about = "git push origin main")
+        val first = FakeHerd().apply { open.add(step) }
+        val second = FakeHerd().apply { open.add(step) }
+        online(first, second)
+        compose.onNodeWithTag(Tags.escalation(1)).performClick()
+        compose.onNodeWithTag(Tags.NOTE).performTextInput("use a branch")
+
+        // The server refuses the request: the step still waits.
+        first.resolveFailure = RpcError(-32000, "the database is away")
+        compose.onNodeWithTag(Tags.DENY).performClick()
+        compose.awaitText("the database is away")
+        compose.onNodeWithTag(Tags.NOTE).assertTextContains("use a branch")
+
+        // Without a connection nothing can be decided.
+        compose.runOnUiThread { first.fail("Broken pipe") }
+        compose.await(Tags.LINK_STATUS)
+        compose.onNodeWithTag(Tags.DENY).assertIsNotEnabled()
+        compose.onNodeWithTag(Tags.ALLOW).assertIsNotEnabled()
+        compose.onNodeWithTag(Tags.NOTE).assertTextContains("use a branch")
+
+        compose.onNodeWithText("Connect now").performClick()
+        compose.awaitGone(Tags.LINK_STATUS)
+        compose.onNodeWithTag(Tags.DENY).assertIsEnabled().performClick()
+        compose.awaitText("Nothing waits for you.")
+        assertEquals(emptyList<Triple<Int, Decision, String>>(), first.resolved)
+        assertEquals(listOf(Triple(1, Decision.DENY, "use a branch")), second.resolved)
+    }
+
+    @Test
+    fun aMessageThatIsNotTakenComesBackAboveWhatWasTypedMeanwhile() {
+        val herd = FakeHerd().apply { holdsAnEdit() }
+        online(herd)
+        openChat()
+        // The app's own request comes first, so that the failure meets the message.
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "session.history" } }
+        val answer = CompletableDeferred<Unit>()
+        herd.chat.holdCall = answer
+        herd.chat.failure = RpcError(-32000, "the session is stopping")
+
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Run the tests")
+        compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
+        compose.waitUntil(5_000) { herd.chat.calls.any { it.first == "chat.send" } }
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput("Then commit")
+        compose.runOnUiThread { answer.complete(Unit) }
+
+        compose.awaitText("the session is stopping")
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("Run the tests\nThen commit")
+        // The user types on where they were, not inside the message that came back.
+        compose.onNodeWithTag(Tags.CHAT_INPUT).performTextInput(" and push")
+        compose.onNodeWithTag(Tags.CHAT_INPUT).assertTextContains("Run the tests\nThen commit and push")
     }
 }

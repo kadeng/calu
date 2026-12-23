@@ -323,7 +323,7 @@ private fun Diffs(change: Change, comments: List<SentComment>, review: ReviewSes
     val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
     val lines = remember(rows) { rows.filterIsInstance<ReviewRow.Line>().map { it.line } }
     val digits = remember(lines) { (lines.maxOfOrNull { it.newNumber ?: it.oldNumber ?: 0 } ?: 0).toString().length }
-    val longest = remember(lines) { lines.maxOfOrNull { cells(it.text) } ?: 0 }
+    val longest = remember(lines) { lines.maxOfOrNull { columns(it.text) } ?: 0 }
     val cell = with(LocalDensity.current) { rememberTextMeasurer().measure("0".repeat(100), style).size.width.toDp() } / 100
     val sideways = rememberScrollState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -380,8 +380,12 @@ private fun Diffs(change: Change, comments: List<SentComment>, review: ReviewSes
 /** The space beside the lines of a diff. */
 private val LINE_PADDING = 6.dp
 
-/** How many columns a line takes at most: a tab and a character outside ASCII may be wide. */
-private fun cells(text: String): Int = text.sumOf { if (it == '\t') 8 else if (it.code < 128) 1 else 2 }
+/**
+ * How many columns a line of a diff takes at most, as [Line] draws it: a character that turns
+ * the writing around is drawn as a sign of several characters, and a tab and a character
+ * outside ASCII may be wide.
+ */
+internal fun columns(text: String): Int = neutraliseBidi(text).sumOf { if (it == '\t') 8 else if (it.code < 128) 1 else 2 }
 
 /** The head of a file: its path and what happened to it. */
 @Composable

@@ -159,7 +159,8 @@ case "$command" in
         echo "$NAME removed"
         ;;
     *)
-        sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+        # The usage is the comment at the top of this file.
+        sed -n '2,${/^#/!q;s/^# \{0,1\}//;p}' "$0"
         exit 2
         ;;
 esac

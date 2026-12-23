@@ -97,6 +97,9 @@ class FakeHerd(private val password: String? = null) : Herd {
     /** The decisions the app sent: id, decision, note. */
     val resolved = mutableListOf<Triple<Int, Decision, String>>()
 
+    /** If set, the next [resolve] throws it once and decides nothing. */
+    var resolveFailure: Exception? = null
+
     /** How many times the app asked for a sign of life. */
     var pings = 0
 
@@ -170,6 +173,10 @@ class FakeHerd(private val password: String? = null) : Herd {
 
     override suspend fun resolve(id: Int, decision: Decision, note: String): Boolean {
         check()
+        resolveFailure?.let {
+            resolveFailure = null
+            throw it
+        }
         resolved.add(Triple(id, decision, note))
         holdResolve?.await()
         val found = open.removeAll { it.id == id }
@@ -288,6 +295,9 @@ class FakeSessionLink : SessionLink {
 
     /** If set, a start waits for it before it answers: the calu server has not started the session yet. */
     var holdStart: CompletableDeferred<Unit>? = null
+
+    /** If set, a [call] waits for it before it answers or fails: a request that is on its way. */
+    var holdCall: CompletableDeferred<Unit>? = null
 
     /** What the app did on the connection, in order: "detach", "attach <id>", "start <directory>", "cancel start". */
     val log = mutableListOf<String>()
@@ -419,6 +429,7 @@ class FakeSessionLink : SessionLink {
 
     override suspend fun call(method: String, params: JsonObject): JsonElement {
         calls.add(method to params)
+        holdCall?.await()
         fail()
         return if (method == "session.history") history else JsonObject(emptyMap())
     }

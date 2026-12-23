@@ -1,5 +1,7 @@
 package io.github.kadeng.calu.mobile.ui
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.kadeng.calu.mobile.app.AppState
 import io.github.kadeng.calu.mobile.app.Link
 import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
@@ -184,6 +186,22 @@ class TextsTest {
         assertEquals(
             "The server's host key has to be confirmed.",
             connectionText(AppState(link = Link.HostKey("SHA256:k", null))),
+        )
+    }
+
+    @Test
+    fun aMessageThatComesBackStandsAboveWhatWasTypedMeanwhile() {
+        val first = TextFieldValue("first", TextRange(5))
+        assertEquals(first, withUnsent(TextFieldValue(), "first"))
+        assertEquals(first, withUnsent(TextFieldValue(" \n", TextRange(1)), "first"))
+        // The cursor, or what is selected, stays where it was in the typed text.
+        assertEquals(
+            TextFieldValue("first\nsecond", TextRange(12)),
+            withUnsent(TextFieldValue("second", TextRange(6)), "first"),
+        )
+        assertEquals(
+            TextFieldValue("a\nb\nc\nd", TextRange(7, 5)),
+            withUnsent(TextFieldValue("c\nd", TextRange(3, 1)), "a\nb"),
         )
     }
 }

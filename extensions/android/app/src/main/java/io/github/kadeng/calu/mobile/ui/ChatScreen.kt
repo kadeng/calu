@@ -52,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kadeng.calu.logic.neutraliseBidi
@@ -353,11 +355,26 @@ private fun StatusLine(status: ChatStatus, waitsHere: Boolean, inMain: Boolean, 
 }
 
 /**
+ * What the input field holds after a message came back.
+ *
+ * @param typed What the field holds now: what the user typed since the message was sent.
+ * @param unsent The message the session did not take.
+ * @return [unsent] and, unless [typed] is blank, the typed text on a new line below it. The
+ *   cursor or selection stays where it was in the typed text; without one the cursor is at the end.
+ */
+internal fun withUnsent(typed: TextFieldValue, unsent: String): TextFieldValue {
+    if (typed.text.isBlank()) return TextFieldValue(unsent, TextRange(unsent.length))
+    val above = "$unsent\n"
+    val selection = TextRange(above.length + typed.selection.start, above.length + typed.selection.end)
+    return TextFieldValue(above + typed.text, selection)
+}
+
+/**
  * The input: a field that grows to six lines, and one round button. The button sends the
  * text; while Claude works and the field is empty it stops the turn instead. It does not
  * while a step waits for the user: that turn ends by denying the step. A sent text
- * leaves the field at once and comes back if the session did not take it. The keyboard's
- * enter key makes a new line and sends nothing.
+ * leaves the field at once and comes back if the session did not take it, above what was
+ * typed meanwhile ([withUnsent]). The keyboard's enter key makes a new line and sends nothing.
  *
  * @param enabled False while the session takes no message.
  * @param onTakeUnsent Tells the chat that the field took [ChatState.unsent] back.
@@ -370,10 +387,10 @@ private fun Composer(
     onStop: () -> Unit,
     onTakeUnsent: () -> Unit,
 ) {
-    var text by rememberSaveable(chat.session.id) { mutableStateOf("") }
+    var input by rememberSaveable(chat.session.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     LaunchedEffect(chat.unsent) {
         val unsent = chat.unsent ?: return@LaunchedEffect
-        if (text.isBlank()) text = unsent
+        input = withUnsent(input, unsent)
         onTakeUnsent()
     }
     val working = canStop(chat)
@@ -383,13 +400,13 @@ private fun Composer(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         OutlinedTextField(
-            text, { text = it },
+            input, { input = it },
             placeholder = { Text("Reply to Claude…") },
             shape = RoundedCornerShape(24.dp),
             maxLines = 6,
             modifier = Modifier.weight(1f).testTag(Tags.CHAT_INPUT),
         )
-        if (working && text.isBlank()) {
+        if (working && input.text.isBlank()) {
             FilledIconButton(
                 onClick = onStop,
                 enabled = enabled,
@@ -399,10 +416,10 @@ private fun Composer(
         } else {
             FilledIconButton(
                 onClick = {
-                    onSend(text)
-                    text = ""
+                    onSend(input.text)
+                    input = TextFieldValue()
                 },
-                enabled = enabled && text.isNotBlank() && !chat.sending,
+                enabled = enabled && input.text.isNotBlank() && !chat.sending,
                 modifier = Modifier.padding(bottom = 4.dp).testTag(Tags.CHAT_SEND),
             ) { Icon(painterResource(R.drawable.ic_send), contentDescription = "Send") }
         }
