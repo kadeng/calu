@@ -4046,8 +4046,8 @@ calu start ~/src/other --no-attach                  # another directory; attach 
   server stops its other sessions in the same directory. A start is a new conversation, a
   resume, a fork, or `/start` in a client of a stopped session. The stopped session's clients
   get a warning. It names the new session and the `/start` line that takes the conversation
-  up again. In VSCode and the web interface's chat pane, `/start` resumes the conversation
-  in a new session in the folder. Either way, the session that took over stops. calu never
+  up again. In VSCode and the web interface's chat pane, `/start` and the button "Resume the
+  conversation" of a stopped session resume it in a new session in the folder. Either way, the session that took over stops. calu never
   resumes a stopped session by itself. An editor that reattaches by itself, for example
   after a reload, attaches to the session that runs in its folder instead. Choosing the
   stopped session in the editor resumes it. `calu attach` in the directory takes the session

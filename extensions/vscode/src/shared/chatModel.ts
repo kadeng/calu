@@ -852,6 +852,48 @@ export function asksAboutSession(state: ViewState): boolean {
   return state.hints.some((h) => h.id === REATTACH_CARD) && setupCards(state).some((c) => c.id === REATTACH_CARD);
 }
 
+/** Id of the card that says how to go on after the attached session stopped (`stoppedCard`). */
+export const STOPPED_CARD = 'session-stopped';
+
+/**
+ * Say that the attached session takes no message because it stopped, and what to do.
+ *
+ * @param state The view state.
+ * @returns Two sentences, for the card, the composer's placeholder and its answer to Enter; ""
+ *   if no session is attached or the attached one did not stop.
+ */
+export function stoppedMessage(state: ViewState): string {
+  const phase = sessionPhase(state.session.state);
+  if (!isAttached(state) || (phase !== 'stopped' && phase !== 'failed')) return '';
+  const what = phase === 'failed' ? 'ended with an error' : 'is stopped';
+  const next = state.session.claudeSessionId ? 'Resume its conversation, or start a new session.' : 'Start a new session.';
+  return `This session ${what} and takes no message. ${next}`;
+}
+
+/**
+ * Build the card of an attached session that stopped.
+ *
+ * @param message `stoppedMessage` (not "").
+ * @param resumable True if the session has a conversation to resume.
+ * @returns The card: "Resume the conversation" posts `startConversation` (as `/start`) and
+ *   "New session" posts `newSession`; without a conversation only "New session".
+ */
+function stoppedCard(message: string, resumable: boolean): SetupCard {
+  const fresh: CardAction = { label: 'New session', message: { type: 'newSession' } };
+  const resume: CardAction = { label: 'Resume the conversation', message: { type: 'startConversation' } };
+  return {
+    id: STOPPED_CARD,
+    level: 'info',
+    message,
+    primary: resumable ? resume : fresh,
+    secondary: resumable ? [fresh] : [],
+    serverHelp: false,
+    sessionList: false,
+    busy: false,
+    compact: false,
+  };
+}
+
 /** Id of the card of a session request that waits for the server (`ViewState.starting`). */
 export const STARTING_CARD = 'starting-session';
 
@@ -909,10 +951,12 @@ export function hintAction(hint: SetupHint): CardAction | undefined {
  *                                         New session, Resume a stored conversation…) and the list
  *     attached                         -> the hints that still apply (e.g. "claude-missing"),
  *                                         as one dismissible line each (`compact`)
- *     a session request waits          -> `startingCard` first; the "no-session" and
- *                                         "reattach-failed" cards are left out
+ *     attached to a stopped session    -> `stoppedCard` before them: Resume the conversation
+ *                                         (secondary: New session)
+ *     a session request waits          -> `startingCard` first; the "no-session",
+ *                                         "reattach-failed" and `STOPPED_CARD` cards are left out
  *     else a slow action runs          -> `busyCard` first (one line while attached); while it
- *                                         changes the session, those two cards are left out
+ *                                         changes the session, those three cards are left out
  *     a session request or a slow action that changes the session runs
  *                                      -> the buttons that change the session are disabled
  *
@@ -958,8 +1002,8 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
     }
     return c;
   };
-  // While a session request waits or calu connects, neither card about "no session" is true yet.
-  const noSessionCard = (c: SetupCard): boolean => c.id === 'no-session' || c.id === REATTACH_CARD;
+  // While a session request waits or calu connects, the cards that offer a session are not true yet.
+  const noSessionCard = (c: SetupCard): boolean => c.id === 'no-session' || c.id === REATTACH_CARD || c.id === STOPPED_CARD;
   if (bridge.status === 'missing') {
     const hint = state.hints.find((h) => h.id === 'calu-missing');
     return [
@@ -990,6 +1034,8 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
         const primary = c.primary && h.actionShort ? { ...c.primary, label: h.actionShort } : c.primary;
         return { ...c, ...(primary ? { primary } : {}), compact: true, ...(h.short ? { short: h.short } : {}) };
       });
+    const stopped = stoppedMessage(state);
+    if (stopped) cards.unshift(stoppedCard(stopped, state.session.claudeSessionId !== null));
   }
   // A session that nothing answers for ended: the "server-stopped" card or the session list
   // says what to do, and the transcript is marked "Session ended" (`sessionEnded`).

@@ -48,6 +48,7 @@ import {
   sessionLabel,
   sessionMenu,
   setupCards,
+  stoppedMessage,
   tabList,
   usageMeter,
   waitingElsewhere,
@@ -1814,13 +1815,17 @@ function renderComposer(): void {
   const busy = attached && (phase === 'busy' || phase === 'waiting');
   const blocked = !ui.side && target.to === null;
   input.disabled = !attached || blocked;
+  // A stopped session takes no message, but the commands: the field stays usable for "/start".
+  const stopped = stoppedMessage(view);
   const placeholder = !attached
     ? 'No session is attached.'
-    : ui.side
-      ? 'Ask a side question…'
-      : target.to === null
-        ? target.reason
-        : `Message ${target.label}…`;
+    : stopped
+      ? stopped
+      : ui.side
+        ? 'Ask a side question…'
+        : target.to === null
+          ? target.reason
+          : `Message ${target.label}…`;
   // The reason may name a subagent (text from Claude).
   if (input.placeholder !== shown(placeholder)) {
     input.placeholder = shown(placeholder);
@@ -1861,7 +1866,7 @@ function renderComposer(): void {
 
   const hint = noticeText
     ? noticeText
-    : !attached
+    : !attached || stopped
       ? ''
       : pausedNow()
         ? 'Paused: approved edits, commands and subagent starts wait · ▶ resumes'
@@ -1960,13 +1965,20 @@ function syncDraft(): void {
  *
  * @param delivery "queued" (Enter: for the next turn) or "inject" (Ctrl/Cmd+Enter: into the
  *   running turn).
- * @returns Nothing. Empty input is ignored; the composer is cleared after a send.
+ * @returns Nothing. Empty input is ignored; the composer is cleared after a send. A message or
+ *   a side question to a stopped session (`stoppedMessage`) is not sent: the text stays, and
+ *   the line below the composer says what to do.
  */
 function sendInput(delivery: 'queued' | 'inject'): void {
   const text = input.value.trim();
   if (!isAttached(view) && !text.startsWith('/')) return;
+  const stopped = stoppedMessage(view);
   if (ui.side) {
     if (!text) return;
+    if (stopped) {
+      showNotice(stopped);
+      return;
+    }
     vscode.postMessage({ type: 'sideAsk', question: text });
     setInput('');
     return;
@@ -1988,6 +2000,10 @@ function sendInput(delivery: 'queued' | 'inject'): void {
       openUi(result.action);
       return;
     }
+  }
+  if (stopped) {
+    showNotice(stopped);
+    return;
   }
   const target = messageTarget(view, ui.tab);
   if (target.to === null) {
