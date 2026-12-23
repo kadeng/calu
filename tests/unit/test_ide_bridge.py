@@ -93,6 +93,7 @@ async def test_initialize_says_who_the_bridge_is(tmp_path: Path, store: Credenti
                 "herd",
                 "arc",
                 "start.directory",
+                "git",
             ],
         }
         with pytest.raises(Failed) as unknown:

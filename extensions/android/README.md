@@ -281,6 +281,22 @@ as `␍`, unless every line of the file has one. The app keeps the diffs of the 
 tool calls and no file contents. A diff reaches the phone as the file's content before and
 after the edit, so a large file costs that much data.
 
+### Reviewing changes
+
+**Changes**, at the top of the chat, shows the git history of the directory the session works in:
+the uncommitted changes and the newest commits of the branch, 30 at a time. A tap opens one. All its
+files stand below one another as unified diffs, added lines on green and removed ones on red. The
+lines scroll sideways together, and a file's name stays at the top while you read its lines.
+
+A tap on a line opens a comment. **Send to the chat** gives it to Claude together with the line, as
+the comments of the editors do, and Claude's answer comes in the chat. If sending fails, the text
+stays in the field.
+
+A change stays as it was when you opened it, also while Claude goes on working, so that the line you
+tap is the line you read. **Reload** reads it again. Files git ignores are not shown. A very long diff
+is cut and offers its rest, and a file above 2 MB is only named. The server's calu has to be new
+enough; with an older one the button is missing.
+
 ## Notifications
 
 While the app is connected, a new step that waits gets a notification with where the session
@@ -320,9 +336,9 @@ Three layers of tests:
 
 | Layer | Where | What |
 |---|---|---|
-| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks |
+| JVM | `app/src/test` | the JSON-RPC client, the bridge requests, the SSH key and signature formats (against a key made by OpenSSH), the controller with its host key, password, retry and notification rules, the texts; the chat with a scripted session (`ChatSessionTest`) and with what a real bridge answered (`RecordedSessionTest`), the line diff, the Markdown blocks; the review with a scripted server |
 | Emulator | `app/src/androidTest` | the real screens and controller against a scripted server (`ScreensTest`, the chat included), the activity, the foreground service and Android's notifications (`NotificationsTest`), the Keystore key and the encrypted password (`KeystoreTest`) |
-| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. `--password` runs it against the store that asks for the calu user password |
+| End to end | `scripts/e2e.sh` | the app in the emulator against the SSH test box of `uitest/sshbox`: real sshd, `calu ide`, PostgreSQL and three scripted sessions. One step is denied through the bridge and one allowed through the list of waiting steps. In the chat with the second session three steps are allowed, each on its own card, and a message is sent, which the session answers. The changes in that session's directory are opened, and a comment on a changed line goes into the chat. A new session is started from the session list in the directory of the third, which the server then ends; the test writes to the new one and reads the recorded turns of the ended one. The decisions and the two sessions are read back from the database. `--password` runs it against the store that asks for the calu user password |
 
     CALU_SSHBOX_NAME=calu-sshbox-android CALU_SSHBOX_PORT=56531 uitest/sshbox/run.sh
     extensions/android/scripts/e2e.sh
@@ -348,13 +364,15 @@ them.
 | `chat/ChatSession.kt`, `chat/ChatStatus.kt` | the chat with one session: it attaches or starts it, keeps the view model equal to the session's events, sends what the user does, and goes on after a lost connection if the session still runs; what the line above the input says, and where a step waits |
 | `chat/LineDiff.kt` | the diff of a file from its content before and after an edit (Myers' search for the fewest changed lines) |
 | `chat/TranscriptRows.kt` | the rows of each transcript, built again only for what changed |
+| `review/Review.kt` | the commits and diffs of the session's project, and the requests for them on `calu ide` |
+| `review/ReviewSession.kt` | the review: the list, the opened change, the comment that is being written |
 | `ssh/SshKeys.kt` | the SSH forms of a P-256 key and signature, the fingerprint |
 | `ssh/KeyVault.kt` | the app's key in the Android Keystore |
 | `ssh/SshBridge.kt` | the SSH connection, the host key check, `calu ide` on an exec channel |
 | `data/Settings.kt` | what the app remembers; the encryption of the remembered password |
 | `app/Controller.kt`, `app/Connector.kt` | the app's state and everything that changes it |
 | `notify/` | the notifications and the foreground service |
-| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text |
+| `ui/` | the screens (Jetpack Compose); the chat is `ChatScreen.kt`, `ChatRows.kt`, `DiffView.kt` and `EscalationCard.kt`, and `Markdown.kt` draws Claude's text; the review is `ReviewScreen.kt` |
 
 The view model of a session (the transcript, the tool calls with their decisions, the
 escalations, built from the session's events) is not the app's own code. The Gradle module

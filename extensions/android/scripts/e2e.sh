@@ -26,13 +26,15 @@
 #   5. Runs EndToEndTest in the emulator against the box. The test denies one step of the
 #      first session through the bridge and allows one through the app's list of waiting
 #      steps. In the chat with the second session it allows all three steps and sends a
-#      message, which the session answers. From the session list it starts a session in
+#      message, which the session answers. It reviews the changes in that session's directory
+#      and sends a comment on a changed line. From the session list it starts a session in
 #      ~/phone-project, writes to it, and reads the history of the session that ran there.
 #   6. Reads the decisions back from the box's database.
 #   7. Checks there that the session in ~/phone-project is the one the test started.
 #
 # What it changes:
-#   - the box: authorized_keys of dev, four new sessions (the test's own ends the third),
+#   - the box: ~/chat-project, made anew as a git repository with one commit and one change;
+#     authorized_keys of dev, four new sessions (the test's own ends the third),
 #     five decided steps (the third step of the first session stays open), one more turn in
 #     the second session and two turns in the test's own;
 #   - the toolchain container: it joins the network `calu-uitest-net`, and a socat process
@@ -103,6 +105,11 @@ echo "the app's key is installed for dev: $(cut -c1-60 <<<"$KEY")..."
 #    starts in its directory.
 CHAT_NOTE="allowed in the chat by the Android end-to-end test"
 CHAT_BEFORE="$(box_sql "SELECT count(*) FROM escalations WHERE note = '$CHAT_NOTE' AND state = 'allowed'")"
+#    ~/chat-project is a git repository with one commit and one uncommitted change, which the chat
+#    test reviews.
+docker exec "$BOX" su - dev -c "rm -rf chat-project && mkdir chat-project && cd chat-project && git init -q -b main \
+    && git config user.name Ada && git config user.email ada@example.org && printf '%s\n' \"print('hello')\" >greet.py \
+    && git add greet.py && git commit -q -m 'Add the greeting' && printf '%s\n' \"print('hello, world')\" >greet.py"
 for directory in project chat-project; do
     if [ -n "$PASSWORD" ]; then
         started="$(docker exec "$BOX" su - dev -c "mkdir -p $directory && cd $directory && printf '%s\n' '$PASSWORD' | $COMMAND start --no-attach -p 'scenario: escalations'")"

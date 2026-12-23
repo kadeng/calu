@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -60,6 +61,9 @@ const val CHAT_NOTE = "allowed in the chat by the Android end-to-end test"
 
 /** The message the chat test sends to the session. */
 const val CHAT_MESSAGE = "A message from the Android end-to-end test"
+
+/** What the test writes about a changed line. */
+private const val REVIEW_COMMENT = "Is the comma meant?"
 
 /** The directory on the server in which the test starts a session; `scripts/e2e.sh` runs one there before. */
 const val START_DIRECTORY = "/home/dev/phone-project"
@@ -283,6 +287,31 @@ class EndToEndTest {
         compose.onNodeWithTag(Tags.CHAT_SEND).performClick()
         compose.waitUntil(30_000) { main().any { it is AssistantItem && it.text == "Echo: $CHAT_MESSAGE" } }
         assertTrue(main().any { it is UserItem && it.text == CHAT_MESSAGE })
+
+        // The changes in the session's directory: the script committed greet.py and edited it.
+        fun review() = app.controller.state.value.review
+        compose.onNodeWithTag(Tags.OPEN_REVIEW).performClick()
+        compose.waitUntil(30_000) { review()?.log != null }
+        assertEquals(1, review()!!.log!!.uncommitted)
+        compose.onNodeWithText("Add the greeting").performClick()
+        compose.waitUntil(30_000) { review()?.shown?.change != null }
+        assertEquals(listOf("greet.py" to "added"), review()!!.shown!!.change!!.files.map { it.path to it.status })
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.onNodeWithTag(Tags.UNCOMMITTED).performClick()
+        compose.waitUntil(30_000) { review()?.shown?.change != null }
+        // A comment on the changed line goes to the agent, which answers it like any message.
+        compose.onNodeWithText("print('hello, world')", substring = true, useUnmergedTree = true).performClick()
+        compose.onNodeWithTag(Tags.COMMENT_TEXT).performTextInput(REVIEW_COMMENT)
+        compose.onNodeWithTag(Tags.CONFIRM).performClick()
+        compose.waitUntil(30_000) { review()?.shown?.comments?.size == 1 }
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.waitUntil(30_000) { review()?.log != null && !review()!!.loading }
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.waitUntil(30_000) {
+            main().any {
+                it is UserItem && it.text.startsWith("[User comment on a diff against HEAD of `greet.py`]") && REVIEW_COMMENT in it.text
+            }
+        }
 
         compose.onNodeWithTag(Tags.BACK).performClick()
         compose.waitUntil(30_000) { compose.onAllNodesWithTag(Tags.TAB_SETTINGS).fetchSemanticsNodes().isNotEmpty() }

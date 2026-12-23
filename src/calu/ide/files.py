@@ -131,6 +131,7 @@ CAPABILITIES = (
     "herd",
     "arc",
     "start.directory",
+    "git",
 )
 """What `ide.initialize` lists; a result without the list is a bridge without these.
 "question": the bridge answers code questions (`ide.question.*`, `calu.ide.question`).
@@ -138,7 +139,8 @@ CAPABILITIES = (
 (`ide.herd.*`, `calu.ide.herdview`). "arc": it answers the requests of the editor's view of
 ARC's chat channels (`ide.arc.*`, `calu.ide.arcview`). "start.directory": `ide.start` takes
 a `directory`; a bridge without it starts every session in its own workspace, whatever the
-request names."""
+request names. "git": it shows commits and diffs of the attached session's project and takes
+comments on their lines (`ide.git.*`, `calu.ide.reviewview`)."""
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _DRIVE = re.compile(r"[A-Za-z]:")

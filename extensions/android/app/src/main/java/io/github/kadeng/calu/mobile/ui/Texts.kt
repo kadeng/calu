@@ -73,6 +73,22 @@ object Tags {
     const val ESCALATION_CLOSED = "escalation-closed"
     const val ANSWER = "answer"
     const val ANSWER_TEXT = "answer-text"
+    const val OPEN_REVIEW = "open-review"
+    const val REVIEW = "review"
+    const val REVIEW_RELOAD = "review-reload"
+    const val REVIEW_FAILURE = "review-failure"
+    const val COMMITS = "commits"
+    const val UNCOMMITTED = "uncommitted"
+    const val MORE_COMMITS = "more-commits"
+    const val REVIEW_DIFFS = "review-diffs"
+    const val REVIEW_FILE = "review-file"
+    const val REVIEW_LINE = "review-line"
+    const val SENT_COMMENT = "sent-comment"
+    const val WHOLE_FILE = "whole-file"
+    const val COMMENT_TEXT = "comment-text"
+
+    /** The tag of the row of the commit [id] in the list of the review. */
+    fun commit(id: String) = "commit-$id"
 
     /** The tag of the card of the escalation [id] in the list. */
     fun escalation(id: Int) = "escalation-$id"

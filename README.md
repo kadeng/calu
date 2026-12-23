@@ -375,9 +375,10 @@ calu escalations                    # later, from any machine with database acce
 calu resolve 31 deny --note "Do not touch the payment module; skip that item."
 ```
 
-The [Android app](extensions/android) lets you watch waiting steps, inspect diffs, approve
-or deny escalations, and start sessions over SSH without opening any ports or copying the
-database login off the server (early version, tested in an emulator so far).
+The [Android app](extensions/android) lets you watch waiting steps, approve or deny
+escalations, review commits and uncommitted changes with comments on their lines, and start
+sessions over SSH without opening any ports or copying the database login off the server
+(early version, tested in an emulator so far).
 
 **ARC (Agent Relay Chat)** lets sessions — even across different harnesses and different
 machines sharing one database — exchange short IRC-style notices in named channels

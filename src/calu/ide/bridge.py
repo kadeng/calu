@@ -85,6 +85,7 @@ from calu.ide.herdview import HerdView
 from calu.ide.link import Endpoint, SessionLink
 from calu.ide.presets import model_of, presets
 from calu.ide.question import OpenEngine, QuestionDesk, claude_engine
+from calu.ide.reviewview import ReviewView
 from calu.protocol.client import RequestFailed, first_set, probe
 from calu.protocol.messages import PROTOCOL_VERSION
 from calu.session_requests import SessionRequest
@@ -344,11 +345,14 @@ class Bridge:
         """The herd for a client without database access of its own (`ide.herd.*`)."""
         self.arc = ArcIde(self.access)
         """ARC's chat channels for the editor's ARC view (`ide.arc.*`)."""
+        self.review = ReviewView(self._session_directory, self._request)
+        """Commits, diffs and comments on them for a client without the files (`ide.git.*`)."""
         self._handlers: dict[str, Handler] = {
             **self.files.handlers,
             **self.questions.handlers,
             **self.herd.handlers,
             **self.arc.handlers,
+            **self.review.handlers,
             "ide.ping": self._ping,
             "ide.initialize": self._initialize,
             "ide.status": self._status,
@@ -429,10 +433,12 @@ class Bridge:
 
         Side effects: revokes a minted token; removes the temporary files of uploads that
         were still open and stops the file watcher; ends the read-only sessions of the code
-        questions; stops the watch of the open escalations (`HerdView.close`); closes the
+        questions; stops the watch of the open escalations (`HerdView.close`); deletes the
+        snapshots of a review (`ReviewView.close`); closes the
         database connection the bridge kept (`Access.close`).
         """
         await self.herd.close()
+        await self.review.close()
         await self.questions.close()
         await self.files.close()
         await self.access.close()
@@ -1200,13 +1206,50 @@ class Bridge:
         inner = params.get("params")
         if inner is not None and not isinstance(inner, dict):
             raise RpcError(INVALID_PARAMS, "the parameter 'params' must be an object")
-        link = self._link
-        if link is None:
+        return await self._request(method, inner or {})
+
+    def _attached(self) -> SessionLink:
+        """Return the link of the attached session.
+
+        Returns:
+            The link.
+
+        Raises:
+            RpcError: `NOT_ATTACHED` if there is none.
+        """
+        if self._link is None:
             raise RpcError(
                 NOT_ATTACHED, "no session is attached: attach to a session or start one first"
             )
+        return self._link
+
+    def _session_directory(self) -> Path:
+        """Name the directory the attached session works in.
+
+        Returns:
+            The path, as the session reported it when it was attached.
+
+        Raises:
+            RpcError: `NOT_ATTACHED` if no session is attached.
+        """
+        return Path(self._attached().first["initialize"]["workspace"])
+
+    async def _request(self, method: str, params: dict[str, Any]) -> Any:
+        """Send the attached session a request.
+
+        Args:
+            method: A request of the session protocol.
+            params: Its params.
+
+        Returns:
+            The session's result.
+
+        Raises:
+            RpcError: As `_call`.
+        """
+        link = self._attached()
         try:
-            return await link.request(method, inner or {})
+            return await link.request(method, params)
         except RequestFailed as error:
             raise RpcError(
                 error.code, str(error.error.get("message") or ""), error.error.get("data")

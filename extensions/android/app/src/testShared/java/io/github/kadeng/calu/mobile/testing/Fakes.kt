@@ -3,7 +3,9 @@ package io.github.kadeng.calu.mobile.testing
 import io.github.kadeng.calu.mobile.app.Connected
 import io.github.kadeng.calu.mobile.app.Connector
 import io.github.kadeng.calu.mobile.app.Notifier
+import io.github.kadeng.calu.mobile.chat.DiffLine
 import io.github.kadeng.calu.mobile.chat.SessionLink
+import io.github.kadeng.calu.mobile.chat.fileDiff
 import io.github.kadeng.calu.mobile.herd.Changed
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Escalation
@@ -12,6 +14,11 @@ import io.github.kadeng.calu.mobile.herd.History
 import io.github.kadeng.calu.mobile.herd.NeedsPassword
 import io.github.kadeng.calu.mobile.herd.SessionInfo
 import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.review.Change
+import io.github.kadeng.calu.mobile.review.CommitInfo
+import io.github.kadeng.calu.mobile.review.CommitLog
+import io.github.kadeng.calu.mobile.review.Review
+import io.github.kadeng.calu.mobile.review.ReviewFile
 import io.github.kadeng.calu.mobile.rpc.RpcClosed
 import io.github.kadeng.calu.mobile.ssh.KeyVault
 import io.github.kadeng.calu.mobile.ssh.SshIdentity
@@ -101,6 +108,9 @@ class FakeHerd(private val password: String? = null) : Herd {
 
     /** The chat side of this connection. */
     val chat = FakeSessionLink()
+
+    /** The commits and diffs of this connection; null plays a server whose calu does not have them. */
+    var review: FakeReview? = FakeReview()
 
     /** False plays a server whose calu cannot start a session in a directory the app names. */
     var canStart = true
@@ -424,7 +434,7 @@ class FakeConnector(private val hostKey: String = "SHA256:serverkey", vararg her
         }
         if (trustedHostKey != hostKey) throw UnknownHostKey(hostKey)
         val herd = herds.removeFirst()
-        return Connected(herd, "1.2.3", herd.chat, herd.canStart, host = "buildbox")
+        return Connected(herd, "1.2.3", herd.chat, herd.canStart, host = "buildbox", review = herd.review)
     }
 }
 
@@ -478,3 +488,74 @@ class FakeVault : KeyVault {
         created += 1
     }
 }
+
+/** A scripted [Review]: the commits and changes a test puts into it, and the comments it got. */
+class FakeReview : Review {
+    /** The commits, newest first. */
+    val commits = mutableListOf<CommitInfo>()
+
+    /** The uncommitted files. */
+    var uncommitted: List<ReviewFile> = emptyList()
+
+    /** The files of each commit, by its id. */
+    val changes = mutableMapOf<String, List<ReviewFile>>()
+
+    /** The whole diffs of files whose diff is cut, by path. */
+    val wholes = mutableMapOf<String, ReviewFile>()
+
+    /** The comments that arrived: the commit's id, the path, the line and the text. */
+    val comments = mutableListOf<Sent>()
+
+    /** If set, the next request fails with it once. */
+    var failure: Exception? = null
+
+    /** If set, a request waits for it before it answers. */
+    var gate: CompletableDeferred<Unit>? = null
+
+    /** One comment that arrived. */
+    data class Sent(val commit: String?, val path: String, val line: DiffLine, val text: String)
+
+    private suspend fun answer() {
+        gate?.await()
+        failure?.let {
+            failure = null
+            throw it
+        }
+    }
+
+    override suspend fun log(limit: Int, skip: Int): CommitLog {
+        answer()
+        val page = commits.drop(skip)
+        return CommitLog("main", uncommitted.size, page.take(limit), page.size > limit)
+    }
+
+    override suspend fun change(commit: String?): Change {
+        answer()
+        return Change(if (commit == null) uncommitted else changes.getValue(commit), leftOut = 0)
+    }
+
+    override suspend fun whole(file: ReviewFile): ReviewFile {
+        answer()
+        return wholes.getValue(file.path)
+    }
+
+    override suspend fun comment(commit: String?, file: ReviewFile, line: DiffLine, text: String) {
+        answer()
+        comments.add(Sent(commit, file.path, line, text))
+    }
+}
+
+/**
+ * A changed file for a [FakeReview], with the diff the app itself makes of two contents.
+ *
+ * @param before The old content; null for a new file.
+ * @param after The new content; null for a deleted one.
+ */
+fun reviewFile(path: String, before: String?, after: String?): ReviewFile = ReviewFile(
+    path = path,
+    oldPath = null,
+    status = if (before == null) "added" else if (after == null) "deleted" else "changed",
+    old = before?.let { "old-$path" },
+    new = after?.let { "new-$path" },
+    diff = fileDiff(path, before.orEmpty(), after.orEmpty()),
+)

@@ -96,10 +96,11 @@ import kotlinx.coroutines.launch
  * @param link The connection to the server, for the line that says it is not online.
  * @param messages Shows the app's one-off messages.
  * @param controller The app's actions.
+ * @param canReview Whether the button "Changes" is shown, which opens the review.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, controller: Controller) {
+fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, controller: Controller, canReview: Boolean = false) {
     // A session the server continued is a new one, with other subagents: back to the main transcript.
     val shown = chat.view.session.sessionId ?: chat.session.id
     var agent by rememberSaveable(shown) { mutableStateOf(MAIN) }
@@ -143,6 +144,14 @@ fun ChatScreen(chat: ChatState, link: Link, messages: SnackbarHostState, control
                             maxLines = 1,
                             overflow = TextOverflow.StartEllipsis,
                         )
+                    }
+                },
+                actions = {
+                    // The review needs the attached session: it reads that session's directory.
+                    if (canReview && agent == MAIN && chat.phase == ChatPhase.Attached) {
+                        TextButton(onClick = controller::openReview, modifier = Modifier.testTag(Tags.OPEN_REVIEW)) {
+                            Text("Changes")
+                        }
                     }
                 },
             )

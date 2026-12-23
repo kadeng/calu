@@ -6,6 +6,9 @@ import io.github.kadeng.calu.mobile.herd.BridgeHerd
 import io.github.kadeng.calu.mobile.herd.START_DIRECTORY
 import io.github.kadeng.calu.mobile.herd.Escalation
 import io.github.kadeng.calu.mobile.herd.Herd
+import io.github.kadeng.calu.mobile.review.BridgeReview
+import io.github.kadeng.calu.mobile.review.GIT
+import io.github.kadeng.calu.mobile.review.Review
 import io.github.kadeng.calu.mobile.ssh.KeyVault
 import io.github.kadeng.calu.mobile.ssh.SshBridge
 import io.github.kadeng.calu.mobile.ssh.SshTarget
@@ -22,6 +25,8 @@ import kotlinx.coroutines.withContext
  *   names. An older bridge would start it in the home directory of the SSH user instead.
  * @property host The name under which the server stands in the session lists; "" if its
  *   bridge does not say it.
+ * @property review The commits and diffs of the attached session's project; null if the
+ *   server's bridge does not have them.
  */
 data class Connected(
     val herd: Herd,
@@ -29,6 +34,7 @@ data class Connected(
     val chat: SessionLink,
     val canStart: Boolean = false,
     val host: String = "",
+    val review: Review? = null,
 )
 
 /** Opens the connection to a calu server. The app's is [SshConnector]; tests script one. */
@@ -69,7 +75,14 @@ class SshConnector(private val vault: KeyVault) : Connector {
             val herd = BridgeHerd(bridge.rpc, bridge::close)
             try {
                 val version = herd.initialize()
-                Connected(herd, version, BridgeSessionLink(bridge.rpc), START_DIRECTORY in herd.capabilities, herd.hostname)
+                Connected(
+                    herd,
+                    version,
+                    BridgeSessionLink(bridge.rpc),
+                    canStart = START_DIRECTORY in herd.capabilities,
+                    host = herd.hostname,
+                    review = if (GIT in herd.capabilities) BridgeReview(bridge.rpc) else null,
+                )
             } catch (failed: Exception) {
                 herd.close()
                 throw failed

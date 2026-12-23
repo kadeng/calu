@@ -31,6 +31,7 @@ import io.github.kadeng.calu.mobile.data.MUTED_FOREVER
 import io.github.kadeng.calu.mobile.data.MemorySettings
 import io.github.kadeng.calu.mobile.herd.Decision
 import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.review.CommitInfo
 import io.github.kadeng.calu.mobile.rpc.RpcError
 import io.github.kadeng.calu.mobile.testing.FakeConnector
 import io.github.kadeng.calu.mobile.testing.FakeHerd
@@ -38,6 +39,7 @@ import io.github.kadeng.calu.mobile.testing.FakeVault
 import io.github.kadeng.calu.mobile.testing.RecordingNotifier
 import io.github.kadeng.calu.mobile.testing.escalation
 import io.github.kadeng.calu.mobile.testing.jsonOf
+import io.github.kadeng.calu.mobile.testing.reviewFile
 import io.github.kadeng.calu.mobile.testing.session
 import io.github.kadeng.calu.mobile.testing.sessionEvent
 import io.github.kadeng.calu.mobile.ui.CaluScreen
@@ -370,6 +372,81 @@ class ScreensTest {
         compose.await(Tags.session("a"))
         compose.onNodeWithTag(Tags.session("a")).performClick()
         compose.await(Tags.CHAT_INPUT)
+    }
+
+    @Test
+    fun theChangesOfACommitAreReviewedAndACommentOnALineGoesIntoTheChat() {
+        val jobs = reviewFile("app/jobs.py", "def run():\n    return 1\n", "def run():\n    return 2\n")
+        val notes = reviewFile("notes.txt", null, "remember\n" + "a long line ".repeat(30) + "\n")
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            review!!.commits += CommitInfo("1a2b3c4d", "Count the jobs", "Ada", System.currentTimeMillis() / 1000 - 7200)
+            review!!.changes["1a2b3c4d"] = listOf(jobs, notes)
+        }
+        online(herd)
+        openChat()
+        compose.await(Tags.OPEN_REVIEW)
+        compose.onNodeWithTag(Tags.OPEN_REVIEW).performClick()
+        compose.await(Tags.COMMITS)
+
+        // Nothing is uncommitted, so that row opens nothing; the commit does.
+        compose.onNodeWithTag(Tags.UNCOMMITTED).assertIsNotEnabled()
+        compose.onNodeWithText("1a2b3c4 · Ada · 2 h ago", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag(Tags.commit("1a2b3c4d")).performClick()
+        compose.await(Tags.REVIEW_DIFFS)
+
+        // Both files are on one page, one below the other, with their removed and added lines.
+        compose.onNodeWithText("2 files +3 −1").assertIsDisplayed()
+        compose.onNodeWithText("app/jobs.py").assertIsDisplayed()
+        compose.onNodeWithText("notes.txt").assertIsDisplayed()
+        compose.onNodeWithText("2 −     return 1", useUnmergedTree = true).assertIsDisplayed()
+
+        // A tap on a line opens the comment. It stays open with its text when sending fails.
+        compose.onNodeWithText("2 +     return 2", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("app/jobs.py, line 2").assertIsDisplayed()
+        compose.onNodeWithTag(Tags.CONFIRM).assertIsNotEnabled()
+        compose.onNodeWithTag(Tags.COMMENT_TEXT).performTextInput("Why 2?")
+        herd.review!!.failure = RpcError(-32015, "no session is attached")
+        compose.onNodeWithTag(Tags.CONFIRM).performClick()
+        compose.awaitText("no session is attached")
+        compose.onNodeWithTag(Tags.CONFIRM).performClick()
+        compose.await(Tags.SENT_COMMENT)
+        compose.onNodeWithText("You: Why 2?").assertIsDisplayed()
+        val sent = herd.review!!.comments.single()
+        assertEquals(listOf("1a2b3c4d", "app/jobs.py", "Why 2?"), listOf(sent.commit, sent.path, sent.text))
+        assertEquals(2, sent.line.newNumber)
+
+        // Back leads to the list, and from there to the chat.
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.await(Tags.COMMITS)
+        compose.onNodeWithTag(Tags.BACK).performClick()
+        compose.await(Tags.CHAT_INPUT)
+    }
+
+    @Test
+    fun theUncommittedChangesOfTheAgentAreReadAgainOnReload() {
+        val herd = FakeHerd().apply {
+            holdsAnEdit()
+            review!!.uncommitted = listOf(reviewFile("a.py", null, "one\n"))
+        }
+        online(herd)
+        openChat()
+        compose.await(Tags.OPEN_REVIEW)
+        compose.onNodeWithTag(Tags.OPEN_REVIEW).performClick()
+        compose.awaitText("1 file")
+        compose.onNodeWithTag(Tags.UNCOMMITTED).performClick()
+        compose.awaitText("1 + one")
+        herd.review!!.uncommitted = listOf(reviewFile("a.py", null, "one\ntwo\n"))
+        compose.onNodeWithTag(Tags.REVIEW_RELOAD).performClick()
+        compose.awaitText("2 + two")
+    }
+
+    @Test
+    fun aServerWithoutTheReviewOffersNone() {
+        online(FakeHerd().apply { holdsAnEdit(); review = null })
+        openChat()
+        compose.awaitText("Renamed.")
+        compose.onAllNodesWithTag(Tags.OPEN_REVIEW).assertCountEquals(0)
     }
 
     @Test

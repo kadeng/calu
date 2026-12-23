@@ -69,12 +69,18 @@ fun CaluScreen(controller: Controller, notificationsAllowed: Boolean = true, onA
     val state by controller.state.collectAsStateWithLifecycle()
     CaluTheme {
         val chat = state.chat
+        val review = state.review
         // The chosen tab is kept here, so that it is the same again after a chat was closed.
         var tab by rememberSaveable { mutableStateOf(Tab.WAITING) }
         val messages = messagesOf(state, controller)
         when {
             !state.loaded -> ConnectScreen(state, controller)
-            chat != null -> ChatScreen(chat, state.link, messages, controller)
+            chat != null && review != null -> controller.review?.let {
+                ReviewScreen(review, tickingNow(), state.link, messages, it, controller::closeReview) {
+                    OfflineLine(state.link, controller)
+                }
+            }
+            chat != null -> ChatScreen(chat, state.link, messages, controller, state.canReview)
             else -> MainScreen(state, controller, tab, { tab = it }, messages, notificationsAllowed, onAllowNotifications)
         }
         LinkQuestions(state.link, controller)

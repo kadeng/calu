@@ -25,7 +25,7 @@ import org.junit.Test
  * [answers] does not hold, it answers with the error -32601 "no method". It keeps the
  * requests it got.
  */
-private class ScriptedBridge(private val answers: Map<String, String>) {
+internal class ScriptedBridge(private val answers: Map<String, String>) {
     /** The requests the client sent: method and params. */
     val requests = mutableListOf<Pair<String, JsonObject>>()
 

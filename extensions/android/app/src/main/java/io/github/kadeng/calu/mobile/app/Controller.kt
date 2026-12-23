@@ -14,6 +14,8 @@ import io.github.kadeng.calu.mobile.herd.NeedsPassword
 import io.github.kadeng.calu.mobile.herd.SessionInfo
 import io.github.kadeng.calu.mobile.herd.TooOld
 import io.github.kadeng.calu.mobile.herd.Turn
+import io.github.kadeng.calu.mobile.review.ReviewSession
+import io.github.kadeng.calu.mobile.review.ReviewState
 import io.github.kadeng.calu.mobile.rpc.RpcClosed
 import io.github.kadeng.calu.mobile.ssh.ChangedHostKey
 import io.github.kadeng.calu.mobile.ssh.KeyRefused
@@ -102,6 +104,9 @@ data class HistoryState(val session: SessionInfo, val turns: List<Turn>?, val to
  * @property history The open history view, or null.
  * @property chat The open chat with a session, or null. It stays open while the connection
  *   is being restored, with the transcript it had.
+ * @property review The review of the changes in the open chat's project, or null. It is shown
+ *   over the chat and closes with it.
+ * @property canReview True if the server of the last online connection can show commits and diffs.
  * @property canStart True if the server of the last online connection can start a session
  *   in a directory the app names.
  * @property host The name under which that server stands in the session lists, e.g. in
@@ -121,6 +126,8 @@ data class AppState(
     val showEnded: Boolean = false,
     val history: HistoryState? = null,
     val chat: ChatState? = null,
+    val review: ReviewState? = null,
+    val canReview: Boolean = false,
     val canStart: Boolean = false,
     val host: String = "",
     val message: String? = null,
@@ -177,6 +184,10 @@ class Controller(
     private var attempts = 0
     private var visible = false
     private var chat: ChatSession? = null
+
+    /** The review that is open over the chat; null for none. Its state is [AppState.review]. */
+    var review: ReviewSession? = null
+        private set
 
     /** The detach of the chat that was closed last on the open connection; null for none. */
     private var detaching: Job? = null
@@ -337,6 +348,7 @@ class Controller(
     /** Open the chat with [session], which exists, or which the server is asked to [start]. */
     private fun chatWith(session: SessionInfo, start: NewSession?) {
         val open = opened?.takeIf { current.value.link is Link.Online } ?: return say("Not connected.")
+        closeReview()
         detaching = chat?.close() ?: detaching
         lateinit var opening: ChatSession
         opening = ChatSession(
@@ -357,6 +369,7 @@ class Controller(
 
     /** Close the chat and detach its session; the session goes on. Then read the lists again. */
     fun closeChat() {
+        closeReview()
         detaching = chat?.close() ?: detaching
         chat = null
         current.update { it.copy(chat = null) }
@@ -370,6 +383,30 @@ class Controller(
     fun retryChat() {
         val open = opened?.takeIf { current.value.link is Link.Online } ?: return
         chat?.follow(open.chat)
+    }
+
+    /**
+     * Open the review of the changes in the open chat's project and read its commits. Without an
+     * open chat it does nothing.
+     */
+    fun openReview() {
+        if (chat == null) return
+        closeReview()
+        lateinit var opening: ReviewSession
+        opening = ReviewSession(
+            scope = scope,
+            source = { opened?.review?.takeIf { current.value.link is Link.Online } },
+            publish = { shown -> if (review === opening) current.update { it.copy(review = shown) } },
+        )
+        review = opening
+        opening.reload()
+    }
+
+    /** Close the review and return to the chat. */
+    fun closeReview() {
+        review?.close()
+        review = null
+        current.update { it.copy(review = null) }
     }
 
     /** Send a message to Claude in the open chat; see [ChatSession.send]. */
@@ -548,7 +585,7 @@ class Controller(
         }
         attempts = 0
         current.update {
-            it.copy(link = Link.Online(open.version), loaded = true, canStart = open.canStart, host = open.host)
+            it.copy(link = Link.Online(open.version), loaded = true, canStart = open.canStart, canReview = open.review != null, host = open.host)
         }
         // A chat that was open when the connection ended goes on with the new one, if its
         // session is among the running ones that were just read.
@@ -622,6 +659,7 @@ class Controller(
      * was on its way reports nothing: its failure would show up on the connection screen.
      */
     private fun forgetChat() {
+        closeReview()
         chat?.offline()
         chat?.close()
         chat = null

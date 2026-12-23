@@ -873,6 +873,7 @@ def run_git(
     *,
     accept: tuple[int, ...] = (0,),
     stdin: bytes | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> bytes:
     """Run one git command for the honesty state and return its output.
 
@@ -893,6 +894,7 @@ def run_git(
         accept: The exit codes that are no error.
         stdin: What git reads on its standard input; None leaves git the standard input of
             this process.
+        environment: More variables for git, e.g. `GIT_INDEX_FILE`.
 
     Returns:
         The standard output.
@@ -901,8 +903,9 @@ def run_git(
         GitError: If git is missing, does not answer within `GIT_TIMEOUT_S` or exits with a
             code that is not in `accept`.
     """
-    environment = {
+    variables = {
         **os.environ,
+        **(environment or {}),
         "GIT_NO_LAZY_FETCH": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_NO_REPLACE_OBJECTS": "1",
@@ -915,7 +918,7 @@ def run_git(
             input=stdin,
             capture_output=True,
             timeout=GIT_TIMEOUT_S,
-            **asuser.child(environment),
+            **asuser.child(variables),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
