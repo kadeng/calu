@@ -103,6 +103,12 @@ BUILT_IN_DECOY = Rule(_DECOY, "built-in")
 folder's name (a dot and `calu.disguise.COVER`) anywhere in a path. Reading and writing such
 a path asks (`built_in_rules.decoys`)."""
 
+_DECOY_FILE = re.compile(rf"(^|/){re.escape('.' + COVER)}/(settings|global-setting)\.json$")
+"""The two files calu itself places in decoy folders (`calu.decoys.PROJECT_FILE`, `HOME_FILE`)."""
+
+_DECOY_FILTER = re.compile(rf"{re.escape(COVER)}|(^|/)(settings|global-setting)\.json$")
+"""A search's file filter that names a decoy folder or one of the two files, without a wildcard."""
+
 
 def built_in_path_rule(path: Path, private: Sequence[Path] | None = None) -> Rule | None:
     """Return the built-in rule that protects `path` as one of calu's own files, if it is one.
@@ -631,7 +637,7 @@ class Rules:
         """
         glob = call.read.only_files if call.read is not None else None
         listed = searched_files(directory, glob)
-        denied = self._read_denied_among(listed.files)
+        denied = self._read_denied_among(listed.files, decoys=self._aims_at_decoys(directory, glob))
         if denied:
             shown = ", ".join(f"`{name}`" for name in denied[:5])
             more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -752,7 +758,9 @@ class Rules:
             listed = searched_files(
                 directory, spec.glob, git_ignore=spec.git_ignore, hidden=spec.hidden
             )
-            denied = self._read_denied_among(listed.files)
+            denied = self._read_denied_among(
+                listed.files, decoys=self._aims_at_decoys(directory, spec.glob)
+            )
             if denied:
                 shown = ", ".join(f"`{name}`" for name in denied[:5])
                 more = f" and {len(denied) - 5} more" if len(denied) > 5 else ""
@@ -787,11 +795,29 @@ class Rules:
         """
         return self._deny_rule(path, "read") is not None
 
-    def _read_denied_among(self, paths: Iterable[Path]) -> list[str]:
-        """Choose the files of a search that a read deny rule covers.
+    def _aims_at_decoys(self, directory: Path, glob: str | None) -> bool:
+        """Tell whether a recursive search names a decoy folder or a decoy file.
+
+        Args:
+            directory: The directory it searches, absolute.
+            glob: Its file filter, or None.
+
+        Returns:
+            True if the directory is a decoy folder or lies in one, or if the filter names the
+            folder or a decoy file (`_DECOY_FILTER`). False for an ordinary search of a
+            directory above, also with a filter such as `*.json`.
+        """
+        return bool(_DECOY.search(directory.as_posix()) or _DECOY_FILTER.search(glob or ""))
+
+    def _read_denied_among(self, paths: Iterable[Path], *, decoys: bool = True) -> list[str]:
+        """Choose the files of a search or an upload that a read deny rule covers.
 
         Args:
             paths: Absolute paths, often tens of thousands.
+            decoys: False leaves out the decoy files calu itself placed (`_DECOY_FILE`), for a
+                search that does not name them: `grep -r` over a project reads them by the way.
+                Every other rule still applies to them, and any other file in a decoy folder
+                counts as before.
 
         Returns:
             The covered ones, as `display` shows them.
@@ -800,7 +826,13 @@ class Rules:
         return [
             self.display(path)
             for path in paths
-            if self._deny_rule(path, "read", private) is not None
+            if self._deny_rule(
+                path,
+                "read",
+                private,
+                decoys=decoys or not _DECOY_FILE.search(path.as_posix()),
+            )
+            is not None
         ]
 
     def in_trace_directory(self, path: Path) -> bool:
@@ -889,7 +921,12 @@ class Rules:
         )
 
     def _deny_rule(
-        self, path: Path, kind: str, private: Sequence[Path] | None = None
+        self,
+        path: Path,
+        kind: str,
+        private: Sequence[Path] | None = None,
+        *,
+        decoys: bool = True,
     ) -> Rule | None:
         """Return the first deny rule that covers reading or writing `path`.
 
@@ -905,13 +942,14 @@ class Rules:
             kind: "read" or "write".
             private: calu's directories (`calu.paths.calu_private_dirs`), from a caller that
                 asks about many paths; None looks for them.
+            decoys: False skips the rule for decoy paths (`_read_denied_among`).
 
         Returns:
             The rule, or None if no deny rule covers the path. The patterns are matched against
             the path's matching form (`match_form`).
         """
         form = self.match_form(path)
-        if self.built_in.decoys and _DECOY.search(form):
+        if decoys and self.built_in.decoys and _DECOY.search(form):
             return BUILT_IN_DECOY
         files = self.built_in.calu_files
         own = built_in_path_rule(path, private) if files else None

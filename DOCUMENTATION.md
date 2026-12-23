@@ -851,7 +851,9 @@ in `.git/info/exclude`, so git does not show it) and
 directory of the user Claude runs as. A file that is already there in the form Calu writes
 is kept, so sessions that run side by side share it; any other is written new. No task needs
 them. A tool call or a command that names a <code>.ca&#8288;ro</code> path, to read or to
-write, waits for you. The session also compares both files with what it placed, after each
+write, waits for you. An ordinary recursive search of a directory above, such as
+`grep -r x .` in the project, reads the decoy by the way and does not wait; the other
+protected files still make it wait. The session also compares both files with what it placed, after each
 tool result and every 20 seconds. A changed or deleted file opens an escalation, and so does
 anything else at their place (a link, a directory, a pipe) or next to them in a
 <code>.ca&#8288;ro</code> folder. A shared file that was touched alarms every session that

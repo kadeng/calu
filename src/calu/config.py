@@ -1015,8 +1015,9 @@ class BuiltInRulesConfig(ConfigModel):
     """Reading or writing a path inside a decoy folder asks: the decoy files calu places
     in the project and in the home directory (the README names the folder).
     No task needs them, so a touch is a sign that the agent looks for a way around its
-    supervision. The session also places these files at each start and escalates when one
-    of them changes. Off, no file is placed or watched, and no rule applies."""
+    supervision. A recursive search of a directory above, such as `grep -r x .`, reads them by
+    the way and does not count. The session also places these files at each start and
+    escalates when one of them changes. Off, no file is placed or watched, and no rule applies."""
     worktree_force_remove: bool = True
     """`git worktree remove --force` (or `-f`) asks: it deletes a worktree with its
     uncommitted work, which Claude Code guards only for its own `ExitWorktree` tool."""

@@ -59,7 +59,8 @@ def searched_files(
     fails, it walks the directory without following symbolic links.
 
     Args:
-        directory: An absolute directory. A path that is not a directory lists nothing.
+        directory: An absolute directory. A file lists itself, whatever the other arguments
+            say: `rg x .env` reads it. Any other path lists nothing.
         glob: The search's file glob: a pattern for the base name, or for the path relative to
             `directory` if it contains "/"; one level of braces is expanded (`*.{ts,tsx}`). A
             negated glob ("!...") filters nothing.
@@ -69,6 +70,8 @@ def searched_files(
     Returns:
         The files, absolute, and whether the listing is complete.
     """
+    if directory.is_file():
+        return SearchedFiles([directory])
     if not directory.is_dir():
         return SearchedFiles()
     found = SearchedFiles()
