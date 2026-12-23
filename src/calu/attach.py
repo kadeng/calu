@@ -16,7 +16,8 @@ Commands typed instead of a message:
                           it reads the file itself
     /to AGENT TEXT        message for a running background subagent
     /stop                 stop the Claude session (`session.stop`)
-    /start [resume id]    start a Claude session (`session.start`)
+    /start [ID | new]     start the stopped session again with its conversation, with the stored
+                          conversation ID, or with a new one (`session.start`)
     /interrupt            end Claude's current turn
     /mode [MODE]          Claude Code's permission mode: show it, or switch to default,
                           acceptEdits or auto (`permission_mode.set`)
@@ -104,7 +105,8 @@ EVENT_TYPES: dict[str, type[Event]] = {event.method: event for event in EVENTS}
 """Event class per method, to turn the received params back into an event for rendering."""
 
 HELP = (
-    "/help  /quit (or /exit)  /stop  /start [resume id]  /interrupt  /mode [mode]  /why <id>  "
+    "/help  /quit (or /exit)  /stop  /start [resume id | new]  /interrupt  /mode [mode]  "
+    "/why <id>  "
     "/allow <id> [note]  /deny <id> [note]  /answer <id> <text>  "
     "/inject <text>  /to <agent> <text>  /comment <path> <from> <to> <text>  /state  "
     "/checker-context  /checkers  /usage  /sessions  /history [id]  /honesty  "
@@ -450,8 +452,14 @@ class Console:
             case "/stop":
                 await self.client.request("session.stop")
             case "/start":
+                resume = "" if rest == "new" else rest
+                if not rest:
+                    # The conversation of this session, as in the full-screen client. It has no
+                    # id before its first turn; the start then begins a new one.
+                    snapshot = await self.client.request("state.get")
+                    resume = snapshot.get("claude_session_id")
                 result = await self.client.request(
-                    "session.start", {"resume_id": rest} if rest else {}
+                    "session.start", {"resume_id": resume} if resume else {}
                 )
                 say(f"[started] {result}", flush=True)
                 # A start after a stop runs a new session row; `attach` follows it when the

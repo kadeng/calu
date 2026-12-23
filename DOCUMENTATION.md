@@ -5153,6 +5153,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/sessions`, `/history` | stored sessions; the stored turns of a session |
 | `/running`, `/switch <id>`, `/new [text]`, `/fork [text]` | other sessions (line client: through a relay only) |
 | `/interrupt` | end Claude's current turn |
+| `/stop`, `/start [resume id \| new]` | stop the Claude session inside the running Calu session, and start it again. `/start` goes on with the same conversation, `/start <id>` with the stored conversation of that Claude session id, and `/start new` begins a new one. While a session runs, the full-screen client stops it first; the line client's `/start` is refused until `/stop` |
 | `/shutdown` | stop the session and end its process |
 | `/quit`, `ctrl+d` | detach; the session keeps running |
 
@@ -5163,7 +5164,6 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/inject <text>` | the text reaches Claude inside the running turn |
 | `/to <agent> <text>` | a message to a running background subagent |
 | `/comment PATH FROM TO TEXT` | comment on lines FROM..TO of a project file (the client must run on the session's machine) |
-| `/stop`, `/start [resume id]` | stop and start the Claude session inside the running Calu session |
 | `/state` | print the state again, with the full directory |
 | `/help` | all commands in one line each |
 
