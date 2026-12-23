@@ -9,7 +9,7 @@
 //! - After visiting a file, [`extract`] folds same-file concrete `impl` blocks
 //!   into their local type definitions (adding trait contracts to `unit.bases`,
 //!   even when the `impl` precedes the type), while retaining cross-file and
-//!   bounded blanket `impl` blocks in `Facts::impl_blocks` for linked-view
+//!   blanket `impl` blocks in `Facts::impl_blocks` for linked-view
 //!   resolution.
 //! - Tokens inside macro invocations and `macro_rules!` definitions are indexed
 //!   as uncertain `SiteKind::Macro` hits without expanding macros or evaluating
@@ -72,7 +72,7 @@ pub fn check(source: &str) -> Result<usize, (u32, String)> {
 /// After walking the AST with `Collector`, folds same-file non-blanket
 /// `impl Trait for Type` contracts onto `unit.bases` (so item order within the
 /// file does not matter) and drops resolved same-file concrete `impl` blocks,
-/// leaving cross-file and bounded blanket blocks in `Facts::impl_blocks` for
+/// leaving cross-file and blanket blocks in `Facts::impl_blocks` for
 /// whole-view linking. PyO3 `#[new]` constructor renames against
 /// `#[pyclass(name = "...")]` and standard-library/external Rust trait
 /// contracts are resolved post-link in `codalu-core`.
@@ -111,7 +111,7 @@ pub fn extract(source: &str) -> Facts {
             .map(|(i, u)| (u.name.clone(), i))
             .collect();
     c.f.impl_blocks.retain(|block| {
-        if !block.blanket_bounds.is_empty() {
+        if block.blanket_bounds.is_some() {
             return true;
         }
         let Some(&i) = local.get(&join(&block.scope, &block.receiver)) else {
@@ -363,11 +363,12 @@ impl<'s> Collector<'s> {
     /// file-relative dotted path (`.` for the file's own module, `..` for its
     /// parent, etc.).
     ///
-    /// Each `super` segment pops one segment from `self.module` (enclosing
-    /// inline `mod` blocks) until reaching file root, after which each
-    /// additional `super` adds another leading `.`. Keeping paths relative to
-    /// the file allows single-file [`Facts`] to remain independent of where the
-    /// file is mounted in a crate.
+    /// A leading `self` names the current module and may precede `super`
+    /// (`self::super::x` is `super::x`). Each `super` segment pops one segment
+    /// from `self.module` (enclosing inline `mod` blocks) until reaching file
+    /// root, after which each additional `super` adds another leading `.`.
+    /// Keeping paths relative to the file allows single-file [`Facts`] to remain
+    /// independent of where the file is mounted in a crate.
     ///
     /// Args:
     /// - `path`: Dotted path equal to or starting with `self` or `super`.
@@ -375,7 +376,7 @@ impl<'s> Collector<'s> {
     /// Returns:
     /// File-relative dotted path with one or more leading dots.
     fn relative(&self, path: &str) -> String {
-        let mut tail = path;
+        let mut tail = path.strip_prefix("self.").unwrap_or(path);
         let mut scope = self.module.as_str();
         let mut levels = 1;
         loop {
@@ -395,11 +396,7 @@ impl<'s> Collector<'s> {
                 break;
             }
         }
-        let suffix = if tail == "self" {
-            ""
-        } else {
-            tail.trim_start_matches("self.")
-        };
+        let suffix = if tail == "self" { "" } else { tail };
         format!("{}{}", ".".repeat(levels), join(scope, suffix))
     }
     /// Normalize a syntactic Rust path for lookup before crate-level linking.
@@ -436,6 +433,9 @@ impl<'s> Collector<'s> {
     /// Extract normalized trait paths from a list of Rust type parameter bounds,
     /// discarding lifetimes and non-trait bounds.
     ///
+    /// Also discards relaxed bounds such as `?Sized`: they permit more types
+    /// instead of requiring a trait, so `T: ?Sized` alone counts as unbounded.
+    ///
     /// Args:
     /// - `bounds`: Bounds from a generic parameter, `where` predicate, `dyn`, or `impl` type.
     ///
@@ -445,7 +445,11 @@ impl<'s> Collector<'s> {
         bounds
             .into_iter()
             .filter_map(|b| match b {
-                ast::TypeParamBound::Trait(t) => Some(self.path(&t.path)),
+                ast::TypeParamBound::Trait(t)
+                    if !matches!(t.modifier, ast::TraitBoundModifier::Maybe(_)) =>
+                {
+                    Some(self.path(&t.path))
+                }
                 _ => None,
             })
             .collect()
@@ -685,7 +689,7 @@ impl<'s> Collector<'s> {
     ///
     /// Returns:
     /// `Some(bounds)` when `receiver` is a type parameter of `generics` (empty
-    /// vector if unbounded), or `None` for a concrete `impl`.
+    /// vector if unbounded or only `?Sized`), or `None` for a concrete `impl`.
     fn blanket_bounds(&self, generics: &ast::Generics, receiver: &str) -> Option<Vec<String>> {
         let param = generics.type_params().find(|p| id(&p.ident) == receiver)?;
         let mut bounds = self.bounds(&param.bounds);
@@ -836,9 +840,12 @@ impl<'s> Collector<'s> {
     /// For methods (`!self.class.is_empty()`), inherits the enclosing `impl`'s
     /// generic bounds (`self.impl_generics`) before applying the method's own
     /// generics, binds `self` to `self.class`, and aliases `Self` inside the
-    /// body. Temporarily clears `self.class` and `self.contract` while visiting
-    /// `body` so any nested `fn helper()` inside a method is recorded as a
-    /// local free function rather than another method on `self.class`.
+    /// body. Temporarily clears `self.class`, `self.contract`,
+    /// `self.python_methods` and `self.impl_generics` while visiting `body`, so
+    /// any nested `fn helper()` inside a method is recorded as a local free
+    /// function rather than another method on `self.class`, and the methods of
+    /// a nested trait are neither PyO3 exports nor given the outer `impl`'s
+    /// generic bounds.
     ///
     /// Args:
     /// - `span`: Complete span of the function or method item.
@@ -903,6 +910,8 @@ impl<'s> Collector<'s> {
         }
         let class = std::mem::take(&mut self.class);
         let contract = self.contract.take();
+        let python_methods = std::mem::take(&mut self.python_methods);
+        let impl_generics = self.impl_generics.take();
         if let Some(block) = body {
             if method {
                 self.f.alias_value(self.name("Self"), class.clone());
@@ -911,6 +920,8 @@ impl<'s> Collector<'s> {
         }
         self.class = class;
         self.contract = contract;
+        self.python_methods = python_methods;
+        self.impl_generics = impl_generics;
         (self.scope, self.owner) = before;
     }
 
@@ -1354,9 +1365,10 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Define a `"class"` unit for a struct, extract any container and field
     /// `#[serde(...)]` callback paths via `attributes::serde`, bind each field
     /// (using `"0"`, `"1"`, ... for tuple structs) to its normalized type, and
-    /// register PyO3 getter/setter units of named fields for
-    /// `#[pyclass(get_all, set_all)]` or `#[pyo3(get, set)]`. Accessors of tuple
-    /// struct fields are not recorded, and no coverage gap reports them.
+    /// register PyO3 field getter/setter units for `#[pyclass(get_all, set_all)]`
+    /// or `#[pyo3(get, set)]`, on tuple fields as on named ones. When PyO3's
+    /// `rename_all` leaves a field's Python name unknown, records a coverage
+    /// gap and exports the accessors under the Rust name.
     ///
     /// Args:
     /// - `x`: Named, tuple, or unit struct declaration.
@@ -1376,42 +1388,47 @@ impl<'a> Visit<'a> for Collector<'_> {
             let n = field.ident.as_ref().map_or_else(|| i.to_string(), id);
             let field_ty = self.ty(&field.ty);
             self.f.bind(join(&name, &n), field_ty.clone());
-            if field.ident.is_some() {
-                let (get, set, py_name) = pyo3::field_accessors(&x.attrs, &field.attrs, &n);
-                if get {
-                    let u = self.declaration(
-                        field.span(),
-                        join(&name, &n),
-                        "get",
-                        &field.attrs,
-                        field.span().byte_range().end,
-                        vec![],
-                    );
-                    self.f.units[u].returns = field_ty.clone();
-                    pyo3::export_field(
-                        &mut self.f,
-                        u,
-                        py_name.clone(),
-                        codalu_core::PythonOperation::Getter,
-                    );
-                }
-                if set {
-                    let u = self.declaration(
-                        field.span(),
-                        join(&name, &n),
-                        "set",
-                        &field.attrs,
-                        field.span().byte_range().end,
-                        vec![],
-                    );
-                    self.f.units[u].params.push(("value".to_owned(), field_ty));
-                    pyo3::export_field(
-                        &mut self.f,
-                        u,
-                        py_name,
-                        codalu_core::PythonOperation::Setter,
-                    );
-                }
+            let (get, set, py_name) = pyo3::field_accessors(&x.attrs, &field.attrs, &n);
+            if (get || set) && py_name.is_none() {
+                self.f.gaps.push(format!(
+                    "unknown Python name of PyO3 field {name}.{n} (rename_all) at line {}",
+                    field.span().start().line
+                ));
+            }
+            let py_name = py_name.unwrap_or_else(|| n.clone());
+            if get {
+                let u = self.declaration(
+                    field.span(),
+                    join(&name, &n),
+                    "get",
+                    &field.attrs,
+                    field.span().byte_range().end,
+                    vec![],
+                );
+                self.f.units[u].returns = field_ty.clone();
+                pyo3::export_field(
+                    &mut self.f,
+                    u,
+                    py_name.clone(),
+                    codalu_core::PythonOperation::Getter,
+                );
+            }
+            if set {
+                let u = self.declaration(
+                    field.span(),
+                    join(&name, &n),
+                    "set",
+                    &field.attrs,
+                    field.span().byte_range().end,
+                    vec![],
+                );
+                self.f.units[u].params.push(("value".to_owned(), field_ty));
+                pyo3::export_field(
+                    &mut self.f,
+                    u,
+                    py_name,
+                    codalu_core::PythonOperation::Setter,
+                );
             }
         }
     }
@@ -1478,8 +1495,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// so inner calls and trait obligations are still extracted instead of
     /// silently dropped. Detects blanket impls (`impl<T: Bound> Trait for T`)
     /// via [`Collector::blanket_bounds`]; an unbounded blanket impl
-    /// (`impl<T> Trait for T`) records a coverage gap and omits pushing an
-    /// `ImplBlock` so it can't collide with a concrete type named `T`.
+    /// (`impl<T> Trait for T` or `impl<T: ?Sized> Trait for T`) also records a
+    /// coverage gap, because it is not linked to the types it covers.
     /// Propagates `impl`-level generics (`self.impl_generics`) and `#[pymethods]`
     /// status (`self.python_methods`) to all methods in the block, then restores
     /// all enclosing state.
@@ -1497,23 +1514,17 @@ impl<'a> Visit<'a> for Collector<'_> {
                 (self.non_path_impl_target(x.self_ty.as_ref()), true)
             }
         };
-        let mut unbounded_blanket = false;
         let blanket_bounds = if non_path {
-            vec![]
+            None
         } else {
-            match self.blanket_bounds(&x.generics, &receiver) {
-                Some(bounds) if bounds.is_empty() => {
-                    self.f.gaps.push(format!(
-                        "unbounded blanket Rust impl for {receiver} at line {}",
-                        x.span().start().line
-                    ));
-                    unbounded_blanket = true;
-                    vec![]
-                }
-                Some(bounds) => bounds,
-                None => vec![],
-            }
+            self.blanket_bounds(&x.generics, &receiver)
         };
+        if blanket_bounds.as_ref().is_some_and(Vec::is_empty) {
+            self.f.gaps.push(format!(
+                "unbounded blanket Rust impl for {receiver} at line {}",
+                x.span().start().line
+            ));
+        }
         let scope = self.f.scope_name(self.scope).to_owned();
         let name = join(&scope, &receiver);
         let contract = x.trait_.as_ref().map(|(_, p, _)| self.path(p));
@@ -1532,7 +1543,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 indices.push(index);
             }
         }
-        if !unbounded_blanket && !non_path {
+        if !non_path {
             self.f.impl_blocks.push(ImplBlock {
                 scope,
                 receiver,
@@ -1974,5 +1985,22 @@ mod tests {
         );
         assert_eq!(facts.imports.get("bg.*").map(String::as_str), Some(".io.*"));
         assert_eq!(facts.imports.get("bg.me").map(String::as_str), Some(".bg"));
+    }
+
+    /// A trait inside a method starts without the generics of the outer `impl`,
+    /// and the next method of that `impl` still inherits them.
+    #[test]
+    fn local_trait_does_not_inherit_impl_generics() {
+        let facts = extract(
+            "impl<T: Render> Page<T> {
+                fn show(&self) { trait Step { fn go<U: Render>(&self); } }
+                fn hide(&self) {}
+            }",
+        );
+        let bounds: Vec<_> = facts.type_bounds.keys().map(String::as_str).collect();
+        assert_eq!(
+            bounds,
+            ["Page.hide.T", "Page.show.Step.go.U", "Page.show.T"]
+        );
     }
 }

@@ -207,7 +207,8 @@ pub struct View {
     resolved_externals: Arc<Map<String, String>>,
     /// Rust glob-import targets (`scope.*` -> expanded module prefixes) for `resolve_name`.
     globs: Map<String, Vec<String>>,
-    /// Bare method names supplied by Rust blanket `impl`s with external unindexed bounds.
+    /// Bare method names supplied by Rust blanket `impl`s that are unbounded or have only
+    /// external unindexed bounds.
     external_blanket_methods: Set<String>,
     /// Out-of-line Rust implementation method ID to its resolved receiver type ID.
     impl_owners: Arc<Map<String, String>>,

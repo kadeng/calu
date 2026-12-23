@@ -831,8 +831,9 @@ pub struct ImplBlock {
     pub contract: Option<String>,
     /// Indices into [`Facts::units`] for the methods defined inside this block.
     pub methods: Vec<usize>,
-    /// Unresolved trait bounds for a blanket `impl<T: Bound> Trait for T`; empty for concrete impls.
-    pub blanket_bounds: Vec<String>,
+    /// Unresolved trait bounds for a blanket `impl<T: Bound> Trait for T`, empty when the
+    /// `impl` covers every type; `None` for concrete impls.
+    pub blanket_bounds: Option<Vec<String>>,
 }
 
 /// Syntax and file-local symbol tables extracted from one decoded source file.

@@ -124,7 +124,7 @@ pub(super) fn collect(
 
 impl View {
     /// Attach out-of-line Rust `impl` blocks to their receiver types, record per-method
-    /// trait contracts for UFCS disambiguation, and propagate bounded blanket impls
+    /// trait contracts for UFCS disambiguation, and propagate blanket impls
     /// (`impl<T: Bound> Trait for T`) to matching types.
     ///
     /// Runs in three passes:
@@ -136,8 +136,10 @@ impl View {
     ///    also go into `resolved_conventions` or `resolved_externals`.
     /// 3. Blanket impls: fixed-point propagation (up to 8 rounds) so chained blanket impls
     ///    attach trait bases and fallback method aliases without creating hierarchy cycles.
-    ///    Bounds that are not indexed are ignored beside indexed ones. A blanket impl with only
-    ///    such bounds is attached to no type; its method names go into `external_blanket_methods`.
+    ///    Bounds that are not indexed are ignored beside indexed ones. A blanket impl without an
+    ///    indexed bound may cover any type and is attached to none. The names of its methods
+    ///    and of its trait's methods, if the trait is indexed, go into
+    ///    `external_blanket_methods` instead.
     pub(super) fn link_impls(&mut self) {
         // Pass 1: concrete out-of-line impl blocks. Process inherent impls before trait
         // impls so cross-file inherent methods take precedence over trait impls on dot calls
@@ -147,7 +149,7 @@ impl View {
         let mut inherent_aliases: Set<String> = Set::new();
         for (path, file) in &self.files {
             for (block_idx, block) in file.facts.impl_blocks.iter().enumerate() {
-                if !block.blanket_bounds.is_empty() {
+                if block.blanket_bounds.is_some() {
                     blanket_blocks.push((path.clone(), block_idx));
                     continue;
                 }
@@ -259,7 +261,7 @@ impl View {
         if !externals.is_empty() {
             Arc::make_mut(&mut self.resolved_externals).extend(externals);
         }
-        // Pass 3: bounded blanket impls (`impl<T: Bound> Trait for T`).
+        // Pass 3: blanket impls (`impl<T: Bound> Trait for T`).
         // Iterate up to 8 rounds so chained blankets (`A -> B -> C`) converge while
         // bounding work on pathological trait graphs.
         if blanket_blocks.is_empty() {
@@ -274,11 +276,9 @@ impl View {
                 let bounds: Vec<String> = block
                     .blanket_bounds
                     .iter()
+                    .flatten()
                     .map(|raw| self.resolve_name(file, &block.scope, raw, true))
                     .collect();
-                if bounds.is_empty() {
-                    continue;
-                }
                 let methods: Vec<String> = block
                     .methods
                     .iter()
@@ -288,29 +288,35 @@ impl View {
                 // `ancestors`. External auto-traits / derivable bounds (`Send`, `Sync`,
                 // `Clone`, etc. absent from `bases`) must not rule out matching types.
                 let mut indexed_bounds = Vec::new();
-                let mut has_external_bound = false;
                 for b in &bounds {
                     if self.bases.contains_key(b)
                         || b.starts_with("crate.")
                         || b.contains("::crate.")
                     {
                         indexed_bounds.push(b.as_str());
-                    } else {
-                        has_external_bound = true;
                     }
-                }
-                if indexed_bounds.is_empty() {
-                    if has_external_bound {
-                        for id in &methods {
-                            self.external_blanket_methods.insert(last(id).to_owned());
-                        }
-                    }
-                    continue;
                 }
                 let contract = block
                     .contract
                     .as_ref()
                     .map(|raw| self.resolve_name(file, &block.scope, raw, true));
+                if indexed_bounds.is_empty() {
+                    // Any type may get these methods, and also those of the trait that the
+                    // impl leaves to their default body.
+                    let mut supplied: Vec<String> =
+                        methods.iter().map(|id| last(id).to_owned()).collect();
+                    if let Some((path, i)) = contract.as_ref().and_then(|c| self.defs.get(c)) {
+                        let units = &self.files[path].facts.units;
+                        supplied.extend(
+                            units
+                                .iter()
+                                .filter(|u| parent(&u.name) == units[*i].name)
+                                .map(|u| last(&u.name).to_owned()),
+                        );
+                    }
+                    self.external_blanket_methods.extend(supplied);
+                    continue;
+                }
                 for ty in &all_types {
                     // Never attach a trait to itself or create a base cycle when a trait
                     // itself satisfies the blanket's bounds.
