@@ -46,6 +46,48 @@ class Attributes(Scenario):
             self.assertEqual(sites[0]["answer"], "unknown")
             self.assertIn(option, sites[0]["reason"])
 
+    def test_serde_getter_and_cfg_attr(self):
+        """A getter and the options inside a possibly nested cfg_attr name functions, too."""
+        targets = ["crate.secs", "crate.two", "crate.three", "crate.unused", "crate.RemoteConfig"]
+        r = self.compare_scenario("rust/serde_conversion_and_remote_attrs", targets)
+        for target, option in [
+            ("crate.secs", "serde(getter)"),
+            ("crate.two", "serde(default)"),
+            ("crate.three", "serde(default)"),
+            ("crate.RemoteConfig", "serde(remote)"),
+        ]:
+            (site,) = r.sites(target, kind="macro", owner="crate.Conditional")
+            self.assertEqual(site["answer"], "unknown")
+            self.assertIn(option, site["reason"])
+        self.assertEqual(r.sites("crate.unused"), [])
+
+    def test_unreadable_cfg_attr(self):
+        """A cfg_attr whose attributes cannot be read is a gap, not an attribute without effect."""
+        self.compare(
+            {"src/lib.rs": "struct A {\n    #[cfg_attr(unix, 1)]\n    a: u32,\n}"},
+            {"src/lib.rs": "struct A {\n\n    #[cfg_attr(unix, 1)]\n    a: u64,\n}"},
+            ["crate.A"],
+            gaps={"src/lib.rs": "unreadable cfg_attr"},
+        )
+
+    def test_conditional_module_path(self):
+        """A path inside a possibly nested cfg_attr is a gap, also on an inline module.
+
+        Other attributes inside a cfg_attr give no gap.
+        """
+        r = self.compare_scenario(
+            "rust/conditional_module_path",
+            ["crate.imp_unix.go", "crate.other.z.go"],
+            gaps={"src/lib.rs": "conditional Rust module path for imp"},
+        )
+        self.assertCountEqual(
+            [g["cause"] for g in r.bindings[False]["coverage_gaps"]],
+            [
+                f"conditional Rust module path for {name}"
+                for name in ("imp", "sys", "inl", "outer.deep")
+            ],
+        )
+
     def test_module_redirect(self):
         """An edit to a path can redirect a caller even when no function body changed."""
         targets = ["crate.left.read", "crate.right.read"]

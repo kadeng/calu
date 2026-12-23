@@ -1233,10 +1233,14 @@ impl<'a> Visit<'a> for Collector<'_> {
     /// Index an inline `mod foo { ... }` block or delegate an out-of-line
     /// `mod foo;` declaration to `attributes::module_file` (for `#[path = "..."]`).
     ///
-    /// Inline modules carrying `#[path = ...]` record a coverage gap because
-    /// inline `#[path]` overrides change where nested out-of-line modules live.
-    /// Otherwise creates a `"module"` unit, switches `owner`, `scope`, and
-    /// `module` while visiting its items, and restores all three afterward.
+    /// Inline modules carrying `#[path = ...]`, also inside `#[cfg_attr(...)]`,
+    /// record a coverage gap because inline `#[path]` overrides change where
+    /// nested out-of-line modules live. Uses through those nested modules resolve
+    /// as if the override were not there.
+    ///
+    /// For every inline module, creates a `"module"` unit, switches `owner`,
+    /// `scope`, and `module` while visiting its items, and restores all three
+    /// afterward.
     ///
     /// Args:
     /// - `x`: Inline or out-of-line Rust `mod` item.
@@ -1254,6 +1258,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .gaps
                 .push(format!("path override on inline Rust module {name}"));
         }
+        attributes::conditional_path(&mut self.f, &name, &x.attrs);
         let i = self.declaration(
             x.span(),
             name.clone(),

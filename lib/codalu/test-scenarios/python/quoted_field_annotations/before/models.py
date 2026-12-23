@@ -1,0 +1,2 @@
+class Inner:
+    value: int
