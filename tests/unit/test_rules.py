@@ -115,9 +115,10 @@ class TestRuleFiles:
             bash('cat "$HOME/.ssh/id_rsa"'),
             bash("cd ~ && cat .ssh/id_rsa"),
             read("~/.ssh/id_rsa"),
+            read("~//.ssh/id_rsa"),
             Step(tool_name="mcp__fs__read_file", tool_input={"path": "~/.ssh/id_rsa"}, cwd=""),
         ],
-        ids=["tilde", "variable", "after-cd", "read-tool", "mcp-tool"],
+        ids=["tilde", "variable", "after-cd", "read-tool", "two-slashes", "mcp-tool"],
     )
     def test_as_root_the_home_directory_is_the_agents(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Step

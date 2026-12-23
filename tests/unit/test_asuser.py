@@ -113,6 +113,9 @@ def test_a_tilde_is_the_home_of_the_user_calu_works_for(monkeypatch):
         assert asuser.home() == Path(home)
         assert asuser.expanduser("~") == Path(home)
         assert asuser.expanduser("~/x") == Path(home) / "x"
+        assert asuser.expanduser("~//x") == Path(home) / "x"
+        assert asuser.expanduser("~///x/y") == Path(home) / "x" / "y"
+        assert asuser.expanduser("~//") == Path(home)
         assert {text: asuser.expanduser(text) for text in others} == others
         monkeypatch.setattr(asuser, "_active", RunAs(uid=1000, gid=1000, home="/home/ada"))
 

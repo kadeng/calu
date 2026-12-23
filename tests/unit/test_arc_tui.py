@@ -8,15 +8,18 @@ Nothing is read or written outside the test's memory.
 from datetime import UTC, datetime
 
 import anyio
+import psycopg
 import pytest
 
 pytest.importorskip("textual")
 
+from textual.command import CommandPalette
 from textual.widgets import OptionList, RichLog, Static
 
 from calu.arc.memory import MemoryArcStore
 from calu.arc.model import ArcError
 from calu.arc.sessions import Run
+from calu.arc.tui import start
 from calu.arc.tui.app import ArcApp, message_text
 from calu.arc.tui.client import ArcClient
 from calu.config import ArcConfig
@@ -236,3 +239,47 @@ async def test_the_app_shows_the_channel_and_sends_what_is_typed() -> None:
         assert app.query_one("#arc-channels", OptionList).option_count == 2
         assert "ARC  #ops" in str(app.query_one("#arc-title", Static).render())
         await pilot.press("ctrl+q")
+
+
+async def test_ctrl_n_and_ctrl_p_go_around_the_channels() -> None:
+    """Ctrl+P goes to the previous channel; Textual's command palette is on F1."""
+    store = MemoryArcStore()
+    for name in ("#dev", "#ops", "#web"):
+        await store.join(name, "backend", by="cli:kai", conversation="conv-a")
+    app = ArcApp(client_for(store), anyio.sleep_forever)
+    async with app.run_test(size=(120, 30), notifications=False) as pilot:
+        await pilot.pause()
+        assert app.client.channel == "#dev"
+        for key, channel in [("ctrl+n", "#ops"), ("ctrl+p", "#dev"), ("ctrl+p", "#web")]:
+            await pilot.press(key)
+            await pilot.pause()
+            assert app.client.channel == channel
+            assert not isinstance(app.screen, CommandPalette)
+        await pilot.press("f1")
+        await pilot.pause()
+        assert isinstance(app.screen, CommandPalette)
+
+
+@pytest.mark.parametrize("error", [psycopg.OperationalError("lost"), OSError("no route")])
+@pytest.mark.parametrize("failing", ["notifier", "app"])
+async def test_a_failure_ends_the_client_with_the_error_itself(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, failing: str
+) -> None:
+    """`calu arc` prints one line for a database or network error, not for a group of them.
+
+    The notifier and the app are replaced: one of them fails, the other runs on.
+    """
+
+    async def run(part: str) -> None:
+        if part == failing:
+            raise error
+        await anyio.sleep_forever()
+
+    async def settings() -> ArcConfig:
+        return ArcConfig()
+
+    monkeypatch.setattr(start.Notifier, "run", lambda _self: run("notifier"))
+    monkeypatch.setattr(start.ArcApp, "run_async", lambda _self: run("app"))
+    with anyio.fail_after(5), pytest.raises(type(error)) as raised:
+        await start.run_app(None, None, "kai", settings)  # type: ignore[arg-type]
+    assert raised.value is error

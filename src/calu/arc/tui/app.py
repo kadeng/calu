@@ -16,7 +16,8 @@ text: no markup is interpreted, and control characters are shown as signs
 (`calu.controls`). The colours are the full-screen session client's (`calu.tui.theme`).
 
 Keys: Enter sends; Ctrl+N and Ctrl+P show the next and the previous channel (a click on a
-channel does the same); Ctrl+Q quits.
+channel does the same); F1 opens Textual's command palette, which can change the theme;
+Ctrl+Q quits.
 """
 
 from __future__ import annotations
@@ -91,6 +92,8 @@ class ArcApp(App[None]):
         Binding("ctrl+p", "channel(-1)", "previous channel"),
         Binding("ctrl+q", "quit", "quit"),
     ]
+    COMMAND_PALETTE_BINDING = "f1"
+    """Textual's default, Ctrl+P, would take the key of the previous channel."""
 
     def __init__(self, client: ArcClient, changed: Callable[[], Awaitable[None]]) -> None:
         """Create the app.

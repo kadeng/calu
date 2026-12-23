@@ -336,11 +336,13 @@ def expanduser(text: str) -> Path:
         text: A path as the agent or a setting writes it.
 
     Returns:
-        The path, with `~` as `home` and `~name` as that user's home. A name nobody has stays
-        as written, and so does a path without a `~`.
+        The path, with `~` as `home` and `~name` as that user's home. Several slashes after
+        the `~` count as one. A name nobody has stays as written, and so does a path without
+        a `~`.
     """
     head, _, rest = text.partition("/")
-    return home() / rest if head == "~" else Path(os.path.expanduser(text))
+    # Joined with a path that begins with a slash, the home would be dropped.
+    return home() / rest.lstrip("/") if head == "~" else Path(os.path.expanduser(text))
 
 
 def hide(names: Iterable[str]) -> None:
