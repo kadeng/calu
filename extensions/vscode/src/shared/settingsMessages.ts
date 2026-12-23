@@ -44,8 +44,9 @@ export type SettingsWebviewMessage =
   /** Remove the stored value of `key` in the scope ("reset to default"). */
   | { type: 'unset'; key: string; project: string | null }
   /**
-   * Use one model for every role. `model`: a model string or "default". `effort`: optional
-   * effort of Claude Code's own model.
+   * Use one model for every role. `model`: a model string or "default". `effort`: the effort
+   * of the four checkers (the `*_checker.effort` settings); without it, calu removes the ones
+   * stored in the scope `project` (`null` = global). Claude Code's own effort stays as it is.
    */
   | { type: 'setAllModels'; model: string; effort?: string; project: string | null }
   /** Set the model of one role (`role` is a `roles[].key` of the presets). */
