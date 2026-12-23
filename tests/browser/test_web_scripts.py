@@ -407,6 +407,27 @@ async def test_a_numbered_list_keeps_its_numbers_across_blank_lines_and_code(
     ]
 
 
+async def test_start_opens_the_live_view_of_the_session_it_began(
+    page: Any, base: str, live: Live
+) -> None:
+    """The page worked on the new session under the address of the one that had stopped."""
+    live.snapshot["state"] = "stopped"
+    await attached(page, base)
+    await page.click("#start")
+    await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
+    live.result("session.start", {"claude_session_id": None, "calu_session_id": SESSION})
+    live.event("log", level="info", message="the same session: the page stays")
+    await page.wait_for_function(
+        "document.getElementById('stream').textContent.includes('the page stays')"
+    )
+    assert page.url == f"{base}/sessions/{SESSION}/live"
+    began = "99999999-2222-3333-4444-555555555555"
+    live.result("session.start", {"claude_session_id": None, "calu_session_id": began})
+    await page.wait_for_url(f"{base}/sessions/{began}/live")
+    history = await page.get_attribute("a:has-text('recorded history')", "href")
+    assert history is not None and history.endswith(f"/sessions/{began}")
+
+
 async def test_the_arc_page_shows_bidirectional_controls_as_signs(page: Any, base: str) -> None:
     """The page drew a line of a channel in another order than it was written."""
     line = {"at": "2026-12-23T10:00:00+00:00", "sender": "conv-a", "nick": "back\u202eend"}

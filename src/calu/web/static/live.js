@@ -1041,10 +1041,20 @@
     showUnseen();
   }
 
+  // Opens the live view of the session that "Start" began. It runs in the same process but has
+  // an id of its own: the address, the recorded history, the connection's token and a reload of
+  // this page would still belong to the session that stopped.
+  function openStarted(id) {
+    const here = /\/sessions\/([^/]+)\/live\/?$/.exec(location.pathname);
+    if (!id || !here || id === here[1]) return;
+    location.assign(location.pathname.replace(here[1], encodeURIComponent(id)));
+  }
+
   // Shows the result of a request this page sent. Only the methods named here show anything;
   // the effect of the others arrives as events.
   function onResult(method, result) {
     if (method === "session.history") renderHistory(result);
+    else if (method === "session.start") openStarted(result.calu_session_id);
     else if (method === "honesty.review") {
       say(result.ran
         ? `the honesty review ran${result.problem ? `: ${result.problem}` : "; its result is in the code honesty card"}`
