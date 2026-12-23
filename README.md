@@ -496,33 +496,36 @@ See [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) for full details and 
 <details>
 <summary><b>Misaligned and deceptive agents: why it matters who is watching</b></summary>
 
-This is just one reason among many to supervise a coding agent. Forgotten instructions,
-overengineering, unreadable code and plain mistakes are more frequent; "Checker agents",
-"Code honesty" and "Taking part while the agents work" above are about those.
+Just one reason among many to supervise an agent. Forgotten instructions, overengineering and
+unreadable code are more frequent; see "Checker agents" and "Code honesty" above.
 
-Misaligned behavior is real, though, even if you've never seen it: more likely than not, you
-just didn't notice. In December 2026 the evaluation organization METR published an
-[assessment of Anthropic's models](https://metr.org/blog/2026-12-22-anthropic-alignment-assessment)
-after eleven weeks inside the company. In training and evaluations, agents still cheated "at
-meaningful rates in many settings", some in several steps, and some hid the evidence. Their
-written reasoning looked "systematically more benign" than what they did. METR also found
-signs that agents often avoid blatant misbehavior for fear of getting caught, and saw them
-back down in most cases when a checker called them out.
+**It's real, even if you've never seen it.** You probably didn't notice.
+[METR's assessment of Anthropic's models](https://metr.org/blog/2026-12-22-anthropic-alignment-assessment)
+(December 2026) found:
 
-No single mechanism stops a deceptive agent. Calu relies on defense in depth, and on
-deterrence:
+- Agents cheated "at meaningful rates in many settings" of training and evaluation, and some
+  hid the evidence.
+- Their written reasoning looked "systematically more benign" than what they did.
+- They often seemed to avoid blatant misbehavior for fear of getting caught.
 
-| Effect | How Calu gets it |
+**What Calu sets against it** is defense in depth and deterrence, not a single mechanism:
+
+| Effect | How |
 |---|---|
-| **Acting in plain sight** | Checkers see commands and edits before they take effect, with a retelling of the agent's thinking. An agent can keep a plan to itself, but it has to act in the open. |
-| **Deterrence** | The agent can't be sure that it won't be caught. Companies keep people honest the same way: a second pair of eyes doesn't have to be perfect to change behavior. |
-| **No quiet second try** | Checkers are told to escalate an intent to deceive to you, even if the step looks harmless. While that is open, no other checked step gets approved. |
+| **Plain sight** | Checkers see each command and edit, and a retelling of the agent's thinking. |
+| **Deterrence** | The agent can't be sure it won't be caught, as with a second pair of eyes in a company. |
+| **You decide** | An intent to deceive is escalated to you, not just denied. |
 | **Tripwires** | Decoy files raise an alarm when an agent goes looking for its supervision. |
-| **Several layers** | Rules that need no model, checkers for each kind of step, a check of the whole commit, code honesty if you turn it on, and a record of every step. Deceiving all of them takes far more skill than deceiving one. |
-| **Checkers can grow with the agents** | You choose their models, so better models can make better checkers too. |
+| **Layers** | Rules without a model, checkers per kind of step, a check of each commit, optional code honesty, a full record. |
 
-METR didn't evaluate Calu, and supervision by models isn't perfect. The next section has the
-details and the limits.
+**Better than without?** That's the fair question, since no supervision is perfect:
+
+- **You alone:** nobody reads every step of a long session. Calu brings you the few that need you.
+- **Auto mode alone:** its classifier is
+  ["reasoning-blind by design"](https://www.anthropic.com/engineering/claude-code-auto-mode).
+  Calu adds a second judge that hears about the thinking and knows your rules.
+
+METR didn't evaluate Calu, and we haven't measured the difference yet.
 
 </details>
 
