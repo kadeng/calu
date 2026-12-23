@@ -668,7 +668,8 @@ async def set_model(session: Session, model: str | None, client: str = "unknown"
     Side effects: the runner applies the model from the next model request; the configured
     model of this process changes with it, so the snapshot and later starts use it; the
     session's row records it (`SessionStore.set_model`), so that a later resume in another
-    process uses it too; a `log` event names the change and who made it.
+    process uses it too; `conversation_settings.changed` tells every client the new model; a
+    `log` event names the change and who made it.
 
     Args:
         session: The session.
@@ -690,6 +691,8 @@ async def set_model(session: Session, model: str | None, client: str = "unknown"
         raise SessionError(str(exc)) from exc
     session.config = session._harness.settings.with_agent(session.config, model=model)
     await session.recorder.attempt("recording the model change", session.store.set_model(model))
+    info = session.conversation_settings_info()
+    await events._emit_safely(session, ConversationSettingsChanged(settings=info, client=client))
     await events._emit_safely(
         session, Log(message=f"model changed to {model or 'the default'} by {client}")
     )
@@ -711,6 +714,7 @@ def conversation_settings_info(session: Session) -> ConversationSettingsInfo:
         honesty_judging=session.config.honesty.judging,
         report_verbosity=agent.report_verbosity,
         effort=agent.effort,
+        model=agent.model,
     )
 
 

@@ -2077,7 +2077,7 @@ function drawCompletions(): void {
         'data-index': String(i),
       });
       option.append(el('span', 'completion-label', row.label), el('span', 'completion-description', row.description));
-      if (row.kind !== 'value') option.append(el('span', 'chip', row.kind === 'calu' ? 'calu' : 'Claude Code'));
+      if (row.kind !== 'value') option.append(el('span', 'chip', row.kind === 'calu' ? 'calu' : view.session.agent.harness === 'claude' ? 'Claude Code' : view.session.agent.name));
       return option;
     }),
   );

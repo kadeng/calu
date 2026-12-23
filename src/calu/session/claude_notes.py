@@ -11,6 +11,7 @@ them.
 """
 
 from collections.abc import Sequence
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -33,12 +34,13 @@ from calu.checkers.appeal import (
 from calu.checkouts import Checkout, checkout_name
 from calu.config import ChangesConfig, ReportVerbosity, default_appeal_model, use_bedrock_default
 from calu.defaults.instructions import appeal_instructions
+from calu.gate import users_changes
 from calu.honesty import HonestyState, MarkChanges, told_reason
 from calu.ignored_files import is_ignored
 from calu.models import resolve_model
 from calu.protocol.messages import HonestyMarkInfo, Log
 from calu.reporting import change_message
-from calu.session import events, honesty_states, review_runs
+from calu.session import events, found_changes, honesty_states, review_runs
 from calu.session.shared import MARKER_CLEAN, REVIEW_MARKER, log
 
 if TYPE_CHECKING:
@@ -146,7 +148,8 @@ async def _marker_review(session: Session, checkouts: Sequence[Checkout]) -> Non
     does run when the last review looked at the same files (`ReviewRun.again`).
 
     Side effects: as `_run_review`. Sets `_marker_note` to `MARKER_CLEAN`, to
-    `MARKER_OPEN` with the state of these checkouts, or to `MARKER_NOT_RUN` with the
+    `MARKER_OPEN` with the state of these checkouts (and which marked files hold what the user
+    saved last), or to `MARKER_NOT_RUN` with the
     reason. The main agent reads that note with its next checked tool call. Emits a
     `log` line and `honesty.update`. Clears `CheckoutReviews.asked` of the checkouts.
 
@@ -174,7 +177,13 @@ async def _marker_review(session: Session, checkouts: Sequence[Checkout]) -> Non
         if snapshot.clean:
             session._marker_note = MARKER_CLEAN
         else:
-            session._marker_note = MARKER_OPEN.format(state=snapshot.note(for_claude=True))
+            # Claude is asked to act on the note, but not on what the user just wrote.
+            saved = await anyio.to_thread.run_sync(
+                partial(found_changes._saved_by_user, session), [m.path for m in snapshot.marks]
+            )
+            session._marker_note = MARKER_OPEN.format(
+                state=snapshot.note(for_claude=True)
+            ) + users_changes(replace(snapshot, saved_by_user=saved))
     finally:
         for checkout in checkouts:
             review_runs._reviews_of(session, checkout.root).asked = False

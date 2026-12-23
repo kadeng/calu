@@ -1677,6 +1677,7 @@ class SessionModel:
             case m.ConversationSettingsChanged():
                 # The `log` line that follows says what changed; the status shows the mode.
                 self.honesty_mode = event.settings.honesty_mode
+                self.model_name = event.settings.model
                 change.status = True
             case m.Log():
                 self._log(event.level, event.message)

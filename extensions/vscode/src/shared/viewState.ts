@@ -777,6 +777,8 @@ export interface AgentView {
   modes: readonly string[];
   /** Whether it answers side questions. */
   sideQuestions: boolean;
+  /** Slash commands of its own that calu passes on, e.g. "/goal". */
+  commands: readonly string[];
 }
 
 /** Claude Code, which a session runs that says nothing about its agent (an older calu). */
@@ -787,6 +789,7 @@ export const CLAUDE_AGENT: AgentView = {
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   modes: PERMISSION_MODES,
   sideQuestions: true,
+  commands: [],
 };
 
 /**
@@ -798,7 +801,7 @@ export const CLAUDE_AGENT: AgentView = {
 function agentOf(snapshot: Record<string, unknown>): AgentView {
   const offered = snapshot.capabilities;
   if (typeof offered !== 'object' || offered === null) return CLAUDE_AGENT;
-  const { models, efforts, modes, side_questions } = offered as Record<string, unknown>;
+  const { models, efforts, modes, side_questions, slash_commands } = offered as Record<string, unknown>;
   const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []);
   return {
     harness: HARNESSES.find((h) => h === snapshot.harness) ?? CLAUDE_AGENT.harness,
@@ -807,6 +810,7 @@ function agentOf(snapshot: Record<string, unknown>): AgentView {
     efforts: texts(efforts),
     modes: texts(modes),
     sideQuestions: side_questions === true,
+    commands: texts(slash_commands),
   };
 }
 
@@ -2252,6 +2256,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
         session: {
           ...state.session,
           reportVerbosity: typeof settings.report_verbosity === 'string' && settings.report_verbosity ? settings.report_verbosity : state.session.reportVerbosity,
+          model: 'model' in settings ? (str(settings.model) && settings.model ? settings.model : null) : state.session.model,
         },
       };
     }

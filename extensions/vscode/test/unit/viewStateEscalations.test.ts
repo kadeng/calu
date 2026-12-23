@@ -384,7 +384,7 @@ describe('attaching', () => {
   });
 
   it('knows the coding agent of the session and what can be chosen for it', () => {
-    const capabilities = { models: ['gemini-4-neon'], efforts: ['low', 'high'], modes: [], side_questions: false };
+    const capabilities = { models: ['gemini-4-neon'], efforts: ['low', 'high'], modes: [], side_questions: false, slash_commands: ['/goal'] };
     const snapshot = { state: 'idle', harness: 'antigravity', agent_name: 'Antigravity', capabilities };
     const s = applyAttach(initialViewState(), { session_id: 'S', snapshot, events: [] });
     expect(s.session.agent).toEqual({
@@ -394,7 +394,11 @@ describe('attaching', () => {
       efforts: ['low', 'high'],
       modes: [],
       sideQuestions: false,
+      commands: ['/goal'],
     });
+    // Another client changed the model.
+    const changed = applyEvent(s, ev('conversation_settings.changed', { settings: { own: {}, model: 'gemini-4-neon' }, client: 'web' }));
+    expect(changed.session.model).toBe('gemini-4-neon');
     expect(messageTarget(s, MAIN).label).toBe('Antigravity (main agent)');
     // A session of an older calu says nothing about its agent: it is Claude Code.
     expect(applyAttach(initialViewState(), { session_id: 'S', snapshot: { state: 'idle' }, events: [] }).session.agent).toEqual(CLAUDE_AGENT);

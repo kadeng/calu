@@ -27,7 +27,8 @@ describe('command table', () => {
   });
 
   it('offers what the coding agent of the session has', () => {
-    const agy = allCommands({ harness: 'antigravity', name: 'Antigravity', models: ['gemini-4-neon'], efforts: ['low'], modes: [], sideQuestions: false });
+    const agy = allCommands({ harness: 'antigravity', name: 'Antigravity', models: ['gemini-4-neon'], efforts: ['low'], modes: [], sideQuestions: false, commands: ['/goal'] });
+    expect(agy.find((c) => c.name === 'goal')?.description).toBe('Command of Antigravity');
     const values = (name: string) => agy.find((c) => c.name === name)?.values.map((v) => v.value);
     expect(values('model')).toEqual(['default', 'gemini-4-neon']);
     expect(values('effort')).toEqual(['default', 'low']);

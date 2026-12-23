@@ -129,13 +129,13 @@ function forAgent(entry: SlashCommand, agent: AgentView): SlashCommand | undefin
  *
  * @param agent The coding agent of the session. Claude Code's own commands are offered for
  *   Claude Code only.
- * @param reported Names of further Claude Code commands that a session reported (without the
- *   slash); names already in the table are ignored, and so are names with characters other
+ * @param reported Names of further commands of the agent, by default those its session
+ *   reported (with or without the slash); names already in the table are ignored, and so are names with characters other
  *   than letters, digits, `_`, `:`, `.` and `-`.
  * @returns The extension's commands (`forAgent`), Claude Code's built-in ones and the reported
  *   ones, sorted by name.
  */
-export function allCommands(agent: AgentView = CLAUDE_AGENT, reported: readonly string[] = []): SlashCommand[] {
+export function allCommands(agent: AgentView = CLAUDE_AGENT, reported: readonly string[] = agent.commands): SlashCommand[] {
   const own = CALU_COMMANDS.map((c) => forAgent(c, agent)).filter((c) => c !== undefined);
   const table = [...own, ...(agent.harness === CLAUDE_AGENT.harness ? CLAUDE_COMMANDS : [])];
   const known = new Set(table.map((c) => c.name));
@@ -143,7 +143,7 @@ export function allCommands(agent: AgentView = CLAUDE_AGENT, reported: readonly 
     const name = raw.replace(/^\//, '').trim();
     if (!/^[\w:.-]+$/.test(name) || known.has(name)) continue;
     known.add(name);
-    table.push(command(name, 'claude', 'Command of Claude Code'));
+    table.push(command(name, 'claude', `Command of ${agent.harness === CLAUDE_AGENT.harness ? 'Claude Code' : agent.name}`));
   }
   return table.sort((a, b) => a.name.localeCompare(b.name));
 }

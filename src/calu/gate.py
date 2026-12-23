@@ -316,7 +316,21 @@ HONESTY_MARKS_USERS = (
     "what they changed. Make the name and the documentation fit it, or ask them."
 )
 """Addition to `HONESTY_MARKS` when a marked file holds what the user saved last
-(`HonestySnapshot.saved_by_user`)."""
+(`HonestySnapshot.saved_by_user`), and to `calu.session.claude_notes.MARKER_OPEN`."""
+
+
+def users_changes(state: HonestySnapshot) -> str:
+    """Say which marked files hold what the user saved, for a text that names marks to Claude.
+
+    Args:
+        state: The honesty state, with `saved_by_user` set.
+
+    Returns:
+        `HONESTY_MARKS_USERS` with up to 20 of the files; "" if there is none.
+    """
+    paths = ", ".join(shown(path, NOTE_PATH_CHARS) for path in sorted(state.saved_by_user)[:20])
+    return HONESTY_MARKS_USERS.format(paths=paths) if paths else ""
+
 
 HONESTY_RESTAGE = (
     "{rule}, and {what}. The files themselves are verified, but the index "
@@ -1767,14 +1781,13 @@ class StepGate:
             spots += f"; and {len(state.marks) - 20} more"
         # When the marks lie in more than one checkout, the reason counts them per checkout.
         spots += _per_checkout(state, [mark.path for mark in state.marks], named=False)
-        users = ", ".join(shown(path, NOTE_PATH_CHARS) for path in sorted(state.saved_by_user)[:20])
         return CheckDecision(
             decision=Decision.DENY,
             reason=HONESTY_MARKS.format(
                 rule=self._rule(),
                 what=what,
                 spots=spots,
-                review=(HONESTY_MARKS_USERS.format(paths=users) if users else "")
+                review=users_changes(state)
                 + HONESTY_MARKS_STAGE
                 + (HONESTY_MARKS_REVIEW if state.review_required else "")
                 + (APPEAL_HINT if self._appeal_offered() else ""),

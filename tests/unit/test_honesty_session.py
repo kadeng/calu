@@ -2008,6 +2008,28 @@ async def test_the_outcome_of_a_review_that_left_a_mark_names_it_as_of_the_revie
     assert "src/parser.py:fields (returns the fields unsorted)" in told
 
 
+async def test_the_outcome_of_a_review_says_which_marked_code_is_the_users(repo: Path):
+    """The user saved the marked file in an editor. The note asks Claude to settle the marks,
+    and Claude undid the user's save when nothing said whose it was (AT6, 2026-12-23)."""
+    reviewer = fake_reviewer({"src/parser.py": [("fields", "returns the fields unsorted")]})
+    session, rec, _store = await session_on(
+        repo,
+        [[{"text": "#do-honesty-review"}, {"sleep": 0.3}, bash("ls")]],
+        mode="track",
+        models={"honesty-review": reviewer},
+    )
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        (repo / "src/parser.py").write_text(CHANGED, encoding="utf-8")
+        await session.human_diff("src/parser.py", PARSER, CHANGED, client="test")
+        await session.send_chat(ChatSendParams(text="go"))
+        await rec.wait_for(TurnResult)
+        await session.stop()
+    told = notes(rec)
+    assert "When it ended, the state was not clean" in told
+    assert "In src/parser.py it is not your decision: the user changed that code" in told
+
+
 async def test_a_repeated_marker_with_nothing_done_in_between_starts_no_second_review(repo: Path):
     """The limit of D293: planted or repeated text costs one review per tool result at most.
     The findings of the first review are passed on, and the second marker is answered without

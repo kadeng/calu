@@ -136,6 +136,19 @@ async def test_a_change_applies_to_the_session_alone_and_is_audited(tmp_path: Pa
     assert session.snapshot().conversation_settings.honesty_judging == "edits"
 
 
+async def test_every_client_learns_of_a_changed_model(tmp_path: Path) -> None:
+    """One client changes the model of the running agent; the others show it from the event."""
+    session, rec, _store = make_session(tmp_path, [], STORED)
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await session.set_model("haiku", client="vscode")
+        await session.stop()
+        tg.cancel_scope.cancel()
+    (changed,) = rec.of(ConversationSettingsChanged)
+    assert (changed.settings.model, changed.client) == ("haiku", "vscode")
+    assert changed.settings.own == {}
+
+
 async def test_none_drops_the_own_value_and_an_equal_value_records_nothing(
     tmp_path: Path,
 ) -> None:

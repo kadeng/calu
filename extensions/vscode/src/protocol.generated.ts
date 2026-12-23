@@ -463,9 +463,9 @@ export interface ConversationSettingSetParams {
   value?: string | null;
 }
 /**
- * A client changed a setting of this conversation (`conversation_settings.set`).
+ * A client changed a setting of this conversation or the model of the running agent.
  *
- * Every attached client gets it, so a client that shows these settings learns of a change
+ * Sent for `conversation_settings.set` and `model.set`. Every attached client gets it, so a client that shows these settings learns of a change
  * made elsewhere. Not stored in the history; the change is in the audit log.
  */
 export interface ConversationSettingsChanged {
@@ -480,6 +480,7 @@ export interface ConversationSettingsInfo {
   effort?: string | null;
   honesty_judging?: string;
   honesty_mode?: string;
+  model?: string | null;
   own?: {
     [k: string]: string | undefined;
   };
@@ -1196,6 +1197,7 @@ export interface StepRecord {
   decision?: string | null;
   narration?: string;
   summary: string;
+  told?: string;
   tool_name: string;
   verbatim?: boolean;
 }

@@ -260,6 +260,9 @@ code or work to a central place than the case is worth. They are on the local br
   the same directory, although the old one would be stopped; `web.git_url_template` applies after a restart of
   `calu web`; `calu doctor DIRECTORY` doesn't read a stored `honesty.codalu.binary`; the scripted server of the test
   desktop has no stand-in for the reference judge.
+- Also from that round: with two `calu serve` on a machine, "New session" in `calu web` offers only the folder of the one that
+  started last; the side-question mode of the composer stays on after an answer, so a `/goal` typed next becomes a side
+  question; the toasts of the chat pane stay for 60 s after a decision made elsewhere.
 - **A refactoring still waits 50 to 90 s for honesty** (moving two functions and renaming one, 5 to 6 minutes in all). A line
   that changes at the top of a file sends the units that use its names to review, and the agent works through states in
   which a function stands in both files or in none.

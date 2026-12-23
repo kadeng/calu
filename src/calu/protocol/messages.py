@@ -703,6 +703,8 @@ class ConversationSettingsInfo(BaseModel):
     effort: str | None = None
     """The effort of the running agent; None for the harness's default. The effort in `own`
     can differ: it applies from the next start."""
+    model: str | None = None
+    """The model of the running agent; None for the harness's default."""
 
 
 class PermissionModeSetParams(BaseModel):
@@ -1862,10 +1864,11 @@ class PermissionModeChanged(Event):
 
 
 class ConversationSettingsChanged(Event):
-    """A client changed a setting of this conversation (`conversation_settings.set`).
+    """A client changed a setting of this conversation or the model of the running agent.
 
-    Every attached client gets it, so a client that shows these settings learns of a change
-    made elsewhere. Not stored in the history; the change is in the audit log.
+    Sent for `conversation_settings.set` and `model.set`. Every attached client gets it, so a
+    client that shows these settings learns of a change made elsewhere. Not stored in the
+    history; a change of a setting is in the audit log, one of the model in the session's row.
     """
 
     method: ClassVar[str] = "conversation_settings.changed"
