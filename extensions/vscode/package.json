@@ -470,7 +470,7 @@
             "Approvals and questions of Claude only.",
             "No notifications."
           ],
-          "markdownDescription": "VSCode notifications while the chat view is hidden or the window is not focused: **decisions** announces a step that waits for your approval (with Allow / Deny / Open) and a question of Claude; **all** also announces a finished turn."
+          "markdownDescription": "VSCode notifications while the chat view is hidden or the window is not focused: **decisions** announces a step that waits for your approval (with Deny / Open, and Allow if the notification shows the whole command) and a question of Claude; **all** also announces a finished turn."
         },
         "calu.codeQuestion.model": {
           "type": "string",

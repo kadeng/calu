@@ -35,6 +35,7 @@ import {
 } from '../src/shared/chatModel';
 import { commentLabel, parseCommentMessage } from '../src/shared/commentMessage';
 import { fileClick, menuFor, rowClick, toolKind } from '../src/shared/itemMenu';
+import type { AgentInfo } from '../src/protocol.generated';
 import type { ChatSettings } from '../src/shared/messages';
 import {
   MAIN,
@@ -526,16 +527,28 @@ function renderTool(tool: ToolView | undefined, ctx: Ctx): HTMLElement {
 }
 
 /**
+ * Name the status of the subagent an Agent/Task call launched.
+ *
+ * @param tool The Agent/Task tool view.
+ * @param agent The subagent as `agents.update` lists it; `undefined` if it is not listed.
+ * @returns The listed status. For a subagent that is not listed, "running" until the call has a
+ *   result, then "failed" for an error, such as a refused task, and "completed" otherwise.
+ */
+export function agentStatus(tool: ToolView, agent: AgentInfo | undefined): string {
+  return agent?.status ?? (!tool.result ? 'running' : tool.result.isError ? 'failed' : 'completed');
+}
+
+/**
  * Build the status chip of a subagent launch row.
  *
  * @param tool The Agent/Task tool view.
  * @param ctx The render context.
- * @returns A chip such as "running" or "completed"; "background" is appended for a background
- *   subagent.
+ * @returns A chip with the subagent's status (`agentStatus`), or "held"; " · bg" is appended
+ *   for a background subagent.
  */
 function agentChip(tool: ToolView, ctx: Ctx): HTMLElement {
   const agent = ctx.view.agents.find((a) => a.agent_id === tool.toolUseId);
-  const status = agent?.status ?? (tool.result ? 'completed' : 'running');
+  const status = agentStatus(tool, agent);
   const held = status === 'running' ? (ctx.held().byAgent[tool.toolUseId] ?? 0) : 0;
   const shownStatus = held > 0 ? 'held' : status;
   const title = held > 0 ? `running; ${held} of its steps held until the open decision is made` : status;
@@ -553,7 +566,7 @@ function agentChip(tool: ToolView, ctx: Ctx): HTMLElement {
  */
 function subagentRuns(tool: ToolView, ctx: Ctx): boolean {
   const agent = ctx.view.agents.find((a) => a.agent_id === tool.toolUseId);
-  return (agent?.status ?? (tool.result ? 'completed' : 'running')) === 'running';
+  return agentStatus(tool, agent) === 'running';
 }
 
 /**

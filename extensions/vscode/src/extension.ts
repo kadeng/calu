@@ -51,6 +51,7 @@ import { ARC_VIEW_ID, ArcViewProvider } from './arc/arcView';
 import type { ChatSettings, WebviewMessage } from './shared/messages';
 import { rootInstallCommand } from './shared/serverCommand';
 import type { FixAction } from './shared/settingsModel';
+import { editPath, workspaceRelative } from './shared/itemMenu';
 import { isSourceRef, linkTarget } from './shared/sourceRefs';
 import { isAttached, isKnownFile, own, type ViewState } from './shared/viewState';
 
@@ -386,22 +387,27 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   }
 
   /**
-   * Open the diff editor of an edit. If the diff is no longer held (the store keeps the newest
-   * ones), the file is opened at the edited line instead and a notice says so.
+   * Open the diff editor of an edit, or of the file a shell command changed (`diffPath` of the
+   * tool row; of several files the last one reported). If the diff is no longer held (the store
+   * keeps the newest ones), the file is opened at the changed line instead and a notice says so.
    *
-   * @param pane The pane whose chat shows the edit.
-   * @param toolUseId The edit's tool call.
+   * @param pane The pane whose chat shows the tool call.
+   * @param toolUseId The tool call.
    * @returns A promise that resolves when an editor is shown.
    * @throws (rejects) Error if neither the diff nor the file can be opened.
    */
   async function openDiffOrFile(pane: Pane, toolUseId: string): Promise<void> {
-    if (diffs.get(toolUseId)) {
-      await diffs.open(toolUseId);
+    const tool = own(pane.chat.state.tools, toolUseId);
+    const key = diffs.keyFor(toolUseId, tool?.diffPath);
+    if (key !== undefined) {
+      await diffs.open(key);
       return;
     }
     const folder = pane.folder;
     if (!folder) throw new Error('No workspace folder is open.');
-    await runItemAction(own(pane.chat.state.tools, toolUseId), 'openFileAtEdit', folder, diffs);
+    if (!tool) throw new Error('This tool call is no longer in the chat.');
+    const rel = workspaceRelative(editPath(tool) ?? '', folder.uri.fsPath);
+    await openFile(vscode.Uri.joinPath(folder.uri, ...rel.split('/')).fsPath, tool.editRange?.start);
     void vscode.window.setStatusBarMessage('calu: the diff of this edit is no longer held; the file was opened instead.', 5000);
   }
 

@@ -50,6 +50,11 @@ describe('findSourceRefs', () => {
     expect(refs('app.pyc and app.py_old')).toEqual([]);
   });
 
+  it('takes a "#" inside a path as part of the name, and links no rest of a name after one', () => {
+    expect(refs('see docs/a#c.md:3 and a#b/c.py#L4')).toEqual(['docs/a#c.md:3', 'a#b/c.py:4']);
+    expect(refs('/etc/a#c.md:3')).toEqual([]);
+  });
+
   it('drops a line 0', () => {
     expect(findSourceRefs('a.py:0')).toEqual([{ start: 0, end: 6, path: 'a.py' }]);
   });
@@ -157,6 +162,13 @@ describe('linkTarget', () => {
     expect(linkTarget('a%23L7')).toEqual({ path: 'a#L7' });
     expect(linkTarget('a%3A12%3F#L4-L9')).toEqual({ path: 'a:12?', line: 4 });
     expect(linkTarget('a%3A12')).toEqual({ path: 'a:12' });
+  });
+
+  it('takes a plain "#" as part of the name if only the whole target is a source file', () => {
+    expect(linkTarget('docs/a#c.md:2')).toEqual({ path: 'docs/a#c.md', line: 2 });
+    expect(linkTarget('docs/a#c%20d.md#L40')).toEqual({ path: 'docs/a#c d.md', line: 40 });
+    expect(linkTarget('a.md#b.md')).toEqual({ path: 'a.md' });
+    expect(linkTarget('Makefile#section')).toEqual({ path: 'Makefile' });
   });
 
   it('reads the links of a chat text as before', () => {

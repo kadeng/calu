@@ -307,8 +307,9 @@ state, a setting or the log. The decisions are in `src/shared/unlock.ts`.
 ### Notifications
 
 Host side (`calu.notifications`: `all`, `decisions` (default), `off`): while the chat view is
-hidden or the window is not focused, an escalation shows "calu: approval needed: <tool>" with
-Allow / Deny / Open, a question "calu: Claude asks: <question>" with Open, and (with `all`) a
+hidden or the window is not focused, an escalation shows "calu: approval needed: <tool>:
+<command>" with Allow / Deny / Open (without Allow if the notification does not show the whole
+step: a command that is long, has several lines or other input, and every tool but a command), a question "calu: Claude asks: <question>" with Open, and (with `all`) a
 finished turn "calu: turn finished." with Open. The view's badge counts open escalations.
 With several root folders the badge counts the open escalations of all folders. A chat counts
 as hidden while another folder's chat is in view. Its notification then starts with "calu: the

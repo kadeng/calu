@@ -1260,6 +1260,32 @@ export interface StatusBarEntry {
 }
 
 /**
+ * Tell whether the bridge tries to reconnect to a session that said it ended. The session
+ * reports "stopped" or "failed" before a shutdown closes the connection; the bridge gives up
+ * only some seconds later.
+ *
+ * @param state The view state.
+ * @returns True in that case.
+ */
+function reconnectsToEnded(state: ViewState): boolean {
+  const phase = sessionPhase(state.session.state);
+  return state.link.status === 'reconnecting' && (phase === 'stopped' || phase === 'failed');
+}
+
+/**
+ * Word the banner of a link that reconnects.
+ *
+ * @param state The view state.
+ * @returns "The session has ended." if the session said so before the connection closed, else
+ *   that calu reconnects, with the bridge's reason; `undefined` while nothing reconnects.
+ */
+export function linkBanner(state: ViewState): string | undefined {
+  if (state.bridge.status !== 'running' || state.link.status !== 'reconnecting') return undefined;
+  if (reconnectsToEnded(state)) return 'The session has ended.';
+  return `Reconnecting to the session…${state.link.message ? ` — ${state.link.message}` : ''}`;
+}
+
+/**
  * Describe the status bar item: the one place of the window that always shows calu, also
  * while its view is hidden (as the PyCharm plugin's "calu: N waiting" widget). A click opens
  * the chat.
@@ -1271,6 +1297,7 @@ export interface StatusBarEntry {
  *     session escalated, none open here  $(shield) calu: waiting
  *     session starting / stopped / failed  $(shield) calu: starting / stopped / failed
  *     link reconnecting / lost  $(shield) calu: reconnecting / calu: connection lost
+ *       after the session said it stopped  $(shield) calu: session ended
  *     the server stopped        $(shield) calu: server stopped     (hint "server-stopped")
  *     nothing answers, server runs  $(shield) calu: session ended
  *
@@ -1298,6 +1325,7 @@ export function statusBarEntry(state: ViewState): StatusBarEntry {
       warning: true,
     };
   }
+  if (reconnectsToEnded(state)) return { text: '$(shield) calu: session ended', tooltip: `${name || 'The session'} has ended.${open}`, warning: false };
   if (state.link.status === 'reconnecting') return { text: '$(shield) calu: reconnecting', tooltip: `The connection to ${name || 'the session'} is being restored.${open}`, warning: false };
   if (state.link.status === 'lost') return { text: '$(shield) calu: connection lost', tooltip: `The connection to ${name || 'the session'} was lost.${open}`, warning: false };
   if (state.link.status !== 'attached' || !state.session.sessionId) return { text: '$(shield) calu', tooltip: `No session is attached.${open}`, warning: false };

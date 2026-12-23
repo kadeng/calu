@@ -12,7 +12,8 @@
  * too; `SOURCE_REF` names the exceptions.
  * Whether the file exists is decided when the link is clicked. The host opens only files
  * inside the workspace folder. The JetBrains plugin uses the same pattern (`logic/Markdown.kt`),
- * except that its match also includes the end of a line range (`src/app.py#L1-L3`).
+ * except that its match also includes the end of a line range (`src/app.py#L1-L3`), and that it
+ * takes no "#" into a path.
  */
 
 /** File extensions that make a path a source reference (code, configuration and text files). */
@@ -27,17 +28,20 @@ export const SOURCE_EXTENSIONS = [
 
 /**
  * The pattern matches one reference. Group 1 is the path, group 2 the line (or undefined).
- * The path is not preceded by a word character, `.`, `/`, `\`, `:`, `@` or `-`. That rules
+ * The path may have a "#" inside (`docs/a#c.md`). It is not preceded by a word character, `.`, `/`, `\`, `:`, `@`, `#` or `-`. That rules
  * out absolute paths, e-mail addresses and the usual URLs, but not a path after another
  * character of a URL (`src/app.py` in `https://x.org/?file=src/app.py`). After the reference,
  * no word character, `/` or `\` may follow. A `.` may, so `foo.md` matches in `foo.md.bak`.
  */
 export const SOURCE_REF = new RegExp(
-  String.raw`(?<![\w./\\:@-])((?:\.{1,2}/)?(?:[\w.-]+/)*[\w-][\w.-]*\.(?:` +
+  String.raw`(?<![\w./\\:@#-])((?:\.{1,2}/)?(?:[\w.-][\w.#-]*/)*[\w-][\w.#-]*\.(?:` +
     SOURCE_EXTENSIONS.join('|') +
     String.raw`))(?:(?::|#L?)(\d+)(?::\d+)?)?(?![\w/\\])`,
   'g',
 );
+
+/** Matches a path that ends in one of `SOURCE_EXTENSIONS`. */
+const SOURCE_FILE = new RegExp(String.raw`\.(?:${SOURCE_EXTENSIONS.join('|')})$`);
 
 /** One reference found in a text. */
 export interface SourceRef {
@@ -102,9 +106,12 @@ export function splitLine(target: string): { path: string; line?: number } {
  *     "docs/a%23c.md#L40"  -> {path: "docs/a#c.md", line: 40}
  *     "src/a.py:12"        -> {path: "src/a.py", line: 12}
  *     "a.md#section"       -> {path: "a.md"}
+ *     "docs/a#c.md:2"      -> {path: "docs/a#c.md", line: 2}
  *
  * The link is split while it is still encoded. So an encoded "?", "#" or ":" belongs to the
- * file name, and only a plain one starts the query, the fragment or the line.
+ * file name, and a plain one starts the query, the fragment or the line. A plain "#" belongs to
+ * the name only if the target ends in one of `SOURCE_EXTENSIONS` and the part before the "#"
+ * does not.
  *
  * @param href A relative link target, percent-encoded as in Markdown (untrusted).
  * @returns The decoded path without query and fragment, and the 1-based line if the fragment
@@ -114,6 +121,8 @@ export function splitLine(target: string): { path: string; line?: number } {
 export function linkTarget(href: string): { path: string; line?: number } {
   const hash = href.indexOf('#');
   const file = (hash < 0 ? href : href.slice(0, hash)).split('?')[0];
+  const whole = splitLine(href);
+  if (hash >= 0 && SOURCE_FILE.test(whole.path) && !SOURCE_FILE.test(file)) return { ...whole, path: decodeURIComponent(whole.path) };
   const { line } = splitLine(hash < 0 ? '' : href.slice(hash));
   if (line !== undefined) return { path: decodeURIComponent(file), line };
   const target = splitLine(file);

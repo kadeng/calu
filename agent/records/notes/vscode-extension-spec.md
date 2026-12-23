@@ -311,7 +311,7 @@ common actions one click away and the rest in the settings dialog:
 | model and thinking level | selectors in the composer footer |
 | context usage | always visible in the composer footer: percent and tokens (`usage.get`, refreshed after each turn), rate limits in its tooltip/popover |
 | questions and escalations | cards, as section 3.1 |
-| notifications | a VSCode notification with Allow / Deny / Open when an escalation or a question arrives while the view is hidden or the window unfocused, and when a turn ends then; a badge on the view; optional sound |
+| notifications | a VSCode notification with Allow / Deny / Open (Allow only if it shows the whole command) when an escalation or a question arrives while the view is hidden or the window unfocused, and when a turn ends then; a badge on the view; optional sound |
 
 calu's own features one click away: a header row of three quiet buttons - **Checkers** (opens
 the instructions picker), **Context** (the checker context document), **Honesty** (a chip

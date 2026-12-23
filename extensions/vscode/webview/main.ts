@@ -38,6 +38,7 @@ import {
   rememberClosed,
   reopenTabs,
   heldTools,
+  linkBanner,
   heldStripText,
   newestItemIds,
   oneLine,
@@ -826,11 +827,12 @@ function toggleHonestyMenu(): void {
 /**
  * Build the banner below the header: the state of a connection that is not healthy.
  *
- * @returns One line while the bridge runs and the link reconnects; nothing otherwise.
+ * @returns One line while the bridge runs and the link reconnects (`linkBanner`); nothing
+ *   otherwise.
  */
 function buildBanner(): HTMLElement[] {
-  if (view.bridge.status !== 'running' || view.link.status !== 'reconnecting') return [];
-  return [el('div', 'banner warning', `Reconnecting to the session…${view.link.message ? ` — ${view.link.message}` : ''}`, { role: 'status' })];
+  const text = linkBanner(view);
+  return text ? [el('div', 'banner warning', text, { role: 'status' })] : [];
 }
 
 /**
@@ -850,7 +852,7 @@ function renderHeader(): void {
     const anchor = quickSlot.querySelector('[data-testid="header-honesty"]');
     if (anchor) refreshPopup('honesty', buildHonestyMenu(), { anchor });
   }
-  setSection(bannerSlot, JSON.stringify([view.bridge.status, view.link]), buildBanner);
+  setSection(bannerSlot, JSON.stringify([linkBanner(view)]), buildBanner);
 }
 
 // ------------------------------------------------------------------ tabs
@@ -1544,14 +1546,40 @@ function buildQueue(): HTMLElement[] {
 
 /** Start (ms) of the current or last working period (busy or waiting). */
 let activitySince = Date.now();
-/** Length of the last finished working period; undefined before the first one in this view. */
+/** Length of the last working period in which a turn ended; undefined before the first one. */
 let activityLastMs: number | undefined;
+/** `turnCount` of the view at the start of the current or last working period. */
+let activityTurns = 0;
 /** Selects the first verb of a working period. */
 let activitySeed = 0;
 let activityWasActive = false;
 let activityKind = 'idle';
 let activityTimer: ReturnType<typeof setInterval> | undefined;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/**
+ * Note the start and the end of a working period (busy or waiting) from the session state.
+ *
+ * It runs with every `session.state` event and not only with the drawing: a window in the
+ * background draws nothing, so it would miss the start of a turn. A period without the end of a
+ * turn, such as the check after one, does not replace the duration of the last turn.
+ *
+ * @returns Nothing.
+ */
+function trackActivity(): void {
+  const connected = isAttached(view);
+  const phase = sessionPhase(view.session.state);
+  const active = connected && (phase === 'busy' || phase === 'waiting');
+  const turns = view.turnCount;
+  if (active && !activityWasActive) {
+    activitySince = Date.now();
+    activityTurns = turns;
+    activitySeed = Math.floor(Math.random() * ACTIVITY_VERBS.length);
+  }
+  if (!active && activityWasActive && turns !== activityTurns) activityLastMs = Date.now() - activitySince;
+  if (phase === 'starting' || phase === 'stopped' || !connected) activityLastMs = undefined;
+  activityWasActive = active;
+}
 
 /**
  * Update the activity line above the composer from the session state (`shared/activity.ts`).
@@ -1567,15 +1595,8 @@ function updateActivity(): void {
   const connected = isAttached(view);
   const state = view.session.state;
   const phase = sessionPhase(state);
-  const active = connected && (phase === 'busy' || phase === 'waiting');
   const now = Date.now();
-  if (active && !activityWasActive) {
-    activitySince = now;
-    activitySeed = Math.floor(Math.random() * ACTIVITY_VERBS.length);
-  }
-  if (!active && activityWasActive) activityLastMs = now - activitySince;
-  if (phase === 'starting' || phase === 'stopped' || !connected) activityLastMs = undefined;
-  activityWasActive = active;
+  trackActivity();
   // "Waiting for you" counts from the time the session gives for the oldest open step, so
   // that a reload or a reattach does not start it again (`waitingSince`).
   const since =
@@ -2918,6 +2939,7 @@ function onHostMessage(message: HostMessage): void {
     }
     case 'event':
       view = applyEvent(view, message.event);
+      if (message.event.method === 'session.state') trackActivity();
       applyFocus();
       syncDraft();
       scheduleRender();

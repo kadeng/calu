@@ -38,7 +38,7 @@ import type {
   UserInput,
 } from '../protocol.generated';
 import { parseCommentMessage, sameComment } from './commentMessage';
-import { shownDecision } from './decisions';
+import { shownDecision, UNJUDGED } from './decisions';
 import { STATUSBAR_OFF, statusbarOf, type StatusbarView } from './statusbar';
 import { aboutCall, historyEntries, type HistoryEntry } from './history';
 import { PERMISSION_MODES, type AutoEscalateFlags } from './levels';
@@ -1521,7 +1521,8 @@ export function isQuestion(tool: Pick<ToolView, 'name' | 'toolKind'>): boolean {
  * The subagent's list key is the `tool_use_id` of the Agent/Task call. If the list already
  * starts with a launch item, it is replaced (keeping its id); otherwise the item is inserted
  * before any events of the subagent that arrived earlier. The prompt is stored in full. A
- * result already stored for the subagent is kept.
+ * result already stored for the subagent is kept. The call makes no tab: a refused task starts
+ * no subagent. The tab comes with `agents.update`, or with the subagent's first event.
  *
  * @param state The current state (not modified).
  * @param toolUseId The id of the Agent/Task tool call.
@@ -1546,7 +1547,6 @@ function recordLaunch(state: ViewState, toolUseId: string, input: unknown): View
     prompt,
   };
   const rest = existing ? list.slice(1) : list;
-  const withAgent = ensureAgent(state, toolUseId);
   const previous = own(state.subagents, toolUseId);
   const subagent: SubagentView = {
     agentId: toolUseId,
@@ -1557,7 +1557,7 @@ function recordLaunch(state: ViewState, toolUseId: string, input: unknown): View
     ...(previous?.result ? { result: { ...previous.result, final: !background } } : {}),
   };
   return {
-    ...withAgent,
+    ...state,
     subagents: withEntry(state.subagents, toolUseId, subagent),
     items: withEntry(state.items, toolUseId, [launch, ...rest]),
     nextId: existing ? state.nextId : state.nextId + 1,
@@ -2065,16 +2065,20 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       let next = state;
       if (str(e.tool_use_id)) {
         next = ensureTool(next, e.tool_use_id, key, e.tool_name);
+        const check = {
+          route: String(e.route),
+          decision: shownDecision(String(e.decision), e.judged),
+          reason: str(e.reason) ? e.reason : '',
+          summary: str(e.step_summary) ? e.step_summary : '',
+          comment: str(e.comment) ? e.comment : '',
+          checkerRoute,
+        };
+        // A call can be checked more than once. After a refused report of a subagent, calu
+        // passes the empty result that ends it; the row goes on showing the refusal.
+        const passes = check.decision === 'PASS' || check.decision === UNJUDGED;
         next = updateTool(next, e.tool_use_id, (old) => ({
           ...old!,
-          check: {
-            route: String(e.route),
-            decision: shownDecision(String(e.decision), e.judged),
-            reason: str(e.reason) ? e.reason : '',
-            summary: str(e.step_summary) ? e.step_summary : '',
-            comment: str(e.comment) ? e.comment : '',
-            checkerRoute,
-          },
+          check: passes && old?.check?.decision === 'DENY' ? old.check : check,
           honesty: parseHonestyResult(p) ?? old?.honesty,
           gitHead: str(e.git_head) ? e.git_head : (old?.gitHead ?? null),
         }));

@@ -950,3 +950,62 @@ describe('"Rewind to before this message"', () => {
     host.dispose();
   });
 });
+
+describe('the notification of a step that waits', () => {
+  /** Starts a host whose window is in the background; each notification is answered by `choose`. */
+  async function unseen(choose: (buttons: string[]) => Promise<string | undefined>) {
+    const setup = await started({ 'ide.attach': () => ({ ...ATTACH, snapshot: { state: 'running', workspace: '/w' } }) });
+    const shown: { text: string; buttons: string[] }[] = [];
+    const flashed: string[] = [];
+    const ui = (setup.host as unknown as { ui: HostUi }).ui;
+    ui.focused = () => false;
+    ui.flash = (text) => flashed.push(text);
+    ui.notify = async (_level, text, ...buttons) => {
+      shown.push({ text, buttons });
+      return choose(buttons);
+    };
+    const event = async (method: string, params: Record<string, unknown>) => {
+      setup.bridge.notify('session.event', { method, params });
+      await new Promise((r) => setTimeout(r, 5));
+    };
+    const ask = (id: string, tool_input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      event('escalation.request', { escalation_id: id, tool_name: 'Bash', tool_input, reason: 'r', ...extra });
+    const decided = () => setup.bridge.requests.filter((r) => r.params.method === 'escalation.decide').map((r) => r.params.params);
+    return { ...setup, shown, flashed, event, ask, decided };
+  }
+
+  it('offers Allow only with the whole command in its text', async () => {
+    const { host, shown, ask } = await unseen(async () => undefined);
+    await ask('1', { command: 'git push origin main', description: 'Push' });
+    await ask('2', { command: 'make\nrm -rf /' });
+    await ask('3', { command: `echo ${'x'.repeat(300)}; rm -rf /` });
+    await ask('4', { command: 'ls \u202egnp' });
+    await ask('5', { command: 'ls', dangerouslyDisableSandbox: true });
+    await ask('6', { command: 'echo [ls](command:x)' });
+    await ask('7', { file_path: 'src/a.py', old_string: 'a', new_string: 'b' }, { tool_name: 'Edit', subject: 'src/a.py' });
+    expect(shown[0]).toEqual({ text: 'calu: approval needed: Bash: git push origin main', buttons: ['Allow', 'Deny', 'Open'] });
+    expect(shown.slice(1).map((n) => n.buttons)).toEqual(Array(6).fill(['Deny', 'Open']));
+    expect(shown[1].text).toBe('calu: approval needed: Bash: make rm -rf /');
+    expect(shown[2].text.endsWith('x…')).toBe(true);
+    expect(shown[3].text).toContain('⟦RLO⟧');
+    expect(shown[5].text).not.toContain('](');
+    expect(shown[6].text).toBe('calu: approval needed: Edit: src/a.py');
+    host.dispose();
+  });
+
+  it('decides its own step, and nothing once that step was decided elsewhere', async () => {
+    const answers: ((choice: string) => void)[] = [];
+    const { host, flashed, event, ask, decided } = await unseen(() => new Promise((resolve) => answers.push(resolve)));
+    await ask('1', { command: 'ls' });
+    await ask('2', { command: 'pwd' });
+    await event('escalation.resolved', { escalation_id: '1', decision: 'deny' });
+    answers[0]('Allow');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(decided()).toEqual([]);
+    expect(flashed).toEqual(['calu: this step no longer waits for a decision.']);
+    answers[1]('Allow');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(decided()).toMatchObject([{ escalation_id: '2', decision: 'allow' }]);
+    host.dispose();
+  });
+});

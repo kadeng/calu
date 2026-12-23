@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { applyEvents, initialViewState } from '../../src/shared/viewState';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 import {
   ACTIVITY_VERBS,
   FRAME_MS,
@@ -56,5 +58,38 @@ describe('activity line', () => {
     expect(formatElapsed(-5)).toBe('0s');
     expect(formatElapsed(59_999)).toBe('59s');
     expect(formatElapsed(185_000)).toBe('3m 05s');
+  });
+});
+
+describe.skipIf(!BROWSER)('the duration of the last turn', () => {
+  it('is that of the turn, also in a window that draws nothing, and the check after it does not replace it', { timeout: PAGE_TIMEOUT }, async () => {
+    const attached = applyEvents(initialViewState(), [
+      { method: 'bridge.status', params: { status: 'running' } },
+      { method: 'ui.attached', params: { session_id: 's1', initialize: { workspace: '/w' }, snapshot: { state: 'idle' }, events: [] } },
+    ]);
+    const seen = await inPage(
+      `await import('./webview/main');
+      send({ type: 'reset', state: input });
+      await frame();
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const event = (method, params) => send({ type: 'event', event: { method, params } });
+      // A window in the background: the frames come only when it is shown again.
+      const drawn = window.requestAnimationFrame;
+      const waiting = [];
+      window.requestAnimationFrame = (call) => waiting.push(call);
+      event('session.state', { state: 'running' });
+      await wait(3200);
+      event('turn.result', {});
+      event('session.state', { state: 'idle' });
+      event('session.state', { state: 'checking' });
+      window.requestAnimationFrame = drawn;
+      for (const call of waiting) call(performance.now());
+      await frame();
+      event('session.state', { state: 'idle' });
+      await frame();
+      return document.querySelector('.activity').textContent;`,
+      attached,
+    );
+    expect(seen).toBe('✓Done3s');
   });
 });

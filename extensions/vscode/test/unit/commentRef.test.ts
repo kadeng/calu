@@ -26,3 +26,18 @@ describe('refOf', () => {
     expect(refOf({ scheme: 'file', query: '' } as never)).toBeUndefined();
   });
 });
+
+describe('DiffStore.keyFor', () => {
+  it("finds an edit tool's diff by the call, and a command's by the call and the path of the row", () => {
+    const store = new DiffStore();
+    const diff = (extra: Partial<EditDiff>) => ({ path: 'src/a.py', before: 'a', after: 'b', ...extra }) as EditDiff;
+    store.record(diff({ tool_use_id: 'edit' }));
+    store.record(diff({ tool_use_id: 'bash', origin: 'command' }));
+    store.record(diff({ tool_use_id: 'bash', origin: 'command', path: 'src/b.py', after: 'c' }));
+    expect(store.get(store.keyFor('edit', 'src/a.py') ?? '')?.tool_use_id).toBe('edit');
+    expect(store.get(store.keyFor('bash', 'src/a.py') ?? '')?.after).toBe('b');
+    expect(store.get(store.keyFor('bash', 'src/b.py') ?? '')?.after).toBe('c');
+    expect(store.keyFor('bash', 'src/c.py')).toBeUndefined();
+    expect(store.keyFor('bash', undefined)).toBeUndefined();
+  });
+});

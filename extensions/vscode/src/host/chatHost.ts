@@ -26,9 +26,10 @@ import { buildHints } from '../shared/hints';
 import { flagsForLevel } from '../shared/levels';
 import type { HostMessage, WebviewMessage } from '../shared/messages';
 import { lostCause, serverCheck, serverStoppedAfterLoss } from '../shared/serverLoss';
+import { neutraliseBidi } from '../shared/bidi';
 import { rulesNotice, trustArgs } from '../shared/slashCommands';
 import { describeStatusbar, statusbarOf } from '../shared/statusbar';
-import { isAttached, own, sessionTitle, sideHistory, type ViewEvent, type ViewState } from '../shared/viewState';
+import { isAttached, own, sessionTitle, sideHistory, type EscalationView, type ViewEvent, type ViewState } from '../shared/viewState';
 import { errorText, type BridgeCore } from './bridgeCore';
 import type { Disposable } from './emitter';
 import { Sessions, type InputOptions, type SessionsUi } from './sessions';
@@ -44,6 +45,32 @@ const USAGE_REFRESH_MS = 2000;
 
 /** Longest reason of a mark made by hand (the limit of `honesty.mark`). */
 const MAX_MARK_REASON = 500;
+
+/** Longest command a notification shows whole. */
+const MAX_NOTIFIED_COMMAND = 200;
+
+/** The input fields of a command that a notification may leave out next to the command itself. */
+const COMMAND_FIELDS: readonly string[] = ['command', 'description', 'timeout'];
+
+/**
+ * Word the step of an escalation for a notification.
+ *
+ * @param card The escalation.
+ * @returns `text`: the tool and its command, else the step in one line (`subject`), cut to
+ *   `MAX_NOTIFIED_COMMAND` characters. `whole`: true if the text shows everything that an
+ *   Allow would approve: a short command on one line, without invisible characters, and no
+ *   other input than `COMMAND_FIELDS`.
+ */
+function notifiedStep(card: EscalationView): { text: string; whole: boolean } {
+  const command = typeof card.toolInput.command === 'string' ? card.toolInput.command : undefined;
+  const step = command ?? card.subject ?? '';
+  const line = neutraliseBidi(step).replace(/\s+/g, ' ').trim();
+  const cut = line.length > MAX_NOTIFIED_COMMAND ? `${line.slice(0, MAX_NOTIFIED_COMMAND)}…` : line;
+  // VSCode draws "[text](command:...)" in a notification as a link; a space keeps it text.
+  const shown = cut.replace(/\]\(/g, '] (');
+  const whole = command !== undefined && shown === command && !/\p{C}/u.test(command) && Object.keys(card.toolInput).every((key) => COMMAND_FIELDS.includes(key));
+  return { text: shown ? `${card.toolName}: ${shown}` : card.toolName, whole };
+}
 
 /** The chat view as the host sees it. */
 export interface ChatView {
@@ -1187,9 +1214,12 @@ export class ChatHost implements Disposable {
 
   /**
    * Show a notification for an escalation or a question that arrived while the chat cannot be
-   * seen: "approval needed" with Allow / Deny / Open, or "Claude asks" with Open. With several
+   * seen: "approval needed" with the step and Allow / Deny / Open, or "Claude asks" with Open.
+   * Allow is offered only if the notification shows the whole step (`notifiedStep`). With several
    * chats (`HostUi.paneName`), the text starts with "calu: the session in <folder> needs you."
-   * and the button is "Show". "Open" and "Show" bring this chat into view (`present`).
+   * and the button is "Show". "Open" and "Show" bring this chat into view (`present`). VSCode
+   * cannot withdraw a notification: Allow and Deny on one whose step was decided meanwhile, or
+   * whose session is no longer shown, decide nothing and say so.
    *
    * @param params The params of `escalation.request` (already applied to the state).
    * @returns A promise that resolves after the user's choice was handled.
@@ -1209,9 +1239,12 @@ export class ChatHost implements Disposable {
       if (choice === show) await this.present();
       return;
     }
-    const choice = await this.ui.notify('warning', `${lead}${folder ? 'Approval' : 'approval'} needed: ${card.toolName}`, 'Allow', 'Deny', show);
+    const step = notifiedStep(card);
+    const choice = await this.ui.notify('warning', `${lead}${folder ? 'Approval' : 'approval'} needed: ${step.text}`, ...(step.whole ? ['Allow'] : []), 'Deny', show);
     if (choice === show) await this.present();
-    else if (choice === 'Allow' || choice === 'Deny') await this.decide(card.key, choice === 'Allow' ? 'allow' : 'deny');
+    else if (choice !== 'Allow' && choice !== 'Deny') return;
+    else if (own(this.chat.state.escalations, card.key)?.status !== 'open') this.ui.flash('calu: this step no longer waits for a decision.');
+    else await this.decide(card.key, choice === 'Allow' ? 'allow' : 'deny');
   }
 
   // ---------------------------------------------------------------- bridge events

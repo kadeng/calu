@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IdeStatusResult } from '../../src/bridgeProtocol';
 import { activityLine, waitingSince } from '../../src/shared/activity';
-import { decisionsWaiting, setupCards, statusBarEntry, transcriptEnded } from '../../src/shared/chatModel';
+import { decisionsWaiting, linkBanner, setupCards, statusBarEntry, transcriptEnded } from '../../src/shared/chatModel';
 import { buildHints } from '../../src/shared/hints';
 import { lostCause, serverCheck, serverStoppedAfterLoss, serverStoppedMessage } from '../../src/shared/serverLoss';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
@@ -110,6 +110,17 @@ describe('the chat after the server stopped', () => {
     expect(transcriptEnded(revoked)).toBe(false);
     expect(setupCards(revoked)[0]).toMatchObject({ id: 'link-lost' });
     expect(statusBarEntry(revoked).text).toBe('$(shield) calu: connection lost');
+  });
+
+  it('says that the session ended while the bridge still reconnects, if the session said so', () => {
+    const reconnecting = { method: 'ui.link', params: { state: 'reconnecting', message: 'no reason given' } };
+    const cut = stateOf(running, attached, reconnecting);
+    expect(linkBanner(cut)).toBe('Reconnecting to the session… — no reason given');
+    expect(statusBarEntry(cut).text).toBe('$(shield) calu: reconnecting');
+    const shut = stateOf(running, attached, { method: 'session.state', params: { state: 'stopped' } }, reconnecting);
+    expect(linkBanner(shut)).toBe('The session has ended.');
+    expect(statusBarEntry(shut).text).toBe('$(shield) calu: session ended');
+    expect(linkBanner(stateOf(running, attached))).toBeUndefined();
   });
 
   it('a detach (the bridge restarted) is not an ended session', () => {

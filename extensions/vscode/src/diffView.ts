@@ -32,7 +32,18 @@ const MAX_DIFFS = 300;
  * @returns The `tool_use_id` for an edit tool's diff; `<tool_use_id>\n<path>` for a command's.
  */
 export function diffKey(diff: EditDiff): string {
-  return diff.origin === 'command' ? `${diff.tool_use_id ?? ''}\n${diff.path}` : (diff.tool_use_id ?? '');
+  return diff.origin === 'command' ? commandKey(diff.tool_use_id ?? '', diff.path) : (diff.tool_use_id ?? '');
+}
+
+/**
+ * Return the key of the diff of one file a shell command changed.
+ *
+ * @param toolUseId The command's tool call.
+ * @param path The `path` of the `edit.diff` event.
+ * @returns `<tool_use_id>\n<path>`.
+ */
+function commandKey(toolUseId: string, path: string): string {
+  return `${toolUseId}\n${path}`;
 }
 
 /** How `DiffStore.open` shows the diff. */
@@ -103,6 +114,19 @@ export class DiffStore implements vscode.TextDocumentContentProvider {
    */
   get(toolUseId: string): EditDiff | undefined {
     return this.diffs.get(toolUseId);
+  }
+
+  /**
+   * Find the key of the diff that a tool row shows.
+   *
+   * @param toolUseId The row's tool call.
+   * @param path The path of the row's diff (`ToolView.diffPath`), if it has one.
+   * @returns The key for `open`: the edit tool's diff of the call, else the diff of `path` if
+   *   the call is a shell command that changed it; `undefined` if neither is held.
+   */
+  keyFor(toolUseId: string, path: string | undefined): string | undefined {
+    const keys = [toolUseId, ...(path === undefined ? [] : [commandKey(toolUseId, path)])];
+    return keys.find((key) => this.diffs.has(key));
   }
 
   /**
