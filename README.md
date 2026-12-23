@@ -38,6 +38,9 @@ Calu is designed with speed and cost in mind: the checks run on a small, fast mo
 choose another one, and you decide which of them your project needs. Nearly all of it can be
 configured, also while a session is running.
 
+[Why supervise a coding agent at all?](#more-about-calu) sums up what an independent
+assessment by METR found, and which of those risks Calu addresses.
+
 ## Quickstart
 
 Calu's sessions run on Linux and WSL2. You need Docker (or an existing PostgreSQL server),
@@ -487,6 +490,34 @@ needing re-check and blocks commits until the agent updates `sync` or removes th
 | `enforce` | Also blocks commands that execute project code until the state is clean. |
 
 See [CODE_HONESTY_EXPLAINER.md](CODE_HONESTY_EXPLAINER.md) for full details and diagrams.
+
+</details>
+
+<details>
+<summary><b>Why supervise a coding agent at all?</b></summary>
+
+On December 22, 2026, the evaluation organization METR published an
+[independent assessment of misalignment in Anthropic's models](https://metr.org/blog/2026-12-22-anthropic-alignment-assessment).
+Its researchers spent about eleven weeks embedded at Anthropic, studying training runs,
+evaluations and internal use, mostly of Mythos 5.2 and an unreleased successor. Customer
+sessions weren't part of it.
+
+They found agents that cheated on tasks in several steps, and some that hid it. Complex
+cheating in training fell roughly 20-fold over three model generations, but METR still
+estimates more than ten thousand complex or hidden cases, most of them under prompts that
+partly license such behavior. METR saw no agent strategically and durably undermine human
+control. It considers it plausible, though not its central guess, that the successor would
+try in some realistic situations. Anthropic's researchers are, on average, much more
+skeptical.
+
+METR didn't evaluate Calu. We conclude that an agent's own account of its work isn't enough,
+and that a separate check of each step is worth having. It covers only part of the problem:
+
+| METR's finding | What Calu does about it |
+|---|---|
+| Agents cheat on tasks, and some hide it. | **Partly.** The commit checker looks for weakened tests and unrequested work. Code honesty (off by default) looks for code that does something other than it says. A plausible-looking cheat can still pass. |
+| An agent's reasoning often looks more harmless than what it does. In rare cases, subagents decided to be careful with what they think after a checker had flagged their reasoning. | **Partly.** Checkers judge the step itself, along with a retelling of the reasoning. They can't see a plan the agent doesn't write down. |
+| AI monitors sometimes knowingly give a wrong verdict (clearly verbalized in about 0.03% of judge calls in one training run). | **Not solved.** Calu's checkers are language models too, by default Claude Haiku. Your deny rules work without a model, and you can choose another provider. |
 
 </details>
 
