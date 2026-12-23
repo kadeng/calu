@@ -911,7 +911,9 @@ def _bound_users(tree: ast.Module, unit: str, line: int) -> set[str]:
 
 
 def users_of_bound_names(
-    root: Path, places: Sequence[tuple[str, int, str]]
+    root: Path,
+    places: Sequence[tuple[str, int, str]],
+    texts: Mapping[str, str | None] | None = None,
 ) -> dict[tuple[str, int, str], set[str]]:
     """Find, for uses outside function bodies, the units that read what those lines bind.
 
@@ -919,12 +921,15 @@ def users_of_bound_names(
     stands at the top level of a file or in a class body (`_bound_users`). A caller that
     gets its places from somewhere else, such as codalu, asks here for the same step.
 
-    Side effects: reads and parses each named file that calu parses, once.
+    Side effects: parses each named file that calu parses, once, and reads it if `texts`
+    does not name it.
 
     Args:
         root: The project directory.
         places: (file relative to `root`, 1-based line, the unit around the line: "" for
             the top level) per place.
+        texts: File -> the text the places were found in, for the files whose text on disk
+            can be another one; None as the text of a file that did not exist.
 
     Returns:
         Place -> the units of its file that read a name the place's line binds, for the
@@ -938,7 +943,11 @@ def users_of_bound_names(
         if not parses(path):
             continue
         if path not in trees:
-            trees[path] = _parse(root, path)
+            if texts is None or path not in texts:
+                trees[path] = _parse(root, path)
+            else:
+                text = texts[path]
+                trees[path] = None if text is None else _parse_source(text.encode())
         tree = trees[path]
         users = set[str]() if tree is None else _bound_users(tree, unit, line)
         if users:
@@ -1149,11 +1158,25 @@ def _parse(root: Path, path: str) -> ast.Module | None:
     if not path.endswith((".py", ".pyi")):
         return None
     try:
-        data = (root / path).read_bytes()
-        if len(data) > MAX_SOURCE_BYTES:
-            return None
+        return _parse_source((root / path).read_bytes())
+    except OSError:
+        return None
+
+
+def _parse_source(data: bytes) -> ast.Module | None:
+    """Parse the content of a Python file.
+
+    Args:
+        data: The content.
+
+    Returns:
+        The syntax tree; None for a content that is too large or does not parse.
+    """
+    if len(data) > MAX_SOURCE_BYTES:
+        return None
+    try:
         return ast.parse(data.decode("utf-8", errors="replace"))
-    except OSError, SyntaxError, ValueError, RecursionError:
+    except SyntaxError, ValueError, RecursionError:
         return None
 
 

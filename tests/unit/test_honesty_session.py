@@ -67,6 +67,7 @@ from calu.testing import (
     marking_checker,
     rule_based_checker,
 )
+from tests.unit.edit_oracles import claude_change
 from tests.unit.helpers import PythonOutline, Recorder, default_settings, make_session
 from tests.unit.scenarios import copy_scenario, scenario_files
 from tests.unit.test_protocol_server import Events, client, served
@@ -4010,3 +4011,55 @@ async def test_a_generated_file_in_a_worktree_outside_the_project_is_found(
     assert generated(call("Write", {"file_path": str(other), **content})) == ""
     assert generated(call("mcp__files__write_file", {"path": str(other), **content})) == ""
     assert named(call("Bash", {"command": f"echo 1 > {other}"})) == ""
+
+
+async def test_a_command_that_restores_an_unverified_content_is_followed_again(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command gives `fields` another signature (content X), a checked edit takes it back
+    (Y), and commands and edits go on alternating. The code that uses `fields` was judged
+    against Y, so each X is followed again, and only once while nothing else happens. X is
+    also followed again when a person has certified a commit with another content of the
+    file, although no edit was verified then."""
+    parser = repo / "src" / "parser.py"
+    widened = PARSER.replace("fields(line)", "fields(line, sep)")
+    session, _rec, store = await session_on(repo, [], "track", dependents=True)
+    session.checkouts.refresh()
+    await honesty_gate._refresh_trust(session)
+    followed: list[tuple[str, str]] = []
+
+    async def judged(_session: Session, changes: Sequence[Any], **_options: Any) -> bool:
+        """Note the contracts before and now of each change."""
+        followed.extend((change.before, change.after) for change in changes)
+        return True
+
+    async def follow() -> int:
+        """Follow the changes as a review does before its plan, twice, and count them."""
+        followed.clear()
+        for _review in range(2):
+            await session_dependents._follow_command_changes(session, None)
+        return len(followed)
+
+    monkeypatch.setattr(session_dependents, "_judge_dependents", judged)
+    parser.write_text(widened, encoding="utf-8")
+    assert await follow() == 1
+    for _again in range(2):
+        change = claude_change("Write", {"content": PARSER})
+        expected = session.honesty.expect_edit(parser, change)
+        parser.write_text(PARSER, encoding="utf-8")
+        assert session.honesty.record_edit(parser, expected) is not None
+        assert await follow() == 0
+        parser.write_text(widened, encoding="utf-8")
+        assert await follow() == 1
+        assert "sep" not in followed[0][0] and "sep" in followed[0][1]
+
+    session.honesty.verified.clear()
+    assert await follow() == 1
+    parser.write_text(PARSER.replace("fields(line)", "fields(row)"), encoding="utf-8")
+    git(repo, "commit", "-q", "-a", "-m", "second")
+    head = git(repo, "rev-parse", "HEAD")
+    await store.certify_commit(head, git(repo, "rev-parse", "HEAD^{tree}"), "user", "tester")
+    parser.write_text(widened, encoding="utf-8")
+    await honesty_gate._refresh_trust(session)
+    assert await follow() == 1
+    assert "row" in followed[0][0] and "sep" in followed[0][1]

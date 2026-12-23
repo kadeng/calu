@@ -363,7 +363,9 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
     documentation changed, as `_judge_dependents` does for an edit. The same review then
     judges them. A file codalu does not read is not followed.
 
-    A file is compared once per content. At most `COMMAND_CONTRACT_CHANGES` changes are
+    A file is compared once per content, and again with the same content after another one
+    was verified for it or the baseline moved: the code that uses its units may have been
+    judged against that one since. At most `COMMAND_CONTRACT_CHANGES` changes are
     followed per call; the rest is named in a warning and not followed. The comparison
     has no time limit. The search for users that follows it takes at most
     `honesty.dependents_timeout_s`; after that the word search alone is asked.
@@ -387,7 +389,9 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
         return
 
     def texts() -> list[tuple[str, str, str]]:
-        """Read the unreviewed files whose content was not compared yet.
+        """Read the unreviewed files that were not compared yet with their earlier text.
+
+        Side effects: notes in `Session._followed` what each file is compared as.
 
         Returns:
             (path, text when it was last clean, text now) of each. A path is relative to
@@ -405,14 +409,19 @@ async def _follow_command_changes(session: Session, checkouts: Sequence[Checkout
             unreviewed = state.snapshot().unreviewed
             if unreviewed.everything:
                 continue
+            commit = state.baseline.commit_id if state.baseline else ""
             for key in unreviewed.paths:
                 target = state.workspace / key
                 now = (read_regular(target) if target.exists() else b"") or b""
                 seen = (str(state.workspace), key)
                 digest = hashlib.sha256(now).hexdigest()
-                if session._followed.get(seen) == digest:
+                verified = state.verified.get(key)
+                last = session._followed.get(seen)
+                # The record itself is compared: the same content verified a second time is a
+                # new record, and something else was in the file in between.
+                if last and last[:2] == (digest, commit) and last[2] is verified:
                     continue
-                session._followed[seen] = digest
+                session._followed[seen] = (digest, commit, verified)
                 before = state.earlier_text(key)
                 if before is None:
                     continue

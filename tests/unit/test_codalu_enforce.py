@@ -613,3 +613,46 @@ async def test_files_at_their_settled_text_are_not_asked_about(
     session, _rec = await enforcing(repo, FAKE)
     assert (await codalu_link._name_changes(session, [moved])).held == {"src/tool.py"}
     await codalu_link._close(session)
+
+
+async def test_names_bound_to_a_removed_or_new_unit_are_read_in_the_text_of_its_view(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scenario `binding_line_moved`. `limit` is removed, and `TOTAL = limit()` stands on
+    another line than in the judged state: now line 3 is empty in `orders.py` and binds
+    `SPARE` in `stock.py`. Both functions that read `TOTAL` are found, and `spare` isn't.
+
+    The other way round `limit` is new, and the files on disk are no longer the ones the
+    review read. The lines count in the texts the review read."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    scenario = "codalu/binding_line_moved"
+    copy_scenario(f"{scenario}/after", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    session, _rec = await enforcing(repo)
+    removed = changed_files(scenario)
+    readers = (("src/shop/orders.py", "room"), ("src/shop/stock.py", "room"))
+    names = await codalu_link._name_changes(session, removed)
+    assert [(r.path, r.name, r.after, r.units) for r in names.rebound] == [
+        ("src/shop/rates.py", "limit", "", readers)
+    ]
+    new = [replace(file, text=file.earlier or "", earlier=file.text) for file in removed]
+    names = await codalu_link._name_changes(session, new)
+    assert [(r.path, r.name, r.before, r.units) for r in names.rebound] == [
+        ("src/shop/rates.py", "limit", "", readers)
+    ]
+    await codalu_link._close(session)
+
+
+def test_names_bound_by_a_line_are_read_in_the_given_text(tmp_path: Path) -> None:
+    """A given text counts in place of the file on disk, also if it says that the file did
+    not exist or does not parse. A file without a given text is read from disk."""
+    text = "TOTAL = f()\n\n\ndef budget():\n    return TOTAL\n"
+    for name in ("given.py", "gone.py", "broken.py", "disk.py"):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    texts = {"given.py": f"import os\n{text}", "gone.py": None, "broken.py": "def (\n"}
+    places = [("given.py", 2, ""), ("gone.py", 1, ""), ("broken.py", 1, ""), ("disk.py", 1, "")]
+    assert dependents.users_of_bound_names(tmp_path, places, texts) == {
+        ("given.py", 2, ""): {"budget"},
+        ("disk.py", 1, ""): {"budget"},
+    }

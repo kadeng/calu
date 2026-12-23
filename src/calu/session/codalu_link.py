@@ -395,7 +395,9 @@ def _within_language(impact: Impact) -> Impact:
     return impact if len(kept) == len(impact.sites) else replace(impact, sites=kept)
 
 
-def _with_carried(root: Path, impact: Impact) -> Impact:
+def _with_carried(
+    root: Path, impact: Impact, texts: Mapping[str, str | None] | None = None
+) -> Impact:
     """Add the units that read a name which a site outside every function body binds.
 
     codalu reports the place where a unit is used. `TOTAL = default_limit()` at the top
@@ -409,6 +411,9 @@ def _with_carried(root: Path, impact: Impact) -> Impact:
     Args:
         root: The checkout's root.
         impact: codalu's answer.
+        texts: The files the view codalu answered for was derived with
+            (`ViewLedger.derived`): their lines are the ones the sites name. Every other
+            file is read from disk. None for the present view.
 
     Returns:
         The answer with one more site per unit that reads such a name, for each site of
@@ -430,7 +435,7 @@ def _with_carried(root: Path, impact: Impact) -> Impact:
         """
         return site.path, site.line, site.decorates or site.unit
 
-    readers = users_of_bound_names(root, [place(site) for site in sources])
+    readers = users_of_bound_names(root, [place(site) for site in sources], texts)
     added = [
         replace(
             site,
@@ -1122,8 +1127,9 @@ async def _compared(
             gone=tuple(unit for unit in changes.gone if unit.id not in done),
             new=tuple(unit for unit in changes.new if unit.id not in done),
         )
+        known = {unit for one in rebound for unit in one.units}
         found, undecided, followed = await _came_and_went(
-            session, checkout, views, others, earlier, {u for one in rebound for u in one.units}
+            session, checkout, views, others, earlier, texts, known
         )
         rebound += found
 
@@ -1179,6 +1185,7 @@ async def _came_and_went(
     views: _Views,
     changes: moves.ViewChanges,
     earlier: Mapping[str, str | None],
+    texts: Mapping[str, str | None],
     known: Collection[tuple[str, str]],
 ) -> tuple[list[Rebound], list[_Undecided], set[str]]:
     """Find the unchanged code that used a removed unit, or uses a new one.
@@ -1202,6 +1209,7 @@ async def _came_and_went(
         views: The two views.
         changes: The new and the removed units, without those that only moved.
         earlier: The files the judged view was derived with (`ViewLedger.derived`).
+        texts: The files the present view was derived with.
         known: (file, unit) of the units that are recorded already.
 
     Returns:
@@ -1226,7 +1234,9 @@ async def _came_and_went(
         if impact is None or (unit.kind == "class" and not is_new):
             continue
         impact = _within_language(impact)
-        impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact)
+        # A site's line counts in the text of its view, not in the file on disk.
+        view_texts = texts if is_new else earlier
+        impact = await anyio.to_thread.run_sync(_with_carried, checkout.root, impact, view_texts)
         contract = await lookups.contract_of(views.ledger, view, unit.id)
         sides = ("", contract) if is_new else (contract, "")
         change = ContractChange(unit.path, unit.name, 0, *sides)

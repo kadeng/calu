@@ -42,7 +42,7 @@ from calu.file_reads import ReadRange
 from calu.gate import StepGate
 from calu.harness import registry as harness_registry
 from calu.harness.api import EventSink, Fork, GateResult, Harness, HumanAnswer, Runner, TurnText
-from calu.honesty import HonestyMark, HonestySnapshot, HonestyState, read_regular
+from calu.honesty import HonestyMark, HonestySnapshot, HonestyState, Verified, read_regular
 from calu.honesty_graph import NeighbourMemo
 from calu.models import resolve_model
 from calu.pause import Pause
@@ -374,9 +374,11 @@ class Session:
         self._codalu_gave_up: set[Path] = set()
         """The checkout roots whose ledger gave up and for which the user was told
         (`codalu_link._failed`)."""
-        self._followed: dict[tuple[str, str], str] = {}
-        """(checkout directory, path in it) -> the SHA-256 of the content of an unreviewed
-        file whose contract changes `_follow_command_changes` has followed already."""
+        self._followed: dict[tuple[str, str], tuple[str, str, Verified | None]] = {}
+        """(checkout directory, path in it) -> the comparison of an unreviewed file whose
+        contract changes `_follow_command_changes` has followed already: the SHA-256 of the
+        file's content, the baseline's commit id ("" without a baseline), and what
+        `HonestyState.verified` held for the file, which together decide the earlier text."""
         self._contents_before: dict[str, dict[Path, dict[str, str]]] = {}
         """Tool call id of a shell command -> checkout root -> the files of that checkout of
         the command when its check began, each with the SHA-256 of its content
