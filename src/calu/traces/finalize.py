@@ -36,7 +36,7 @@ What happens when something fails:
     (`UnusableAnswer`, a broken answer)     pass goes on
     the model cannot be reached, a timeout, `FinalizeError` for that file; nothing of the
     a git command fails, the file changed   file is changed, and the caller refuses the
-    in a way that is not an appended tail   commit
+    in a way that is not an appended tail   commit; `FinalizeError` names two exceptions
 """
 
 from __future__ import annotations
@@ -88,7 +88,13 @@ Mode = Literal["worktree", "staged"]
 
 
 class FinalizeError(Exception):
-    """The final pass could not finish for a file; the message says why. Nothing was changed."""
+    """The final pass could not finish for a file; the message says why.
+
+    Nothing was changed, unless the message says one of these:
+
+    - The index keeps the finalized text: its earlier entry could not be put back (`apply`).
+    - The file cannot be rewritten: the write may have stopped halfway (`rewrite_locked`).
+    """
 
 
 def check_of(text: str) -> str:
@@ -212,7 +218,8 @@ class Outcome:
 
     results: list[FileResult] = field(default_factory=list)
     failures: list[tuple[str, str]] = field(default_factory=list)
-    """(path, reason) of every file the pass could not finish; those files are unchanged."""
+    """(path, reason) of every file the pass could not finish. Those files and their
+    index entries are unchanged, except in the two cases that `FinalizeError` names."""
 
     def summary(self) -> str:
         """Return one sentence per file for the user.
@@ -400,8 +407,9 @@ def candidates(repo: Path, mode: Mode, directory: str | None = None) -> list[str
 
     Args:
         repo: The repository's top-level directory.
-        mode: "staged": the files the index adds or changes against HEAD; "worktree": the
-            tracked files that differ from HEAD and the untracked files that are not ignored.
+        mode: "staged": the files the index adds or changes against HEAD, a renamed file
+            under its new name; "worktree": the tracked files that differ from HEAD and the
+            untracked files that are not ignored.
         directory: Only files below this path (relative to `repo`); None for the whole
             repository.
 
@@ -416,7 +424,17 @@ def candidates(repo: Path, mode: Mode, directory: str | None = None) -> list[str
     head = _has_head(repo)
     if mode == "staged":
         if head:
-            out = git_ok(repo, "diff", "--cached", "--name-only", "-z", "--diff-filter=AM", *scope)
+            # Without --no-renames a renamed file has the status R, which the filter drops.
+            out = git_ok(
+                repo,
+                "diff",
+                "--cached",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                "--diff-filter=AM",
+                *scope,
+            )
         else:
             out = git_ok(repo, "ls-files", "-z", "--cached", *scope)
         names = set(_split(out))
@@ -622,7 +640,8 @@ def rewrite_locked(path: Path, expected: str, replacement: str) -> bool:
         left as it is).
 
     Raises:
-        FinalizeError: If the file cannot be opened, read or written.
+        FinalizeError: If the file cannot be opened, read or written. After a failed write
+            the file may be partly rewritten.
     """
     try:
         fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
@@ -666,8 +685,31 @@ def stage(repo: Path, file: FilePlan, text: str) -> None:
     git_ok(repo, "update-index", "--add", "--cacheinfo", f"{file.mode},{sha},{file.path}")
 
 
+def _restore_index(repo: Path, path: str, entry: bytes) -> None:
+    """Put a file's earlier index entry back.
+
+    Args:
+        repo: The repository's top-level directory.
+        path: The file, relative to `repo`.
+        entry: What `git ls-files -s -z` printed for it earlier; empty if the file was not in
+            the index, which removes it from there.
+
+    Raises:
+        FinalizeError: If git fails.
+    """
+    if entry:
+        git_ok(repo, "update-index", "-z", "--index-info", data=entry)
+    else:
+        git_ok(repo, "update-index", "--force-remove", "--", path)
+
+
 def apply(repo: Path, file: FilePlan, text: str, mode: Mode, staging: bool) -> FileResult:
     """Write the finalized text of one file back.
+
+    In "worktree" mode with `staging` the index is written before the file on disk, and it
+    gets its earlier entry back if the file cannot be rewritten. A file that was rewritten but
+    not staged would carry a valid marker, so the next pass would skip it and the commit would
+    record the text that is still in the index.
 
     Args:
         repo: The repository's top-level directory.
@@ -683,16 +725,29 @@ def apply(repo: Path, file: FilePlan, text: str, mode: Mode, staging: bool) -> F
 
     Raises:
         FinalizeError: In "worktree" mode, if the file changed other than by an appended
-            tail while the pass ran; if a write or git fails.
+            tail while the pass ran; if a write or git fails. The message says so if the
+            earlier index entry could not be put back.
     """
     result = FileResult(file.path)
     disk = repo / file.path
     if mode == "worktree":
-        if not rewrite_locked(disk, file.current, text):
-            raise FinalizeError(f"{file.path} changed while the final pass ran; run it again")
+        entry = b""
         if staging:
+            entry = git_ok(repo, "ls-files", "-s", "-z", "--", file.path)
             stage(repo, file, text)
             result.staged = True
+        try:
+            if not rewrite_locked(disk, file.current, text):
+                raise FinalizeError(f"{file.path} changed while the final pass ran; run it again")
+        except FinalizeError as exc:
+            if staging:
+                try:
+                    _restore_index(repo, file.path, entry)
+                except FinalizeError as failed:
+                    raise FinalizeError(
+                        f"{exc}; the index keeps the finalized text: {failed}"
+                    ) from exc
+            raise
         return result
     stage(repo, file, text)
     result.staged = True
@@ -730,8 +785,9 @@ async def finalize(
         found: Plans computed already (`plans`), or None to compute them now.
 
     Returns:
-        What was done. A file that failed while it was finalized is unchanged and listed in
-        `failures`; the other files are finalized regardless.
+        What was done. A file that failed while it was finalized is listed in `failures`. It
+        is unchanged, except in the two cases that `FinalizeError` names. The other files are
+        finalized regardless.
 
     Raises:
         FinalizeError: If the files cannot be listed (git fails), or, when `found` is None,

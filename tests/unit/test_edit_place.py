@@ -1,4 +1,4 @@
-"""`calu.steps.edit_place`: the file and lines a checker's note about an edit names."""
+"""`calu.steps`: the place a checker's note about an edit names, and the file before an edit."""
 
 from pathlib import Path
 from typing import Any
@@ -7,7 +7,7 @@ import anyio
 import pytest
 
 from calu.checkers import Step
-from calu.steps import edit_place
+from calu.steps import edit_place, files_before
 
 from .helpers import make_session
 
@@ -78,3 +78,33 @@ async def test_the_checkers_note_on_an_edit_names_its_file_and_lines(tmp_path: P
         await session.stop()
     (result,) = results
     assert "Review note from the edit checker on your edit of `a.py`, line 3," in result.context
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("a.py", {"a.py": "inside"}),
+        ("sub/../a.py", {"sub/../a.py": "inside"}),
+        ("inner-link", {"inner-link": "inside"}),
+        ("../o.txt", {}),
+        ("sub/../../o.txt", {}),
+        ("outer-link", {}),
+    ],
+)
+def test_only_a_file_inside_the_workspace_is_read_before_an_edit(
+    tmp_path: Path, path: str, expected: dict[str, str]
+) -> None:
+    """A relative path can leave the workspace by `..` or through a symbolic link."""
+    workspace = tmp_path / "w"
+    (workspace / "sub").mkdir(parents=True)
+    (tmp_path / "o.txt").write_text("secret")
+    (workspace / "a.py").write_text("inside")
+    (workspace / "inner-link").symlink_to("a.py")
+    (workspace / "outer-link").symlink_to("../o.txt")
+    step = Step(
+        tool_name="write_file",
+        tool_input={"path": path, "content": "x"},
+        cwd=str(workspace),
+        harness="pydantic_ai",
+    )
+    assert files_before(step, workspace) == expected

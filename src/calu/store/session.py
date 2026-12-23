@@ -1087,7 +1087,7 @@ class DatabaseSessionStore:
                         session_id,
                         agent.agent_id,
                         agent.sdk_agent_id,
-                        agent.description,
+                        storable(agent.description),
                         agent.subagent_type,
                         agent.background,
                         agent.status,
@@ -1174,9 +1174,9 @@ class DatabaseSessionStore:
             (
                 decision.rules_outcome,
                 decision.decision,
-                decision.reason,
-                decision.summary,
-                decision.narration,
+                storable(decision.reason),
+                storable(decision.summary),
+                storable(decision.narration),
                 decision.judged,
                 step_id,
             ),
@@ -1194,7 +1194,7 @@ class DatabaseSessionStore:
         """
         await self._db.execute(
             "UPDATE steps SET result_summary = %s, finished_at = now() WHERE id = %s",
-            (result_summary, step_id),
+            (storable(result_summary), step_id),
         )
 
     async def record_changes(
@@ -1255,7 +1255,7 @@ class DatabaseSessionStore:
                 run.checker_version,
                 run.model,
                 run.decision,
-                run.reason,
+                storable(run.reason),
                 run.input_tokens,
                 run.output_tokens,
                 run.cache_read_tokens,
@@ -1286,8 +1286,8 @@ class DatabaseSessionStore:
                 turn.index,
                 json_text(turn.user_inputs),
                 json_text([s.model_dump(mode="json") for s in turn.steps]),
-                turn.answer,
-                turn.answer_narration,
+                storable(turn.answer),
+                storable(turn.answer_narration),
                 turn.narrated,
                 turn.started_at,
                 turn.ended_at,
@@ -1325,7 +1325,7 @@ class DatabaseSessionStore:
             " VALUES (%s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET"
             " summary = excluded.summary, covered_turns = excluded.covered_turns,"
             " updated_at = now()",
-            (self._require_session(), summary, covered_turns),
+            (self._require_session(), storable(summary), covered_turns),
         )
 
     async def load_summary(self) -> str:
@@ -1567,12 +1567,12 @@ class DatabaseSessionStore:
                 self._require_session(),
                 turn,
                 comment.kind,
-                comment.path,
+                storable(comment.path),
                 comment.after.start_line,
                 comment.after.end_line,
-                comment.ref,
-                comment.text,
-                comment.model_dump_json(),
+                storable(comment.ref),
+                storable(comment.text),
+                json_text(comment.model_dump(mode="json")),
             ),
         )
 
@@ -1892,7 +1892,7 @@ class DatabaseSessionStore:
                     self._require_session(),
                     token_sha256,
                     state,
-                    note or None,
+                    storable(note) or None,
                     actor or "unknown",
                 ),
             )

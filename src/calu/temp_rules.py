@@ -170,7 +170,10 @@ def parse_duration(text: str | None) -> timedelta:
         raise RuleError(
             f"{text!r} is no duration: write a number with m, h or d, e.g. 30m, 1h or 3d"
         )
-    duration = int(match.group(1)) * _UNITS[match.group(2)]
+    try:
+        duration = int(match.group(1)) * _UNITS[match.group(2)]
+    except OverflowError, ValueError:  # more than a timedelta holds, or than int() reads
+        duration = timedelta.max
     if duration < MIN_DURATION:
         raise RuleError("a rule lasts at least one minute")
     if duration > MAX_DURATION:

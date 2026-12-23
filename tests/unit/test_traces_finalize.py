@@ -305,3 +305,99 @@ async def test_the_hook_refuses_an_unfinalized_trace_and_passes_a_finalized_one(
     await fin.finalize(repo, "staged", None, Secrets())
     git(repo, "commit", "-q", "-m", "t")
     assert fin.finalized_end(git(repo, "show", f"HEAD:{TRACE}")) > 0
+
+
+SECRET = "AKIA" + "ABCDEFGHIJKLMNOP"
+"""A made-up AWS key id, which stage 1 of the redaction recognizes by its shape."""
+
+LONG = HEADER + "".join(f"> line {n} of a long session\n\n" for n in range(40))
+
+
+@pytest.mark.parametrize("old_name_stays", [False, True], ids=["renamed", "resembles-a-deleted"])
+async def test_a_staged_trace_that_git_takes_for_a_rename_is_finalized(
+    tmp_path: Path, old_name_stays: bool
+):
+    """Git pairs a new file with a similar one that is deleted and reports only a rename."""
+    repo = make_repo(tmp_path)
+    old = write(repo, LONG)
+    git(repo, "add", TRACE)
+    git(repo, "commit", "-q", "-m", "trace")
+    name = TRACE.replace("001", "002")
+    if old_name_stays:  # deleted in the index only; the new trace is a file of its own
+        git(repo, "rm", "-q", "--cached", TRACE)
+        (repo / name).write_text(LONG.replace("line 7 ", "line seven ") + f"> {SECRET}\n\n")
+    else:
+        git(repo, "mv", TRACE, name)
+        with (repo / name).open("a") as handle:
+            handle.write(f"> {SECRET}\n\n")
+    git(repo, "add", name)
+    assert git(repo, "diff", "--cached", "-M", "--name-status").startswith("R")
+
+    outcome = await fin.finalize(repo, "staged", None, Secrets())
+
+    assert [r.path for r in outcome.results] == [name]
+    assert SECRET not in git(repo, "show", f":{name}")
+    assert old.exists() is old_name_stays
+
+
+async def test_a_failed_staging_leaves_the_file_for_the_next_try(tmp_path: Path):
+    """Another git process holds the index lock during the first try."""
+    repo = make_repo(tmp_path)
+    text = HEADER + f"> {SECRET}\n\n"
+    path = write(repo, text)
+    git(repo, "add", TRACE)
+    lock = repo / ".git" / "index.lock"
+    lock.touch()
+
+    first = await fin.finalize(repo, "worktree", None, Secrets(), staging=True)
+    assert [failed for failed, _ in first.failures] == [TRACE]
+    assert path.read_text() == text
+
+    lock.unlink()
+    second = await fin.finalize(repo, "worktree", None, Secrets(), staging=True)
+    assert not second.failures
+    assert SECRET not in git(repo, "show", f":{TRACE}")
+    assert git(repo, "show", f":{TRACE}") == path.read_text()
+
+
+@pytest.mark.parametrize("staged_before", [False, True])
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+async def test_a_file_that_cannot_be_rewritten_keeps_its_index_entry(
+    tmp_path: Path, staged_before: bool, change: str
+):
+    repo = make_repo(tmp_path)
+    path = write(repo, HEADER + "> one\n\n")
+    if staged_before:
+        git(repo, "add", TRACE)
+        path.write_text(HEADER + "> one\n\n> two\n\n")
+    index = git(repo, "ls-files", "-s")
+    (file,) = fin.plans(repo, "worktree")
+    text, _, _ = await fin.finalized_text(file, None, Secrets())
+    if change == "edited":
+        path.write_text(HEADER + "> edited\n\n")
+    else:
+        path.unlink()
+
+    with pytest.raises(fin.FinalizeError):
+        fin.apply(repo, file, text, "worktree", staging=True)
+
+    assert git(repo, "ls-files", "-s") == index
+
+
+async def test_an_index_that_cannot_be_put_back_is_named_in_the_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Another git process takes the index lock between the staging and the rewrite."""
+    repo = make_repo(tmp_path)
+    write(repo, HEADER + "> one\n\n")
+    (file,) = fin.plans(repo, "worktree")
+    text, _, _ = await fin.finalized_text(file, None, Secrets())
+
+    def refuse(path: Path, expected: str, replacement: str) -> bool:
+        (repo / ".git" / "index.lock").touch()
+        return False
+
+    monkeypatch.setattr(fin, "rewrite_locked", refuse)
+    with pytest.raises(fin.FinalizeError, match=r"changed while.*index keeps the finalized text"):
+        fin.apply(repo, file, text, "worktree", staging=True)
+    assert git(repo, "show", f":{TRACE}") == text

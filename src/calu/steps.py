@@ -117,7 +117,11 @@ def files_before(step: Step, workspace: Path, limit: int = 50_000) -> dict[str, 
     if Path(relative).is_absolute():
         return {}
     try:
-        content = (workspace / relative).read_text(encoding="utf-8")
+        # A relative path can leave the workspace too, by `..` or through a symbolic link.
+        path = (workspace / relative).resolve()
+        if not path.is_relative_to(workspace.resolve()):
+            return {}
+        content = path.read_text(encoding="utf-8")
     except OSError, UnicodeDecodeError, ValueError:
         return {}
     return {relative: content} if len(content) <= limit else {}
