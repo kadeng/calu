@@ -729,6 +729,13 @@ a.tool-head.file-link { flex: 0 1 auto; margin-right: auto; color: var(--vscode-
   overflow-wrap: anywhere;
 }
 .tool-result.error { color: var(--calu-err); }
+.todo-list { margin: 4px 0; padding: 0; list-style: none; }
+.todo-list li { display: flex; gap: 6px; overflow-wrap: anywhere; }
+.todo-mark { flex: none; width: 1.1em; text-align: center; color: var(--calu-muted); }
+.todo-list .completed { color: var(--calu-muted); }
+.todo-list .completed .todo-mark { color: var(--calu-ok); }
+.todo-list .in_progress { font-weight: 600; }
+.todo-list .in_progress .todo-mark { color: var(--calu-accent); }
 
 /* ---- Escalations and questions -------------------------------------------------------------- */
 

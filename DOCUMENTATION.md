@@ -301,8 +301,9 @@ the other's file.
 
 1. **No extra agent CLI required.** The agent is a loop inside Calu, built on Pydantic AI.
    It has eight tools: `shell`, `read_file`, `edit_file`, `write_file`, `glob_files`,
-   `grep_files`, `ask_user` and `write_todos`, its todo list for longer work. The file tools
-   reach only files inside the project.
+   `grep_files`, `ask_user` and `write_todos`, its todo list for longer work. Open a
+   `write_todos` row in the chat to see which steps are done, in progress and open. The file
+   tools reach only files inside the project.
 2. **Add your provider credentials.** Put the API key for your chosen model provider in
    `~/.config/calu/.env` (or in the environment, or encrypted in PostgreSQL with
    `calu keys set <VAR>`):

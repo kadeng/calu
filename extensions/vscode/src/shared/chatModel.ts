@@ -144,6 +144,35 @@ export function toolHead(
   return { text: json === '{}' ? '' : oneLine(json, 300), isPath: false };
 }
 
+/** One step of an agent's todo list. */
+export interface TodoStep {
+  text: string;
+  status: 'completed' | 'in_progress' | 'pending';
+}
+
+/** The tools that write an agent's todo list: of calu's own agent and of Claude Code. */
+const TODO_TOOLS = ['write_todos', 'TodoWrite'];
+
+/**
+ * Read an agent's todo list from the call that writes it. Both tools of `TODO_TOOLS` take the
+ * same input: `{todos: [{content, status}, ...]}`.
+ *
+ * @param tool The tool view.
+ * @returns The steps in order; null for another tool, and for an input without steps.
+ */
+export function todoSteps(tool: Pick<ToolView, 'name' | 'input'>): TodoStep[] | null {
+  const listed = tool.input.todos;
+  if (!TODO_TOOLS.includes(tool.name) || !Array.isArray(listed) || listed.length === 0) return null;
+  const steps: TodoStep[] = [];
+  for (const todo of listed as ({ content?: unknown; status?: unknown } | null)[]) {
+    const status = todo?.status;
+    if (typeof todo?.content !== 'string') return null;
+    if (status !== 'completed' && status !== 'in_progress' && status !== 'pending') return null;
+    steps.push({ text: todo.content, status });
+  }
+  return steps;
+}
+
 /** A piece of a label: plain text, or a file link (`index` into `ToolView.files`). */
 export type LabelPart = { text: string; file?: undefined } | { text: string; file: number };
 

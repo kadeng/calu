@@ -192,6 +192,45 @@ def test_an_expanded_step_shows_its_whole_input_wrapped() -> None:
     assert rows[-1] == "… 20 more lines · alt+c copies the whole input"
 
 
+@pytest.mark.parametrize("tool", ["write_todos", "TodoWrite"])
+def test_an_expanded_todo_list_shows_its_steps_and_no_json(tool: str) -> None:
+    model = SessionModel()
+    todos = [
+        {"content": "Read the module", "status": "completed"},
+        {"content": "Write a test that fails without the fix", "status": "in_progress"},
+        {"content": "Run it", "status": "pending"},
+    ]
+    given = {"todos": todos}
+    answer = "<todo_list>\n1. [x] Read the module\n</todo_list>"
+    for item in [
+        *scenarios.step("t1", tool, given, "", result=answer),
+        *scenarios.step("t2", tool, given, "", result="refused by a rule", is_error=True),
+        # The same input for a tool that is no todo list: nothing of it is left out.
+        *scenarios.step("t3", "mcp__board__add", given, "", result="3 cards added"),
+    ]:
+        model.apply(item.method, item.params, 1.0)
+    view = render.View(palette=DARK_PALETTE, width=40)
+
+    def details(tool_use_id: str) -> list[str]:
+        """Return the texts of an expanded step behind the guide, without trailing blanks."""
+        step = model.step(tool_use_id)
+        assert step is not None
+        lines = render.step_details(step, view)
+        return [line.plain.removeprefix("    │ ").rstrip() for line in lines]
+
+    steps = [
+        "✓ Read the module",
+        "▸ Write a test that fails",
+        "  without the fix",
+        "○ Run it",
+        "check command PASS",
+    ]
+    assert details("t1") == steps
+    assert details("t2") == [*steps, "result (error)", "  refused by a rule"]
+    other = "\n".join(details("t3"))
+    assert 'todos: [{"content"' in other and "3 cards added" in other
+
+
 # ------------------------------------------------------------------ layout follows one resize
 
 

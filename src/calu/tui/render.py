@@ -91,6 +91,9 @@ TOOL_SHORT = {
 }
 """Tool names that do not fit the tool column, with what the column shows for them."""
 
+TODO_MARKS = {"completed": "✓", "in_progress": "▸", "pending": "○"}
+"""The mark in front of a step of an agent's todo list."""
+
 LIMIT_NAMES = {
     "five_hour": "5h",
     "seven_day": "week",
@@ -839,6 +842,33 @@ def diff_row(
     return line
 
 
+def todo_lines(step: StepBlock, view: View) -> list[Text]:
+    """Render the todo list a call writes.
+
+    Args:
+        step: The step.
+        view: Width and colours.
+
+    Returns:
+        One wrapped line per step of the list, with its mark (`TODO_MARKS`): done, in progress
+        or open. [] for a call of another tool, and for an input without steps.
+    """
+    palette = view.palette
+    todos = step.input.get("todos") if TOOL_SHORT.get(step.tool) == "Todo" else None
+    styles = {"completed": palette.muted, "in_progress": "bold", "pending": palette.fg}
+    lines: list[Text] = []
+    for todo in todos if isinstance(todos, list) else []:
+        status = todo.get("status") if isinstance(todo, dict) else None
+        if status not in TODO_MARKS:
+            return []
+        rows = wrap(Text(" ".join(str(todo.get("content")).split())), view.width - 4)
+        for index, row in enumerate(rows):
+            row.stylize(styles[status])
+            mark = TODO_MARKS[status] if index == 0 else " "
+            lines.append(Text.assemble((f"{mark} ", palette.muted), row))
+    return lines
+
+
 def input_lines(step: StepBlock, view: View, limit: int | None = INPUT_LINES) -> list[Text]:
     """Render the input of a tool call, wrapped to the width, up to `limit` lines.
 
@@ -890,10 +920,13 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
         each check with its reason and comment, of the honesty checker's status for each file
         with its dishonest units and its request for a person, of the result (the first
         `RESULT_LINES` lines), of the files and of the diffs. Each line is behind a `│` guide.
+        A call that writes a todo list shows its steps (`todo_lines`) in place of the input.
+        Its result is shown only if it failed, because `write_todos` answers with the list.
     """
     palette = view.palette
     inner = View(**{**view.__dict__, "width": view.width - 6})
-    body: list[Text] = [*input_lines(step, inner)]
+    todos = todo_lines(step, inner)
+    body: list[Text] = todos or input_lines(step, inner)
     for check in step.checks:
         head = Text.assemble(
             ("check ", palette.muted),
@@ -926,7 +959,7 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
                 Text(f"honesty checker asks a person: {check.honesty_escalation}", palette.orange),
                 inner.width,
             )
-    if step.result is not None:
+    if step.result is not None and (step.is_error or not todos):
         result = step.result.rstrip("\n").splitlines()
         body.append(
             Text(
@@ -939,7 +972,7 @@ def step_details(step: StepBlock, view: View) -> list[Text]:
         ]
         if len(result) > RESULT_LINES:
             body.append(Text(f"  … {len(result) - RESULT_LINES} more lines", palette.faint))
-    elif step.waiting != "open":
+    elif step.result is None and step.waiting != "open":
         body.append(Text("no result yet", palette.muted))
     if step.files:
         body.append(Text("files " + ", ".join(step.files), palette.muted))
