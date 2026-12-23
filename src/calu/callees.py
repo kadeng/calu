@@ -19,7 +19,7 @@ Everything else is left out:
 - a name that another module only re-exports.
 
 So the list is incomplete on purpose. It can also name a wrong unit, because names are not
-resolved by scope:
+resolved by scope, except that a bare name means a member of a class only in the class body:
 
 - a local variable that hides an imported or a module-level name is not noticed;
 - an import inside one function counts for the whole file;
@@ -212,6 +212,39 @@ def _own_class(symbol: str, definitions: dict[str, Definition]) -> str | None:
     return None
 
 
+def _class_scope(unit: ast.ClassDef) -> set[ast.AST]:
+    """Collect what runs in the scope of a class body, where a bare name can mean a member.
+
+    Python looks up a bare name in the class only there. A method's body, a class inside the
+    class, a lambda and a comprehension don't see the members. Their decorators, parameter
+    defaults and base classes, and the first iterable of a comprehension, belong to the
+    class body.
+
+    Args:
+        unit: The class.
+
+    Returns:
+        The syntax nodes of that scope.
+    """
+    scope: set[ast.AST] = set()
+    pending: list[ast.AST] = list(unit.body)
+    while pending:
+        node = pending.pop()
+        scope.add(node)
+        match node:
+            case ast.FunctionDef() | ast.AsyncFunctionDef():
+                pending += [*node.decorator_list, node.args]
+            case ast.ClassDef():
+                pending += [*node.decorator_list, *node.bases, *node.keywords]
+            case ast.Lambda():
+                pending.append(node.args)
+            case ast.ListComp() | ast.SetComp() | ast.DictComp() | ast.GeneratorExp():
+                pending.append(node.generators[0].iter)
+            case _:
+                pending += ast.iter_child_nodes(node)
+    return scope
+
+
 class Callees:
     """Answers `used_units` for many units and reads each file of the project once.
 
@@ -335,7 +368,9 @@ def _used(files: _Files, path: str, symbol: str) -> list[UsedUnit]:
             return source is not None and note(source, rest)
         return False
 
-    for node in ast.walk(definitions[symbol]):
+    unit = definitions[symbol]
+    class_scope = _class_scope(unit) if isinstance(unit, ast.ClassDef) else None
+    for node in ast.walk(unit):
         if not isinstance(node, ast.Call):
             continue
         called = _dotted(node.func)
@@ -346,7 +381,8 @@ def _used(files: _Files, path: str, symbol: str) -> list[UsedUnit]:
             note(path, f"{own_class}.{rest}")
             continue
         # A definition inside the unit, then one of the file, then an imported one.
-        if note(path, f"{symbol}.{called}") or note(path, called):
+        sees_inside = class_scope is None or node in class_scope
+        if (sees_inside and note(path, f"{symbol}.{called}")) or note(path, called):
             continue
         # `import a.b` binds the dotted name `a.b`: try the longest module name first.
         parts = called.split(".")

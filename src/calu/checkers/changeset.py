@@ -235,8 +235,24 @@ SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
 PRIVILEGE_WRAPPERS = frozenset({"sudo", "doas"})
 """Programs that run the command after their own options; not in `calu.checkers.shell.WRAPPERS`."""
 
-PRIVILEGE_VALUED = frozenset({"-u", "-g", "-C", "-h", "-p"})
-"""Options of `sudo` and `doas` that take a separate value."""
+PRIVILEGE_VALUED_SHORT = frozenset("CDghpRrTtUu")
+"""Short options of `sudo` and `doas` on Linux whose value is the rest of the word or the next
+word."""
+
+PRIVILEGE_VALUED_LONG = (
+    "--chdir",
+    "--chroot",
+    "--close-from",
+    "--command-timeout",
+    "--group",
+    "--host",
+    "--other-user",
+    "--prompt",
+    "--role",
+    "--type",
+    "--user",
+)
+"""Long options of `sudo` whose value follows "=" or is the next word."""
 
 MAX_NESTING = 3
 """How many levels of `bash -c '...'` inside each other are looked into for a commit."""
@@ -437,12 +453,67 @@ def _git_subcommand(words: list[str]) -> str | None:
     return words[index] if index < len(words) else None
 
 
+def _takes_next_word(option: str) -> bool:
+    """Tell whether the word after an option of `sudo` or `doas` is the value of that option.
+
+    Args:
+        option: A word that starts with "-", e.g. "-u", "-iu", "-ubob", "--user" or "--user=bob".
+
+    Returns:
+        True for a long option of `PRIVILEGE_VALUED_LONG` without "=", also when it is
+        abbreviated, and for short options in one word if the first that takes a value is the
+        last letter. In "-ubob" the value is in the word itself.
+    """
+    if option.startswith("--"):
+        return option != "--" and any(name.startswith(option) for name in PRIVILEGE_VALUED_LONG)
+    valued = [letter in PRIVILEGE_VALUED_SHORT for letter in option[1:]]
+    return True in valued and valued.index(True) == len(valued) - 1
+
+
+def _forms(words: list[str]) -> list[list[str]]:
+    """List a simple command and what remains of it when its wrappers are taken off.
+
+    Takes off what `command_variants` strips and `sudo`/`doas` with their options
+    (`_takes_next_word`), in any order and as often as they occur. The forms that come from
+    `command_variants` are split at each blank, so a quoted word with a blank is several words
+    there.
+
+    Args:
+        words: The words of the command as parsed; at least one.
+
+    Returns:
+        The command itself first, then the shorter forms.
+
+    Example:
+        _forms(["sudo", "env", "git", "commit"]) ==
+            [["sudo", "env", "git", "commit"], ["env", "git", "commit"], ["git", "commit"]]
+    """
+    forms: list[list[str]] = []
+    pending = [list(words)]
+    while pending:
+        start = pending.pop()
+        if start in forms:
+            continue
+        shorter = [text.split(" ") for text in command_variants(" ".join(start), start)[1:]]
+        # `command_variants` stops after a number of layers: go on from its last form.
+        pending += shorter[-1:]
+        for form in [start, *shorter[:-1]]:
+            forms.append(form)
+            if os.path.basename(form[0]) in PRIVILEGE_WRAPPERS:
+                rest = form[1:]
+                while rest and rest[0].startswith("-"):
+                    rest = rest[2:] if _takes_next_word(rest[0]) else rest[1:]
+                if rest:
+                    pending.append(rest)
+    return forms
+
+
 def _commits(words: list[str], cwd: Path, depth: int) -> bool:
     """Tell whether one simple command creates a commit, in any spelling calu knows.
 
     Looks through what `command_variants` strips (variable assignments, a path before `git`,
-    wrappers such as `env`, `nohup`, `timeout 5`, `xargs`), through `sudo`/`doas`, and into the
-    command line of `bash -c '...'` and `eval`.
+    wrappers such as `env`, `nohup`, `timeout 5`, `xargs`) and through `sudo`/`doas`, in any
+    order (`_forms`), and into the command line of `bash -c '...'` and `eval`.
 
     Args:
         words: The words of the command as parsed.
@@ -458,15 +529,7 @@ def _commits(words: list[str], cwd: Path, depth: int) -> bool:
     """
     if not words:
         return False
-    forms = [list(words)]
-    forms += [variant.split(" ") for variant in command_variants(" ".join(words), words)[1:]]
-    for form in forms:
-        while form and os.path.basename(form[0]) in PRIVILEGE_WRAPPERS:
-            form = form[1:]
-            while form and form[0].startswith("-"):
-                form = form[2:] if form[0] in PRIVILEGE_VALUED else form[1:]
-        if not form:
-            continue
+    for form in _forms(words):
         name = os.path.basename(form[0])
         if name == "git" and _git_subcommand(form) == "commit":
             return True

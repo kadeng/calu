@@ -230,3 +230,65 @@ async def test_a_gitattributes_entry_cannot_hide_a_files_content_from_the_patch(
     after = await snapshots.take()
     change = await snapshots.changes(before, after)
     assert "+evil = 1" in change.patch and not change.cut
+
+
+async def test_a_deleted_big_or_binary_file_is_reported_but_not_shown(tmp_path: Path):
+    """The limits hold for the content a deleted file had, and the set says it is not whole."""
+    snapshots = store(tmp_path, max_file_bytes=100)
+    project = snapshots.workspace
+    (project / "sub").mkdir()
+    (project / "sub" / "a b\tc.bin").write_bytes(b"\x00\x01\n" * 10)
+    (project / "big.txt").write_text("x" * 101, encoding="utf-8")
+    (project / "big.dat").write_bytes(b"\x00" * 101)
+    (project / "limit.txt").write_text("y" * 100, encoding="utf-8")
+    (project / "empty.txt").touch()
+    # Its first bytes are text; read at a wrong offset it would look binary, or the next one not.
+    (project / "z.txt").write_text("last\n", encoding="utf-8")
+    await snapshots.prepare()
+    before = await snapshots.take()
+    for path in [p for p in project.rglob("*") if p.is_file()]:
+        path.unlink()
+    change = await snapshots.changes(before, await snapshots.take())
+    assert {(c.status, c.path, c.size, c.binary) for c in change.changes} == {
+        ("deleted", "sub/a b\tc.bin", 30, True),
+        ("deleted", "big.txt", 101, False),
+        # Its content is not read, so it is not called binary.
+        ("deleted", "big.dat", 101, False),
+        ("deleted", "limit.txt", 100, False),
+        ("deleted", "empty.txt", 0, False),
+        ("deleted", "z.txt", 5, False),
+    }
+    assert "-" + "y" * 100 in change.patch and "-last" in change.patch
+    assert "empty.txt" in change.patch
+    assert "big." not in change.patch and ".bin" not in change.patch
+    assert "\0" not in change.patch and change.cut
+
+
+async def test_a_deleted_small_text_file_leaves_the_patch_whole(tmp_path: Path):
+    snapshots = store(tmp_path)
+    (snapshots.workspace / "a.txt").write_text("one\n", encoding="utf-8")
+    await snapshots.prepare()
+    before = await snapshots.take()
+    (snapshots.workspace / "a.txt").unlink()
+    change = await snapshots.changes(before, await snapshots.take())
+    assert "-one" in change.patch and not change.cut
+
+
+@pytest.mark.parametrize("encoding", ["latin-1", "utf-8"])
+async def test_a_revert_restores_the_exact_bytes_of_a_text_file(tmp_path: Path, encoding: str):
+    """A text file need not be UTF-8; each kind of change to it is undone byte for byte."""
+    snapshots = store(tmp_path)
+    project = snapshots.workspace
+    deleted, changed = "caf\xe9\r\n".encode(encoding), "gr\xfcn\nx\n".encode(encoding)
+    (project / "deleted.txt").write_bytes(deleted)
+    (project / "changed.txt").write_bytes(changed)
+    await snapshots.prepare()
+    before = await snapshots.take()
+    (project / "deleted.txt").unlink()
+    (project / "changed.txt").write_bytes("gr\xfcn\n\xfc\n".encode(encoding))
+    (project / "added.txt").write_bytes("th\xe9\n".encode(encoding))
+    after = await snapshots.take()
+    assert await snapshots.revert(before, after) is True
+    assert (project / "deleted.txt").read_bytes() == deleted
+    assert (project / "changed.txt").read_bytes() == changed
+    assert not (project / "added.txt").exists()
