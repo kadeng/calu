@@ -10,7 +10,9 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -127,6 +129,53 @@ def test_calu_hook_imports_only_stdlib() -> None:
     subprocess.run([sys.executable, "-c", code], check=True)
     elapsed_ms = (time.perf_counter() - t0) * 1000
     assert elapsed_ms < 2000
+
+
+def test_sessions_that_start_at_the_same_moment_find_the_directory_whole(tmp_path: Path) -> None:
+    """All sessions of a user share the directory. One that starts used to delete the links and
+    make them again: another one found the skill missing and failed to start, and a running
+    `agy` could find no login (seen with four starts at once, 2026-12-24).
+
+    One link points to an earlier calu each round, so that it really has to be replaced.
+    """
+    home, target = tmp_path / "home", tmp_path / "state"
+    login = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    login.parent.mkdir(parents=True)
+    login.write_text("a login", encoding="utf-8")
+    earlier = tmp_path / "earlier"
+    earlier.mkdir()
+    gemini_dir.prepare_gemini_dir(target, hook_command="hook", home=home)
+    skill = target / "config" / "skills" / "honest-code"
+    links = [target / "antigravity-cli" / name for name in gemini_dir.TOKEN_FILES]
+    stop, missing = threading.Event(), set[str]()
+
+    def watch() -> None:
+        """Play a running `agy`, which opens the files whenever it likes."""
+        while not stop.is_set():
+            missing.update(link.name for link in (skill, *links) if not link.exists())
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        with ThreadPoolExecutor(8) as pool:
+            for _ in range(40):
+                renewed = skill.with_name("new")
+                renewed.symlink_to(earlier)
+                renewed.replace(skill)
+                starts = [
+                    pool.submit(
+                        gemini_dir.prepare_gemini_dir, target, hook_command="hook", home=home
+                    )
+                    for _ in range(8)
+                ]
+                assert [start.result() for start in starts] == [target] * 8
+    finally:
+        stop.set()
+        watcher.join()
+    assert missing == set()
+    assert skill.readlink() != earlier and (skill / "SKILL.md").is_file()
+    left = [path.name for path in target.rglob("*.tmp")]
+    assert left == []
 
 
 def test_prepare_gemini_dir_sets_strict_hooks_token_and_skill(tmp_path: Path) -> None:

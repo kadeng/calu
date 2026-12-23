@@ -111,15 +111,22 @@ def _link(link: Path, target: Path) -> None:
     `agy` renews a login by writing a new file and renaming it. That replaces the link by a
     file, and the renewed login must not be thrown away for the older one.
 
+    Several sessions share the directory and can start at the same moment, and a running `agy`
+    reads it. So a link that is right is left alone, and another one is replaced in one step:
+    nobody finds the name missing.
+
     Args:
         link: Where the link goes.
         target: What it points to.
     """
-    if link.exists() and not link.is_symlink():
-        if link.stat().st_mtime > target.stat().st_mtime:
+    if link.is_symlink():
+        if link.readlink() == target:
             return
-    link.unlink(missing_ok=True)
-    link.symlink_to(target)
+    elif link.exists() and link.stat().st_mtime > target.stat().st_mtime:
+        return
+    new = link.with_name(f".{link.name}.{secrets.token_hex(6)}.tmp")
+    new.symlink_to(target)
+    new.replace(link)
 
 
 def prepare_gemini_dir(
