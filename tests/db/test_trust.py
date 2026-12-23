@@ -17,6 +17,7 @@ with the source of its trust (user > review > check). These tests check five thi
 import hashlib
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -31,6 +32,7 @@ from calu.honesty import Baseline, GitCommit, find_baseline
 from calu.paths import INSIDE_SESSION_ENV
 from calu.setup import setup
 from calu.store import DatabaseSessionStore, SessionIdentity, trust
+from calu.store.open_honesty import OpenItem
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -811,5 +813,37 @@ async def test_the_certifying_commands_do_not_run_inside_a_session(
     try:
         assert await trust.trusted_commits(Db(conn)) == []
         assert await trust.trusted_files(Db(conn)) == []
+    finally:
+        await conn.close()
+
+
+async def test_the_open_items_of_a_checkout_are_kept_for_the_next_session(db_url: str) -> None:
+    """Migration 0020: a session stores open marks and units to judge again with the user login
+    and deletes the settled ones. Another checkout's rows stay out of it."""
+    conn = await connect(await user_login(db_url))
+    try:
+        store = DatabaseSessionStore(Db(conn))
+        mark = OpenItem("a.py", "f", 'says "x"\x00 only', "a checker", "2026-12-24T10:00:00+00:00")
+        unit = OpenItem("b.py", "g", cause="a.py:f", before="def f()", after="def f(x)")
+        with pytest.raises(RuntimeError):
+            await store.change_open_honesty("box:/w", [mark], [])
+        await store.start(IDENTITY)
+        rows = await store.change_open_honesty("box:/w", [mark, unit], [])
+        assert rows == sorted(rows) and len(rows) == 2
+        await store.change_open_honesty("box:/other", [unit], [])
+        found = await store.open_honesty("box:/w")
+        assert list(found) == rows
+        assert found[rows[0]] == replace(mark, reason='says "x"␀ only'), "no NUL in the database"
+        assert found[rows[1]] == unit
+
+        # One call settles the mark and stores a new one. A row that is gone already, or that
+        # belongs to another checkout, is left alone.
+        (other,) = await store.open_honesty("box:/other")
+        later = replace(mark, reason="found again")
+        await store.change_open_honesty("box:/w", [later], [rows[0], other, 999_999])
+        assert list((await store.open_honesty("box:/w")).values()) == [unit, later]
+        assert list((await store.open_honesty("box:/other")).values()) == [unit]
+        assert await store.change_open_honesty("box:/w", [], [rows[1]]) == []
+        assert list((await store.open_honesty("box:/w")).values()) == [later]
     finally:
         await conn.close()

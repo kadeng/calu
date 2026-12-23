@@ -11,6 +11,7 @@ sends the honesty state to the clients (`_emit_honesty`, `announce_honesty`).
 """
 
 import json
+import socket
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
@@ -249,7 +250,8 @@ async def honesty_snapshot(
     a move of HEAD changed a settled content, emit `log` events, and start the task that
     sends back steps whose commit is certified now. Those of `_settled_snapshots`: it
     watches the files that commands wrote and may close marks. Emits `honesty.update` if
-    the overview was computed and differs from the one last sent.
+    the overview was computed and differs from the one last sent. Stores the open marks and
+    units to judge again where they changed (`_keep_open`).
 
     Args:
         session: The session.
@@ -269,6 +271,7 @@ async def honesty_snapshot(
         parts = await anyio.to_thread.run_sync(
             partial(_settled_snapshots, session), _take_written(session), checkouts
         )
+        await _keep_open(session)
     if checkouts is None or list(checkouts) == honesty_states._used_checkouts(session):
         labels = [label for part in parts for label in part.checkouts]
         overview = combine_snapshots(parts, labels)
@@ -621,6 +624,7 @@ async def _refresh_trust(session: Session) -> None:
         return
     session._trust_stale = False  # a change announced while this reads sets it again
     try:
+        await _take_over_open(session, states)
         baselines = {
             root: await find_baseline(
                 root, session.store.trusted_among, minimum=state.sufficient_trust
@@ -656,6 +660,92 @@ async def _refresh_trust(session: Session) -> None:
         await _log_withdrawn(session, lost)
     if _waits_for_a_commit(session):
         events._spawn(session, partial(_send_back_certified, session))
+
+
+def _checkout_name(root: Path) -> str:
+    """Name a checkout for the table `open_honesty`.
+
+    Args:
+        root: The checkout's root directory.
+
+    Returns:
+        "<host name>:<root directory>".
+    """
+    return f"{socket.gethostname()}:{root}"
+
+
+async def _take_over_open(session: Session, states: Mapping[Path, HonestyState]) -> None:
+    """Give new honesty states the open marks and units that earlier sessions left there.
+
+    Side effects: reads the database once for each state that has not been given them yet,
+    changes these states (`HonestyState.take_over`) and says in a `log` event how many there
+    are.
+
+    Args:
+        session: The session.
+        states: The states by the root of their checkout.
+
+    Raises:
+        Exception: Whatever the store raised. The caller leaves the states without a baseline
+            then, so that no state is clean while the stored items are not known.
+    """
+    for root, state in states.items():
+        if state.stored_open is not None:
+            continue
+        stored = await session.store.open_honesty(_checkout_name(root))
+        await anyio.to_thread.run_sync(state.take_over, stored)
+        if stored:
+            units = sum(1 for item in stored.values() if item.cause)
+            await events._emit_safely(
+                session,
+                Log(
+                    level="info",
+                    message=(
+                        f"honesty: {len(stored) - units} open mark(s) and {units} unit(s) to "
+                        f"judge again were left in {root} by an earlier session; they count here"
+                    ),
+                ),
+            )
+
+
+async def _keep_open(session: Session) -> None:
+    """Store which marks are open and which units have to be judged again, where it changed.
+
+    The next session in the checkout takes them over (`_take_over_open`). Whoever stores that
+    a content is verified, or certifies a commit, calls this first: if the process ends between
+    the two, the database knows too little trust and never too much.
+
+    Side effects: writes to the database if something changed. A failed write is reported and
+    tried again at the next call (`Recorder.attempt_value`).
+
+    Args:
+        session: The session. The caller holds `_honesty_lock`.
+    """
+    with session._states_guard:
+        states = dict(session._states)
+    for root, state in states.items():
+        if state.stored_open is None:
+            continue
+        now = await anyio.to_thread.run_sync(state.open_items)
+        held = {own_id: item for own_id, (_row, item) in state.stored_open.items()}
+        added = {own_id: item for own_id, item in now.items() if held.get(own_id) != item}
+        settled = [own_id for own_id in held if own_id not in now or own_id in added]
+        if not added and not settled:
+            continue
+        rows = await session.recorder.attempt_value(
+            "storing the open honesty marks",
+            session.store.change_open_honesty(
+                _checkout_name(root),
+                list(added.values()),
+                [state.stored_open[own_id][0] for own_id in settled],
+            ),
+        )
+        if rows is None:
+            continue
+        for own_id in settled:
+            del state.stored_open[own_id]
+        for row, (own_id, item) in zip(rows, added.items(), strict=True):
+            state.stored_open[own_id] = (row, item)
 
 
 async def _settle_moves(
@@ -1293,6 +1383,7 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
                     "withdrawing the stored trust of a file content",
                     session.store.distrust_file(sha256, CERTIFIER),
                 )
+            await _keep_open(session)
             for sha256, path in store:
                 await session.recorder.attempt(
                     "storing a verified file content",

@@ -1231,6 +1231,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                 "withdrawing the stored trust of a file content",
                 session.store.distrust_file(sha256, REVIEW_CERTIFIER),
             )
+        await honesty_gate._keep_open(session)
         for sha256, path in store:
             await session.recorder.attempt(
                 "storing a verified file content",

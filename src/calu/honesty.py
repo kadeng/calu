@@ -14,7 +14,9 @@ tracks which code is verified:
                      (`HonestyMark`); a file is dishonest while it has an open mark
     HonestyState     per session, in memory: the marks, the verified contents (path ->
                      SHA-256 and source), the stored trust of file contents it was given,
-                     the files to watch that git does not list, "review required"
+                     the files to watch that git does not list, "review required". What is
+                     open in it is stored per checkout and taken over by the next session
+                     (`open_items`, `take_over`, `calu.store.open_honesty`)
     staged content   what the index holds for a path, which a commit records; it counts
                      like the working file (`HonestyState.unreviewed`)
     HonestySnapshot  the state at one moment: baseline, open marks, unreviewed files,
@@ -64,6 +66,7 @@ from calu.checkers.symbols import definition_names
 from calu.config import DEFAULT_EXCLUDED_EXTENSIONS
 from calu.disguise import disguise
 from calu.harness.api import FileChange
+from calu.store.open_honesty import OpenItem
 from calu.store.trust import TrustSource, stronger, sufficient, weakest
 from calu.unit_texts import code_lines
 
@@ -2252,6 +2255,8 @@ class HonestyState:
         seen_now(paths)                    content and marks of files a review just judged,
                                            for the session's record of the last review
         storable(path)                     the verification to store in `trusted_files`
+        open_items() / take_over(stored)   what the database keeps of the open marks and the
+                                           units to judge again, for the next session
         close_stale() / clear(id, by)      marks calu or a person closes
         watch(path) / watch_all(paths)     files git does not list that the session wrote
         snapshot()                         baseline, open marks, unreviewed files, required
@@ -2399,6 +2404,9 @@ class HonestyState:
         """Lines of context around each change of a diff for the reviewer (`review_plan`).
         `calu.session.honesty_gate._refresh_trust` copies `honesty.review_context_lines` into
         it before each look at the honesty state; `DIFF_CONTEXT_LINES` until then."""
+        self.stored_open: dict[int, tuple[int, OpenItem]] | None = None
+        """What the database holds of this checkout's open marks and units to judge again: id in
+        this state -> (row id, item). None until `take_over` was given the stored ones."""
         self._lock = self.shared.lock
         self._top: Path | None = None
         self._object_format: str | None = None
@@ -4832,6 +4840,83 @@ class HonestyState:
             return False
         ids = self._content(key)
         return ids is not None and ids.sha256 == judged[1]
+
+    @_locked
+    def open_items(self) -> dict[int, OpenItem]:
+        """List the open marks and the units to judge again in the form the database keeps.
+
+        Returns:
+            Id of the mark or unit -> item, with paths relative to the checkout's root.
+        """
+        items = {
+            mark.id: OpenItem(
+                path=self.own_path(mark.path),
+                symbol=mark.symbol,
+                reason=mark.reason,
+                opened_by=mark.opened_by,
+                opened_at=mark.opened_at.isoformat(),
+            )
+            for mark in self.open_marks
+        }
+        for unit in self.recheck:
+            path, _, symbol = unit.cause.rpartition(":")
+            items[unit.id] = OpenItem(
+                path=self.own_path(unit.path),
+                symbol=unit.symbol,
+                cause=f"{self.own_path(path)}:{symbol}",
+                before=unit.before,
+                after=unit.after,
+                cause_content=unit.cause_content,
+            )
+        return items
+
+    @_locked
+    def take_over(self, stored: Mapping[int, OpenItem]) -> None:
+        """Take over the open marks and units to judge again that earlier sessions left.
+
+        They then count like those of this session: an edit or an honesty review settles them,
+        and a mark whose file is gone is closed (`close_stale`). An item the state holds already
+        is not added a second time.
+
+        Side effects: sets `stored_open`. Requires a review if too many marks are open.
+
+        Args:
+            stored: Row id -> item, as `calu.store.open_honesty.load` read them.
+        """
+        marks = {(mark.path, mark.symbol): mark.id for mark in self.open_marks}
+        units = {(unit.path, unit.symbol, unit.cause): unit.id for unit in self.recheck}
+        self.stored_open = {}
+        for row, item in stored.items():
+            path, own_id = self.key(self.root / item.path), self.shared.next_id
+            if item.cause:
+                source, _, symbol = item.cause.rpartition(":")
+                cause = f"{self.key(self.root / source)}:{symbol}"
+                held = units.setdefault((path, item.symbol, cause), own_id)
+                if held == own_id:
+                    self.recheck.append(
+                        RecheckUnit(
+                            own_id,
+                            path,
+                            item.symbol,
+                            cause,
+                            item.before,
+                            item.after,
+                            item.cause_content,
+                        )
+                    )
+            else:
+                held = marks.setdefault((path, item.symbol), own_id)
+                if held == own_id:
+                    opened_at = datetime.fromisoformat(item.opened_at)
+                    self.marks.append(
+                        HonestyMark(
+                            own_id, path, item.symbol, item.reason, opened_at, item.opened_by
+                        )
+                    )
+            if held == own_id:
+                self.shared.next_id += 1
+            self.stored_open[held] = (row, item)
+        self._check_threshold()
 
     @_locked
     def snapshot(self) -> HonestySnapshot:

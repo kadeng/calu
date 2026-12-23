@@ -9,7 +9,7 @@ operator's `calu_resolve_escalation`.
 """
 
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +23,7 @@ from calu.protocol.messages import (
     SessionSummary,
     State,
 )
+from calu.store.open_honesty import OpenItem
 from calu.store.session import (
     SESSION_ENDED_NOTE,
     CheckerRun,
@@ -119,6 +120,8 @@ class MemorySessionStore:
     fill it to stand for a certification made elsewhere."""
     trusted_files: dict[str, TrustedFile] = field(default_factory=dict)
     """The trusted file contents by SHA-256, as `trust_file` recorded them."""
+    open_items: dict[int, tuple[str, OpenItem]] = field(default_factory=dict)
+    """Row id -> (checkout, item), as `change_open_honesty` stored them."""
     _ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
     async def start(self, identity: SessionIdentity) -> str:
@@ -707,6 +710,38 @@ class MemorySessionStore:
             content_sha256, path, datetime.now(UTC), by, method, note
         )
         return True
+
+    async def open_honesty(self, checkout: str) -> dict[int, OpenItem]:
+        """Read what a checkout still has to settle (see `SessionStore.open_honesty`).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+
+        Returns:
+            Row id -> item, oldest first.
+        """
+        return {row: item for row, (where, item) in self.open_items.items() if where == checkout}
+
+    async def change_open_honesty(
+        self, checkout: str, added: Sequence[OpenItem], settled: Collection[int]
+    ) -> list[int]:
+        """Store new open items and delete the settled ones (see the protocol).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            added: The items to store.
+            settled: The row ids to delete.
+
+        Returns:
+            The row ids of `added`, in their order.
+        """
+        for row in settled:
+            self.open_items.pop(row, None)
+        rows = [next(self._ids) for _item in added]
+        self.open_items.update(
+            (row, (checkout, item)) for row, item in zip(rows, added, strict=True)
+        )
+        return rows
 
     async def distrust_file(self, content_sha256: str, by: str) -> bool:
         """Withdraw a stored file content (see `SessionStore.distrust_file`).

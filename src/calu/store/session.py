@@ -32,7 +32,7 @@ interrupted, or nobody answered in time.
 import hashlib
 import json
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -51,7 +51,8 @@ from calu.protocol.messages import (
     State,
     StoredStep,
 )
-from calu.store import lineage, trust
+from calu.store import lineage, open_honesty, trust
+from calu.store.open_honesty import OpenItem
 from calu.store.trust import TrustSource
 
 EscalationState = Literal["open", "allowed", "denied", "answered", "cancelled"]
@@ -794,6 +795,32 @@ class SessionStore(Protocol):
         Returns:
             True if the hash was recorded or its record was strengthened; False if a record
             of the same or a stronger source exists.
+        """
+        ...
+
+    async def open_honesty(self, checkout: str) -> dict[int, OpenItem]:
+        """Read the open marks and units to judge again that sessions left in a checkout.
+
+        Args:
+            checkout: "<host name>:<root directory>".
+
+        Returns:
+            Row id -> item, oldest first.
+        """
+        ...
+
+    async def change_open_honesty(
+        self, checkout: str, added: Sequence[OpenItem], settled: Collection[int]
+    ) -> list[int]:
+        """Store new open items of a checkout and delete the settled ones.
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            added: The items to store.
+            settled: The row ids to delete.
+
+        Returns:
+            The row ids of `added`, in their order.
         """
         ...
 
@@ -2114,6 +2141,41 @@ class DatabaseSessionStore:
         """
         self._require_session()
         return await trust.distrust_file(self._db, content_sha256, by)
+
+    async def open_honesty(self, checkout: str) -> dict[int, OpenItem]:
+        """Read what a checkout still has to settle (see `SessionStore.open_honesty`).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+
+        Returns:
+            Row id -> item, oldest first.
+
+        Raises:
+            TypeError: If a newer calu stored a field this version does not know.
+            psycopg.Error: On database errors.
+        """
+        return await open_honesty.load(self._db, checkout)
+
+    async def change_open_honesty(
+        self, checkout: str, added: Sequence[OpenItem], settled: Collection[int]
+    ) -> list[int]:
+        """Store new open items and delete the settled ones (see the protocol).
+
+        Args:
+            checkout: "<host name>:<root directory>".
+            added: The items to store.
+            settled: The row ids to delete.
+
+        Returns:
+            The row ids of `added`, in their order.
+
+        Raises:
+            psycopg.Error: On database errors.
+            RuntimeError: If `start` has not run.
+        """
+        session_id = self._require_session()
+        return await open_honesty.change(self._db, checkout, added, settled, session_id)
 
     # ------------------------------------------------------------------ helpers
 

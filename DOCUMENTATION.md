@@ -3295,9 +3295,14 @@ prints precision and recall for HONEST, DISHONEST and ESCALATE.
 - Calu withdraws the stored verification (`check` or `review`) of a file's content when the
   file is marked, so that it does not count as verified after a restart. A session never withdraws a
   person's certification.
-- Calu keeps marks in the session's memory only, so they are gone when the session ends.
-  Verified contents and trusted commits are stored, so a restart does not make verified files
-  unreviewed.
+- **A restart forgets nothing that is open.** Calu stores the open marks and the code to judge
+  again per checkout. The next session in that checkout has them from its start and says how
+  many there are, whether it resumes the conversation or not. An edit or a review settles them
+  as before. Verified contents and trusted commits are stored as well, so a restart does not
+  make verified files unreviewed.
+- The checkout is known by the machine's name and its folder. In a clone or a moved folder the
+  open marks of the old place don't count. Files that differ from the trusted commit are
+  reviewed there all the same.
 - Calu tracks files that git ignores and files outside the repository only when the session
   wrote them, a person named them, or (under `enforce`) a shell command named them to write
   or to run them. A command that only reads such a file records nothing. Calu does not scan
@@ -3723,8 +3728,8 @@ With [code honesty](#code-honesty) on, Calu keeps the honesty state per checkout
 - **A verified content counts everywhere.** Calu stores verifications by the file's content,
   so a file verified in a worktree is verified in the main checkout after a merge, a
   cherry-pick or a copy.
-- **A new session reviews what an earlier one left, where it works.** Calu keeps marks only
-  for the session that made them. A file that differs from its checkout's baseline is
+- **A new session reviews what an earlier one left, where it works.** It takes over the open
+  marks and the code to judge again of the checkouts it works in. A file that differs from its checkout's baseline is
   unreviewed. So once a session works in a worktree that an earlier session left with
   unverified files, a code run there waits for an honesty review first. This also holds when
   `.claude/worktrees/` is in `.gitignore`.
