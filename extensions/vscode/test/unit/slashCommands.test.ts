@@ -1,9 +1,10 @@
 // Slash commands of the composer: the table, the completion list, and what a submitted command does.
 import { describe, expect, it } from 'vitest';
 import { parseWebviewMessage } from '../../src/shared/messages';
-import { CALU_COMMANDS, CLAUDE_COMMANDS, allCommands, completions, resolveSlash, rulesNotice } from '../../src/shared/slashCommands';
-import { CLAUDE_AGENT } from '../../src/shared/viewState';
+import { CALU_COMMANDS, CLAUDE_COMMANDS, allCommands, completions, presentValues, resolveSlash, rulesNotice } from '../../src/shared/slashCommands';
+import { CLAUDE_AGENT, applyEvents, initialViewState, type ViewState } from '../../src/shared/viewState';
 import { renderMarkdownHtml } from '../../webview/markdown';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 const table = allCommands();
 
@@ -73,6 +74,105 @@ describe('completions', () => {
     expect(completions('/sett', table)[0]).toMatchObject({ insert: '/settings', submit: true });
     expect(completions('/compact keep the plan', table)).toEqual([]);
     expect(completions('/compact ', table)).toEqual([]);
+  });
+});
+
+/**
+ * Build the state of an attached session with an enforcing honesty mode and a strict level.
+ *
+ * @param level The switches of the supervision level.
+ * @returns The state.
+ */
+function supervised(level: Record<string, boolean> = { edits: true, commands: true }): ViewState {
+  const start = initialViewState();
+  return applyEvents({ ...start, bridge: { ...start.bridge, status: 'running' }, link: { ...start.link, status: 'attached' }, sessions: { ...start.sessions, attachedId: 's1' } }, [
+    { method: 'honesty.update', params: { mode: 'enforce', marks: [{ id: 1, path: 'a.py', reason: 'r' }] } },
+    { method: 'auto_escalate.changed', params: { settings: level } },
+    { method: 'permission_mode.changed', params: { mode: 'auto' } },
+  ]);
+}
+
+describe('the value in force in the lists of values', () => {
+  /** The labels of a command's values, with the state's values in force. */
+  const labels = (text: string, state: ViewState): string[] => completions(text, table, presentValues(state)).map((c) => c.label);
+
+  it('comes first and is marked, so Enter at once changes nothing', () => {
+    const state = supervised();
+    expect(labels('/honesty ', state)).toEqual(['enforce (now)', 'off', 'track', 'enforce-commit']);
+    expect(labels('/level ', state)).toEqual(['writes (now)', 'unchecked', 'checkers', 'edits', 'everything']);
+    expect(labels('/mode ', state)).toEqual(['auto (now)', 'default', 'acceptEdits']);
+    expect(completions('/honesty ', table, presentValues(state))[0]).toMatchObject({ insert: '/honesty enforce', submit: true });
+    // The agent's own choices follow the same rule.
+    const running = { ...state, session: { ...state.session, model: 'sonnet', effort: 'high' } };
+    expect(labels('/model ', running)[0]).toBe('sonnet (now)');
+    expect(labels('/effort ', running)[0]).toBe('high (now)');
+    // The effort chosen for the next start of the conversation, as the footer shows it.
+    expect(presentValues({ ...running, conversation: { ...running.conversation, own: { 'claude.effort': 'low' } } }).effort).toBe('low');
+  });
+
+  it('is a row that does nothing if it cannot be chosen', () => {
+    const custom = supervised({ commands: true });
+    expect(labels('/level ', custom)).toEqual(['custom (now)', 'unchecked', 'checkers', 'edits', 'writes', 'everything']);
+    expect(completions('/level ', table, presentValues(custom))[0]).toMatchObject({ insert: '/level ', submit: false });
+    // Plan mode is entered by a tool call; no client can choose it.
+    expect(labels('/mode ', { ...custom, permissionMode: 'plan' })[0]).toBe('plan (now)');
+    expect(labels('/mode ', { ...custom, permissionMode: null })[0]).toBe('unknown (now)');
+  });
+
+  it('does not stand in the way of a typed value', () => {
+    const state = supervised();
+    expect(labels('/honesty o', state)[0]).toBe('off');
+    expect(labels('/level custom', supervised({ commands: true }))).toEqual([]);
+    // A value typed in full is the first row, also if a longer one starts with it.
+    expect(completions('/honesty enforce', table).map((c) => c.label)).toEqual(['enforce', 'enforce-commit']);
+  });
+});
+
+describe.skipIf(!BROWSER)('the lists of values in the chat', () => {
+  /** Types a text, presses the keys and returns the messages that change supervision. */
+  const PRESS = `
+    await import('./webview/main');
+    send({ type: 'reset', state: input });
+    await frame();
+    const box = document.querySelector('textarea');
+    const press = async (text, ...keys) => {
+      posted.length = 0;
+      box.value = text;
+      box.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      for (const key of keys) box.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      await frame();
+      return posted.filter((m) => /^set/.test(m.type));
+    };`;
+
+  it('keeps the value in force after Enter, Enter', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${PRESS}
+      return [
+        await press('/honesty', 'Enter', 'Enter'),
+        await press('/level', 'Enter', 'Enter'),
+        await press('/mode', 'Enter', 'Enter'),
+        await press('/honesty enforce', 'Enter'),
+      ];`,
+      supervised(),
+    );
+    expect(seen).toEqual([
+      [{ type: 'setHonestyMode', mode: 'enforce' }],
+      [{ type: 'setLevel', level: 'writes' }],
+      [{ type: 'setPermissionMode', mode: 'auto' }],
+      [{ type: 'setHonestyMode', mode: 'enforce' }],
+    ]);
+  });
+
+  it('starts at the value in force also after the arrow keys chose the command', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${PRESS}
+      const names = () => [...document.querySelectorAll('.completion-label')].map((e) => e.textContent);
+      await press('/');
+      const down = Array(names().indexOf('/level')).fill('ArrowDown');
+      return [down.length > 0, await press('/', ...down, 'Enter', 'Enter')];`,
+      supervised(),
+    );
+    expect(seen).toEqual([true, [{ type: 'setLevel', level: 'writes' }]]);
   });
 });
 

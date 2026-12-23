@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { decisionKind } from '../../src/shared/chatModel';
 import { UNJUDGED, shownDecision } from '../../src/shared/decisions';
 import { historyEntries } from '../../src/shared/history';
-import { applyEvent, initialViewState, own } from '../../src/shared/viewState';
+import { applyEvent, checkerLabel, initialViewState, own } from '../../src/shared/viewState';
 
 describe('shownDecision', () => {
   it('names a PASS with judged false UNJUDGED, in any case', () => {
@@ -34,6 +34,13 @@ describe('a PASS that nobody judged in the chat', () => {
 
   it('is UNJUDGED live when check.result says judged false', () => {
     expect(own(check({ judged: false }).tools, 't1')?.check?.decision).toBe(UNJUDGED);
+  });
+
+  it('names no checker and offers no instructions of one, since none ran', () => {
+    const unjudged = own(check({ judged: false }).tools, 't1')!.check!;
+    expect([checkerLabel(unjudged.route, unjudged.decision), unjudged.checkerRoute]).toEqual(['No checker', '']);
+    const judged = own(check({}).tools, 't1')!.check!;
+    expect([checkerLabel(judged.route, judged.decision), judged.checkerRoute]).toEqual(['Edit checker', 'edit']);
   });
 
   it('stays PASS when check.result says nothing about it (an older server)', () => {

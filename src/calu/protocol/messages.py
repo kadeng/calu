@@ -1652,8 +1652,8 @@ class CheckResult(Event):
     judged: bool = True
     """False only with `decision` PASS, when the level without checkers
     (`auto_escalate.unchecked`) skipped the check that would otherwise have run: nobody judged
-    the step, and Claude Code's own approval let it run. Clients show "UNJUDGED" instead of
-    "PASS" then."""
+    the step, and the agent's own approval, if it has one, let it run. Clients show "UNJUDGED"
+    instead of "PASS" then."""
 
 
 UNJUDGED = "UNJUDGED"

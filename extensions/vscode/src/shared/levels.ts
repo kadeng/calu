@@ -19,7 +19,7 @@ export interface AutoEscalateFlags {
   edits: boolean;
   /** Every subagent's final result waits for a human. */
   subagents: boolean;
-  /** No checker runs: Claude Code decides by itself; calu's rules still apply. */
+  /** No checker runs: the agent's own approval decides, if it has one; calu's rules still apply. */
   unchecked: boolean;
 }
 
@@ -43,7 +43,7 @@ export const LEVELS: readonly Level[] = [
   {
     id: 'unchecked',
     name: 'Unchecked / Claude Code only',
-    description: "No checker runs: Claude Code decides by itself. calu's rules still ask you.",
+    description: "No checker runs: Claude Code decides by itself, and an agent without an approval of its own runs every step. calu's rules still ask you.",
     flags: { commands: false, edits: false, subagents: false, unchecked: true },
   },
   {

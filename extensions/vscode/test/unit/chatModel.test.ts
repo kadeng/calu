@@ -1,6 +1,8 @@
 // Pure helpers of the chat webview: texts, session dropdown, tabs, setup cards, usage, links, images.
 import { describe, expect, it } from 'vitest';
 import {
+  STARTING_CARD,
+  STOPPED_CARD,
   buildFileIndex,
   checkImage,
   decisionKind,
@@ -21,6 +23,7 @@ import {
   shortDirectory,
   showsErrorChip,
   splitByFiles,
+  stoppedMessage,
   tabList,
   toolHead,
   turnCost,
@@ -30,6 +33,7 @@ import {
 } from '../../src/shared/chatModel';
 import { MAX_IMAGES } from '../../src/shared/messages';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /**
  * Build a state from events.
@@ -244,6 +248,67 @@ describe('setup cards', () => {
 
   it('is empty once a session is attached and nothing is missing', () => {
     expect(setupCards(stateOf(running, attached))).toEqual([]);
+  });
+
+  it('offers to resume the conversation of a stopped session, or to start a new one', () => {
+    const stopped = stateOf(running, attached, { method: 'session.state', params: { state: 'stopped' } });
+    expect(setupCards(stopped)).toMatchObject([
+      {
+        id: STOPPED_CARD,
+        level: 'info',
+        message: 'This session is stopped and takes no message. Resume its conversation, or start a new session.',
+        primary: { label: 'Resume the conversation', message: { type: 'startConversation' } },
+        secondary: [{ label: 'New session', message: { type: 'newSession' } }],
+        compact: false,
+      },
+    ]);
+    // It ended before its conversation began: there is nothing to resume.
+    const early = stateOf(running, { method: 'ui.attached', params: { session_id: 's', snapshot: { state: 'failed' }, events: [] } });
+    expect(setupCards(early)).toMatchObject([
+      { id: STOPPED_CARD, message: 'This session ended with an error and takes no message. Start a new session.', primary: { label: 'New session', message: { type: 'newSession' } }, secondary: [] },
+    ]);
+  });
+
+  it('leaves the stopped session out while a new one is on its way, and once one runs', () => {
+    const stopped: ViewEvent = { method: 'session.state', params: { state: 'stopped' } };
+    const asked = stateOf(running, attached, stopped, { method: 'ui.starting', params: { title: 'Resuming the conversation', slow: false } });
+    expect(setupCards(asked).map((c) => c.id)).toEqual([STARTING_CARD]);
+    for (const state of ['starting', 'idle', 'running', 'escalated']) {
+      expect(setupCards(stateOf(running, attached, stopped, { method: 'session.state', params: { state } })), state).toEqual([]);
+    }
+    // Not attached any more: the cards of that case say what to do.
+    expect(stoppedMessage(stateOf(running, attached, stopped, { method: 'ui.detached', params: {} }))).toBe('');
+  });
+});
+
+describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
+  it('keeps a message it cannot send, says why, and still takes the commands', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `await import('./webview/main');
+      send({ type: 'reset', state: input });
+      await frame();
+      const box = document.querySelector('textarea');
+      const enter = async (text) => {
+        posted.length = 0;
+        box.value = text;
+        box.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        await frame();
+        return [posted.filter((m) => m.type !== 'ready'), box.value, document.querySelector('.hint').textContent];
+      };
+      const out = [box.disabled, box.placeholder, await enter('go on'), await enter('/start')];
+      document.querySelector('[data-testid="hint-action-session-stopped"]').click();
+      return [...out, posted.at(-1)];`,
+      stateOf(running, attached, { method: 'session.state', params: { state: 'stopped' } }),
+    );
+    const why = 'This session is stopped and takes no message. Resume its conversation, or start a new session.';
+    expect(seen).toEqual([
+      false,
+      why,
+      [[], 'go on', why],
+      [[{ type: 'startConversation' }], '', expect.any(String)],
+      { type: 'startConversation' },
+    ]);
   });
 });
 

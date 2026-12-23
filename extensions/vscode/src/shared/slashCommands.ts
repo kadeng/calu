@@ -13,9 +13,9 @@
  * not in the table is sent as chat text too (a custom command of the project).
  */
 
-import { LEVELS, LEVEL_IDS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, type LevelId, type PermissionModeId } from './levels';
+import { LEVELS, LEVEL_IDS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, levelOf, type LevelId, type PermissionModeId } from './levels';
 import { CLAUDE_EFFORTS, CLAUDE_MODELS, HONESTY_MODES, isConversationId, type ClaudeEffort, type HonestyMode, type WebviewMessage } from './messages';
-import { CLAUDE_AGENT, type AgentView } from './viewState';
+import { CLAUDE_AGENT, type AgentView, type ViewState } from './viewState';
 
 /** One slash command. */
 export interface SlashCommand {
@@ -148,9 +148,29 @@ export function allCommands(agent: AgentView = CLAUDE_AGENT, reported: readonly 
   return table.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Return the values in force of the commands that choose one: what "/model", "/effort",
+ * "/level", "/mode" and "/honesty" would change.
+ *
+ * @param view The chat's state.
+ * @returns The value per command name. The model is the session's; the effort is the one the
+ *   conversation chose for its next start, else the one it runs with. A value can be one that
+ *   its command does not offer: the level "custom", a permission mode that only a tool call
+ *   enters, or "unknown" for a mode the session did not report.
+ */
+export function presentValues(view: Pick<ViewState, 'session' | 'conversation' | 'autoEscalate' | 'permissionMode' | 'honesty'>): Record<'model' | 'effort' | 'level' | 'mode' | 'honesty', string> {
+  return {
+    model: view.session.model ?? 'default',
+    effort: view.conversation.own[`${view.session.agent.harness}.effort`] ?? view.session.effort ?? 'default',
+    level: levelOf(view.autoEscalate),
+    mode: view.permissionMode ?? 'unknown',
+    honesty: view.honesty?.mode || 'off',
+  };
+}
+
 /** One row of the completion list. */
 export interface Completion {
-  /** Shown text, e.g. "/model" or "sonnet". */
+  /** Shown text, e.g. "/model", "sonnet" or, for the value in force, "sonnet (now)". */
   label: string;
   description: string;
   /** "claude", "calu" or "value" (an argument value). */
@@ -162,22 +182,30 @@ export interface Completion {
 }
 
 /**
- * Compute the completion list for the composer text.
+ * Compute the completion list for the composer text. The view selects the first row, so the
+ * first row is what Enter does.
  *
  * @param text The whole composer text.
  * @param commands The command table (`allCommands()`).
- * @returns Empty unless the text is one line that starts with "/". For "/<part>": the commands
- *   whose name starts with `part`, then those that contain it. For "/<name> <part>" of a command
- *   with values: its values, filtered the same way. A command with values inserts "/name " and
- *   is not submitted; other rows are submitted on Enter.
+ * @param present The value in force by command name (`presentValues()`); without an entry, no
+ *   value of the command is marked.
+ * @returns Empty unless the text is one line that starts with "/". For "/<part>": the command
+ *   named `part`, those whose name starts with it, then those that contain it. For
+ *   "/<name> <part>" of a command with values: its values, filtered the same way. Among values
+ *   that match equally well the one in force comes first, and its label ends with " (now)": Enter
+ *   on "/<name> " changes nothing. If the command does not offer the value in force, "/<name> "
+ *   starts with a row for it that does nothing. A command with values inserts "/name " and is not
+ *   submitted; other rows are submitted on Enter.
  */
-export function completions(text: string, commands: readonly SlashCommand[]): Completion[] {
+export function completions(text: string, commands: readonly SlashCommand[], present: Readonly<Record<string, string>> = {}): Completion[] {
   if (!text.startsWith('/') || text.includes('\n')) return [];
   const m = /^\/(\S*)(?:\s+(\S*))?$/.exec(text);
   if (!m) return [];
   const rank = <T>(items: readonly T[], key: (item: T) => string, part: string): T[] => {
     const p = part.toLowerCase();
-    return [...items.filter((i) => key(i).toLowerCase().startsWith(p)), ...items.filter((i) => !key(i).toLowerCase().startsWith(p) && key(i).toLowerCase().includes(p))];
+    // 0: the name itself, 1: it starts with the text, 2: it contains it. The sort keeps the order of equals.
+    const distance = (i: T): number => (key(i).toLowerCase() === p ? 0 : key(i).toLowerCase().startsWith(p) ? 1 : 2);
+    return items.filter((i) => key(i).toLowerCase().includes(p)).sort((a, b) => distance(a) - distance(b));
   };
   if (m[2] === undefined) {
     return rank(commands, (c) => c.name, m[1]).map((c) => ({
@@ -191,13 +219,17 @@ export function completions(text: string, commands: readonly SlashCommand[]): Co
   }
   const cmd = commands.find((c) => c.name === m[1]);
   if (!cmd || cmd.values.length === 0) return [];
-  return rank(cmd.values, (v) => v.value, m[2]).map((v) => ({
-    label: v.value,
+  const now = Object.hasOwn(present, cmd.name) ? present[cmd.name] : undefined;
+  const values = [...cmd.values.filter((v) => v.value === now), ...cmd.values.filter((v) => v.value !== now)];
+  const rows = rank(values, (v) => v.value, m[2]).map((v) => ({
+    label: v.value === now ? `${v.value} (now)` : v.value,
     description: v.description,
     kind: 'value' as const,
     insert: `/${cmd.name} ${v.value}`,
     submit: true,
   }));
+  if (now === undefined || m[2] !== '' || values[0].value === now) return rows;
+  return [{ label: `${now} (now)`, description: 'Stays unless you choose another entry', kind: 'value', insert: `/${cmd.name} `, submit: false }, ...rows];
 }
 
 /** Parts of the view a command opens. */

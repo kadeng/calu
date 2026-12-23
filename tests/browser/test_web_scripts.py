@@ -46,14 +46,19 @@ class Live:
         self.socket: Any = None
         self.connections = 0
         self.received: list[dict[str, Any]] = []
+        self.snapshot: dict[str, Any] = {
+            "state": "running",
+            "agents": [],
+            "escalations": [],
+            "auto_escalate": {},
+        }
 
     def connected(self, socket: Any) -> None:
-        """Take a connection of the page and attach it to a running session."""
+        """Take a connection of the page and attach it to the session of `snapshot`."""
         self.socket = socket
         self.connections += 1
         socket.on_message(lambda text: self.received.append(json.loads(text)))
-        snapshot = {"state": "running", "agents": [], "escalations": [], "auto_escalate": {}}
-        socket.send(json.dumps({"type": "snapshot", "snapshot": snapshot}))
+        socket.send(json.dumps({"type": "snapshot", "snapshot": self.snapshot}))
 
     def event(self, method: str, **params: Any) -> None:
         """Send one event of the session to the page."""
@@ -267,6 +272,55 @@ async def test_only_a_wait_for_a_decision_is_shown_as_held(
     ]
 
 
+async def test_the_live_view_says_that_nothing_is_enforced_without_checkers(
+    page: Any, base: str, live: Live
+) -> None:
+    """At the level Unchecked the page showed "Code honesty (enforce)" and named a checker."""
+    live.snapshot |= {
+        "auto_escalate": {"unchecked": True},
+        "honesty": {"mode": "enforce", "clean": False, "unreviewed_count": 1},
+        "capabilities": {"own_approval": False},
+    }
+    await attached(page, base)
+    assert await page.text_content("#honesty h3") == (
+        "Code honesty (enforce, not enforced (Unchecked)): not clean"
+    )
+    assert "the agent has no approval of its own" in await page.inner_text("#level-note")
+    live.event(
+        "check.result",
+        route="command",
+        decision="PASS",
+        judged=False,
+        step_summary="ran the tests",
+        reason="No checker ran.",
+    )
+    await page.wait_for_selector("#stream .check")
+    assert await page.text_content("#stream .check") == (
+        "UNJUDGED command step: ran the tests No checker ran."
+    )
+    # Another level, chosen in any client: the mode is enforced again.
+    live.event("auto_escalate.changed", settings={"edits": True})
+    await page.wait_for_function("document.getElementById('level-note').hidden")
+    assert await page.text_content("#honesty h3") == "Code honesty (enforce): not clean"
+    live.event("check.result", route="command", decision="PASS", step_summary="listed files")
+    await page.wait_for_function("document.querySelectorAll('#stream .check').length === 2")
+    assert "command checker: listed files" in await page.inner_text("#stream")
+
+
+async def test_the_live_view_of_claude_code_names_its_own_decision(
+    page: Any, base: str, live: Live
+) -> None:
+    """Claude Code judges a call itself; a mode that only records is not called unenforced."""
+    live.snapshot |= {
+        "auto_escalate": {"unchecked": True},
+        "honesty": {"mode": "track", "clean": True},
+        "capabilities": {"own_approval": True},
+    }
+    await attached(page, base)
+    assert "the agent decides by itself" in await page.inner_text("#level-note")
+    assert await page.text_content("#honesty h3") == "Code honesty (track): clean"
+
+
 async def test_an_empty_text_has_no_lines_in_a_diff(page: Any, base: str, live: Live) -> None:
     """A new file removes nothing and an emptied one adds nothing, with and without a newline
     at the end; a file that only loses its final newline still shows a change."""
@@ -351,3 +405,61 @@ async def test_a_numbered_list_keeps_its_numbers_across_blank_lines_and_code(
         ["OL", 3, 2],
         ["UL", None, 1],
     ]
+
+
+async def test_start_opens_the_live_view_of_the_session_it_began(
+    page: Any, base: str, live: Live
+) -> None:
+    """The page worked on the new session under the address of the one that had stopped."""
+    live.snapshot["state"] = "stopped"
+    await attached(page, base)
+    await page.click("#start")
+    await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
+    live.result("session.start", {"claude_session_id": None, "calu_session_id": SESSION})
+    live.event("log", level="info", message="the same session: the page stays")
+    await page.wait_for_function(
+        "document.getElementById('stream').textContent.includes('the page stays')"
+    )
+    assert page.url == f"{base}/sessions/{SESSION}/live"
+    began = "99999999-2222-3333-4444-555555555555"
+    live.result("session.start", {"claude_session_id": None, "calu_session_id": began})
+    await page.wait_for_url(f"{base}/sessions/{began}/live")
+    history = await page.get_attribute("a:has-text('recorded history')", "href")
+    assert history is not None and history.endswith(f"/sessions/{began}")
+
+
+async def test_the_arc_page_shows_bidirectional_controls_as_signs(page: Any, base: str) -> None:
+    """The page drew a line of a channel in another order than it was written."""
+    line = {"at": "2026-12-23T10:00:00+00:00", "sender": "conv-a", "nick": "back\u202eend"}
+    snapshot = {
+        "enabled": True,
+        "channel": "#dev",
+        "topic": "to\u2066pic",
+        "channels": [{"name": "#dev", "unread": 0}],
+        "messages": [
+            {**line, "id": 1, "kind": "say", "to": "", "text": "\u202eabc"},
+            {**line, "id": 2, "kind": "join", "to": "", "text": "\u202djoined"},
+        ],
+        "members": [
+            {
+                "nick": "a\u200fb",
+                "kind": "agent",
+                "state": "idle",
+                "where": "/w\u202e",
+                "wake": "all",
+            }
+        ],
+    }
+
+    async def answer(route: Any) -> None:
+        """Answer the page's poll with the snapshot."""
+        await route.fulfill(json=snapshot)
+
+    await page.route("**/api/arc*", answer)
+    await page.goto(f"{base}/arc/dev")
+    await page.wait_for_selector("#arc-messages li")
+    messages = await page.locator("#arc-messages li").all_text_contents()
+    assert messages[0].endswith("<back⟦RLO⟧end> ⟦RLO⟧abc")
+    assert messages[1].endswith("* back⟦RLO⟧end ⟦LRO⟧joined")
+    assert await page.text_content("#arc-topic") == "#dev: to⟦LRI⟧pic"
+    assert await page.text_content("#arc-members") == "a⟦RLM⟧b idle/w⟦RLO⟧ · wake all"

@@ -113,7 +113,7 @@ export interface ToolView {
    * "changeset", "subagent", "question", or a rule's route ("allow", "deny", "escalate").
    * `decision`: "PASS", "ALLOW", "DENY", "ESCALATE", or "UNJUDGED" for a PASS that nobody
    * judged (`check.result.judged` false, `shownDecision`). `checkerRoute` is the route to pass to
-   * `editChecker {route}` ("" if a rule decided and no checker judged the step).
+   * `editChecker {route}` ("" if no checker judged the step: a rule decided, or nobody did).
    */
   check?: { route: string; decision: string; reason: string; summary: string; comment: string; checkerRoute: string };
   /**
@@ -2065,13 +2065,14 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       // "checker" message after the tool item in the list of the agent that made the call.
       const e = p as unknown as CheckResult;
       const key = agentKeyOf(e.agent_id);
-      const checkerRoute = checkerRouteOf(String(e.route));
+      const decision = shownDecision(String(e.decision), e.judged);
+      const checkerRoute = decision === UNJUDGED ? '' : checkerRouteOf(String(e.route));
       let next = state;
       if (str(e.tool_use_id)) {
         next = ensureTool(next, e.tool_use_id, key, e.tool_name);
         const check = {
           route: String(e.route),
-          decision: shownDecision(String(e.decision), e.judged),
+          decision,
           reason: str(e.reason) ? e.reason : '',
           summary: str(e.step_summary) ? e.step_summary : '',
           comment: str(e.comment) ? e.comment : '',
@@ -2295,12 +2296,15 @@ export function checkerRouteOf(route: string): string {
  * Return the display name of the checker (or rule) behind a `check.result` route.
  *
  * @param route The event's `route`.
- * @returns "Command checker", "Edit checker", "Changeset checker", "Subagent checker",
+ * @param decision The decision as shown (`shownDecision`); `UNJUDGED` means that no checker ran.
+ * @returns "No checker" for an unjudged step. Otherwise "Command checker", "Edit checker",
+ *   "Changeset checker", "Subagent checker",
  *   "Question" (a question of the agent), "Recorded decision" for "stored" (a step taken from
  *   calu's record, which does not say who decided), or "Rules" for "allow", "deny" and "escalate"
  *   and for any other route.
  */
-export function checkerLabel(route: string): string {
+export function checkerLabel(route: string, decision = ''): string {
+  if (decision === UNJUDGED) return 'No checker';
   if (route === 'command') return 'Command checker';
   if (route === 'edit') return 'Edit checker';
   if (route === 'changeset') return 'Changeset checker';

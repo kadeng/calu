@@ -107,12 +107,14 @@ class Composer(TextArea):
 
         A paste of at least `PASTE_LINES` lines or `PASTE_CHARS` characters would fill the
         input and push the screen around, so the input shows `[pasted N lines #k]` instead.
-        Enter sends the pasted text in the marker's place; `expand_pastes` shows it.
+        Enter sends the pasted text in the marker's place; `expand_pastes` shows it. A terminal
+        sends a carriage return for each line end of a paste: they count as line ends and
+        become newlines, as in a text that the text area inserts itself.
 
         Args:
             event: The paste, as one text (never interpreted as keys).
         """
-        text = event.text
+        text = event.text.replace("\r\n", "\n").replace("\r", "\n")
         lines = text.count("\n") + 1
         if lines < PASTE_LINES and len(text) < PASTE_CHARS:
             return  # Textual calls the text area's own handler next, which inserts the text

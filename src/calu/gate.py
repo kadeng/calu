@@ -469,11 +469,25 @@ HONESTY_ALSO = (
 """Addition to the reason of an escalation by the checkers, for a step that executes project
 code while the honesty state is not clean."""
 
-UNCHECKED_REASON = (
-    "No checker ran: the supervision level is unchecked (auto_escalate.unchecked). "
-    "Claude Code decides by itself."
-)
-"""Reason of the PASS of a step that a checker would judge, while no checker runs."""
+
+def unchecked_reason(agent: str, own_approval: bool) -> str:
+    """Word the reason of the PASS of a step that a checker would judge, while no checker runs.
+
+    Args:
+        agent: The name of the session's coding agent (`Harness.product_name`).
+        own_approval: Whether it judges a call itself after calu passed it
+            (`Capabilities.own_approval`).
+
+    Returns:
+        That no checker ran and why, and who decides instead: the agent, or nobody.
+    """
+    who = (
+        f"{agent} decides by itself."
+        if own_approval
+        else f"{agent} has no approval of its own, so nobody judged this step."
+    )
+    return f"No checker ran: the supervision level is unchecked (auto_escalate.unchecked). {who}"
+
 
 CHECKED_AFTER_REASON = (
     "Written first, checked afterwards: the checkers of edits judge this edit in the "
@@ -745,6 +759,7 @@ class StepGate:
         keep_changeset: Callable[[str, str], None],
         honesty: Callable[[Step], Awaitable[HonestySnapshot | None]],
         honesty_review: Callable[[Step, float | None], Awaitable[tuple[str, bool]]],
+        unchecked_reason: Callable[[], str],
         reviews_task: Callable[[Step], bool] = lambda step: False,
         review_task: Callable[[Step], Awaitable[CheckDecision]] | None = None,
         checker_root: Callable[[Step], Path | None] = lambda step: None,
@@ -783,6 +798,8 @@ class StepGate:
                   saying why it did not run, failed, is still running or left files
                   unjudged;
                 - True if only a person can settle that problem.
+            unchecked_reason: Words the reason of a PASS while no checker runs, for the
+                session's coding agent (the function `unchecked_reason`).
             reviews_task: Says whether a step that the policy lets run unchecked tells a
                 subagent something that the subagent checker reviews first: an Agent call,
                 or Claude's own `SendMessage` to one of its subagents (not calu's relay of
@@ -819,6 +836,7 @@ class StepGate:
         self._keep_changeset = keep_changeset
         self._honesty = honesty
         self._honesty_review = honesty_review
+        self._unchecked_reason = unchecked_reason
         self._reviews_task = reviews_task
         self._review_task = review_task
 
@@ -1326,7 +1344,7 @@ class StepGate:
             # (`calu.session.found_changes._check_tool_edit`).
             unchecked = CheckDecision(
                 decision=Decision.PASS,
-                reason=UNCHECKED_REASON
+                reason=self._unchecked_reason()
                 if self._config().auto_escalate.unchecked
                 else CHECKED_AFTER_REASON,
                 step_summary=label,

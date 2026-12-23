@@ -48,6 +48,7 @@ import {
   sessionLabel,
   sessionMenu,
   setupCards,
+  stoppedMessage,
   tabList,
   usageMeter,
   waitingElsewhere,
@@ -77,7 +78,7 @@ import {
   type OutgoingImage,
   type WebviewMessage,
 } from '../src/shared/messages';
-import { allCommands, completions, resolveSlash, type Completion, type SlashUiAction } from '../src/shared/slashCommands';
+import { allCommands, completions, presentValues, resolveSlash, type Completion, type SlashUiAction } from '../src/shared/slashCommands';
 import { statusbarLine, statusbarTitle, toggleCommand } from '../src/shared/statusbar';
 import {
   MAIN,
@@ -1639,7 +1640,7 @@ function buildFooterControls(): HTMLElement[] {
     [...new Set(['default', ...offered, now])].map((v) => [v, v === 'default' ? `${what}: default` : v]);
   // The effort the conversation chose for its next start, else the one it runs with.
   const running = view.session.effort ?? 'default';
-  const effort = view.conversation.own[`${agent.harness}.effort`] ?? running;
+  const { effort } = presentValues(view);
   const effortTitle =
     effort === running
       ? 'Thinking effort of this conversation. A change applies when the conversation is resumed or forked; other sessions keep the default in Settings.'
@@ -1814,13 +1815,17 @@ function renderComposer(): void {
   const busy = attached && (phase === 'busy' || phase === 'waiting');
   const blocked = !ui.side && target.to === null;
   input.disabled = !attached || blocked;
+  // A stopped session takes no message, but the commands: the field stays usable for "/start".
+  const stopped = stoppedMessage(view);
   const placeholder = !attached
     ? 'No session is attached.'
-    : ui.side
-      ? 'Ask a side question…'
-      : target.to === null
-        ? target.reason
-        : `Message ${target.label}…`;
+    : stopped
+      ? stopped
+      : ui.side
+        ? 'Ask a side question…'
+        : target.to === null
+          ? target.reason
+          : `Message ${target.label}…`;
   // The reason may name a subagent (text from Claude).
   if (input.placeholder !== shown(placeholder)) {
     input.placeholder = shown(placeholder);
@@ -1861,7 +1866,7 @@ function renderComposer(): void {
 
   const hint = noticeText
     ? noticeText
-    : !attached
+    : !attached || stopped
       ? ''
       : pausedNow()
         ? 'Paused: approved edits, commands and subagent starts wait · ▶ resumes'
@@ -1960,13 +1965,20 @@ function syncDraft(): void {
  *
  * @param delivery "queued" (Enter: for the next turn) or "inject" (Ctrl/Cmd+Enter: into the
  *   running turn).
- * @returns Nothing. Empty input is ignored; the composer is cleared after a send.
+ * @returns Nothing. Empty input is ignored; the composer is cleared after a send. A message or
+ *   a side question to a stopped session (`stoppedMessage`) is not sent: the text stays, and
+ *   the line below the composer says what to do.
  */
 function sendInput(delivery: 'queued' | 'inject'): void {
   const text = input.value.trim();
   if (!isAttached(view) && !text.startsWith('/')) return;
+  const stopped = stoppedMessage(view);
   if (ui.side) {
     if (!text) return;
+    if (stopped) {
+      showNotice(stopped);
+      return;
+    }
     vscode.postMessage({ type: 'sideAsk', question: text });
     setInput('');
     return;
@@ -1988,6 +2000,10 @@ function sendInput(delivery: 'queued' | 'inject'): void {
       openUi(result.action);
       return;
     }
+  }
+  if (stopped) {
+    showNotice(stopped);
+    return;
   }
   const target = messageTarget(view, ui.tab);
   if (target.to === null) {
@@ -2035,21 +2051,25 @@ function openUi(action: SlashUiAction): void {
 
 let completionRows: Completion[] = [];
 let completionIndex = 0;
+/** The composer text the list was made for. */
+let completionText = '';
 /** The composer text for which the list was dismissed with Escape. */
 let completionDismissedFor: string | undefined;
 
 /**
- * Recompute and redraw the completion list for the composer text.
+ * Recompute and redraw the completion list for the composer text. Another text than before
+ * selects the first row: the arrow keys that chose "/level" say nothing about its values.
  *
  * @returns Nothing.
  */
 function updateCompletions(): void {
   const text = input.value;
   if (completionDismissedFor !== undefined && completionDismissedFor !== text) completionDismissedFor = undefined;
-  completionRows = ui.side || completionDismissedFor === text ? [] : completions(text, allCommands(view.session.agent));
+  completionRows = ui.side || completionDismissedFor === text ? [] : completions(text, allCommands(view.session.agent), isAttached(view) ? presentValues(view) : {});
   // Nothing to complete once the text is exactly the only row's text.
   if (completionRows.length === 1 && completionRows[0].insert === text && completionRows[0].kind === 'value') completionRows = [];
-  completionIndex = Math.min(completionIndex, Math.max(0, completionRows.length - 1));
+  completionIndex = completionText === text ? Math.min(completionIndex, Math.max(0, completionRows.length - 1)) : 0;
+  completionText = text;
   drawCompletions();
 }
 
@@ -2849,7 +2869,6 @@ function onInput(event: Event): void {
   if (target === input) {
     storeDraft();
     growInput();
-    completionIndex = 0;
     updateCompletions();
     renderComposer();
     return;
