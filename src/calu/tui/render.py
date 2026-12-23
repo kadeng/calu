@@ -32,7 +32,7 @@ from rich.text import Text
 from rich.theme import Theme
 
 from calu.harness.api import ToolKind
-from calu.protocol.messages import RateLimit, UsagePanelResult
+from calu.protocol.messages import RateLimit, UsagePanelResult, shown_decision
 from calu.tui.capabilities import NOT_AVAILABLE, Capabilities
 from calu.tui.difftools import marked_rows
 from calu.tui.model import (
@@ -428,7 +428,8 @@ def history_lines(data: Mapping[str, Any], width: int, palette: Palette) -> list
     marked and its result is shown, so that it does not read like a call that passed. Steps
     without a turn number, or of a turn that is not among `turns`, are listed under a heading
     of their own turn number, or last under "Steps without a turn". Without any numbered turn
-    they are listed without a heading.
+    they are listed without a heading. A stored pass that no checker judged is shown as
+    UNJUDGED (`shown_decision`).
 
     Args:
         data: The result of `session.history` as a dict (`SessionHistoryResult`).
@@ -461,8 +462,10 @@ def history_lines(data: Mapping[str, Any], width: int, palette: Palette) -> list
             lines.append(Text(f"> {cut(text, max(20, width - 2))}", palette.fg))
         for step in by_turn.get(number, []):
             result = str(step.get("result_summary") or "")
+            judged = step.get("judged", True) is not False
+            decision = shown_decision(str(step.get("decision") or ""), judged)
             line = Text.assemble(
-                (f"{str(step.get('decision') or '').upper():<9} ", palette.muted),
+                (f"{decision:<9} ", palette.muted),
                 (f"{tool_label(str(step.get('tool_name'))):<6} ", f"bold {palette.fg}"),
                 (cut(str(step.get("summary") or step.get("tool_input") or ""), 120), palette.fg),
             )
@@ -1487,7 +1490,7 @@ def tabs_line(
         if not hidden:
             return
         ordered = hidden if nearest_first else hidden[::-1]
-        waiting = [key for key, label in ordered if "!" in label]
+        waiting = [key for key, _ in ordered if model.open_decisions(key)]
         shown = text.format(len(hidden)) + ("!" if waiting else "")
         start = line.cell_len
         line.append(shown, f"bold {palette.orange}" if waiting else palette.muted)
@@ -1500,7 +1503,7 @@ def tabs_line(
         if key == view.tab:
             line.append(f" {label} ", f"bold {palette.bg} on {palette.accent}")
         else:
-            waiting = "!" in label
+            waiting = bool(model.open_decisions(key))
             agent = model.agents.get(key)
             done = agent is not None and key != MAIN and not agent.running
             style = (
@@ -1525,7 +1528,7 @@ def tabs_line(
 
 def change_rows(
     decision: Decision, model: SessionModel
-) -> list[tuple[str, str, list[tuple[int, int]]]] | None:
+) -> list[tuple[str, str, list[tuple[int, int]]]]:
     """Work out the changed lines of an escalated edit from what the client knows.
 
     Args:
@@ -1536,9 +1539,10 @@ def change_rows(
         The removed and added lines as `(sign, text, spans)` (`marked_rows` without
         context and hunk headers): from the step's diffs if it has them, else from the
         tool input (`old_string` against `new_string`, every entry of `edits`, or the
-        whole `content` or `new_source` as added lines). None if neither gives a text before
-        and after: for a step that is no edit, and for an edit whose input has other fields
-        while the session has sent no diff.
+        whole `content` or `new_source` as added lines). Empty if these give no changed
+        line: the step is no edit, or an edit that they do not describe, such as the removal
+        of a notebook cell, a write of empty content without a diff, or an edit whose input
+        has other fields while the session has sent no diff.
     """
     step = model.step(decision.tool_use_id)
     pairs: list[tuple[str, str]] = []
@@ -1556,8 +1560,6 @@ def change_rows(
                 pairs.append((old, new))
             elif isinstance(content, str):
                 pairs.append(("", content))
-    if not pairs:
-        return None
     rows: list[tuple[str, str, list[tuple[int, int]]]] = []
     for before, after in pairs:
         rows += [row for row in marked_rows(before, after, context=0) if row[0] in "+-"]
@@ -1572,8 +1574,9 @@ def card_step(
     Nothing is cut silently. A command is wrapped; of an edit the path and the changed lines
     are shown, wrapped as well. A decision with neither shows its file path, or else its
     title from `step_title` (for a web or search tool a URL, a query or a skill name), or else
-    its tool name. When `room` lines are not enough, the last line says in the warning colour
-    how many lines are missing and that `w` shows all.
+    its tool name. An edit whose changed lines the client does not know (`change_rows`) shows its
+    path and a line in the warning colour that says so. When `room` lines are not enough, the
+    last line says in the warning colour how many lines are missing and that `w` shows all.
 
     Args:
         decision: The open item (not a question).
@@ -1583,7 +1586,8 @@ def card_step(
 
     Returns:
         `(lines, hidden)`: the lines, and how many lines of the command or the change the
-        card does not show (0 if it shows all).
+        card does not show (0 if it shows all). For an edit whose changed lines are not
+        known, `hidden` is at least 1.
     """
     palette = view.palette
     room = max(2, room)
@@ -1592,10 +1596,11 @@ def card_step(
     changed = change_rows(decision, model)
     path = decision.path
     what = "command"
+    hidden = 0
     if decision.kind == ToolKind.COMMAND and decision.subject.strip():
         for part in decision.subject.splitlines():
             rows += wrap_code(part, f"bold {palette.fg}", width, palette.faint)
-    elif changed is not None:
+    elif changed:
         what = "change"
         added = sum(1 for sign, _, _ in changed if sign == "+")
         head = Text(path or decision.tool_name, f"bold {palette.fg}")
@@ -1609,7 +1614,11 @@ def card_step(
         shown = path or (step_title(step) if step else decision.subject)
         for part in (shown or decision.tool_name).splitlines():
             rows += wrap(Text(part, f"bold {palette.fg}"), width)
-    hidden = 0
+        if decision.kind == ToolKind.EDIT:
+            what = "change"
+            hidden = 1
+            missing = "the change is not shown here · w shows the step"
+            rows += wrap(Text(missing, f"bold {palette.orange}"), width)
     if len(rows) > room:
         hidden = len(rows) - (room - 1)
         rows = rows[: room - 1]
@@ -1633,7 +1642,8 @@ def card_hidden(decision: Decision, model: SessionModel, view: View, max_lines: 
 
     Returns:
         The number of lines of the command or the change that the card does not show; 0 for
-        a question and for a step the card shows whole.
+        a question and for a step the card shows whole. At least 1 for an edit whose changed
+        lines are not known.
     """
     if decision.is_question:
         return 0
@@ -1649,9 +1659,11 @@ def _step_room(decision: Decision, max_lines: int) -> int:
 
     Returns:
         `max_lines` less the head, the keys, one line of the reason, and the lines of the
-        note and of a refusal. The step takes its room before the reason does.
+        suggested rule, of the note and of a refusal. The step takes its room before the
+        reason does.
     """
-    return max_lines - 3 - bool(decision.note) - bool(decision.error)
+    extra = bool(decision.suggested_rule) + bool(decision.note) + bool(decision.error)
+    return max_lines - 3 - extra
 
 
 ARMED_TEXT = {
@@ -2106,7 +2118,8 @@ def panel_lines(
         lines.append(Text(" " + cut(hint, width - 2), palette.faint))
         lines.append(Text(""))
 
-    if model.honesty_mode != "off" or model.marks:
+    notes = honesty_notes(model, palette)
+    if model.honesty_mode != "off" or model.marks or notes:
         lines.append(_section("HONESTY", len(model.marks), view, model.honesty_mode))
         for mark_entry in model.marks:
             spot = (
@@ -2118,7 +2131,7 @@ def panel_lines(
             lines.append(Text("   " + cut(mark_entry.reason, width - 4), palette.muted))
         if model.marks and focused:
             lines.append(Text(" " + cut("enter detail · x clear", width - 2), palette.faint))
-        for style, sentence in honesty_notes(model, palette):
+        for style, sentence in notes:
             lines.append(Text(" " + cut(sentence, width - 2), style))
         lines.append(Text(""))
 
@@ -2201,11 +2214,16 @@ def honesty_notes(model: SessionModel, palette: Palette) -> list[tuple[str, str]
 
     Returns:
         `(style, sentence)` per fact: the baseline, the unreviewed files, a required or
-        running review. Empty for a session that reports mode and marks only.
+        running review. Empty for a session that reports mode and marks only. With the mode
+        "off" the session computes none of these facts except whether a review still runs, so
+        only a running review is named.
     """
     state = model.honesty
     if not state.reported:
         return []
+    running = [(palette.cyan, "honesty review running")] if state.review_running else []
+    if model.honesty_mode == "off":
+        return running
     notes: list[tuple[str, str]] = []
     if state.baseline:
         source = f" · by {state.baseline_source}" if state.baseline_source else ""
@@ -2217,11 +2235,9 @@ def honesty_notes(model: SessionModel, palette: Palette) -> list[tuple[str, str]
     elif state.unreviewed_count:
         plural = "s" if state.unreviewed_count != 1 else ""
         notes.append((palette.orange, f"{state.unreviewed_count} unreviewed file{plural}"))
-    if state.review_running:
-        notes.append((palette.cyan, "honesty review running"))
-    elif state.review_required:
+    if state.review_required and not running:
         notes.append((palette.orange, "review required · /honesty-review"))
-    return notes
+    return notes + running
 
 
 def honesty_clean(model: SessionModel) -> bool | None:
@@ -2231,12 +2247,13 @@ def honesty_clean(model: SessionModel) -> bool | None:
         model: The session model.
 
     Returns:
-        None if the session reports mode and marks only (then only the marks are known).
+        None if the session reports mode and marks only (then only the marks are known), and
+        with the mode "off", in which the session computes no state.
         Otherwise True if there is a baseline, no open mark, no unreviewed file and no
         review is required.
     """
     state = model.honesty
-    if not state.reported:
+    if not state.reported or model.honesty_mode == "off":
         return None
     return bool(
         state.baseline
@@ -2256,7 +2273,9 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
 
     Returns:
         The lines of the page. The baseline, the unreviewed files and the review are listed
-        only for a session that reports them; for another one the page says so.
+        only for a session that reports them; for another one the page says so. With the mode
+        "off" the page has the mode, a review that still runs, the marks if there are any, and
+        the commands.
     """
     palette, state = view.palette, model.honesty
     width = max(40, min(view.width - 4, 110))
@@ -2283,13 +2302,11 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
 
     about_mode = meaning.get(model.honesty_mode, "not a mode this client knows")
     lines = [row("mode", f"{model.honesty_mode} · {about_mode}")]
-    if clean is None:
-        if model.honesty_mode != "off":
-            lines.append(
-                row(
-                    "state", f"{len(model.marks)} open marks", palette.orange if model.marks else ""
-                )
-            )
+    off = model.honesty_mode == "off"
+    if clean is None and not off:
+        lines.append(
+            row("state", f"{len(model.marks)} open marks", palette.orange if model.marks else "")
+        )
         lines.append(
             row(
                 "baseline",
@@ -2297,7 +2314,7 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
                 palette.muted,
             )
         )
-    else:
+    elif clean is not None:
         lines.append(
             row("state", "clean", palette.green)
             if clean
@@ -2314,15 +2331,16 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
             lines.append(
                 row("baseline", "none: no trusted commit among HEAD's ancestors", palette.orange)
             )
-        if state.review_running:
-            lines.append(row("review", "running", palette.cyan))
-        elif state.review_required:
-            lines.append(row("review", "required before code runs or is committed", palette.orange))
-        else:
-            lines.append(row("review", "not required", palette.muted))
+    if state.review_running:
+        lines.append(row("review", "running", palette.cyan))
+    elif clean is not None and state.review_required:
+        lines.append(row("review", "required before code runs or is committed", palette.orange))
+    elif clean is not None:
+        lines.append(row("review", "not required", palette.muted))
 
-    lines += [Text(""), Text(f"MARKED ({len(model.marks)})", f"bold {palette.fg}")]
-    if not model.marks:
+    if model.marks or not off:
+        lines += [Text(""), Text(f"MARKED ({len(model.marks)})", f"bold {palette.fg}")]
+    if not model.marks and not off:
         lines.append(Text("  no function, class or file is marked", palette.muted))
     for entry in model.marks:
         spot = f"{entry.path}:{entry.symbol}" if entry.symbol else entry.path
@@ -2340,9 +2358,12 @@ def honesty_page(model: SessionModel, view: View) -> list[Text]:
         count = "all" if state.unreviewed_all else str(state.unreviewed_count)
         lines += [Text(""), Text(f"UNREVIEWED ({count})", f"bold {palette.fg}")]
         if state.unreviewed_all:
-            lines.append(
-                Text("  without a baseline every file counts as unreviewed", palette.orange)
+            why = (
+                "git could not list the files, so every file counts as unreviewed"
+                if state.baseline
+                else "without a baseline every file counts as unreviewed"
             )
+            lines.append(Text("  " + why, palette.orange))
         elif not state.unreviewed_count:
             lines.append(Text("  every changed file was verified", palette.muted))
         lines += [Text("  " + cut(path, width - 2), palette.fg) for path in state.unreviewed]

@@ -19,6 +19,8 @@ import pytest
 
 pytest.importorskip("textual")
 
+from rich.text import Text
+
 from calu import herd
 from calu.protocol.messages import CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION
 from calu.tui import render, scenarios
@@ -654,3 +656,25 @@ async def test_enter_is_offered_once_in_the_side_panel() -> None:
         assert "enter" in footer and "enter send" not in footer, footer
         await run.press("escape")
         assert "enter send" in run.line("footer") or "esc esc interrupt" in run.line("footer")
+
+
+def test_an_exclamation_mark_in_an_agents_name_is_no_waiting_decision() -> None:
+    model = SessionModel()
+    names = ["Fix it now!", *(f"Job number {number}" for number in range(2, 9)), "Go!"]
+    agents: list[dict[str, Any]] = []
+    for number, name in enumerate(names, start=1):
+        agents.append(scenarios.agent_info(f"a{number}", name, "Explore", False))
+        feed(model, scenarios.subagent(agents, name))
+    orange = f"bold {view().palette.orange}"
+
+    def waiting(line: Text) -> list[str]:
+        """Return the texts of the row that are drawn as waiting."""
+        return [line.plain[span.start : span.end] for span in line.spans if span.style == orange]
+
+    line, spans = render.tabs_line(model, view(80, tab=MAIN))
+    assert "Fix it now!" in line.plain and line.plain.rstrip().endswith("▸")
+    assert waiting(line) == [] and spans[-1][2] != "a9"
+    feed(model, deploy("7", "a8"))
+    line, spans = render.tabs_line(model, view(80, tab=MAIN))
+    assert len(waiting(line)) == 1 and waiting(line)[0].endswith("▸!")
+    assert spans[-1][2] == "a8", "the marker leads to the agent that really waits"
