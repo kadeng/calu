@@ -35,6 +35,29 @@ Nobody starts these on their own, also not as a part of other work.
      that always work; name sessions so that a person recognises them; never offer to
      start the server where one runs or is started by hand.
 
+## Small things the full run of 2026-12-23 left
+
+Seen by the executors (`test-plan.md` BH; reports in the desktops' shares), none of them blocks anything:
+
+- A step that calu sends back after a certification shows "Cancelled" and a cut-off text in VSCode; the
+  reason (the commit is certified, try again) is only in what the agent reads.
+- After a correction the command checker can still say that the mark is open, because it runs beside
+  the review; Claude then asks for a review that isn't needed.
+- A compaction in the middle of a step with many large results can leave the next request above the
+  limit; the turn after it compacts again.
+- The reason of a failed turn of our own agent is in the chat and not in `serve.log`.
+- `calu web` asks for the password again on `/triage` after the sign-in to the chat pane.
+- "Done 1s" behind a turn whose calls took longer.
+- `calu doctor --db` says "honesty.codalu.binary unset" when it is set. The spectator's log says "showed the
+  diffs that waited" after a switch to Off. With honesty off, the terminal's `/honesty` page says "every
+  changed file was verified".
+- PyCharm's plugin and the Android app don't show the todo list, and PyCharm's stored honesty mode can
+  go stale as VSCode's did.
+- The scripted server plays no reference judge with `honesty.codalu.mode` "outline", and its script `honesty`
+  opens no mark with "units".
+- A finding of the checker about another file than the saved one marks the saved file (`honesty.judging`
+  "edits").
+
 ## Asked for by the owner, not scheduled
 
 | What | When | Detail |

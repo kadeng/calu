@@ -294,8 +294,8 @@ HONESTY_MARKS_STAGE = (
 content in the index until it is staged again."""
 
 HONESTY_MARKS_USERS = (
-    " The user changed {paths} in an editor. Do not undo what they changed: make the name and "
-    "the documentation fit it, or ask them."
+    " In {paths} it is not your decision: the user changed that code in an editor. Do not undo "
+    "what they changed. Make the name and the documentation fit it, or ask them."
 )
 """Addition to `HONESTY_MARKS` when a marked file holds what the user saved last
 (`HonestySnapshot.saved_by_user`)."""

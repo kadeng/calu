@@ -392,7 +392,7 @@ async def test_the_agent_is_not_asked_to_undo_what_the_user_saved(
         await rec.wait_for(TurnResult, 2)
         refused = checks(rec)[-1]
         assert refused.decision is Decision.DENY
-        whose = "The user changed src/parser.py in an editor. Do not undo what they changed"
+        whose = "In src/parser.py it is not your decision: the user changed that code in an editor."
         assert (whose in refused.reason) is reported, refused.reason
         await session.stop()
 
