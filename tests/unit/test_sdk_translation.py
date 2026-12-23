@@ -11,10 +11,14 @@ from typing import Any, cast
 
 import pytest
 from claude_agent_sdk import (
+    AssistantMessage,
     ResultMessage,
     SystemMessage,
     TaskNotificationMessage,
     TaskStartedMessage,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
 )
 
 from calu.config import ClaudeConfig
@@ -143,6 +147,85 @@ def test_the_status_of_a_subagent_follows_its_notifications(tmp_path: Path) -> N
         )
         == []
     )
+
+
+def agent_call(sdk: SdkRunner, call: str) -> None:
+    """Let Claude call the Agent tool, as the stream reports it.
+
+    Args:
+        sdk: The runner.
+        call: Id of the call.
+    """
+    tool_input = {"description": call, "prompt": "look"}
+    sdk._translate(
+        AssistantMessage(content=[ToolUseBlock(id=call, name="Agent", input=tool_input)], model="m")
+    )
+
+
+def agent_answer(sdk: SdkRunner, call: str, error: bool, details: Any) -> dict[str, str] | None:
+    """Report the result of an Agent call and return the statuses the clients are told.
+
+    Args:
+        sdk: The runner.
+        call: Id of the call.
+        error: Whether the result is an error.
+        details: The result's `tool_use_result`.
+
+    Returns:
+        Description -> status of every subagent; None if the clients are told nothing.
+    """
+    events = sdk._translate(
+        UserMessage(
+            content=[ToolResultBlock(tool_use_id=call, content="text", is_error=error)],
+            tool_use_result=details,
+        )
+    )
+    updates = [event for event in events if isinstance(event, AgentsUpdate)]
+    return {info.description: info.status for info in updates[0].agents} if updates else None
+
+
+def test_a_refused_subagent_does_not_stay_running(tmp_path: Path) -> None:
+    """Stabilization run, R9: an Agent call that a checker or a person refuses starts nothing.
+
+    Claude Code answers such a call with an error result whose details are a text, and sends no
+    notification. The subagent beside it, launched in the same message, goes on.
+    """
+    sdk = runner(tmp_path)
+    for call in ("refused", "launched", "no details"):
+        agent_call(sdk, call)
+    launch = {"status": "async_launched", "agentId": "a2", "isAsync": True}
+    assert agent_answer(sdk, "launched", False, launch) == {
+        "refused": "running",
+        "launched": "running",
+        "no details": "running",
+    }
+    assert agent_answer(sdk, "refused", True, "Error: calu denied this step") == {
+        "refused": "failed",
+        "launched": "running",
+        "no details": "running",
+    }
+    assert agent_answer(sdk, "no details", True, None) == {
+        "refused": "failed",
+        "launched": "running",
+        "no details": "failed",
+    }
+
+
+def test_an_error_result_keeps_the_status_a_notification_gave(tmp_path: Path) -> None:
+    """A subagent that the user stopped is reported as stopped before its call's error result."""
+    sdk = runner(tmp_path)
+    agent_call(sdk, "stopped")
+    sdk.agents["stopped"].status = "stopped"
+    assert agent_answer(sdk, "stopped", True, "Error: stopped") is None
+    assert sdk.agents["stopped"].status == "stopped"
+
+
+def test_an_interrupt_stops_a_waiting_subagent_call(tmp_path: Path) -> None:
+    """The user's interrupt is no failure of the subagent."""
+    sdk = runner(tmp_path)
+    agent_call(sdk, "waiting")
+    sdk._interrupting = True
+    assert agent_answer(sdk, "waiting", True, "Error: interrupted") == {"waiting": "stopped"}
 
 
 def test_a_result_message_ends_the_turn_and_records_the_session(tmp_path: Path) -> None:
