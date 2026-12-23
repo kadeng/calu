@@ -18,16 +18,20 @@ belongs to that user and goes only where that user may write. `git` runs as that
 
 A clone takes `https://`, `ssh://` and `user@host:path` addresses only: git's other transports
 include `ext::`, which runs a command. Git asks nothing (no terminal prompt, ssh in batch
-mode), and a clone that takes longer than `CLONE_TIMEOUT_S` is stopped.
+mode), and a clone that takes longer than `CLONE_TIMEOUT_S` is stopped and its folder removed.
 """
 
 import os
 import pwd
 import re
+import shutil
+import signal
 import subprocess
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from calu import asuser
 from calu.harness import registry as harness_registry
@@ -37,6 +41,9 @@ from calu.projects_dir import NotServed, served_path
 
 CLONE_TIMEOUT_S = 300.0
 """How long a `git clone` may take before it is stopped."""
+
+KILLED_END_S = 10.0
+"""How long to wait for the processes of a stopped clone to end after they were killed."""
 
 MAX_LISTED = 300
 """How many folders the dialog lists at one level."""
@@ -168,7 +175,47 @@ def repository_name(url: str) -> str:
 
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
-"""`subprocess.run`, or a fake of it in tests."""
+"""`run_group`, or a fake of it in tests."""
+
+
+def run_group(
+    command: Sequence[str], *, timeout: float, **options: Any
+) -> subprocess.CompletedProcess[str]:
+    """Run a program in a session of its own and stop it with its children at a time limit.
+
+    `subprocess.run` kills only the program itself at its limit. The `git index-pack` that
+    `git clone` starts would go on and write into the folder after it was removed.
+
+    Args:
+        command: The program and its arguments.
+        timeout: How long it may take, in seconds.
+        **options: Passed on to `subprocess.Popen` (`env`, `user` and the like).
+
+    Returns:
+        The exit code and what the program wrote to stdout and stderr, as text.
+
+    Raises:
+        subprocess.TimeoutExpired: If the limit passed. The program and its process group have
+            been killed. The call has then waited, for at most `KILLED_END_S`, until no process
+            held the program's output open any more.
+        OSError: If the program could not be started.
+    """
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+        **options,
+    ) as process:
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            with suppress(subprocess.TimeoutExpired):
+                process.communicate(timeout=KILLED_END_S)
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, out, err)
 
 
 def transcripts(directory: Path) -> list[Transcript]:
@@ -231,7 +278,7 @@ def check_resume(
     return wanted
 
 
-def prepare(projects: Path, at: str, name: str, url: str, run: Runner = subprocess.run) -> Path:
+def prepare(projects: Path, at: str, name: str, url: str, run: Runner = run_group) -> Path:
     """Make the folder a session is to start in, as the dialog asked.
 
         url given      ──► `git clone url <at>/<name or the repository's name>`
@@ -240,22 +287,24 @@ def prepare(projects: Path, at: str, name: str, url: str, run: Runner = subproce
 
     Side effects: creates a folder, or runs `git clone` as the user the web interface works
     for (`calu.asuser.child`), with no terminal prompt, ssh in batch mode and a limit of
-    `CLONE_TIMEOUT_S`. Nothing is written when a check fails.
+    `CLONE_TIMEOUT_S`. A clone stopped at that limit has its folder removed. Nothing is
+    written when a check fails.
 
     Args:
         projects: The server's projects directory (resolved).
         at: The folder below it the new folder goes in, or the chosen folder.
         name: The new folder's name; "" for the repository's name or for no new folder.
         url: The git address; "" for no clone.
-        run: Runs git (`subprocess.run`).
+        run: Runs git (`run_group`).
 
     Returns:
         The folder, resolved; it exists.
 
     Raises:
         StartRefused: If a folder is outside the projects directory or hidden, a name or an
-            address is refused, the new folder exists already, or git or the file system
-            fails (the message says which and why).
+            address is refused, no folder name is given and none can be derived from the
+            address, the new folder exists already, or git or the file system fails (the
+            message says which and why).
     """
     base = folder(projects, at)
     name, url = name.strip(), url.strip()
@@ -264,6 +313,8 @@ def prepare(projects: Path, at: str, name: str, url: str, run: Runner = subproce
         if why:
             raise StartRefused(why)
         name = name or repository_name(url)
+        if not name:
+            raise StartRefused("that address names no repository; give the new folder a name")
     if name and not _NAME.match(name):
         raise StartRefused(
             f"{name!r} is no folder name calu makes: letters, digits, '.', '_' and '-', not "
@@ -291,13 +342,18 @@ def prepare(projects: Path, at: str, name: str, url: str, run: Runner = subproce
 def _clone(url: str, target: Path, run: Runner) -> None:
     """Run `git clone` as the user the web interface works for.
 
+    A clone that takes too long is killed with the processes it started, so git cannot remove
+    what it wrote. This function then removes `target` itself, so that the same clone can be
+    tried again.
+
     Args:
         url: A checked address (`clone_refusal`).
         target: The folder to clone into; it does not exist.
         run: Runs git.
 
     Raises:
-        StartRefused: If git is missing, fails or takes longer than `CLONE_TIMEOUT_S`.
+        StartRefused: If git is missing, fails or takes longer than `CLONE_TIMEOUT_S`. The
+            message names `target` if it could not be removed.
     """
     env = {
         **os.environ,
@@ -313,18 +369,13 @@ def _clone(url: str, target: Path, run: Runner) -> None:
     ]  # fmt: skip
     keep = (*asuser.CHILD_KEEP, "GIT_TERMINAL_PROMPT", "GIT_SSH_COMMAND")
     try:
-        done = run(
-            list(command),
-            capture_output=True,
-            text=True,
-            timeout=CLONE_TIMEOUT_S,
-            check=False,
-            **asuser.child(env, keep),
-        )
+        done = run(list(command), timeout=CLONE_TIMEOUT_S, **asuser.child(env, keep))
     except FileNotFoundError as exc:
         raise StartRefused("git is not installed on this machine") from exc
     except subprocess.TimeoutExpired as exc:
-        raise StartRefused(f"git clone took longer than {CLONE_TIMEOUT_S:.0f} s") from exc
+        shutil.rmtree(target, ignore_errors=True)
+        left = f"; remove the incomplete {target} before you try again" if target.exists() else ""
+        raise StartRefused(f"git clone took longer than {CLONE_TIMEOUT_S:.0f} s{left}") from exc
     if done.returncode != 0:
         said = (done.stderr or done.stdout).strip().splitlines()
         raise StartRefused("git clone failed: " + (said[-1] if said else f"exit {done.returncode}"))

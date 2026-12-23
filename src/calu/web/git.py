@@ -16,8 +16,12 @@ klaus instance:
 
 import re
 
-SSH_REMOTE = re.compile(r"^(?:ssh://)?git@([^:/]+)[:/](.+?)(?:\.git)?$")
-"""`git@host:owner/repo(.git)` and its `ssh://` spelling."""
+SCP_REMOTE = re.compile(r"^git@([^:/]+)[:/](.+?)(?:\.git)?$")
+"""`git@host:owner/repo(.git)`. It has no port: digits after the colon belong to the path."""
+
+SSH_REMOTE = re.compile(r"^ssh://git@([^:/]+)(?::\d+)?/(.+?)(?:\.git)?$")
+"""`ssh://git@host/owner/repo(.git)`. An SSH port after the host is dropped, because the web
+interface does not answer on it."""
 
 HTTP_REMOTE = re.compile(r"^https?://(?:[^@/]+@)?([^/]+)/(.+?)(?:\.git)?$")
 """`https://host/owner/repo(.git)`, with any credentials in the URL dropped."""
@@ -41,14 +45,15 @@ def commit_url(remote: str, commit: str, template: str = "") -> str:
 
     Returns:
         The URL, or "" if there is nothing to link to: no commit, no remote and no template,
-        or a template with a placeholder other than `{commit}` and `{remote}`.
+        or a template that cannot be filled: it has a placeholder other than `{commit}` and
+        `{remote}`, or it is malformed, such as "{commit".
     """
     if not commit:
         return ""
     if template:
         try:
             return template.format(commit=commit, remote=remote)
-        except KeyError, IndexError:
+        except KeyError, IndexError, ValueError, AttributeError, TypeError:
             return ""
     host, path = _split(remote)
     if not host:
@@ -77,11 +82,11 @@ def _split(remote: str) -> tuple[str, str]:
         remote: The remote in SSH or HTTP spelling.
 
     Returns:
-        (host, path) without a trailing ".git", or ("", "") if it is neither spelling (a local
-        path, for example).
+        (host, path) without an SSH port and without a trailing ".git", or ("", "") if it is
+        neither spelling (a local path, for example).
     """
     text = remote.strip()
-    for pattern in (SSH_REMOTE, HTTP_REMOTE):
+    for pattern in (SCP_REMOTE, SSH_REMOTE, HTTP_REMOTE):
         found = pattern.match(text)
         if found:
             return found.group(1), found.group(2).strip("/")

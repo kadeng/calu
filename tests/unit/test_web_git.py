@@ -74,3 +74,24 @@ def test_nothing_to_link_to_is_an_empty_string_not_a_broken_link() -> None:
     for remote in ("/srv/git/calu.git", "../calu", "file:///srv/git/calu.git", "  "):
         assert project_url(remote) == ""
         assert commit_url(remote, "9f2c1b") == ""
+
+
+def test_the_ssh_port_of_a_remote_is_not_part_of_the_web_address() -> None:
+    """Only the `ssh://` form has a port; in the scp form a number is the owner's name."""
+    remote = "ssh://git@git.example.org:2222/owner/repo.git"
+    assert project_url(remote) == "https://git.example.org/owner/repo"
+    assert commit_url(remote, "9f2c1b") == "https://git.example.org/owner/repo/commit/9f2c1b"
+    assert commit_url("ssh://git@gitlab.com:22/2222/repo", "9f2c1b") == (
+        "https://gitlab.com/2222/repo/-/commit/9f2c1b"
+    )
+    assert project_url("git@git.example.org:2222/repo.git") == "https://git.example.org/2222/repo"
+
+
+@pytest.mark.parametrize("template", ["{commit", "{commit:d}", "{commit.x}", "{commit[a]}"])
+def test_a_malformed_template_gives_no_link(template: str) -> None:
+    """A template that `str.format` cannot fill is answered with "" instead of an exception.
+
+    Args:
+        template: The setting `web.git_url_template`.
+    """
+    assert commit_url("git@github.com:kadeng/calu.git", "9f2c1b", template) == ""
