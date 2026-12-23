@@ -75,6 +75,7 @@ Whether a step on the command route executes project code is the answer
 
     call (`ToolCall`)                           an answer            no answer
     a command (`ToolKind.COMMAND`)              as answered          executes
+      that only asks git (`only_reads_git`)     does not execute     does not execute
     a read, a search, a web request
       (`Flag.NEVER_EXECUTES`)                   does not execute     does not execute
     every other one (e.g. of an MCP tool)       as answered          does not execute
@@ -162,6 +163,7 @@ from calu.checkers.changeset import (
     CommitLine,
     changeset,
     classify_commit,
+    only_reads_git,
 )
 from calu.checkers.checker import HONESTY_CHECKER
 from calu.checkers.rules import RuleOutcome, Rules, named_paths
@@ -1030,9 +1032,15 @@ class StepGate:
                     )
                 answer = outcomes[index]
                 if answer is not None:
+                    # Why a command waits for a clean honesty state (`_executes`).
+                    executes = (
+                        f", executes_project_code: {answer.decision.executes_project_code}"
+                        if route is Route.COMMAND
+                        else ""
+                    )
                     dlog.info(
                         f"checker {checker.name}: answered {answer.decision.decision.value} "
-                        f"for {step.tool_name} ({answer.input_tokens} input, "
+                        f"for {step.tool_name}{executes} ({answer.input_tokens} input, "
                         f"{answer.output_tokens} output tokens)",
                         time.monotonic() - started,
                     )
@@ -1464,6 +1472,7 @@ class StepGate:
             and decision.decision is not Decision.DENY
             and Flag.NEVER_EXECUTES not in call.flags
             and self._executes(route, runs, shell=is_shell)
+            and not (is_shell and await only_reads_git(command, cwd))
         ):
             summary = decision.step_summary or label
             if decision.decision is not Decision.ESCALATE:
