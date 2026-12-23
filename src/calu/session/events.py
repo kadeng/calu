@@ -86,6 +86,12 @@ BACKGROUND_TIMEOUT_S = 120
 folding the chat summary) before it gives up on it."""
 
 
+QUEUED_WRITES_S = 2.0
+"""How long `stop` and the end of a run wait for the queued database writes before they show the
+session as stopped. A database that answers needs a fraction of it. One that is away must not
+hold up the end; the row's end is written behind the queue in any case (`lifecycle._run`)."""
+
+
 TRACE_BLOCK_EVENTS = (
     UserInput,
     AssistantText,
@@ -197,6 +203,10 @@ async def _on_runner_event(session: Session, event: Event) -> None:
     forwarded as it came: the clients are told only if the mode is new
     (`_note_permission_mode`).
 
+    The runner delivers one event after the other and waits for this function. What an event
+    writes to the store is therefore queued (`Recorder.attempt_later`): while the database is
+    away, the clients still see the events and the end of a turn, also of an interrupted one.
+
     Args:
         session: The session.
         event: The event from the runner.
@@ -251,9 +261,9 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                     # The turn begins with this input. It is stored now, without an end,
                     # so that a conversation stopped during its first turn has its input
                     # and is listed; `_finish_turn` stores the same row again, complete.
-                    await session.recorder.attempt(
+                    await session.recorder.attempt_later(
                         "storing the start of a turn",
-                        session.store.save_turn(started.model_copy(deep=True)),
+                        partial(session.store.save_turn, started.model_copy(deep=True)),
                     )
                 taken = await requests._take_from_queue(session, event.text)
                 if len(taken) == 1 and taken[0].to != "main":
@@ -285,13 +295,17 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                     # The task, for the review of a report the subagent hands back (D252).
                     session._run_state.agent_prompts[event.tool_use_id] = decoded.agent.prompt
                     # The subagent's own id is this call's id; the caller is its parent (D29).
-                    await session.recorder.attempt(
+                    await session.recorder.attempt_later(
                         "recording a subagent",
-                        session.store.add_agent(event.tool_use_id, event.agent_id),
+                        partial(session.store.add_agent, event.tool_use_id, event.agent_id),
                     )
             case AgentsUpdate():
-                await session.recorder.attempt(
-                    "recording the subagents", session.store.update_agents(event.agents)
+                await session.recorder.attempt_later(
+                    "recording the subagents",
+                    partial(
+                        session.store.update_agents,
+                        [agent.model_copy() for agent in event.agents],
+                    ),
                 )
             case ToolResult():
                 trace_files._release_commit_hold(session, event.tool_use_id)
@@ -326,9 +340,9 @@ async def _on_runner_event(session: Session, event: Event) -> None:
                 step_id, call.step_id = call.step_id, None
                 session._run_state.release(event.tool_use_id)
                 if step_id is not None:
-                    await session.recorder.attempt(
+                    await session.recorder.attempt_later(
                         "recording a step result",
-                        session.store.finish_step(step_id, result_summary(event)),
+                        partial(session.store.finish_step, step_id, result_summary(event)),
                     )
             case TurnResult():
                 session._last_cost = event.cost_usd
@@ -435,10 +449,12 @@ async def _record_claude_session(session: Session, claude_session_id: str | None
     if not claude_session_id or claude_session_id == session.session_id:
         return
     session.session_id = claude_session_id
-    await session.recorder.attempt(
+    await session.recorder.attempt_later(
         "recording Claude's session id",
-        session.store.set_claude_session(
-            claude_session_id, session._harness.settings.agent(session.config).model
+        partial(
+            session.store.set_claude_session,
+            claude_session_id,
+            session._harness.settings.agent(session.config).model,
         ),
     )
 
@@ -597,7 +613,10 @@ async def _finish_turn(session: Session, turn: TurnRecord, outputs: list[ClaudeO
     """
     if session.narrator is not None and outputs:
         turn.answer_narration = await _narrate_safely(session, outputs)
-    await session.recorder.attempt("storing a turn", session.store.save_turn(turn))
+    # Behind the row of the turn's start, which would otherwise replace this one when both
+    # waited for the database.
+    await session.recorder.attempt_later("storing a turn", partial(session.store.save_turn, turn))
+    await session.recorder.written()
     if session.context.needs_fold():
         await _fold(session)
 
@@ -765,17 +784,21 @@ async def _tracked(session: Session, func: Callable[..., Awaitable[None]], *args
 
 
 async def _wait_quiet(session: Session) -> None:
-    """Wait up to `BACKGROUND_TIMEOUT_S` seconds for the background tasks to finish.
+    """Wait for the background tasks to finish, and then briefly for the queued writes.
+
+    Waits up to `BACKGROUND_TIMEOUT_S` seconds for the tasks and up to `QUEUED_WRITES_S` for
+    the writes of `Recorder.attempt_later`.
 
     Args:
         session: The session.
     """
-    if session._quiet.is_set():
-        return
-    with anyio.move_on_after(BACKGROUND_TIMEOUT_S):
-        await session._quiet.wait()
     if not session._quiet.is_set():
-        log.warning("%d background tasks did not finish in time", session._pending)
+        with anyio.move_on_after(BACKGROUND_TIMEOUT_S):
+            await session._quiet.wait()
+        if not session._quiet.is_set():
+            log.warning("%d background tasks did not finish in time", session._pending)
+    with anyio.move_on_after(QUEUED_WRITES_S):
+        await session.recorder.written()
 
 
 async def emit(session: Session, event: Event) -> None:
@@ -851,7 +874,8 @@ async def _refresh_state(session: Session) -> None:
 async def _set_state(session: Session, state: State) -> None:
     """Change the state, record it in the database and emit `session.state`.
 
-    Does nothing if the state is unchanged.
+    The database write is queued (`Recorder.attempt_later`), so the clients are told the state
+    also while the database is away. Does nothing if the state is unchanged.
 
     Args:
         session: The session.
@@ -870,8 +894,8 @@ async def _set_state(session: Session, state: State) -> None:
         "stopped",
         "failed",
     ):
-        await session.recorder.attempt(
-            "recording the session state", session.store.set_state(state)
+        await session.recorder.attempt_later(
+            "recording the session state", partial(session.store.set_state, state)
         )
     sid = session.session_id or (session.runner.session_id if session.runner else None)
     await session.emit(SessionState(state=state, session_id=sid))

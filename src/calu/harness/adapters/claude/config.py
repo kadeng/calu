@@ -77,11 +77,14 @@ class SandboxConfig(ConfigModel):
     auto mode's classifier, which calu uses as a second opinion next to the checkers."""
     # The measurement: agent/records/PLAN.md D134.
     weaker_nested_sandbox: bool = False
-    """Claude Code's `enableWeakerNestedSandbox`. Measured in calu's own container, it does
-    **not** make the sandbox work under Docker's default seccomp profile. Bubblewrap still
+    """Claude Code's `enableWeakerNestedSandbox`: a sandboxed command sees the present `/proc`
+    in place of one of its own, and with it the machine's or container's other processes.
+    Switch it on in a container that allows user namespaces and refuses a new `/proc`, where
+    every Bash command otherwise fails with `bwrap: Can't mount proc`. `calu doctor` and a
+    warning at a session's start say so. Docker's option `systempaths=unconfined` is the other
+    way out. The setting does **not** help under Docker's default seccomp profile: bubblewrap
     cannot create a user namespace there, so the container needs `seccomp:unconfined` either
-    way. Where the namespaces do work, calu's probe saw no difference in isolation. There is
-    no known reason to switch it on."""
+    way."""
     excluded_commands: list[str] = Field(default_factory=list)
     """Commands that run outside the sandbox, covered only by the checkers and the deny
     lists."""

@@ -134,8 +134,15 @@ ls -l "$CALU_ENV" "$CLAUDE_SETTINGS" | awk '{print $1, $NF}'
 say "4. Models: Haiku for every role; sandbox"
 calu config models "$HAIKU"
 calu config set claude.model haiku
-if bwrap --unshare-user --unshare-net --ro-bind / / true 2>/dev/null; then
+# What Claude Code's sandbox needs, a /proc of its own included (calu.preflight.sandbox_start_problem).
+probe=(bwrap --unshare-net --ro-bind / / --dev /dev --unshare-pid --unshare-user)
+if "${probe[@]}" --proc /proc -- true 2>/dev/null; then
     calu config set claude.sandbox.enabled true
+    calu config set claude.sandbox.weaker_nested_sandbox false
+elif "${probe[@]}" --bind /proc /proc -- true 2>/dev/null; then
+    echo "this container refuses the sandbox a /proc of its own: the weaker nested sandbox is on"
+    calu config set claude.sandbox.enabled true
+    calu config set claude.sandbox.weaker_nested_sandbox true
 else
     echo "this container cannot create user namespaces: Claude Code's sandbox stays off"
     calu config set claude.sandbox.enabled false

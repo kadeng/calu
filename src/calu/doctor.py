@@ -139,8 +139,8 @@ def claude_version() -> tuple[bool, str]:
 def tool_findings() -> list[Finding]:
     """Check the programs calu starts or depends on.
 
-    Side effects: starts `claude --version`, and bubblewrap once with the smallest sandbox
-    (`namespace_findings`).
+    Side effects: starts `claude --version`, and bubblewrap once or twice with a test
+    sandbox (`namespace_findings`).
 
     Returns:
         One finding for `claude`, the two sandbox programs and `git`; then the finding of
@@ -189,43 +189,45 @@ def namespace_findings() -> list[Finding]:
     `bwrap` on `PATH` says nothing about the kernel. In a Docker container without extra
     rights, and on a distribution that keeps user namespaces from unprivileged programs,
     every sandboxed command fails although the program is installed. (Run in the root box,
-    2026-11-18; `claude sandbox status` does not notice it either.) This starts the smallest
-    sandbox, `bwrap --ro-bind / / true`.
+    2026-11-18; `claude sandbox status` does not notice it either.) This starts the sandbox
+    that Claude Code builds around a command, with `true` in it
+    (`calu.preflight.sandbox_start_problem`).
 
     Returns:
-        One finding when bubblewrap is installed and the start failed, with what it printed;
-        [] when it worked, when bubblewrap is missing (`tool_findings` says so) or when the
-        attempt itself could not be made.
+        One finding when bubblewrap is installed and the start failed, with what it printed:
+        "sandbox start" when no sandbox can start here, "sandbox /proc" when only the
+        sandbox's own `/proc` is refused, which `claude.sandbox.weaker_nested_sandbox` does
+        without. [] when it worked, when bubblewrap is missing (`tool_findings` says so) or
+        when the attempt itself could not be made.
     """
-    bwrap = shutil.which("bwrap")
-    true = shutil.which("true")
-    if bwrap is None or true is None:
+    said = preflight.sandbox_start_problem(weaker=False)
+    if not said:
         return []
-    try:
-        done = subprocess.run(  # fixed programs, no shell
-            [bwrap, "--ro-bind", "/", "/", true],
-            capture_output=True,
-            text=True,
-            timeout=VERSION_TIMEOUT_S,
-            check=False,
-            **asuser.child(),  # as the user calu works for; a no-op without --user
-        )
-    except OSError, subprocess.SubprocessError:
-        return []
-    if done.returncode == 0:
-        return []
-    said = " ".join((done.stderr or done.stdout).split())[:200]
+    if not preflight.sandbox_start_problem(weaker=True):
+        return [
+            Finding(
+                OWN_PROC_FINDING,
+                False,
+                f"Claude Code's sandbox cannot get a /proc of its own here ({said})",
+                "With the sandbox on and claude.sandbox.weaker_nested_sandbox off (the "
+                f"defaults), every command Claude runs fails. {preflight.OWN_PROC_REMEDY}. "
+                "This check does not know whether the setting is on already.",
+            )
+        ]
     return [
         Finding(
             "sandbox start",
             False,
             f"bubblewrap is installed but cannot create a sandbox here ({said})",
-            "With the sandbox on (the default), every command Claude runs fails. A container "
-            "needs the right to create user namespaces; a distribution that restricts them "
-            "needs its setting for bubblewrap. Or switch the sandbox off with `calu config "
-            "set claude.sandbox.enabled false`, at the cost of its protection.",
+            "With the sandbox on (the default), every command Claude runs fails. "
+            f"{preflight.NAMESPACE_REMEDY}.",
         )
     ]
+
+
+OWN_PROC_FINDING = "sandbox /proc"
+"""The name of the finding of `namespace_findings` for a sandbox that starts only without a
+`/proc` of its own."""
 
 
 def credential_findings(store: CredentialStore) -> list[Finding]:
@@ -333,7 +335,7 @@ def self_approval_findings(store: CredentialStore) -> list[Finding]:
     here at all (`bwrap` and `socat`). Without it, any program Claude runs can read a
     credential that has no password and resolve its own escalations.
 
-    Side effects: starts bubblewrap once with the smallest sandbox (`namespace_findings`),
+    Side effects: starts bubblewrap once or twice with a test sandbox (`namespace_findings`),
     when a credential has no password, the store is not root's alone
     (`calu.asuser.only_root_writes`), and both programs are installed.
 
@@ -344,7 +346,9 @@ def self_approval_findings(store: CredentialStore) -> list[Finding]:
         One failed finding for that combination, or []: also when the store is one that only
         root can read (`calu.asuser.only_root_writes`), which Claude Code's user cannot. "Cannot
         run" covers a missing program and a bubblewrap that the kernel refuses
-        (`namespace_findings`).
+        (`namespace_findings`). A sandbox that is refused only its own `/proc` counts as able
+        to run: with the weaker setting it runs and hides the store, and without the setting
+        no command runs at all.
     """
     unprotected = sorted(name for name in store.names() if not store.needs_password(name))
     if not unprotected or asuser.only_root_writes(store.path):
@@ -353,7 +357,7 @@ def self_approval_findings(store: CredentialStore) -> list[Finding]:
     missing = [tool for tool in ("bwrap", "socat") if shutil.which(tool) is None]
     if missing:
         why = f"{' and '.join(missing)} missing"
-    elif namespace_findings():
+    elif any(finding.name != OWN_PROC_FINDING for finding in namespace_findings()):
         why = "bubblewrap is installed but cannot create a sandbox"
     else:
         return []

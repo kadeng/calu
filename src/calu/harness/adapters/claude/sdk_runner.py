@@ -1979,7 +1979,9 @@ class SdkRunner:
                                     content=tool_result_text(block.content),
                                 )
                             )
-                            events += self._agent_result(block.tool_use_id, msg)
+                            events += self._agent_result(
+                                block.tool_use_id, msg, bool(block.is_error)
+                            )
                         elif isinstance(block, TextBlock) and self._interrupt_text(block.text):
                             pass
                         elif (
@@ -2192,24 +2194,36 @@ class SdkRunner:
             events.append(ToolFiles(tool_use_id=tool_use_id, files=[link]))
         return True
 
-    def _agent_result(self, tool_use_id: str, msg: UserMessage) -> list[Event]:
+    def _agent_result(self, tool_use_id: str, msg: UserMessage, is_error: bool) -> list[Event]:
         """Update a subagent's record from the result of its Agent tool call.
 
         Records the SDK agent id, corrects `background` with what the result reports
         (`launched_in_background`), and marks the subagent "completed" if the result says so.
 
+        An error result means that no subagent works for this call: a checker, a person or
+        Claude Code refused the call, or the subagent ended with an error. Such a result has
+        no details, and no notification follows for a subagent that never started. A
+        subagent still listed as "running" becomes "failed", or "stopped" if the user
+        interrupted the turn.
+
         Args:
             tool_use_id: Id of the tool call whose result arrived.
             msg: The user message carrying the result (`tool_use_result` holds the details).
+            is_error: Whether the result is an error.
 
         Returns:
             An `AgentsUpdate` event if `tool_use_id` belongs to a known subagent and the result
-            has details, else an empty list.
+            has details or ended it, else an empty list.
         """
         info = self.agents.get(tool_use_id)
-        result = getattr(msg, "tool_use_result", None)
-        if info is None or not isinstance(result, dict):
+        if info is None:
             return []
+        ended = is_error and info.status == "running"
+        if ended:
+            info.status = "stopped" if self._interrupting else "failed"
+        result = getattr(msg, "tool_use_result", None)
+        if not isinstance(result, dict):
+            return [self._agents_update()] if ended else []
         info.sdk_agent_id = result.get("agentId") or info.sdk_agent_id
         if info.sdk_agent_id:
             self._task_to_tool_use[info.sdk_agent_id] = tool_use_id

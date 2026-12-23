@@ -86,7 +86,7 @@ async def test_an_interrupt_keeps_a_decision_that_was_just_made(
         if decided is not None:
             await desk.decide(escalation_id, decided, "my note")
             assert not asked, "the waiting call has not gone on yet"
-        await desk.turn_interrupted()
+        await desk.cancel_interrupted(desk.turn_interrupted())
     assert asked[0].outcome == outcome
     assert [e.decision for e in events if isinstance(e, EscalationResolved)] == [event]
     assert (await store.escalation(int(escalation_id))).state == row

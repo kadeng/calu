@@ -727,6 +727,9 @@ class HonestySnapshot:
     without_baseline: tuple[str, ...] = ()
     """The labels among `checkouts` whose checkout has no baseline of its own: a person
     certifies a commit there."""
+    without_commit: tuple[str, ...] = ()
+    """The labels among `without_baseline` whose checkout has no commit that a person could
+    certify (`HonestyState.has_commit`)."""
     saved_by_user: frozenset[str] = frozenset()
     """The marked files whose present content the user saved in an editor. Set by the session
     for the gate, which then tells the agent not to undo the user's change."""
@@ -2153,8 +2156,8 @@ def combine_snapshots(
 
     Returns:
         The first snapshot itself when only one is given. Otherwise the open marks and the
-        units to judge again of all parts by id, the parts' `checkouts` and
-        `without_baseline` in order, "review required" if any part requires one, and the
+        units to judge again of all parts by id, the parts' `checkouts`, `without_baseline`
+        and `without_commit` in order, "review required" if any part requires one, and the
         fields below. `review_due` and `saved_by_user` are not taken over: the session sets
         them afterwards.
 
@@ -2201,6 +2204,9 @@ def combine_snapshots(
         checkouts=tuple(dict.fromkeys(label for one in snapshots for label in one.checkouts)),
         without_baseline=tuple(
             dict.fromkeys(label for one in snapshots for label in one.without_baseline)
+        ),
+        without_commit=tuple(
+            dict.fromkeys(label for one in snapshots for label in one.without_commit)
         ),
     )
 
@@ -2333,6 +2339,9 @@ class HonestyState:
         self.baseline: Baseline | None = None
         """The nearest trusted ancestor of HEAD with the source of its trust, set by the
         session (`find_baseline`). It counts only while its source is sufficient."""
+        self.has_commit = True
+        """False when the session found no commit at HEAD: the checkout is in no git
+        repository, its repository is new, or git could not be asked. Set with `baseline`."""
         self.marks: list[HonestyMark] = []
         """Every mark of the session, open and closed, oldest first."""
         self.verified: dict[str, Verified] = {}
@@ -3643,11 +3652,16 @@ class HonestyState:
         """
         return tuple(sorted(unit.id for unit in self.recheck if unit.path == key))
 
-    def _review_candidates(self) -> tuple[list[str], str]:
+    def _review_candidates(self, asked: bool = True) -> tuple[list[str], str]:
         """List the files an honesty review has to judge.
 
         These are the files that are unreviewed, hold an open mark, or hold a unit to judge
         again (`recheck`).
+
+        Args:
+            asked: Whether a person asked for the review. False names only the files with an
+                open mark when there is no baseline that counts: a corrected file loses its
+                mark then, and calu does not read a whole project on its own.
 
         Returns:
             (the paths, sorted; "" or why git could not list them, in which case no path is
@@ -3660,6 +3674,8 @@ class HonestyState:
             output, the configured extensions and paths, hidden paths and files git ignores.
         """
         found = self.dishonest_files()
+        if not asked and self._base() is None:
+            return self._counted(found, ()), ""
         found.update(unit.path for unit in self._present_recheck())
         if self._base() is not None:
             unreviewed = self.unreviewed()
@@ -3686,12 +3702,15 @@ class HonestyState:
         return self._counted(found, listed), ""
 
     @_locked
-    def review_plan(self, max_files: int, from_settled: bool = False) -> ReviewPlan:
+    def review_plan(
+        self, max_files: int, from_settled: bool = False, asked: bool = True
+    ) -> ReviewPlan:
         """Compute what an honesty review has to do now (specification section 4).
 
         The files to judge are the unreviewed files, the files with an open mark and the files
         with a unit to judge again, without the files the honesty checks leave out
-        (`left_out`). For each the content is read
+        (`left_out`). Without a baseline, a review nobody asked for judges the files with an
+        open mark only (`_review_candidates`). For each the content is read
         once; the SHA-256 and the text for the reviewer both come from those bytes, so a file
         is later verified at exactly the content the reviewer was shown. Per file, the first
         rule that applies decides:
@@ -3770,6 +3789,7 @@ class HonestyState:
             max_files: `honesty.review_max_files`. With more files to judge the plan has only
                 `baseline`, `count` and a `problem`, and no file is read for the reviewer.
             from_settled: True for a review with `honesty.judging` "units".
+            asked: Whether a person asked for the review.
 
         Returns:
             The plan. `problem` is set when there are more files than `max_files` or git
@@ -3777,7 +3797,7 @@ class HonestyState:
             for too many files.
         """
         base = self._base()
-        candidates, problem = self._review_candidates()
+        candidates, problem = self._review_candidates(asked)
         if problem:
             return ReviewPlan(base, problem=f"git could not list the files to review ({problem})")
         if len(candidates) > max_files:
@@ -4937,6 +4957,7 @@ class HonestyState:
             recheck=tuple(self._present_recheck()),
             checkouts=(self.label(),),
             without_baseline=(self.label(),) if base is None else (),
+            without_commit=(self.label(),) if base is None and not self.has_commit else (),
         )
 
     def label(self) -> str:

@@ -2,7 +2,7 @@
 
 See agent/records/PLAN.md D202.
 
-`calu sessions` closes the open escalations of a silent session whose process is gone
+`calu sessions` closes the open escalations of a session whose process is gone
 (`calu.herd.close_gone`). "Gone" is read from this machine's process table, so it only means
 something for a session that ran in the same process table. The host name does not say that:
 two machines, or two containers, may have the same one. A session therefore records this
@@ -21,8 +21,8 @@ The three parts, each "" where the system does not provide it:
 - pid namespace: the link `/proc/self/ns/pid` (differs between containers of one host).
 
 Limit: two machines cloned from one image share the machine id. Together with the same host
-name, a session of the one then looks like a session from before a reboot on the other. A
-session that still beats is never judged at all, so this needs a silent session as well.
+name, a session of the one then looks like a session from before a reboot on the other. The
+escalations of such a session are therefore closed only when it is silent as well.
 """
 
 import os

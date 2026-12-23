@@ -1,9 +1,151 @@
 """The database-only view of an escalation: everything a decision needs, nothing live."""
 
+import os
+import subprocess
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any
 
-from calu import herd
+import pytest
+
+from calu import herd, machine
 from calu.herd import EscalationRow
+
+
+class SessionsDb:
+    """A stand-in for `Db` with one session that waits for an answer.
+
+    It gives `close_gone` the session's row and records every database function that is called.
+    The SQL itself is tested in `tests/db/test_herd.py`.
+    """
+
+    def __init__(self, pid: int, recorded: str, silent: bool) -> None:
+        """Create the stand-in.
+
+        Args:
+            pid: The pid the session recorded.
+            recorded: The session's `sessions.machine`.
+            silent: Whether its last heartbeat is older than `herd.STALE_AFTER_S`.
+        """
+        self.row = ("s-1", pid, recorded, silent)
+        self.called: list[tuple[str, tuple[Any, ...]]] = []
+
+    async def all(self, statement: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
+        """Return the session.
+
+        Args:
+            statement: The query.
+            params: Its parameters.
+        """
+        return [self.row]
+
+    async def scalar(self, statement: str, params: Sequence[Any] = ()) -> Any:
+        """Record a call of a database function; one that closes or resolves answers 1.
+
+        Args:
+            statement: `SELECT <function>(...)`.
+            params: Its parameters.
+        """
+        name = statement.removeprefix("SELECT ").partition("(")[0]
+        self.called.append((name, tuple(params)))
+        return 0 if name == "calu_close_gone_escalations" else 1
+
+    def names(self) -> list[str]:
+        """Return the names of the called functions, without the one for ended sessions."""
+        return [name for name, _ in self.called if name != "calu_close_gone_escalations"]
+
+
+@pytest.fixture(scope="module")
+def finished_pid() -> int:
+    """The pid of a process that has ended, which no process has now."""
+    done = subprocess.Popen(["true"])
+    done.wait()
+    return done.pid
+
+
+HERE = machine.Machine("machine", "boot", "pid:[1]")
+"""The process table the tests below pretend to run in."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("recorded", "alive", "silent", "closed"),
+    [
+        (HERE, False, False, True),
+        (HERE, False, True, True),
+        (HERE, True, True, False),
+        (replace(HERE, boot_id="an earlier boot"), True, False, False),
+        (replace(HERE, boot_id="an earlier boot"), True, True, True),
+        (None, False, False, False),
+        (None, False, True, True),
+        (replace(HERE, pid_namespace="pid:[2]"), False, True, False),
+    ],
+    ids=[
+        "killed a moment ago",
+        "killed a while ago",
+        "running, but silent",
+        "before a reboot, but it still writes",
+        "before a reboot",
+        "only the host name is known, and it still writes",
+        "only the host name is known",
+        "another container of this host",
+    ],
+)
+async def test_the_questions_of_a_killed_session_are_closed_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+    finished_pid: int,
+    recorded: machine.Machine | None,
+    alive: bool,
+    silent: bool,
+    closed: bool,
+) -> None:
+    """Stabilization run: a server was killed with `kill -9`, and for a minute its escalation
+    was listed and could be allowed. In this process table a missing pid is certain, so nothing
+    has to wait for the silence. Weaker evidence still does."""
+    monkeypatch.setattr(machine, "here", lambda: HERE)
+    pid = os.getpid() if alive else finished_pid
+    db = SessionsDb(pid, recorded.text() if recorded else "", silent)
+    assert await herd.close_gone(db) == int(closed)  # type: ignore[arg-type]
+    assert db.names() == (["calu_close_session_escalations"] if closed else [])
+
+
+@pytest.mark.anyio
+async def test_a_decision_first_closes_the_questions_of_gone_sessions(
+    monkeypatch: pytest.MonkeyPatch, finished_pid: int
+) -> None:
+    """`calu resolve 1 allow` recorded a permission for a step that could not run any more. The
+    list closed such questions, the decision did not look. A cancellation needs no look."""
+    monkeypatch.setattr(machine, "here", lambda: HERE)
+    for decision in ("allow", "deny", "answer"):
+        db = SessionsDb(finished_pid, HERE.text(), silent=False)
+        await herd.resolve(db, 1, decision, "x", actor="kai@box")  # type: ignore[arg-type]
+        assert db.names() == ["calu_close_session_escalations", "calu_resolve_escalation"]
+    db = SessionsDb(finished_pid, HERE.text(), silent=False)
+    await herd.resolve(db, 1, "cancel")  # type: ignore[arg-type]
+    assert db.names() == ["calu_cancel_escalation"]
+
+
+def test_a_list_does_not_show_a_gone_session_as_waiting() -> None:
+    """The row of a killed session keeps its last state for good: nobody can change it."""
+    now = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
+    row = herd.SessionRow(
+        id="s-1",
+        hostname="box",
+        os_user="ada",
+        directory="/w",
+        state="escalated",
+        state_since=now,
+        started_at=now,
+        ended_at=None,
+        claude_session_id=None,
+        open_escalations=0,
+        silent_for_s=2220,
+    )
+    assert "  escalated  box:/w" in row.line() and "SILENT for 37 min" in row.line()
+    gone = replace(row, gone=True)
+    assert "  gone, was escalated  box:/w" in gone.line()
+    assert replace(gone, ended_at=now, state="stopped").shown_state() == "stopped"
 
 
 def test_an_escalation_renders_everything_needed_to_decide_it() -> None:

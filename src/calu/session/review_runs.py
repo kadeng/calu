@@ -621,11 +621,12 @@ async def _run_review(
                          at the content the reviewer was shown and stored with the source
                          "review"; findings replace the file's marks; "review required"
                          is cleared when no mark is open
-        no baseline      only when a person asked: every file is judged whole; if HEAD
-                         then records only verified contents, HEAD is certified with
-                         the source of those verifications (`_certify_reviewed`).
-                         A review nobody asked for does not run without a baseline and
-                         certifies nothing
+        no baseline      a person asked: every file is judged whole; if HEAD then
+                         records only verified contents, HEAD is certified with the
+                         source of those verifications (`_certify_reviewed`).
+                         nobody asked: only the files with an open mark are judged, so
+                         that a corrected file loses its mark; without a mark no review
+                         runs. Nothing is certified
 
     Each checkout is reviewed by itself (requirement 109). Its review uses its own
     baseline and a reviewer whose read tools are rooted at it. It has its own record of
@@ -1029,6 +1030,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                 honesty_gate._take_written(session),
                 cfg.review_max_files,
                 checkout,
+                fresh,
             )
     dlog.info(
         f"honesty: review plan{where}: for the reviewer: "
@@ -1039,7 +1041,7 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
     if not honesty_states._listed(session, checkout):
         return _gone_review(checkout)
     base = plan.baseline
-    if base is None and not fresh:
+    if base is None and not fresh and not (plan.count or plan.problem):
         return HonestyReviewResult(
             ran=False,
             problem=(
@@ -1237,8 +1239,9 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                 "storing a verified file content",
                 session.store.trust_file(sha256, path, "review", REVIEW_CERTIFIER),
             )
+        uncertified = ""
         if base is None and fresh:
-            await _certify_reviewed(session, checkout)
+            uncertified = await _certify_reviewed(session, checkout)
     await claude_notes._report_marks(session, changes)
     left = [
         *(f"{path} ({why})" for path, why in plan.skipped),
@@ -1258,6 +1261,8 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
             f"{len(changes.dropped)} file(s) changed while the honesty review ran: "
             f"{dropped}. The next review reads them; a step that needs it starts one."
         )
+    if uncertified:
+        parts.append(uncertified)
     if problem:
         further = bool(judged) or session._unit_ledger.known() != known
         result = _failed_review(
@@ -1840,6 +1845,7 @@ def _review_plan(
     written: Collection[str],
     max_files: int,
     checkout: Checkout,
+    asked: bool,
 ) -> ReviewPlan:
     """Compute the plan of one checkout's honesty review (for a worker thread).
 
@@ -1853,6 +1859,8 @@ def _review_plan(
             brings that worktree into the scope (`_watch_all` with `wrote`).
         max_files: `honesty.review_max_files`, for this checkout.
         checkout: The checkout to judge, inside the session directory or outside it.
+        asked: Whether a person asked for the review. Without a baseline, any other review
+            reads the files with an open mark only.
 
     Returns:
         `HonestyState.review_plan` of the checkout's state, after the marks whose code
@@ -1864,7 +1872,7 @@ def _review_plan(
     if state is None:
         return ReviewPlan(baseline=None)
     state.close_stale()
-    return state.review_plan(max_files, _judges_units(session))
+    return state.review_plan(max_files, _judges_units(session), asked)
 
 
 def _apply_review(
@@ -1912,7 +1920,15 @@ def _apply_review(
     return changes, store, state.seen_now(set(results) - dropped)
 
 
-async def _certify_reviewed(session: Session, checkout: Checkout) -> None:
+NO_COMMIT_TO_CERTIFY = (
+    "The project has no commit yet, so nothing was certified, and every step that needs a "
+    "clean state still waits for a person. After the first commit, ask for the review again: "
+    "it reads only the files that changed since and certifies that commit."
+)
+"""What a review a person asked for says in a project without a commit."""
+
+
+async def _certify_reviewed(session: Session, checkout: Checkout) -> str:
     """Certify a checkout's HEAD after a review a person asked for without a baseline.
 
     HEAD is recorded as trusted if every file it records has a verified content
@@ -1929,11 +1945,15 @@ async def _certify_reviewed(session: Session, checkout: Checkout) -> None:
         session: The session.
         checkout: The checkout that was reviewed. Its own HEAD is certified, from its
             own state.
+
+    Returns:
+        `NO_COMMIT_TO_CERTIFY` if the checkout has no commit; else "": the log says how it
+        went.
     """
     try:
         head = await honesty_gate._head(session, checkout.root)
         if head is None:
-            return
+            return NO_COMMIT_TO_CERTIFY
         state = honesty_states._state_of(session, checkout)
         verdict = await anyio.to_thread.run_sync(
             functools.partial(state.certification, head, rooted=False)
@@ -1949,7 +1969,7 @@ async def _certify_reviewed(session: Session, checkout: Checkout) -> None:
                     ),
                 ),
             )
-            return
+            return ""
         source = "review" if verdict.source == "user" else verdict.source
         commit = await anyio.to_thread.run_sync(resolve_commit, checkout.root, head)
         await session.store.certify_commit(
@@ -1978,6 +1998,7 @@ async def _certify_reviewed(session: Session, checkout: Checkout) -> None:
                 ),
             ),
         )
+    return ""
 
 
 async def request_review(session: Session, client: str = "unknown") -> HonestyReviewResult:

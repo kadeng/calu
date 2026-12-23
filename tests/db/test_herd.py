@@ -660,7 +660,10 @@ async def test_no_escalation_stays_open_for_a_session_that_is_known_to_be_gone(
         )
         rebooted, rebooted_esc, _ = await waiting_session(here, os.getpid(), before_reboot.text())
         mine, mine_esc, _ = await waiting_session(here, finished_pid, machine_module.here().text())
-        assert await herd.close_gone(db) == 0, "every session beats"
+        # Every session wrote its heartbeat just now. Only `mine` recorded this very process
+        # table, so only its missing pid is certain.
+        assert await herd.close_gone(db) == 1
+        assert not await herd.resolve(db, mine_esc, "allow", "too late")
 
         for session_id in (dead, alive, far, twin, rebooted, mine):
             await silent(session_id, "10 minutes")

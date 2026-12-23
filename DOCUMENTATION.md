@@ -1253,6 +1253,11 @@ calu attach --plain    # the line client
 calu web               # prints the address of the web interface
 ```
 
+**`calu run --batch` is for scripts.** The session ends when the agent is done. The command exits
+with 0 if the agent's last turn ended without an error. It exits with 1 and prints the reason on
+stderr if that turn failed, for example because the model does not exist or the agent has no login.
+The same holds when the input comes from a pipe.
+
 **Try the four decisions.** Calu has a template of *test triggers*: texts that make a checker
 answer in a known way ([test triggers](#test-triggers)). Load it into the checkers you want to
 try, and remove it again afterwards:
@@ -4166,11 +4171,12 @@ A sample of `/running`:
 - A session writes a timestamp to the database every 10 seconds (its *heartbeat*). The session
   lists show a session as stale when it has written no timestamp for a minute. A list shows a
   session as gone at once when the listing command runs on the session's machine and the
-  session's process no longer exists there.
+  session's process no longer exists there: `calu sessions` then prints `gone, was escalated`.
 - A session that ends closes its open escalations.
 - The web overview, `calu sessions` and `calu escalations` close the escalations of a session
   whose process no longer exists on the machine they run on, or that has been silent for 24
-  hours.
+  hours. `calu resolve` looks for such sessions first too, and refuses a decision that no
+  process can act on.
 - "The machine" is not the host name. A session records its machine id, its boot id and its
   process namespace. A command that runs in another container with the same host name therefore
   leaves that session's escalations open, and a session that was started before a reboot counts
@@ -4621,8 +4627,9 @@ Calu chooses the database in this order:
   change Calu's installation, the launcher, the credentials and checker keys in `/etc/calu`,
   and Claude Code's settings, sandbox and the project as that user sees them. It starts
   nothing and creates no directory. As root without `--user` it says that it looked at root's
-  own account. It also reports a bubblewrap that is installed but cannot create a sandbox (a
-  container without the right to create user namespaces).
+  own account. It also reports a bubblewrap that is installed but cannot create the sandbox that
+  Claude Code builds (a container without the right to create user namespaces, or without the
+  right to a new `/proc`).
 - **Stopping.** Ctrl-C and SIGTERM (`kill`, `docker stop`, a service manager) stop `calu run`
   and `calu serve` cleanly: Calu cancels the open escalations, sets the state in the sessions'
   database rows to "stopped" and removes the sessions' sockets.
@@ -4746,7 +4753,7 @@ one.
 - Without them, bubblewrap cannot create its namespaces or mount its own `/proc` in the
   container. The project then needs `claude.sandbox.enabled` off.
 - With them, `calu doctor` run as root in the container still says that bubblewrap cannot start
-  a sandbox. It tries the smallest sandbox as root, and Docker's dropped capabilities refuse
+  a sandbox. It tries Claude Code's sandbox as root, and Docker's dropped capabilities refuse
   that. As an unprivileged user the same sandbox starts.
 - Whether Claude Code's own sandbox starts when Claude Code runs as root in such a container has
   not been tested yet.
@@ -4868,6 +4875,15 @@ started with Docker's defaults has none. It has them when it was created with
 `--security-opt seccomp=unconfined`, on a host with AppArmor also
 `--security-opt apparmor=unconfined`. These options cannot be added to a container that exists.
 
+The sandbox also needs a `/proc` of its own. Docker covers parts of the container's `/proc`, and
+the kernel then refuses a new one: every Bash command of Claude fails with `bwrap: Can't mount
+proc on /newroot/proc`. A warning at the session's start and `calu doctor` say so. There are two
+ways out:
+
+- `--security-opt systempaths=unconfined` for a new container (`calu container create` sets it);
+- `calu config set claude.sandbox.weaker_nested_sandbox true` for one that exists. The commands
+  then see the container's `/proc` with its other processes.
+
 Ubuntu 23.10 and later can also restrict user namespaces in the host's kernel
 (`kernel.apparmor_restrict_unprivileged_userns`). The setting is on by default there and
 applies inside every container, with or without the two options: a user namespace can be
@@ -4887,7 +4903,8 @@ namespace in the container and map its uid in it, and says what it found:
 | has no usable user namespaces because of the host's restriction | names the two changes on the host, or switching the sandbox off. It does not offer bubblewrap |
 | has no user namespaces | only a new container changes that: create it again with the two options, or switch the sandbox off (`calu setup --no-sandbox`, or the setting `claude.sandbox.enabled` of the project). With everything as root it adds what then protects Calu |
 
-A session that finds the sandbox on and unable to start refuses to start and says why.
+A session that finds the sandbox on and no user namespaces refuses to start and says why. A
+sandbox that is only refused its own `/proc` does not stop the start: the session warns.
 
 ### A second database for tests
 
@@ -5074,6 +5091,7 @@ installation); delete it when you no longer need it. calu never truncates it.
 | `git add ... && git commit` is denied | Calu reviews a commit only as a command line of its own | Claude runs `git add` first, then `git commit` alone; Calu tells Claude to do this |
 | A commit is denied with "`git add -- <path>`" | code honesty: the index holds an older content of a verified file | Claude stages the file and repeats the commit |
 | The first test run under `honesty.mode enforce` waits for you | no trusted commit | `/trust` or `calu honesty trust HEAD` |
+| Every test run under `honesty.mode enforce` waits for you, and there is nothing to certify | the directory is in no git repository, or the repository has no commit yet | let the agent make a first commit, allow it, and certify it with `/trust`; or set `honesty.mode` to `track` or `off` |
 | A passed step still waits for you | the supervision level covers it; or `claude.require_auto_mode` is on and the session is not in auto mode; or Claude Code's own permission check asked for a confirmation | the card names the reason |
 | Many subagents stop at once | one decision is open, and Calu approves no other checked step meanwhile | answer the open decision |
 | The next step waits after the system clock moved backwards | Calu attributes file changes to steps by their times, and a backward jump makes that attribution unreliable | decide the step |
@@ -5267,6 +5285,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/answer <id> TEXT` | answer a question Claude asked (line client) |
 | `/why <id>` | the checker's full input and answer for that step: its verdict, the step as it rendered it, the file before the change, the conversation as the checkers read it |
 | `/mode [default \| acceptEdits \| auto]` | Claude Code's permission mode. Without an argument the full-screen client opens a list of the modes to choose from, with the current one marked; the line client prints the current mode |
+| `/model [name]` | the model for the session. Without a name the full-screen client opens a list; the line client prints the current model. The line client changes the model of a running session only |
 | `/checkers` | the checker definitions (line client: name, model, version; full-screen: read the instructions, `e` edits, `ctrl+s` saves with the user login) |
 | `/checker-context` | the conversation as the checkers read it |
 | `/usage` | the usage panel |
@@ -5292,7 +5311,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 
 | Command or key | Effect |
 |---|---|
-| `/model`, `/effort` | the model for the session; an effort applies at the next start. A resumed or forked conversation runs with the model and effort of its last run, unless you name others |
+| `/effort` | the effort for the session; it applies at the next start. A resumed or forked conversation runs with the model and effort of its last run, unless you name others |
 | `/level [name]` | the supervision level |
 | `/honesty off \| track \| enforce-commit \| enforce` | set `honesty.mode` (user login) |
 | `/agent <part of a name>`, `ctrl+o`, `alt+←/→` | choose an agent |

@@ -327,6 +327,7 @@ async def start(
     # `calu run --resume <id>` (test plan M15).
     plain_resume = resume_id if fork is None else None
     await events._record_claude_session(session, runner.session_id or chosen or plain_resume)
+    await session.recorder.written()  # a session that has started has its id in the database
     # ARC: this run tells the agent about its channels again. A fork joins the channels
     # of the conversation it forks from; a resume has its memberships already.
     session._arc_sent.clear()
@@ -433,6 +434,8 @@ async def _run(
             await events._set_state_safely(session, final)
             if session.runner is runner:
                 await trace_files._end_traces(session, f"The session ended ({final}).")
+            # A queued state written after the end would show the ended session as working.
+            await session.recorder.written()
             await session.recorder.attempt(
                 "recording the end of the session", session.store.end(final)
             )
@@ -449,7 +452,8 @@ async def stop(session: Session) -> None:
 
     Open escalations are cancelled (their tool calls are denied). Claude's text that was
     not narrated yet is dropped. Waits for the background work of the last turn (narration,
-    storing the turn, folding), at most `BACKGROUND_TIMEOUT_S` seconds, and for the
+    storing the turn, folding), at most `BACKGROUND_TIMEOUT_S` seconds, for the queued
+    database writes, at most `QUEUED_WRITES_S` seconds (`events._wait_quiet`), and for the
     session trace to be written to its end, at most `TRACE_END_TIMEOUT_S` seconds. Gives
     back the session's codalu ledgers (`codalu_link._close`).
     A background review of changed files that is due and has not started is not
@@ -489,7 +493,8 @@ async def interrupt(session: Session) -> None:
     Side effects: drops the main agent's text and thinking that were not narrated yet;
     forgets the steps counted for open escalations and wakes the held calls; ends
     the pending reviews of foreground subagent results as cancelled, with no note to Claude.
-    Open escalations stay open, and background subagents keep running.
+    Open escalations stay open, and background subagents keep running. Nothing here waits for
+    the database.
 
     Args:
         session: The session.
@@ -500,7 +505,10 @@ async def interrupt(session: Session) -> None:
     runner = events._require_running(session)
     # the main agent's text of the interrupted turn
     session._run_state.claude_outputs.pop(None, None)
-    await session.desk.turn_interrupted()
+    rows = session.desk.turn_interrupted()
+    if rows:
+        # Beside the interrupt: while the database is away, this write waits.
+        events._spawn(session, session.desk.cancel_interrupted, rows)
     await runner.interrupt()
 
 

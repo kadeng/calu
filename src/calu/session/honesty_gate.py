@@ -652,6 +652,7 @@ async def _refresh_trust(session: Session) -> None:
         return
     for root, state in states.items():
         state.baseline = baselines[root]
+        state.has_commit = heads[root] is not None
     lost = set(session.honesty.trusted_hashes) - set(hashes)
     session.honesty.trusted_hashes = hashes
     session._honesty_heads = heads

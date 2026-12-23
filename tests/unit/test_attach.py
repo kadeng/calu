@@ -751,6 +751,29 @@ async def test_mode_shows_and_switches_claude_codes_permission_mode(capsys):
     )
 
 
+async def test_model_changes_the_model_through_calu_and_not_as_chat_text(capsys):
+    """Stabilization run, R11: `/model X` went to Claude Code as text. Claude Code changed its
+    model, and calu's state, settings and record kept the old one."""
+    con, client = console({"state.get": {"model": "haiku"}})
+    await con.line("/model")
+    assert capsys.readouterr().out.startswith("[model] haiku; ")
+    await con.line("/model claude-haiku-4-5")
+    await con.line("/model   default ")
+    assert client.sent == [
+        ("state.get", {}),
+        ("model.set", {"model": "claude-haiku-4-5"}),
+        ("model.set", {"model": None}),
+    ]
+    # A harness that cannot change the model of a running session refuses; the line says so.
+    client.fail = "model.set"
+    await con.line("/model opus")
+    assert capsys.readouterr().out == "[error] no\n"
+    # A word that only begins like the command is still Claude Code's, for example a skill.
+    client.sent.clear()
+    await con.line("/model-card write one")
+    assert client.sent == [("chat.send", {"text": "/model-card write one"})]
+
+
 async def test_a_slash_word_that_is_not_calus_goes_to_claude_code():
     """D248: `/compact`, Claude Code's `/context`, a skill: sent as chat text, as the IDEs do."""
     con, client = console()

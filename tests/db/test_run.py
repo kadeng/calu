@@ -477,6 +477,38 @@ async def test_a_batch_run_waits_for_claude_codes_background_tasks(
     assert "The build finished." in heard.text
 
 
+@pytest.mark.parametrize(
+    ("turns", "code"),
+    [
+        ([[{"turn_error": "There's an issue with the selected model (nosuchmodel)."}]], 1),
+        # Claude Code's own follow-up turn worked, so the run did what it was asked for.
+        ([[{"turn_error": "overloaded"}, {"background_tasks": 1}], [{"text": "Done."}]], 0),
+    ],
+    ids=["the only turn", "an earlier turn"],
+)
+async def test_a_batch_run_whose_last_turn_failed_says_so_and_exits_with_1(
+    db_url: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    turns: list[list[dict]],
+    code: int,
+) -> None:
+    """Stabilization run, R10: a run with an unknown model printed "[stopped]" and exited 0."""
+    session_url = await prepare(db_url, tmp_path)
+    options = RunOptions(workspace=tmp_path, prompt="Say OK", interactive=False)
+    ended = await run_session(
+        session_url,
+        options,
+        harness=FakeHarness.from_script(FakeScript(turns=turns)),
+        checker_models=fake_models(),
+    )
+    printed = capsys.readouterr()
+    assert ended == code
+    assert "[stopped]" in printed.out
+    failure = "calu: Claude's last turn failed: There's an issue with the selected model"
+    assert (failure in printed.err) is (code == 1)
+
+
 # ------------------------------------------------------------------ lost connections (sd1, cs3)
 
 
