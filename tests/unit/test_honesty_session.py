@@ -48,6 +48,7 @@ from calu.session import (
     honesty_gate,
     honesty_states,
     review_runs,
+    tool_gate,
 )
 from calu.session import (
     dependents as session_dependents,
@@ -3967,3 +3968,37 @@ async def test_the_check_of_command_edits_switched_off_during_the_command_does_n
     assert kept == [1]
     assert entries() == 0
     assert "changed by a command" not in logs(rec)
+
+
+async def test_a_generated_file_in_a_worktree_outside_the_project_is_found(
+    repo: Path, tmp_path: Path
+) -> None:
+    """The patterns of generated files apply in a worktree beside the project as in the main
+    checkout, for an edit tool, an MCP tool and a shell command. A directory that is no checkout
+    of the project is none of their business."""
+    tree = (tmp_path / "beside").resolve()
+    git(repo, "worktree", "add", "-q", "-b", "beside", str(tree))
+    session, _rec, _store = await session_on(
+        repo, [], "track", generated_paths=["^dist/", r"\.min\.js$"]
+    )
+    await tool_gate._refresh_checkouts(session)
+
+    def call(tool: str, given: dict[str, Any], cwd: Path = repo) -> Step:
+        """Build a tool call."""
+        return Step(tool_name=tool, tool_input=given, tool_use_id="t1", cwd=str(cwd))
+
+    app = tree / "dist" / "app.js"
+    found = f"{app}: honesty.generated_paths `^dist/`"
+    generated = session.gate._generated_edit
+    content = {"content": "var a=2;\n"}
+    assert generated(call("Write", {"file_path": str(app), **content})) == found
+    assert generated(call("Write", {"file_path": "dist/app.js", **content}, tree)) == found
+    assert generated(call("mcp__files__write_file", {"path": str(app), **content})) == found
+    assert generated(call("Write", {"file_path": str(tree / "src" / "a.js"), **content})) == ""
+    named = session.gate.generated_named
+    assert named(call("Bash", {"command": f"echo 1 > {app}"})).startswith(f"`{app}` (write")
+
+    other = tmp_path / "elsewhere" / "x.min.js"
+    assert generated(call("Write", {"file_path": str(other), **content})) == ""
+    assert generated(call("mcp__files__write_file", {"path": str(other), **content})) == ""
+    assert named(call("Bash", {"command": f"echo 1 > {other}"})) == ""

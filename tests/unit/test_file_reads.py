@@ -193,3 +193,59 @@ async def test_a_client_sink_that_fails_does_not_stop_the_reads(work: Path, refu
         await rec.wait_for(TurnResult)
         await session.stop()
     assert [(e.path, e.start_line, e.end_line) for e in rec.of(FileRead)] == [("a.py", 7, 9)]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cat a.py | tail -n 5", [("a.py", 36, 40)]),
+        ("head -n 20 a.py | tail -n 5", [("a.py", 16, 20)]),
+        ("sed -n 10,20p a.py | tail -n 3", [("a.py", 18, 20)]),
+        ("sed -n 10,12p a.py | tail -n 30", [("a.py", 10, 12)]),
+        ("head -n 90 a.py | tail -n 5", [("a.py", 36, 40)]),
+        ("tail -n +30 a.py | tail -n 2 | head -n 1", [("a.py", 39, 39)]),
+    ],
+)
+def test_tail_in_a_pipe_reads_the_last_lines_of_what_it_gets(
+    command: str, expected: list[tuple[str, int, int | None]], work: Path
+) -> None:
+    """The last lines are counted from the end of the earlier read, or from the end of the file
+    if that comes first, and never reach before the earlier read's first line."""
+    assert lines(command, work) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cat a.py && uv run pytest 2>&1 | tail -5", [("a.py", 1, None)]),
+        ("cat a.py; uv run pytest | head -n 5", [("a.py", 1, None)]),
+        ("sed -n 10,20p a.py; git log | tail -n 3", [("a.py", 10, 20)]),
+        ("cat a.py | grep l1 | tail -n 5", [("a.py", 1, None)]),
+        ("cat a.py | grep l1 | cat | tail -n 5", [("a.py", 1, None)]),
+        ("cat a.py | awk '/l1/' | tail -n 5", [("a.py", 1, None)]),
+        ("head -n 20 a.py | tail -n 5 | grep l1 | head -n 1", [("a.py", 16, 20)]),
+        ("cat a.py; cat missing.py | tail -n 5", [("a.py", 1, None)]),
+        ("git log | tail -n 3; cat a.py | tail -n 5", [("a.py", 36, 40)]),
+    ],
+)
+def test_a_command_that_does_not_get_the_read_does_not_narrow_it(
+    command: str, expected: list[tuple[str, int, int | None]], work: Path
+) -> None:
+    """The input of `tail` or `head` is the output of another command here, not the lines of the
+    file as the read has them."""
+    assert lines(command, work) == expected
+
+
+def test_tail_in_a_pipe_of_a_file_too_large_to_count(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A known last line is enough; without one the earlier read stays as it is."""
+    monkeypatch.setattr(file_reads, "TAIL_COUNT_LIMIT", 10)
+    assert lines("head -n 20 a.py | tail -n 5", work) == [("a.py", 16, 20)]
+    assert lines("sed -n '7,$p' a.py | tail -n 5", work) == [("a.py", 7, None)]
+
+
+def test_only_bat_takes_a_line_range_with_r(work: Path) -> None:
+    """`less -r` shows raw control characters and is followed by the file."""
+    assert lines("less -r a.py", work) == [("a.py", 1, None)]
+    assert lines("batcat -r 4:8 a.py", work) == [("a.py", 4, 8)]

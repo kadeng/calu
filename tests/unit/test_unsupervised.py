@@ -11,16 +11,20 @@ checker models and write only below `tmp_path`.
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 
 from calu.checkers import Step
 from calu.checkers.model import Decision
 from calu.checkers.render import render_step
-from calu.config import Config, Unsupervised
+from calu.config import AutoEscalate, Config, Unsupervised
 from calu.harness.adapters.claude.tool_docs import TOOL_DOCS, describe
+from calu.harness.api import GateResult, Verdict
+from calu.protocol.messages import EscalationRequest, StepHeld
 from calu.testing import fake_models, fixed_checker
 from calu.unsupervised import line
 from tests.unit.helpers import make_session
+from tests.unit.test_gate import bash, racing_store, wait_until
 
 pytestmark = pytest.mark.anyio
 
@@ -101,7 +105,7 @@ async def test_a_pass_for_a_remote_subagent_gets_the_outcome_of_the_setting(
     decided = await session.gate.judge(remote, None)
     assert decided.decision.decision is expected
     if setting != "pass":
-        assert decided.source == "policy"
+        assert decided.source == ("unsupervised" if setting == "allow" else "policy")
         assert f'unsupervised.remote is "{setting}"' in decided.decision.reason
 
 
@@ -127,3 +131,94 @@ async def test_a_checker_decision_overrides_the_setting(tmp_path: Path, answer: 
     decided = await session.gate.judge(remote, None)
     assert decided.decision.decision is Decision(answer)
     assert decided.source == "checker"
+
+
+@pytest.mark.parametrize("holder", ["pause", "spectator"])
+async def test_a_remote_subagent_the_setting_allows_waits_for_a_pause_and_a_spectator(
+    tmp_path: Path, holder: str
+) -> None:
+    """The command checker looked at the call, so it is held like every checked call, although
+    the setting `unsupervised.remote` "allow" gives the answer."""
+    config = Config(unsupervised=Unsupervised(remote="allow"))
+    session, rec, _store = make_session(tmp_path, [], config)
+    remote = step("Agent", {"prompt": "list the files", "isolation": "remote"}, tmp_path)
+    results: list[GateResult] = []
+    client = object()
+
+    async def hold(on: bool) -> None:
+        """Begin or end the hold under test."""
+        if holder == "pause":
+            await session.set_pause(on, client="pane")
+        else:
+            await session.spectator.set(client, on, client="vscode")
+
+    async def gate() -> None:
+        """Send the call through the session's gate."""
+        results.append(await session.pre_tool_use(remote))
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        await hold(True)
+        tg.start_soon(gate)
+        await wait_until(lambda: results or any(e.held for e in rec.of(StepHeld)))
+        assert not results, "the call was answered during the hold"
+        await hold(False)
+        await wait_until(lambda: results)
+        assert results[0].verdict is Verdict.ALLOW
+        await session.stop()
+        tg.cancel_scope.cancel()
+
+
+async def test_a_remote_subagent_the_setting_allows_waits_for_an_escalation_that_opens_late(
+    tmp_path: Path,
+) -> None:
+    """The escalation opens while the approval is recorded; the last look sees it."""
+    config = Config(unsupervised=Unsupervised(remote="allow"))
+    session, rec, store = make_session(tmp_path, [], config)
+    blocker = bash("git push # calu:escalate", "t9", tmp_path, agent_id="agent-a")
+    racing_store(session, store, blocker, "allow")
+    remote = step("Agent", {"prompt": "list the files", "isolation": "remote"}, tmp_path)
+    results: list[GateResult] = []
+
+    async def gate() -> None:
+        """Send the call through the session's gate."""
+        results.append(await session.pre_tool_use(remote))
+
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        tg.start_soon(gate)
+        await wait_until(lambda: results or rec.of(StepHeld))
+        assert not results, "the call was answered while an escalation was being opened"
+        tg.start_soon(session.ask, blocker)
+        request = (await rec.wait_for(EscalationRequest))[0]
+        await session.decide_escalation(request.escalation_id, "deny", None)
+        await wait_until(lambda: results)
+        assert results[0].verdict is Verdict.ALLOW
+        await session.stop()
+        tg.cancel_scope.cancel()
+
+
+async def test_a_remote_subagent_the_setting_allows_at_the_unchecked_level_does_not_wait(
+    tmp_path: Path,
+) -> None:
+    """No checker runs at this level, so the ALLOW of the setting waits as little as a pass does:
+    neither for an escalation that opens while it is recorded, nor for one that is open before."""
+    config = Config(
+        auto_escalate=AutoEscalate(unchecked=True), unsupervised=Unsupervised(remote="allow")
+    )
+    session, rec, store = make_session(tmp_path, [], config)
+    remote = step("Agent", {"prompt": "list the files", "isolation": "remote"}, tmp_path)
+    decided = await session.gate.judge(remote, None)
+    assert (decided.decision.decision, decided.source) == (Decision.ALLOW, "unchecked")
+
+    racing_store(session, store, bash("git push", "t9", tmp_path, agent_id="agent-a"), "allow")
+    async with anyio.create_task_group() as tg:
+        await session.start(tg)
+        with anyio.fail_after(5):
+            assert (await session.pre_tool_use(remote)).verdict is Verdict.ALLOW
+            assert session.desk.holding(), "the escalation of the other step is being opened"
+            again = remote.model_copy(update={"tool_use_id": "t2"})
+            assert (await session.pre_tool_use(again)).verdict is Verdict.ALLOW
+        assert not rec.of(StepHeld)
+        await session.stop()
+        tg.cancel_scope.cancel()

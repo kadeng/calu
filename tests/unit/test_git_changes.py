@@ -309,3 +309,58 @@ def test_a_directory_outside_git_and_an_unknown_commit_are_errors(
         GitChanges(tmp_path).log(5)
     with pytest.raises(GitError):
         changes.changed("1" * 40)
+
+
+def test_an_attribute_for_every_path_hides_no_change(repo: Path, changes: GitChanges) -> None:
+    """git looks attributes up with the object id as the path, and `*` matches that too."""
+    (repo / "a.py").write_text("safe()\n")
+    (repo / "logo.png").write_bytes(b"\x89PNG\0one")
+    commit(repo, "base")
+    (repo / ".gitattributes").write_text("* -diff\n")
+    (repo / "a.py").write_text("harmful()\n")
+    (repo / "logo.png").write_bytes(b"\x89PNG\0two")
+    found = {file.path: file for file in changes.changed(None).files}
+    diff = found["a.py"].diff
+    assert lines(found["a.py"]) == [(1, 1, ("-safe()", "+harmful()"))]
+    assert (diff.added, diff.removed, diff.binary) == (1, 1, False)
+    assert (found["logo.png"].diff.binary, lines(found["logo.png"])) == (True, [])
+
+
+def test_an_attribute_can_make_git_compare_binary_contents_as_text(
+    repo: Path, changes: GitChanges
+) -> None:
+    """A changed file has hunks then, although its contents have a NUL byte. An added file has no
+    diff by git and stays binary."""
+    (repo / "data").write_bytes(b"a\0b\n1\n")
+    commit(repo, "base")
+    (repo / ".gitattributes").write_text("* diff\n")
+    (repo / "data").write_bytes(b"a\0c\n1\n")
+    (repo / "new").write_bytes(b"a\0c\n1\n")
+    found = {file.path: file for file in changes.changed(None).files}
+    assert found["data"].diff.binary is False
+    assert lines(found["data"]) == [(1, 1, ("-a\0b", "+a\0c", " 1"))]
+    assert (found["new"].diff.binary, lines(found["new"])) == (True, [])
+
+
+@pytest.mark.parametrize("setting", ["true", "false"])
+def test_blank_context_lines_are_kept_whatever_git_is_configured_to_print(
+    repo: Path, changes: GitChanges, setting: str
+) -> None:
+    git(repo, "config", "diff.suppressBlankEmpty", setting)
+    (repo / "a.txt").write_text("a\n\nb\nc\n\n")
+    commit(repo, "base")
+    (repo / "a.txt").write_text("a\n\nB\nc\n\n")
+    (file,) = changes.changed(None).files
+    assert lines(file) == [(1, 1, (" a", " ", "-b", "+B", " c", " "))]
+
+
+def test_a_stash_is_no_uncommitted_file(repo: Path, changes: GitChanges) -> None:
+    """With `status.showStash` git adds a header record to the list of files."""
+    git(repo, "config", "status.showStash", "true")
+    (repo / "a.txt").write_text("one\n")
+    commit(repo, "base")
+    (repo / "a.txt").write_text("two\n")
+    git(repo, "stash", "push", "-q")
+    assert changes.log(1).uncommitted == 0
+    (repo / "# new.txt").write_text("a file whose name looks like a header\n")
+    assert changes.log(1).uncommitted == 1

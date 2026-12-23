@@ -1743,3 +1743,21 @@ def test_a_glob_with_two_brace_groups_meets_the_read_deny_list(tmp_path: Path) -
     rules = Rules.from_texts(tmp_path, {"read-deny": r"\.pem$"})
     assert rules.evaluate(bash("rg -g '{a,k}.{py,pem}' KEY .", str(tmp_path))).ask
     assert not rules.evaluate(bash("rg -g '{a,k}.{py,js}' KEY .", str(tmp_path))).ask
+
+
+@pytest.mark.parametrize(("path", "expected"), [(".env", "deny"), ("notes.txt", None)])
+async def test_a_deny_match_of_an_mcp_call_is_recorded_as_the_rules_outcome(
+    tmp_path: Path, path: str, expected: str | None
+) -> None:
+    """The lists do not cover an MCP tool, but a path its input names can match a deny rule. The
+    record says so; a call no rule asked about has no outcome."""
+    session, _rec, _store = make_session(tmp_path, [])
+    call = Step(
+        tool_name="mcp__files__read_file",
+        tool_input={"path": path},
+        tool_use_id="t1",
+        cwd=str(tmp_path),
+    )
+    decided = await session.gate.judge(call, None)
+    assert decided.rules == expected
+    assert (decided.source == "rules") is (expected == "deny")
