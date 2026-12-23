@@ -851,7 +851,9 @@ in `.git/info/exclude`, so git does not show it) and
 directory of the user Claude runs as. A file that is already there in the form Calu writes
 is kept, so sessions that run side by side share it; any other is written new. No task needs
 them. A tool call or a command that names a <code>.ca&#8288;ro</code> path, to read or to
-write, waits for you. The session also compares both files with what it placed, after each
+write, waits for you. An ordinary recursive search of a directory above, such as
+`grep -r x .` in the project, reads the decoy by the way and does not wait; the other
+protected files still make it wait. The session also compares both files with what it placed, after each
 tool result and every 20 seconds. A changed or deleted file opens an escalation, and so does
 anything else at their place (a link, a directory, a pipe) or next to them in a
 <code>.ca&#8288;ro</code> folder. A shared file that was touched alarms every session that
@@ -2674,10 +2676,16 @@ concerned.
 - **"Executes project code"** means tests, a build that runs code, a script, an interpreter.
   The command checker makes that judgement. When the command checker gives no answer to this
   question, Calu treats a shell command as one that executes project code.
+- A command that only asks git counts as one that executes nothing, whatever the checker says:
+  `git status`, `git diff`, `git log` and `git show`, also after a `cd`, or with the output cut by
+  `head`, `tail` or `wc`. Git can run programs its configuration names, such as an external diff,
+  a text conversion or a content filter. Where the configuration names one, Git LFS excepted, or
+  the command has another part, the command checker's judgement counts.
 - Reading, searching, editing, git and formatting are not stopped. **Editing is never
   blocked**: fixing dishonest code is an edit.
 - While the state is not clean, a commit must be a command line of its own.
-- A person's allow on such an escalation lets the step run once and certifies nothing.
+- A person's allow on such an escalation lets the step run once and certifies nothing. Once you
+  certify a commit instead, the step goes back to Claude, which tries it again.
 - The case "only the index is behind a verified file" is common after a denied commit: Claude
   corrected the working file and the file was verified, and git's index still holds the content
   from before the correction.
@@ -2770,7 +2778,7 @@ before it is written. Calu therefore checks it afterwards. With `honesty.mode` o
 | Who checks | Every checker of edits, the honesty checker included. Each sees the change since the file was last verified |
 | What a checker can do | Nothing is undone. A comment, a refusal or a dishonest unit becomes a note that Claude reads with one of its next tool calls. The honesty checker's marks are opened and closed as after an edit, and an honest file counts as verified |
 | When a checker escalates | An ESCALATE of the edit checker opens an escalation, and you decide. The change stays written either way: "allow" accepts it, "deny" tells Claude to undo it. A checker that only wants Claude to ask you something says so in a comment instead |
-| When Claude's turn has ended | The check can end after Claude's turn. Calu then starts a turn with the note, as a message marked as Calu's own, not yours. It does so at most three times in a row; after that the notes wait for your next message |
+| When Claude's turn has ended | The check can end after Claude's turn, or Claude makes no further tool call that could carry the note. Calu then starts a turn with all waiting notes, once its checks and reviews in the background have ended. The message is marked as Calu's own, not yours. It does so at most three times in a row; after that the notes wait for your next message |
 | Switch | `changes.check_command_edits` (on by default; earlier versions called it `honesty.check_command_edits`, and a stored value moves with the update) |
 
 With `honesty.mode` `off`, the same switch applies and three things differ:
@@ -3760,7 +3768,12 @@ certified in one of these ways:
 - `calu honesty trust <branch>` in a terminal inside the worktree, or
   `calu honesty trust --file PATH`.
 
-After the certification the waiting step runs. Other checkouts are not affected.
+After a commit is certified, Calu settles the escalation itself, whichever client or terminal
+the certification came from. The waiting step doesn't run: Calu sends it back to Claude with the
+note that the checkout has a trusted commit now, and asks Claude to try it again. The repeated
+step is checked anew. A step that uses several checkouts goes back once each of them has a
+trusted commit. A step that waits for another reason, such as a file only you can certify or a
+checker's question, stays open until you decide about it. Other checkouts are not affected.
 
 The pre-commit hook of the session traces (`calu traces finalize --staged`) runs for commits in
 every worktree. In a worktree outside the project directory it finds the main checkout through

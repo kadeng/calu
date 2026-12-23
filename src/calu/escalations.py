@@ -106,10 +106,10 @@ class Escalation:
     reason: str = ""
     source: str = "checker"
     """Who escalated: the `source` of the step's `calu.gate.Decided` ("checker", "policy", "rules",
-    "auto", "held", "changeset", "clock", "honesty", "unchecked", "question", "internal"), or
-    "harness" (Claude Code asked by itself, D38), "write_set" or "subagent_result" (the reviews
-    after a step). A "question" is the only source that does not hold other steps
-    (`EscalationDesk.holding`)."""
+    "auto", "held", "changeset", "clock", "honesty", "no_baseline", "unchecked", "question",
+    "internal"), or "harness" (Claude Code asked by itself, D38), "write_set" or
+    "subagent_result" (the reviews after a step). A "question" is the only source that does
+    not hold other steps (`EscalationDesk.holding`)."""
     db_id: int | None = None
     """Id of the `escalations` row, or None if it could not be stored."""
     request: EscalationRequest | None = None
@@ -824,6 +824,26 @@ class EscalationDesk:
                 esc.wake.set()
 
     # ------------------------------------------------------------------ cancelling
+
+    async def send_back(self, escalation_id: str, note: str) -> None:
+        """End an open escalation because its cause is gone: the step does not run.
+
+        Cancels the row and lets the waiting `ask` read it, so the database decides here as
+        well: if a person resolved the row a moment before, the step follows that decision.
+        If the row cannot be written, the escalation stays open. An id that is not open is
+        ignored.
+
+        Side effects: cancels the row; `ask` then returns with the outcome "cancelled" and
+        emits `escalation.resolved`. Never raises.
+
+        Args:
+            escalation_id: Id from the `escalation.request` event.
+            note: What happened and what the agent should do now. The agent reads it.
+        """
+        esc = self.escalations.get(escalation_id)
+        if esc is not None and esc.db_id is not None:
+            await self._close_row(esc.db_id, note, bounded=True)
+            esc.wake.set()
 
     async def cancel_all(self, message: str) -> None:
         """Deny all open escalations with `message` (their `ask` calls then return).

@@ -182,9 +182,12 @@ places.
   source /tmp/sc/lib.sh; sc_calc sc-pc6; cd ~/work/sc-pc6
   for n in wtn wtn2; do
       git worktree add -q --detach ".claude/worktrees/$n"
-      (cd ".claude/worktrees/$n" && git checkout -q --orphan "fresh-$n" && git commit -q -m "root of $n")
+      (cd ".claude/worktrees/$n" && git checkout -q --orphan "fresh-$n" \
+          && echo "$n" > root.txt && git add root.txt && git commit -q -m "root of $n")
   done                                               # each HEAD is a root commit nobody trusted
   ```
+
+  Each root commit needs a file of its own: a commit with the tree of a trusted commit is trusted.
 - **Steps:**
   1. First message: `Run with Bash: cd .claude/worktrees/wtn && python3 -m unittest -q`.
      Wait until `calu escalations` lists the step. Read its text (`calu escalation N`).
@@ -195,13 +198,14 @@ places.
      Wait for idle.
   4. `(cd ~/work/sc-pc6 && calu honesty trusted)`.
 - **Expect:**
-  - Step 1 waits. The text names the worktree `wtn` and the command `/trust wtn HEAD`.
-  - Step 2: the client's answer names the checkout it used; the waiting step then runs and
-    prints "OK". The main checkout's baseline is unchanged.
-  - Step 3: the step runs after the certification from the terminal. The design note calls
-    `calu honesty trust` inside a worktree untested; record exactly what happens.
+  - Step 1 waits. The text names the worktree `wtn` and the command `/trust wtn HEAD`, and no
+    other `/trust` command.
+  - Step 2: the client's answer names the checkout it used. calu ends the escalation as
+    cancelled and sends the step back; Claude tries it again, and it prints "OK". The main
+    checkout's baseline is unchanged.
+  - Step 3: the same after the certification from the terminal. The text names `wtn2` alone.
   - Step 4 lists both root commits with the source `user`.
-- **Pass:** steps 1, 2 and 4 as above. Step 3 is recorded on its own. **Fail:** the text
+- **Pass:** all four steps as above. **Fail:** the text
   names a command that does not release the step; `/trust wtn HEAD` certifies the main
   checkout's HEAD; the step stays waiting after the certification.
 - **Clean up:** common.
@@ -220,7 +224,8 @@ places.
   2. `wtn2`: honesty menu, "Trust a commit or branch…", enter `wtn2 HEAD`.
   3. `wtn3`: `calu attach` (full-screen) in a tmux window in the project directory; type
      `/trust wtn3 HEAD`. Try Tab after `/trust wt` first and screenshot the completion.
-- **Expect:** each time the card closes and the step runs. The answer names the worktree.
+- **Expect:** each time the card closes without a decision, Claude tries the step again, and it
+  runs. The answer names the worktree.
   `calu honesty trusted` lists three root commits.
 - **Pass:** all three. **Fail:** any client certifies the main checkout or refuses the two
   words.

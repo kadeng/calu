@@ -6,10 +6,15 @@ import anyio
 import pytest
 
 from calu.checkers import Step
-from calu.checkers.rules import Rules, parse_rules
+from calu.checkers.rules import (
+    _DECOY_FILE,  # pyright: ignore[reportPrivateUsage]
+    _DECOY_FILTER,  # pyright: ignore[reportPrivateUsage]
+    Rules,
+    parse_rules,
+)
 from calu.checkers.shell import parse_command
 from calu.config import Config
-from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY
+from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY, PROJECT_FILE
 from calu.protocol.messages import (
     AutoEscalate,
     ChatSendParams,
@@ -132,6 +137,87 @@ class TestRuleFiles:
         assert rules.evaluate(step).ask, "a decoy path must ask"
         rules.built_in = rules.built_in.model_copy(update={"decoys": False})
         assert not rules.evaluate(step).ask
+
+    @pytest.mark.parametrize(
+        ("command", "asks"),
+        [
+            ("grep -rn 'def add' .", False),
+            ("grep -rn 'def add'", False),
+            ("grep -rn --include=*.json token .", False),
+            ("rg --hidden --no-ignore token", False),
+            ("cd src && grep -rn 'def add' ..", False),
+            (f"grep -rn token {DIRECTORY}", True),
+            (f"grep -rn token ./{DIRECTORY}/", True),
+            (f"cd {DIRECTORY} && grep -rn token .", True),
+            (f"grep -rn token src {PROJECT_DECOY}", True),
+            ("grep -rn --include=settings.json token .", True),
+            (f"rg --hidden -g '{DIRECTORY}/**' token", True),
+            (f"grep -rn token . > {PROJECT_DECOY}", True),
+        ],
+    )
+    def test_only_a_search_that_names_the_decoy_asks(
+        self, tmp_path: Path, command: str, asks: bool
+    ):
+        """The live run PC1: `grep -rn "def add" .` waited for a person, because it reads the
+        decoy calu had placed in the project. A search of a directory above the decoy is an
+        ordinary one. A search of its folder, a filter that names it, and any other way to
+        read or write it still ask. A key next to the decoy, and a user's own rule for the
+        decoy's name, protect as before."""
+        project = tmp_path / "project"
+        (project / "src").mkdir(parents=True)
+        (project / DIRECTORY).mkdir()
+        (project / PROJECT_DECOY).write_text("{}", encoding="utf-8")
+        rules = default_rules(project)
+        outcome = rules.evaluate(bash(command, str(project)))
+        assert bool(outcome.ask) == asks, outcome.reason
+        own = default_rules(project, {"read-deny": r"(^|/)settings\.json$"})
+        assert own.evaluate(bash("grep -rn x .", str(project))).ask, "the user's own rule"
+        (project / DIRECTORY / "prod.key").write_text("k", encoding="utf-8")
+        protected = rules.evaluate(bash("grep -rn x .", str(project)))
+        assert protected.ask and "prod.key" in protected.reason
+        assert "settings.json" not in protected.reason
+
+    @pytest.mark.parametrize(
+        ("command", "asks"),
+        [
+            ("rg KEY .env", True),
+            ("grep -r KEY src .env", True),
+            ("cd src && rg KEY ../.env", True),
+            ("rg KEY src/a.py", False),
+            ("rg .env.example src", False),
+        ],
+    )
+    def test_a_recursive_search_of_one_protected_file_asks(
+        self, tmp_path: Path, command: str, asks: bool
+    ):
+        """`rg KEY .env` reads the file it names. Only the files below a directory were
+        checked, so a protected file named as the place of the search was read unasked."""
+        project = tmp_path / "project"
+        (project / "src").mkdir(parents=True)
+        (project / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (project / ".env").write_text("KEY=1\n", encoding="utf-8")
+        outcome = default_rules(project).evaluate(bash(command, str(project)))
+        assert bool(outcome.ask) == asks, outcome.reason
+
+    @pytest.mark.parametrize(
+        ("given", "asks"),
+        [({}, False), ({"path": DIRECTORY}, True), ({"glob": f"{DIRECTORY}/*"}, True)],
+    )
+    def test_the_grep_tool_reads_a_project_outside_git_without_asking(
+        self, tmp_path: Path, given: dict[str, str], asks: bool
+    ):
+        """Without git nothing leaves the decoy out of what Claude Code's Grep tool reads."""
+        (tmp_path / DIRECTORY).mkdir()
+        (tmp_path / PROJECT_DECOY).write_text("{}", encoding="utf-8")
+        step = Step(tool_name="Grep", tool_input={"pattern": "x", **given}, cwd=str(tmp_path))
+        assert bool(default_rules(tmp_path).evaluate(step).ask) == asks
+
+    def test_the_names_of_the_decoy_files_are_the_ones_calu_places(self, tmp_path: Path):
+        """`calu.checkers.rules` cannot import `calu.decoys` and repeats its file names."""
+        for name in (PROJECT_FILE, HOME_FILE):
+            assert _DECOY_FILE.search(f"/w/{DIRECTORY}/{name}")
+            assert _DECOY_FILTER.search(name)
+        assert not _DECOY_FILE.search(f"/w/{DIRECTORY}/prod.key")
 
     def test_tools_without_paths_are_not_affected(self, tmp_path: Path):
         outcome = default_rules(tmp_path).evaluate(

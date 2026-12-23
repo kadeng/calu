@@ -14,7 +14,7 @@ from calu.write_log import (
     Cause,
     WriteLog,
     attribute,
-    edit_chain,
+    judged_chain,
 )
 
 ROOT = Path("/project")
@@ -119,7 +119,36 @@ def test_rule_2_an_edit_does_not_cover_bytes_written_before_it():
     log.command_begins("cmd", None, [ROOT])
     edit(log, "e", "x", "n")
     assert found(log, "b", "n").cause is Cause.COMMAND
-    assert edit_chain(log, FILE, "b", "n", 0) == []
+    assert judged_chain(log, FILE, "b", "n", 0) == []
+
+
+def test_rule_1_a_change_whose_parts_were_judged_is_skipped():
+    """The live run AT4. While the command runs, a subagent edits the file from b to x, and
+    its own `sed` changes it from x to n, which is checked. The change from b to n that the
+    first command finds holds nothing new. Three neighbours are checked: the way back from n
+    to b, a change of another file, and the same change once the check of its part failed."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    edit(log, "e", "b", "x")
+    assert found(log, "b", "n").cause is Cause.COMMAND, "nobody has judged the sed yet"
+    log.note_checked(FILE, "x", "n")
+    assert found(log, "b", "n") == Attribution(Cause.CHECKED)
+    assert found(log, "n", "b").cause is Cause.COMMAND
+    elsewhere = attribute(log, file="/project/c.py", root=ROOT, before="b", now="n", command="cmd")
+    assert elsewhere.cause is Cause.COMMAND
+    log.forget_checked(FILE, "x", "n")
+    assert found(log, "b", "n").cause is Cause.COMMAND
+
+
+def test_rule_2_an_edit_after_a_judged_change_keeps_the_change():
+    """A command's change from b to x was checked, then an edit call made n of x. The last
+    step is the edit's, so the change is that call's: the honesty checker still judges the
+    file as a whole where it judges edits."""
+    log = WriteLog()
+    log.command_begins("cmd", None, [ROOT])
+    log.note_checked(FILE, "b", "x")
+    edit(log, "e", "x", "n", agent="other")
+    assert found(log, "b", "n") == Attribution(Cause.EDITS, "other", ("e",))
 
 
 def test_rule_2_an_edit_whose_file_holds_other_bytes_explains_nothing():

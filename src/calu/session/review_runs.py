@@ -427,11 +427,9 @@ async def _review_changes(session: Session, roots: frozenset[Path]) -> None:
     when that agent is a subagent that has ended (`_add_remark`). The marks'
     reasons in it are given as `told_reason` gives them.
 
-    Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. After it added
-    notes, and after a failure, the waiting notes start a turn if the session is idle
-    (`_tell_late`). When no checkout of `roots` is in the scope, when the review reports
-    a problem, or when no new mark is open, it adds no note; `_tell_late` still runs and
-    starts a turn only if notes wait. The review and the notes are done by
+    Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. When no
+    checkout of `roots` is in the scope, when the review reports a problem, or when no
+    new mark is open, it adds no note. The review and the notes are done by
     `_review_and_note`, which writes to the debug log. Never raises: a failure is
     logged.
 
@@ -444,13 +442,12 @@ async def _review_changes(session: Session, roots: frozenset[Path]) -> None:
         await _review_and_note(session, roots)
     except Exception:
         log.exception("the background review of changed files failed")
-    await found_changes._tell_late(session)
 
 
 async def _review_and_note(session: Session, roots: frozenset[Path]) -> None:
     """Review the changed files of some checkouts and add a note per agent for new marks.
 
-    `_review_changes` calls it before `_tell_late`, and its docstring has the rules. It
+    The docstring of `_review_changes`, which calls it, has the rules. It
     returns without a note when no checkout of `roots` is in the scope, when the review
     reports a problem, or when no new mark is open. A new mark in a file whose content the
     user saved in an editor goes to the user as a `log` line and into no note.

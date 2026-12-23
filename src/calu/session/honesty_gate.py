@@ -22,7 +22,7 @@ import anyio
 from calu.checkers import CodeMark, Decision, Route, Step
 from calu.checkouts import Checkout, checkout_name, worktree_name
 from calu.config import COMMIT_ENFORCING
-from calu.gate import Decided
+from calu.gate import NO_BASELINE, Decided
 from calu.harness.api import ToolKind
 from calu.honesty import (
     NOTE_LIMIT,
@@ -64,6 +64,14 @@ CONTRACT_UNCHANGED = (
 )
 """The log line when the honesty checker said that an edit leaves a unit's contract as it was
 (`tool_gate._note_honesty`)."""
+
+
+CERTIFIED_RETRY = (
+    "The checkout of this step has a trusted commit now, so the step no longer waits for a "
+    "person to certify one. The step did not run. Try it again: calu checks it anew."
+)
+"""What the agent reads when a step that waited for a certified commit is sent back
+(`_send_back_certified`)."""
 
 
 TRUST_NOTICES_KEPT = 256
@@ -123,6 +131,10 @@ def trust_changed(session: Session, payload: str | Mapping[str, Any] | None = No
     the payload says. The payload serves only the log line of `_refresh_trust`, which
     names who withdrew the trust of a file content. Reads nothing itself and never raises.
 
+    While a step waits for a certified commit, nothing else looks at the honesty state. So
+    the look follows at once in the background (`announce_honesty`), and `_refresh_trust`
+    then sends the step back if its commit is trusted now.
+
     Only a removal is remembered (`action` "remove"). A person's certification sends
     the same keys with `action` "add"; remembering it would name that person's session
     for a later removal that carries no hash. A payload without `action` comes from a
@@ -137,6 +149,8 @@ def trust_changed(session: Session, payload: str | Mapping[str, Any] | None = No
             ignored.
     """
     session._trust_stale = True
+    if _waits_for_a_commit(session):
+        events._spawn(session, session.announce_honesty)
     if isinstance(payload, Mapping):
         notice: object = dict(payload)
     else:
@@ -151,6 +165,45 @@ def trust_changed(session: Session, payload: str | Mapping[str, Any] | None = No
             session._withdrawn_by[sha256] = by if isinstance(by, str) else ""
             while len(session._withdrawn_by) > TRUST_NOTICES_KEPT:
                 del session._withdrawn_by[next(iter(session._withdrawn_by))]
+
+
+def _waits_for_a_commit(session: Session) -> bool:
+    """Tell whether an open escalation waits only for a person to certify a commit.
+
+    Args:
+        session: The session.
+
+    Returns:
+        True if one has the source `calu.gate.NO_BASELINE`.
+    """
+    return any(waiting.source == NO_BASELINE for waiting in session.desk.escalations.values())
+
+
+async def _send_back_certified(session: Session) -> None:
+    """Send the steps back that waited for a certified commit and have one now.
+
+    A step whose checkout has no trusted commit waits for a person (`NO_BASELINE`). Once
+    each of its checkouts has a baseline, the escalation is settled without a decision:
+    the step does not run, its agent reads `CERTIFIED_RETRY`, and the repeated step is
+    judged like any other. A step that waits for another reason stays open, and so does
+    one with a further checkout without a baseline.
+
+    Side effects: as `_gate_honesty`; ends escalations (`EscalationDesk.send_back`). Never
+    raises: a state that cannot be computed is logged, and the escalation stays open.
+
+    Args:
+        session: The session.
+    """
+    for escalation_id, waiting in list(session.desk.escalations.items()):
+        if waiting.source != NO_BASELINE:
+            continue
+        try:
+            state = await _gate_honesty(session, waiting.step)
+        except Exception:
+            log.exception("computing the honesty state of a waiting step failed")
+            continue
+        if state is not None and state.baseline is not None:
+            await session.desk.send_back(escalation_id, CERTIFIED_RETRY)
 
 
 async def announce_honesty(session: Session) -> None:
@@ -178,8 +231,10 @@ async def honesty_snapshot(
     """Compute the honesty state as it is now, and tell the clients if it changed.
 
     The state of several checkouts is combined (`combine_snapshots`, D251): it is clean
-    only if each is. Only the state of the whole honesty scope (`_used_checkouts`) is
-    sent to the clients.
+    only if each is. The clients get the overview of the whole honesty scope
+    (`_used_checkouts`), when `checkouts` is None or names just these. An overview keeps
+    the main checkout's baseline when a worktree has none, so a step never gets one: for
+    `checkouts` the states are combined for a step.
 
     Before the state is read, the settings `honesty.max_open_marks` and
     `honesty.sufficient_trust` are applied, the baseline and the stored file trust are read
@@ -194,7 +249,7 @@ async def honesty_snapshot(
         checkouts: The checkouts to look at (a step's); None for the honesty scope.
 
     Returns:
-        The state.
+        The state: combined for a step, or the overview when `checkouts` is None.
 
     Raises:
         Exception: If git or the worker thread fails in a way `HonestyState` does not turn
@@ -204,18 +259,22 @@ async def honesty_snapshot(
     async with session._honesty_lock:
         await anyio.to_thread.run_sync(partial(honesty_states._scope_states, session), checkouts)
         await _refresh_trust(session)
-        snapshot = await anyio.to_thread.run_sync(
-            partial(_settled_snapshot, session), _take_written(session), checkouts
+        parts = await anyio.to_thread.run_sync(
+            partial(_settled_snapshots, session), _take_written(session), checkouts
         )
-    if checkouts is None:
-        await _emit_honesty(session, snapshot)
-    return snapshot
+    if checkouts is None or list(checkouts) == honesty_states._used_checkouts(session):
+        labels = [label for part in parts for label in part.checkouts]
+        overview = combine_snapshots(parts, labels)
+        await _emit_honesty(session, overview)
+        if checkouts is None:
+            return overview
+    return combine_snapshots(parts)
 
 
-def _settled_snapshot(
+def _settled_snapshots(
     session: Session, written: Collection[str], checkouts: Sequence[Checkout] | None = None
-) -> HonestySnapshot:
-    """Close the marks whose code is gone and compute the state (reads git and files).
+) -> list[HonestySnapshot]:
+    """Close the marks whose code is gone and compute the states (reads git and files).
 
     For a worker thread: the state's methods wait for one another and read many files.
 
@@ -228,21 +287,14 @@ def _settled_snapshot(
             (`_used_checkouts`).
 
     Returns:
-        The state after that, combined over the checkouts (`combine_snapshots`): for a
-        step, or as the overview of the whole session when `checkouts` is None.
+        The state of each checkout after that, in their order; at least one.
     """
     _watch_all(session, written, wrote=True)
     parts: list[HonestySnapshot] = []
     for state in honesty_states._scope_states(session, checkouts):
         state.close_stale()
         parts.append(state.snapshot())
-    if checkouts is None:
-        labels = [
-            session.checkouts.label(state.root)
-            for state in honesty_states._scope_states(session, None)
-        ]
-        return combine_snapshots(parts, labels)
-    return combine_snapshots(parts)
+    return parts
 
 
 def _watches_ignored(session: Session, step: Step) -> bool:
@@ -438,10 +490,7 @@ async def _gate_honesty(session: Session, step: Step) -> HonestySnapshot | None:
             # An edit is judged in the checkout of its file (requirement 109, rule 3):
             # its checkers' note shows that checkout's state.
             scope = [edited]
-        if scope == honesty_states._used_checkouts(session):
-            snapshot = await session.honesty_snapshot()  # the whole session: the clients get it
-        else:
-            snapshot = await session.honesty_snapshot(scope)
+        snapshot = await session.honesty_snapshot(scope)
         if pending and not snapshot.unreviewed.everything:
             # Named ignored files that are not reviewed count for this decision only
             # (agent/records/notes/cases/honesty-mark-on-read-ignored-file.md). The
@@ -520,7 +569,8 @@ async def _refresh_trust(session: Session) -> None:
     database cannot be asked, the states have no baseline and no stored trust until a
     later look succeeds, and a warning is logged. After a successful read, the files that
     a move of HEAD changed get their earlier content as settled content
-    (`_settle_moves`). The caller holds `_honesty_lock`.
+    (`_settle_moves`). If a step waits for a certified commit then, a background task looks
+    whether it has one now (`_send_back_certified`). The caller holds `_honesty_lock`.
 
     The payload of a `trust_changed` notification does not limit the read: every
     notification sets `_trust_stale`. Only the reaction is limited: a file of this
@@ -594,6 +644,8 @@ async def _refresh_trust(session: Session) -> None:
     await _settle_moves(session, states, heads)
     if lost:
         await _log_withdrawn(session, lost)
+    if _waits_for_a_commit(session):
+        events._spawn(session, partial(_send_back_certified, session))
 
 
 async def _settle_moves(
@@ -1209,7 +1261,8 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
     file at the content they judged, and that verification is stored in the database with
     the source "check" unless the file carries an open mark; the marks whose code is gone
     are closed; and a plain commit made in a clean state is certified (`_certify`). A step
-    that opened marks is counted for the notice to Claude (`_count_dishonest`).
+    that opened marks is counted for the notice to Claude (`_count_dishonest`); a save of
+    the user is not.
 
     Side effects: changes `self.honesty`, may write to the database, emits a `log` event
     that names what changed and `honesty.update`. Never raises: if applying fails, a
@@ -1252,7 +1305,8 @@ async def _apply_record(session: Session, pending: PendingHonesty) -> None:
                         ),
                     )
         await claude_notes._report_marks(session, changes)
-        _count_dishonest(session, changes)
+        if not pending.by_user:
+            _count_dishonest(session, changes)
     except Exception as exc:
         log.exception("applying a step's result to the honesty state failed")
         # An edit concerns the checkout of its file, a command any of them.

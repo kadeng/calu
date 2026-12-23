@@ -35,7 +35,7 @@ from calu.ignored_files import is_ignored
 from calu.models import resolve_model
 from calu.protocol.messages import HonestyMarkInfo, Log
 from calu.reporting import change_message
-from calu.session import events, found_changes, honesty_states, review_runs
+from calu.session import events, honesty_states, review_runs
 from calu.session.shared import MARKER_CLEAN, REVIEW_MARKER, log
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ def _marker_seen(session: Session, agent_id: str | None = None) -> None:
     Side effects: starts `_marker_review` as a background task of the run, or sets the
     note for the main agent's next checked tool call. When that review ends while the
     session is idle and leaves marks or a problem, its note starts a turn
-    (`_tell_late`).
+    (`found_changes._tell_late`).
 
     Args:
         session: The session.
@@ -146,8 +146,6 @@ async def _marker_review(session: Session, checkouts: Sequence[Checkout]) -> Non
     `MARKER_OPEN` with the state of these checkouts, or to `MARKER_NOT_RUN` with the
     reason. The main agent reads that note with its next checked tool call. Emits a
     `log` line and `honesty.update`. Clears `CheckoutReviews.asked` of the checkouts.
-    At its end, if the session is idle, a note other than `MARKER_CLEAN` starts a turn
-    (`_tell_late`).
 
     Args:
         session: The session.
@@ -177,7 +175,6 @@ async def _marker_review(session: Session, checkouts: Sequence[Checkout]) -> Non
     finally:
         for checkout in checkouts:
             review_runs._reviews_of(session, checkout.root).asked = False
-        await found_changes._tell_late(session)
 
 
 def _appeal_seen(session: Session, text: str) -> None:
@@ -220,8 +217,7 @@ async def _appeal(session: Session, argument: str) -> None:
     Side effects: model calls of the judge (`calu.checkers.appeal.AppealJudge`), one
     judge per checkout with open marks, whose tools read the files of that checkout;
     closes marks; emits `log` events and
-    `honesty.update`; sets `_appeal_note` for the main agent. At its end, if the
-    session is idle, the note starts a turn (`_tell_late`).
+    `honesty.update`; sets `_appeal_note` for the main agent.
 
     With no open mark the note is `APPEAL_NOTHING`, and it is sent once. Later markers
     get no answer until an appeal had a mark to judge.
@@ -320,7 +316,6 @@ async def _appeal(session: Session, argument: str) -> None:
         await session.announce_honesty()
     finally:
         session._appeal_running = False
-        await found_changes._tell_late(session)
 
 
 async def _tell_reporting(session: Session, level: ReportVerbosity) -> None:

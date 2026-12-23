@@ -284,12 +284,21 @@ async def test_contract_gate_decides_every_tool_call_and_deny_stops_execution(
     assert "forbidden command" in results[0].content
 
 
-@pytest.mark.parametrize("allow", [True, False])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        HumanAnswer(allow=True),
+        HumanAnswer(allow=False, message="not on a Friday"),
+        HumanAnswer(allow=False, message="try it again", cancelled=True),
+    ],
+    ids=["allowed", "refused", "nobody decided"],
+)
 async def test_contract_ask_verdict_waits_for_human_answer(
-    tmp_path: Path, build_runner: RunnerBuilder, allow: bool
+    tmp_path: Path, build_runner: RunnerBuilder, answer: HumanAnswer
 ) -> None:
     """After ASK the runner asks `ToolGate.ask`; the command runs if the person allows it, and
-    not if they refuse it."""
+    not if they refuse it. The agent reads the message of a call that did not run, also when
+    nobody decided about it: calu then says what to do."""
     marker = tmp_path / "allowed.txt"
     runner = build_runner(
         tmp_path,
@@ -305,7 +314,7 @@ async def test_contract_ask_verdict_waits_for_human_answer(
             ]
         ],
     )
-    gate = ContractGate(verdict=Verdict.ASK, ask_answer=HumanAnswer(allow=allow, message="no"))
+    gate = ContractGate(verdict=Verdict.ASK, ask_answer=answer)
     events: list[Event] = []
 
     async def sink(event: Event) -> None:
@@ -320,8 +329,10 @@ async def test_contract_ask_verdict_waits_for_human_answer(
 
     assert len(gate.pre_calls) == 1
     assert len(gate.ask_calls) == 1
-    assert marker.exists() == allow
-    assert [event.is_error for event in events if isinstance(event, ToolResult)] == [not allow]
+    assert marker.exists() == answer.allow
+    (result,) = (event for event in events if isinstance(event, ToolResult))
+    assert result.is_error == (not answer.allow)
+    assert answer.message in result.content
     (end,) = (event for event in events if isinstance(event, TurnResult))
     assert end.result == "Done.", "the answer that is stored with the turn"
 

@@ -702,6 +702,9 @@ class HonestySnapshot:
     checkouts: tuple[str, ...] = ()
     """The labels of the checkouts the state covers (`calu.checkouts.Checkout.label`: "."
     for the main checkout), in the order they were combined; empty when not known."""
+    without_baseline: tuple[str, ...] = ()
+    """The labels among `checkouts` whose checkout has no baseline of its own: a person
+    certifies a commit there."""
     saved_by_user: frozenset[str] = frozenset()
     """The marked files whose present content the user saved in an editor. Set by the session
     for the gate, which then tells the agent not to undo the user's change."""
@@ -2159,6 +2162,9 @@ def combine_snapshots(
             )
         ),
         checkouts=tuple(dict.fromkeys(label for one in snapshots for label in one.checkouts)),
+        without_baseline=tuple(
+            dict.fromkeys(label for one in snapshots for label in one.without_baseline)
+        ),
     )
 
 
@@ -4747,13 +4753,15 @@ class HonestyState:
             The baseline that counts, the open marks, the unreviewed files and whether a
             review is required.
         """
+        base = self._base()
         return HonestySnapshot(
-            baseline=self._base(),
+            baseline=base,
             marks=tuple(self.open_marks),
             unreviewed=self.unreviewed(),
             review_required=self.review_required,
             recheck=tuple(self._present_recheck()),
             checkouts=(self.label(),),
+            without_baseline=(self.label(),) if base is None else (),
         )
 
     def label(self) -> str:
