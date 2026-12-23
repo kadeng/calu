@@ -18,8 +18,8 @@ Code login, in the current directory. It gets:
   can still select "accept edits", which approves file edits, never commands.
 
 Its environment is the person's, unfiltered: the manual approval of every step is what
-secures the session. Only `BEDROCK_ENV` may be added, when the person chooses Bedrock at the
-start (`should_ask_bedrock`).
+secures the session. The variables of `QUIET` are always added, and `BEDROCK_ENV` when the
+person chooses Bedrock, with `--bedrock` or at the start (`should_ask_bedrock`).
 
 Steps that need the calu user password, a key or sudo are the person's: the skills say so.
 Whether a step needs sudo on this machine is decided before the start (`Privileges`,

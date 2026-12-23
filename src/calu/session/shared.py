@@ -76,8 +76,9 @@ class CheckoutReviews:
     failed: tuple[float, HonestyReviewResult] | None = None
     """When the last review of this checkout failed without a single usable answer
     (`anyio.current_time`) and its result; None once a review came further than the one
-    before. calu starts no review of this checkout by itself within `REVIEW_RETRY_S` of that
-    time."""
+    before. Also None after a review that failed only because the users of a changed unit
+    could not be looked up: such a failure counts in `failures`, but causes no pause. calu
+    starts no review of this checkout by itself within `REVIEW_RETRY_S` of that time."""
     failures: int = 0
     """How many reviews in a row failed without a usable answer. From the second on, the
     result asks for a person (`HonestyReviewResult.needs_person`)."""
@@ -110,8 +111,10 @@ before that call, which is then denied with the same answer that carries this no
 
 
 COMMAND_EDIT_CALLS = 64
-"""For how many shell commands the session keeps the files of the moment their check began
-(`Session._contents_before`)."""
+"""For how many tool calls the session keeps what it noted before their result. The limit
+applies to each of `Session._contents_before` and `Session._dirty_before` (shell commands),
+`Session._edit_before` (edits of the edit tools) and `Session._reads` (reads and shell
+commands) separately; the oldest entry goes first."""
 
 
 class SessionError(Exception):

@@ -20,7 +20,10 @@ writes a note first, `w w` shows what the checker saw; for a question `1`-`9` ch
 writes an own answer and Enter sends. Every letter needs a second press. For `n`, `w` and `o`
 Enter does as well. Any other key after the first press types both characters, so a reply
 that begins with one of these letters is typed, not taken as a command. `alt+a`, `alt+d`,
-`alt+n`, `alt+w` act at once whatever the composer holds.
+`alt+n`, `alt+w` work whatever the composer holds and need no second press, with two
+exceptions: `alt+a` needs one for a step a rule stopped, and `alt+a` and `alt+d` ask first
+whether text in the composer is the note (`CaluApp.action_decide`). For a step the card does
+not show whole, `a` and `alt+a` open the detail screen instead of allowing it.
 
 Every decision is bound to the escalation it was begun for. The second press, the answer to
 a yes-or-no question and the keys of the detail screen name that escalation's id. They do
@@ -153,8 +156,8 @@ RESIZE_S = 0.1
 """The transcript is laid out again this long after the last of a burst of resizes."""
 
 TOAST_S = 10.0
-"""A notice with the same text as one shown less than this many seconds ago is counted, not
-shown again."""
+"""A warning or an error with the same text as one shown less than this many seconds ago is
+counted, not shown again."""
 
 ARM_KEYS = {"a": "allow", "d": "deny", "n": "note", "w": "detail", "o": "own"}
 """The plain letters of the decision card and what the second press of each does."""
@@ -181,7 +184,8 @@ class TuiOptions:
     """Whether thinking is shown in full at the start; `alt+t` changes it."""
     theme: str = DARK
     bell: bool = True
-    """Ring the terminal bell when a new decision waits."""
+    """Ring the terminal bell when a new decision waits, and when a turn ends while the
+    terminal window lacks the focus."""
     toasts: bool = True
     """Show a short notice for what happened elsewhere (a decision by another client, a
     warning of the session, a changed supervision level)."""
@@ -294,14 +298,16 @@ class CaluApp(App[None]):
             clock: The client clock in seconds; tests pass one they control.
             live: False draws every change at once and starts no timer, so that tests and
                 screenshots are deterministic.
-            admin: Stores what the client changes in the database with the `admin`
-                credential (checker instructions, `honesty.mode`); the local credential
-                store if None.
+            admin: Reads and changes the database for the client (checker instructions,
+                `honesty.mode`, temporary rules, the session list, session names and
+                requests); if None, `StoreAdmin`, which uses this machine's user login.
         """
         super().__init__()
         self.admin: AdminAccess = admin if admin is not None else StoreAdmin()
         self.switch_to: str | None = None
-        """The id of the session `/new` or `/fork` started: the client ended to attach to it."""
+        """The id of the session to attach to next: the client ended for it after `/new`,
+        `/fork`, `/rewind` or `/switch`, or because a restart gave the session a new row
+        (`_run_link`). None otherwise."""
         self._first_session_id: str | None = None
         """The session row id the client attached to first (`_run_link` compares it)."""
         self.environ: Mapping[str, str] = os.environ
@@ -563,6 +569,10 @@ class CaluApp(App[None]):
     def _breakpoints(self, size: Size | None = None) -> None:
         """Set the classes the layout depends on: narrow, short, panel and side open.
 
+        Also sets the width of the side column (`panel_width`, 10 more with the side
+        questions open; on a narrow screen the stylesheet's) and the greatest height of the
+        composer (3 lines on a short screen, else 8).
+
         Args:
             size: The size of the terminal; `self.size` if None. A resize passes the size of
                 its event, because `self.size` still holds the previous one while the
@@ -606,9 +616,8 @@ class CaluApp(App[None]):
         Side effect: the first change after the session said which one it is starts
         `_read_name`, if `TuiOptions.read_name` asks for it.
 
-        Side effect of the drawing it schedules: after a turn ends, it asks the session for
-        the usage once and rings the bell if the window lacks the focus; when the session has
-        just turned idle, it sends the oldest held draft.
+        The drawing it schedules has side effects of its own, among them requests to the
+        session (`_draw_pending`).
 
         Args:
             change: What the event altered.
@@ -633,9 +642,15 @@ class CaluApp(App[None]):
         Also drops what was begun for an escalation that has closed meanwhile: the first
         press of a decision key and a yes-or-no question about it.
 
-        Side effects: after a turn ends, asks the session for the usage once (a request) and
-        rings the bell if the window lacks the focus; sends the oldest held draft when the
-        session has just turned idle (`_send_held`); redraws the honesty page if one is open.
+        Side effects:
+            - Asks the session for the usage (a request) once after attaching and once after
+              each turn end, if the session offers it.
+            - Sends the oldest held draft when the session has just turned idle (`_send_held`).
+            - Aims the composer at the main agent when the targeted subagent takes no more
+              messages (`_check_target`).
+            - Rings the bell for a new decision, and for a turn end while the window lacks the
+              focus; shows notices as toasts (`TuiOptions.bell`, `TuiOptions.toasts`).
+            - Redraws the honesty page and the detail screen if they are open.
         """
         self._draw_pending_scheduled = False
         change, self._pending = self._pending, Change()
@@ -685,7 +700,8 @@ class CaluApp(App[None]):
 
         Equal notices of one flush become one toast with their number. A warning or an error
         whose text was shown less than `TOAST_S` seconds ago is only counted; the next time
-        it is shown, the toast carries the count (`(45 times)`). The log page keeps every line.
+        it is shown, the toast carries the count (`(45 times)`). A count is forgotten once the
+        text was last shown more than `6 * TOAST_S` seconds ago. The log page keeps every line.
 
         Args:
             notices: The notices of one flush, in order.
@@ -883,11 +899,15 @@ class CaluApp(App[None]):
         return False
 
     def _render_card(self) -> None:
-        """Draw the decision card, or hide it when nothing waits.
+        """Draw the decision card and the buttons under it.
+
+        When nothing waits, a stopped or failed session gets the start card instead, unless
+        the client is detached; otherwise the card is hidden.
 
         Side effects: notes when the card begins to show another item (`_card_at`). A
         change the user made (`]`, a tab, the panel) does not start the settling time.
         Clears `selected` when the item it names is no longer open (`current_decision`).
+        Forgets a pending first key press when nothing waits.
         """
         card = self.query_one("#card", Lines)
         decision = self.current_decision()
@@ -1031,7 +1051,8 @@ class CaluApp(App[None]):
 
         Returns:
             `(priority, text)` in display order (`render.fit_hints`); the first says what
-            Enter does with the text.
+            Enter does with the text. On the tab of an agent that takes no messages, a hint
+            that says so may stand before it.
         """
         decision = self.current_decision()
         if self.mode == "search":
@@ -1171,7 +1192,11 @@ class CaluApp(App[None]):
         )
 
     def _render_head(self) -> None:
-        """Draw the composer's header: a question, a message, or the send mode.
+        """Draw the composer's header: a question, a message, path completions or the send mode.
+
+        The first of these that applies is drawn. While an `@` word is typed, the header lists
+        the first six project paths that complete it, read from the project directory on this
+        machine, or says why there are none.
 
         The send mode is one line of hints, of which as many as fit are shown. A question
         or a message is never cut: it wraps, to three lines at most.
@@ -1482,6 +1507,9 @@ class CaluApp(App[None]):
     def _render_card_buttons(self, decision: Decision | None, armed: str) -> None:
         """Draw the buttons under the decision card, or hide them.
 
+        They are hidden without an item, and while the connection is reconnecting or detached,
+        because nothing can be decided then.
+
         A question gets one button per option, numbered from 1 (keys 1-9 choose the first
         nine; options from 10 on are chosen with the mouse only). Every button's
         key names the item and the question it belongs to (`card_button_key`).
@@ -1556,9 +1584,11 @@ class CaluApp(App[None]):
             agent      enter or m shows its tab (and aims the composer at it if it takes
                        messages); i shows the task it was given and its result
             queue      enter shows the whole text, c copies it, r copies it into the composer
-            held       enter or e moves the draft back into the composer, s sends it now,
+            held       enter, e or r moves the draft back into the composer, s sends it now,
                        d deletes it
             mark       enter shows the mark in full, x clears it after a yes
+
+        A text put into the composer replaces what the composer holds.
 
         Args:
             message: The entry and the key.
@@ -1748,20 +1778,25 @@ class CaluApp(App[None]):
     def _composer_key(self, event: events.Key) -> bool:
         """Decide whether a key pressed in the composer is a command rather than text.
 
-        In this order:
+        Any key first clears a message shown in the composer's header. Then, in this order:
 
             a yes-or-no question is open   y, n and Enter answer it (Enter means no, or
                                            nothing where the question says so); every other
                                            key is ignored
+            search mode                    up and down step through the matches; every other
+                                           key is left to the composer
             a or d repeats (held down)     ignored, and a decision it confirmed a moment
                                            ago is taken back
             a first press is pending       the same key (for n, w, o and a finished answer
                                            also Enter) carries it out, for the escalation it
                                            was made for and for no other; any other key
-                                           forgets it and types both characters
+                                           forgets it, and a printable one types both
+                                           characters (`_armed_key`)
             the slash command list shows   up and down select, Enter completes
-            the composer is empty          end and home scroll, ? opens the help, and while
-                                           a decision is open its keys act on the card
+            the composer is empty          end and home scroll, ? opens the help, up goes to
+                                           the side panel if drafts are held and no sent
+                                           text is remembered, and while a decision is open
+                                           its keys act on the card
 
         Args:
             event: The key.
@@ -1860,8 +1895,9 @@ class CaluApp(App[None]):
 
         Returns:
             True if the key was the second press (carried out, ignored or refused); False if
-            it was another key: the first press is then forgotten, its letter is put into
-            the composer, and the key itself is left to the composer to type.
+            it was another key: the first press is then forgotten, and the key itself is left
+            to the composer. If that key is printable, the mode is chat and the first press
+            was a letter, the letter is put into the composer before it.
         """
         armed, armed_for = self.armed, self.armed_for
         letter = ARM_LETTER.get(armed, "")
@@ -1990,7 +2026,9 @@ class CaluApp(App[None]):
     def begin_note(self, escalation_id: str) -> None:
         """Put the composer into note mode for one open step.
 
-        Nothing changes if the step is no longer open or is a question; a message says so.
+        The note stored for the step replaces the composer's text, which is not kept. If the
+        step is no longer open or is a question, only a message says so. A pending first key
+        press is forgotten in every case.
 
         Args:
             escalation_id: The escalation of the step.
@@ -2011,9 +2049,12 @@ class CaluApp(App[None]):
     def begin_answer(self, escalation_id: str) -> None:
         """Put the composer into answer mode for the question the card shows.
 
+        The own answer stored for the question replaces the composer's text, which is not
+        kept. A pending first key press is forgotten in every case.
+
         Args:
-            escalation_id: The escalation of the question set; nothing happens if it is no
-                longer open.
+            escalation_id: The escalation of the question set; if it is no longer open or is
+                no question, only a message says so.
         """
         decision = self.model.decisions.get(escalation_id)
         self.disarm()
@@ -2171,14 +2212,16 @@ class CaluApp(App[None]):
 
         What happens depends on the card and on the composer's text, as the table shows:
 
+            nothing waits, or allow of a question      nothing, with a message
             the card began to show the item just now   nothing, with a message
             allow, and the card does not show all      the detail screen opens
-            allow of a step a deny rule stopped        needs a second alt+a
-            a step, text in the composer (chat mode)  send it as the note? y with it, n
-                                                       without it, Enter and Escape decide
+            allow of a step a rule stopped             needs a second alt+a
+            (`Decision.by_rule`)
+            a step, text in the composer (chat mode)   send it as the note? y with it, n
+            that does not start with /                 without it, Enter and Escape decide
                                                        nothing
-            otherwise (also a question, which          the decision is sent
-            takes no note)
+            otherwise (also deny of a question,        the decision is sent
+            which takes no note)
 
         The decision is bound to the escalation the card shows when the key is pressed.
 
@@ -2255,6 +2298,22 @@ class CaluApp(App[None]):
 
     def on_composer_submitted(self, message: Composer.Submitted) -> None:
         """Handle Enter in the composer according to the mode.
+
+        The first row that applies:
+
+            a yes-or-no question is open   nothing
+            search mode                    go to the next older match
+            note or answer mode            keep the text on the item; chat mode again
+            no text                        act on the question card, jump to the step that
+                                           waits, or start a stopped session
+            side mode                      ask the side question
+            a slash command of calu        run it; an unknown one only shows a message, and
+                                           one of Claude Code's is sent as a message
+            any other text                 send it as a message; a stopped session is started
+                                           first
+
+        On the tab of an agent that takes no messages, a message for the main agent needs a
+        second Enter.
 
         Args:
             message: The message with the composer's text.
@@ -2366,7 +2425,11 @@ class CaluApp(App[None]):
             self._arm("send", decision)
 
     async def _start_and_send(self, text: str) -> None:
-        """Start the stopped session, then send a message; on a failure put the text back.
+        """Start the stopped session, then send a message to the main agent.
+
+        The start resumes the session's conversation with `next_model` and `next_effort`,
+        which are cleared once it worked. If it fails, a message says why, and the text goes
+        back into the composer if that is empty.
 
         Args:
             text: The message.
@@ -2454,6 +2517,10 @@ class CaluApp(App[None]):
     def select_tab(self, key: str) -> None:
         """Show an agent's transcript and aim the composer at that agent if it takes messages.
 
+        If it takes none, the composer aims at the main agent. If the agent has open
+        decisions, the card shows its oldest one, without the settling time, and a pending
+        first key press is forgotten.
+
         Args:
             key: `MAIN`, `ALL` or an `agent_id`; an unknown key does nothing.
         """
@@ -2485,8 +2552,9 @@ class CaluApp(App[None]):
         """Show the tab with a number.
 
         Args:
-            number: 1 is the main agent, 2 the first subagent and so on; 0 is the view of all
-                agents.
+            number: 1 is the main agent, 2 the first subagent and so on; 0 and the number
+                after the last subagent are the view of all agents, which exists only with a
+                subagent. A number without a tab does nothing.
         """
         tabs = self.model.tabs()
         if number == 0:
@@ -2498,7 +2566,8 @@ class CaluApp(App[None]):
         """Complete what is being typed, or else change the send mode.
 
         What is completed is a slash command, its argument or a file path, in that order of
-        precedence. Only when nothing is completed does the send mode change.
+        precedence. A slash word or an `@` word that nothing completes leaves everything as it
+        is. The send mode changes only in chat mode, when none of the three is being completed.
 
         Args:
             step: +1 for the next mode, -1 for the previous one.
@@ -2643,6 +2712,9 @@ class CaluApp(App[None]):
         """Leave the client; the session keeps running.
 
         Drafts that are still held would be lost, so with held drafts the client asks first.
+        It does not ask while a yes-or-no question is already open (a second ctrl+d leaves) or
+        while another screen is on top (reached with Textual's own quit key): it then leaves
+        at once, and the drafts are lost.
         """
         if self.held and self.ask is None and len(self.screen_stack) == 1:
             count = len(self.held)
@@ -2677,7 +2749,9 @@ class CaluApp(App[None]):
     def run_command(self, command_id: str, rest: str = "") -> None:
         """Carry out a command: from a key, the palette or a slash command.
 
-        A command the session cannot carry out shows its reason and does nothing else.
+        A command the session cannot carry out shows its reason and does nothing else. One
+        without a `_cmd_<id>` method only shows its key or slash command. An unknown id does
+        nothing.
 
         Args:
             command_id: The id of a `Command`.
@@ -2968,7 +3042,10 @@ class CaluApp(App[None]):
         self.action_cycle_mode(1)
 
     def _cmd_send_other(self, rest: str) -> None:
-        """Send the composer's text once with the other delivery.
+        """Send the composer's text once with the other delivery to the main agent.
+
+        It goes there also when the composer is aimed at a subagent. Without text, or outside
+        chat mode, nothing happens (`action_send_other`).
 
         Args:
             rest: Ignored.
@@ -3114,12 +3191,13 @@ class CaluApp(App[None]):
     def _cmd_start(self, rest: str) -> None:
         """Start the session, or resume a stored one (`/start [resume id | new]`).
 
-        The start uses the model and the effort chosen with `/model` and `/effort` since the
-        session stopped. A stopped session is started at once. A running session is stopped
-        and started again at once, without a confirmation, when no id is given or `new` is
-        given: its running turn ends and its background tasks and subagents are lost. A
-        running session with an id is resumed with that conversation after a confirmation
-        (`_resume`).
+        The start uses the model and the effort that `/model`, `/effort` and `/restart` left
+        for the next start, also those chosen while the session ran and not applied.
+
+        A stopped session is started at once. A running session is stopped and started again
+        at once, without a confirmation, when no id is given or `new` is given: its running
+        turn ends and its background tasks and subagents are lost. A running session with an
+        id is resumed with that conversation after a confirmation (`_resume`).
 
         Args:
             rest: A Claude session id to resume, or `new` for a new conversation; empty
@@ -3140,11 +3218,12 @@ class CaluApp(App[None]):
         then: Callable[[T], None],
         failed: str,
     ) -> None:
-        """Run one piece of work with the user login.
+        """Run one piece of work through `self.admin`: with the user login, or through a relay.
 
         A login that needs the user password asks for it first, and again after a wrong one;
-        Escape (or an empty answer) says that nothing was done.
-        The caller has checked `self.admin.problem()`.
+        Escape (or an empty answer) says that nothing was done. A relay needs no password.
+        The caller has checked `self.admin.problem()`, or `self.admin.sessions_problem()` for
+        work that only reads the sessions.
 
         Args:
             why: The sentence the password prompt shows, e.g. "It reads the list of sessions."
@@ -3502,7 +3581,7 @@ class CaluApp(App[None]):
     def _request_session(
         self, kind: Literal["new", "fork", "rewind"], prompt: str, before_turn: int | None = None
     ) -> None:
-        """File a session request with this machine's calu login, then switch (D208).
+        """File a session request, then switch to the session it started (D208).
 
             no credential            ──► say which command does the same
             password needed          ──► ask for it (again after a wrong one)
@@ -3510,9 +3589,11 @@ class CaluApp(App[None]):
                                          client; `calu attach` attaches to it next
             no server, or a refusal  ──► say why; nothing else changes
 
-        The request names this machine and this user (`client_os_user`): a client attached
-        from another machine gets no answer and is told so. It carries the project, model and
-        effort of the attached session, so that the new session runs as this one does.
+        With this machine's calu login the request names this machine and this user
+        (`client_os_user`): a client attached from another machine gets no answer and is told
+        so. Through a relay, the relay's server files it for its own host and user
+        (`RelayAdmin.request_session`). It carries the project, model and effort of the
+        attached session, so that the new session runs as this one does.
 
         Args:
             kind: "new" for a new conversation, "fork" for a copy of this one, "rewind" for a
@@ -4061,8 +4142,8 @@ class CaluApp(App[None]):
     def _cmd_checkers(self, rest: str) -> None:
         """Open the checkers screen: their instructions, to read and to edit (`/checkers`).
 
-        The list comes from the session (`checkers.get`). Saving an edit uses the `admin`
-        credential of this machine (`self.admin`), never the session.
+        The list comes from the session (`checkers.get`). Saving an edit uses this machine's
+        `user` login (`self.admin`), never the session.
 
         Args:
             rest: Ignored.
@@ -4084,7 +4165,9 @@ class CaluApp(App[None]):
     # ------------------------------------------------------------------ honesty
 
     def _cmd_honesty(self, rest: str) -> None:
-        """Show the honesty state, or change the mode (`/honesty [off | track | enforce]`).
+        """Show the honesty state, or change the mode (`/honesty [mode]`).
+
+        The modes are off, track, enforce-commit and enforce (`MODES`).
 
         Without an argument a page shows the mode, the baseline, the marked code, the
         unreviewed files and whether a review is required or running. With a mode the
@@ -4422,7 +4505,8 @@ class CaluApp(App[None]):
     def _cmd_honesty_review_stop(self, rest: str) -> None:
         """Ask calu to stop the running honesty review (`/honesty-review-stop`).
 
-        The composer's header says how many reviews were stopped, or that none ran.
+        The composer's header says that the review was stopped, that none is running, or why
+        the request failed.
 
         Args:
             rest: Ignored.

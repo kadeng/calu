@@ -123,7 +123,8 @@ async def serve_acp(address: str, token: str, name: str = "calu") -> int:
         0 when the client disconnected, 1 when the connection to the session ended first.
 
     Raises:
-        OSError: If the address cannot be reached.
+        OSError: If the address cannot be reached, or if writing to stdout fails because the
+            client closed its end.
         calu.protocol.client.RequestFailed: If the session refuses the token.
     """
     _log_to_stderr()
@@ -162,7 +163,8 @@ async def bridge(address: str, token: str, link: Link, adapter: Adapter, peer: P
         0 when the editor disconnected, 1 when the connection to the session ended first.
 
     Raises:
-        OSError: If the address cannot be reached at the first connect.
+        OSError: If the address cannot be reached at the first connect, or, at any time, if
+            writing to the editor fails because it closed its end.
         calu.protocol.client.RequestFailed: If the session refuses the token at the first
             connect.
     """

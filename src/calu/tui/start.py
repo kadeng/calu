@@ -35,8 +35,8 @@ class TuiExit:
     """
 
     code: int
-    """0 after a detach by the user; 1 if the connection ended for good, closed by the session
-    or lost (`lost`)."""
+    """0 after the user detached or switched to another session; 1 if the connection ended for
+    good, closed by the session or lost (`lost`)."""
     state: str
     """The last known state of the session."""
     claude_session_id: str | None
@@ -46,8 +46,9 @@ class TuiExit:
     """Why the connection ended for good, if it did: the session's reason, or the last
     connection error when it broke (`lost`)."""
     switch_to: str | None = None
-    """The id of a session the user started from the client (`/new`, `/fork`): the caller
-    attaches to that one next."""
+    """The id of the session the caller attaches to next: one the user started or chose in the
+    client (`/new`, `/fork`, `/rewind`, `/switch`), or the new row of the attached session after
+    it was stopped and started again. None: no session follows."""
     lost: bool = False
     """True if the connection broke and could not be opened again: the session may still
     run."""
@@ -214,10 +215,13 @@ def run_tui(
     relay: RelayTarget | None = None,
     gone: Callable[[], bool] | None = None,
 ) -> TuiExit:
-    """Run the full-screen client until the user detaches or the connection ends for good.
+    """Run the full-screen client until the user detaches or switches, or the connection ends.
 
-    The connection ends for good when the session closes it or when it breaks and cannot be
-    opened again; `TuiExit.lost` tells the two apart.
+    A switch to another session ends the client too: `TuiExit.switch_to` then names the session,
+    and the caller attaches to it.
+
+    The connection ends for good when the session or the relay closes it, or when it breaks
+    and cannot be opened again; `TuiExit.lost` tells the two apart.
 
     Blocks, and takes over the terminal while it runs. The session keeps running when the
     client ends. The settings come from `tui.toml` (`calu.tui.settings`); the environment

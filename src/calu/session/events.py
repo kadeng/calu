@@ -182,6 +182,11 @@ async def _on_runner_event(session: Session, event: Event) -> None:
     among the events (`Statusbar.note`). At level DEBUG the debug log gets a line with
     how long the call ran (`_note_call_result`).
 
+    Two kinds of events are exceptions. A `PermissionModeChanged` is not forwarded as it
+    came: the clients are told only if the mode is new (`_note_permission_mode`), and the
+    busy flag and the state stay as they are. `UsageUpdate` and `Log` events are forwarded
+    but do not mark the session busy.
+
     Args:
         session: The session.
         event: The event from the runner.
@@ -352,11 +357,17 @@ async def _on_runner_event(session: Session, event: Event) -> None:
 
 
 async def _after_event(session: Session, event: Event) -> None:
-    """Emit what follows from a forwarded runner event: a login hint, a command's files.
+    """Emit what follows from a forwarded runner event: a login hint, a command's files, reads.
+
+    The files and lines that a read or shell command call reads are kept when the call is
+    made (`_note_reads`) and sent as `file.read` when its result arrives (`_emit_reads`).
 
     Args:
         session: The session.
         event: The event that was just forwarded to the clients.
+
+    Raises:
+        Exception: Whatever the client sink raises for a login hint or a command's files.
     """
     if isinstance(event, AssistantText) and event.agent_id is None:
         await _hint_on_login_error(session, event.text)
@@ -424,11 +435,16 @@ async def _record_claude_session(session: Session, claude_session_id: str | None
 
 
 async def _hint_on_login_error(session: Session, text: str) -> None:
-    """Ask the session's harness for a login setup hint once per process if `text` shows one.
+    """Send the harness's login hint as a `log` warning if `text` shows a login error.
+
+    At most one hint is sent per `Session` object.
 
     Args:
         session: The session.
         text: An answer of the main agent or the result of a failed turn.
+
+    Raises:
+        Exception: Whatever the client sink raises.
     """
     if session._login_hint_sent:
         return
@@ -628,8 +644,10 @@ def _identity(session: Session) -> SessionIdentity:
         session: The session.
 
     Returns:
-        Host name, operating system, OS user, directory, process id, git commit, project,
-        Claude model and effort, and the identity of this machine's process table.
+        Host name, operating system, OS user, directory, process id, project, the harness's
+        name with the model and effort configured for it, and the identity of this
+        machine's process table. The git commit is the one `_git_head` read last; None if
+        it has not run or found none.
     """
     agent = session._harness.settings.agent(session.config)
     return SessionIdentity(
@@ -782,7 +800,10 @@ async def emit(session: Session, event: Event) -> None:
 
 
 def _derived_state(session: Session) -> State:
-    """Return the state that the running work implies (see the module docstring).
+    """Return the state that the running work implies.
+
+    The first that applies wins, in the order given under Returns (see the docstring of the
+    package `calu.session`).
 
     Args:
         session: The session.

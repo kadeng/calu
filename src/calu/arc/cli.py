@@ -211,11 +211,13 @@ def _words(args: argparse.Namespace, least: int, most: int | None) -> list[str]:
 async def report(db: Db, args: argparse.Namespace, user: str) -> str:
     """Carry out one action of `calu arc` other than `tail --follow`.
 
-    Side effects: the writing actions change ARC's tables as the user login, recorded as
-    `cli:<user>`; `say`, `msg`, `join` and `topic` may join the person into the channel.
-    A join opens an archived channel again, so `say`, `msg`, `join` and `topic` on an
-    archived channel reopen it first. `info --set` replaces a member's information; `info`
-    without it only reads.
+    Side effects: the writing actions change ARC's tables as the user login. Joining,
+    leaving, kicking and archiving are recorded as `cli:<user>`. A message and a topic
+    carry the person's nick. `wake`, `info --set` and `prune` record no author.
+    `say`, `msg`, `join` and `topic` may join the person into the channel. A join creates a
+    channel that does not exist and opens an archived one again, so these four and `invite`
+    do that too, also for a mistyped name. `info --set` replaces a member's information;
+    `info` without it only reads.
     `archive` takes every open member out of the channel as well as archiving it.
 
     Args:
@@ -350,8 +352,10 @@ async def follow(
     """Print a channel's newest messages, then every new one, until cancelled.
 
     A notification is a hint: after each one, and once when `LISTEN` is in force, the
-    channel's messages after the last printed one are read from the store. A direct
-    message is printed only if the person sent or received it.
+    channel's messages after the last printed one are read from the store. One read gives
+    at most the newest 500; older ones of a larger burst are skipped without a word. A
+    direct message is printed only if the person sent or received it as the member the
+    person was when the command started; a later join is not noticed.
 
     Args:
         db: The connection for reading, with the user login.

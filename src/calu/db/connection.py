@@ -627,10 +627,11 @@ class Db:
         """Register a callback for the moment the wrapper starts to replace its connection.
 
         Args:
-            callback: Called once per replacement, before the first attempt, with the reason
-                in plain words: the connection was lost, or a statement did not finish in time
-                and the connection may be unusable. It must return at once and must not use
-                this wrapper.
+            callback: Called each time a statement starts to wait for a replacement, before
+                the first attempt, with the reason in plain words: the connection was lost, or
+                a statement did not finish in time and the connection may be unusable. If the
+                waiting statement is cancelled, the next statement calls it again for the same
+                loss. It must return at once and must not use this wrapper.
         """
         self._on_lost.append(callback)
 

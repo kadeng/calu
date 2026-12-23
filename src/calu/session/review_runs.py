@@ -363,20 +363,23 @@ async def _warm_reviewer(session: Session, root: Path) -> None:
 
     Called when a write makes a review due. The review starts some time later
     (`honesty.settle_s`, and the checks of the edits that follow), which is enough for one
-    small request. A review whose instructions are cached sends its tasks together, not
-    the first one alone (`UnitReviewer.review`).
+    small request. A review whose instructions are cached sends the tasks of a batch
+    together, not the first one alone, if the batch's shared text is small
+    (`UnitReviewer.review`).
 
     Only for a model whose provider caches up to the points calu marks
     (`calu.models.caches_by_points`), and only if the instructions do not count as cached
-    already (`UnitReviewer.warm_up`). No request is sent where calu starts no review of
-    the checkout by itself: with `honesty.sufficient_trust` "user", and after a person
-    stopped the checkout's last review (`CheckoutReviews.stopped_by`). A write that
+    already (`UnitReviewer.warm_up`). No request is sent with `honesty.sufficient_trust`
+    "user", nor after a person stopped the checkout's last review
+    (`CheckoutReviews.stopped_by`), because calu then starts no review of the checkout by
+    itself. The request is still sent without a baseline and within `REVIEW_RETRY_S` of a
+    failed review, although the review then does not run. A write that
     leaves nothing to judge, such as an edit of a file the honesty checks leave out,
     still costs the request: whether a file needs a review is known only when the review
     plans its work.
 
-    Side effects: at most one model request, whose answer is dropped; lines in the debug
-    log as `UnitReviewer.warm_up` writes them. Never raises.
+    Side effects: the model request of `UnitReviewer.warm_up`, whose answer is dropped, and
+    its lines in the debug log. Never raises.
 
     Args:
         session: The session.
@@ -421,13 +424,16 @@ async def _review_changes(session: Session, roots: frozenset[Path]) -> None:
     unreviewed and the marked files of the checkout that was written to
     (`_note_change`), not those of every checkout. Each checkout has its own queue
     (`_changes_of`), so `roots` holds one root. A mark that is open afterwards and
-    that Claude was not told about becomes part of a note. The note goes to the agent
+    that Claude was not told about becomes part of a note. A mark in a file whose content
+    the user saved in an editor goes into no note: the user gets a `log` warning about it.
+    The note goes to the agent
     that last edited or ran a command in the worktree of the marked file
     (`WriteLog.last_agent`). It goes to the main agent when no such agent is known or
     when that agent is a subagent that has ended (`_add_remark`). The marks'
     reasons in it are given as `told_reason` gives them.
 
-    Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`. When no
+    Side effects: as `_run_review`; adds to `_remarks` and `_marks_told`; emits the `log`
+    warnings about files the user saved. When no
     checkout of `roots` is in the scope, when the review reports a problem, or when no
     new mark is open, it adds no note. The review and the notes are done by
     `_review_and_note`, which writes to the debug log. Never raises: a failure is
@@ -603,9 +609,14 @@ async def _run_review(
         the plan         `HonestyState.review_plan`: the unreviewed and the marked files,
                          each read once; more than `honesty.review_max_files` -> no review
         without a model  a file whose change is whitespace only is verified
-        the reviewer     `calu.checkers.honesty_review.HonestyReviewer`: batches of
-                         `honesty.review_batch_files`, `honesty.review_concurrency` at a
-                         time, `honesty.review_timeout_s` in all; a failure verifies nothing
+        the reviewer     batches of `honesty.review_batch_files`,
+                         `honesty.review_timeout_s` in all (`_reviewer`).
+                         `honesty.judging` "units": `UnitReviewer`, one request per unit
+                         or file, `honesty.review_concurrency` at a time; after a failure
+                         the files whose tasks were all answered still get their result
+                         "edits": `HonestyReviewer`, one request per batch,
+                         `honesty.review_concurrency` at a time; a failure verifies none
+                         of the files it was given
         the result       `HonestyState.apply_current_review`: an honest file is verified
                          at the content the reviewer was shown and stored with the source
                          "review"; findings replace the file's marks; "review required"
@@ -624,8 +635,10 @@ async def _run_review(
     (`_review_checkout` each).
 
     A review nobody asked for whose plan holds no file at all ends at once, without a
-    model call and without a `log` line, as one that ran. With `honesty.judging` "edits"
-    that is the usual case after a write of the edit tools, which the honesty checker
+    model call and without a `log` line, as one that ran. The exception is a changed unit
+    whose users still could not be looked up (`dependents._retry_lookups`): the answer is
+    then a failed review that names the unit. With `honesty.judging` "edits" an empty plan
+    is the usual case after a write of the edit tools, which the honesty checker
     verified before the write.
 
     A review that the gate asks for does not run when the last review looked at
@@ -653,7 +666,8 @@ async def _run_review(
     caller that stops waiting (`wait_s`, or the gate's own time limit) leaves the review
     running, and its result is applied when it ends. A running review ends with the run.
 
-    Side effects: model calls; changes `self.honesty`; writes verified contents and
+    Side effects: model calls; changes the honesty state of each reviewed checkout, also
+    after a failure as the table says; writes verified contents and
     possibly a trusted commit to the database; emits `honesty.update` when the review
     starts and ends (`review_running`) and `log` events with its progress and outcome.
 
@@ -669,8 +683,9 @@ async def _run_review(
             starts, not to one it finds running.
 
     Returns:
-        For one checkout, its review's answer: `ran` says whether the reviewer's result
-        was applied; `problem` is "" if every file was judged. For several checkouts,
+        For one checkout, its review's answer: `ran` is True if the review ended without a
+        failure. When it is False, the results of some files may have been applied all the
+        same. `problem` is "" if every file was judged. For several checkouts,
         the answers combined (`_combined_result`). Never raises: an error is the
         problem of a review that did not run, and so is a review that is still running
         after `wait_s`.
@@ -1517,10 +1532,13 @@ async def _follow_units(
     """Bring a round's answers about single units into the ledger and record their users.
 
     For each file with a plan: the verdicts go into the ledger; for each change that
-    `UnitLedger.to_follow` names (an asked unit whose contract changed, or a new or
-    removed unit, all honest now), the units that use it are recorded as to judge again
-    (`_follow_unit`), and then the unit counts as followed. A new or removed unit has no
-    units inside it, so only its own users are searched. With `honesty.dependents` off
+    `UnitLedger.to_follow` names (an asked unit whose contract changed, an asked
+    unit with the same contract whose changed lines are used by units inside it, or a new
+    or removed unit; all but the removed ones honest now), the units that use it are
+    recorded as to judge again (`_follow_unit`), and then the unit counts as followed. For
+    an unchanged contract these are only the units inside. `to_follow` names no inner units
+    for a new or removed unit: they are new or removed themselves and are followed on their
+    own. With `honesty.dependents` off
     nothing is looked up and every such unit counts as followed. The same holds for a unit
     that only moved: the code that uses it keeps its verdict (requirement 126). The users of
     a new or removed unit of `NameChanges.followed` are recorded by `_follow_names`.
@@ -1791,12 +1809,17 @@ def _reviewer(
 
 
 async def _review_progress(session: Session, done: int, total: int) -> None:
-    """Tell the clients that one batch of the running honesty review answered.
+    """Tell the clients how many requests of the running honesty review were answered.
+
+    The numbers count batches with `honesty.judging` "edits" and the tasks about single
+    units or files with "units". The `log` line calls both "batch".
+
+    Side effects: emits one `log` event.
 
     Args:
         session: The session.
-        done: How many batches have answered.
-        total: How many batches the review has.
+        done: How many batches or tasks have answered.
+        total: How many the review has; with "edits", how many are known so far.
     """
     await events._emit_safely(
         session, Log(level="info", message=f"honesty: review: batch {done} of {total} answered")

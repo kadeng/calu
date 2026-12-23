@@ -427,7 +427,8 @@ def history_lines(data: Mapping[str, Any], width: int, palette: Palette) -> list
     A step whose stored result begins with `FAILED_RESULT` is a call that failed; it is
     marked and its result is shown, so that it does not read like a call that passed. Steps
     without a turn number, or of a turn that is not among `turns`, are listed under a heading
-    of their own turn number, or last under "Steps without a turn".
+    of their own turn number, or last under "Steps without a turn". Without any numbered turn
+    they are listed without a heading.
 
     Args:
         data: The result of `session.history` as a dict (`SessionHistoryResult`).
@@ -516,7 +517,8 @@ def badge(step: StepBlock, palette: Palette, held: bool = False, started: bool =
         ESCALATE orange; QUESTION orange for an open question to the user; `check…` while no
         check was reported for a running step. `held` for a held step. This includes a step
         whose approval is recorded and that waits before it runs. Blank for an Agent call
-        whose subagent was started.
+        whose subagent was started while no check was reported for it, and for a step that has
+        a result but no check.
     """
     word = step.verdict
     if step.result is None and held:
@@ -557,9 +559,10 @@ def _right_of(step: StepBlock, view: View) -> Text:
         view: Colours and clock.
 
     Returns:
-        The waiting time of an open escalation, else the size of the diff, else the duration,
-        else `running` for a step that was let through and has no result yet; "" otherwise,
-        and for a step of the stored history, of which only the verdict is known.
+        The waiting time of an open escalation (`waits for you` if its start or the clock is
+        not known), else the size of the diff, else the duration (not for a denied or cancelled
+        step), else `running` for a step that was let through and has no result yet; ""
+        otherwise, and for a step of the stored history, of which only the verdict is known.
     """
     palette = view.palette
     if step.waiting == "open":
@@ -652,8 +655,10 @@ def step_lines(step: StepBlock, model: SessionModel, view: View) -> list[Text]:
         view: Width, colours, cursor, clock and which steps are expanded.
 
     Returns:
-        The lines, each at most `view.width` columns, except the `files` line and the diff
-        header of an expanded step. A long path is not cut there.
+        The lines, each cut or wrapped to `view.width`. Three lines of an expanded step are
+        not: the `files` line, the header of a diff, and the line that says a diff's text is no
+        longer kept. A cut counts characters (`cut`, `clip`), so a line with wide characters
+        can take more columns than `view.width`.
     """
     palette = view.palette
     waiting = step.waiting == "open"
@@ -779,8 +784,8 @@ def diff_lines(diff: Diff, view: View, limit: int | None = DIFF_LINES) -> list[T
 
     Returns:
         A header line with the path and the counts, the diff lines (added green, removed red,
-        context muted; within a replaced line the words that differ are set apart), and a
-        last line that says how many lines were left out. For a diff whose texts were
+        context muted; within a replaced line without a tab the words that differ are set
+        apart), and a last line that says how many lines were left out. For a diff whose texts were
         dropped (`Diff.kept` False) the header and one line that says so.
     """
     palette = view.palette
@@ -824,11 +829,12 @@ def diff_row(
         spans: The `(start, end)` offsets in `text` of the words that differ from the line
             this one is paired with.
         palette: The colours.
-        width: The line is cut to this many columns.
+        width: The line is cut to this many characters.
 
     Returns:
         The line: added green, removed red, hunk header cyan, context muted; the differing
-        words in `CHANGED_WORD`.
+        words in `CHANGED_WORD`. In a line with a tab no word is set apart, because the offsets
+        do not fit the expanded text.
     """
     if sign == "@":
         return Text(clip(text, width), palette.cyan)
@@ -851,7 +857,8 @@ def todo_lines(step: StepBlock, view: View) -> list[Text]:
 
     Returns:
         One wrapped line per step of the list, with its mark (`TODO_MARKS`): done, in progress
-        or open. [] for a call of another tool, and for an input without steps.
+        or open. [] for a call of another tool, for an input without steps, and for
+        a list in which an entry is no object or has no status of `TODO_MARKS`.
     """
     palette = view.palette
     todos = step.input.get("todos") if TOOL_SHORT.get(step.tool) == "Todo" else None
@@ -1529,7 +1536,9 @@ def change_rows(
         The removed and added lines as `(sign, text, spans)` (`marked_rows` without
         context and hunk headers): from the step's diffs if it has them, else from the
         tool input (`old_string` against `new_string`, every entry of `edits`, or the
-        whole `content` or `new_source` as added lines). None if the step is no edit.
+        whole `content` or `new_source` as added lines). None if neither gives a text before
+        and after: for a step that is no edit, and for an edit whose input has other fields
+        while the session has sent no diff.
     """
     step = model.step(decision.tool_use_id)
     pairs: list[tuple[str, str]] = []
@@ -1671,7 +1680,9 @@ def card_lines(
     """Render the card of the selected open escalation or question.
 
     The command or the change comes before the reason and gets the room first: a step is
-    judged by what it does. Whatever does not fit is counted on the card (`card_step`).
+    judged by what it does. What does not fit of the command or the change is counted on the
+    card (`card_step`), and a reason that is too long ends in `…`. Options of a question that do
+    not fit are left out without a sign (`_question_lines`).
 
     Args:
         decision: The open item.
@@ -1816,7 +1827,9 @@ def _question_lines(decision: Decision, view: View, room: int) -> list[Text]:
         room: The most lines to use. At least two lines are used, even when `room` is smaller.
 
     Returns:
-        The lines.
+        The lines: the tabs if there are several questions, the question, at most nine options,
+        and the user's own answer. Those beyond the room are dropped from the end, without a
+        sign.
     """
     palette = view.palette
     lines: list[Text] = []

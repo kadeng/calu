@@ -4,8 +4,8 @@
     Session ──(EventSink)─► receives normalised events    ◄── runner reports agent activity
     Session ──(Runner.send/interrupt/stop)──► runner
 
-Adapters implement `Runner` (`calu.harness.adapters.claude.sdk_runner.SdkRunner`,
-`calu.harness.adapters.fake.runner.FakeRunner`, and future harness adapters).
+Each adapter package below `calu.harness.adapters` implements `Runner`, for example
+`calu.harness.adapters.claude.sdk_runner.SdkRunner`.
 """
 
 from __future__ import annotations
@@ -126,10 +126,12 @@ class UsageReport:
 
 
 class StartRefused(Exception):
-    """A runner did not start the session, because calu could not be sure it would be safe.
+    """A runner did not start the session.
 
-    The message says what was found and what to do about it. Nothing was started: no agent
-    process runs, and no step was taken.
+    Either calu could not be sure it would be safe (a protection is missing, or the agent's
+    version is not a tested one), or the agent's program could not be started or opened no
+    conversation. The message says what was found. No step was taken, and no agent process is
+    left running: one that was started to find this out has been ended.
     """
 
 
@@ -259,9 +261,15 @@ class ToolGate(Protocol):
         """Review what a finished command wrote, before the agent goes on (PLAN.md D31).
 
         The runner calls this after a command has run, while the agent waits, so the review may
-        take its time and may even ask a human. It is a no-op unless the write-set snapshot is
-        configured (`changes.snapshot`) and something was written, so a runner may call it for
-        every command.
+        take its time and may even ask a human. The runner calls it for every command, whatever
+        the configuration is:
+
+        - With `changes.snapshot` the gate measures what the command wrote. With
+          `changes.review` as well, it has the change reviewed, and undoes a refused change in
+          the workspace.
+        - In every case the gate applies what the call's checkers recorded for honesty.
+        - With `changes.check_command_edits` it starts the check of the files the command
+          changed, without waiting for it.
 
         Args:
             step: The tool call that has just run.
@@ -379,8 +387,9 @@ class Runner(Protocol):
                 assigns conversation ids itself may ignore it; a plain resume ignores it.
 
         Raises:
-            StartRefused: If the runner refused to start because a required protection could
-                not be guaranteed.
+            StartRefused: If a required protection could not be guaranteed, or the agent's
+                program could not be started or opened no conversation. An adapter may raise
+                an error of its own for a program that cannot be started.
             ForkRefused: If the harness refused the requested fork point.
         """
         ...

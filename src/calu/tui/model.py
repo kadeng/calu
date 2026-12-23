@@ -17,8 +17,9 @@ What the model holds:
   state of the connection.
 
 Times are seconds on the clock of the client (`time` of `apply`). A replayed event has no time
-(`None`): the protocol client passes on method and params only, so a duration or a waiting time
-is shown only for what happened while this client was attached.
+(`None`): the protocol client passes on method and params only, so a duration is shown only for
+what happened while this client was attached. The waiting time of an escalation that was
+replayed or came with the snapshot is counted from the request's `opened_at`, if it has one.
 """
 
 import difflib
@@ -176,7 +177,8 @@ class Block:
     turn: int = 0
     """How many turns of the main agent had ended when the block was created."""
     time: float | None = None
-    """Client clock when the block was created; None for a replayed event."""
+    """Client clock when the block was created; None for a replayed event. A step first seen
+    through its escalation has the time of `StepBlock.opened_at`."""
 
 
 @dataclass(kw_only=True)
@@ -237,7 +239,9 @@ class StepBlock(Block):
     "cancelled", "answered" or "declined" (a question) or "resolved" (ended while this client
     was away)."""
     opened_at: float | None = None
-    """Client clock when the escalation arrived; None if it was replayed."""
+    """Client clock when the escalation arrived. For one that was replayed or came with the
+    snapshot it is computed from the request's `opened_at`; None if the request has none or the
+    model has no clock."""
     note: str = ""
     """The note or answer that went to Claude with the decision."""
     stored: bool = False
@@ -280,8 +284,9 @@ class StepBlock(Block):
         """How long the step took, as this client measured it.
 
         Returns:
-            Seconds from the `tool.use` to the `tool.result`, or None while the step runs or
-            when one of the two events was replayed.
+            Seconds from the block's `time` (the first event of the call, usually `tool.use`)
+            to the `tool.result`. None while the step runs, when the result was replayed or
+            when the block has no time.
         """
         if self.time is None or self.ended is None:
             return None
@@ -392,8 +397,9 @@ class Decision:
     questions: list[Question] = field(default_factory=list)
     raw_questions: list[dict[str, Any]] = field(default_factory=list)
     opened_at: float | None = None
-    """Client clock when the request arrived; None if it was open before this client attached
-    or was replayed."""
+    """Client clock when the request arrived. For one that was replayed or came with the
+    snapshot it is computed from the request's `opened_at`; None if the request has none or the
+    model has no clock."""
     by_rule: bool = False
     """True if a rule stopped the step: a check of the step has the route "escalate", or the
     reason names a deny rule or deny list. It is False for a request with questions."""
@@ -485,10 +491,13 @@ class Agent:
     subagent_type: str | None = None
     background: bool = False
     status: str = "running"
-    """The session's word for a subagent: running, completed, failed or stopped."""
+    """The session's word for a subagent: running, completed, failed or stopped. An agent the
+    session has not listed counts as running. The result of a foreground subagent's Agent call
+    sets completed or failed before the session's own status arrives."""
     activity: str = ""
-    """What the agent does now: "running", "checking", "tool call", "waits for you", or "" if
-    no event of it was seen since this client attached."""
+    """What the agent does now: "running", "thinking", "checking", "tool call", "waits for you",
+    or "" if no event of it was seen since this client attached. It is also "" for the main
+    agent outside a turn."""
     last_tool: str = ""
     started_agent: bool = False
     """Whether the call of `last_tool` starts a subagent."""
@@ -558,9 +567,11 @@ class Honesty:
     unreviewed: list[str] = field(default_factory=list)
     """Paths whose content no checker has verified; the session may send the first ones only."""
     unreviewed_count: int = 0
-    """How many files are unreviewed (at least `len(unreviewed)`)."""
+    """How many files are unreviewed (at least `len(unreviewed)`); the session sends 0 while
+    `unreviewed_all` is set."""
     unreviewed_all: bool = False
-    """True without a baseline: every file counts as unreviewed."""
+    """True when every file counts as unreviewed: there is no baseline, or git could not be
+    asked."""
     unreviewed_problem: str = ""
     """The reason the session could not list the unreviewed files ("" if it could)."""
     review_required: bool = False
@@ -745,7 +756,8 @@ class Change:
     side: bool = False
     """True if the side questions changed."""
     rebuilt: bool = False
-    """True if the model was reset; every view renders from scratch."""
+    """True if the model was reset or the stored history was loaded; every view renders from
+    scratch."""
     trimmed: bool = False
     """True if the model folded its oldest blocks (`SessionModel.blocks.base` grew); the
     ids of the remaining blocks are unchanged."""
@@ -890,7 +902,8 @@ class BlockList:
             other: What to compare with.
 
         Returns:
-            True if `other` holds equal blocks in the same order.
+            True if `other` holds equal blocks in the same order; another `BlockList` must also
+            have the same `base`.
         """
         if isinstance(other, BlockList):
             return self.kept == other.kept and self.base == other.base
@@ -1117,14 +1130,18 @@ class SessionModel:
         return [decision for decision in self.decisions.values() if not decision.is_question]
 
     def held(self, step: StepBlock) -> bool:
-        """Tell whether a step waits in calu because another step waits for the user.
+        """Tell whether calu holds a step back for something other than its own check.
 
-        A session sends `step.held` when a hold begins and ends. A step it named as held and
-        that has no result is held, also after its check. This happens when an approval met
-        an open escalation while it was recorded. For a session without that event the client
-        derives it: a tool call that has neither a check nor a result, while an escalation
-        of another step is open, is one calu holds back. An Agent call whose subagent runs
-        was let through, and a question is not held.
+        The cause is an open escalation of another step, the user's pause or a spectator's
+        hold. A step with a result, with an escalation of its own (open or decided) or from
+        the stored history is never held.
+
+        A session sends `step.held` when a hold begins and ends. A step it named as held is
+        held, also after its check: a pause and a spectator hold approved steps, and an
+        approval can meet an open escalation while it is recorded. For a session without that
+        event the client derives it: a tool call that has neither a check nor a result, while
+        an escalation of another step is open, is one calu holds back. An Agent call whose
+        subagent runs was let through, and a question is not held.
 
         Args:
             step: The step.
@@ -1145,7 +1162,7 @@ class SessionModel:
         return bool(self.holding())
 
     def held_steps(self) -> list[StepBlock]:
-        """Return the steps calu holds back while a decision is open (`held`).
+        """Return the steps calu holds back (`held`).
 
         Returns:
             The held steps in the order of the transcript; empty without an open escalation
@@ -1211,12 +1228,13 @@ class SessionModel:
             - The session state (idle, stopped, failed, starting) for the main agent outside
               a turn.
             - The status of a finished subagent.
-            - "held by a decision" for an agent whose tool call calu holds back while
-              another step waits for the user (`held`).
-            - "running N subagents" for an agent whose last call started subagents that
-              still run in the foreground.
-            - Otherwise the derived activity with the tool name, or "running, no activity
-              seen since attach".
+            - Without a derived activity: "running" for the main agent, "running, no activity
+              seen since attach" for a subagent.
+            - "running N subagents" for an agent whose last call started a subagent, while
+              other subagents run in the foreground.
+            - "held by a decision" for an agent whose tool call calu holds back (`held`),
+              also when the user's pause or a spectator is the cause.
+            - Otherwise the derived activity, with the tool name for a check or a tool call.
         """
         if self.open_decisions(agent.key):
             return "waits for you"
@@ -1312,12 +1330,12 @@ class SessionModel:
     def load_snapshot(self, raw: dict[str, Any], time: float | None = None) -> Change:
         """Take over the result of `state.get`.
 
-        The snapshot replaces every value it carries: state, ids, workspace, project, model,
-        effort, permission mode, agents, queue, switches, honesty marks, usage limits and the
-        status bar. An open escalation the model does not know
-        yet becomes a decision (with a step block if its tool call was never seen). A decision
-        the snapshot no longer lists ended while this client was away; it is closed as
-        "resolved".
+        The snapshot replaces these values: state, ids, workspace, project, the coding agent's
+        name, model, effort, permission mode, queue, switches, honesty state, usage limits and
+        the status bar. The subagents it lists are added or updated; an agent it does not list
+        stays as it is. An open escalation the model does not know yet becomes a decision (with
+        a step block if its tool call was never seen). A decision the snapshot no longer lists
+        ended while this client was away; it is closed as "resolved".
 
         Args:
             raw: The snapshot as the session returned it.
@@ -1372,6 +1390,11 @@ class SessionModel:
         Claude's answer, and per tool call its input, the verdict and the checker's summary.
         Streamed text between the steps, thinking, diffs and durations are not stored. The
         blocks are added in the order turn by turn: inputs, steps, answer, end of the turn.
+        Steps whose turn is not among the returned turns come first, above every turn.
+
+        Side effects besides the blocks: counts the ended turns in `turn`, sets
+        `stored_blocks`, creates an entry in `agents` for each subagent of a stored step, and
+        clears the unread flag of every agent.
 
         The events the session replays after this call may cover the newest part of the same
         conversation. The first stored turn that has a step or an input among the replayed
@@ -1497,7 +1520,8 @@ class SessionModel:
             method: The notification method, e.g. "tool.use".
             params: Its params as received.
             time: Client clock in seconds for an event that arrived live; None for a replayed
-                event, which then gets no duration and no waiting time.
+                event, which then gets no duration. The waiting time of a replayed escalation
+                is counted from the request's `opened_at`, if it has one and `clock` is set.
 
         Returns:
             What the event changed.
@@ -1838,6 +1862,9 @@ class SessionModel:
     def _set_agents(self, listed: Iterable[m.AgentInfo]) -> None:
         """Take over the session's list of subagents, keeping what the client derived.
 
+        Listed subagents are added or updated; one that is not listed stays as it is. The
+        labels of all subagents are derived again, with a number where two would be equal.
+
         Args:
             listed: The subagents as `agents.update` or the snapshot carry them.
         """
@@ -2073,6 +2100,9 @@ class SessionModel:
     def _edit_diff(self, event: m.EditDiff, change: Change) -> None:
         """Apply `edit.diff`: attach it to its step, or keep it until the step arrives.
 
+        The diffs of at most `PENDING_DIFFS` calls wait; beyond that, those of the call that
+        has waited longest are dropped. A diff that names no call is dropped.
+
         Args:
             event: The event.
             change: The change to mark.
@@ -2099,9 +2129,10 @@ class SessionModel:
     def _check(self, event: m.CheckResult, time: float | None, change: Change) -> None:
         """Apply `check.result`: add the check to its step, and set the agent's activity.
 
-        A check whose call the model has not seen gets a step block of its own. That is the
-        case for the review of a subagent's result, which has no tool call of its own. The
-        new step is indexed by the call's id and counted for the check's agent.
+        A check whose call the model has not seen gets a step block of its own, for example
+        when it arrives before `tool.use`. The new step is indexed by the call's id and counted
+        for the check's agent. The review of a subagent's result carries the id of the Agent
+        call that started the subagent, so it is added to that call's step.
 
         Args:
             event: The event.
@@ -2143,7 +2174,9 @@ class SessionModel:
 
         Args:
             request: The request, from an event or from the snapshot.
-            time: Client clock, if the request arrived live.
+            time: Client clock, if the request arrived live. For None the time is computed from
+                the request's `opened_at` with `clock` and `wall`, if it has one and `clock` is
+                set. A step created here gets the same time.
             change: The change to mark.
 
         Returns:

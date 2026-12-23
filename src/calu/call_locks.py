@@ -14,10 +14,10 @@ ends. With locking off (`LockingConfig.enabled` false) it makes the same calls o
                                             the global lock exclusive when the command checker
                                             says it writes code or configuration outside them
                                             (`mark_writes_outside`), else shared
-    Edit, Write, MultiEdit, NotebookEdit    an edit in the checkout of its file, with the file's
-      on a file in a checkout               lock
-    Edit, Write, MultiEdit, NotebookEdit    an edit outside the worktrees: the global lock,
-      on a file outside every checkout      exclusive
+    an edit tool (ToolKind.EDIT) on a       an edit in the checkout of its file, with the file's
+      file in a checkout                    lock
+    an edit tool (ToolKind.EDIT) on a       an edit outside the worktrees: the global lock,
+      file outside every checkout           exclusive
     every other tool                        none
 
 The locks live in a space that every session of the process shares (`shared_space`): the
@@ -275,8 +275,9 @@ class CallLocks:
     def reconfigure(self, config: LockingConfig) -> None:
         """Use new locking settings for the calls issued from now on.
 
-        Calls issued before keep their setting until they end (see the class docstring);
-        their tickets and leases stay valid. Equal settings change nothing.
+        A call issued before keeps its setting for its first `take`; a later `take` uses the
+        new one (see the class docstring). Tickets and leases stay valid. Equal settings
+        change nothing.
 
         Args:
             config: The new settings.
@@ -294,7 +295,8 @@ class CallLocks:
     def issue(self, step: Step) -> None:
         """Give the call its place in its agent's issue order, when its check begins.
 
-        The call keeps the setting in effect now (`reconfigure`) until it ends.
+        The call's first `take` uses the setting in effect now, also after a `reconfigure`. A
+        later `take` uses the setting in effect then.
 
         Args:
             step: The tool call; nothing happens for one that takes no lock or has no id.
@@ -406,9 +408,11 @@ class CallLocks:
     def withdraw(self, step: Step) -> None:
         """Give up the call's turn: it was denied, or it will run without its locks being taken.
 
-        A lock call of this tool call that is still waiting is cancelled. The generations
-        remembered for the call are forgotten. Never raises: a backend error is logged (see
-        `_give_back`).
+        Withdraws the ticket if no `take` has used it yet. A `take` that is already waiting
+        goes on: it ends when it gets its locks, at its timeout, or when its own coroutine is
+        cancelled. Locks the call holds stay held (`release` gives them back). The
+        generations remembered for the call are forgotten. Never raises: a backend error is
+        logged (see `_give_back`).
 
         Args:
             step: The tool call.
@@ -502,6 +506,8 @@ class CallLocks:
     def call_ended(self, tool_use_id: str) -> None:
         """Give back the locks of a call that ended (its tool result arrived), and its ticket.
 
+        A `take` of the call that is still waiting is not ended (see `withdraw`).
+
         The generations of its worktree locks advance, and that of the global lock when the
         call held it exclusively (`calu.locking.scheme.counts_changes`): the call may have
         written there.
@@ -524,7 +530,10 @@ class CallLocks:
             _give_back(ticket, tool_use_id)
 
     def close(self) -> None:
-        """Give back every lock and ticket of the session (its run ended).
+        """Give back the locks the session holds and its unused tickets (its run ended).
+
+        A `take` that is still waiting is not ended, and would hold its locks afterwards. The
+        caller makes sure that those coroutines have ended or are cancelled.
 
         The generations advance as in `call_ended`: a call that still held locks may have
         run.

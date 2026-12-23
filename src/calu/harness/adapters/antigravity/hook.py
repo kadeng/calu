@@ -62,8 +62,8 @@ def dispatch(raw_stdin: str, environ: Mapping[str, str] | None = None) -> dict[s
         environ: Environment mapping; None uses `os.environ`.
 
     Returns:
-        The session's answer. Without one, `force_ask` for a tool call and `{}` for every
-        other event.
+        The session's answer. Without one, `{}` for an event other than `PreToolUse`, and
+        `force_ask` for `PreToolUse` and for input that is no JSON object, whose event is unknown.
     """
     payload: Any = None
     try:

@@ -121,7 +121,8 @@ def listing(projects: Path, at: str) -> list[str]:
         The names of its folders, without hidden ones, sorted, at most `MAX_LISTED`.
 
     Raises:
-        StartRefused: If `at` is outside the projects directory, hidden, or no folder.
+        StartRefused: If `at` is outside the projects directory, hidden, no folder,
+            or cannot be read.
     """
     base = folder(projects, at)
     if not base.is_dir():
@@ -171,7 +172,7 @@ Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
 def transcripts(directory: Path) -> list[Transcript]:
-    """List foreign conversations kept by the default harness for `directory`.
+    """List the conversations Claude Code itself keeps for `directory`.
 
     Args:
         directory: Project directory.

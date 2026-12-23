@@ -7,7 +7,7 @@
 // frames in between show the two newest pages blended, so the motion stays smooth at 60
 // frames per second.
 //
-//   each step:   rain    every 0 to 14 steps a disc of radius 25 field cells is set to
+//   each step:   rain    every 1 to 15 steps a disc of radius 25 field cells is set to
 //                        height 2000
 //                calc    new[i] = (sum of the 8 neighbours in old) / 4 - new[i], then damped
 //                        by 1/32: waves spread and fade
@@ -122,7 +122,8 @@ export class Water {
 
   /**
    * Advance the water by one frame (a step of the field every `STEP_FRAMES` frames) and write
-   * the bent picture.
+   * the bent picture. The outermost row and column on each side of `out` are not written; the
+   * caller leaves them out when it draws the frame.
    * @param {Uint32Array} out Where the frame goes, `width * height` pixels.
    */
   frame(out) {

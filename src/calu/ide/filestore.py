@@ -886,7 +886,9 @@ class Tree:
 
         Returns:
             The relative paths of everything that is not a directory, sorted. Directories
-            named in `WALK_IGNORED` and excluded directories are not entered.
+            named in `WALK_IGNORED` and excluded directories are not entered. The files of
+            a directory below the root that cannot be read are left out, with an info line
+            in the log.
 
         Raises:
             RpcError: `NO_MANIFEST` (`reason: "too-many-files"`) above `MAX_LISTED` paths,
@@ -993,9 +995,10 @@ class Tree:
     ) -> tuple[list[dict[str, Any]], list[dict[str, str]], dict[str, Signature]]:
         """Describe listed paths: the regular files, and why the others are skipped.
 
-        Side effects: one `openat` per directory (descriptors are shared between the paths
-        of one call), an `lstat` per path and, with `hashes`, a streamed read of every file
-        the hash cache does not know.
+        Side effects: resolves each distinct directory of the paths from the root down, with
+        one `openat` per segment (files of the same directory share the result until it is
+        closed to make room for others), an `lstat` per path and, with `hashes`, a streamed
+        read of every file the hash cache does not know.
 
         Args:
             paths: Relative paths from a listing.

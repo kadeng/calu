@@ -113,8 +113,10 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
 )
-"""The models offered for a checker, the narrator and the summarizer: (provider, ((Pydantic AI
-model string, label), ...)). A suggestion list, not a limit: the field takes any model string.
+"""The models offered for every setting that takes a Pydantic AI model string (the checkers, the
+narrator, the summarizer, the honesty reviewer and appeal judge, the redaction agent, calu's own
+coding agent): (provider, ((model string, label), ...)). A suggestion list, not a limit: the
+field takes any model string.
 The Bedrock entries are model ids; an account that reaches a model only through a regional
 inference profile needs that profile's id instead (`calu config models auto` finds one)."""
 
@@ -151,8 +153,10 @@ ROUTE_CHECKERS = {
     "changeset": "changeset_checker",
     "subagent-result": "subagent_checker",
 }
-"""Checker type -> the configuration section that holds its model and limits. These four always
-run; every other checker type is an extra one and carries its model in its own row."""
+"""Built-in checker type -> the configuration section that holds its model and limits. The rows
+of these four can hold a model and limits too, which apply where the configuration stores none.
+`check_subagent_results` switches the subagent-result checker off. The panes of the other
+checker types edit the model and limits in the type's row."""
 
 RULE_KINDS = (
     ("command", "Commands", "a command"),
@@ -300,7 +304,7 @@ class Field:
         """The text the page's search matches against.
 
         Returns:
-            Label, key and help, lower case.
+            Label, key, form name and help, lower case.
         """
         return f"{self.label} {self.key} {self.name} {self.help}".lower()
 
@@ -494,14 +498,17 @@ async def save(
     `Saved.errors` and everything else is stored.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection with the user login: it reads and writes `config`, `checker_types` and
+            `rules`.
         project: The scope the form was shown for.
         posted: The form, by field name.
         present: The switches the form contained. A browser sends nothing for a switch that is
             off, so only a switch named here counts as "off" when it is missing; a form that
             leaves a switch out entirely does not change it.
         resets: Configuration keys whose stored value is to be removed from this scope, so the
-            inherited value applies again.
+            inherited value applies again. A key counts only if the page can edit its field in
+            this scope and the form contains that field (in `posted`, or for a switch in
+            `present`).
 
     Returns:
         How many values were written and which fields were refused.
@@ -547,7 +554,8 @@ async def _save_field(
     """Write one field if the form changed it.
 
     Args:
-        db: A connection of the database owner.
+        db: A connection with the user login, which may write `config`, `checker_types` and
+            `rules`.
         src: The sources the page was built from.
         item: The field.
         posted: The form.
@@ -731,11 +739,11 @@ CHECKER_PANES = {
         "Compares what a subagent hands back with what you asked for, before Claude acts on it.",
     ),
 }
-"""Checker type -> (pane title, what the checker does) for the four that always run."""
+"""Checker type -> (pane title, what the checker does) for the four of `ROUTE_CHECKERS`."""
 
 
 def _checker_panes(src: Sources, used: set[str]) -> list[Pane]:
-    """Build one pane per checker: the four that always run, honesty, then any extra type.
+    """Build one pane per checker: the four of `ROUTE_CHECKERS`, honesty, then any extra type.
 
     Args:
         src: The sources.
@@ -1475,7 +1483,8 @@ def _without_none(annotation: Any) -> Any:
         annotation: The annotation.
 
     Returns:
-        The annotation without `NoneType`, or the annotation itself if it is not a union.
+        The one member left without `NoneType`; if several are left, the first `Literal` among
+        them, else the first member. The annotation itself if it is not a union.
     """
     if get_origin(annotation) in (types.UnionType, Union):
         rest = [arg for arg in get_args(annotation) if arg is not type(None)]

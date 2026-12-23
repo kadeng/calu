@@ -89,8 +89,9 @@ def escalate_if_cut(decision: CheckDecision, unseen_chars: int, checker: str) ->
     Returns:
         `decision` unchanged if nothing was cut or if it does not approve (a DENY or ESCALATE
         on the visible part stands). Otherwise a copy with the decision ESCALATE, a reason that
-        says how much was not shown, no comment and no cleared honesty marks: an approval of a
-        part is not an approval, and it must not clear a record either.
+        says how much was not shown, no comment, no cleared honesty marks and no answers about
+        contracts (`contract_unchanged`, `contract_changed`): an approval of a part is not an
+        approval, and it must not clear a record either. Marks it set (`marks_dirty`) stay.
     """
     if unseen_chars == 0 or not decision.decision.approves:
         return decision

@@ -1,8 +1,10 @@
 """What the full-screen client changes in the database, with the user login.
 
-A session may read the checkers' instructions and its settings and cannot change them: it
-must not be able to change what it is judged by. Several things of the client therefore do
-not go through the session at all:
+A session may read the checkers' instructions and the stored global and project settings and
+cannot change them: it must not be able to change what it is judged by. The settings a
+conversation holds itself (`calu.conversation_settings`, `honesty.mode` among them) are the
+exception: a client changes them through the session, and this module does not handle them.
+Several things of the client therefore do not go through the session at all:
 
 * saving a checker's instructions (the checkers screen), as `calu checker edit` does;
 * setting `honesty.mode` (`/honesty off | track | enforce`), as `calu config set` does;
@@ -159,6 +161,9 @@ class AdminAccess(Protocol):
     async def sessions(self, password: str | None) -> list[herd.SessionRow]:
         """List the sessions that run, of every directory and host, newest first.
 
+        Side effect: with a database login, the open escalations of sessions that are gone
+        are closed first (`calu.herd.sessions`).
+
         Args:
             password: The credential's password, or None if none is needed.
 
@@ -204,7 +209,7 @@ class AdminAccess(Protocol):
         Raises:
             PasswordNeeded: If the password is missing or wrong.
             AdminFailed: If the name is too long, no session has that id, or the database
-                cannot be reached or refuses (among them a schema older than migration 0036).
+                cannot be reached or refuses (also with a schema without `sessions.name`).
         """
         ...
 
@@ -495,6 +500,8 @@ class StoreAdmin:
     ) -> T:
         """Log in as `calu_admin` with the typed password, run `work` and close.
 
+        A stopped local Docker database is not started.
+
         Args:
             database: The login of `calu_admin` without its password, or a complete login
                 that a client running as root holds in memory (then `password` is not used).
@@ -543,7 +550,12 @@ class StoreAdmin:
     async def _with_db[T](self, password: str | None, work: Callable[[Db], Awaitable[T]]) -> T:
         """Open the connection with the user login, run `work` with it and close it.
 
-        The decrypted connection string is wiped as soon as the connection is open.
+        The decrypted connection string is wiped as soon as the connection is open or has
+        failed.
+
+        Side effect: with the login of the credential store, a stopped local Docker database
+        is started first (`calu.db.connection.open_stored`); with `database` it is not
+        (`_as_admin`).
 
         Args:
             password: The user password, or None if none was typed.
@@ -600,6 +612,9 @@ class StoreAdmin:
     async def sessions(self, password: str | None) -> list[herd.SessionRow]:
         """List the sessions that run, of every directory and host, newest first.
 
+        Side effect: with a database login, the open escalations of sessions that are gone
+        are closed first (`calu.herd.sessions`).
+
         Args:
             password: The credential's password, or None if none is needed.
 
@@ -621,8 +636,8 @@ class StoreAdmin:
             password: The credential's password, or None if none is needed.
 
         Returns:
-            The servers, newest first; empty when the login or the schema (before migration
-            0040) cannot read them.
+            The servers, newest first; empty when the login may not read them or the schema
+            has no `servers` table or lacks one of its columns.
 
         Raises:
             PasswordNeeded: If the password is missing or wrong.
@@ -666,7 +681,7 @@ class StoreAdmin:
         Raises:
             PasswordNeeded: If the password is missing or wrong.
             AdminFailed: If the name is too long, no session has that id, or the database
-                cannot be reached or refuses (among them a schema older than migration 0036).
+                cannot be reached or refuses (also with a schema without `sessions.name`).
         """
 
         async def work(db: Db) -> str:
@@ -783,11 +798,12 @@ class StoreAdmin:
     async def set_honesty_mode(
         self, mode: str, project: str | None, password: str | None
     ) -> SavedMode:
-        """Store `honesty.mode` where the session reads it from (`calu.admin.set_setting`).
+        """Store `honesty.mode` in the project's or the global settings (`calu.admin.set_setting`).
 
         A project's own setting wins over the global one. The mode is therefore written to
         the project's settings if they already name `honesty.mode`, and to the global
-        settings otherwise.
+        settings otherwise. A conversation that holds its own `honesty.mode`
+        (`calu.conversation_settings`) keeps it: the stored value does not change its mode.
 
         Args:
             mode: One of `MODES`.
@@ -806,7 +822,7 @@ class StoreAdmin:
             raise AdminFailed(f"the mode is one of {', '.join(MODES)}")
 
         async def work(db: Db) -> SavedMode:
-            """Find the scope that decides, then store the mode there.
+            """Find which of the two scopes decides, then store the mode there.
 
             Args:
                 db: The connection of the user login.
@@ -1100,6 +1116,7 @@ class RelayAdmin:
 
         Args:
             wanted: The session; its host and user are the server's own, whatever it says.
+                Its `label` is not sent: the server records one of its own.
             password: Ignored.
 
         Returns:

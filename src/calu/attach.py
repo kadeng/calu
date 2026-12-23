@@ -435,8 +435,7 @@ class Console:
         Raises:
             RequestFailed: If the session refused the request, or the relay refused a
                 `/running`, `/switch`, `/new` or `/fork` request.
-            ConnectionError: If the connection is gone, or the relay closed it before it
-                answered a relayed command.
+            ConnectionError: If the connection to the session is gone.
             OSError: If `/comment` cannot read the file.
         """
         if not text.startswith("/"):
@@ -652,14 +651,16 @@ class Console:
             /new [TEXT]     ──► the server starts a session in this directory: quit for it
             /fork [TEXT]    ──► the server starts a fork of this conversation: quit for it
 
+        A relay that cannot be reached, closes the connection before it answers or does not
+        answer in time is reported with a printed line, and the console stays.
+
         Args:
             command: The command.
             rest: Its argument.
 
         Raises:
             RequestFailed: If the session refused `state.get`, or the relay refused the request.
-            ConnectionError: If the connection to the session is gone, or the relay closed the
-                connection before it answered.
+            ConnectionError: If the connection to the session is gone.
         """
         relay = self.relay
         if relay is None:
@@ -824,7 +825,10 @@ async def attach(
     went away. The client tries again after 1, 2, 4 and 8 seconds, then every 15 seconds, for
     `REDIAL_FOR_S` seconds in all. It says so on every attempt. When it is connected again, it
     continues after the last event it printed. If the session refuses the token at such an
-    attempt, the session has ended, and the client ends.
+    attempt, the session has ended, and the client ends. A connection that closes while the
+    client connects again, before `state.get` is answered, also counts as broken, whatever its
+    close code. The exception is a close during `state.get` because the client fell behind,
+    which counts as falling behind until `MAX_RECONNECTS` is reached.
 
     The session's process is gone: `gone` says so when the connection breaks. The client ends
     at once.
@@ -860,7 +864,8 @@ async def attach(
             first request (`state.get`). A close because this client fell behind during the
             replay raises only after `MAX_RECONNECTS` reconnects in a row. Later closes do not
             raise: they follow the cases above.
-        RequestFailed: If the token is refused at the first connection.
+        RequestFailed: If the token or `state.get` is refused at the first connection, or when
+            the client connects again after it fell behind.
     """
     printer = Printer(show_thinking)
     quit_event = anyio.Event()

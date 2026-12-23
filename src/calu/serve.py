@@ -118,7 +118,11 @@ slow stop is waited for, and two sessions do not run in the directory."""
 
 @dataclass
 class Occupant:
-    """A session of this server and the directory it works in (one per directory)."""
+    """A session of this server and the directory it works in.
+
+    Several occupants may have the same directory: stopped ones, and also running ones while
+    `serve.one_session_per_directory` is off.
+    """
 
     session: Session
     """The session; the server never starts it, only stops it."""
@@ -129,7 +133,11 @@ class Occupant:
 
 
 class RelayPortTaken(Exception):
-    """The relay port named with `--relay-port` cannot be bound; the message says why."""
+    """The relay cannot be bound; the message says why.
+
+    Either the port named with `--relay-port` cannot be bound, or, without that option, none
+    of the ports derived from the projects directory.
+    """
 
 
 @dataclass(frozen=True)
@@ -228,7 +236,7 @@ class Server:
         """Session row id -> the session as the relay reaches it, for every session that a
         client can attach to."""
         self.relay: Relay | None = None
-        """The relay, once it is bound (`_open_relay`); None without one."""
+        """The relay, once it is bound (`_start_up`); None without one."""
         self.server_id: str | None = None
         """Id of this server's `servers` row; None until recorded, or if it could not be."""
         self._db: Db | None = None
@@ -703,9 +711,9 @@ class Server:
         Raises:
             Refused: If `max_sessions` other sessions run (stopped ones do not count), the
                 directory is not in the projects directory (D243) or does not exist, an id is
-                no UUID, the effort is unknown, or a running session of this server holds
-                the conversation that is to be resumed (`_holders`; a stopped or failed
-                one does not count, `_host` ends it).
+                no UUID, the effort or the coding harness is unknown, or a running session of
+                this server holds the conversation that is to be resumed (`_holders`; a
+                stopped or failed one does not count, `_host` ends it).
         """
         running = [key for key in self.sessions if key != request.id and not self._stopped(key)]
         if len(running) >= self.options.max_sessions:
@@ -1188,10 +1196,12 @@ async def serve(
 
     Returns:
         0 after a stop by signal; 1 if the database refused the user login for good, or the
-        relay port named with `--relay-port` cannot be bound.
+        relay cannot be bound (`RelayPortTaken`).
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start.
+        calu.asuser.UserError: With `options.run_as`, if the process cannot be switched to
+            that user (`calu.asuser.enter`).
     """
     hidden = keys.load(database_keys or {})
     asuser.hide(hidden)

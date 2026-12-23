@@ -37,7 +37,8 @@ class SandboxConfig(ConfigModel):
     `.claude/settings.json` and `.claude/settings.local.json` have no effect. Not measured: the
     user's `~/.claude/settings.json`, the other keys, and other CLI versions. calu therefore does
     not rely on the precedence alone. It looks for a loaded settings file that holds a sandbox
-    entry going beyond calu's configuration (`calu.preflight.settings_file_sandbox_findings`).
+    entry going beyond calu's configuration
+    (`calu.harness.adapters.claude.preflight.settings_file_sandbox_findings`).
     With `fail_if_unavailable` on, a session does not start while such an entry exists, and a Bash
     step waits for a human. With it off, such entries are named in a start-up warning. The sandbox
     needs `bwrap` and `socat` on the machine (`calu.preflight`).
@@ -275,16 +276,17 @@ class ClaudeConfig(AgentConfig):
     `permissions.defaultMode` of Claude Code's settings files when one of them sets it, else
     "auto". Measured with CLI 2.1.319: an interactive start without that setting runs in auto
     mode, a start through the Agent SDK without `--permission-mode` in "default"; so calu passes
-    "auto" when no settings file chooses a mode (`calu.preflight.launch_permission_mode`,
-    agent/records/PLAN.md D241). A value set here is passed as it is. In the auto mode a step
-    runs only if the checkers (or the allow lists) **and** auto mode's classifier approve it
+    "auto" when no settings file chooses a mode
+    (`calu.harness.adapters.claude.preflight.launch_permission_mode`, agent/records/PLAN.md
+    D241). A value set here is passed as it is. In the auto mode a step runs only if the
+    checkers (or the allow lists) **and** auto mode's classifier approve it
     (D5). Whatever the mode ends up being, the checkers work: the hook reads the effective mode
     from its input, defers a PASS to the classifier where the mode is "auto", and otherwise
     answers "allow" itself, so that the checkers decide alone (D21). Another mode is the user's
     choice, and it gives no warning at the start. The runner reports the effective mode as a
     `log` event at the start and whenever it changes. It warns only when Claude Code does not
     take the "auto" calu passed, e.g. for a model without auto mode. `calu doctor` states the
-    expected mode (`calu.preflight.permission_mode_line`).
+    expected mode (`calu.harness.adapters.claude.preflight.permission_mode_line`).
 
     `require_auto_mode`: if true, a step the checkers PASS while the effective mode is not
     "auto" waits for a human instead of running on the checkers' word alone.

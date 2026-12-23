@@ -86,9 +86,12 @@ _GREP_RECURSIVE = re.compile(r"^(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive|--dereferen
 class ShellPath:
     """A path that a command reads or writes.
 
-    `raw` is the text as written. `paths` holds the absolute, normalised path for each directory
-    the command may run in (see the module docstring); an entry is None if the path cannot be
-    resolved. `via` names where the path came from, e.g. "argument of rm" or "redirect >".
+    `raw` is the path before it is resolved, quotes removed: for an option or a `dd` operand only
+    its value, for `git show REV:PATH` only PATH. For a file the command does not name it is
+    supplied by the parser (`.git/config`, or `.` for the directory `rg x` searches). `paths`
+    holds the absolute, normalised path for each directory the command may run in (see the module
+    docstring); an entry is None if the path cannot be resolved. `via` names where the path came
+    from, e.g. "argument of rm" or "redirect >".
     """
 
     raw: str
@@ -121,24 +124,28 @@ class SearchSpec:
 class ParsedCommand:
     """The result of `parse_command`.
 
-    `commands` are the simple commands in source order, each as its words joined by single
-    spaces with quotes removed (e.g. `git commit -m fix x`). A declaration, an `unset`, a test
-    and a standalone assignment keep their raw text, quotes included. Variable assignments before a
-    command stay part of it (`FOO=1 make`). `error` is set if the command line has a syntax
-    error; `commands` and `paths` then hold only what could be parsed.
+    `commands` are the simple commands in source order, except that a command nested in the words
+    of another one comes before it (`echo $(git push)` gives `git push` first). Each is its words
+    joined by single spaces with quotes removed (e.g. `git commit -m fix x`). A declaration,
+    an `unset`, a test and a standalone assignment keep their raw text, quotes included. Variable
+    assignments before a command stay part of it (`FOO=1 make`). `error` is set if the
+    command line has a syntax error; `commands` and `paths` then hold only what could be parsed.
     """
 
     commands: list[str] = field(default_factory=list)
     argvs: list[list[str]] = field(default_factory=list)
     """The words of each entry of `commands`, as parsed (quotes removed, but not re-split), so
     that a wrapper's quoted command keeps its arguments (`script -c 'git push --force'`, D175).
+    An assignment before a command keeps its quotes and is one word. A declaration, an `unset`,
+    a test and a standalone assignment are their raw text split at white space, quotes included.
     Same length and order as `commands`."""
     paths: list[ShellPath] = field(default_factory=list)
     error: str | None = None
     directories: list[Path] = field(default_factory=list[Path])
     """Every directory the command line may run a command in: the start directory and each
-    `cd`/`pushd` target that could be resolved, in the order they appear. A target that
-    cannot be resolved (a variable, `-`) is left out."""
+    `cd`/`pushd` target that could be resolved, in the order they appear. For a glob target
+    these are the paths it matches now, files included. A target that cannot be resolved
+    (a variable, `-`) is left out."""
 
 
 WRAPPERS: dict[str, tuple[frozenset[str], int]] = {
@@ -229,9 +236,11 @@ def command_variants(command: str, words: list[str] | None = None) -> list[str]:
     command that runs the next one (`env`, `nohup`, `timeout 5`, `xargs`, ...) and a path
     (`/usr/bin/sudo`). Without this, each of them would take a command past the deny list. It
     strips them one layer at a time and returns every stage. So a rule written for the plain
-    command matches all of them. It is used for the deny list only. An allow rule must match
-    the command as written, so the extra forms can only make a step wait for a person, never
-    let one through.
+    command matches all of them, up to a limit: it stops after 10 rounds, each of which strips at
+    most one wrapper, so what follows deeper nesting is not returned on its own. It is used
+    only for rules that hold a command back: the command deny list, and the `deny` and `ask`
+    rules of Claude Code's settings that calu's own agent applies. An allow rule must match the
+    command as written, so the extra forms can never let a step through.
 
     Args:
         command: One simple command as the splitter recorded it.
@@ -418,7 +427,7 @@ class _Walker:
         return _Word(value, _has_glob(raw))
 
     def visit(self, node: Node) -> None:
-        """Collect the commands and paths below `node`, in source order.
+        """Collect the commands and paths below `node`, in the order `ParsedCommand` states.
 
         Args:
             node: A syntax node.
@@ -584,7 +593,10 @@ class _Walker:
         with `--system`, `~/.gitconfig` with `--global`), which
         decides which hooks and programs git runs; `git checkout -- PATH` and `git restore PATH`
         overwrite PATH with another version; `git restore --staged PATH` without `--worktree`
-        changes only the index and writes no file. All other arguments stay reads.
+        changes only the index and writes no file. Without `--`, `git checkout REV PATH...`
+        overwrites each PATH unless `-b`, `-B` or `--orphan` is given, and `git checkout NAME`
+        overwrites NAME if no option makes or attaches a branch and NAME exists in a candidate
+        directory, which is looked up on disk. All other arguments stay reads.
 
         Args:
             args: The arguments after `git`.
@@ -684,8 +696,9 @@ class _Walker:
         """Add the target of `cd`/`pushd` to the directories later relative paths may refer to.
 
         Args:
-            args: The arguments of `cd`; none means the home directory. A variable, glob, `-` or
-                more than one argument adds an unknown directory.
+            args: The arguments of `cd`; none means the home directory. A variable, `-` or more than
+                one argument adds an unknown directory. A glob adds what it matches now and an
+                unknown directory.
         """
         targets = [a for a in args if not a.value.startswith("-") or a.value == "-"]
         if not targets:

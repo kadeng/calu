@@ -1,9 +1,11 @@
-"""A question the user must answer before the client carries out something that ends work.
+"""A question the user must answer before the client carries out something with consequences.
 
-This is the only modal screen of the client. It is used for actions that end a running turn or
-the whole process (stopping and resuming a session with another model or effort, resuming
-another conversation, shutting calu down), never for a decision about a step: those are
-answered on the card, which takes no keys away.
+It is used for actions that end a running turn or the whole process (stopping and resuming a
+session with another model or effort, resuming another conversation, shutting calu down), and
+also for changing `honesty.mode`, certifying a commit or a file as honest, clearing an honesty
+mark and running an install command. With `notice` it only tells something. It is never used
+for a decision about a step: those are answered on the card, which takes no keys away. The
+screen is modal, like the password prompt (`calu.tui.screens.password`).
 """
 
 from rich.console import Group, RenderableType
@@ -79,10 +81,13 @@ class ConfirmScreen(ModalScreen[bool]):
             yield KeyLine(self._keys(), id="confirm-keys")
 
     def _body(self) -> Group:
-        """Render the question, the consequences and the keys.
+        """Render everything in the box but the keys, which `_keys` renders.
+
+        These are the question, the consequences, the command line, the footnote and, with
+        `typed`, the prompt with the text entered so far.
 
         Returns:
-            The lines of the box.
+            The lines above the line of keys.
         """
         palette = self.palette
         lines: list[RenderableType] = [Text(self.title_text, f"bold {palette.orange}"), Text("")]

@@ -322,7 +322,7 @@ async def _tell_reporting(session: Session, level: ReportVerbosity) -> None:
     """Tell the main agent at once that the user chose another reporting level.
 
     The message (`calu.reporting.change_message`) is one of calu's own
-    (`ClaudeRunner.send_note`): during a turn it arrives after the running tool calls,
+    (`Runner.send_note`): during a turn it arrives after the running tool calls,
     while the session is idle it starts a turn. Nothing is sent while no run is active
     or the run is still starting; the next start puts the level into the system prompt.
 

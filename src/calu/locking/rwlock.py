@@ -2,9 +2,9 @@
 
 An `RWLock` is one lock with two modes. SHARED holds coexist with each other; an EXCLUSIVE hold
 excludes every other hold. A `LockSpace` hands out the lock for a key. A backend implements
-both: `calu.locking.threadlocks` for the threads of one process now; backends on files or on
-PostgreSQL may follow. Every backend must keep this contract (the owner's decisions of
-2026-11-25):
+both. There are two: `calu.locking.threadlocks` for the threads of one process, and
+`calu.locking.filelocks` for the processes of one user on one machine. One on PostgreSQL may
+follow. Every backend must keep this contract (the owner's decisions of 2026-11-25):
 
 - **FIFO.** A request takes its place in the lock's queue when it is made (`RWLock.request`),
   and requests are granted in that order. The shared requests at the front of the queue are
@@ -21,7 +21,8 @@ PostgreSQL may follow. Every backend must keep this contract (the owner's decisi
   withdrawn first.
 - **Release from anywhere.** A hold is released by passing it to `RWLock.release`, from any
   thread. `LockRequest.withdraw` wakes a `wait` blocked in another thread.
-- **Generations.** Every lock has a generation: a number that starts at 0 and never goes down.
+- **Generations.** Every lock has a generation: a number that never goes down. It
+  starts at 0, or higher where the backend has advanced the generations of all its locks.
   `RWLock.release(hold, changed=True)` advances it. The holder says with it that what the lock
   guards may have changed. The number advances in the same step as the release, before the
   next request is granted. `LockSpace.generations` reads the numbers. A caller uses them like
@@ -34,7 +35,9 @@ takes Ctrl-C. An asynchronous exception (KeyboardInterrupt, a signal handler tha
 strike between any two statements, also inside `with mutex:`. It can leave a lock held or a
 mutex taken. No try/except can rule that out in CPython.
 
-Notes for the backends to come. The owner's notes of 2026-11-25 (the danger is reentrancy by
+Notes for further backends. They were written before `calu.locking.filelocks` existed. That
+module describes what was built on files: it keeps the queue in a state file and has no
+turnstile lock. The owner's notes of 2026-11-25 (the danger is reentrancy by
 accident):
 
 - PostgreSQL advisory locks are reentrant per database session, so each lease needs a session
@@ -307,7 +310,9 @@ class LockSpace(ABC):
         """Return the generation of each lock in `keys` (see the module docstring).
 
         Args:
-            keys: Lock keys. A key whose lock was never used has the generation 0.
+            keys: Lock keys. A key whose lock was never used has the generation 0, or a higher
+                number where the backend has advanced the generations of all its locks
+                (`calu.locking.filelocks` does so when a holder's process ended).
 
         Returns:
             Key -> generation, one entry per key.

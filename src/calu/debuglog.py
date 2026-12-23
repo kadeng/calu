@@ -28,8 +28,9 @@ none of their records reaches this file.
 
 Code reaches the log of its session with `current()`. A session makes its log current
 with `use` at its entry points: its run, the hook of a tool call, the handling of a tool
-result and its honesty review jobs. Tasks and worker threads started from there inherit it
-(a context variable). Code that runs outside these points gets `OFF` and writes nothing.
+result, its honesty review jobs and its background tasks (`calu.session.events._tracked`).
+Tasks and worker threads started from there inherit it (a context variable). Code that runs
+outside these points gets `OFF` and writes nothing.
 
 The file is created with mode 0600 in a directory with mode 0700, since it holds Claude's
 command lines and the paths of the project. By default it is `trace.log` next to calu's own
@@ -395,8 +396,10 @@ def describe_input(tool: str, data: Mapping[str, Any]) -> str:
         data: The tool call's input.
 
     Returns:
-        The command of a Bash call, the file of an edit or a read, else the input as text;
-        cut to `ARGUMENT_CHARS`.
+        `<tool> <key>=<value>` for the first of `command`, `file_path`, `path`, `pattern`,
+        `url` and `description` that is a non-empty string; the other fields are left out.
+        Without any of them, the tool's name and the whole input. A text longer than
+        `ARGUMENT_CHARS` is cut (`cut`).
     """
     for key in ("command", "file_path", "path", "pattern", "url", "description"):
         value = data.get(key)

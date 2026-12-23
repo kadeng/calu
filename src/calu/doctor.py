@@ -15,10 +15,13 @@ find. To find out, some of them start programs or contact services:
 
 - `claude --version`, and `claude sandbox status` in the project directory, as the session's
   user;
-- bubblewrap once, with the smallest sandbox, to see whether it can build one here;
+- `agy --version`;
+- bubblewrap, a few times with a small test sandbox, to see whether it can build one here: for
+  Claude Code, for calu's own agent and for codalu;
 - for a project directory, `git ls-files` there. The codalu program, if there is one, is
-  started once and reads the project (`codalu_findings`). It runs as the session's user,
-  inside bubblewrap if that can start a sandbox;
+  started once for its protocol version and once as a worker that reads the project
+  (`codalu_findings`). It runs as the session's user, inside bubblewrap if that can start a
+  sandbox;
 - with `--db`, the database, with the user login;
 - with `--keys`, the database with the user login, to read the checker keys kept there
   (`calu.keys`), each provider whose checker key is set, with that key, and AWS STS with the
@@ -329,6 +332,10 @@ def self_approval_findings(store: CredentialStore) -> list[Finding]:
     is entered, so it cannot read whether the sandbox is switched on, only whether it can run
     here at all (`bwrap` and `socat`). Without it, any program Claude runs can read a
     credential that has no password and resolve its own escalations.
+
+    Side effects: starts bubblewrap once with the smallest sandbox (`namespace_findings`),
+    when a credential has no password, the store is not root's alone
+    (`calu.asuser.only_root_writes`), and both programs are installed.
 
     Args:
         store: The credential store; only names and kinds of protection are read.
@@ -912,9 +919,9 @@ def local_findings(store: CredentialStore) -> list[Finding]:
         store: The credential store.
 
     Returns:
-        The tool, the permission-mode, credential, self-approval, place-file, key, key-value,
-        directory and optional-dependency findings, in that order (`machine_findings` around
-        `store_findings`).
+        The tool, permission-mode, harness, credential, self-approval, place-file, key,
+        key-value, directory and web-interface findings, in that order (`machine_findings`
+        around `store_findings`).
     """
     machine = machine_findings()
     cut = next(
@@ -953,8 +960,8 @@ def machine_findings() -> list[Finding]:
     programs are started as that user, and the settings files are that user's.
 
     Returns:
-        The tool, the permission-mode, harness, directory and optional-dependency findings, in
-        that order.
+        The tool, permission-mode, harness, directory and web-interface findings, in that
+        order.
     """
     return [
         *tool_findings(),
@@ -1280,7 +1287,8 @@ KEY_PROBES: dict[str, tuple[str, str, Callable[[str], dict[str, str]]]] = {
 
 A model list is the cheapest call that proves a key: it generates nothing and costs nothing,
 and a rejected key answers it with the provider's own reason ("Your API key expired on ...").
-Each key is sent only to the provider it belongs to."""
+Each key is sent only to the provider it belongs to. `{mistral}` stands for the server that
+MISTRAL_BASE_URL names, by default Mistral's EU endpoint (`key_validity_findings`)."""
 
 
 def key_source_findings(
@@ -1343,7 +1351,8 @@ def key_validity_findings(
     `key_findings` only sees that a key is **set**. A key that is set and expired passes it.
     Every check on that provider then fails and escalates the step. That is how an expired
     Mistral key went unnoticed on the development machine. This makes one request per key that
-    is set, to the provider it belongs to.
+    is set, to the provider it belongs to. Mistral's key goes to the server that
+    MISTRAL_BASE_URL in `environ` names, by default https://api.eu.mistral.ai.
 
     Args:
         environ: The environment to read the keys from; None uses `os.environ`, into which the

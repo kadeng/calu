@@ -452,7 +452,9 @@ def turn_end(cost: float, background_tasks: int = 0, after: float = 1.0) -> list
 
 
 def _opening() -> list[Item]:
-    """Build the start every hand-written scenario shares: prompt, thinking, a text, three steps.
+    """Build the start of the scenarios about a rename: prompt, thinking, a text, three steps.
+
+    All scenarios but `question_multi` and `long_session` begin with it.
 
     Returns:
         The events up to the passed test run.

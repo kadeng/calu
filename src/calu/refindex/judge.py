@@ -34,6 +34,10 @@ Answers are kept and reused (`JudgeCache`):
   Referrers are asked for exactly when the unit's documentation changed, and the old
   answers must still count then. So a kept answer may rest on an older definition.
 - "Unsure" is not stored, so such a place is asked about again next time.
+- Only answers given from the lines around a place are found again. An answer that needed the
+  whole file is stored under a hash of the whole file, and only the hash of the lines around
+  the place is looked up. So such a place is asked about again, first with its lines and then
+  with the file.
 - By default the answers live in memory for as long as the `MatchJudge` exists. A store that
   outlasts the session can be passed in.
 
@@ -187,7 +191,8 @@ class MatchJudge:
         """Decide for each place whether it refers to `unit`.
 
         Side effects: model calls for the places without a kept answer; reads the files of
-        the places and of the unit; keeps every yes and no in `cache`.
+        the places and of the unit; keeps every yes and no in `cache`. A place that was
+        settled from the whole file is asked about again (see the module docstring).
 
         Args:
             unit: The unit.

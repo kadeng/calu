@@ -11,16 +11,18 @@ part that is committed already is never read by the redaction model and never ch
                                                                                   marker line
 
 The marker line names a check value (SHA-256 of everything above it, 16 hex digits). A later
-pass starts behind a valid marker that follows the committed part. So a second pass before
-the same commit (Claude's commit and the pre-commit hook) redacts nothing twice. A file that
-differs from `HEAD:path` other than by an appended part was edited by hand. It is compared
-line by line (`difflib`). Each added or changed stretch of lines is redacted on its own. The
-lines the file shares with `HEAD` stay as they are.
+pass starts behind a valid marker that follows the committed part. So for a file that only
+grew, a second pass before the same commit (Claude's commit and the pre-commit hook) redacts
+nothing twice. A file that differs from `HEAD:path` other than by an appended part was edited
+by hand. It is compared line by line (`difflib`). Each added or changed stretch of lines is
+redacted on its own. The lines the file shares with `HEAD` stay as they are. Markers are not
+used for such a file: a second pass before the same commit redacts the added and changed
+stretches again, the first pass's marker line included, and adds another marker line.
 
 Where the text comes from and where it goes:
 
     mode        reads                 writes back                      stages
-    "worktree"  the file on disk      the file (live tail kept)        if `stage` is set
+    "worktree"  the file on disk      the file (live tail kept)        if `staging` is set
     "staged"    the staged content    the index; the file on disk too  always (the index)
                                       when it holds the staged text
                                       plus an appended tail
@@ -445,7 +447,8 @@ def segments_of(base: str | None, current: str) -> list[Segment]:
 
         Otherwise the file was edited by hand. The function runs `difflib` over the lines.
         Lines that `current` shares with `base` are kept, and every inserted or replaced run
-        of lines is a segment to redact.
+        of lines is a segment to redact. Markers are not looked at then, so a stretch that an
+        earlier pass redacted before the same commit is redacted again.
 
     Example:
         segments_of("a\n", "a\nb\n") == [Segment("a\n", False), Segment("b\n", True)]

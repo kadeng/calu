@@ -16,8 +16,7 @@ model of each program:
 
 A command of the table without a file of its own (`cat F | sed -n 5,9p`) narrows the read
 before it in the same command line. A path counts only if it names an existing file; a
-`sed` with `-i` writes and reads nothing here. No model, no import from calu but the shell
-parser.
+`sed` with `-i` writes and reads nothing here. No model is called.
 """
 
 import re
@@ -70,8 +69,9 @@ def reads_of(call: ToolCall, cwd: Path) -> list[ReadRange]:
 
     Returns:
         At most `MAX_READS` reads, in the order of the command line, without repeats; empty
-        for another tool, a call that reads no existing file, or a command line that cannot
-        be parsed.
+        for another tool, a read call without a number of lines (such as `NotebookRead`), a
+        command that is only watched, a call that reads no existing file, or a command line
+        that cannot be parsed.
     """
     if call.kind is ToolKind.READ and call.read is not None and call.read.line_count is not None:
         return _read_tool(call.read, cwd)
@@ -124,12 +124,12 @@ def _changed_directory(here: Path, arguments: Sequence[str], start: Path) -> Pat
     Args:
         here: The directory before it.
         arguments: Its arguments.
-        start: The directory the command line started in, for `cd` without a directory
-            that exists.
+        start: The directory the command line started in, used when neither the
+            target nor `here` is an existing directory.
 
     Returns:
-        The new directory; `here` when the target is not an existing directory (a
-        variable, `-`, the home).
+        The new directory; `here` without a target (`cd`, `cd -`) or when the target is
+        not an existing directory (a variable); `start` if `here` does not exist either.
     """
     targets = [word for word in arguments if not word.startswith("-")]
     if not targets:
@@ -272,8 +272,8 @@ def _sed(arguments: Sequence[str]) -> tuple[Printed | None, list[str]]:
         arguments: Its arguments.
 
     Returns:
-        The lines its script prints (the whole file for a script without a line range),
-        None for one with `-i`; and its file arguments.
+        The first line range its script prints; without a line range the whole file, or
+        None with `-n`; and its file arguments. With `-i` None and no files.
     """
     scripts: list[str] = []
     files: list[str] = []

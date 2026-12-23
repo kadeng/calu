@@ -9,7 +9,8 @@ the files such a search reads, the way Claude Code does, so that the rules can a
 deny list to each of them.
 
     Grep(path=D, glob=G)
-        D in a git work tree  ->  git ls-files --cached --others --exclude-standard  (under D)
+        D in a git work tree, not ignored by git
+                              ->  git ls-files --cached --others --exclude-standard  (under D)
         otherwise             ->  every file below D, hidden ones included, except `.git`
         then                  ->  keep the files that G matches (all of them without G)
 
@@ -55,8 +56,9 @@ def searched_files(
 
     Side effects: when `git_ignore` is True, runs `git check-ignore` in the parent of
     `directory` and `git ls-files` in `directory`. Each git call is bounded by what is left of
-    the listing's time limit (`TIME_LIMIT_S`). Otherwise, outside a git work tree, or when git
-    fails, it walks the directory without following symbolic links.
+    the listing's time limit (`TIME_LIMIT_S`). Otherwise, outside a git work tree, when git
+    ignores `directory` itself, or when git fails, it walks the directory without following
+    symbolic links. So the files of an ignored `directory` are listed even with `git_ignore`.
 
     Args:
         directory: An absolute directory. A file lists itself, whatever the other arguments

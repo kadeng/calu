@@ -36,6 +36,10 @@
     render();
   }
 
+  // Shows the last polled count of waiting escalations in the page's title and in the badge; after
+  // two failed polls in a row the badge says "not connected" instead. Raises a browser
+  // notification when the count is above the last one noted while the tab is hidden. The noted
+  // count is kept in sessionStorage, for the next page of this tab.
   function render() {
     // The live view writes its own title (what waits in that session): it is left alone.
     if (!document.body.dataset.ownTitle) {

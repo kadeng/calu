@@ -1,9 +1,11 @@
 """The `RWLock` backend for the threads of one process (agent/records/PLAN.md D274).
 
-The tests and the fuzzing harness (`tests/fuzz/locking_harness.py`) use it. Each lock keeps
-its requests in a FIFO queue, and each request waits on its own `threading.Event`, so a release
-wakes only the requests it grants. A hold is a token, not a thread, so any thread may release
-it. Nothing here touches files, processes or the network.
+The sessions of one process share a space of it when the locking backend is "process"
+(`calu.call_locks.shared_space`); the tests and the fuzzing harness
+(`tests/fuzz/locking_harness.py`) use it too. Each lock keeps its requests in a FIFO queue, and
+each request waits on its own `threading.Event`, so a release wakes only the requests it
+grants. A hold is a token, not a thread, so any thread may release it. Nothing here touches
+files, processes or the network.
 """
 
 import enum

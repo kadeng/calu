@@ -457,7 +457,8 @@ async def _enter_scope(session: Session, step: Step, own: Sequence[Checkout]) ->
     background review of the checkout back until the edit is written. For a shell tool
     it starts the background reviews that are due in the command's checkouts at once
     (`review_runs._hurry`). Notes where the call's agent works (`_agent_checkouts`): for
-    an edit the checkout of the edited file, for every other call its own checkouts.
+    an edit the checkout of the edited file; for every other call, and for an edit of a
+    file outside every checkout, the call's own checkouts.
     For an edit tool and a shell tool it also notes the agent as the last one that
     worked there (`WriteLog.worked`): in the checkout of the edited file (the main
     checkout for a file outside every checkout), or in the command's own checkouts.
@@ -1520,12 +1521,13 @@ def _keep_changeset(session: Session, tool_use_id: str, text: str) -> None:
 async def _emit_found_diff(
     session: Session, step: Step, path: str, before: str, after: str
 ) -> None:
-    """Emit `edit.diff` for a file a shell command changed, as the edit checkers see it.
+    """Emit `edit.diff` for a file found changed after a shell command.
 
-    The event carries the command's `tool_use_id` and agent, `origin` "command" and the
-    file's checkout (`_checkout_name`); a
-    client keys it by `tool_use_id` and `path`, because one command can change several
-    files (requirement 110). Never raises.
+    The text is what the edit checkers see. The command need not be the cause of the
+    change (`found_changes._check_found`). The event carries the command's `tool_use_id`
+    and agent in every case, `origin` "command" and the file's checkout
+    (`_checkout_name`). A client keys it by `tool_use_id` and `path`, because several
+    files can be found changed after one command (requirement 110). Never raises.
 
     Args:
         session: The session.

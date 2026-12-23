@@ -3,14 +3,20 @@
 It finds the code that refers to a unit in two stages. The second stage only looks at what
 the first could not decide.
 
-1. **Search.** The word search lists every place where the unit's name occurs. Nothing is
-   missed, but most of these places mean something else.
+1. **Search.** The word search lists the places where the unit's name occurs, in the files
+   it reads and without the hits its rules leave out (`calu.refindex.search`). Most of these
+   places mean something else.
 2. **Judge** (optional). A model reads each place: "yes" makes it a referrer, "no" drops
    it, "unsure" leaves it unclear.
 
 Why this order is safe: the judge can only confirm a place or drop it with a reason.
-Without a judge every place stays unclear. A referrer can be lost in one way only: the
-judge wrongly says "no".
+Without a judge every place stays unclear. A referrer can be lost in two ways:
+
+- The judge wrongly says "no".
+- The search does not report the place: the file is in another language than the unit
+  (`SearchIndex.same_language`), is left out or is over a limit, or a rule drops the hit. Only
+  a limit or a file that could not be read or listed shows in the answer (`complete`,
+  `problem`).
 
 A third stage stood between the two until 2026-12-18: a language server that confirmed or
 dismissed places. codalu took its role, and a session asks codalu before this index

@@ -15,7 +15,10 @@ What a verdict does (the owner's requirement 51):
     DENY        the call is refused; Claude gets the    a handed-back report is refused and
                 note as the reason and may write the    Claude gets the note only; a refused
                 task again                              report is possible, although the
-                                                        instructions do not ask for it
+                                                        instructions do not ask for it.
+                                                        The final result of a Claude Code
+                                                        subagent is not withheld: Claude gets
+                                                        it and the note that refuses it
     ESCALATE    a person decides                        a person decides (the exception, e.g.
                                                         a secret Claude should not read)
 
@@ -25,8 +28,8 @@ Request layout (cache points as for the step checkers):
     user prompt    = [context prefix, CachePoint, recent turns, CachePoint,
                       "# Task to review" (the task) or "# Result to review" (task + result)]
 
-See DOCUMENTATION.md "Checking subagent results" for the failure case it addresses (scope expansion
-through reviewer subagents).
+See DOCUMENTATION.md "Review findings and over-engineering" for the failure case it addresses
+(scope expansion through reviewer subagents).
 """
 
 import re

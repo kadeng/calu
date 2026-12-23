@@ -187,7 +187,8 @@ def written_between(
     whose later text the store no longer keeps.
 
     The text before is, in this order: the text the earlier look kept for the file; the
-    text of the last commit; "" for a file that neither has.
+    text of the last commit; "" for a file that neither has, and also when the committed
+    content is larger than `file_bytes` or git cannot be asked (`committed_text`).
 
     Side effects: runs `git cat-file` for a file that the earlier look did not list or
     whose text is no longer kept.

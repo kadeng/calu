@@ -99,6 +99,9 @@
     }
   }
 
+  // Draws a snapshot of the server (`GET /api/arc`), unless it equals the last one drawn. The
+  // snapshot's channel becomes the channel in view, also in the address bar. The answer line says
+  // so when ARC is switched off.
   function draw(view) {
     const now = JSON.stringify(view);
     if (now === shown) return;
@@ -114,6 +117,9 @@
     drawMembers(view);
   }
 
+  // Fetches the channel in view and draws it. The server then counts its messages as read for the
+  // person. A failure is not thrown: from the second in a row on, the page says that it may be out
+  // of date.
   async function read() {
     try {
       const query = channel ? `?channel=${encodeURIComponent(channel)}` : "";
@@ -128,6 +134,9 @@
     }
   }
 
+  // Sends a typed line to the server, which carries it out, and shows its answer, or why the line
+  // was refused or not sent. A line such as /join can change the channel in view. Returns true if
+  // the server carried the line out, after reading the channel again; otherwise false.
   async function send(line) {
     let result = null;
     let response = null;

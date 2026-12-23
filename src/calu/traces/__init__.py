@@ -3,9 +3,10 @@
 With `traces.enabled` on, a session appends every step to
 `<traces.directory>/<YYYY-MM-DD>/<user>/session_NNN.md`. `traces.layout` and `traces.file_names`
 choose other paths (D245). The conversation can then be committed and reviewed with the code it
-produced (agent/records/PLAN.md D232, REQUIREMENTS 36). The file only grows; nothing is folded or
-summarised; it holds no images. Before a commit, the part the commit adds is redacted once more
-as a whole (`finalize`, D246). calu makes no commit of its own.
+produced (agent/records/PLAN.md D232, REQUIREMENTS 36). The session only appends to the file;
+nothing is folded or summarised; it holds no images. A trace that got no step is removed when the
+session closes it. Before a commit, the part the commit adds is redacted once more as a whole and
+rewritten in place (`finalize`, D246). calu makes no commit of its own.
 
     calu.session.Session
         │ every event it emits, in order          the narrations it computes for its checkers

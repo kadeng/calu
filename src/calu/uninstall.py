@@ -12,6 +12,10 @@ What it removes (the owner's request of 2026-11-24, agent/records/PLAN.md D267),
     your own installation (uv tool)      the local database, the root installation
                                          (/usr/local/lib/calu, its commands in /usr/local/bin)
 
+Your own installation (left) and the root installation (right) are removed only by the calu
+that runs from them. A calu that root runs from a checkout or from a user's installation
+leaves /usr/local/lib/calu in place, and the plan does not mention it.
+
 What it keeps: prerequisites (uv, Python installed by uv for other tools, Docker and its
 postgres image, Claude Code, bubblewrap, socat, git, curl), a database on another server
 (it is not this machine's), the IDE extensions, and everything calu wrote into projects
@@ -329,9 +333,9 @@ def plan(
         module_file: `calu.__file__`, to find the installation calu runs from.
         runner: Runs docker (to find the local database); None is `run_command`.
         root_home: The root installation's directory.
-        root_bin: The directory of the root installation's commands. As root, every link in
-            it into `root_home` is removed with the installation, also one uv's receipt does
-            not name.
+        root_bin: The directory of the root installation's commands. As root, the links there
+            that are named in `COMMANDS` and lead into `root_home` are removed with the
+            installation, or if `root_home` is gone, also ones uv's receipt does not name.
 
     Returns:
         The plan. Paths that do not exist are left out, except the bind-mount sources of the

@@ -375,7 +375,7 @@ async def _check_written(
 
     Args:
         session: The session.
-        path: The file, relative to the workspace.
+        path: The file, relative to the workspace; absolute for a file outside it.
         before: Its text before the change. For Claude's change with honesty on, the
             text it had when it was last verified; with honesty off, the text it had
             before the command or the edit. "" for a new file.
@@ -584,7 +584,7 @@ async def _remark_on_command_edit(
 
     Args:
         session: The session.
-        path: The file, relative to the workspace.
+        path: The file, relative to the workspace; absolute for a file outside it.
         runs: The checkers of the edit route with their answers about the file.
         step: The change as the checkers saw it, for the escalation. The person sees it
             without its notes, which are instructions for the checker.
@@ -659,7 +659,7 @@ def _record_command_edit_decision(
 
     Args:
         session: The session.
-        path: The file, relative to the workspace.
+        path: The file, relative to the workspace; absolute for a file outside it.
         allowed: True if the person allowed the change, False if they denied it.
         note: The person's note, "" if none.
         by: What made the change.

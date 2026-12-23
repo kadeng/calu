@@ -19,10 +19,10 @@ view lost with its worker is made again from the same inputs.
 
 Two rules keep a session from waiting on a worker that does not work:
 
-- A request of this session that got no reply counts as a failure. After
-  `FAILURES_ALLOWED` of them the ledger gives up for the rest of the session: every
-  further call raises `CodaluLost` at once. A worker that another session lost does not
-  count.
+- A request of this session that got no reply counts as a failure, except a `release`,
+  whose failure is ignored. After `FAILURES_ALLOWED` of them the ledger gives up for the
+  rest of the session: every further request raises `CodaluLost` at once. A worker that
+  another session lost does not count.
 - A request that fails leaves no view behind that the ledger still believes in. The next
   `present()` starts from the disk.
 """
@@ -131,7 +131,7 @@ class ViewLedger:
                 listed.
         """
         self.failures = 0
-        """How many requests of this ledger got no reply."""
+        """How many requests of this ledger got no reply, a `release` not counted."""
         self.lock = anyio.Lock()
         """Held by a caller from its `present` call until it has used the views for the
         last time. `present` frees the view it replaces, so a second task that refreshed
@@ -251,7 +251,8 @@ class ViewLedger:
             The id of the view.
 
         Raises:
-            CodaluLost: No reply came, or this ledger has given up.
+            CodaluLost: No reply came, the worker that held `base` has ended, or this
+                ledger has given up.
             CodaluRefused: The worker refused the request, for example for a path outside
                 the scope.
         """
@@ -292,8 +293,8 @@ class ViewLedger:
             The result of the worker's reply.
 
         Raises:
-            CodaluLost: No reply came, or this ledger has given up. It counts as a failure
-                of this ledger, whose views stay as they are.
+            CodaluLost: No reply came, or this ledger has given up. A missing reply counts
+                as a failure of this ledger, and its views are gone with the worker.
             CodaluRefused: The file is in no language codalu reads.
         """
         if self.given_up:
@@ -322,8 +323,9 @@ class ViewLedger:
     ) -> dict[str, Any]:
         """Send one request and keep the ledger's failure count and generation.
 
-        Side effects: a request without a reply raises `failures` and drops the present
-        view, unless the worker was lost before by someone else (`CodaluLost.stale`).
+        Side effects: a request that ends in `CodaluLost` drops the present view. It also
+        raises `failures`, unless the worker of the views had ended before the request
+        could be sent (`CodaluLost.stale`). A ledger that has given up changes nothing.
         Writes one line per request to the current debug log (`asked`, `answered`): a
         reply and a refusal at level DEBUG with the time, a request without a reply at
         WARNING, and one about views of a worker that has ended at INFO.
@@ -338,7 +340,8 @@ class ViewLedger:
             The result of the worker's reply.
 
         Raises:
-            CodaluLost: No reply came, or this ledger has given up.
+            CodaluLost: No reply came, the worker that held the views has ended, or this
+                ledger has given up.
             CodaluRefused: The worker refused the request.
         """
         if self.given_up:

@@ -7,9 +7,11 @@ unit relied on the old description and has to be checked again for honesty
 The implementations answer the same question through one interface, `ReferenceIndex`, so
 that one can be exchanged for another (the owner's requirement 52):
 
-- `SearchIndex` (`search.py`): a word search over the project's files. Slow, and it misses
-  nothing. It cannot tell which occurrences really mean the unit, so it reports them all as
-  "unclear".
+- `SearchIndex` (`search.py`): a word search over the project's files, by default only those
+  in the unit's own language. It is slow. It leaves out the occurrences that its rules take
+  for something else, such as prose and Python comments. It cannot tell which of the others
+  really mean the unit, so it reports them all as "unclear". `Referrers.complete` is False if
+  a limit or an unreadable file kept it from searching everything.
 - `CombinedIndex` (`combined.py`): the word search first, then a model (`judge.py`) for the
   places it found.
 

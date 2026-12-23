@@ -19,7 +19,10 @@ What MetaTron is:
 - Through a hole in the frame a cycle can leave the field. A cycle that reaches the screen's
   edge has escaped, which scores more than surviving.
 - A round ends 230 frames after only one cycle is left, or at once when no person rides any
-  more. The score of a round is the number of cycles that crashed before one's own crash, plus
+  more. The second rule applies only to a round with at least one person, which is the port's
+  one change to the rules: a round of computer players alone goes on until the 230 frames are
+  over or the last cycle has crashed. The score of a round is the number of cycles that
+  crashed before one's own crash, plus
   `players + 5` for the cycle that still rides, plus `players + 20` for an escape. There is no
   end of the match: the statistics add up until the players reset them.
 - Menus: main menu over a water effect (start, setup, scores, leave), setup (speed, wait

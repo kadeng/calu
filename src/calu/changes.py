@@ -23,12 +23,14 @@ The snapshots are git trees in a git directory of **calu's own**, outside the pr
   (`.env` and the like).
 
 Measured on 2026-11-09, the first snapshot of a 236-file tree took 107 ms, later ones 2 ms, and
-the objects took 2.5 MB. Hashing is the price, so `max_file_bytes` keeps a big or binary file out
-of the content (it is still reported by path and size) and `max_patch_bytes` bounds what a
-checker ever sees.
+the objects took 2.5 MB. Every file that is not ignored is hashed and stored, whatever its size.
+The limits apply to the patch only: a binary file or one above `max_file_bytes` is reported by
+path and size without its content, and `max_patch_bytes` bounds what a checker ever sees.
 
 What this does not do: a content-identical rewrite is invisible (intended), and ownership and
-extended attributes are not covered. A window is sound only while one command runs. With
+extended attributes are not covered. Of a git repository inside the project (a submodule, a clone)
+a snapshot holds only the commit it has checked out, so uncommitted writes in it are missing from
+the write set. A window is sound only while one command runs. With
 overlapping background commands or subagents, the write set is reported as "overlapping",
 because it then holds the writes of more than one step. Attribution without content, for every
 step and without this machinery, is D32 (`calu.clock`, `calu.checkers.tools.changed_files`).
@@ -90,8 +92,9 @@ class Change:
     """One path that a command wrote.
 
     `status` is the word from `STATUS_NAMES`. `size` is the file's size after the command (0 for
-    a deleted file). `binary` is True if git treats the content as binary, in which case no
-    patch for this path is shown.
+    a deleted file). `binary` is True if the file, as it is after the command, has a NUL byte in
+    its first `BINARY_PROBE` bytes, in which case no patch for this path is shown. It is False
+    for a deleted file.
     """
 
     status: str
@@ -103,7 +106,8 @@ class Change:
         """Describe the change in one line.
 
         Returns:
-            Status, path and, for a large or binary file, its size.
+            Status and path, then in parentheses the size if it is not 0 and "binary" for a
+            binary file.
         """
         parts = [f"{self.size} bytes"] if self.size else []
         if self.binary:
@@ -116,9 +120,10 @@ class Change:
 class ChangeSet:
     """Everything a command wrote, between two snapshots.
 
-    `patch` is the unified diff, cut to `max_patch_bytes` and without binary and oversized
-    files; `cut` says whether something was left out of it. `overlapping` is True if another
-    tool call ran inside the same window, so the paths cannot be attributed to one command.
+    `patch` is the unified diff, cut to `max_patch_bytes` characters and without binary and
+    oversized files; `cut` says whether something was left out of it. `overlapping` is True if
+    another tool call ran inside the same window, so the paths cannot be attributed to one
+    command.
     """
 
     changes: tuple[Change, ...] = ()
@@ -229,13 +234,15 @@ class SnapshotStore:
         (`git rm --cached`). Both go through `_write_excludes`. In-tree `.gitignore` files are
         honoured; `always_capture` is added regardless. Git reads the project directory with
         the access of the user calu works for, not with calu's own. Two snapshots of the same
-        store are taken one after the other.
+        store are taken one after the other. Of a git repository inside the project only the
+        checked-out commit is recorded, not its files.
 
         Returns:
             The tree id (a hexadecimal object name).
 
         Raises:
-            SnapshotError: If `prepare` has not run or a git call failed.
+            SnapshotError: If `prepare` has not run or a git call failed, which includes a
+                repository inside the project that has no commit yet.
         """
         if not self._ready:
             raise SnapshotError("prepare() has not run")
@@ -303,10 +310,11 @@ class SnapshotStore:
                 itself.
 
         Returns:
-            The write set: one `Change` per path, and a patch cut to `max_patch_bytes` that
-            leaves out binary files and files above `max_file_bytes`. Unless `cut` is True, the
-            patch holds the diff of every other path. File names are passed to git as literal
-            paths, and a `.gitattributes` entry cannot hide content (`DIFF_OPTIONS`).
+            The write set: one `Change` per path, and a patch cut to `max_patch_bytes`
+            (counted in characters of the decoded text) that leaves out binary files and files
+            above `max_file_bytes`. Unless `cut` is True, the patch holds the diff of every
+            other path. File names are passed to git as literal paths, and a `.gitattributes`
+            entry cannot hide content (`DIFF_OPTIONS`).
 
         Raises:
             SnapshotError: If a git call failed, or if git left a path out of the patch that it
@@ -354,7 +362,8 @@ class SnapshotStore:
     async def revert(self, before: str, after: str, paths: Sequence[str] = ()) -> bool:
         """Undo the change between two snapshots in the working tree.
 
-        Nothing is lost: both trees stay in `root`, so the reverted state can be read back with
+        Both trees stay in `root` until that directory is deleted (`WriteSets.discard`, when
+        the run ends). Until then the reverted state can be read back with
         `git show <after>:<path>` if the revert turns out to be wrong.
 
         Side effect: changes files in the project directory, as the user calu works for (git
@@ -367,12 +376,14 @@ class SnapshotStore:
                 names: git's pathspec magic (`:!name`, `:(glob)...`) is switched off.
 
         Returns:
-            True if the revert applied. False means the working tree was left untouched, which
-            happens when it has moved on since the snapshot (git refuses a patch that does not
-            apply cleanly).
+            True if the revert applied or there was nothing to revert. False if `git apply`
+            failed. Usually the working tree has moved on since the snapshot: git then refuses
+            the patch as a whole and leaves the tree untouched. False also covers a missing git
+            and a timeout of `git apply`, which can leave some files already reverted.
 
         Raises:
-            SnapshotError: If git could not be run at all.
+            SnapshotError: If the patch between the two trees could not be made: git is
+                missing, timed out or refused the diff, e.g. for an unknown tree id.
         """
         arguments = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary"]
         arguments += [before, after]

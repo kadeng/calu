@@ -512,22 +512,23 @@ class TraceWriter:
         no block is appended between the two.
 
             the blocks queued at the call          settle returns
-            all written                            True
+            all written, or none in the queue      True at once, also during a hold
             the first queued block is still open   False at once: it is written only
             (`Block.closed` is False)              after the session's next event
             a hold is on, the writer is not        False at once
             started, the trace is closing or
-            failed, the file does not exist
+            failed, the file could not be created
             `timeout_s` is over                    False
 
-        Blocks queued after the call are not waited for. Never raises (except for a
-        cancellation).
+        While a started writer is still creating the file, settle waits. Blocks
+        queued after the call are not waited for. Never raises (except for a cancellation).
 
         Args:
             timeout_s: The longest wait in seconds.
 
         Returns:
-            True if every block queued at the call was written to the file.
+            True if every block queued at the call was written to the file. A block that
+            the end of the trace wrote as `WITHHELD_AT_END` counts as written.
         """
         if not self._entries:
             return True

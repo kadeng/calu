@@ -201,6 +201,8 @@ class ClaudeHarness:
     def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
         """Say if the `claude` program is not found; its login shows only in a run.
 
+        A path in `CALU_CLAUDE_PATH` is taken as it is, without a check that it exists.
+
         Args:
             config: Unused.
             environ: Unused; `CALU_CLAUDE_PATH` is read from `os.environ`.

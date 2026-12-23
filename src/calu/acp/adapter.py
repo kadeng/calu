@@ -42,8 +42,10 @@ waiting or was the last live one.
 Escalations that are already open when the editor attaches are asked as well. The adapter keeps
 every open escalation it hears of: from the events, from the replay at connect and from the
 `state.get` snapshot. It opens the permission dialogs once the editor has a session id, that is
-after the answer to `session/new` or `session/load`. At each `session/prompt` it opens them
-again for the escalations whose dialog the editor closed without a decision.
+after the answer to `session/new` or `session/load`. An escalation whose dialog the editor
+closed without a decision is asked again the next time dialogs are opened: at a
+`session/prompt`, after a `session/new` or `session/load`, with the next escalation, or after a
+reconnect to the calu session.
 
 ACP has no slot for the following, so the adapter does not translate them. A calu-aware client
 reads them from calu's own protocol instead (§6.2).
@@ -53,8 +55,9 @@ reads them from calu's own protocol instead (§6.2).
 - The checker definitions.
 - The chat summary.
 
-Events without an ACP counterpart (`chat.queue`, `tool.files`, `agents.update`) are dropped.
-The `log` event goes to the adapter's own log, not to the editor.
+Events without an ACP counterpart (such as `tool.files` and `agents.update`) are dropped.
+`chat.queue` is not forwarded either; the adapter uses it to know which prompts Claude has not
+read yet. The `log` event goes to the adapter's own log, not to the editor.
 """
 
 import logging
@@ -95,8 +98,8 @@ DECISIONS: dict[str, tuple[str, str]] = {
 """Option id of `session/request_permission` -> (calu decision, note).
 
 ACP leaves the scope of "always" to the agent. calu answers it like "once" and records the
-intent in the note, because a rule row needs the admin credential, which a session client does
-not have (§6.2). The note is part of the audit trail, so the choice is not lost.
+intent in the note, because a rule row needs calu's user login (D265), which a session client
+does not have (§6.2). The note is part of the audit trail, so the choice is not lost.
 """
 
 ALWAYS_HINT = (
@@ -307,9 +310,10 @@ class Adapter:
             The result of the request (None for a notification).
 
         Raises:
-            RpcError: If the method is unknown, or the session id is not the one this adapter
-                serves. Params that do not fit the method, and a refused calu request, make the
-                peer answer with an internal error instead.
+            RpcError: If the method is unknown, the session id is not one this adapter serves,
+                or a value is refused (a `cwd` outside the project, a prompt without text, an
+                unknown mode or config option). Params whose shape does not fit the method, and
+                a refused calu request, make the peer answer with an internal error instead.
         """
         match method:
             case "initialize":
@@ -370,8 +374,8 @@ class Adapter:
 
         No Claude session is created here: the adapter serves the session that `calu run`
         started. The editor's `cwd` must be that session's project directory or a directory
-        inside it. Every call answers with an ACP session id that was never handed out before
-        (see the module docstring); the ids of earlier calls stay live.
+        inside it. Every call answers with a fresh ACP session id (`_fresh_id`, and see the
+        module docstring); the ids of earlier calls stay live.
 
         Args:
             params: The `session/new` params.
@@ -400,7 +404,9 @@ class Adapter:
         return {"sessionId": session_id, **self._mode_fields()}
 
     def _fresh_id(self, calu_id: str) -> str:
-        """Make an ACP session id that this adapter has not handed out and does not serve.
+        """Make a random ACP session id that is not live in this adapter.
+
+        A closed id is not excluded; that it comes again is only improbable.
 
         Args:
             calu_id: The calu session's id.
@@ -444,7 +450,7 @@ class Adapter:
             params: The `session/load` params.
 
         Returns:
-            An empty result, after the replay.
+            The mode fields (`modes` and `configOptions`), after the replay.
 
         Raises:
             RpcError: If `cwd` is outside the session's project directory, or the session id
@@ -650,10 +656,11 @@ class Adapter:
     # ------------------------------------------------------------------ session modes
 
     def _read_auto(self, snapshot: dict[str, Any]) -> None:
-        """Take the auto-escalation categories out of a `state.get` snapshot.
+        """Take the auto-escalation categories and the permission mode out of a snapshot.
 
-        A snapshot from an older session process may not carry them; the categories then stay
-        as they are, which is the default "the checkers decide".
+        A snapshot from an older session process may not carry the categories; they then stay
+        as they are, at first the default "the checkers decide". Claude Code's permission mode
+        also stays as it is when the snapshot names none.
 
         Args:
             snapshot: The result of `state.get`.
@@ -746,8 +753,8 @@ class Adapter:
         Raises:
             RpcError: If the session id is not the one this adapter serves, or the option or its
                 value is not one calu offers.
-            RequestFailed: If the session refuses the change of the auto-escalation categories.
-                The peer then answers with an internal error.
+            RequestFailed: If the session refuses the change of the auto-escalation categories
+                or of the permission mode. The peer then answers with an internal error.
         """
         request = acp.SetConfigOptionParams.model_validate(params)
         self._require_session(request.session_id)
@@ -909,7 +916,9 @@ class Adapter:
         await self._update(acp.message_chunk("agent_message_chunk", f"{text}\n", None))
 
     async def _on_state(self, params: dict[str, Any]) -> None:
-        """Remember the session state; on stop or failure, tell the editor and end the prompts.
+        """Remember the session state; on stop or failure, end the waiting prompts.
+
+        The editor is told that the session stopped or failed only if a prompt is waiting.
 
         Args:
             params: The `session.state` event.
@@ -1050,7 +1059,7 @@ class Adapter:
 
         A decision made in another client reaches us here. ACP cannot retract a permission
         request, so a dialog that is already open in this editor stays open and its late answer
-        is dropped (`_ask`).
+        is dropped (`_ask_and_decide`).
 
         Args:
             params: The `escalation.resolved` event.
@@ -1061,7 +1070,7 @@ class Adapter:
             self._open.pop(escalation_id, None)
 
     async def _on_turn_result(self, params: dict[str, Any]) -> None:
-        """End the prompt turns the editor is waiting for, once no background task is left.
+        """End the waiting prompts when a turn failed or left no background task running.
 
         A prompt whose message is still in the session's queue (`chat.queue`) stays open. The
         turn that just ended was started by an earlier message, from this editor or from another
@@ -1071,7 +1080,11 @@ class Adapter:
         Monitor, a Workflow); Claude Code then starts another turn by itself when they finish
         (D158). ACP streams `session/update` only *during* a prompt turn (schema v1), so the
         prompt stays open until a turn ends with no background task, and the follow-up turn's
-        output reaches the editor inside it. `session/cancel` still ends it at once (D159).
+        output reaches the editor inside it. The editor gets a message with the number of tasks
+        that still run. `session/cancel` still ends the prompt at once (D159).
+
+        A failed turn ends the prompts even while background tasks run, and its error is sent
+        to the editor as a message.
 
         Args:
             params: The `turn.result` event.
@@ -1141,7 +1154,9 @@ class Adapter:
         Nothing is decided if the user's client answers `cancelled`, or if the escalation was
         already resolved elsewhere: calu refuses a second decision anyway, and a cancelled
         dialog is not a decision. An escalation that is still open after its dialog ended
-        without a decision is asked again at the next `session/prompt`.
+        without a decision is asked again at the next call of `_ask_open`: at a
+        `session/prompt`, after a `session/new` or `session/load`, with the next escalation, or
+        after a reconnect.
 
         Args:
             params: The `escalation.request` event.
@@ -1231,8 +1246,8 @@ class Adapter:
 
         Args:
             call_id: The tool call the question is about.
-            content: The escalation's question (its reason and the rendered step), as tool call
-                content.
+            content: All content entries of the tool call so far, the escalation's question (its
+                reason and the rendered step) among them.
             session_id: The ACP session id the dialog is opened in.
 
         Returns:
@@ -1464,12 +1479,12 @@ def _text(params: dict[str, Any]) -> str:
 def _cut(text: str, limit: int = TITLE_CHARS) -> str:
     """Put text on one line and cut it to a title's length.
 
-    The adapter does this itself instead of reusing `calu.run.one_line`, because importing the
-    session runner would pull the database and the Claude Agent SDK into a client process.
+    Unlike `calu.logfile.one_line`, the result is never longer than `limit`, the ellipsis
+    included.
 
     Args:
         text: The text.
-        limit: Maximum number of characters.
+        limit: Maximum number of characters of the result.
 
     Returns:
         The single-line text, with an ellipsis if it was cut.

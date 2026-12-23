@@ -4,10 +4,12 @@
 `write_todos`, `start_subagent`. The docstrings of the functions in `register_tools` are what the
 model reads about its tools, so they are written for it and don't name calu (requirement 82).
 
-The file tools run inside calu's process, not in the sandbox. So each of them checks that the
-file lies in the project, links followed (`confine_path`). A search reads exactly the files the
-rules looked at when they let it pass (`calu.checkers.search.searched_files`): what git
-ignores, such as a `.env`, is in neither list.
+The file tools run in the agent's process, not in the sandbox. That is calu's own process, or a
+separate one as the user while calu runs as root
+(`calu.harness.adapters.pydantic_ai.process`). So each of them checks that the file lies in the
+project, links followed (`confine_path`). A search lists its files the way the rules do when they
+check it (`calu.checkers.search.searched_files`): what git ignores, such as a `.env`, is in
+neither list, unless the search is pointed at the ignored file or directory itself.
 """
 
 from __future__ import annotations
@@ -207,8 +209,10 @@ def project_files(
         hides: Which files to leave out.
 
     Returns:
-        The files by their name relative to the project, without those that git ignores and
-        without symbolic links; and a remark for each reason why files are missing.
+        The files by their name relative to the project, without symbolic links and without
+        those that git ignores; and a remark if the listing is incomplete and one if `hides`
+        left files out. If `directory` is itself a file or directory that git ignores, it is
+        searched all the same.
 
     Raises:
         ValueError: If the path is refused (`confine_path`).

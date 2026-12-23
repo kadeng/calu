@@ -103,7 +103,8 @@ class UnitPlan:
     """(name, the own text its users were judged against) of each unit that is gone."""
     drifted: frozenset[str] = frozenset()
     """The units whose users were judged against another text than the settled one. For them
-    a comparison with the settled content does not say what their users know."""
+    a comparison with the settled content does not say what their users know. A unit that
+    only moved is not among them (`UnitLedger.moved`)."""
 
 
 @dataclass(frozen=True)
@@ -332,8 +333,9 @@ class UnitLedger:
             name: A unit of `plan.now`.
 
         Returns:
-            True if it needed no honesty task, or `record_verdicts` recorded it honest
-            at this text since.
+            True if it needed no honesty task, or if the ledger holds it as honest at this
+            text. That entry can be older than the plan: a held unit whose text was judged
+            honest before counts as honest until `record_verdicts` records another verdict.
         """
         if name not in plan.judge:
             return True
@@ -460,7 +462,10 @@ class UnitLedger:
         return all(self.followed.get((plan.path, name), "") is None for name, _ in plan.vanished)
 
     def forget(self, path: str) -> None:
-        """Drop everything about a file: it is settled, or its settled content is another.
+        """Drop what is known about a file: it is settled, or its settled content is another.
+
+        The entries of the file in `honest`, `followed`, `moved` and `base` go. Its changed
+        units in `changed` stay, for the questions about other units.
 
         Args:
             path: The file.
@@ -560,6 +565,9 @@ def changed_names(before: str, now: str, binds: Collection[str]) -> set[str]:
 def excerpts(before: str, now: str) -> tuple[str, str]:
     """Cut two own texts of a unit to the lines that show how they differ.
 
+    The lines `[unit NAME]` that stand for inner units are left out first. They are neither
+    shown nor compared, and the length and the hash of a cut text do not cover them.
+
     Args:
         before: The own text before; "" for a new unit.
         now: The own text now; "" for a removed one.
@@ -567,8 +575,8 @@ def excerpts(before: str, now: str) -> tuple[str, str]:
     Returns:
         At most `HEAD_LINES` lines of each, from two lines above the first difference on.
         A cut text ends with a line that says how long the whole one is, with a hash of it.
-        So two excerpts that are equal come from equal texts, and a difference below the
-        shown lines is not lost.
+        So two excerpts that are equal come from texts that differ at most in which units
+        they have inside, and a difference below the shown lines is not lost.
     """
     old, new = _code_lines(before), _code_lines(now)
     same = next(

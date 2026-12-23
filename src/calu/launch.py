@@ -15,6 +15,10 @@ launcher as the executable:
 The launcher is a console script of calu's installation, next to `calu`; calu writes no file
 for it. The record holds no secret. Started without root rights the launcher accepts only its
 own uid and gid, so running it by hand gains nothing.
+
+The process of calu's own agent (`calu.harness.adapters.pydantic_ai.process`) takes its user from
+the same record with `become`, without the launcher and without an `execve`. `calu.asuser` uses
+`RunAs` and `environment` for the other programs that run as the user.
 """
 
 import ctypes
@@ -75,7 +79,8 @@ patterns `ANTHROPIC_*` and `CLAUDE_*` keep every variable of those names. So
 it."""
 
 REFUSED = 126
-"""Exit status of a launcher that did not start Claude Code."""
+"""Exit status of a launcher that did not start Claude Code, and of the process of calu's own
+agent when it refuses to serve."""
 
 
 PR_SET_DUMPABLE = 4
@@ -83,14 +88,14 @@ PR_SET_DUMPABLE = 4
 
 
 class LaunchError(Exception):
-    """The launcher cannot start Claude Code as asked; the message says why."""
+    """The coding agent cannot be started as asked; the message says why."""
 
 
 @dataclass(frozen=True)
 class RunAs:
-    """The user Claude Code runs as, when that is not the user calu runs as (D206).
+    """The user the coding agent runs as, when that is not the user calu runs as (D206).
 
-    `groups` are the supplementary groups, `home` the directory Claude Code keeps its state
+    `groups` are the supplementary groups, `home` the directory the agent keeps its state
     in, `user` the login name or None for a uid without one.
     """
 
@@ -104,7 +109,8 @@ class RunAs:
         """Return the launch record for this user.
 
         Args:
-            claude: The path of the real Claude Code executable.
+            claude: The path of the real Claude Code executable; "" where the record starts
+                no Claude Code (see `LaunchSpec`).
 
         Returns:
             The record, with the default set of kept environment variables.
@@ -120,13 +126,16 @@ class RunAs:
 
 
 class LaunchSpec(BaseModel):
-    """Who Claude Code runs as, and with which environment.
+    """Who the coding agent runs as, and with which environment.
 
     `groups` are the supplementary groups; an empty tuple leaves the process with none.
     `user` is the login name where the uid has one (it becomes `USER` and `LOGNAME`), None for
     a uid without a name. `home` becomes `HOME`: Claude Code keeps its login and its
     conversations below it. `claude` is the path of the real Claude Code executable. `keep`
     holds shell patterns of the variable names to take over from the launcher's environment.
+
+    The process of calu's own agent takes only the user from its record (`become`): `claude` is
+    "" there, and `claude` and `keep` are not used.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -171,7 +180,7 @@ class LaunchSpec(BaseModel):
 
 
 def environment(spec: LaunchSpec, given: Mapping[str, str]) -> dict[str, str]:
-    """Build Claude Code's environment from an empty one.
+    """Build the environment of Claude Code, or another program of the user, from an empty one.
 
         result = {name: value in `given` | name matches one of spec.keep, name != CALU_LAUNCH,
                                            value != ""}
@@ -188,7 +197,7 @@ def environment(spec: LaunchSpec, given: Mapping[str, str]) -> dict[str, str]:
         given: The environment the launcher was started with.
 
     Returns:
-        The environment for the Claude Code process. `USER`, `LOGNAME` and
+        The environment for the process. `USER`, `LOGNAME` and
         `CLAUDE_CONFIG_DIR` of `given` never survive: they would name the user calu runs as,
         or that user's directory.
     """
@@ -251,12 +260,14 @@ def harden_process() -> bool:
     process of the same user cannot attach with ptrace, and no core dump is written. The calu
     process holds the database connection string and the session key in memory; an unsandboxed
     process that Claude Code starts as the same user (a hook, an MCP server) cannot read them
-    out of it this way. The flag is reset by `execve`, so the Claude Code process calu starts
-    is not affected. root can still read the process.
+    out of it this way. The process of calu's own agent, which runs as the user and holds its
+    provider's key, uses it for the same reason. The flag is reset by `execve`, so the Claude
+    Code process calu starts is not affected. root can still read the process.
 
     Returns:
-        True if the flag was cleared, False if the call is not available or failed (a debug
-        message is logged; the session runs either way).
+        True if the flag was cleared, False if the call is not available or failed. Then a
+        debug message is logged and the caller decides: `calu run` and `calu serve` go on, the
+        process of calu's own agent refuses to serve.
     """
     try:
         libc = ctypes.CDLL(None, use_errno=True)
@@ -316,7 +327,8 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
     """Become the record's user and replace this process with Claude Code.
 
     Side effects: changes the process's groups, gid and uid; on success the process image is
-    replaced and this function does not return. On a refusal it prints one line to stderr.
+    replaced and this function does not return. On a refusal it prints the reason to stderr
+    (several lines for an invalid record).
 
     Args:
         argv: The arguments for Claude Code; None uses the command line.

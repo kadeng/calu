@@ -6,7 +6,8 @@
 
 One `SessionServer` serves one session. Each WebSocket connection gets a `Client`, which
 
-1. accepts only `initialize` until the client has shown a valid token (`calu.tokens`),
+1. accepts only `initialize` until the client has shown a valid token (`calu.tokens`); root on
+   the session's root-owned socket and local peers of an `insecure` server need no token,
 2. handles the requests of that connection one after another, so a client may send
    `chat.send` right after `session.start` without waiting,
 3. finishes the requests it has read when the client disconnects (only their responses are
@@ -322,8 +323,10 @@ class SessionServer:
     """Serves one session to any number of WebSocket clients.
 
     `token_hash` is the SHA-256 of the token that `calu run` printed; a client must send that
-    token, or one an operator minted for the session, in `initialize`. `shutdown` is set when a
-    client asks the process to stop, so that `calu run` can end the session.
+    token, or one an operator minted for the session, in `initialize`. Two kinds of clients need
+    no token: root on the session's root-owned socket (`listen_local`) and, with `insecure`,
+    local peers. `shutdown` is set when a client asks the process to stop, so that `calu run`
+    can end the session.
     """
 
     def __init__(
@@ -1189,6 +1192,10 @@ class Client:
         dispatch are caught here); only errors of the connection itself and cancellation
         propagate. Notifications (no "id") get no success response.
 
+        Side effects: those of the request (`_dispatch`). Once a `shutdown` request is answered,
+        this method sets `SessionServer.shutdown`, which ends the process, and closes this
+        connection.
+
         Args:
             text: One received message.
 
@@ -1271,6 +1278,8 @@ class Client:
 
         Side effects: before any request that is not in `READ_ONLY_METHODS`, checks the client's
         token against the database (`_token_still_valid`); a revoked token is refused with -32001.
+        The request itself acts on the session or on this client. `shutdown` only gets its empty
+        result here; `_handle_message` carries it out.
 
         Args:
             method: The request method.
@@ -1281,7 +1290,10 @@ class Client:
 
         Raises:
             RpcError: For an unknown method (-32601), invalid params (-32602), a request
-                before a successful `initialize` (-32001).
+                before a successful `initialize` or an `initialize` with an invalid token
+                (-32001), an `initialize` while the database gives no answer about a minted
+                token (-32603), and with -32000 for an unknown escalation, a second side
+                question while one is being answered, or a subscription after the disconnect.
             _TokenRevoked: For a request that changes the session from a client whose token
                 was revoked (an `RpcError` with -32001).
             SessionError: If the session rejects the request.

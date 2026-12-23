@@ -54,7 +54,12 @@ class Transcript(ScrollView, can_focus=True):
     """Shows the blocks of one tab of a `SessionModel` (see the module docstring)."""
 
     class Moved(Message):
-        """The view scrolled, the cursor moved or the number of new blocks below changed."""
+        """The state of the view changed: its end, its cursor, its tab or its blocks.
+
+        Posted when a scroll reaches or leaves the end, when the cursor is set, when another
+        tab is shown, and when blocks of the tab were added or drawn again. A scroll that
+        neither reaches nor leaves the end posts nothing.
+        """
 
     class Resized(Message):
         """The widget has its new size after a resize of the terminal or of the layout.
@@ -64,7 +69,7 @@ class Transcript(ScrollView, can_focus=True):
         """
 
     class Opened(Message):
-        """The user asked to open a subagent: enter on a step whose tool starts an agent.
+        """The user asked to open a subagent: enter or space on a step whose tool starts one.
 
         Attributes:
             block_id: The id of the block.
@@ -144,11 +149,13 @@ class Transcript(ScrollView, can_focus=True):
     def _strips(self, block: Block, previous: Block | None, view: render.View) -> list[Strip]:
         """Render one block to the lines the widget draws, or take them from the cache.
 
-        The cache holds the lines of a block together with everything they depend on besides
-        the block itself: width, whether the tab shows all agents, cursor, expansion, the
-        thinking state and the blank line before it. A block that changes is rendered again
-        by `apply`, which drops its entry first. A step that waits shows a running time and
-        is never cached.
+        The cache holds the lines of a block together with the view values they were rendered
+        for: width, whether the tab shows all agents, cursor, expansion, the thinking state
+        and the blank line before it. Two other changes are not noticed here. After a change
+        of the colours the caller uses `rebuild(fresh=True)`. A block that changes, or whose
+        lines change with another part of the model (the open decisions, the subagent it
+        started), is passed to `apply` as updated, which drops its entry first. A step that
+        waits shows a running time and is never cached.
 
         Args:
             block: The block.
@@ -447,7 +454,11 @@ class Transcript(ScrollView, can_focus=True):
         self.refresh()
 
     def _show_match(self) -> None:
-        """Scroll so that the match the search stands on is in the upper half of the view."""
+        """Scroll the match the search stands on into view, if it is not visible yet.
+
+        The match is put about a third below the top of the view, or as near to that as the
+        start and the end of the tab allow. Without a match nothing happens.
+        """
         if not 0 <= self.match < len(self.matches):
             return
         line = self.matches[self.match]
@@ -685,10 +696,11 @@ class Transcript(ScrollView, can_focus=True):
     def on_key(self, event: events.Key) -> None:
         """Handle the keys of the focused transcript.
 
-        `j`/`k` and the arrows move the cursor by blocks, `J`/`K` by steps, enter and space
-        expand or collapse the block under the cursor, and enter on a step whose tool starts an
-        agent also posts `Opened`. `e` jumps to the next waiting step, `g`/`G` to the start and
-        the end. Other keys are left to the app, which sends printable ones to the composer.
+        `j`/`k` and the arrows move the cursor by blocks, `J`/`K` by steps. Enter and space
+        expand or collapse the block under the cursor; on a step whose tool starts an agent
+        they also post `Opened`. `e` jumps to the next waiting step, `g` and home to the start,
+        `G` and end to the end. Other keys are left to the app, which sends printable ones to
+        the composer.
 
         Args:
             event: The key.

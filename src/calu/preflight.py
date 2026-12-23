@@ -1,10 +1,13 @@
-"""Checks before a session starts: sandbox tools, checker API keys, settings files, the mode.
+"""Checks before a session starts: checker models and their keys, login protection, honesty.
 
 The warnings are reported to the clients as `log` warnings at every start
 (`Session(startup_warnings=...)`), so an operator sees why a session cannot work before Claude
-Code fails or a checker escalates every step. One of the checks is more than a warning:
-`settings_file_sandbox_blockers` returns the reasons for which the runner does not start a
-session at all (`calu.harness.adapters.claude.sdk_runner.SdkRunner.run`).
+Code fails or a checker escalates every step. `warnings` collects them. The checks that only
+one harness can make (its program, login, sandbox, settings files) come from
+`Harness.start_warnings`. One check of Claude Code's adapter is more than a warning:
+`calu.harness.adapters.claude.preflight.settings_file_sandbox_blockers` returns the reasons for
+which the runner does not start a session at all
+(`calu.harness.adapters.claude.sdk_runner.SdkRunner.run`).
 """
 
 import os
@@ -112,10 +115,9 @@ def key_warnings(config: Config, environ: Mapping[str, str] | None = None) -> li
             continue
         # What a missing key costs depends on the role. A checker that cannot answer escalates
         # its step. A narrator or a summarizer that cannot answer only leaves the checkers with
-        # less context. Saying "every check ... escalates" for all of them was wrong for two of
-        # the six roles.
+        # less context, so "every check ... escalates" is said for the checkers alone.
         # The roles are already named in the sentence above, so the consequence does not
-        # repeat them; only the two non-checker roles are worth naming by what they produce.
+        # repeat them; it names the narrator and the summarizer by what they produce.
         produces = {"narrator": "the narration", "summarizer": "the folded summary"}
         missing = [produces[role] for role in sorted(roles) if role in produces]
         consequence = []
@@ -470,15 +472,17 @@ class LoginProtection:
     """Names of the credential store's entries stored without a password; None if the store
     could not be read or holds no `user` entry (nothing is known then)."""
     published: bool | None = None
-    """Whether the place file holds the password of `calu_admin`; None if not checked."""
+    """Whether the password of `calu_admin` is published with the place file, in it or in the
+    login file next to it (`published_admin_login`); None if not checked."""
 
     def met(self) -> bool:
         """Tell whether the recommendation of requirement 42 is known to be met.
 
         Returns:
-            True if the place file is known to publish no password and either calu runs
-            privileged or every store entry is known to have a password. False otherwise,
-            also when a fact is unknown (None): then the warning is shown.
+            True if no password of `calu_admin` is known to be published with the place file
+            (`published` is False) and either calu runs privileged or every store entry is
+            known to have a password. False otherwise, also when a fact is unknown (None):
+            then the warning is shown.
         """
         if self.published is not False:
             return False
@@ -499,7 +503,8 @@ def published_admin_login(path: Path | None = None) -> bool:
         True if a trusted place file exists and a password of `calu_admin` goes with it. That
         password is then readable by the users the file is shared with: the user who ran
         `sudo calu setup`, or every user for a place file of before D279. False if the place
-        file is missing, cannot be trusted (no client reads it then) or has no password.
+        file is missing, cannot be trusted (no client reads it then) or has no password, or
+        if this process may not read the login file.
     """
     from calu.db import place  # imported here: `calu.db` loads psycopg
 

@@ -258,8 +258,10 @@ export function safeDirection(game, p, len, dir, from = null) {
 
 /**
  * Measure the room around the far end of the line the player just looked along (the
- * original's freespace): from that point 11 pixels to each side, and 6 pixels on and back.
- * The player's direction is the looked-along direction before and after the call.
+ * original's freespace): from that point 11 pixels to the left, then 11 to the right. After
+ * each side, if the room found so far is more than `reaction`, the 6 pixels on and the 6 back
+ * are added, so they can count twice. The lengths are for a `reaction` of 4. The player's
+ * direction is the looked-along direction before and after the call.
  * @param {object} game The game.
  * @param {object} p The player; `p.impos` is the far end.
  * @returns {number} The sum of the empty pixels found, 0 to 46.

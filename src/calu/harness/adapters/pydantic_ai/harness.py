@@ -68,7 +68,10 @@ class PydanticAiHarness:
         return replace(PYDANTIC_AI_CAPABILITIES, own_sandbox=config.pydantic_ai.sandbox)
 
     def runner(self, spec: SessionSpec) -> Runner:
-        """Build the runner of one session; imports Pydantic AI.
+        """Build the runner of one session.
+
+        Without `spec.run_as` this imports Pydantic AI; with it, only the agent's own process
+        does, once the runner runs.
 
         Args:
             spec: Session launch specification.
@@ -120,14 +123,14 @@ class PydanticAiHarness:
         return self.failure_hint(text, config) if refused else ""
 
     def _missing(self, config: Config, workspace: Path) -> list[str]:
-        """Say what a session in a project lacks (see `missing`).
+        """Say what a session in a project lacks or has to assume (see `missing`).
 
         Args:
             config: Session configuration.
             workspace: The project directory.
 
         Returns:
-            One sentence per missing thing.
+            One entry per finding, as `missing` lists them.
         """
         from pydantic_ai.models import infer_model
 
@@ -157,7 +160,7 @@ class PydanticAiHarness:
         return found
 
     def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
-        """Say whether the model's key or a working sandbox is missing.
+        """Say whether the model, its context window or the sandbox needs the user's attention.
 
         Imports Pydantic AI and starts bubblewrap once.
 
@@ -166,7 +169,10 @@ class PydanticAiHarness:
             environ: Unused: Pydantic AI reads the keys from `os.environ`.
 
         Returns:
-            One sentence per missing thing.
+            One entry per finding: the model cannot be used (its key is missing, for example);
+            the sandbox is switched on and does not start; or the model's context window is
+            unknown and `pydantic_ai.context_window` is not set. In the last case a session
+            works, with an assumed window.
         """
         _ = environ
         # Any directory shows whether the sandbox starts. The user may not enter calu's own.
@@ -187,8 +193,8 @@ class PydanticAiHarness:
             workspace: The project directory; None for the current one.
 
         Returns:
-            What is missing. That the sandbox is switched off is said for every harness
-            alike (`calu.preflight`).
+            What `missing` lists, for this directory. That the sandbox is switched off is said
+            for every harness alike (`calu.preflight`).
         """
         _ = environ
         return self._missing(config, workspace or Path.cwd())

@@ -114,7 +114,7 @@ def here(root: Path = Path("/")) -> Machine:
             relative: The path below `root`.
 
         Returns:
-            The content without surrounding whitespace and without "|".
+            The content without surrounding whitespace.
         """
         try:
             return (root / relative).read_text(encoding="ascii", errors="replace").strip()

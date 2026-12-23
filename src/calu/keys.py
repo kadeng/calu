@@ -470,7 +470,9 @@ def key_sources(
         database: The names the database holds and that decrypt.
 
     Returns:
-        One entry per name of `ACCEPTED_NAMES` that some source holds, by name.
+        One entry per name of `ACCEPTED_NAMES` that some source holds, by name. A name that
+        only the env file holds has none if `environ` has it empty: the env file does not
+        replace a variable that is set, so no key is used.
     """
     in_database = set(database)
     found: list[KeySource] = []

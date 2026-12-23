@@ -671,7 +671,8 @@ def create(spec: NewContainer, run: Runner, terminal: Terminal, repository: str 
         repository: The git repository to clone into the folder, or None.
 
     Raises:
-        ContainerError: If a step fails; the steps before it stay done.
+        ContainerError: If a command of a step fails; the steps before it stay done.
+        OSError: If the project folder or the temporary build directory cannot be created.
     """
     if repository:
         spec.folder.parent.mkdir(parents=True, exist_ok=True)

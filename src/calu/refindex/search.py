@@ -227,7 +227,7 @@ class SearchMemo:
     listed: tuple[list[str], str] | None = None
     """The file list of this pass with its problem text; None until it was listed."""
     states: dict[str, _FileState | None] = field(default_factory=dict[str, _FileState | None])
-    """Per file of this pass its state; None for a file that cannot be read as one."""
+    """Per file of this pass its state; None for a file that is gone or cannot be asked."""
     texts: dict[str, str | None] = field(default_factory=dict[str, str | None])
     """Per file read in this pass what `SearchIndex._read` returned."""
     lexed: dict[str, _Lexed | None] = field(default_factory=dict[str, _Lexed | None])

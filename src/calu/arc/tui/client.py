@@ -1,24 +1,28 @@
-"""What the terminal client of ARC does, without Textual (agent/records/notes/arc-design.md, 6.2).
+"""What a person's client of ARC does, without Textual (agent/records/notes/arc-design.md, 6.2).
 
-`ArcClient` is the person's side: it reads a snapshot of the channels for the screen
-(`snapshot`) and carries out a line the person typed (`run`). It works on any
+`ArcClient` is the person's side. The terminal client (`calu arc`), the web tab
+(`calu.web.arc`) and the editor's view (`calu.ide.arcview`) use it.
+It reads a snapshot of the channels for the screen (`snapshot`) and
+carries out a line the person typed (`run`). It works on any
 `calu.arc.store.ArcStore`, so its tests use the in-memory store. The conversations behind
 agent members are looked up through two injected functions, because they live in the
 table `sessions` of the database (`calu.arc.sessions`).
 
     line typed                        effect
-    text without a slash, /me text    posts to the channel in view; the person joins if needed
-    /msg nick text                    a direct message to one member of the channel in view
+    text without a slash, /me text    posts to the channel in view (*)
+    /msg nick text                    a direct message to one member of the channel in view (*)
     /info nick                        what `calu.arc.info` tells about that member
     /info set [nick] {json}           replaces the information of the person, or of that member
     /join #channel [as nick]          the person joins; the channel comes into view
     /part [#channel]                  the person leaves
-    /topic [text]                     sets or clears the topic of the channel in view
+    /topic [text]                     sets or clears the topic of the channel in view (*)
     /nick nick                        renames the person's member of the channel in view
     /invite session [as nick] [wake]  joins a conversation into the channel in view
     /kick nick, /wake nick value      takes a member out; changes a member's wake
     /archive [#channel]               archives a channel
     /who, /list, /help                answers only
+
+    (*) A person who is no member of the channel joins it first.
 
 A person is a member under the OS user's name, with `wake` "off": a person's own client
 starts no turn.
@@ -88,7 +92,8 @@ class MemberRow:
     """For an agent what its session does ("idle", "running", "not running", ...); for the
     person at this client "you"; for another person the person's name."""
     where: str
-    """For an agent its project or directory and host; "" for a person."""
+    """For an agent its project or directory and host, or "" if no run of its conversation is
+    known; "" for a person."""
     wake: str
 
 
@@ -145,7 +150,7 @@ class Snapshot:
 
 
 class ArcClient:
-    """The person's side of ARC for a terminal client."""
+    """The person's side of ARC, for the terminal client, the web tab and the editor's view."""
 
     def __init__(
         self,
@@ -165,7 +170,7 @@ class ArcClient:
             find_run: Finds the conversation a person names in `/invite`.
             newest_runs: Reads the newest runs of the agent members, for their state.
             origin: The kind of client, for the record of what it changes: "cli" for the
-                terminal, "web" for `calu web`.
+                terminal, "web" for `calu web`, "client" for an editor through `calu ide`.
         """
         self.store = store
         self.user = user
@@ -278,7 +283,8 @@ class ArcClient:
         """Carry out a line the person typed (the module's table).
 
         Side effects: as the command; `/join` brings the channel into view. A join, an
-        invite or a write to an archived channel reopens that channel.
+        invite or a write to an archived channel reopens that channel. A person whom a post,
+        a direct message or a topic joined in stays a member if the line is refused after that.
 
         Args:
             line: The line.

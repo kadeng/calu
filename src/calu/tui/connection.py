@@ -295,6 +295,9 @@ class Link:
         Returns:
             The result, or None if the session refused, answered with something else than an
             object, or took longer than `HISTORY_TIMEOUT_S`.
+
+        Raises:
+            ConnectionError: If the connection closed before the answer arrived.
         """
         result: Any = None
         with anyio.move_on_after(HISTORY_TIMEOUT_S):
@@ -319,6 +322,10 @@ class Link:
             first: Whether this is the first attach of this link.
             reload: The session data was reset on purpose (`reload`): load the stored history
                 whatever sequence number the link started after, and name no gap.
+
+        Raises:
+            ConnectionError: If the connection closed before the stored history arrived; the
+                replayed events are then not applied.
         """
         rebuild = not first and not connection.complete
         if rebuild:

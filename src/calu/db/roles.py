@@ -1,4 +1,4 @@
-"""calu's database roles (migrations 0001, 0015, 0033, 0043; agent/records/PLAN.md D265).
+"""calu's database roles (migration 0001; agent/records/PLAN.md D265).
 
     role            logs in with                         may
     owner           the `db-admin` entry                 migrate, create roles, everything
@@ -7,13 +7,13 @@
                     that password is empty               calu up logs in as it
     calu_operator   no login (a group)                   `calu_caller_is_operator()` asks for
                                                          its membership; calu_admin has it
-    calu_session    no login since migration 0043        its grants and policies stay, unused
+    calu_session    no login (since D265)                its grants and policies stay, unused
 
 The roles are server-wide; their names are fixed.
 """
 
 SESSION = "calu_session"
-"""The role sessions logged in as before migration 0043."""
+"""The role sessions logged in as before PLAN.md D265; it has no login now."""
 
 OPERATOR = "calu_operator"
 """The group whose members may act on every session; `calu_admin` is one."""

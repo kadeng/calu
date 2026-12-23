@@ -4,10 +4,14 @@ The functions take the session as their first argument. Most of them answer one 
 the protocol. Some read: the snapshot, the history, usage. Some send: the chat with its
 queue of held messages (`send_chat`, `retract_queued`, `send_queued_now`), side questions
 and comments. Some change the session: the model, the conversation's settings, the
-permission mode, the pause and the decision of an escalation. Three functions here are not
-requests: `review_write_set` reviews what a
-finished command wrote, `beat` tells the database that the process still runs, and
-`clock_jumped` takes a backward jump of the clock.
+permission mode, the pause and the decision of an escalation.
+
+Some functions here are not requests: `step_times` gives the checkers the times of the recent
+steps, `review_write_set` reviews what a finished command wrote, `beat` tells the database that
+the process still runs, `clock_jumped` takes a backward jump of the clock, `accepts_token`
+checks a client's token, and `note_resolution` wakes the session after an escalation was
+resolved in the database. Some private functions follow the runner's events, such as
+`_take_from_queue` and `_release_held` for the queue.
 """
 
 import functools
@@ -789,7 +793,7 @@ async def set_permission_mode(session: Session, mode: str, client: str = "unknow
 
     The live counterpart of Claude Code's Shift+Tab (agent/records/PLAN.md D247). Order:
 
-        refuse? -> audit entry -> runner.set_permission_mode -> permission_mode.changed
+        refuse? -> audit entry -> runner.set_mode -> permission_mode.changed
 
     The audit entry comes first, as for `set_auto_escalate`: a change nobody can see
     afterwards is worse than a refused request. If Claude Code then refuses the mode, a
@@ -805,10 +809,10 @@ async def set_permission_mode(session: Session, mode: str, client: str = "unknow
         client: Name of the client that asked, for the audit entry and the event.
 
     Raises:
-        SessionError: If the mode is not one of `SWITCHABLE_PERMISSION_MODES` (with the
-            reason of `REFUSED_PERMISSION_MODES`), if `claude.require_auto_mode` is set
-            and the mode is not "auto", if no session runs, or if Claude Code refused the
-            mode.
+        SessionError: If the harness has no permission modes to switch, if the mode is not
+            one it offers (`Capabilities.modes`; the message gives the reason of
+            `Capabilities.refused_modes`), if `claude.require_auto_mode` is set and the mode
+            is not "auto", if no session runs, or if Claude Code refused the mode.
         psycopg.Error: If the audit entry cannot be written; nothing was changed then.
 
     Side effects:
@@ -896,8 +900,9 @@ async def send_chat(session: Session, params: ChatSendParams) -> None:
 
     Raises:
         SessionError: If no session runs, the target subagent is unknown, it is not a
-            running background subagent, or the message has images and is addressed to a
-            subagent.
+            running background subagent, the harness cannot message background subagents,
+            or the message has images and is addressed to a subagent or the harness takes no
+            images. A message that is held is not checked for images.
     """
     runner = events._require_running(session)
     if params.delivery == "queued" and params.to == "main" and session._run_state.busy:
@@ -1116,8 +1121,9 @@ async def _release_held(session: Session) -> None:
     A written message goes as a "later" message and starts the next turn. It stays in
     the queue, no longer held, until Claude takes it in. Does nothing without held
     messages or without a running session. A failed write is reported as a `log` error
-    and the message is dropped from the queue; the next held message is then written in
-    its place.
+    and the message is dropped from the queue. The next held message is then written in
+    its place, unless the user had chosen messages to send at once: then the others stay
+    held.
 
     Side effects: writes to the runner; empties `RunState.send_now`; sends `chat.queue`;
     marks the session busy.

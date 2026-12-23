@@ -143,7 +143,9 @@ def volume_exists() -> bool:
     """Tell whether the named data volume exists, i.e. a database was initialized in it.
 
     Returns:
-        True if the volume `calu-db_data` (`DockerNames.volume`) exists.
+        True if the volume `calu-db_data` (`DockerNames.volume`) exists. False if it does
+        not, and also if docker cannot answer (its daemon is stopped, or the user may not use
+        it).
 
     Raises:
         DockerError: If docker is not installed, or `PROJECT_ENV` is invalid.
@@ -203,7 +205,8 @@ def _unused(directory: Path) -> bool:
 def prepare_data_dir(path: Path) -> Path:
     """Check and create the directory for the files of a new local database.
 
-    Side effects: creates `path` with mode 0700 and `path/pg` with mode 0755 (`mount_of`).
+    Side effects: creates `path` (with its parents) and `path/pg` where they are missing, and
+    sets their modes to 0700 and 0755 (`mount_of`), also when they existed already.
 
     Args:
         path: The directory the user chose; `~` is expanded.
@@ -216,6 +219,7 @@ def prepare_data_dir(path: Path) -> Path:
             reads one as a separator), is the root or the home directory or a directory above
             the home directory, or already holds something other than the empty `pg` that an
             unfinished setup left behind.
+        OSError: If a directory cannot be read or created, or its mode cannot be set.
     """
     chosen = path.expanduser()
     if not chosen.is_absolute():
@@ -244,8 +248,9 @@ def initialized(data: str = VOLUME_DATA) -> bool:
         data: An absolute directory, or `VOLUME_DATA`.
 
     Returns:
-        For the named volume: whether it exists. For a directory: whether its `pg`
-        subdirectory holds anything.
+        For the named volume: whether it exists, and False if docker cannot answer
+        (`volume_exists`). For a directory: whether its `pg` subdirectory holds anything, and
+        False if it cannot be read.
 
     Raises:
         DockerError: If docker is not installed (named volume only).
@@ -490,6 +495,7 @@ def up(
         DockerError: If docker is missing, `PROJECT_ENV` is invalid, the network cannot be
             created, `docker compose up` fails, or a container of the local database exists
             whose files are somewhere else than `data` (nothing is started or changed then).
+            Also if `harden` fails; the container keeps running then.
     """
     if owner_password is None and not initialized(data):
         raise ValueError("the first start needs the owner password")
@@ -564,8 +570,8 @@ def ensure_running(block: DockerBlock) -> bool:
 
     Returns:
         True if the container was started; False if the port answered already, or if the
-        record names the old Docker volume and no such volume exists (also when docker is
-        not installed).
+        record names the old Docker volume and no such volume is found (also when docker is
+        not installed or cannot answer).
 
     Raises:
         DockerError: If the start fails (also because docker is missing while the stored
@@ -601,7 +607,9 @@ def set_restart(stop_with_server: bool) -> None:
     machine restarts; `no` leaves it stopped until a calu command starts it
     (`DockerBlock.stop_with_server`, PLAN.md D269). The container keeps running either way.
 
-    Side effect: `docker update --restart` on the compose project's containers.
+    Side effect: `docker update --restart` on the compose project's containers. Without such
+    a container, or when docker cannot list them (its daemon is stopped), nothing is set and no
+    error is raised.
 
     Args:
         stop_with_server: The setting.

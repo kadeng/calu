@@ -2,9 +2,10 @@
 
 A command runs as `/bin/bash --noprofile --norc -c <command>`, so that no login profile puts a
 key back that calu took out. With the sandbox on, bubblewrap makes the project directory the
-only writable place and hides credentials (`sandbox_prefix`). Where bubblewrap cannot start, the
-command is refused: whoever wants commands without a sandbox switches it off, and then the
-checkers are told so.
+only place on the machine that a command can change, and hides credentials (`sandbox_prefix`).
+Each command also gets a `/tmp` and a `/dev` of its own; what it writes there is gone when it
+ends. Where bubblewrap cannot start, the command is refused: whoever wants commands without a
+sandbox switches it off, and then the checkers are told so.
 """
 
 from __future__ import annotations

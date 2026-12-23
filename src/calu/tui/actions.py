@@ -567,8 +567,10 @@ class Actions:
 
         Args:
             resume_id: The Claude session id to resume; None starts a new conversation.
-            model: A model alias or id for the start; None keeps the setting.
-            effort: An effort for the start; None keeps the setting.
+            model: A model alias or id for the start; None works as for `start`: a new
+                conversation keeps the setting, and a resumed one takes the model of its
+                last run if that run recorded one.
+            effort: An effort for the start; None works as for `model`.
 
         Returns:
             The outcome of the start. If the stop is refused, its refusal and nothing was

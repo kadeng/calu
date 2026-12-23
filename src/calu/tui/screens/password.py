@@ -1,9 +1,9 @@
 """Asks for the calu user password.
 
-Asked before the client uses the user login at the database (`calu.tui.adminaccess`): to save
-a checker's instructions, to set `honesty.mode`, to list the sessions of `/running` and
-`/switch`, or to start a new session. The typed
-password is shown as dots, is passed to the caller once and is not kept by the screen.
+Asked before the client uses the user login at the database (`calu.tui.adminaccess`), for
+example to save a checker's instructions, to set `honesty.mode`, to list or rename sessions, to
+start a session, or to add, list or remove temporary rules. The typed password is
+shown as dots, is passed to the caller once and is not kept by the screen.
 """
 
 from rich.text import Text

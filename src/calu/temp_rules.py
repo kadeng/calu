@@ -568,7 +568,8 @@ def prompt_part(rules: Sequence[TemporaryRule], now: datetime) -> str:
     """Render the rules that count at `now` for a checker's prompt.
 
     Args:
-        rules: The session's rules (`active`), possibly read some time ago.
+        rules: The session's rules (those of `for_project` that `applies_to` keeps), possibly
+            read some time ago.
         now: The present time; a rule that expired since it was read is left out.
 
     Returns:

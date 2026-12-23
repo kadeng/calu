@@ -291,7 +291,8 @@ class AgentProcess(PydanticAiBase):
             The answer.
 
         Raises:
-            ConnectionError: If the process is gone or was never started.
+            ConnectionError: If the process was never started, or ended before it answered. If
+                its input is closed already, one of the other exceptions of `GONE` is raised.
             Exception: What the method raised there, if `ERRORS` has it; else a RuntimeError
                 with its text.
         """
@@ -400,6 +401,10 @@ class AgentProcess(PydanticAiBase):
             text: The text.
             priority: "next" reaches the running turn, "later" gets a turn of its own.
             images: Images the user attached.
+
+        Raises:
+            ConnectionError: As for `_call`, with the other exceptions of `GONE`: the session
+                has not started, or the process has ended.
         """
         attached = [image.model_dump(mode="json") for image in images]
         async with self._sending:

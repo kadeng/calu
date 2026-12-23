@@ -7,7 +7,8 @@
                                                           │     events come back as
                                                           │     `session.event` notifications
           ide.sessions, ide.session.rename, ide.agents,   │
-          ide.settings.*, ide.models.*, ide.checker.* ────┼─► the database (calu.ide.access,
+          ide.settings.*, ide.models.*, ide.checker.*,    │
+          ide.rules.*, ide.unlock ────────────────────────┼─► the database (calu.ide.access,
                                                           │     calu.ide.database)
           ide.status ─────────────────────────────────────┼─► calu.doctor, PATH
                                                           │
@@ -26,6 +27,11 @@
                                                           │     sessions and their history,
                                                           │     for a client such as a phone
                                                           │
+          ide.git.* ──────────────────────────────────────┼─► ReviewView (calu.ide.reviewview):
+                                                          │     commits, diffs and comments on
+                                                          │     them, for a client without the
+                                                          │     files
+                                                          │
           ide.arc.* ──────────────────────────────────────┴─► ArcIde (calu.ide.arcview): ARC's
                                                                 chat channels for the editor's
                                                                 ARC view, with the user login
@@ -33,7 +39,8 @@
 The method table, the error codes and the notifications are specified in
 `agent/records/notes/vscode-extension-spec.md` §2 and §6, those of the file requests in
 `agent/records/notes/jetbrains-sync-spec.md`, those of the code questions in
-`agent/records/notes/code-question-design.md`. One session is attached at a time: an attach
+`agent/records/notes/code-question-design.md`, those of the git requests in
+`agent/records/notes/android-review-design.md`. One session is attached at a time: an attach
 while one is attached detaches first. The bridge never asks on a terminal; a credential that
 needs a password is the error `NEEDS_PASSWORD`, and the request is repeated with `password`.
 
@@ -339,7 +346,8 @@ class Bridge:
         self._link: SessionLink | None = None
         self._attaching = anyio.Lock()
         self._start_waits: list[anyio.CancelScope] = []
-        """One scope per `ide.start` that waits for a server; `ide.start.cancel` cancels them."""
+        """One scope per request that waits for a server to start its session: `ide.start`, or an
+        `ide.attach` that resumes a dormant session. `ide.start.cancel` cancels them."""
         self._report_failed = False
         self.files = FileSync(
             self.workspace, self.notify, tasks, self._report_user_edit, **file_options
@@ -677,6 +685,8 @@ class Bridge:
     async def _sessions(self, params: dict[str, Any]) -> dict[str, Any]:
         """Answer `ide.sessions` (`calu.ide.database.sessions_view`).
 
+        Side effect: closes the open escalations of sessions that are gone (`herd.sessions`).
+
         Args:
             params: `all` (also the sessions of other hosts), `password`.
 
@@ -702,9 +712,9 @@ class Bridge:
             `{name}`: the stored name.
 
         Raises:
-            RpcError: `INVALID_PARAMS` if the id is not a session id or the name is longer
-                than 80 characters; `NO_SESSION` if no session has the id; `NEEDS_PASSWORD`
-                or `NO_DATABASE`.
+            RpcError: `INVALID_PARAMS` if the id is not a session id, or the name is no
+                string, is longer than 80 characters or holds a line break; `NO_SESSION` if
+                no session has the id; `NEEDS_PASSWORD` or `NO_DATABASE`.
         """
         session_id = _text(params, "session_id", required=True) or ""
         name = params.get("name")
@@ -836,8 +846,10 @@ class Bridge:
         the same `calu serve` runs it. Otherwise it would put a second session into the
         directory.
 
-        Side effects: reads `sessions`; for a running successor, writes a `client_tokens` row;
-        with `automatic`, may read the settings of the session's directory.
+        Side effects: reads `sessions`; if the named session does not run, closes the open
+        escalations of sessions that are gone (`herd.sessions`); for a running successor,
+        writes a `client_tokens` row; with `automatic`, may read the settings of the session's
+        directory.
 
         Args:
             hint: The session id, or its beginning, that `ide.attach` named.
@@ -1006,10 +1018,10 @@ class Bridge:
         """Answer `ide.start`: ask the running `calu serve` for a session and attach to it.
 
         Side effects: writes a `session_requests` row for this host and OS user, and for
-        the workspace or the directory the request names, and waits for its outcome
-        (withdrawn if no server claims it, or if the editor goes away meanwhile); sets the
-        session's name if one was given; mints a client token; detaches from the session
-        attached before.
+        the workspace or the directory the request names, and waits for its outcome; sets
+        the session's name if one was given; mints a client token; detaches from the session
+        attached before. `_request_session` says when the row is withdrawn, and when a
+        session starts although nobody waits for it any more.
 
         Args:
             params: `kind` ("new", "resume" or "fork"; default "new"), `claude_session_id`
@@ -1028,8 +1040,10 @@ class Bridge:
         Raises:
             RpcError: `NO_SERVER` if no server answered (the message names the command);
                 `SERVER_REFUSED` if the server did not start the session (its message);
-                `INVALID_PARAMS` for parameters that contradict each other and for a
-                `directory` that is a relative path;
+                `START_CANCELLED` if `ide.start.cancel` ended the wait;
+                `INVALID_PARAMS` for a parameter of the wrong type, an unknown `kind` or
+                `harness`, parameters that contradict each other, a name longer than
+                `herd.MAX_NAME_CHARS` and a `directory` that `_named_directory` refuses;
                 `NEEDS_PASSWORD` or `NO_DATABASE`.
         """
         kind = _text(params, "kind") or "new"
@@ -1078,10 +1092,12 @@ class Bridge:
     ) -> dict[str, Any]:
         """File a session request, wait until `calu serve` started it, and attach to it.
 
-        Side effects: writes a `session_requests` row and waits for its outcome (withdrawn if
-        no server claims it, if the editor goes away meanwhile, or on `ide.start.cancel`);
-        sets the session's name if one is given; mints a client token; detaches from the
-        session attached before. Holds `_attaching` from the filing of the request to the
+        Side effects: writes a `session_requests` row and waits for its outcome; sets the
+        session's name if one is given; mints a client token; detaches from the session
+        attached before. The row is withdrawn if no server claims it in time, and if the
+        editor goes away or sends `ide.start.cancel` before a server claimed it. A claimed
+        request cannot be withdrawn: the server still starts its session, which then runs
+        with nobody attached. Holds `_attaching` from the filing of the request to the
         end of the attach, so `ide.attach` and `ide.detach` wait during the whole wait for the
         server. `ide.start.cancel` does not take that lock and ends the wait.
 
@@ -1096,7 +1112,7 @@ class Bridge:
         Raises:
             RpcError: `NO_SERVER` if no server answered (the message names the command);
                 `SERVER_REFUSED` if the server did not start the session (its message);
-                `START_CANCELLED` if `ide.start.cancel` took the request back;
+                `START_CANCELLED` if `ide.start.cancel` ended the wait;
                 `NEEDS_PASSWORD` or `NO_DATABASE`.
         """
         user = wanted.os_user
@@ -1130,8 +1146,9 @@ class Bridge:
                 if waiting in self._start_waits:
                     self._start_waits.remove(waiting)
             except anyio.get_cancelled_exc_class():
-                # The editor went away: take the request back, so that a server does not
-                # start a session nobody waits for.
+                # The editor went away or cancelled: take the request back, so that a server
+                # does not start a session nobody waits for. This has no effect on a request
+                # that a server has already claimed.
                 with anyio.CancelScope(shield=True), anyio.move_on_after(5):
                     with contextlib.suppress(Exception):
                         await session_requests.withdraw(db, request_id)
@@ -1174,21 +1191,26 @@ class Bridge:
         raise RpcError(START_CANCELLED, "the request for a session was taken back")
 
     async def _start_cancel(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Answer `ide.start.cancel`: take back the `ide.start` requests that still wait.
+        """Answer `ide.start.cancel`: end the waits for a server to start a session.
 
-        Side effects: each waiting `ide.start` withdraws its `session_requests` row (so that
-        no server starts a session nobody waits for) and fails with `START_CANCELLED`. A
-        request whose outcome the server has reported is not affected. Once its wait returns,
-        the request is no longer counted here. It then names the session if a name was given,
-        mints a token and attaches to the started session. Only a cancel that arrives while
-        the wait is still reading the row that says "started" ends the request. The session
-        then runs with nobody attached (`calu sessions` lists it).
+        These are the waits of `ide.start` and of an `ide.attach` that resumes a dormant
+        session (`_request_session`). Each of these requests fails with `START_CANCELLED`.
+        What becomes of the session depends on how far the server is:
+
+        - No server has claimed the `session_requests` row: the row is withdrawn, and no
+          session starts.
+        - A server has claimed it: the row can no longer be withdrawn. The server goes on with
+          the start, and the session then runs with nobody attached (`calu sessions` lists it).
+        - The wait has already returned the server's outcome: the request is no longer counted
+          here and is not affected. After a successful start it names the session if a name was
+          given, mints a token and attaches.
 
         Args:
             params: Unused.
 
         Returns:
-            `{cancelled: n}`: how many requests were taken back.
+            `{cancelled: n}`: how many waits were ended, whether or not their rows could
+            still be withdrawn.
         """
         waits = list(self._start_waits)
         for waiting in waits:
@@ -1205,8 +1227,8 @@ class Bridge:
             The session's result.
 
         Raises:
-            RpcError: `NOT_ATTACHED` if no session is attached or the connection is lost;
-                the session's own error, with its code, message and data, if it refuses.
+            RpcError: `INVALID_PARAMS` if `method` is missing or no string, or `params` is no
+                object; else as `_request`.
         """
         method = _text(params, "method", required=True) or ""
         inner = params.get("params")
@@ -1251,7 +1273,8 @@ class Bridge:
             The session's result.
 
         Raises:
-            RpcError: As `_call`.
+            RpcError: `NOT_ATTACHED` if no session is attached or the connection is lost;
+                the session's own error, with its code, message and data, if it refuses.
         """
         link = self._attached()
         try:
@@ -1633,7 +1656,8 @@ class Bridge:
 
         Returns:
             `presets` (`calu.ide.presets.presets`), `roles`, `claude` and `default_model`
-            (`calu.ide.database.model_roles`); `problem` if the roles could not be read.
+            (`calu.ide.database.model_roles`). If the roles could not be read, `problem` says
+            why and `default_model` is absent.
 
         Raises:
             RpcError: `NEEDS_PASSWORD` if only a password is missing; `INVALID_PARAMS` if

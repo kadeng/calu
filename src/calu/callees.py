@@ -18,8 +18,12 @@ Everything else is left out:
 - a function that is passed around as a value and never called by name;
 - a name that another module only re-exports.
 
-So the list is incomplete on purpose. It can also be wrong in one case: a local variable
-that hides an imported or a module-level name is not noticed.
+So the list is incomplete on purpose. It can also name a wrong unit, because names are not
+resolved by scope:
+
+- a local variable that hides an imported or a module-level name is not noticed;
+- an import inside one function counts for the whole file;
+- in a class nested in the unit, `self` and `cls` are taken for the class of the unit.
 
 Only Python files are read. Nothing is imported or run.
 """
@@ -263,9 +267,10 @@ def used_units(read: Read, path: str, symbol: str) -> list[UsedUnit]:
         symbol: The unit's dotted name in that file.
 
     Returns:
-        The units, in the order of their first call, each once and without the unit itself;
-        at most `MAX_USED`. Empty for a file that is not Python or does not parse, and for a
-        name the file does not define.
+        The units, each once and without the unit itself; at most `MAX_USED`. They come in the
+        order of a breadth-first walk of the unit's syntax tree, so a call in a nested block
+        comes after the calls that are nested less deeply. Empty for a file that is not Python
+        or does not parse, and for a name the file does not define.
     """
     return _used(_Files(read), path, symbol)
 

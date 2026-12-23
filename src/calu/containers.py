@@ -68,8 +68,9 @@ CLAUDE_INSTALLER = "https://claude.ai/install.sh"
 
 PACKAGES = {"socat": "socat", "bwrap": "bubblewrap", "curl": "curl", "tmux": "tmux"}
 """The distribution package of each program that calu installs in a container. The names are
-the same in apt-get, dnf and apk. Step 3a installs them. tmux is there for `calu container
-serve`, which runs the server in it."""
+the same in apt-get, dnf and apk. Step 3a installs bubblewrap and socat from them, and
+`install_commands` adds curl when Claude Code's installer needs it. `calu container install`
+installs any of them. tmux is there for `calu container serve`, which runs the server in it."""
 
 PROGRAM_NAMES = {"claude": "Claude Code", "bwrap": "bubblewrap", "socat": "socat"}
 """How step 3a names the programs of `missing_programs` to a person."""
@@ -238,7 +239,7 @@ def inspect(name: str, run: Runner) -> Container:
 
     Raises:
         ContainerError: If Docker does not know the container, its answer cannot be read,
-            or docker is missing.
+            `docker exec` fails in a running container, or docker is missing.
     """
     shown = run(["docker", "inspect", "--type", "container", name], None)
     if shown.returncode != 0:
@@ -489,7 +490,8 @@ class Step:
     stdin: str | None = None
     """Text for the command's standard input; never printed (it may hold the login)."""
     fatal: bool = True
-    """Whether a failure stops the join; the report of `calu doctor` does not."""
+    """Whether a failure stops the join. That of the codalu steps 3b and 3c and of `calu doctor`
+    does not."""
     hint: str = ""
     """What to do when the command fails."""
 
@@ -1019,8 +1021,8 @@ def carry_out(plan: Plan, run: Runner, say: Callable[[str], None]) -> None:
     """Run the steps of a plan in order.
 
     Side effects: everything the steps do. Prints, through `say`, one line per step, and the
-    output of each step that does not stop the join on failure (`calu doctor`), whether it
-    failed or not. It never prints the standard input of a step.
+    output of each step that does not stop the join on failure (the codalu steps 3b and 3c, and
+    `calu doctor`), whether it failed or not. It never prints the standard input of a step.
 
     Args:
         plan: `plan_join`.

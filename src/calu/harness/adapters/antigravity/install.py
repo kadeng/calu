@@ -22,6 +22,9 @@ TESTED_VERSION_PREFIXES: tuple[str, ...] = ("1.6.",)
 def agy_cli_path(configured: str | None = None) -> str:
     """Locate the `agy` executable on this machine.
 
+    Side effect, without a configured path: that of `calu.asuser.login_path`, which with calu as
+    root for a user starts the user's login shell and can block for `calu.asuser.LOGIN_SHELL_S`.
+
     Args:
         configured: Optional explicit path from `antigravity.cli_path`; `~` is the home of the
             user the agent runs as.
@@ -40,6 +43,8 @@ def agy_cli_path(configured: str | None = None) -> str:
 def agy_start(environ: Mapping[str, str], pass_env: Sequence[str] = ()) -> dict[str, Any]:
     """Return the keyword arguments that start `agy` as the user the agent runs as.
 
+    Side effect: that of `calu.asuser.agent`, which can start the user's login shell.
+
     Args:
         environ: The environment it is to have.
         pass_env: Names of further variables it keeps as another user.
@@ -52,6 +57,9 @@ def agy_start(environ: Mapping[str, str], pass_env: Sequence[str] = ()) -> dict[
 
 def agy_version(executable: str) -> str | None:
     """Ask `agy --version`, for at most ten seconds, as the user the agent runs as.
+
+    With calu as root for a user, `agy_start` first asks the user's login shell for its `PATH`,
+    which can take `calu.asuser.LOGIN_SHELL_S` more.
 
     Args:
         executable: Path to `agy` (`agy_cli_path`).

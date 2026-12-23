@@ -304,7 +304,10 @@ def _excluded_of(session: Session, checkout: Checkout) -> tuple[str, ...]:
 def _exclude_from_states(session: Session) -> None:
     """Bring every honesty state's `excluded` up to date.
 
-    Called when the trace settings change and after the registry changed.
+    Called when the settings of the traces or the human diffs are applied, after the
+    registry changed, and when `_decoy_intact` may have changed: the decoy files were
+    placed, were found changed, or were written again (`calu.session.decoy_watch`).
+
     Side effects: drops the state of a worktree that the registry no longer lists (git
     removed it, so its files and marks are gone with it), and the HEADs remembered for
     it. Its record of reviews and its queue of background reviews go too, unless a
@@ -426,7 +429,8 @@ async def mark_by_hand(
 
     Side effects: opens a mark in the honesty state of the file's checkout, withdraws the
     stored trust of the file's content as for a checker's mark, logs who did it and
-    sends `honesty.update`.
+    sends `honesty.update`. A worktree that holds the file enters the session's honesty
+    scope (`_state_for_path`), also when no mark is opened.
 
     Args:
         session: The session.

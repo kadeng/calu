@@ -3,7 +3,10 @@
 `calu setup` offers three variants (agent/records/PLAN.md D205):
 
     variant     the database is ...                          the login authenticates with ...
-    docker      a PostgreSQL container calu starts itself    a password calu generated
+    docker      a PostgreSQL container calu starts itself    a password calu generated (the owner
+                                                             login; the user login has the calu
+                                                             user password, or a generated one
+                                                             when that is empty)
     server      a PostgreSQL server that exists already      a password
     rds-iam     an AWS RDS instance                          an IAM token (the owner login;
                                                              the user login has a password)

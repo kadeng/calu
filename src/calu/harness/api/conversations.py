@@ -61,7 +61,8 @@ def unwitnessed_turn(inputs: list[str]) -> TurnRecord | None:
 
     The turn has no user input of its own. The messages are quoted inside a narration that
     says where they come from, so a checker reads them as a report, not as the user's words
-    in this session.
+    in this session. Only the last `MAX_INPUTS` messages are quoted, each cut at
+    `MAX_INPUT_CHARS`; the narration gives the number of all.
 
     Args:
         inputs: User messages returned by `ConversationArchive.user_inputs`.

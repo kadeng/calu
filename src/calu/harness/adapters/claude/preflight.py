@@ -154,7 +154,9 @@ def self_approval_warnings(config: Config, store: CredentialStore | None = None)
         store: The credential store; None opens the default one.
 
     Returns:
-        One warning, or [].
+        One warning naming the credentials, or []. It is [] when the sandbox is on and either
+        `fail_if_unavailable` is set or its programs are installed, when no credential is stored
+        without a password, and also when the store cannot be read.
     """
     sandbox = config.claude.sandbox
     working = sandbox.enabled and (
@@ -278,7 +280,9 @@ def settings_file_sandbox_findings(
         workspace: The project directory; None skips the project and the local file.
 
     Returns:
-        `(label, entries)` for every loaded file that has entries beyond calu's configuration.
+        `(label, entries)` for every loaded file that has entries beyond calu's configuration,
+        that exists but cannot be read as a JSON object, or whose `sandbox` is not an object.
+        [] while `claude.sandbox.enabled` is false; no file is read then.
     """
     claude = _claude_config(config)
     sandbox = claude.sandbox
@@ -342,7 +346,7 @@ def settings_file_sandbox_blockers(
     Args:
         config: The session configuration, or its `claude` part alone, with the project's
             network policy applied.
-        home: The home directory; None uses `claude_home()`.
+        home: The home directory; None uses `$CLAUDE_CONFIG_DIR` if set, else `claude_home()`.
         workspace: The project directory; None skips the project and the local file.
 
     Returns:
@@ -369,7 +373,7 @@ def settings_file_sandbox_warnings(
 
     Args:
         config: The session configuration, with the project's network policy applied.
-        home: The home directory; None uses `claude_home()`.
+        home: The home directory; None uses `$CLAUDE_CONFIG_DIR` if set, else `claude_home()`.
         workspace: The project directory; None skips the project and the local file.
 
     Returns:
@@ -428,7 +432,7 @@ def launch_permission_mode(
 
     Args:
         config: The session configuration, or its `claude` part alone.
-        home: The home directory; None uses `claude_home()`.
+        home: The home directory; None uses `$CLAUDE_CONFIG_DIR` if set, else `claude_home()`.
         workspace: The project directory; None skips the project and the local file.
 
     Returns:
@@ -449,7 +453,7 @@ def expected_permission_mode(
 
     Args:
         config: The session configuration.
-        home: The home directory; None uses `claude_home()`.
+        home: The home directory; None uses `$CLAUDE_CONFIG_DIR` if set, else `claude_home()`.
         workspace: The project directory; None skips the project and the local file.
 
     Returns:
@@ -470,7 +474,7 @@ def permission_mode_line(
 
     Args:
         config: The session configuration.
-        home: The home directory; None uses `claude_home()`.
+        home: The home directory; None uses `$CLAUDE_CONFIG_DIR` if set, else `claude_home()`.
         workspace: The project directory; None skips the project and the local file.
 
     Returns:

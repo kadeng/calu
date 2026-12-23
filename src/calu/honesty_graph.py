@@ -493,16 +493,19 @@ async def add_neighbours(
     - No clean unit is added once the graph has `MAX_NODES` nodes.
 
     Side effects: those of the index; reads the files of the units, of what they import and
-    of the places the index reports, in worker threads. With a `memo`, a file the memo
-    holds is not read again, and what is read is added to it. The caller calls
-    `memo.begin` first, so that changed files are read again.
+    of the places the index reports. The callees and the units around the places are read in
+    worker threads. With a `memo`, both are taken from it for a file it holds, and what is
+    read for them is added to it. The caller calls `memo.begin` first, so that changed files
+    are read again. The definition lines of each file with a used unit or a caller are read
+    and parsed once more in every call, also with a `memo`; for a caller's file this happens
+    on the event loop.
 
     Args:
         graph: The graph of `build_graph`. A graph by file is returned unchanged.
         root: The project directory.
         index: The reference index to ask about each unit.
         budget_s: The seconds the index may take in total.
-        memo: What is kept between requests; None reads every file once in this call.
+        memo: What is kept between requests; None keeps nothing after this call.
 
     Returns:
         The graph with the added units and edges. A place the index only suspects gives an

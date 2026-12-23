@@ -9,7 +9,9 @@
 `allow` rules have no effect here: calu's checkers judge every call, and a repository can bring
 such a rule along. The rules are described in https://code.claude.com/docs/en/permissions. Where
 that text leaves something open, a call matches rather than not, because a match only ever
-stops a call or asks about it.
+stops a call or asks about it. The exception is a file that a shell command reads or writes
+without a path the shell parser can work out (`ClaudeRules._on_command`): no `Read` or `Edit`
+rule matches it, and only the gate's checkers judge the command.
 """
 
 from __future__ import annotations
@@ -34,7 +36,10 @@ TOOL_NAMES: Mapping[str, tuple[str, ...]] = {
     "write_todos": ("TodoWrite",),
     "start_subagent": ("Agent", "Task"),
 }
-"""The agent's tools and the names under which Claude Code's rules mean them."""
+"""The agent's tools and the names under which Claude Code's rules mean them.
+
+`ask_user` is missing, so no rule applies to it, also none for `AskUserQuestion`. MCP tools are
+matched by their own names (`_means_mcp`)."""
 
 
 @dataclass(frozen=True)
@@ -206,7 +211,9 @@ class ClaudeRules:
         """Find a rule of one list that means a command line.
 
         Every simple command in it counts, also inside `$(...)` and after wrappers such as
-        `timeout`, and so does every file it names.
+        `timeout`, and so does every file whose path `parse_command` works out. A path with a
+        variable or braces (`cat $X/k`, `cat {a,b}`), a recursive search (`grep -r x secrets`)
+        and a file that a program opens by itself match no Read or Edit rule.
 
         Args:
             rules: The list.

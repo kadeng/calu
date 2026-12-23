@@ -453,8 +453,10 @@ class FileLockRequest(LockRequest):
 
         Called at most once per request. A grant that comes at the moment the time runs out
         counts. When the timeout is invalid, or the wait itself raises, the request is withdrawn
-        (a grant given back) before the exception propagates. The end of the wait can take up
-        to `FLOCK_WAIT_S` longer when another process holds the flock of the state.
+        (a grant given back) before the exception propagates. When another process holds the
+        flock of the state at the end of the wait, leaving the queue waits for it at most
+        `FLOCK_WAIT_S`. If that fails, the withdrawal waits as long once more, and `wait`
+        raises `TimeoutError`.
 
         Args:
             timeout: Seconds to wait, finite and >= 0 (`checked_timeout`).
@@ -467,7 +469,8 @@ class FileLockRequest(LockRequest):
             LockError: `wait` was called a second time, or the state file is not a lock state.
             TypeError: `timeout` is not a number.
             ValueError: `timeout` is negative, NaN or infinite.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key, seq = self._space, self.key, self._seq
         with space._mutex:
@@ -512,12 +515,14 @@ class FileLockRequest(LockRequest):
         The entry leaves the queue, or its grant is given back if `wait` has not returned it; a
         thread of this process blocked in `wait` then gets None. Does nothing when the entry is
         already gone (timed out, withdrawn, released, or removed with a dead process). The space
-        forgets the entry first: if the change fails, its next change removes the entry.
+        forgets the entry first: if the change fails, its next change removes the entry. The
+        change waits for the flock of the state, at most `FLOCK_WAIT_S`.
 
         Raises:
             LockError: `wait` returned the hold and it is still held (`FileRWLock.release` gives
                 it back), or the state file is not a lock state.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key, seq = self._space, self.key, self._seq
         with space._mutex:
@@ -565,12 +570,15 @@ class FileLockRequest(LockRequest):
     def _leave_or_hold(self) -> Hold | None:
         """At the end of the time: leave the queue, or take the grant that came just now.
 
+        Waits for the flock of the state, at most `FLOCK_WAIT_S`.
+
         Returns:
             The hold when the entry was granted, else None (the entry is gone).
 
         Raises:
             LockError: The state file is not a lock state.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key, seq = self._space, self.key, self._seq
         hold = Hold(key, self.mode, self.owner, seq)
@@ -681,7 +689,8 @@ class FileRWLock(RWLock):
         """Give back `hold` and grant the waiting requests that fit now.
 
         The space forgets the hold first: if the change fails, the hold counts as released all
-        the same, and the space's next change removes its entry.
+        the same, and the space's next change removes its entry. The change waits for the flock
+        of the state, at most `FLOCK_WAIT_S`.
 
         Args:
             hold: A hold that this lock granted to this process, that `wait` returned and that
@@ -694,7 +703,8 @@ class FileRWLock(RWLock):
         Raises:
             LockError: `hold` is not a current hold of this lock in this process, or the state
                 file is not a lock state.
-            OSError: The space's directory cannot be read or written.
+            OSError: The space's directory cannot be read or written, or the flock of the
+                state was not free in time (`TimeoutError`).
         """
         space, key = self._space, self.key
         with space._mutex:

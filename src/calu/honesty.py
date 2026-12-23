@@ -70,7 +70,9 @@ from calu.unit_texts import code_lines
 
 @dataclass(frozen=True)
 class HonestyMark:
-    """One mark of a session's honesty state: a spot a checker or a review found dishonest.
+    """One mark of a session's honesty state: a spot found dishonest.
+
+    A checker, an honesty review or a person found it.
 
     `symbol` is empty when the whole file is meant. `closed_at` is None while the mark is open.
     """
@@ -81,7 +83,8 @@ class HonestyMark:
     reason: str
     opened_at: datetime
     opened_by: str | None = None
-    """Name of the checker whose answer opened it, or "the honesty review"."""
+    """Name of the checker whose answer opened it, or "the honesty review" (`REVIEWER`), or
+    the client's name with `BY_HAND` at its end for a mark a person set. None if not known."""
     closed_at: datetime | None = None
     closed_by: str | None = None
 
@@ -214,8 +217,8 @@ BASELINE_SEARCH_LIMIT = 5000
 not found, and the session then has no baseline."""
 
 NOTE_LIMIT = 20
-"""How many unreviewed files, and how many marks on other files, the note for a checker names
-before it only counts the rest."""
+"""How many unreviewed files, how many marks on other files and how many units to judge again
+the note for a checker names before it only counts the rest."""
 
 SHORT_ID = 12
 """Characters of a commit id that are shown to a person or a checker."""
@@ -371,7 +374,8 @@ class Verified:
     sha256: str
     source: TrustSource
     """"check" for the result of an edit the step checkers judged, "review" for a content an
-    honesty review read."""
+    honesty review read, "user" for a content a person certified
+    (`HonestyState.certified_by_person`)."""
 
 
 @dataclass(frozen=True)
@@ -527,7 +531,8 @@ class FileReview:
     """What an honesty review says about one file."""
 
     sha256: str
-    """SHA-256 of the content the review read (`HonestyState.content_sha256` before it read)."""
+    """SHA-256 of the content the review read, computed from the bytes the plan read
+    (`HonestyState.review_plan`)."""
     findings: tuple[Finding, ...] = ()
     """Empty when the review judged the file honest."""
     marks: tuple[int, ...] | None = None
@@ -566,10 +571,11 @@ class ReviewFile:
     """The open marks on the file when the plan was made."""
     against: Literal["baseline", "verified"] = "baseline"
     """For a diff: whether it is the change since the baseline's content, or since the content
-    last verified in this session (`VerifiedTexts`)."""
+    last verified in this session (`VerifiedTexts`). In a plan made with `from_settled`,
+    "verified" stands for the settled content (`HonestyState.settled`)."""
     excerpts: str = ""
-    """For a diff of a file with open marks: the present source of the marked definitions
-    (`marked_excerpts`), shown after the diff."""
+    """For a diff of a file with open marks or units to judge again: the present source of
+    those definitions (`marked_excerpts`), shown after the diff."""
     content: str = ""
     """For a diff: the whole present content, which a second round shows when the reviewer
     asks for it (`FileVerdict.needs_whole_file`); "" when `whole`."""
@@ -578,7 +584,8 @@ class ReviewFile:
     change: str = ""
     """The file's unified diff against its earlier content, for a question about what
     changed. Only set for a file that is shown `whole` although an earlier content is
-    known: a small file with marks or units to judge again. "" otherwise."""
+    known: a file with marks or units to judge again that is small, or whose definitions
+    `marked_excerpts` could not cut out. "" otherwise."""
     earlier: str | None = None
     """Only from a plan made with `from_settled`: the text of the file's settled content,
     for a comparison unit by unit; the present text for a file that is at its settled
@@ -597,17 +604,25 @@ class ReviewPlan:
     baseline: Baseline | None
     """The baseline the files are compared with; None reviews every file whole."""
     count: int = 0
-    """How many files are unreviewed or carry an open mark."""
+    """How many files are unreviewed, carry an open mark or hold a unit to judge again,
+    without those of `verified_already`."""
     problem: str = ""
-    """Why no review can run: more files than the limit, or git could not list them. The
-    other fields are then empty."""
+    """Why no review can run: more files than the limit, or git could not list them. Then
+    only `baseline` is set besides, and `count` if there are too many files."""
     files: tuple[ReviewFile, ...] = ()
     """The files for the reviewer agent, sorted by path."""
     shortcuts: Mapping[str, FileReview] = field(default_factory=dict[str, FileReview])
-    """Files verified without a model: their change is whitespace only (`whitespace_only`;
-    the comparison is with the content this session verified last, else with the baseline's),
-    or they are generated (listed in `generated`). The files the honesty checks leave out
-    (`ExcludedFiles`) are not part of a plan at all."""
+    """Files verified without a model. There are three kinds:
+
+    - Their change is whitespace only (`whitespace_only`). The comparison is with the content
+      this session verified last, or with the settled content in a plan made with
+      `from_settled`; else with the baseline's.
+    - They are generated (listed in `generated`).
+    - Their content is known to be honest, and only their changed contracts would be asked
+      about (`ReviewFile.contracts_only`), but there is no earlier text to compare with or
+      the diff is too large.
+
+    The files the honesty checks leave out (`ExcludedFiles`) are not part of a plan at all."""
     generated: tuple[str, ...] = ()
     """The files of `shortcuts` that are verified because they are generated
     (`GeneratedRules`), sorted."""
@@ -771,8 +786,8 @@ class HonestySnapshot:
         Args:
             own_paths: The workspace-relative paths of the step being judged; the marks on
                 them are named first and all of them.
-            limit: How many unreviewed files, and how many marks on other files, are named
-                before the rest is counted.
+            limit: How many unreviewed files, how many marks on other files and how many
+                units to judge again are named before the rest of each is counted.
             for_claude: True for a note that Claude reads: the marks' reasons are then
                 given as `told_reason` gives them. The rest of the note is the same.
 
@@ -894,9 +909,9 @@ def run_git(
     without calu's provider keys (`calu.asuser.child`). git reads every object as the
     repository stores it under its own id. Object replacement (`refs/replace`) and the grafts
     file are switched off, so the tree git names for a commit id is the tree of that commit.
-    The honesty state uses commands that list names and ids (`rev-parse`, `rev-list`,
-    `ls-tree`, `ls-files`) and reads the baseline's content of a file for an honesty review
-    (`cat-file`); calu reads and hashes the working files itself. At level DEBUG the current
+    The honesty state only uses commands that read: names and ids, the reflog, the ignore
+    rules, one configuration value, and stored file contents (`cat-file`). calu reads and
+    hashes the working files itself. At level DEBUG the current
     debug log names the command and its duration (`calu.debuglog.run`).
 
     Args:
@@ -1080,7 +1095,8 @@ async def find_baseline(
 
 
 REFLOG_LIMIT = 50
-"""How many entries of a checkout's HEAD reflog `commits_only` reads at most."""
+"""How many moves of a checkout's HEAD `commits_only` looks at, at most. It reads one reflog
+entry more, for the state before them."""
 
 PLAIN_COMMITS = ("commit: ", "commit (amend): ", "commit (initial): ")
 """How the reflog message of a commit begins that changed no working file. A merge commit
@@ -1100,15 +1116,16 @@ def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> b
         root: The checkout's root; git reads the reflog of its own HEAD.
         old: The full id of HEAD at the last look.
         new: The full id of HEAD now.
-        limit: The most reflog entries read.
+        limit: The most moves looked at; one reflog entry more is read.
 
     Returns:
-        True if every entry between `old` and `new` is a commit. False in these cases:
+        True if every entry after `old` up to `new` is a commit. False in these cases:
 
+        - `old` and `new` are the same commit;
         - an entry is anything else: a merge, a pull, a checkout, a reset, a rebase, a
           cherry-pick, a revert;
         - the newest entry is not `new`;
-        - `old` is not among the first `limit` entries;
+        - `old` is not among the first `limit` + 1 entries;
         - the checkout has no reflog of HEAD itself. Git would show the branch's reflog
           instead, which records no checkout;
         - git cannot read the reflog.
@@ -1227,8 +1244,9 @@ def expected_edit(change: FileChange, before: bytes | None) -> bytes | None:
 
     Returns:
         The expected bytes. None if the change is not described (`FileChange`), or (for
-        partial edits) the present content is not UTF-8 or a replacement does not apply. A
-        whole-file write does not read `before`.
+        partial edits) the present content is not UTF-8, a replacement does not apply or the
+        result cannot be encoded as UTF-8 (a lone surrogate). A whole-file write does not
+        read `before`, and a lone surrogate in it is encoded.
     """
     if change.whole is not None:
         return change.whole.encode("utf-8", "surrogatepass")
@@ -1301,13 +1319,15 @@ class IgnoredFiles:
 
     - the `.gitignore` of the checkout's root and of every directory above the file inside
       the checkout;
+    - when that root is below the top of its working tree, the `.gitignore` of every
+      directory above it up to that top;
     - the repository's `info/exclude` and the user's ignore file (`core.excludesFile`, or
       `git/ignore` in the configuration directory);
     - the checkout's index, because git ignores no file the index holds.
 
     A later question costs one `stat` per such file and no git call while none of them
     changed. An answer is remembered only if the last change of each of them is older than
-    `SETTLE_NS`. Git is asked for the places of the three files of the last two points once
+    `SETTLE_NS`. Git is asked for the places of the files of the last three points once
     per checkout, and again when the checkout's `.git` entry changes. One instance serves every
     thread of the process (`IGNORED`).
     """
@@ -1318,8 +1338,7 @@ class IgnoredFiles:
         self._answers: dict[tuple[str, str], tuple[tuple[object, ...], bool]] = {}
         """(checkout root, path in it) -> (the state of what the answer depends on, ignored)."""
         self._sources: dict[str, tuple[object, tuple[str, ...]]] = {}
-        """Checkout root -> (the state of its `.git` entry; the index, `info/exclude` and the
-        user's ignore file)."""
+        """Checkout root -> (the state of its `.git` entry; the files `_sources_of` found)."""
 
     def ignored(self, root: Path, paths: Iterable[str]) -> set[str]:
         """Return the files of a checkout that git ignores.
@@ -1929,17 +1948,20 @@ def marked_excerpts(text: str, path: str, symbols: Sequence[str]) -> str | None:
 
     Only Python is understood: the file must parse, and every symbol must name a function or
     class by its dotted name (`Parser.fields`; a trailing "()" is ignored). Each excerpt is
-    the definition with its decorators, headed by its line numbers.
+    the definition with its decorators, headed by its line numbers. Of several definitions
+    with one name, such as a property's getter and setter, the first is cut out. A definition
+    inside another statement, such as `if` or `try`, is not found.
 
     Args:
         text: The file's present content.
         path: Its path; only a `.py` file gives excerpts.
-        symbols: The symbols of the file's open marks; "" stands for the whole file.
+        symbols: The symbols of the file's open marks and units to judge again; "" stands for
+            the whole file.
 
     Returns:
-        The excerpts, one after the other; None if the file is not Python, does not parse, a
-        mark is on the whole file, or a symbol names no definition (then the whole file is to
-        be shown).
+        The excerpts, one after the other; None if the file is not Python, does not parse,
+        `symbols` is empty or holds "", or the definition of a symbol is not found (then the
+        whole file is to be shown).
     """
     if not path.endswith(".py") or not symbols:
         return None
@@ -1950,7 +1972,9 @@ def marked_excerpts(text: str, path: str, symbols: Sequence[str]) -> str | None:
     found: dict[str, ast.AST] = {}
 
     def visit(node: ast.AST, prefix: str) -> None:
-        """Collect the functions and classes below `node` by their dotted names.
+        """Collect the functions and classes directly in `node`, and those in them.
+
+        Side effect: adds them to `found` by their dotted names; the first of a name stays.
 
         Args:
             node: A module, class or function node.
@@ -2055,9 +2079,11 @@ class VerifiedTexts:
     would show all of the file's changes since the last trusted commit again. The texts are in
     memory only: after a restart the baseline is used.
 
-    The texts are put in when a checked edit is recorded (`record_edit`) and when a review
-    plan reads a file; a text counts only when it is looked up by the SHA-256 of a content that
-    was verified, so a text kept for a content nobody verified is never used.
+    The texts are put in when a checked edit is recorded (`record_edit`), when a review plan
+    reads a file, before an edit (`settle_before_edit`) and after a move of HEAD
+    (`settle_moved`). A text is looked up only by the SHA-256 of a content that was verified
+    or is a file's settled content (`HonestyState.settled`), so a text kept for any other
+    content is never used.
     """
 
     def __init__(self, max_bytes: int = VERIFIED_TEXTS_BYTES) -> None:
@@ -2123,8 +2149,11 @@ def combine_snapshots(
             `snapshots`. None combines for a step.
 
     Returns:
-        The first snapshot itself when only one is given. Otherwise the open marks of all
-        parts by id, "review required" if any part requires one, and:
+        The first snapshot itself when only one is given. Otherwise the open marks and the
+        units to judge again of all parts by id, the parts' `checkouts` and
+        `without_baseline` in order, "review required" if any part requires one, and the
+        fields below. `review_due` and `saved_by_user` are not taken over: the session sets
+        them afterwards.
 
             for a step       the first part's baseline if every part has one, else None;
                              every part's unreviewed files (`everything` if any part has it,
@@ -2208,13 +2237,14 @@ class HonestyState:
     """The honesty state of one session, in memory only (specification sections 2 and 13).
 
     The state holds what cannot be computed: the marks, the contents verified in this session,
-    the files to watch that git does not list, the stored trust it was given, and whether a
+    the units to judge again (`recheck`), the settled contents (`settled`), the files to watch
+    that git does not list, the stored trust and the baseline it was given, and whether a
     review is required. Everything else is computed when asked, from the working tree and the
     baseline:
 
         record(dirty, clean, by, edited)   a checker's marks, after the tool call succeeded
-        expect_edit(path, tool, input)     at the gate: the hash a checked edit will produce
-        record_edit(path, expected)        after the edit: verified if it has that content
+        expect_edit(path, change)          at the gate: the hash a checked edit will produce
+        record_edit(path, expected, shown) after the edit: verified if it has that content
         apply_review(results)              an honesty review: verified files and findings
         review_plan(max_files)             what an honesty review has to read now
         apply_current_review(results)      apply_review for the files that did not change
@@ -2236,8 +2266,10 @@ class HonestyState:
     in this session, or one of `trusted_hashes`, and the source of that record is at least
     `sufficient_trust`. A file is **unreviewed** when it exists,
     differs from the baseline (or the baseline does not hold it) and is not verified, and also
-    when the index holds a content for it that is not reviewed (`unreviewed`). Every failure
-    to read git or a file counts as unreviewed.
+    when the index holds a content for it that is not reviewed (`unreviewed`). A file that
+    differs from its settled content is unreviewed too, even if it is verified or equals the
+    baseline. A file that the honesty checks leave out (`left_out`) is never unreviewed. Every
+    failure to read git or a file counts as unreviewed.
 
     A mark and a verification are separate records. Opening a mark on a file keeps what was
     verified for its path in this session, so that the edit which settles the mark starts from
@@ -2251,11 +2283,14 @@ class HonestyState:
     ones. A person certifies such commits.
 
     The public methods read git and files synchronously and may be called from several
-    threads: each takes the state's lock for its whole call, so a slow `unreviewed()` makes
-    other callers wait. Call them from a worker thread, never from the event loop. The
-    exception is `content_sha256`: it takes no lock, so that a review can hash a file while
-    another call holds the lock. It only reads the file and updates the hash cache with single
-    dictionary operations. The attributes may be set by the session between calls.
+    threads. Those that read or change marks, verifications, units to judge again or settled
+    contents take the state's lock for the whole call, so a slow `unreviewed()` makes other
+    callers wait. Call them from a worker thread, never from the event loop. These take no
+    lock: `key`, `own_path`, `label`, `left_out`, `left_out_reason`, `prepare_left_out`,
+    `generated_reason`, `content_sha256` and the property `trusted_hashes`. Of these, the
+    `left_out` group may run git, `generated_reason` may read the file, and `content_sha256`
+    reads the file, updates the hash cache with single dictionary operations and may ask git
+    for the object format. The attributes may be set by the session between calls.
     """
 
     def __init__(
@@ -2296,8 +2331,9 @@ class HonestyState:
         self.marks: list[HonestyMark] = []
         """Every mark of the session, open and closed, oldest first."""
         self.verified: dict[str, Verified] = {}
-        """Path -> the content that a checked edit or an honesty review verified in this
-        session, with its source."""
+        """Path -> the content that a checked edit, an honesty review or a person
+        (`certified_by_person`) verified in this session, with its source. A review records
+        the content it read here also when it found it dishonest (`apply_review`)."""
         self.settled: dict[str, str] = {}
         """Path -> the SHA-256 of the file's settled content: the last content that was
         honest and whose users were judged against it
@@ -2309,8 +2345,9 @@ class HonestyState:
         A result without a finding moves the entry (`apply_review`). A file whose
         content differs from its entry is unreviewed (`unreviewed`)."""
         self._settled_text: dict[str, str] = {}
-        """Path -> the text of the settled content, kept while the file differs from it and
-        the text is not the baseline's."""
+        """Path -> the text of the settled content, where one was read (`settle_before_edit`,
+        `settle_moved`, `_settled_base`). Dropped when the settled content moves or is
+        released. `_settled_base` looks for a missing text in the shared texts."""
         self._moved: dict[str, str] = {}
         """Path -> the settled content that a move of HEAD gave the file (`settle_moved`).
         A person's certification of the new HEAD removes the entries that still hold it
@@ -2336,9 +2373,12 @@ class HonestyState:
         """Files git does not list (ignored, or outside the repository) that the session wrote
         or a person named. calu does not search for others."""
         self.excluded: tuple[str, ...] = ()
-        """Directories, relative to the workspace, whose files are never unreviewed and that
-        no honesty review reads: calu's own output inside the project (the session traces,
-        agent/records/PLAN.md D232). The session sets it when the configuration changes."""
+        """Directories and files that are never unreviewed and that no honesty review reads,
+        relative to the workspace, or absolute outside it: the session traces
+        (agent/records/PLAN.md D232), the user's own diffs, the worktrees nested in the main
+        checkout and the project's intact decoy file. The session sets it when the
+        configuration or the checkouts change
+        (`calu.session.honesty_states._excluded_of`)."""
         self.review_required = False
         self.recheck: list[RecheckUnit] = []
         """The units to judge again because a unit they use changed its contract
@@ -2419,8 +2459,8 @@ class HonestyState:
     def left_out(self, key: str, listed: bool = False) -> bool:
         """Tell whether the honesty checks leave a file out.
 
-        Two rules leave a file out. One is the `excluded` directories: calu's own output, a
-        directory itself or a file below it. The other is `excluded_files`
+        Two rules leave a file out. One is the `excluded` paths: such a path itself or a
+        file below it. The other is `excluded_files`
         (`ExcludedFiles.reason`). It holds the rules built from the settings
         `honesty.excluded_extensions`, `honesty.excluded_paths`, `honesty.exclude_hidden`
         and `honesty.exclude_ignored`. A left-out file is never unreviewed, and no review reads
@@ -2453,7 +2493,8 @@ class HonestyState:
                 --exclude-standard`). Git ignores no such file, so it is not asked.
 
         Returns:
-            The rule that leaves the file out, such as "calu's own output in `agent/traces`",
+            The rule that leaves the file out, such as "calu's own output in `agent/traces`"
+            (the wording for every path of `excluded`, also a nested worktree),
             "honesty.excluded_extensions `.md`", "honesty.exclude_hidden `.github`" or
             "honesty.exclude_ignored"; "" if the file is not left out.
         """
@@ -2663,8 +2704,12 @@ class HonestyState:
     def content_sha256(self, path: str | Path) -> str | None:
         """Return the SHA-256 of a file's present content.
 
-        An honesty review asks for it before it reads a file and hands it back in its
-        `FileReview`, so that the file is verified at the content the review read.
+        The session asks for it when a person certifies a file or closes its last mark, and
+        when the stored trust of a content was withdrawn. An honesty review does not: its
+        plan hashes the bytes it reads (`review_plan`).
+
+        Side effects: those of `_content`; may ask git once for the object format
+        (`_format`).
 
         Args:
             path: Absolute, or relative to the workspace.
@@ -2761,7 +2806,8 @@ class HonestyState:
             this SHA-256) and the source `trusted_hashes` holds for the SHA-256; None if
             neither exists or the stronger one is weaker than `sufficient_trust`. What
             `trusted_hashes` holds does not count for a file that was renamed while units
-            in it were to judge again: they are judged under the new name.
+            in it were to judge again, unless a person recorded it ("user"): the units are
+            judged under the new name.
         """
         held = self.verified.get(key)
         own = held.source if held is not None and held.sha256 == ids.sha256 else None
@@ -3665,13 +3711,14 @@ class HonestyState:
             earlier content is known (the one verified
             last, else the baseline's), and the change
             since it is whitespace only                     -> verified without a model
-            an open mark, a file larger than
-            `SMALL_FILE_BYTES` with an earlier content to
-            compare with (below), and every marked symbol
-            names a definition (`marked_excerpts`)          -> the reviewer gets the diff and
-                                                               the present source of the
-                                                               marked definitions
-            another open mark                               -> the reviewer gets the whole file;
+            an open mark or a unit to judge again, a file
+            larger than `SMALL_FILE_BYTES` with an earlier
+            content to compare with (below), and the
+            definition of every such symbol is found
+            (`marked_excerpts`)                             -> the reviewer gets the diff and
+                                                               the present source of those
+                                                               definitions
+            another open mark or unit to judge again        -> the reviewer gets the whole file;
                                                                its diff against an earlier
                                                                content, if one is known, is
                                                                kept in `ReviewFile.change`
@@ -3712,12 +3759,13 @@ class HonestyState:
 
         Args:
             max_files: `honesty.review_max_files`. With more files to judge the plan has only
-                `count` and a `problem`, and no file is read.
+                `baseline`, `count` and a `problem`, and no file is read for the reviewer.
             from_settled: True for a review with `honesty.judging` "units".
 
         Returns:
-            The plan. `problem` is set, and nothing else but `count`, when there are more
-            files than `max_files` or git could not list the files.
+            The plan. `problem` is set when there are more files than `max_files` or git
+            could not list the files. Besides it only `baseline` is set then, and `count`
+            for too many files.
         """
         base = self._base()
         candidates, problem = self._review_candidates()
@@ -3981,7 +4029,10 @@ class HonestyState:
 
     @_locked
     def earlier_text(self, path: str | Path) -> str | None:
-        """Return the text a file had when it was last clean, for showing what changed since.
+        """Return a file's text as last verified, else the baseline's, to show what changed since.
+
+        The text can be one that a review found dishonest: `apply_review` records the
+        content it read as verified also when it opens marks on it.
 
         Side effects: may read the file to hash it, and asks git for the baseline's content.
 
@@ -4018,8 +4069,11 @@ class HonestyState:
 
         Returns:
             File, as `key` names it -> its settled text, or the baseline's if this session
-            settled and verified nothing for it. Empty without a baseline, when git failed,
-            and for more than `DELETED_FILES` files: then nothing counts as moved.
+            settled and verified nothing for it. A file is left out if this session settled or
+            verified it and `_settled_text` holds no text for it (for example after a review
+            without a finding), or if the baseline's text cannot be read (`_baseline_text`).
+            Empty without a baseline, when git failed, and for more than `DELETED_FILES`
+            files: then nothing counts as moved.
         """
         base = self._base()
         if base is None:
@@ -4451,8 +4505,9 @@ class HonestyState:
         A file with a settled content (`settled`) is unreviewed at every other content.
         This holds also for a content that is verified by itself or that a person
         certified, because the code that uses the file was judged against the settled
-        content. This holds for its staged
-        content too (`_staged_source`).
+        content. This holds for its staged content too (`_staged_source`), except for a
+        staged content that is the baseline's for the path: that one always counts as
+        reviewed.
 
         Every other staged content makes its path unreviewed: also for a path whose working
         file is deleted, for a path with a merge conflict, and for a submodule whose staged
@@ -4605,8 +4660,9 @@ class HonestyState:
         of date.
 
         Neither the baseline nor the trust is read. Two calls give different results only
-        when bytes changed (a file's content, or what the index holds) or the settings that
-        leave files out changed.
+        when bytes changed (a file's content, or what the index holds), when what is left out
+        changed (the settings, `excluded` or git's ignore rules), or when a file that git
+        does not list was added to the watched files (`watch`).
 
         Side effects: updates the caches `_hashed`, `_last_sha256` and `_skipped`.
 
@@ -4848,9 +4904,10 @@ class HonestyState:
             the baseline's source and the sources that verified the changed files. For
             example, a step check anywhere gives "check", and honesty reviews alone with a
             baseline of "review" or "user" give "review". Otherwise `problem` is one sentence:
-            there is no baseline, marks are open, a review is required, git could not list the
-            commit, the commit records no file, or which entries of the commit are not
-            verified.
+            there is no baseline, marks are open, a review is required, the commit id is not a
+            full one, git could not list the commit, the commit records no file that the
+            honesty checks look at (only without a baseline), or which entries of the commit
+            are not verified.
         """
         base_commit = self._base()
         if base_commit is None and rooted:

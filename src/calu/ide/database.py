@@ -65,7 +65,10 @@ ROLE_LABELS = {
     "traces.redactor_model": "Trace redaction agent",
     HONESTY_KEY: "Honesty reviewer",
 }
-"""Every configuration key that names a model, with the label an editor shows for it."""
+"""The configuration keys of the model roles an editor shows and sets together, with their labels.
+
+Not among them are the appeal judge's model (`honesty.appeal_model`) and the coding agents' own
+models (such as `claude.model`)."""
 
 CHECKER_ROLE = "checker:"
 """Prefix of the role key of an extra checker type, whose model is in its definition row."""
@@ -155,7 +158,9 @@ async def settings_view(db: Db, project: str | None) -> dict[str, Any]:
         (as JSON), `description`, `value` (what is stored in this scope, else what the scope
         inherits: the global value in a project, else the default), `is_set` (stored in this
         scope), `inherits` ("global" or "default"), `kind` and `choices` (see `_kind`)),
-        `checkers` (the definition rows) and `projects` (names).
+        `checkers` (the definition rows) and `projects` (names). A row of kind "section"
+        always has its default as `value` and `is_set` False; what the scope stores is in the
+        rows of the section's settings.
 
     Raises:
         admin.AdminError: If the project does not exist.
@@ -245,6 +250,8 @@ async def model_roles(db: Db, project: str | None) -> dict[str, Any]:
 
 async def set_all_models(db: Db, model: str, effort: str | None, project: str | None) -> list[str]:
     """Point every model role at one model (`calu.admin.set_all_models`, and the reviewer).
+
+    The appeal judge's model (`honesty.appeal_model`) is no such role and stays as it is.
 
     Side effects: writes the role keys of the scope, the checkers' effort keys (set to
     `effort`, or removed), and in the global scope the model of every checker definition.
@@ -503,8 +510,8 @@ def session_json(row: herd.SessionRow, workspace: Path) -> dict[str, Any]:
 
     Returns:
         `{id, name, directory, hostname, state, claude_session_id, open_escalations,
-        started_at, stale, here}`; `here` says that the session's directory is the workspace
-        or an ancestor of it.
+        started_at, stale, here}`; `here` says that the session runs on this host and its
+        directory is the workspace or an ancestor of it.
     """
     return {
         "id": row.id,

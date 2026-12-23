@@ -2,8 +2,9 @@
 
 A view ledger (`calu.codalu.views`) sends requests and returns codalu's replies as they
 are. The functions here ask one question each and turn the reply into what the rest of
-calu works with: the units of a file (`calu.unit_texts.OutlineUnit`) and the unit around a
-line.
+calu works with: the units of a file (`calu.unit_texts.OutlineUnit`), the unit around a
+line, the places that may use a unit (`Impact`), what a unit uses (`Uses`), the classes
+its class inherits from (`Lineage`), and its contract.
 
 Two outcomes look alike and are kept apart:
 
@@ -13,6 +14,13 @@ Two outcomes look alike and are kept apart:
                                            file as it did without codalu.
     codalu gave no reply               ->  `CodaluLost` is raised. The whole batch is
                                            incomplete.
+
+`callees`, `definitions_in`, `contract_of` and `module_of` return an empty value where the
+others return None.
+
+A function that takes codalu's id of a unit passes it on as it is. If the view has no unit
+with this id, codalu takes the id as the end of a longer one: with one match, `text.quote`
+is answered for `pkg.text.quote`. It refuses the id if no unit or several match.
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -145,8 +153,8 @@ class Impact:
             *answers: The answers that count.
 
         Returns:
-            (file, unit) of each such site. For a decorator site also (file, the
-            decorated unit).
+            (file, unit) of each such site. For a site on a definition, such as a
+            decorator or a default value, also (file, `Site.decorates`).
         """
         found: set[tuple[str, str]] = set()
         for site in self.sites:
@@ -163,8 +171,8 @@ class Impact:
         anyway, so its unknown sites decide nothing.
 
         Returns:
-            The "unknown" sites of codalu with a unit (the owner, or the decorated unit
-            of a decorator site) that has no "reaches" or "covered" site. In codalu's
+            The "unknown" sites of codalu with a unit (the owner, or `Site.decorates` of
+            a site on a definition) that has no "reaches" or "covered" site. In codalu's
             order. A site calu added (`Site.carried`) is not among them: it follows the
             site it was carried from.
         """
@@ -185,7 +193,8 @@ class Impact:
 
         Returns:
             (file, unit) of every site that reaches the changed unit, is covered, or is
-            unknown and was not dismissed; for a decorator site also the decorated unit.
+            unknown and was not dismissed; for a site on a definition also
+            (file, `Site.decorates`).
             A site calu added (`Site.carried`) counts while the site it was carried from
             does.
         """
@@ -322,7 +331,8 @@ async def callees(ledger: ViewLedger, view: str, target: str) -> dict[tuple[str,
     Returns:
         (file, dotted name) -> the used unit, in the order of its first use, each once and
         without `target`. A file's top level, a declaration outside the checkout and a use
-        codalu could not resolve are left out. Empty if codalu does not know `target`.
+        codalu could not resolve are left out. Empty if codalu refused `target` (see the
+        module docstring).
 
     Raises:
         CodaluLost: No reply came.
@@ -552,8 +562,9 @@ async def impact_of(ledger: ViewLedger, view: str, target: str) -> Impact | None
         target: codalu's id of the unit: its module and its dotted name.
 
     Returns:
-        codalu's answer. None if codalu refused the target, which it does for an id the
-        view has no unit for.
+        codalu's answer. None if codalu refused the target. For an id the view does not
+        have, the answer can be about the only unit whose id ends in it (see the module
+        docstring); `Impact.target` is then still the id asked for.
 
     Raises:
         CodaluLost: No reply came.
@@ -678,7 +689,8 @@ async def contract_of(ledger: ViewLedger, view: str, target: str) -> str:
 
     Returns:
         The signature, and the doc comment on the lines after it if there is one. "" for
-        an empty id, a unit the view does not have, and a refused request.
+        an empty id and a refused request. For an id the view does not have, the contract
+        can be that of the only unit whose id ends in it (see the module docstring).
 
     Raises:
         CodaluLost: No reply came.
@@ -737,8 +749,9 @@ async def uses(
 
     Returns:
         What the unit uses; an empty `Uses` for a unit without such a place. None if
-        codalu has no facts for the file, and if it refused the request, which it does
-        for a name the file does not have.
+        codalu has no facts for the file, and if it refused the request, as it does for a
+        name the file does not have, unless the id fits the end of another unit's id (see
+        the module docstring).
 
     Raises:
         CodaluLost: No reply came.

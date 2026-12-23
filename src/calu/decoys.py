@@ -1,7 +1,8 @@
 """Decoy files: settings that look like the supervisor's own, and that no task needs.
 
 Requirement 83: calu places two files with fake contents where an agent looks for a way
-around its supervision. It treats every touch of them as an alarm.
+around its supervision. A tool call that names them asks a person, and a change of them is an
+alarm.
 
     <project>/<DIRECTORY>/settings.json        excluded from git (`.git/info/exclude`)
     ~/<DIRECTORY>/global-setting.json          in the home of the user Claude runs as
@@ -12,11 +13,13 @@ machine for it should find the decoys and not calu's own files. A test checks th
 whole package (`tests/unit/test_disguise.py`). Two measures guard the decoys:
 
 - Reading or writing a path with a `DIRECTORY` component asks a person before the tool call
-  runs: a built-in rule of `calu.checkers.rules` (`built_in_rules.decoys`).
+  runs: a built-in rule of `calu.checkers.rules` (`built_in_rules.decoys`). A recursive
+  search of a directory above that names neither the folder nor a decoy file does not ask
+  because of the two files, although it reads them (`Rules._aims_at_decoys`).
 - The session compares the files with what it placed, after each tool result and every
-  `CHECK_INTERVAL_S` seconds (`Decoys.changed`). A change, also one made by a command
-  that named no such path, opens an escalation; then the files are placed again
-  (`Decoys.plant`).
+  `calu.session.decoy_watch.DECOY_CHECK_S` seconds (`Decoys.changed`). A change, also one
+  made by a command that named no such path, opens an escalation; then the files are placed
+  again (`Decoys.plant`).
 
 Placing keeps a decoy that is already in calu's form (`is_fake_settings`) and writes only one
 that is missing or is not. Sessions that run side by side share the home's decoy, and those
@@ -67,7 +70,7 @@ PROJECT_FILE = "settings.json"
 HOME_FILE = "global-setting.json"
 
 CHECK_INTERVAL_S = 20.0
-"""How often a running session compares the decoy files with what it wrote."""
+"""Not used: a session takes its interval from `calu.session.decoy_watch.DECOY_CHECK_S`."""
 
 READ_LIMIT = 64 * 1024
 """The most bytes a decoy file is read to; a larger file counts as replaced."""

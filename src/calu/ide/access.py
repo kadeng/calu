@@ -4,8 +4,9 @@ Every request, reading or changing, uses the same login: the user login (the rol
 `calu_admin`, `calu.logins`, agent/records/PLAN.md D265).
 
     held (`ide.unlock` opened it)           ─► that login
-    root's place file with a password       ─► that login       (an empty user password,
-                                                                  `sudo calu setup`)
+    root's place file, and a password for   ─► that login       (an empty user password,
+      it this user can read                                       `sudo calu setup`)
+      (`shared_login`)
     the `user` entry without a password     ─► that entry       (an empty user password)
     the `user` entry with a password        ─► opened with the request's `password`
     only root's place file                  ─► `calu_admin` there, logged in with the
@@ -104,11 +105,16 @@ class NoCredential(RpcError):
 
 
 def shared_login() -> Target | None:
-    """Return the user login that root's place file publishes (an empty user password, D228).
+    """Return the user login of root's calu that needs no typed password (D228, D279).
+
+    There is one after a setup with an empty user password. The database's place comes from
+    root's place file, the password from `user-login.json` next to it, which only root and
+    the user who ran `sudo calu setup` can read. A place file of before D279 holds the
+    password itself (`calu.db.place`).
 
     Returns:
-        The login with its password, from the place file (`calu.db.place`), or None if there
-        is no such file, it cannot be trusted, or it holds no password.
+        The login with its password; None if there is no place file, it cannot be trusted or
+        understood, or this user finds no password it can read.
     """
     try:
         shared = db_place.read()

@@ -15,17 +15,19 @@ client in `calu.refindex.lsp`.
   process and IPC namespaces.
 
 Without bubblewrap the program starts with the first two measures only, and `Launch.note`
-says why. A session does not report that for codalu; `calu doctor` says whether bubblewrap
-can start a sandbox on the machine.
+says why. For codalu the reason goes into calu's log and the debug log
+(`calu.codalu.service`), and the clients of the session are not told. `calu doctor` says
+whether bubblewrap can start a sandbox on the machine.
 
 Where the server comes from (the owner, 2026-11-29): a language server belongs to the project
 a session works in, as a development dependency like a linter, not to calu.
 `calu.refindex.servers` finds the server of a file's language in the project's own tools
 (`.venv/bin`, `node_modules/.bin`) or on the path. The agent can write the project's
-directories, so a session starts a server from there outside the sandbox only with
-`honesty.unconfined_project_servers` on (`sandbox_problem`; `sandbox_remedy` says what
-would make a sandbox possible). Such a server gets its directory first on its path, so that it finds
-the project's own interpreter and tools.
+directories, so the setting `honesty.unconfined_project_servers` is meant to say whether a
+server from there may start outside the sandbox. Nothing reads that setting at present, and
+`confined` does not check it: a caller that starts such a server has to (`sandbox_problem`;
+`sandbox_remedy` says what would make a sandbox possible). Such a server gets its directory
+first on its path, so that it finds the project's own interpreter and tools.
 """
 
 import os
@@ -234,12 +236,16 @@ def confined(command: tuple[str, ...], root: Path, own_bin: Path | None = None) 
             the directory it lies in. That directory then comes first on the server's path,
             so that the server finds the project's own interpreter and tools. If it is the
             `bin` of a Python environment (a `pyvenv.cfg` lies in its parent directory),
-            `VIRTUAL_ENV` names that environment, as if it were activated.
+            `VIRTUAL_ENV` names that environment, as if it were activated; not when calu
+            runs privileged (see below).
 
     Returns:
         The start as the user calu works for and with `clean_environment`. Inside bubblewrap
         (`sandbox_prefix`) if a sandbox can be started; otherwise the bare command, with
-        `note` saying why not.
+        `note` saying why not. When calu runs privileged, only the variables of
+        `calu.asuser.CHILD_KEEP` are left of the environment, `PATH` among them and
+        `VIRTUAL_ENV` not, with the user's `HOME`, `USER` and `LOGNAME`
+        (`calu.asuser.child`).
     """
     environment = clean_environment()
     if own_bin is not None:

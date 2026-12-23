@@ -1,7 +1,7 @@
-"""The session orchestrator: connects a Claude runner with the checkers, the context and the store.
+"""The session orchestrator: connects a coding agent with the checkers, the context and the store.
 
-    clients ──requests──► Session ──send/interrupt──► ClaudeRunner ──► Claude Code
-    clients ◄──events──── Session ◄──events, ToolGate calls────┘
+    clients ──requests──► Session ──send/interrupt──► Runner ──► the coding agent
+    clients ◄──events──── Session ◄──events, ToolGate calls─┘  (`calu.harness.api`)
                             │
                             ├─ StepGate: Rules + ToolPolicy + Checkers (decides about each
                             │                                           tool call, `calu.gate`)
@@ -36,6 +36,7 @@ public methods. The work is in functions that take the session as their first ar
     decoy_watch     the decoy files
     trace_files     the trace files
     arc_link        ARC and messages from other sessions
+    codalu_link     codalu: the units of an edit, the code that uses a changed unit
     shared          constants and small types several modules use
 
 A name in backticks below that begins with an underscore is a function of one of these
@@ -56,13 +57,16 @@ decision itself, and the invariant that every error path ends in ESCALATE, are i
                                (the checker sees the rules' notes on unlisted paths)
       COMMAND with a commit -> a line that is one plain `git commit`: the command checkers and,
                                in addition, the changeset checkers with the commit's diff;
-                               any other line with a commit: deny ("commit as its own command");
+                               any other line with a commit: deny ("commit as its own command")
+                               while the changeset checker is in use or `honesty.mode`
+                               enforces a clean state and the state is not clean;
                                a diff that calu could not read: ask the human, without a
                                model call (or deny, where staging first makes it readable)
     `honesty.mode` enforce  -> a command that executes project code, and a commit, need a
-                               clean honesty state: deny with the open marks, or ask the
-                               human (no baseline, or the honesty review did not verify the
-                               unreviewed files); see `calu.gate`
+                               clean honesty state: deny with the open marks, or because the
+                               honesty review failed or still runs; or ask the human (no
+                               baseline, or a problem of the review that only a person can
+                               settle); see `calu.gate`
     an internal error in a  -> ask the human, also after the decision (it never weakens a
     guarded stage              DENY or an ASK); see `Session.pre_tool_use` for the stages
     no answer within `GATE_BUDGET_S` -> ask the human
@@ -87,8 +91,9 @@ honesty state (`Session.honesty`) and keeps it up to date:
                                               certification of a commit made in a clean state
     the call was denied or failed             they are dropped
     a step needs a clean state (the gate),    the honesty review judges the unreviewed and the
-    `honesty.review`                          marked files (`_run_review`): one at a time, and
-                                              not again by itself while nothing changed
+    `honesty.review`                          marked files (`_run_review`): one at a time per
+                                              checkout, and not again by itself while
+                                              nothing changed
 
 While an escalation of the session is open or being opened, the gate approves no tool call that
 needs a check (`EscalationDesk.hold`), so that no other agent of the session gets a step approved

@@ -21,8 +21,10 @@ Guarantees:
   asked and nobody decided, the files stay and Claude is told that the change is unreviewed.
 - Claude is told that a change was undone only if the revert applied.
 - A write set that could not be measured is not read as "nothing was written": with the review
-  on, a human is asked about it. The exception is a write set of overlapping commands (next
-  item): it is neither reviewed nor asked about, even when it could not be measured.
+  on, a human is asked about it. There are two exceptions. A write set of overlapping commands
+  (next item) is neither reviewed nor asked about, even when it could not be measured. If the
+  snapshot before a command failed, the command has no write set: calu only logs the failure,
+  and the change is neither reviewed nor asked about.
 - Commands that ran at the same time in the same checkout share one write set. It is recorded
   as overlapping and neither reviewed nor undone, because it cannot be attributed to one of
   them. Commands in different checkouts (parallel subagents in their own worktrees) do not
@@ -374,6 +376,10 @@ class WriteSets:
         this one, as overlapping, because their writes cannot be told apart. Commands in
         different checkouts do not overlap.
 
+        Does nothing when snapshots are off or the call has no id. A `SnapshotError` is logged
+        and not raised. The command then has no "before" snapshot, so its write set is neither
+        measured nor reviewed.
+
         Args:
             step: The tool call that is about to run.
             step_id: Its `steps` row, or None if it could not be stored.
@@ -508,9 +514,10 @@ class WriteSets:
 
         Returns:
             What was measured, or None if this call had no snapshot (snapshots off, the call was
-            not one the command checker judges, or it was measured already). If the snapshot or
-            the comparison failed, the result has `error` set and an empty change: the caller
-            must not read that as "nothing was written".
+            not one the command checker judges, the snapshot before the command failed, or it
+            was measured already). If the "after" snapshot or the comparison failed, the result
+            has `error` set and an empty change: the caller must not read that as "nothing was
+            written".
         """
         call = self._run().peek(tool_use_id)
         opened, call.before = call.before, None
@@ -627,7 +634,8 @@ class WriteSets:
         undone; with the review on, it is escalated with `WRITE_SET_UNMEASURED` instead of
         being skipped. An overlapping write set is the exception: it returns "" before the
         error is looked at. So an unmeasured write set of overlapping commands is neither
-        asked about nor mentioned to Claude.
+        asked about nor mentioned to Claude. "" is also the result if the snapshot before the
+        command failed, because there is no write set then (`snapshot_before`).
 
         Side effects: measures and records the write set (see `measure`), may change
         files in the workspace, and may open an escalation.
@@ -771,6 +779,10 @@ class WriteSets:
         calu's snapshot repository until the session ends. The revert is shielded from
         cancellation, so that a stop or an interrupt cannot leave it half applied; it is bounded
         by the timeout of the git calls.
+
+        Each checkout is reverted on its own. If one of them fails, the note and the `log` event
+        say that the change was not undone, although the files of other checkouts may be back in
+        their earlier state.
 
         Args:
             measured: The write set and the two snapshots.

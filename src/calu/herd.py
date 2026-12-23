@@ -755,7 +755,7 @@ async def known_conversations(
 ) -> dict[str, str]:
     """Return the conversations calu has recorded for one directory, host and user.
 
-    Unlike `conversations` this includes a conversation whose first turn has not ended.
+    Unlike `conversations` this includes a conversation without a stored turn.
 
     Args:
         db: A connection with read access to `sessions` and `hosts`.
@@ -781,7 +781,9 @@ async def known_conversations(
 
 
 def transcripts(directory: Path, limit: int | None = None) -> list[Transcript]:
-    """List foreign conversations kept by the default harness for `directory`.
+    """List the conversations Claude Code keeps for `directory`, those run under calu included.
+
+    Reads the transcript files in the Claude configuration directory of the user.
 
     Args:
         directory: Project directory.
@@ -988,7 +990,11 @@ def caller() -> str:
 async def resolve(
     db: Db, escalation_id: int, decision: str, note: str = "", actor: str = ""
 ) -> bool:
-    """Allow, deny, answer or cancel an open escalation and notify the waiting session.
+    """Allow, deny, answer or cancel an open escalation.
+
+    "allow", "deny" and "answer" notify the waiting session. "cancel" sends no notification: a
+    session that still waits notices it with its next poll
+    (`calu.escalations.ESCALATION_POLL_S`) and does not run the step.
 
     "answer" belongs to a question of the agent (agent/records/PLAN.md D35): `note` is then the
     answer Claude receives as the result of its `AskUserQuestion` call, and the call itself does not
@@ -1163,16 +1169,13 @@ async def fork_point(db: Db, claude_session_id: str, turn: int) -> ForkPoint | N
 
     Returns:
         The fork point, or None if no session has that id, the turn or the one before it is
-        unknown, or Claude Code reported no uuids for them (a conversation recorded by a calu
-        before migration 0012).
+        unknown, or no uuids are recorded for them.
 
     Raises:
         psycopg.Error: On database errors.
     """
-    # Through `calu_fork_point` (migration 0025), which runs as the owner: `calu run` asks on a
-    # `calu_session` connection before its own session row exists, and row-level security
-    # hides every `sessions` and `turns` row from that connection. Owner and operator use the
-    # same path.
+    # Through the database function `calu_fork_point` (0001_baseline.sql), which runs as the
+    # owner and which every role of calu may call.
     row = await db.one(
         "SELECT last_entry_uuid, prompt_uuid FROM calu_fork_point(%s, %s)",
         (claude_session_id, turn),
@@ -1196,8 +1199,8 @@ async def fork_points(db: Db, session_id: str) -> list[ForkPoint]:
 
     Returns:
         One entry per turn of the **conversation** (every `sessions` row with the same Claude
-        session id) that has both uuids and a predecessor that has them, oldest first. Empty for
-        a session without a Claude session id.
+        session id) whose prompt uuid is recorded and whose preceding turn has a recorded
+        last entry, oldest first. Empty for a session without a Claude session id.
 
     Raises:
         psycopg.Error: On database errors.
@@ -1277,7 +1280,7 @@ async def turn_count(db: Db, session_id: str) -> int:
 
 @dataclass(frozen=True)
 class AgentRow:
-    """One subagent of a session (a row of `agents`, migration 0008)."""
+    """One subagent of a session (a row of the table `agents`)."""
 
     agent_id: str
     parent_agent_id: str | None
@@ -1343,7 +1346,7 @@ async def setting_changes(db: Db, session_id: str, limit: int = 50) -> list[Sett
 
     These are the changes that live in the running process rather than in the project's
     configuration, such as `auto_escalate.set` from a client and the categories a settings
-    reload brought. `calu_session_setting_change` (migration 0013) writes them. Changes of the
+    reload brought. The database function `calu_session_setting_change` writes them. Changes of the
     project's configuration are in the same table with `session_id IS NULL`, recorded by the
     triggers of migration 0001, and are not returned here.
 
@@ -1372,6 +1375,9 @@ async def setting_changes(db: Db, session_id: str, limit: int = 50) -> list[Sett
 
 async def session(db: Db, session_id: str) -> SessionRow | None:
     """Read one session by its id.
+
+    Side effects: closes the open escalations of all sessions that are gone first
+    (`close_gone`), as `sessions` does.
 
     Args:
         db: The connection.
@@ -1792,7 +1798,7 @@ class StepStats:
     """Median time a resolved escalation waited for its answer, in seconds. This is a measure
     of the people, not of calu. None when no escalation was resolved in the window."""
     resolved: int
-    """Escalations resolved in the window (allowed, denied or cancelled)."""
+    """Escalations resolved in the window (allowed, denied, answered or cancelled)."""
 
     @property
     def free_share(self) -> float | None:

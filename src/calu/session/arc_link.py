@@ -263,8 +263,9 @@ async def arc_command(session: Session, command: str, client: str) -> ArcCommand
     """Carry out a `/arc` line a person typed in this session's chat (`arc.command`).
 
     The line joins this session's conversation into a channel, takes it out, changes
-    its `wake` or its nick, lists channels or members, or posts a line as the person
-    (`ArcLink.command`).
+    its `wake`, its nick or its stored information, lists channels or members, shows a
+    member's information or a channel's newest messages, or posts a line or a direct
+    message as the person (`ArcLink.command`).
 
     Side effects: changes ARC's tables in the database.
 

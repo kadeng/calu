@@ -4,12 +4,22 @@ PostgreSQL announces six kinds of change with `pg_notify`:
 
 | Channel | Sent when | Payload |
 |---|---|---|
-| `config_changed` | a row of `config`, `rules` or `checker_types` changed | `{"table": "<name>"}` |
-| `escalation_resolved` | an operator resolved an escalation | `{"id", "session_id", "state"}` |
+| `config_changed` | settings or other audited rows changed (see below) | `{"table": "<name>"}` |
+| `escalation_resolved` | an escalation ended (see below) | `{"id", "session_id", "state"}` |
 | `trust_changed` | stored trust changed (see below) | `{"table", "sha256", "commit", ...}` |
 | `session_requested` | a row was added to `session_requests` | `{"id", "hostname", "os_user"}` |
 | `arc_message` | a row was added to `arc_messages` | `{"channel_id", "id"}` |
 | `arc_changed` | `arc_channels` or `arc_members` changed (see below) | `{"table"}` |
+
+`config_changed` is sent for each changed row of the audited tables `config`, `rules`,
+`checker_types`, `temporary_rules`, `secrets` and `containers` (trigger function `calu_audit`).
+`calu.admin` also sends it, with the table `chat_summaries`, when a person replaces a session's
+chat summary.
+
+`escalation_resolved` is sent when an operator or a client of the session decides an escalation,
+and for each open escalation that is closed because its session ended or is gone (state
+"cancelled").
+Cancelling a single escalation with `calu_cancel_escalation` is not announced.
 
 `arc_changed` is sent once per statement that changes `arc_channels`. It is also sent once
 per statement that adds or removes rows of `arc_members`, or changes their `nick`, `wake`,
@@ -53,10 +63,12 @@ from calu.db.connection import (
 log = logging.getLogger(__name__)
 
 CONFIG_CHANGED = "config_changed"
-"""Channel of configuration, rule and checker definition changes."""
+"""Channel of changes to the settings, rules, checker definitions, temporary rules, provider
+keys, containers and, when a person replaces one, chat summaries (see the module docstring)."""
 
 ESCALATION_RESOLVED = "escalation_resolved"
-"""Channel of escalations resolved by an operator."""
+"""Channel of escalations that an operator or a client decided, or that were closed because
+their session ended or is gone."""
 
 TRUST_CHANGED = "trust_changed"
 """Channel of changes to the trusted commits and trusted file contents (created in

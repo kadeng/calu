@@ -228,11 +228,14 @@ class Escalation:
 class SessionStore(Protocol):
     """Where a session records what it does. See the module docstring.
 
-    Every method may raise `psycopg.Error` (or, for the in-memory store, nothing). The session
-    reports a failed call as a `log` error and counts it. A single failure is tolerated, because
-    a network hiccup must not end an overnight run. `config.store_failures_before_stop` failures
-    in a row stop the session, because a session that nobody can watch or unblock should give
-    the machine back (agent/records/PLAN.md D59). The count resets on the next call that works.
+    Every method that asks the database may raise `psycopg.Error`, and `TimeoutError` when a
+    statement takes longer than the connection's bound (`calu.db.Db`); the in-memory store
+    raises neither. The session makes most calls through `calu.recorder.Recorder`, which reports
+    a failed call as a `log` error and counts it. A failed `heartbeat` is only logged as a
+    warning and not counted. A single failure is tolerated, because a network hiccup must not
+    end an overnight run. `config.store_failures_before_stop` failures in a row stop the
+    session, because a session that nobody can watch or unblock should give the machine back
+    (agent/records/PLAN.md D59). The count resets on the next call that works.
     """
 
     session_id: str | None
@@ -315,18 +318,20 @@ class SessionStore(Protocol):
         """Record that a setting of this running session changed, and who asked for it.
 
         This is for the audit log and does not change the session's behaviour. An operator reading
-        the history afterwards must be able to see a change that weakens the session (D43). The
-        example is `auto_escalate.set`, the one setting a client may change through the protocol
-        (agent/records/PLAN.md D42); switching it off weakens the session. Changes of the
-        project's configuration are logged by database triggers instead; this is for the ones that
-        live in the process.
+        the history afterwards must be able to see a change that weakens the session (D43).
+        Examples are `auto_escalate.set` (agent/records/PLAN.md D42), a switch of the permission
+        mode and a change of the conversation's own settings. Changes of the project's
+        configuration are logged by database triggers instead; this is for the ones that live in
+        the process.
 
         Args:
-            setting: Which setting changed, e.g. "auto_escalate".
+            setting: Which setting changed: "auto_escalate", "permission_mode" or
+                "conversation:<key>".
             old: Its value before the change, as a JSON object.
             new: Its value after the change, as a JSON object.
-            actor: Who asked for it: the name of the client, or "session" when a reloaded
-                configuration brought the change.
+            actor: Who asked for it: the name of the client, or a text that begins with
+                "session:" for a change that no client asked for (reloaded settings, a
+                permission mode that Claude Code refused).
         """
         ...
 
@@ -334,8 +339,9 @@ class SessionStore(Protocol):
         """Record that this session's process is still running (agent/records/PLAN.md D56).
 
         Called on an interval while the session lives. A reader compares `sessions.last_seen`
-        with the current time to tell a working session from one whose process is gone: nothing
-        else distinguishes them, because a killed process cannot set its own state.
+        with the current time to tell a working session from one whose process is gone, because
+        a killed process cannot set its own state. Only a reader in the same process table can
+        also look up the recorded pid (`calu.machine`).
 
         Errors are the caller's to handle; a session whose heartbeat fails is still a session,
         so `calu run` logs the failure rather than stopping.
@@ -813,8 +819,13 @@ class DatabaseSessionStore:
 
     The connection is opened by `calu run` before the credentials are wiped and stays open for
     the whole session; the store does not close it. Steps of the main agent and of subagents are
-    checked at the same time, so every statement goes through `Db`, which serializes them. All
-    methods need `start` to have run, except `start` itself.
+    checked at the same time, so every statement goes through `Db`, which serializes them.
+
+    A method that writes or reads this session's own rows raises RuntimeError before `start`;
+    only `load_history` without a conversation returns an empty result then.
+    The methods that look up a conversation, a directory or the stored trust, and those that take
+    the id of a step or an escalation, do not check for it. `load_previous` belongs after
+    `start`: it copies a summary it finds into this session's row.
     """
 
     def __init__(self, db: Db) -> None:
@@ -827,8 +838,9 @@ class DatabaseSessionStore:
         self._db = db
         self.session_id: str | None = None
         self._token_hash: str | None = None
-        # The key that proves to the database which session this connection is (migration
-        # 0025). It exists in this process's memory only; the database holds its SHA-256.
+        # The key that proves to the database which session this connection is
+        # (`calu_current_session`). It exists in this process's memory only; the database
+        # holds its SHA-256.
         self._session_key = secrets.token_urlsafe(32)
         self._address = ""
         """Where this process listens for clients, as `set_address` was last told; "" if it
@@ -838,11 +850,15 @@ class DatabaseSessionStore:
         db.on_connect(self._bind)
 
     async def _bind(self, conn: psycopg.AsyncConnection) -> None:
-        """Bind a connection to this session's row, so that row-level security lets it through.
+        """Prove to the database which session a connection is.
 
         Sets `calu.session_id` and `calu.session_key` for the lifetime of the connection. The
-        policies of migration 0025 give access to the session whose stored key hash matches,
-        and to no row at all otherwise. Does nothing before `start` created the row.
+        database function `calu_current_session` returns the session if the hash of the key
+        matches the stored one. `calu_certify_commit` and `calu_trust_file` record that session,
+        and accept the methods "review" and "check" only from one; `calu_distrust_file` raises
+        without one. The binding does not limit which rows the connection reaches: the policies
+        of `calu_admin` allow every row (agent/records/PLAN.md D265). Does nothing before `start`
+        created the row.
 
         Args:
             conn: The raw connection: the one `start` holds, or a replacement that `Db` opened
@@ -894,10 +910,9 @@ class DatabaseSessionStore:
                 )
                 row = await cur.fetchone()
                 project_id = row[0] if row else None
-            # Through the function, not with a plain INSERT: under row-level security a session
-            # may only touch rows that carry its own id, and at this moment that id does not
-            # exist yet. The function runs as the owner, stores the hash of the session key
-            # and hands the id back (agent/records/PLAN.md D49, migration 0025).
+            # Through the function, not with a plain INSERT: it runs as the owner, stores the
+            # hash of the session key in `session_keys` together with the new row and hands
+            # the id back (agent/records/PLAN.md D49).
             cur = await conn.execute(
                 b"SELECT calu_start_session(%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
@@ -915,8 +930,7 @@ class DatabaseSessionStore:
             row = await cur.fetchone()
             if row is None or row[0] is None:
                 raise RuntimeError("the sessions row was not created")
-            # From here on this connection may read and write this session's rows and no
-            # others.
+            # From here on the database knows this connection as this session (`_bind`).
             self.session_id = str(row[0])
             await self._bind(conn)
             if self._address:
@@ -1101,9 +1115,8 @@ class DatabaseSessionStore:
                 " WHERE id = %s",
                 (state, session_id),
             ),
-            # Through functions, because the session role has no UPDATE on these tables: it
-            # must not be able to decide an escalation or to un-revoke what an operator
-            # revoked (D30, migrations 0022 and 0026).
+            # The functions touch only what is still open or not yet revoked, so what an
+            # operator decided or revoked before stays as it is (D30).
             ("SELECT calu_close_session_escalations(%s, %s)", (session_id, SESSION_ENDED_NOTE)),
             ("SELECT calu_revoke_session_tokens(%s)", (session_id,)),
         ]
@@ -1336,15 +1349,14 @@ class DatabaseSessionStore:
         """Record on this session's row which conversation it reads, if it has none yet.
 
         Reading a conversation spans the `sessions` rows of its earlier runs (a resume or a
-        fork continues it under a new row), and the row-level security of migration 0015 lets a
-        session read only the rows of sessions that share its own Claude session id. A session
-        that is about to read a conversation therefore says which one, by writing that id to
-        its own row. The policy needs that id. An operator can see it too: a session that claimed
-        a conversation it has no business with stands in the database next to the real one, with
-        a different directory.
+        fork continues it under a new row). A session that is about to read a conversation says
+        which one, by writing that id to its own row. An operator can see it there: a session
+        that claimed a conversation it has no business with stands in the database next to the
+        real one, with a different directory. The read itself does not depend on it: the policies
+        of `calu_admin` allow every row (agent/records/PLAN.md D265).
 
         An id that is already recorded is left alone, so this never overwrites what Claude Code
-        reported.
+        reported. Does nothing before `start`, when there is no row to write to.
 
         Args:
             conn: The connection to use (the caller holds the lock).
@@ -1399,8 +1411,6 @@ class DatabaseSessionStore:
             psycopg.Error: On database errors.
         """
         async with self._db.exclusive() as conn:
-            # Through the function: the sibling rows of one conversation are what row-level
-            # security keeps this role out of (agent/records/PLAN.md D49).
             await self._claim_conversation(conn, claude_session_id)
             cur = await conn.execute(
                 b"SELECT id FROM calu_conversation_sessions(%s) WHERE id IS DISTINCT FROM %s::uuid",
@@ -1472,11 +1482,11 @@ class DatabaseSessionStore:
             conn: The connection to use (the caller holds the lock).
             sessions: Ids of the conversation's sessions.
             above: Return only unfolded turns above this number, for the checkers' context,
-                where everything up to it is in the summary instead. None returns every turn,
-                for a replay to a person (`load_history`).
+                where everything up to it is in the summary instead (`load_previous`). None
+                returns every turn; no caller does that now.
 
         Returns:
-            Every stored turn, oldest first, each with its transcript uuids where they were
+            The selected turns, oldest first, each with its transcript uuids where they were
             recorded: a client finds the turn of a message by `prompt_uuid` (to fork before
             it). A turn that has not ended is included, with `ended_at` None.
             Its row holds the inputs and `prompt_uuid` stored when it started (`save_turn` at
@@ -1516,9 +1526,8 @@ class DatabaseSessionStore:
         Raises:
             psycopg.Error: On database errors.
         """
-        # Through the function: this spans other sessions' rows, which row-level security
-        # keeps this role out of, and the function returns their metadata and first prompt and
-        # nothing else of them (agent/records/PLAN.md D49).
+        # The function returns the metadata and the first prompt of the other sessions' rows
+        # and nothing else of them (agent/records/PLAN.md D49).
         rows = await self._db.all(
             "SELECT id, claude_session_id, state, directory, started_at, ended_at, first_input"
             " FROM calu_recent_sessions(%s, %s)",
@@ -1793,8 +1802,7 @@ class DatabaseSessionStore:
         """Record a client token's hash (see `SessionStore.add_client_token`).
 
         Side effect: the hash is kept in memory as well, because `decide_escalation` needs it to
-        prove that the decision comes from this session's own client (D28). The role cannot read
-        it back from the table.
+        prove that the decision comes from this session's own client (D28).
 
         Args:
             token_sha256: SHA-256 of the token.
@@ -1820,8 +1828,8 @@ class DatabaseSessionStore:
 
         Side effect: `calu_client_token_ok` stamps `last_used_at` on the matching row. If no
         hash is kept in memory yet, this one is kept, so that a client that authenticated with a
-        minted token can still have its decisions recorded. `decide_escalation` needs a hash of
-        this session, and the role cannot read one back.
+        minted token can still have its decisions recorded: `decide_escalation` uses the kept
+        hash when its caller passes none.
 
         Args:
             token_sha256: SHA-256 of the token a client sent.

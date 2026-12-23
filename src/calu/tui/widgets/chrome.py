@@ -1,8 +1,9 @@
 """The small parts of the screen: lines and boxes that show a rendering of the model.
 
-Each widget here is a `Static` that the app updates with lines from `calu.tui.render`. Those
-that react to the mouse remember which column or line stands for what, and post a `Picked`
-message with it; they hold no session data.
+Each widget here is a `Static` that the app updates with lines from `calu.tui.render`. Most
+of those that react to the mouse find out what the clicked place stands for and post a
+`Picked` message with it. `KeyLine` presses the key its hint names, and `PanelList` posts
+`PanelList.Act`. They hold no session data.
 """
 
 import re

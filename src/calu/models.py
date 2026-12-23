@@ -185,7 +185,9 @@ async def _run_logged[T](
 
     The current debug log (`calu.debuglog`) gets a line per run. A run that answered is
     written at level DEBUG, with the agent, the model, the tokens and the duration. A run
-    that raised is written at level WARNING, with the error's type.
+    that raised is written at level WARNING, with the agent, the model, the duration and what
+    happened: "refused by the provider" for `ContentFilterError`, "no valid answer" for any
+    other `UnexpectedModelBehavior`, and the error's type for every other error.
 
     Args:
         agent: The agent to run.
@@ -274,7 +276,7 @@ def _last_response(messages: Sequence[ModelMessage]) -> ModelResponse | None:
 
 
 def _model_name(model: str | Model) -> str:
-    """Name a model for the refusal file.
+    """Name a model for the refusal file and the debug log.
 
     Args:
         model: A Pydantic AI model string or model.

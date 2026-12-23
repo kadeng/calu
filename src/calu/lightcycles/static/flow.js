@@ -65,7 +65,9 @@ function startGame(session) {
 
 /**
  * Write or read a save game: the ten players with their setup and statistics. A missing
- * slot on read changes nothing; a storage error or damaged data only sets the notice.
+ * slot on read changes nothing. A storage error, or a save that is not JSON, changes no player
+ * and sets the notice NO STORAGE IN THIS BROWSER. From a save with wrong values the usable ones
+ * are taken (`sim.importPlayers`), and the notice says that it was loaded.
  * @param {object} session The session.
  * @param {number} slot 1 to 9.
  * @param {boolean} save True writes, false reads.

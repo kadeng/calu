@@ -6,16 +6,14 @@ the code that uses the unit may no longer say what it does, or may say it again.
 finds that code (the owner's requirement 50, PLAN D294,
 `agent/records/notes/honesty-dependencies-design.md`, section 3).
 
-The mechanism does not depend on a language (the owner's requirement 58). Three of its four
-steps are the same for every language: the checker of the edit, the reference index (a word
-search and a model that reads each place), and the honesty review that judges the users.
-What differs is how exactly calu knows the units of a file:
+The mechanism does not depend on a language (the owner's requirement 58). This module looks
+for the users with a reference index (`calu.refindex`: a word search, and a model that reads
+each place). A session asks it only where codalu does not decide who uses a unit
+(`calu.session.dependents._judge_dependents`). What differs between languages is who names
+the unit around a place:
 
-- For a language calu has a parser for (`PARSED_SUFFIXES`, Python today) it compares the
-  definitions itself and names the function around each place.
-- For every other language the honesty checker of the edit names the units whose contract
-  changed (`contract_changed` of its answer, `calu.session.dependents._named_contracts`), and
-  the caller names the unit around each use (`name_units`; a session takes it from codalu's
+- In a Python file (`PARSED_SUFFIXES`) this module finds it in the syntax tree.
+- In every other file the caller names it (`name_units`; a session takes it from codalu's
   outline of the file, `calu.session.codalu_link._around`): the function, method or class,
   as in Python. Where nobody names it, the unit around a use is not known; the file's
   module then stands in, and the whole file is judged again.
@@ -23,21 +21,20 @@ What differs is how exactly calu knows the units of a file:
 A unit is what the honesty rules call one: a function, method, class, module, script or
 test. A file is a unit only as a module or script, for its top-level code (named "").
 
-How it works, for a parsed language:
+How it works:
 
-1. At the gate, before an edit runs, `contract_changes` compares the file's text before the
-   edit with the text the edit will write. It reports each definition whose signature or doc
-   comment changes, and each definition that the edit removes or renames. A change of the
-   body alone concerns only that unit, so it is not reported. One body counts: the code at
-   the top level of the module that runs when the module is imported (`import_time_code`).
-   A change of it is reported for the module, because every importer runs it.
-   A file that changed without a checked edit (a command rewrote it) is compared the same
-   way before the next honesty review, with the text it had when it was last clean
-   (`calu.session.dependents._follow_command_changes`).
-2. After the edit succeeded, `find_dependents` asks a reference index (`calu.refindex`)
-   which places use the unit. Every place counts, also the ones the index could not decide.
-   Judging a unit once too often is cheaper than missing one.
-3. Each place is turned into the unit that contains it (`enclosing`): the function, method
+1. The session learns which contracts changed. This module takes no part in that. With
+   `honesty.judging` "edits", codalu names the units of the file before and after the edit,
+   and the honesty checker names those that do something else for their users
+   (`calu.session.dependents._contract_answers`). A file that changed without a checked edit
+   (a command rewrote it) is compared through codalu before the next honesty review, with
+   the text it had when it was last clean (`calu.session.dependents._follow_command_changes`).
+   With "units" the review of the changed files finds the changed contracts
+   (`calu.session.review_runs._follow_units`, `_follow_unit_contracts`).
+2. `find_dependents` asks the reference index which places use the unit. Every place counts,
+   also the ones the index could not decide. Judging a unit once too often is cheaper than
+   missing one.
+3. Each place is turned into the unit that contains it: the function, method
    or class around it, or the top level of the file. A place in an `import` statement is
    left out: importing a unit does not rely on what it does. An import under another name,
    and an assignment of the unit to a name at the top level of a file or of a class, lead
@@ -52,11 +49,15 @@ A receiver such as a sort that calls its comparator stays honest as long as its 
 that it calls the function it is given. So only the places that name the changed unit matter,
 and those are what the search finds.
 
+`users_of_bound_names` and `enclosing_units` give single steps of this to callers that have
+their places from elsewhere. `contract_changes` and `import_time_code` compare two versions
+of a Python file without codalu; only tests call them now.
+
 What it does not cover yet:
 
-- In a language calu does not parse, a contract change made by a command (not by an edit)
-  is not followed: no checker of an edit names it. The refinements of step 3 (names given
-  by imports and assignments, decorators, code that runs at import) are built for Python.
+- With `honesty.judging` "edits", a contract change made by a command (not by an edit) in a
+  file codalu does not read is not followed. The refinements of step 3 (names given by
+  imports and assignments, decorators, code that runs at import) are built for Python.
 - Import-time code is followed one module far. A module that imports the changed module is
   judged again; the modules that import that one are not, unless its own import-time code
   changes.
@@ -87,7 +88,11 @@ for the top level of its file."""
 
 @dataclass(frozen=True)
 class ContractChange:
-    """One definition whose signature or doc comment an edit changes."""
+    """One unit whose signature, doc comment or behaviour for its users changed.
+
+    `contract_changes` builds it from two versions of a Python file. A session builds it from
+    codalu's units, or from what the honesty checker or the honesty review named.
+    """
 
     path: str
     """The file, relative to the project directory."""
@@ -95,14 +100,16 @@ class ContractChange:
     """The dotted name in the file, e.g. "Parser.parse"; "" for the module's code that runs
     at import."""
     line: int
-    """The line of the definition after the edit (1-based); 0 if the edit removed it, and
-    for a module."""
+    """The line of the definition after the edit (1-based); 0 if it is not known, if the unit
+    is gone, and for a module."""
     before: str
-    """Its decorators, signature and doc comment before the edit; for a removed definition
-    only its `def` or `class` line. For a module: its code that runs at import
+    """Its contract before the change, as whoever named the change gave it. A session puts the
+    unit's name here when no earlier contract is known. From `contract_changes`:
+    its decorators, signature and doc comment; for a removed definition its `def` or `class`
+    line and its doc comment; for a module its code that runs at import
     (`import_time_code`)."""
     after: str
-    """The same after the edit; "" if the edit removed or renamed the definition."""
+    """The same after the change; "" if the definition was removed or renamed."""
 
     @property
     def cause(self) -> str:
@@ -119,7 +126,8 @@ class ContractChange:
 
         Returns:
             "changed its code that runs at import" for a module, "was removed or renamed"
-            for a definition that is gone, else "changed its signature or doc comment".
+            for a definition that is gone, else "changed its signature or doc comment", also
+            when only what the unit does changed.
         """
         if not self.qualname:
             return "changed its code that runs at import"
@@ -127,19 +135,19 @@ class ContractChange:
 
 
 PARSED_SUFFIXES = (".py", ".pyi")
-"""The endings of the files whose definitions calu compares itself. For every other file the
-honesty checker of an edit names the contract changes."""
+"""The endings of the files in which this module finds the unit around a place itself, from the
+syntax tree. For every other file the caller of `find_dependents` names it (`name_units`)."""
 
 
 def parses(path: str) -> bool:
-    """Tell whether calu compares the definitions of a file itself.
+    """Tell whether this module parses a file to find the unit around a place.
 
     Args:
         path: The file's name or path.
 
     Returns:
-        True for a file in a language calu has a parser for (`PARSED_SUFFIXES`). For any
-        other file `contract_changes` returns [], and `enclosing` names no unit.
+        True for a Python file (`PARSED_SUFFIXES`). For any other file `contract_changes`
+        returns [], and `enclosing_unit` names no unit.
     """
     return path.endswith(PARSED_SUFFIXES)
 
@@ -153,6 +161,9 @@ def contract_changes(path: str, before: str, after: str) -> list[ContractChange]
 
     The module itself is listed, with the dotted name "", when its code that runs at import
     changes (`import_time_code`), so that the code that imports it is judged again.
+
+    A definition that changes its kind under the same name (`def` to `async def`, a function
+    to a class) is not listed. No session calls this function; the tests do.
 
     Args:
         path: The file, relative to the project directory.
@@ -417,14 +428,19 @@ async def find_dependents(
         root: The project directory.
         change: The changed unit.
         name_units: Names the unit around a place in a file calu does not parse itself.
-            None: nobody names it, and such a file counts whole.
+            None: nobody names it, and such a file counts whole, except the changed file
+            (see Returns).
 
     Returns:
         The units around every place the index reported, confirmed or unclear, except places
         in an `import` statement. The changed unit itself is left out, unless it uses itself.
         In a file calu does not parse, that takes the unit's definition line; where it is not
-        known, the unit is left out with its uses of itself. A decorator line counts for the
-        definition it decorates. More kinds of use are followed within the file of a place:
+        known, the unit is left out with its uses of itself. In such a file a line that begins
+        like a comment or an import (`COMMENT_STARTS`, `IMPORT_STARTS`) is left out too. Where
+        nobody names the unit around a place there, the whole file counts ("" as the unit);
+        in the changed file itself such a place is left out, and `complete` does not show it.
+        A decorator line counts for the definition it decorates. More kinds of use are
+        followed within the file of a place:
 
         - an import that binds the unit under another name (`import f as quiet`): the units
           that use that name; and, when the import is at the top level of its file, the
@@ -745,15 +761,16 @@ def _aliases(tree: ast.Module, line: int, name: str) -> set[str]:
 
 
 def _assigned(body: Sequence[ast.stmt], line: int) -> set[str]:
-    """List the names an assignment binds, for the statement of a block around a line.
+    """List the names in the targets of the assignment around a line.
 
     Args:
         body: The statements at the top level of a file, or of a class body.
         line: A line of that block.
 
     Returns:
-        The names the statement assigns (`a = ...`, `a: T = ...`, `a, b = ...`); empty if
-        the statement around the line is no assignment.
+        The names the statement assigns (`a = ...`, `a: T = ...`, `a, b = ...`), and for an
+        attribute or an item every name its target reads (`HANDLERS` and `key` for
+        `HANDLERS[key] = ...`); empty if the statement around the line is no assignment.
     """
     for node in body:
         if not node.lineno <= line <= (node.end_lineno or node.lineno):
@@ -857,9 +874,9 @@ def _bound_users(tree: ast.Module, unit: str, line: int) -> set[str]:
         line: The 1-based line of a use.
 
     Returns:
-        For a line at the top level: the units of the file that read a name the line's
-        statement assigns (`_users`). For a line in a class body: the methods of that
-        class that read such a name as an attribute, by their dotted names
+        For a line at the top level: the units of the file that read a name in the targets
+        of the line's assignment (`_assigned`, `_users`). For a line in a class body: the
+        methods of that class that read such a name as an attribute, by their dotted names
         (`_attribute_users`). Empty for a line inside a function or method, and for a
         statement that assigns nothing.
     """

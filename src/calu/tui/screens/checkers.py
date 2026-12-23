@@ -365,7 +365,11 @@ class CheckersScreen(Screen[None]):
         self.query_one("#checkers-scroll").focus()
 
     def save(self) -> None:
-        """Store the editor's text, asking for the credential's password first if it has one."""
+        """Store the editor's text, asking for the credential's password first if it has one.
+
+        An unchanged or a blank text is not stored; the message line says so. Nothing happens
+        while the editor is closed.
+        """
         checker = self.current
         if checker is None or not self.editing:
             return

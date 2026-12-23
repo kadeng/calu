@@ -1,7 +1,8 @@
 // The settings page (templates/settings.html): which pane is shown, the search, what is unsaved,
-// "Reset", and editors that grow with their text. Without this file every pane is shown, one
-// below the other; saving needs JavaScript in any case, because every change carries the
-// login's key (calu.js adds it).
+// "Reset", and editors that grow with their text. Without JavaScript every pane is shown, one
+// below the other. With it, an inline script of the template sets the class `st-js`, which
+// hides the panes until this file shows one. Saving needs JavaScript in any case, because
+// every change carries the login's key (calu.js adds it).
 (() => {
   const root = document.getElementById("st");
   const form = document.getElementById("st-form");

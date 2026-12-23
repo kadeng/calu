@@ -63,7 +63,9 @@ def type_name(annotation: Any) -> str:
 
     Returns:
         A short name: "bool", "int", "number", "text", "list of text", "one of a, b" for a
-        literal or an enum, a mapping, or the Python name when nothing fits.
+        literal or an enum, "map of text to int" for a mapping, "nothing" for None, or the
+        Python name when nothing fits. For a union: its parts other than None joined with
+        "or", then "(or empty)", because the unions in the configuration are optional values.
 
     Example:
         `type_name(bool)` is "bool" and `type_name(list[str])` is "list of text".
@@ -105,8 +107,10 @@ def default_of(info: FieldInfo) -> str:
         info: The field.
 
     Returns:
-        The default as compact JSON, "(empty)" for None, or "see below" for a nested group of
-        settings (whose own fields carry the defaults).
+        The default as JSON in a code span; "(empty)" for None and for an empty list or map;
+        the number of entries and a pointer to `calu config get` when the JSON is longer than
+        70 characters; or "see below" for a nested group of settings (whose own fields carry
+        the defaults).
     """
     value = info.get_default(call_default_factory=True)
     if isinstance(value, BaseModel):

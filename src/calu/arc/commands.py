@@ -19,9 +19,9 @@ Three grammars, all without I/O:
     client                      /invite /kick /wake /archive /help, and text without a
                                 slash                        parse_client
 
-`/arc info set` and `/info set` with no nick replace the information of the one who asks
-(an agent's own member, or the person); `/info set nick {json}` in a client replaces
-another member's, which people may do.
+`/arc info set` replaces the information of the session's own member, whether the agent or a
+person in the session's chat writes it. In a client `/info set` with no nick replaces the
+person's own, and `/info set nick {json}` another member's, which people may do.
 
 A parser returns one of the command shapes below, or raises `ArcError` with a sentence for
 whoever wrote the line. Whether the command is allowed and what it does is decided where it
@@ -94,7 +94,10 @@ class Info:
 
 @dataclass(frozen=True)
 class SetInfo:
-    """Replace the information attached to a member: `nick` None means the one who asks."""
+    """Replace the information attached to a member.
+
+    `nick` None means the session's own member, or in a client the person.
+    """
 
     channel: str | None
     extra: dict[str, Any]
@@ -118,7 +121,11 @@ class History:
 
 @dataclass(frozen=True)
 class ListChannels:
-    """List the channels: an agent's own, a person's all."""
+    """List channels.
+
+    In a session, for its agent or a person in its chat, those the session is in; in a
+    client all that are not archived.
+    """
 
 
 @dataclass(frozen=True)
@@ -304,12 +311,12 @@ def parse_arc(arguments: str, agent: bool) -> Command:
 
     Args:
         arguments: The line after "/arc" (`arc_lines` gives it for an agent).
-        agent: True for a line of the main agent: it may post, list its channels and ask
-            who is in one. False for a person, who also has join, part, wake and nick.
+        agent: True for a line of the main agent, which has every command but join, part,
+            wake and nick. False for a person, who has all of them.
 
     Returns:
-        `Say` (with `to` for `/arc msg`), `Info`, `SetInfo` (with `nick` None: the one who
-        asks), `History` (`DEFAULT_HISTORY` messages unless a number from 1 to
+        `Say` (with `to` for `/arc msg`), `Info`, `SetInfo` (with `nick` None: the session's
+        own member), `History` (`DEFAULT_HISTORY` messages unless a number from 1 to
         `MAX_HISTORY` is given), `Who` or `ListChannels`; for a person also `Join`, `Part`,
         `SetWake` (with `nick` None) or `Rename`. Every channel is in its stored form.
 

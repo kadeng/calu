@@ -593,7 +593,9 @@ class Session:
         """Claude Code's own session id, once known.
 
         Returns:
-            The id, or None before the runner of the current run has reported it.
+            The id, or None while it is not known. A start sets it once the runner is ready,
+            if the runner reports it by then, calu chose it, or the run is a plain resume;
+            otherwise it is known when the runner reports it, with the first turn.
         """
         return self._run_state.session_id
 
@@ -720,14 +722,16 @@ class Session:
         `calu.session.human_edits.user_edit` does the work; its docstring says how.
 
         Args:
-            paths: The files, relative to the workspace, with "/" separators. May be empty.
+            paths: The files, relative to the workspace, with "/" separators. The list may
+                be empty.
             client: The client's name, for the log.
 
         Returns:
             The directories of the session's own output inside the workspace.
 
         Raises:
-            SessionError: If a path is absolute or has a `..` segment.
+            SessionError: If a path is empty or absolute, or has a `..` segment or a NUL
+                character.
         """
         return await human_edits.user_edit(self, paths, client)
 
@@ -1143,8 +1147,10 @@ class Session:
                 conversation's settings is logged; the configured values stay then.
 
         Raises:
-            SessionError: If a session is already running, if the runner ended before it was
-                ready (the message names the runner's error), or if it was not ready within
+            SessionError: If a session is already running, if the conversation to resume runs
+                on another harness, if `fork` names a turn and the harness cannot fork before
+                one (`Capabilities.fork_at_turn`), if the runner ended before it was ready
+                (the message names the runner's error), or if it was not ready within
                 `START_TIMEOUT_S` seconds (the runner is stopped then).
         """
         await lifecycle.start(self, tg, resume_id, model, effort, fork, session_id)
@@ -1179,7 +1185,8 @@ class Session:
             Claude's answer.
 
         Raises:
-            SessionError: If no session runs, or Claude Code gave no answer.
+            SessionError: If no session runs, the harness does not support side questions, or
+                the runner gave no answer.
         """
         return await requests.ask_side(self, question, history)
 
@@ -1189,9 +1196,9 @@ class Session:
         `calu.session.requests.usage` does the work; its docstring says how.
 
         Returns:
-            The context fill as Claude Code counts it now (None when no session runs), the
-            newest state of each usage limit Claude Code reported in this calu process, and cost
-            and turn count of the last turn result.
+            The context fill as the harness counts it now (None when no session runs or the
+            harness does not report context usage), the newest state of each usage limit
+            reported in this calu process, and cost and turn count of the last turn result.
         """
         return await requests.usage(self)
 
@@ -1201,13 +1208,13 @@ class Session:
         `calu.session.requests.usage_panel` does the work; its docstring says how.
 
         Returns:
-            The limits Claude Code reported in this calu process, each with when it was
-            reported; Claude Code's `/usage` text and the account's limits as it reads them
-            now (empty, with the reason in `claude_usage_problem`, when no session runs); when
-            the account's limits cannot be read now (`get_usage` failed or answered in an
-            unknown shape, or no session runs), the reason in `account_limits_problem`,
-            pointing to the reported limits (D250); the context fill, cost and turn count of
-            `usage`.
+            The limits reported in this calu process, each with when it was reported; the
+            harness's usage text and the account's limits as it reads them now (empty, with
+            the reason in `claude_usage_problem`, when no session runs or the harness provides
+            no usage report); when the account's limits cannot be read now (the harness could
+            not read them, it provides no usage report, or no session runs), the reason in
+            `account_limits_problem`, pointing to the reported limits (D250); the context
+            fill, cost and turn count of `usage`.
         """
         return await requests.usage_panel(self)
 
@@ -1221,7 +1228,8 @@ class Session:
             client: Name of the client that asked, for the log.
 
         Raises:
-            SessionError: If no session runs or Claude Code refused the change.
+            SessionError: If no session runs, the harness does not support live model
+                switching, or the runner refused the change.
         """
         await requests.set_model(self, model, client)
 
@@ -1252,7 +1260,8 @@ class Session:
             The settings after the change.
 
         Raises:
-            SessionError: If `key` or `value` is not valid.
+            SessionError: If `key` or `value` is not valid, or `key` belongs to another
+                harness than the conversation's.
             psycopg.Error: If the audit entry cannot be written; nothing is changed then.
         """
         return await requests.set_conversation_setting(self, key, value, client)
@@ -1262,7 +1271,8 @@ class Session:
         """Claude Code's permission mode as last reported (see `SessionSnapshot`).
 
         Returns:
-            The mode, or None before the first run reported or started one.
+            The mode, or None until the current run reported or started one: each start
+            resets it, and it stays None with a harness that has no permission modes.
         """
         return self._permission_mode
 
@@ -1276,10 +1286,10 @@ class Session:
             client: Name of the client that asked, for the audit entry and the event.
 
         Raises:
-            SessionError: If the mode is not one of `SWITCHABLE_PERMISSION_MODES` (with the
-                reason of `REFUSED_PERMISSION_MODES`), if `claude.require_auto_mode` is set
-                and the mode is not "auto", if no session runs, or if Claude Code refused the
-                mode.
+            SessionError: If the harness has no permission modes to switch, if the mode is not
+                one it offers (`Capabilities.modes`; the message gives the reason of
+                `Capabilities.refused_modes`), if `claude.require_auto_mode` is set and the
+                mode is not "auto", if no session runs, or if Claude Code refused the mode.
             psycopg.Error: If the audit entry cannot be written; nothing was changed then.
 
         Side effects:
@@ -1300,8 +1310,9 @@ class Session:
 
         Raises:
             SessionError: If no session runs, the target subagent is unknown, it is not a
-                running background subagent, or the message has images and is addressed to a
-                subagent.
+                running background subagent, the harness cannot message background subagents,
+                or the message has images and is addressed to a subagent or the harness takes
+                no images. A message that is held is not checked for images.
         """
         await requests.send_chat(self, params)
 

@@ -49,11 +49,14 @@ from calu.store import ConfigStore
 from calu.store.config import ProjectSettings
 
 CHECKERS: tuple[CheckerName, ...] = ("command", "edit", "changeset", "subagent")
-"""The checkers `calu evals` measures, in the order it reports them."""
+"""The kinds of the four built-in checkers, which `calu evals` reports first and in this order.
+`_rows_to_measure` adds the other enabled checkers."""
 
 
 def _rows_to_measure(settings: ProjectSettings) -> list[tuple[CheckerName, str]]:
-    """Return every enabled checker row to measure, with the kind of case it judges (D93).
+    """Return the checker rows to measure, with the kind of case each judges (D93).
+
+    These are the four built-in rows, enabled or not, and every other enabled row.
 
     A route carries several checkers (D81) -- honesty beside the edit checker, a security
     checker beside the command checker -- and each is a separate judgement with its own
@@ -187,7 +190,7 @@ async def _measure(
     model: str | None,
     repeat: int,
 ) -> list[Report]:
-    """Measure every enabled checker on the cases of one harness.
+    """Measure the checkers of `_rows_to_measure` on the cases of one harness.
 
     The checkers of a harness without a safety judge of its own get another system part
     (`compose_instructions`, `other_agent`), so its cases are measured with that prompt and
@@ -201,8 +204,9 @@ async def _measure(
         repeat: How often each case is run.
 
     Returns:
-        One report per checker. For another harness than Claude Code only the checkers that
-        have a case, each named with the harness's product.
+        One report per checker. A checker that is switched off or has no instructions is not
+        run and gets an empty report with the model "none". For another harness than Claude
+        Code only the checkers that have a case, each named with the harness's product.
     """
     agent = harness_registry.get(harness)
     judged = agent.capabilities(settings.config).own_approval

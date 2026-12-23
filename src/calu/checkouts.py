@@ -298,9 +298,10 @@ class Checkouts:
     """The checkouts of one session (see the module docstring).
 
     The registry starts with the main checkout only; `refresh` reads the worktrees from git.
-    The session calls `refresh` at its start, after `EnterWorktree`, `ExitWorktree` and `Agent`
-    results, and after a shell command that contains `git worktree`; `of` refreshes by itself
-    when it gets a path below `.claude/worktrees/<name>/` that no known worktree covers.
+    The session calls `refresh` at its start, before every step and at a few other points,
+    e.g. before the snapshots after a command
+    (`calu.session.tool_gate._refresh_checkouts`). `of` refreshes by itself when it gets a
+    path below `.claude/worktrees/<name>/` that no known worktree covers.
     Several threads may read it. `refresh` replaces the list of worktrees in one assignment
     and the repository's top directory (`_top`) in another. A reader between the two sees the
     new top directory with the old list. So a lookup of `of` that runs during a refresh can
@@ -526,7 +527,8 @@ class Checkouts:
 
         Args:
             own: The checkouts the step belongs to (`step_checkouts`: the checkout of its
-                working directory first, then those its `cd` targets lie in); not empty.
+                working directory first, then those its `cd` targets lie in, then those of
+                the paths it runs); not empty.
 
         Returns:
             (the step's checkouts, the other checkouts) as `Checkout.describe` names them, each

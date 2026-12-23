@@ -356,6 +356,9 @@ class ToolVocabulary(Protocol):
     ) -> list[str]:
         """Return tools offered by the harness that have neither a known route nor an override.
 
+        An adapter may leave out the tools of MCP servers (`mcp__...`), because the default
+        route is meant for them.
+
         Args:
             offered: Tool names announced by the harness at startup.
             configured: Configured per-tool route overrides.

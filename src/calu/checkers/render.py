@@ -169,7 +169,8 @@ class RenderedStep:
     text: str
     """The Markdown description of the step."""
     unseen_chars: int = 0
-    """Characters of the command, diff or input that were cut from `text`; 0 if it is whole."""
+    """Characters of the command, diff, input or target path that were cut from `text`; 0 if none
+    were. Cuts in the signatures and documentation quoted beside a diff are not counted."""
 
 
 def _display_path(file_path: str, workspace: Path) -> str:
@@ -236,7 +237,9 @@ def _unified_diff(before: str, after: str, label: str) -> str:
 def edited_file(step: Step, workspace: Path) -> tuple[str, str, str] | None:
     """Return (display path, current content, content after the edit) for an edit step.
 
-    Reads the target file from disk; relative paths resolve against `workspace`.
+    Reads the target file from disk, except for a whole-file write with `Step.prior_text`,
+    which is then the current content. Relative paths resolve against `workspace`. For a
+    whole-file write the current content is "" if the file is missing or not readable as UTF-8.
 
     Args:
         step: The tool call.
@@ -244,7 +247,8 @@ def edited_file(step: Step, workspace: Path) -> tuple[str, str, str] | None:
 
     Returns:
         The triple, or None for steps that are not text edits, have no target path, or whose
-        edit does not apply to the current file.
+        edit calu cannot predict: it does not apply to the current file, that file exists but
+        is not readable as UTF-8 (partial edits only), or the tool input is malformed.
 
     Raises:
         ValueError: If the path contains a NUL character.
@@ -296,7 +300,8 @@ def _edited_contents(step: Step, file_path: Path) -> tuple[str, str] | None:
     Uses `FileChange.result` so diff rendering and honesty verification agree strictly on what
     an edit produces (design section 4.2). A whole-file write carrying `Step.prior_text` uses
     that text without reading disk. For an existing file that cannot be read as UTF-8, partial
-    edits return None rather than treating the unreadable file as empty.
+    edits return None rather than treating the unreadable file as empty; a whole-file write
+    returns "" as the current content, as for a missing file.
 
     Args:
         step: The tool call.
@@ -304,7 +309,8 @@ def _edited_contents(step: Step, file_path: Path) -> tuple[str, str] | None:
 
     Returns:
         The `(before, after)` text pair, or None if the step is not a predictable text edit,
-        an existing target file cannot be read as UTF-8, or a replacement does not apply.
+        the target of a partial edit exists but cannot be read as UTF-8, or a replacement
+        does not apply.
 
     Raises:
         ValueError: If the path contains a NUL character.
@@ -342,7 +348,6 @@ def render_step(step: Step, workspace: Path) -> str:
 
     Raises:
         ValueError: If the target path contains a NUL character.
-        AttributeError: If a MultiEdit `edits` entry is not an object.
         TypeError: If the tool input is not JSON-serializable.
     """
     return render_step_cut(step, workspace).text
@@ -360,10 +365,13 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
     the narration of Claude's preceding thinking and text (`Step.narration`) as a block quote.
     With `Step.verbatim` that text is Claude's own wording, shown by `claude_words`.
     Bash steps show the command. Edit/Write/MultiEdit steps show a diff against the target file,
-    which is read from disk. Relative paths resolve against `workspace`. For a Python file, the
-    diff is followed by the definitions the edit changes, with their contract after the edit
-    (`_contracts`).
-    If the file cannot be read or the edit does not apply, the raw tool input is shown as JSON.
+    which is read from disk (or against `Step.prior_text`, for a whole-file write that has it).
+    Relative paths resolve against `workspace`. If codalu named the units of the file
+    (`Step.units`), the diff is followed by the definitions the edit changes, with their
+    signature and documentation after it (`_touched`), and by the project units they call for
+    the first time (`_new_calls`).
+    If calu cannot predict the edit's result (`_edited_contents`), the raw tool input is shown
+    as JSON.
     Every other tool's call is shown as JSON too, after calu's description of the tool and its
     parameters (`ToolVocabulary.describe`).
 
@@ -374,10 +382,9 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
     the number of characters left out (rule 2). The target path of an edit is shown whole, up
     to `MAX_PATH_CHARS`; what a longer path has beyond that is counted in `unseen_chars` too.
 
-    Unreadable or missing files do not raise. Malformed tool input can raise, e.g. a MultiEdit
-    whose `edits` entries are not objects, a path with a NUL character, or input values that
-    are not JSON-serializable. Callers that must not fail catch all exceptions (see
-    `calu.escalations._render_safely`).
+    Unreadable or missing files do not raise. A malformed edit input is shown as raw input.
+    A path with a NUL character and input values that are not JSON-serializable raise.
+    Callers that must not fail catch all exceptions (see `calu.escalations._render_safely`).
 
     Args:
         step: The tool call.
@@ -388,7 +395,6 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
 
     Raises:
         ValueError: If the target path contains a NUL character.
-        AttributeError: If a MultiEdit `edits` entry is not an object.
         TypeError: If the tool input is not JSON-serializable.
     """
     agent = f"subagent {safe_name(step.agent_id)}" if step.agent_id else "main agent"
@@ -588,8 +594,9 @@ def _new_calls(units: EditedUnits) -> list[str]:
 
     Returns:
         Lines to append to the rendered step: calu's heading, then per called unit one line
-        that names it and the definitions that now call it, and a fence with its signature
-        and documentation. At most `MAX_CALLEES` units. [] when there is none.
+        that names it and up to five of the definitions that now call it (further ones are
+        left out without a note), and a fence with its signature and documentation. At most
+        `MAX_CALLEES` units. [] when there is none.
     """
     if not units.calls:
         return []

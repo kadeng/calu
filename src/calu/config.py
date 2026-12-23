@@ -3,8 +3,9 @@
 Sources, later ones override earlier ones:
 
     Config() defaults
-    checker_types rows                  model and limits of the command, edit and
-                                        subagent-result checkers and the narrator model
+    checker_types rows                  model and limits of the command, edit,
+                                        subagent-result and changeset checkers, and the
+                                        narrator model
     config rows, scope "global"         key "settings", value: a partial `Config` as JSON
     config rows, scope "project"        same, scope_id = project name
 
@@ -119,8 +120,12 @@ SETTINGS_KEY = "settings"
 class CheckerConfig(ConfigModel):
     """Model, thinking effort and limits of one checker. `model` is a Pydantic AI model string.
 
-    `max_tokens` caps one answer, `output_tokens_limit` all answers of one check (thinking
-    included on most providers). A check that hits either is retried once, then escalated.
+    `max_tokens` caps one answer, `output_tokens_limit` all answers of one run (thinking
+    included on most providers), and `request_limit` the model requests of one run. A check
+    that hits one of them is run once more from the start, then escalated. The second run gets
+    `request_limit` and `output_tokens_limit` in full again, so a check can use up to twice of
+    each. After an answer that `max_tokens` cut off, the second run has twice `max_tokens`
+    (`calu.models.run_bounded`).
     `effort` buys accuracy with latency and tokens, so a cheap checker on a simple route can run
     with "off" while the changeset checker thinks.
     """
@@ -151,13 +156,16 @@ class CheckerConfig(ConfigModel):
 
 
 CHANGESET_REQUEST_LIMIT = 80
-"""Model requests of one changeset check, tool calls included (a step checker has 5)."""
+"""Model requests of one run of a changeset check, tool calls included (a step checker has 5).
+The one retry of a check gets them in full again (`CheckerConfig`)."""
 
 CHANGESET_OUTPUT_TOKENS_LIMIT = 360_000
-"""Token budget for all answers of one changeset check, thinking included."""
+"""Token budget for all answers of one run of a changeset check, thinking included. The one
+retry of a check gets it in full again (`CheckerConfig`)."""
 
 CHANGESET_MAX_TOKENS = 48_000
-"""Token cap for one answer of the changeset checker."""
+"""Token cap for one answer of the changeset checker; twice that in the retry after an answer
+the cap cut off."""
 
 
 def changeset_limits() -> CheckerConfig:
@@ -237,6 +245,8 @@ class AutoEscalate(ConfigModel):
       mode and its sandbox).
     - calu's rules still apply: the rule lists, the built-in rules, the tool policy, the rule
       for generated files, and questions to the user.
+    - A tool call that starts work calu does not supervise gets the outcome of the
+      `unsupervised` settings: by default a person decides.
     - Nothing is judged after a step either: no review of what a command wrote, no review of
       a subagent's task or result, no honesty check, and `honesty.mode` "enforce" stops
       nothing.
@@ -1030,9 +1040,12 @@ UnsupervisedOutcome = Literal["escalate", "deny", "allow", "pass"]
 class Unsupervised(ConfigModel):
     """What happens to a tool call that starts work calu does not supervise (`calu.unsupervised`).
 
-    The command checker judges every such call, an Agent call too. Its ALLOW, DENY or ESCALATE
-    decides, so a rule of the checker's instructions can name such a call. A PASS, from the
-    checker or from the rules, gets the outcome that the field of the call's kind sets:
+    The command checker judges such a call, an Agent call too; the checkers of edits judge a
+    write by an edit tool. A checker's ALLOW, DENY or ESCALATE decides, so a rule of the
+    checker's instructions can name such a call. No checker judges it before it runs when the
+    rules decide it, with `auto_escalate.unchecked`, or, for an edit tool, with
+    `changes.check_edits` "after". A PASS, from a checker, from the rules or because no checker
+    ran, gets the outcome that the field of the call's kind sets:
     "escalate" (a person decides), "deny", "allow", or "pass" (Claude Code's own permission
     mode decides).
     """
@@ -1204,15 +1217,17 @@ class Config(ConfigModel):
 
     @model_validator(mode="after")
     def _fill_blank_models(self) -> Config:
-        """Give every role whose model is blank the default model (agent/records/PLAN.md D194).
+        """Give checkers, narrator and summarizer the default model where theirs is blank.
 
-        Runs on every validation, so a `Config` never holds a blank model: readers use
-        `command_checker.model`, `context.narrator_model` and the others as they are. What is
-        stored in the database stays blank, so switching Bedrock mode later changes the
-        default with it.
+        Runs on every validation, so readers use the `model` of the four checkers
+        (`CHECKER_FIELDS`), `context.narrator_model` and `context.summarizer_model` as they are.
+        `honesty.reviewer_model`, `honesty.appeal_model` and `traces.redactor_model` stay blank:
+        their readers apply `default_model`, or `default_appeal_model` for the appeal judge.
+        What is stored in the database stays blank, so switching Bedrock mode later changes the
+        default with it (agent/records/PLAN.md D194).
 
         Returns:
-            The configuration itself, with the blank models filled.
+            The configuration itself, with the blank models of those roles filled.
         """
         model = default_model(self.claude.use_bedrock)
         for checker in CHECKER_FIELDS.values():
@@ -1226,11 +1241,11 @@ class Config(ConfigModel):
         return self
 
     def with_model(self, model: str) -> Config:
-        """Return a copy in which every model role uses `model`.
+        """Return a copy in which every model role but the appeal judge uses `model`.
 
         The roles are the command, edit, changeset and subagent result checkers, the honesty
         reviewer, the narrator, the summarizer and the redaction agent of the session traces
-        (e.g. for a test run with one model).
+        (e.g. for a test run with one model). The appeal judge keeps `honesty.appeal_model`.
 
         Args:
             model: A Pydantic AI model string, e.g. "mistral:mistral-small-2603",

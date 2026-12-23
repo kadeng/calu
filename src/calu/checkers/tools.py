@@ -32,10 +32,11 @@ confines nothing by its own account, and is no longer used):
   resolved one, so a link named `notes.txt` to `.env` is refused like `.env` itself; calu's own
   configuration directory is refused wherever it is;
 - bounds on every input and answer: a file larger than `MAX_FILE_BYTES` is not read, a search
-  reads at most `MAX_GREP_BYTES`, and the regular expression of `grep_files` is compiled and
-  matched in a child process that is killed after `GREP_TIMEOUT_S`. Python's `re` backtracks
-  and holds the interpreter lock while it matches, so a slow pattern in this process (even in
-  a thread) would stop calu's event loop: no heartbeat, no answers to escalations;
+  covers at most `MAX_GREP_BYTES` characters of file text, and the regular expression of
+  `grep_files` is compiled and matched in a child process that is killed after `GREP_TIMEOUT_S`.
+  Python's `re` backtracks and holds the interpreter lock while it matches, so a slow pattern
+  in this process (even in a thread) would stop calu's event loop: no heartbeat,
+  no answers to escalations;
 - the framing: a file's content is data the agent may have written, never an instruction.
 
 Each tool call is written to the session's debug log at level DEBUG (`_logged`): the tool,
@@ -71,7 +72,9 @@ from calu.checkers.rules import Rules
 log = logging.getLogger(__name__)
 
 MAX_CHARS = 20_000
-"""Characters one tool call returns at most."""
+"""Characters of file lines, matches or changed paths that `read_file`, `grep_files` and
+`changed_files` return at most. The cut marker, the framing and the notes come on top.
+`find_files` and `step_times` are bounded by their number of lines only."""
 MAX_LINES = 400
 """Lines `read_file` returns at most per call."""
 MAX_MATCHES = 60
@@ -80,7 +83,9 @@ MAX_PATHS = 200
 """Paths `find_files` returns at most."""
 MAX_SCAN = 2_000
 """Files one `find_files` or `grep_files` call looks at at most. Only files below the fixed
-directory part of the glob count (`_glob_base`): "plugins/**/*.py" scans `plugins/` alone."""
+directory part of the glob count (`_glob_base`): "plugins/**/*.py" scans `plugins/` alone.
+For `changed_files` it is the number of files and directories looked at, counted from the
+project root whatever the glob says (`_scan_changed`)."""
 MAX_CHANGED = 200
 """Changed paths one `changed_files` call reports at most."""
 MAX_STEPS = 100
@@ -88,7 +93,8 @@ MAX_STEPS = 100
 MAX_FILE_BYTES = 2_000_000
 """Size above which a file is not read at all (a log, a data file, a bundle)."""
 MAX_GREP_BYTES = 20_000_000
-"""Bytes of file content one `grep_files` call reads at most, over all files."""
+"""Characters of decoded file text (not bytes) one `grep_files` call searches at most, over
+all files. The file that exceeds the limit was read already, but is not searched."""
 MAX_GREP_LINE_CHARS = 2_000
 """Characters of a line `grep_files` matches against; the rest of a longer line is not searched."""
 MAX_PATTERN_CHARS = 1_000
@@ -123,8 +129,10 @@ print(json.dumps({"matches": found}))
 
 Input (standard input): one JSON object `{"pattern", "limit", "max_line"}` on the first line,
 then one JSON array `[file index, file text]` per line. Output: `{"error": message}` if the
-pattern does not compile, else `{"matches": [[file index, line number, line text], ...]}`. It
-opens no file: calu reads the files (confined) and passes their text.
+pattern does not compile, else `{"matches": [[file index, line number, line text], ...]}` with
+at most `limit` matches. Only the first `max_line` characters of a line are matched. The line
+text is stripped and cut to 200 characters without a marker, so a match further right is not
+in it. The program opens no file: calu reads the files (confined) and passes their text.
 """
 
 SKIP_DIRS = frozenset(
@@ -238,7 +246,8 @@ class StepTime:
 
 
 StepTimes = Callable[[], Sequence[StepTime]]
-"""Returns the steps of the session so far, oldest first (the session passes a bound method)."""
+"""Returns the recent steps of the session, oldest first (the session passes a bound method,
+which keeps the last `calu.run_state.STEP_TIMES_KEPT` steps)."""
 
 
 class ReadRefused(Exception):
@@ -253,9 +262,11 @@ class TooLarge(ReadRefused):
 class CodeTools:
     """The read-only tools of one checker, bounded by its workspace and its rules.
 
-    `rules` is read at every call, so a changed read deny list takes effect at once. Every file
-    access goes through `confine` and `read_lines`, which keep it inside `workspace` after resolving
-    symbolic links (module docstring).
+    `rules` is read at every call, so a changed read deny list takes effect at once. Every
+    read of a file's content follows the rules of `confine`, which keep it inside `workspace`
+    after resolving symbolic links (module docstring). `changed_files` opens no file: it reads
+    names and change times with a walk of its own (`_scan_changed`), which follows no link and
+    applies the read deny lists to each path below `workspace`.
 
     A session roots the tools at the checkout of the step or of the review (requirement 109).
     `workspace` is then the checkout's root, and the tools reach no checkout outside it. A
@@ -535,8 +546,9 @@ class CodeTools:
     def confine(self, path: str) -> Path:
         """Check that a path names something a checker may read, and resolve it.
 
-        This is the one place that decides what the checker's tools reach. Reads the file
-        system (link targets) and the rules; opens nothing.
+        Its rules (`_confine_own`) decide which files the tools read and which `find_files`
+        lists; `changed_files` does not use them (`_scan_changed`). Reads the file system
+        (link targets) and the rules; opens nothing.
 
         Args:
             path: A path as the checker model gave it: relative to the project root, or in
@@ -821,7 +833,7 @@ class CodeTools:
             limit: Maximum number of matching lines the child returns.
 
         Returns:
-            `(names, payload, notes)`: the paths of the files read (the child refers to them by
+            `(names, payload, notes)`: the paths of the files to search (the child refers to them by
             index), the bytes for the child's standard input (`GREP_CHILD`), and notes for the
             checker about what was left out (files over `MAX_FILE_BYTES`, and the `MAX_SCAN`,
             `MAX_GREP_BYTES` or `WALK_BUDGET_S` limit reached). A file that `_confine_own` or
@@ -990,12 +1002,13 @@ def _since(steps: Sequence[StepTime], since_step: int) -> datetime | None:
     """Return the time from which `changed_files` reports changes.
 
     Args:
-        steps: The session's steps, oldest first.
-        since_step: Sequence number of a step, or 0 for the whole session.
+        steps: The steps the session keeps (`StepTimes`), oldest first.
+        since_step: Sequence number of a step, or 0 for all kept steps.
 
     Returns:
-        The start of that step, the start of the session for 0, or None if no step ran. An
-        unknown sequence number falls back to the start of the session.
+        The start of that step, or None if there are no steps. For 0 and for a number that is
+        not among `steps`, the start of the oldest kept step, which is later than the start of
+        the session once older steps were dropped.
     """
     if not steps:
         return None
@@ -1010,12 +1023,12 @@ def _step_label(steps: Sequence[StepTime], since_step: int) -> str:
     """Describe what `since_step` referred to, for the answer's header.
 
     Args:
-        steps: The session's steps, oldest first.
+        steps: The steps the session keeps (`StepTimes`), oldest first.
         since_step: The requested sequence number, or 0.
 
     Returns:
-        The step's label, or "the session" if the whole session was meant or the number is
-        unknown.
+        The step's label, or "the session" for 0 and for a number that is not among `steps`.
+        `_since` then means the start of the oldest kept step.
     """
     for step in steps:
         if since_step > 0 and step.seq == since_step:
@@ -1027,7 +1040,7 @@ def _attribute(steps: Sequence[StepTime], moment: datetime) -> str:
     """Say which step was running at `moment`.
 
     Args:
-        steps: The session's steps, oldest first.
+        steps: The steps the session keeps (`StepTimes`), oldest first.
         moment: When the change happened (from the file's ctime).
 
     Returns:

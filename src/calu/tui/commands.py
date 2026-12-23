@@ -1,13 +1,17 @@
 """Every command of the full-screen client, in one table.
 
-The command palette (`ctrl+p`), the slash commands of the composer, the footer and the help
-screen all read `COMMANDS`, so a command has one name, one key and one description everywhere.
+The command palette (`ctrl+p`), the slash commands of the composer and the help screen all read
+`COMMANDS`, so a command has the same name, key and description in each of them. The key
+bindings (`CaluApp.BINDINGS`) and the footer (`CaluApp._render_footer`) name their keys
+themselves: a key changed here has to be changed there too.
+
 A command the attached session cannot carry out stays in the list and says why
 (`Command.capability`, `Command.later`): nothing is silently missing.
 
 A slash command is the word after `/` and the rest of the line; `CaluApp.run_command` receives
 the command and that rest. The names of the line client (`calu.attach.HELP`) all exist here
-with the same meaning; a test compares the two lists.
+(a test compares the names) with the same meaning, except `/rule`, `/rules` and `/rule-remove`:
+the line client only prints the `calu rule` command for them, this client carries them out.
 
 A slash word that is not calu's is Claude Code's: the composer sends the line to Claude as
 chat text. Claude Code runs it (agent/records/PLAN.md D248), as the editor plugins do.
@@ -589,7 +593,8 @@ class CaluCommands(Provider):
             query: The text typed into the palette.
 
         Yields:
-            The matching commands, best first.
+            The matching commands in the order of `COMMANDS`, each with its score, by which the
+            palette sorts them.
         """
         app: CaluApp = self.app  # type: ignore[assignment]
         matcher = self.matcher(query)

@@ -14,8 +14,9 @@ This module holds everything that needs no Claude Code. It holds the names of th
 tools (`READ_TOOLS`, `LOOKUPS`), its environment (`question_env`) and its prompt
 (`first_prompt`). It also holds the lookups' parameters, the text of their results, and the
 desk that runs one session per thread of the editor. It does not import the Agent SDK, so
-`calu ide` starts without it. The session itself is `calu.ide.question_engine`, imported with
-the first question.
+`calu ide` starts without it. The session itself is
+`calu.harness.adapters.claude.question_engine`, which `claude_engine` opens through the
+harness registry and which is imported with the first question.
 """
 
 import json
@@ -479,9 +480,9 @@ def first_prompt(place: Place | None, question: str, history: list[tuple[str, st
             held by a session that has ended.
 
     Returns:
-        The earlier exchanges if any, then the place (file, lines and the text in a code
-        fence; a text longer than `MAX_PLACE_CHARS` is named, not quoted), then the
-        question.
+        The newest `MAX_HISTORY` of the earlier exchanges if any, then the place (file, lines
+        and the text in a code fence; a text longer than `MAX_PLACE_CHARS` is named, not
+        quoted), then the question.
     """
     parts: list[str] = []
     if history:
@@ -626,7 +627,9 @@ class QuestionDesk:
         """Create the desk; no session runs before the first question.
 
         Args:
-            project: The project directory, the only place a session reads.
+            project: The project directory, in which the sessions work. The file a session
+                names for a lookup must be inside it; its read tools can read every file the
+                user can read.
             notify: Sends `ide.question.event` and `ide.question.lookup` to the editor.
             tasks: The task group the sessions run in.
             engine: Opens a session.

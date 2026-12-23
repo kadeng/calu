@@ -30,17 +30,30 @@ the file they write. Any other tool has the path-like arguments it names (`named
 parts: a match of the read deny list makes the call ask, and so does a match of the write deny
 list when the tool's name says it writes (D166). A tool without such an argument is not affected.
 
-Built-in rules that the lists cannot remove: reading or writing calu's own directories asks the
-human. They apply by default; `built_in_rules.calu_files` switches them off. These are the
-directory of the credentials and of the env file with the checker keys and the directory above
-the snapshots, at the place they really have on this machine
+Built-in rules ask the human before the lists are consulted, and the lists cannot remove them.
+All apply by default. The switches are fields of `built_in_rules`:
+
+| What asks                                                     | Switch                  |
+|---------------------------------------------------------------|-------------------------|
+| reading or writing calu's own directories                     | `calu_files`            |
+| writing `.agents/hooks.json` (Antigravity's hooks)            | `calu_files`            |
+| reading or writing a path in a decoy folder (`calu.decoys`)   | `decoys`                |
+| a command that runs calu (`runs_calu`)                        | `calu_commands`         |
+| a container command that names calu's database container      | `calu_container`        |
+| `git worktree remove --force`                                 | `worktree_force_remove` |
+| writing into the trace directory while traces are written     | none                    |
+| writing into the directory of the human diffs while recorded  | none                    |
+
+calu's own directories are the directory of the credentials and of the env file with the checker
+keys and the directory above the snapshots, at the place they really have on this machine
 (`calu.paths.calu_private_dirs`: `$XDG_CONFIG_HOME/calu`, `$XDG_STATE_HOME/calu` and the two
-defaults below the home directory), plus every path with a `.config/calu` component. While session
-traces are written (`traces.enabled`, agent/records/PLAN.md D232), writing into the trace directory
-always asks the human as well. The files there are calu's record of the session, and a change to
-them is not an ordinary edit (`Rules.trace_directory`). An invalid pattern makes every Bash,
-read and edit call ask the human until it is fixed, so a broken deny list never lets a call
-through.
+defaults below the home directory), plus every path with a `.config/calu` component. The traces
+(`traces.enabled`, agent/records/PLAN.md D232, `Rules.trace_directory`) and the human diffs
+(`human_diffs.*`, D253, `Rules.human_diffs_directory`) are calu's records, and a change to them
+is not an ordinary edit.
+
+An invalid pattern makes every Bash, read and edit call ask the human until it is fixed, so a
+broken deny list never lets a call through.
 """
 
 import os
@@ -73,7 +86,7 @@ RULE_LISTS = (
 
 @dataclass(frozen=True)
 class Rule:
-    """One pattern from a rules file (or a built-in rule)."""
+    """One pattern of a rule list (or a built-in rule)."""
 
     pattern: re.Pattern[str]
     source: str
@@ -272,9 +285,11 @@ def parse_rules(text: str, name: str) -> tuple[list[Rule], list[str]]:
 class RuleOutcome:
     """What the rules say about one tool call (see the module docstring).
 
-    `ask` holds reasons to escalate to the human (deny matches and rules file errors). `notes`
-    are hints for the checker about parts that no list covers. `allowed` is True if the call has
-    at least one part, every part matches an allow list and `ask` is empty.
+    `ask` holds reasons to escalate to the human (deny matches, invalid patterns in the lists,
+    and paths or diffs that cannot be checked). `notes` tell the checker what the rules could
+    not determine: a command that could not be split, a path that cannot be resolved, a search
+    of too many files. `allowed` is True if the call has at least one part, every part matches
+    an allow list and `ask` is empty.
     """
 
     ask: list[str] = field(default_factory=list)
@@ -389,6 +404,12 @@ class Rules:
 
     def evaluate(self, step: Step) -> RuleOutcome:
         """Apply the rules to one tool call.
+
+        Side effects: reads the file system and changes nothing. It resolves paths and globs,
+        reads the diff and compose files a command names, and lists the files below each
+        directory of a recursive search or upload, with git or by a walk
+        (`calu.checkers.search.searched_files`, which stops after about `TIME_LIMIT_S` per
+        directory).
 
         Args:
             step: The tool call. `step.cwd` is the directory relative paths resolve against.
@@ -933,8 +954,9 @@ class Rules:
 
         The built-in rules come first: a decoy path (`BUILT_IN_DECOY`) while
         `built_in.decoys` is on; calu's own directories at their real location
-        (`built_in_path_rule`) and any `.config/calu` path (the built-in patterns), both only
-        while `built_in.calu_files` is on; for a write, the directories of the session traces
+        (`built_in_path_rule`), any `.config/calu` path and, for a write,
+        `.agents/hooks.json` (the built-in patterns), all three only while
+        `built_in.calu_files` is on; for a write, the directories of the session traces
         and the human diffs while they are recorded (`trace_rule`, `human_diffs_rule`). Then
         the `read-deny` or `write-deny` list.
 
@@ -1090,12 +1112,19 @@ def inline_code_paths(command: str) -> list[str]:
     they contain "/" or start with "." or "~". Code that builds its path at run time is still
     the checker's to judge.
 
+    Code is taken from these places, in this order: a here-string an interpreter reads
+    (`python3 <<< "..."`), the command piped into one (`echo "..." | python3`), every line after
+    the first line on which an interpreter reads a heredoc, and the interpreter's code option
+    (`-c`, `-e`, ...). When the quotes of the command are unbalanced, its whole first line is
+    searched instead of the options, if an interpreter is a program there.
+
     Args:
         command: The command as Claude wrote it, quotes included; every interpreter in it
             (after `&&`, `|`, `;` too) is looked at.
 
     Returns:
-        The literals, in order; [] when no interpreter with inline code is in it.
+        The literals, grouped by those places and possibly repeated; [] when no interpreter
+        with inline code is in it.
 
     Example:
         inline_code_paths("node -e \"fs.readFileSync('.env')\"") == [".env"]
@@ -1190,6 +1219,8 @@ def runs_calu(command: str) -> bool:
     - the program is `calu` (any path), or a Python interpreter whose `-m` names `calu` or
       `calu.<module>`, or that runs another module with `-m` and names `-m calu` after it
       (`python -m coverage run -m calu`; `_python_module_calu`);
+    - or it is a program that runs modules (`MODULE_RUNNERS`) and names `-m calu` among its
+      arguments (`coverage run -m calu`);
     - or it is a launcher (`LAUNCHERS`): its leading words are read until the run verb (`run`,
       `exec`, `x`, `tool run`; none for `uvx` and `pipx run`). A known non-running
       subcommand (`NON_RUN_SUBCOMMANDS`: `uv add`, `uv pip`, `poetry install`) ends the check.
@@ -1199,9 +1230,10 @@ def runs_calu(command: str) -> bool:
       named calu (`.venv/bin/calu`, `./calu`, `~/...`, `$VAR/...`), or a `-m`/`--module`
       naming calu. It does not count when it is the value of a known option
       (`launch_value_options`) or a source path (`src/calu`). A `-m` naming another module,
-      an ordinary program (`ORDINARY_PROGRAMS`) or a hatch `env:script` ends the check,
-      except that a `-m calu`
-      among its arguments still counts (`uv run coverage run -m calu`).
+      a program of `ORDINARY_PROGRAMS` or `MODULE_RUNNERS`, or under hatch any other program
+      or script name (`env:script` too) ends the check, except that a `-m calu` among its
+      arguments still counts (`uv run coverage run -m calu`). A Python interpreter after the
+      verb is judged like one started directly.
 
     Args:
         command: One simple command, as `shell.command_variants` gives it.
@@ -1802,7 +1834,8 @@ def _is_calu_compose(path: Path) -> bool:
         path: A path a command names.
 
     Returns:
-        True for a readable YAML file named like a compose file whose project is `calu-db`.
+        True for a readable YAML file named like a compose file that has the line
+        `name: calu-db` in its first 4096 characters.
     """
     if not re.search(r"compose.*\.ya?ml$", path.name) or not path.is_file():
         return False

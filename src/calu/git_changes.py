@@ -35,14 +35,15 @@ MAX_FILE_LINES = 1_500
 """The most lines of one file's diff in the answer that holds all files."""
 
 MAX_LINES = 15_000
-"""The most lines of all diffs in one answer; later files are listed without their lines."""
+"""The most lines of all diffs in one answer. A file whose lines do not fit into what the files
+before it left is listed without them."""
 
 MAX_LINE_CHARS = 2_000
 """The most characters of a line that a diff shows."""
 
 MAX_BLOB_BYTES = 2_000_000
-"""The largest file content that is compared, commented on or put into a snapshot when git does not
-track the file."""
+"""The largest file content that `GitChanges.changed` compares, that is commented on, or that is put
+into a snapshot when git does not track the file."""
 
 MAX_UNTRACKED = 5_000
 """The most untracked files a snapshot takes in."""
@@ -249,7 +250,7 @@ class GitChanges:
         return Changes(tuple(shown), max(0, len(files) - MAX_FILES))
 
     def file_diff(self, old: str | None, new: str | None, max_lines: int = MAX_LINES) -> FileDiff:
-        """Compare two contents.
+        """Compare two contents of any size; `MAX_BLOB_BYTES` is not checked here.
 
         Args:
             old: The object id of the old content; None for an empty one.

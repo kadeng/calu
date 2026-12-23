@@ -267,6 +267,10 @@ class FakeAdmin:
 
         Returns:
             The name without surrounding white space.
+
+        Raises:
+            PasswordNeeded: If the password is not the one of this access.
+            AdminFailed: Without a credential or with `fail` set.
         """
         self._check(password)
         stored = name.strip()
@@ -846,7 +850,9 @@ class FakeSession:
             command: The text after `/statusbar`.
 
         Returns:
-            The status bar as it is now (`StatusbarInfo` as a dict).
+            The status bar with the new settings (`StatusbarInfo` as a dict), as the first
+            `statusbar.update` carried it: without the text and time of the second one. For an
+            empty command, the status bar as it is.
 
         Raises:
             RequestFailed: If the session's parser refuses the command.
@@ -935,7 +941,9 @@ class FakeSession:
             escalation_id: The escalation.
 
         Returns:
-            What `results["escalation.context"]` holds, laid over the stored request.
+            What `results["escalation.context"]` holds, laid over the stored request. Unless
+            it names another `state`, that is "open" while the escalation is open and
+            "allowed" afterwards, whatever the decision was.
 
         Raises:
             RequestFailed: If the session never sent that escalation.

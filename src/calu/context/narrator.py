@@ -83,7 +83,8 @@ def render_input(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) 
     """Return the narrator's user prompt for `outputs`.
 
     Args:
-        outputs: Claude's thinking and text blocks in the order Claude wrote them.
+        outputs: The blocks in the order they were written: Claude's thinking and text, and
+            messages, notices and channel messages of other senders (see `ClaudeOutput.kind`).
         max_chars: Upper limit for the text of all blocks together; if they are longer, the
             oldest text is dropped and the prompt says so.
 
@@ -119,8 +120,10 @@ def verbatim(outputs: list[ClaudeOutput], max_chars: int = MAX_INPUT_CHARS) -> s
 
     With `context.narrate` off no model retells Claude's thinking and text. The checkers
     then read them as written, and calu marks them as Claude's words where it shows them
-    (`calu.checkers.render.claude_words`). The cut is the narrator's: the oldest text goes
-    first, and `unread_chars` counts what was dropped.
+    (`calu.checkers.render.claude_words`). As for the narrator, the oldest text is
+    dropped first. `unread_chars` gives the number of dropped characters only if every block
+    is Claude's own and has no white space around it: it also counts what this function
+    leaves out, the blocks of other senders and that white space.
 
     Args:
         outputs: The blocks since the agent's last tool call. Only Claude's thinking and

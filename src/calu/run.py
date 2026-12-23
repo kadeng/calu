@@ -1,4 +1,6 @@
-"""`calu run`: starts one checked Claude Code session in the foreground.
+"""`calu run`: starts one checked session of a coding agent in the foreground.
+
+The agent is the harness `_choose_harness` picks: Claude Code, Antigravity CLI or calu's own.
 
 See agent/records/PLAN.md phase 3.
 
@@ -14,14 +16,15 @@ See agent/records/PLAN.md phase 3.
     messages from stdin
     reload the configuration on `config_changed`, continue on `escalation_resolved`
 
-The Claude Code process never gets calu's secrets: the connection string is in no environment
-variable, command line or file that calu hands to it, the checker API keys are blanked in its
-environment (`calu.keys.load`, `SdkRunner.hidden_env`), and its sandbox hides
-`~/.config/calu` (agent/records/PLAN.md D15).
+The commands the agent runs never get calu's secrets: the connection string is in no
+environment variable, command line or file that calu hands to the agent, and the checker API
+keys are blanked in the commands' environment or left out of it (`calu.keys.load`,
+`SessionSpec.hidden_env`). Claude Code's sandbox also hides `~/.config/calu`
+(agent/records/PLAN.md D15).
 
 What "the credentials are dropped before Claude Code starts" (REQUIREMENTS 16) means here: the
 password, the key derived from it and the buffer the credential was decrypted into are wiped
-before Claude Code starts. The connection string itself is kept, in `ConnectionSource`, inside
+before the agent starts. The connection string itself is kept, in `ConnectionSource`, inside
 the calu process and nowhere else, because an unattended run has to survive a restarted
 database or a dropped connection:
 
@@ -204,8 +207,9 @@ Serving = Callable[[str, str], Awaitable[None]]
 
 Ready = Callable[[str | None, str], Awaitable[None]]
 """Called with the id of the `sessions` row (None if the row could not be written) and the
-address. It runs once the protocol server listens and the address is recorded. From then on,
-a client that looks the session up in the database finds it."""
+address. It runs once the protocol server listens and calu has tried to record the address.
+From then on, a client that looks the session up in the database finds it, unless the
+recording failed, which is only logged."""
 
 EventSink = Callable[[Event], Awaitable[None]]
 """Receives the events of a session, one at a time."""
@@ -302,9 +306,10 @@ class RunOptions:
     starts it as calu's own user."""
     insecure: bool = False
     """Every client on a Unix socket or on a loopback TCP address needs no token (`--insecure`,
-    D227). A session that does not run as root then also listens on a socket of its own user
-    (`calu.localsocket.user_root`), where `calu attach` finds it without the database. Not
-    together with `secure`."""
+    D227). The session then also listens on a socket of one user (`calu.localsocket.user_root`),
+    where that user's `calu attach` finds it without the database: calu's own user, or, for a
+    root session with `run_as`, the user the agent runs as. A root session without `run_as`
+    opens no such socket. Not together with `secure`."""
     secure: bool = False
     """Every client shows a token (`--secure`, D226). Without it, a session that runs as root
     for another user (`run_as`) also listens on a root-owned Unix socket, where a root client
@@ -443,11 +448,14 @@ def format_event(event: Event) -> str | None:
     Returns:
         The text, or None for events the terminal deliberately does not show: the token
         deltas (`assistant.delta`, whose completed block follows), the files and the diff of a
-        step (`tool.files`, `edit.diff`), the message queue (`chat.queue`) and the subagent
-        list (`agents.update`). A graphical client shows those better. The start and end of a
-        hold (`step.held`) are not shown either, because the `log` line before them says it in
-        words. `tests/unit/test_event_coverage.py` checks this list: a new event is either
-        shown here or named there.
+        step (`tool.files`, `edit.diff`), the lines a step read (`file.read`), the message
+        queue (`chat.queue`), the subagent list (`agents.update`) and the status bar
+        (`statusbar.update`). A graphical client shows those better. The start and end of a
+        hold (`step.held`) and a change of the conversation's settings
+        (`conversation_settings.changed`) are not shown either, because a `log` line says it in
+        words. A `usage.update` without rate limits gives None too.
+        `tests/unit/test_event_coverage.py` checks that a new event is either shown here or
+        named there (`SILENT_IN_THE_TERMINAL`).
     """
     match event:
         case SessionState():
@@ -581,7 +589,11 @@ END_STATES = ("stopped", "failed")
 
 
 class Console:
-    """Prints the status of a session to stdout: the events in `STATUS_EVENTS`, one line each."""
+    """Prints the status of a session to stdout: the events in `STATUS_EVENTS`.
+
+    `format_event` renders them; an escalation takes several lines. Of the session's states,
+    only `END_STATES` are printed.
+    """
 
     def __init__(self, quiet: bool = False) -> None:
         """Create a console printer.
@@ -879,7 +891,7 @@ async def read_lines(send: Callable[[str], Awaitable[None]]) -> Literal["eof", "
     another session, and the line typed next belongs to the client that reads on.
 
     Args:
-        send: Called with each line (without the line end).
+        send: Called with each line, without leading and trailing whitespace.
 
     Returns:
         "quit" if a quit command ended the reading, "eof" if stdin was closed. The caller
@@ -909,7 +921,7 @@ async def read_lines_until(
     stays pending (see `read_lines`) and does not keep the process alive (daemon thread).
 
     Args:
-        send: Called with each line (without the line end).
+        send: Called with each line, without leading and trailing whitespace.
         shutdown: The protocol server's `shutdown` event, or None when the run serves no
             clients (then this is `read_lines`).
 
@@ -984,7 +996,8 @@ async def run_session(
     Returns:
         0 if the session ended normally, 1 if it failed or could not start (the reason was
         printed): among others an unknown `--project`, an unknown `--harness`, or a fork point
-        that does not exist.
+        that does not exist. Also 1 if the pickup timeout ended the run while a message was
+        still waiting for the agent.
 
     Raises:
         psycopg.Error: If the database cannot be reached at the start or rejects the login.
@@ -1031,8 +1044,8 @@ async def run_from(
         harness: Coding harness adapter; None resolves from `calu.harness.registry`.
         checker_models: Replacements for the configured checker models, or None.
         on_serving: Awaited with the address and the token once the server listens, or None.
-        on_ready: Awaited with the session row's id and the address once a client can find the
-            session in the database, or None.
+        on_ready: Awaited with the session row's id and the address once the server listens and
+            the address was recorded or failed to be (see `Ready`), or None.
         on_event: Awaited with every event of the session, or None.
         on_session: Called with the session once it is created, or None.
 
@@ -1186,8 +1199,8 @@ async def _run(
             through `calu.harness.registry`.
         checker_models: Replacements for the configured checker models, or None.
         on_serving: Awaited with the address and the token once the server listens, or None.
-        on_ready: Awaited with the session row's id and the address once a client can find the
-            session in the database, or None.
+        on_ready: Awaited with the session row's id and the address once the server listens and
+            the address was recorded or failed to be (see `Ready`), or None.
         on_event: Awaited with every event of the session, or None.
         login_password: The password of the session's database login, or "" if it has none.
             It is only named to the session as a value its trace must never hold (D232).
@@ -1757,6 +1770,7 @@ async def _listen(
 
     The token's hash is recorded with the session (`client_tokens`), so an operator can see
     which sessions accept clients and revoke one; the token itself is only printed here.
+    A failure to record the address or the hash is logged and does not stop anything.
 
     Args:
         server: The protocol server.
@@ -1765,8 +1779,8 @@ async def _listen(
         token: The client token to print.
         store: The session store, for the address and the token's hash.
         on_serving: Awaited with the address and the token as well, or None.
-        on_ready: Awaited with the session row's id and the address after both are recorded,
-            or None.
+        on_ready: Awaited with the session row's id (None without a row) and the address,
+            after the attempt to record the address and the hash, even if it failed; or None.
 
     Raises:
         ExceptionGroup: With any exception other than `OSError` of the servers, of

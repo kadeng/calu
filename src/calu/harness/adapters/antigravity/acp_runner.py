@@ -286,7 +286,9 @@ class AntigravityRunner:
 
         Raises:
             ForkRefused: If `fork.before_turn` is set.
-            StartRefused: If `agy` cannot be started or its version is not a tested one.
+            StartRefused: As `_start_process` and `_open`.
+            RpcError: If `agy` answered the handshake or the opening of the conversation with an
+                error, for example for an unknown `resume_id`.
             RuntimeError: If `agy` ended by itself; the message holds its last error output.
         """
         _ = session_id
@@ -328,8 +330,9 @@ class AntigravityRunner:
 
         Side effects: writes the directory (`prepare_gemini_dir`); starts the process in the
         project directory, with `_hidden_env` blanked. When calu runs as root for a user, the
-        process gets only the variables that `AGY_KEEP` and `antigravity.pass_env` name, and
-        the `PATH` of the user's login shell (`agy_start`).
+        process gets only the variables that `calu.launch.BASE_KEEP`, `AGY_KEEP` and
+        `antigravity.pass_env` name, the user's `HOME`, `USER` and `LOGNAME`, and as `PATH`
+        that of the user's login shell followed by calu's own (`agy_start`).
 
         Args:
             hook_env: The variables that tell the hook command where calu listens.
@@ -376,7 +379,10 @@ class AntigravityRunner:
             fork: Given to fork `resume_id`.
 
         Raises:
-            StartRefused: If the version is not a tested one, or no conversation was opened.
+            StartRefused: If the version is not a tested one, or `agy`'s answer names no
+                conversation.
+            RpcError: If `agy` answered the handshake or the opening with an error.
+            ConnectionError: If `agy` ended before it answered one of the two.
         """
         init = await self._peer.request(
             "initialize",
@@ -463,7 +469,9 @@ class AntigravityRunner:
 
         Side effects: emits the turn's `UserInput`, everything that happens in it, and one
         `TurnResult`. Notes that no model call of the turn took become the next turn, unless
-        the turn was interrupted; they then wait for the user's next message.
+        the turn was interrupted; they then wait for the user's next message. A remark that
+        belongs to one tool call (`shown` False in `_queue_note`) starts no turn; it waits for
+        the next model call.
 
         Args:
             text: Prompt text.
@@ -585,6 +593,9 @@ class AntigravityRunner:
 
     async def _report_update(self, update: dict[str, Any]) -> None:
         """Translate one ACP `session/update` into calu protocol events.
+
+        Side effects: collects the main agent's text until `_flush_text`, and keeps a
+        `usage_update` for `context_usage` without an event. Other updates are ignored.
 
         Args:
             update: The `update` member of the notification.
@@ -804,7 +815,8 @@ class AntigravityRunner:
             params: Parameters of `session/request_permission`.
 
         Returns:
-            ACP outcome selecting an allow or reject option.
+            The ACP outcome that selects an allow or a reject option; "cancelled" if the
+            request offers none of the needed kind.
         """
         call = params.get("toolCall") or {}
         acp_id = str(call.get("toolCallId") or "")

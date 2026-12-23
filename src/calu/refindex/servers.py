@@ -99,9 +99,9 @@ class ServerKind:
     the project; "" if none is known. Used by the rule "log"."""
     ready_rule: str = ""
     """One of `READY_RULES`: how the server shows that it has read the project. "" with a
-    `ready_log` means "log". A server with no rule is never taken as ready. It confirms uses
-    and outlines files, but its answers are not complete, and no place is dismissed because
-    of one (`NavigatorIndex.resolve_blocking`)."""
+    `ready_log` means "log". A server with no rule is never taken as ready
+    (`calu.refindex.lsp.LspNavigator.ready`), so its answer cannot show that a place means
+    another unit."""
     init_options: Mapping[str, Any] = field(default_factory=dict[str, Any], hash=False)
     """The `initializationOptions` the server is started with."""
     needs: str = ""

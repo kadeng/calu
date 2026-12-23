@@ -5,17 +5,21 @@ See agent/records/PLAN.md D206 and D363.
 When calu runs as root and the coding agent as another user, the project directory belongs to that
 user. Whatever calu itself does there must not carry root's rights: git runs programs a
 repository configures, and a symbolic link in the project can point at a file only root may
-read. Three things take care of that, all set up by `enter`:
+read. Four things take care of that:
 
     file access of the calu process  ── file-system uid, gid and groups of the user
                                         (per thread on Linux; threads started later inherit
-                                        them; measured in `spike_fs_identity.py`, branch
-                                        `archive/spikes`)
+                                        them; measured in `spikes/spike_fs_identity.py`,
+                                        commit `0f3ccaeb`)
     programs calu starts (git, ...)  ── uid, gid, groups and an environment built for the
                                         user (`child`)
     Claude Code                      ── calu's launcher (`calu.launch`), because the Agent SDK
                                         starts it and not calu
-    another agent and its commands   ── the same as for git, with more variables (`agent`)
+    Antigravity CLI                  ── the same as for git, with more variables (`agent`)
+
+`enter` sets the file identity and the user that `child` and `agent` use. The launcher takes
+the user from the launch record it is started with. So does the process of calu's own agent,
+which gets its environment from `agent` and changes to the user itself.
 
 The process itself stays root: the user can neither signal nor trace it, nor read its memory.
 What calu keeps for the user outside the project (snapshots, and Claude Code's state for a
@@ -270,9 +274,9 @@ def as_root[T](work: Callable[..., T], *arguments: Any) -> T:
 
     Before `enter` the function is simply called. After it, the function runs in a thread of
     its own whose file-system identity is set back to root; the calling thread and every
-    other thread keep the user's (measured: `spike_fs_identity.py` in the branch
-    `archive/spikes`). Blocks until the
-    function returns. Use it only for calu's own files, never for a path the user controls.
+    other thread keep the user's (measured: `spikes/spike_fs_identity.py` in the commit
+    `0f3ccaeb`). Blocks until the function returns. Use it only for calu's own files, never
+    for a path the user controls.
 
     Args:
         work: The function.
@@ -362,8 +366,10 @@ def child(env: Mapping[str, str] | None = None, keep: Sequence[str] = CHILD_KEEP
     Returns:
         Without `enter`: `env` with the given variables, or calu's. After `enter`: `user`,
         `group`, `extra_groups`, and an `env` built from an empty one: the given variables that
-        match `keep`, with `HOME`, `USER` and `LOGNAME` of the user. Never in it, before and
-        after: the names of `hide`, `calu.config.PROVIDER_KEYS` and `CALU_SECRET_ENV`. git runs
+        match `keep`, with `HOME`, `USER` and `LOGNAME` of the user. Left out of it are
+        variables with an empty value and `CLAUDE_CONFIG_DIR`, also if they match, and `USER`
+        and `LOGNAME` for a uid without a name (`calu.launch.environment`). Never in it, before
+        and after: the names of `hide`, `calu.config.PROVIDER_KEYS` and `CALU_SECRET_ENV`. git runs
         programs that a repository configures, and an agent can write that configuration.
     """
     # Imported here, so that importing this module does not load `calu.config`.
@@ -475,12 +481,16 @@ def use_system_directories(environ: MutableMapping[str, str], euid: int) -> None
 def writable_by_others(paths: Sequence[Path]) -> list[str]:
     """Find what somebody other than root could change among files and all their parents.
 
+    Symbolic links are followed first: checked are the target and the target's parents. The
+    directory that holds a link is not checked, so a link that somebody else could replace is
+    not reported. Only owner and mode bits are read, no access control lists.
+
     Args:
         paths: Files or directories of calu's installation.
 
     Returns:
         One sentence per path, or parent directory of one, that is not owned by root or is
-        writable by its group or by everybody; empty if only root can change any of them.
+        writable by its group or by everybody; empty if there is none.
         A path that does not exist is reported too.
     """
     problems: list[str] = []

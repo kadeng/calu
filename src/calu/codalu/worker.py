@@ -34,12 +34,14 @@ class CodaluError(Exception):
 class CodaluLost(CodaluError):
     """The worker gave no reply: it did not start, it ended, or the request ran out of time.
 
-    Every view the worker held is gone.
+    Every view the worker held is gone. A `calu.codalu.views.ViewLedger` that has given up
+    raises it too, without asking the worker, which may still run.
     """
 
     stale = False
-    """True when this request was never sent because an earlier failure, of this caller or
-    of another one, had already cost the worker that held the caller's views."""
+    """True when this request was never sent because the worker that held the caller's views
+    had already ended: through a failure of this caller or of another one, by itself, or
+    because its service was closed."""
 
 
 class CodaluUnusable(CodaluLost):

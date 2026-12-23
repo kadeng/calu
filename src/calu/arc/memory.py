@@ -1,10 +1,12 @@
 """An `ArcStore` without a database, for unit tests (`calu.arc.store`).
 
 It keeps the channels, members and messages in lists and follows the rules of
-`DatabaseArcStore` and of migration 0010: the same checks, the same events, the same
-errors. What PostgreSQL announces with `arc_message` and `arc_changed` it tells the
-callbacks registered with `on_message` and `on_changed`, so two sessions in one process can
-chat through one store. Time comes from `clock`, which a test may replace.
+`DatabaseArcStore` and of migrations 0010 and 0011: the same checks, the same events, the
+same errors. One difference: a stored direct message keeps the nick its recipient had when
+it was posted (`Message.to_nick`), while the database gives the present one. What
+PostgreSQL announces with `arc_message` and `arc_changed` it tells the callbacks registered
+with `on_message` and `on_changed`, so two sessions in one process can chat through one
+store. Time comes from `clock`, which a test may replace.
 """
 
 from __future__ import annotations

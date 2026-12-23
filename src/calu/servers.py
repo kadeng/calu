@@ -23,9 +23,11 @@ rules of sessions in D237):
     same process table as the reader, no such pid   ──► gone: not running
                                                         (`herd.process_gone`)
 
-The database applies the first two in its functions (migration 0040), so that the session
-login, which cannot read `servers`, gets the same answer; the third needs a look at the
-process table, which only a process on the server's machine can take.
+The database applies the first two in its functions (`calu_server_live`); the third needs a
+look at the process table, which only a process on the server's machine can take.
+
+The migrations 0039, 0040 and 0043 named in this module are of the numbering before PLAN.md
+D266; `0001_baseline.sql` contains them.
 """
 
 import os
@@ -353,7 +355,8 @@ async def file_request(db: Db, server_id: str, sha: str, wanted: SessionRequest)
         db: A connection of the user login (or the owner).
         server_id: The server's row id.
         sha: SHA-256 of the client's server token.
-        wanted: What to start: directory, kind, ids, prompt, model, effort, project, label.
+        wanted: What to start: directory, kind, ids, prompt, model, effort, project, label,
+            harness.
 
     Returns:
         The id of the new request.
@@ -361,7 +364,8 @@ async def file_request(db: Db, server_id: str, sha: str, wanted: SessionRequest)
     Raises:
         psycopg.errors.InsufficientPrivilege: If the token is not valid for that server.
         psycopg.Error: On other database errors (a check of the table refuses a request whose
-            kind and ids do not fit together).
+            kind and ids do not fit together), among them a schema older than
+            `0016_relay_request_harness.sql` (`psycopg.errors.UndefinedFunction`).
     """
     row = await db.one(
         "SELECT calu_relay_session_request(%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",

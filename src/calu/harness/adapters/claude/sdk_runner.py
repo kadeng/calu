@@ -14,8 +14,8 @@ The SDK runs Claude Code headless (stream-json over stdin/stdout). This runner
   alone (agent/records/PLAN.md D5, D21),
 - does not start while a settings file of Claude Code holds a sandbox entry beyond calu's
   configuration and `claude.sandbox.fail_if_unavailable` is set
-  (`calu.preflight.settings_file_sandbox_blockers`),
-- makes a Bash step wait for a human while such an entry exists,
+  (`calu.harness.adapters.claude.preflight.settings_file_sandbox_blockers`),
+- with the same setting, makes a shell command wait for a human while such an entry exists,
 - calls the event sink for every event and never stops the stream because the sink raised;
   every turn Claude Code ends is reported with a `turn.result` (`_forward`, `_emit`).
 
@@ -142,9 +142,12 @@ MAX_SUBAGENTS_ENV = "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"
 from Claude Code's own message at the limit (CLI 2.1.332: "You can run 20 subagents at once
 ... increase CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS")."""
 HOOK_TIMEOUT_S = 900
-"""Timeout of the PreToolUse hook. The session bounds the checker call inside it
-(`calu.gate.CHECKER_DEADLINE_S`, 300 s) and escalates when that is exceeded, so the hook
-answers well before this; the wait for a human is not in this hook but in `can_use_tool`.
+"""Timeout of the PreToolUse hook, and of the hooks after an edit and before a compaction.
+The session bounds each checker call inside the PreToolUse hook
+(`calu.gate.CHECKER_DEADLINE_S`, 300 s) and escalates when that is exceeded. It also holds an
+approved call there for the user's pause, a spectator's hold and the locks, and bounds these
+waits by `SdkRunner.gate_budget_s` less a margin, so that the hook answers before the timeout.
+The wait for a human's decision about the step is not in this hook but in `can_use_tool`.
 A hook that hangs anyway stops the step: the in-process hook of the SDK fails closed, and
 Claude retries the call once per timeout (verified in `agent/records/notes/spike-results.md`,
 "Hook timeouts"), which is why this is 15 minutes and not hours."""
@@ -507,7 +510,7 @@ class SdkRunner:
         self.rate_limits: dict[str, RateLimit] = {}
         """The newest state of each usage limit Claude Code reported, by limit type."""
 
-    # ------------------------------------------------------------------ ClaudeRunner interface
+    # ------------------------------------------------------------------ Runner interface
 
     async def run(
         self,
@@ -521,7 +524,8 @@ class SdkRunner:
 
         Before anything is started, Claude Code's settings files are inspected: with
         `claude.sandbox.fail_if_unavailable`, a sandbox entry in them that goes beyond calu's
-        configuration refuses the start (`calu.preflight.settings_file_sandbox_blockers`).
+        configuration refuses the start
+        (`calu.harness.adapters.claude.preflight.settings_file_sandbox_blockers`).
 
         The sink contract (`calu.harness.api.EventSink`): `sink` is called once for every
         event, in order. A message that cannot be translated and an event on which `sink`
@@ -540,6 +544,8 @@ class SdkRunner:
             StartRefused: If a loaded settings file holds sandbox entries beyond calu's
                 configuration, or `claude.pass_env` names a variable of `hidden_env`;
                 nothing was started.
+            calu.launch.LaunchError: With `run_as`, if calu's launcher or a Claude Code
+                executable is not found; nothing was started.
             ForkRefused: If the CLI refuses the fork point ("Resume rejected by
                 --resume-drops-turn:").
             claude_agent_sdk.ClaudeSDKError: If the CLI cannot be started or fails for any
@@ -618,8 +624,9 @@ class SdkRunner:
         """Return why calu cannot be sure of the sandbox right now; reads the settings files.
 
         Returns:
-            `calu.preflight.settings_file_sandbox_blockers` for this runner's configuration,
-            workspace and home directory: [] when nothing stands against running a command.
+            `calu.harness.adapters.claude.preflight.settings_file_sandbox_blockers` for this
+            runner's configuration, workspace and home directory: [] when nothing stands
+            against running a command.
         """
         return settings_file_sandbox_blockers(self.config, self.home, self.workspace)
 
@@ -711,7 +718,12 @@ class SdkRunner:
             )
 
     async def wait_ready(self) -> None:
-        """Return once the SDK client is connected and `send` may be called."""
+        """Return once the SDK client is connected and `send` may be called.
+
+        Unlike `Runner.wait_ready` promises, `session_id` may still be None then: Claude Code
+        reports the id only with the first turn. Until then the session uses the id it chose
+        or resumed.
+        """
         await self._ready.wait()
 
     async def send(self, text: str, priority: Priority, images: Sequence[ChatImage] = ()) -> None:
@@ -815,8 +827,9 @@ class SdkRunner:
         Claude Code answers with a fork of its own and calls the SubagentStop hook for it.
         That fork is no subagent of the session: its result is not reviewed and no client
         sees it as an agent. It is recognised by its last message, which is the answer. Any
-        other agent that was not started with the Agent tool and stopped while this question
-        was open is reviewed when the question ends, as it would have been at once otherwise.
+        other agent without an agent type that was not started with the Agent tool and stopped
+        while a side question was open is reviewed when none is open any more, as it would
+        have been at once otherwise.
 
         Args:
             question: The question.
@@ -1074,10 +1087,14 @@ class SdkRunner:
         Returns:
             The options for `ClaudeSDKClient`.
 
+        Raises:
+            calu.launch.LaunchError: With `run_as`, if calu's launcher or a Claude Code
+                executable is not found.
+
         Side effects: reads Claude Code's settings files. Sets `_launch_mode` from
-        `calu.preflight.launch_permission_mode` and `_expected_mode` from the launch mode or the
-        settings' mode. Resets `_chosen_mode`, `_switch_pending` and `_switched_to`, so each
-        start begins with fresh mode state (D250).
+        `calu.harness.adapters.claude.preflight.launch_permission_mode` and `_expected_mode`
+        from the launch mode or the settings' mode. Resets `_chosen_mode`, `_switch_pending`
+        and `_switched_to`, so each start begins with fresh mode state (D250).
         """
         self._launch_mode = launch_permission_mode(self.config, self.home, self.workspace)
         chosen = settings_permission_mode(self.config, self.home, self.workspace)
@@ -1100,8 +1117,9 @@ class SdkRunner:
             decides as well (agent/records/PLAN.md D5, D21); where there is no auto mode to defer
             to, PASS becomes "allow". With `claude.require_auto_mode` it becomes "ask", so that a
             human decides in the classifier's place. ALLOW answers "allow". One case overrides
-            both PASS and ALLOW. A shell command is answered "ask" while a
-            settings file holds a sandbox entry beyond calu's configuration. `_sandbox_blockers`
+            both PASS and ALLOW. With `claude.sandbox.fail_if_unavailable`, a shell command
+            (Bash, Monitor) is answered "ask" while a settings file holds a sandbox entry
+            beyond calu's configuration. `_sandbox_blockers`
             reads the files again for every command. A human then decides whether the command
             runs.
 
@@ -1224,8 +1242,10 @@ class SdkRunner:
 
             Claude waits while this runs, so the review may measure the write set, ask a checker
             and even wait for a human; the matcher therefore gets `REVIEW_HOOK_TIMEOUT_S`. A
-            note is sent as a priority "next" message, as for the subagent review. The call is a
-            no-op when the snapshot is off, so no configuration is needed here.
+            note is sent as a priority "next" message, as for the subagent review. The gate
+            decides by its own configuration what there is to do, so none is needed here: it
+            measures the write set only with the snapshot on, and applies the honesty state and
+            starts the check of the changed files also without it.
 
             Args:
                 input_data: Hook input (`tool_name`, `tool_input`, `cwd`).
@@ -1281,8 +1301,11 @@ class SdkRunner:
             """SubagentStop hook: review the final result of a subagent that stopped.
 
             That is a background subagent that the Agent tool started, or a subagent started
-            another way (a Workflow script's `agent()`), which counts as background. A stop
-            during a side question is queued and reviewed when `side_question` has its answer.
+            another way (a Workflow script's `agent()`), which counts as background. While
+            a side question is open, the stop of an agent that the Agent tool did not start and
+            that has no agent type is queued, because it may be the fork that answers the
+            question; `_settle_side_stops` then drops it or has it reviewed. Every other stop is
+            handled at once.
             The agent that writes the summary of a compaction is no subagent: its stop is
             counted and not reviewed.
 
@@ -1511,7 +1534,7 @@ class SdkRunner:
         )
 
     async def send_note(self, text: str) -> None:
-        """Write a message of calu itself to Claude's input (see `ClaudeRunner.send_note`).
+        """Write a message of calu itself to Claude's input (see `Runner.send_note`).
 
         Precondition: `wait_ready` has returned and `run` is still active.
 

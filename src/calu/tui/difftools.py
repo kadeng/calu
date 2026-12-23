@@ -109,7 +109,8 @@ def diff_rows(
         context: Unchanged lines kept around each change; the rest becomes one "gap" row.
 
     Returns:
-        The rows in reading order; an empty list if the two texts are equal.
+        The rows in reading order; an empty list if the two texts have the same lines (line
+        endings and a final newline are not compared).
     """
     old, new = before.splitlines(), after.splitlines()
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
@@ -210,7 +211,8 @@ def unified_text(path: str, before: str, after: str) -> str:
         after: The new content.
 
     Returns:
-        The unified diff with `a/<path>` and `b/<path>` headers; "" if nothing changed.
+        The unified diff with `a/<path>` and `b/<path>` headers; "" if the two texts
+        have the same lines (line endings and a final newline are not compared).
     """
     return "\n".join(
         difflib.unified_diff(
@@ -238,7 +240,9 @@ def marked_rows(
         (`text` is the whole header), " " for an unchanged line, "-" for a removed and "+"
         for an added one. Where a stretch of removed lines is followed by as many added
         lines, the lines are compared in pairs and `spans` holds the `(start, end)` offsets
-        of the words only that line has (`word_spans`); otherwise `spans` is empty.
+        of the words only that line has (`word_spans`); otherwise `spans` is empty. The list
+        is empty if the two texts have the same lines (line endings and a final newline are
+        not compared).
     """
     body = list(
         difflib.unified_diff(

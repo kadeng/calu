@@ -60,8 +60,7 @@ LOST_REFUSED = "refused"
 
 LOST_CLOSED = "closed"
 """`cause` of `ide.link lost`: connections were made but the session closed each of them
-(more than `MAX_RECONNECTS` in a row without a new event), or the reconnect time ran out
-right after such a close."""
+(more than `MAX_RECONNECTS` in a row without a new event)."""
 
 
 @dataclass(frozen=True)
@@ -118,7 +117,10 @@ class SessionLink:
         )
 
     async def run(self, after_seq: int = 0) -> None:
-        """Connect, forward the session's events and reconnect until `stop` or the loss.
+        """Connect, forward the session's events and reconnect until `stop`.
+
+        Returns early only if the first connection failed. After a later loss it stops
+        reconnecting, but goes on delivering the queued notifications until `stop`.
 
         Side effects: sets `started` and, at the end, `ended`; sends `session.event` and
         `ide.link` notifications once `release` was called. Never raises for a connection

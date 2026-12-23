@@ -686,6 +686,9 @@ async def _check_found(session: Session, step: Step, change: FoundChange) -> Non
         UNKNOWN,      all                 the main agent ("the cause is not known")
         OPEN_EDIT
 
+    "all" leaves out the honesty checker with `honesty.judging` "units", where the
+    background review judges the file, and with `honesty.mode` "off" (`_check_written`).
+
     With `EDITS` the checkers of edits judged each edit call when it was made. The
     honesty checker still judges the file as a whole where it did so before: with
     `honesty.mode` on, `honesty.judging` "edits" and `changes.check_edits` "before". So
@@ -773,7 +776,7 @@ async def _tell_late(session: Session) -> None:
     both ended, in whichever order. The narration of a turn's last words is such a task
     and usually ends after the turn.
 
-    It sends the notes as one message of calu's own (`ClaudeRunner.send_note`), which
+    It sends the notes as one message of calu's own (`Runner.send_note`), which
     starts a turn. The message says that it is not from the user, and the runner
     reports it with `NOT_FROM_USER`, so no checker takes it for the user's words.
 

@@ -477,11 +477,12 @@ class ArcLink:
         """Carry out the `/arc` lines in a text of the main agent.
 
         A line that posts is checked (the module docstring) and stored under the agent's
-        own member. An answer (`who`, `list`) and every refusal wait as a note for the
-        agent (`take`); nothing is cut or changed.
+        own member. An answer (`who`, `info`, `info set`, `list`), a history and every
+        refusal wait for the agent's next note (`take`); no line is cut or changed.
 
-        Side effects: inserts messages; adds notes. Never raises: a failure of the store
-        becomes a note that the line was not posted.
+        Side effects: inserts messages; `info set` replaces the agent's own information in
+        the store; adds notes and queues histories. Never raises: a failure of the store
+        becomes a note that the line was not carried out.
 
         Args:
             text: The agent's text.
@@ -758,7 +759,8 @@ class ArcLink:
         """Join this session's forked conversation into the channels of its origin.
 
         Side effects: as `calu.arc.store.copy_for_fork`; reads the channels again. Never
-        raises: a failure is logged, and the fork is in no channel then.
+        raises: a failure is logged, and the fork is then only in the channels it joined
+        before the failure.
 
         Args:
             origin: Claude's session id of the conversation that was forked.

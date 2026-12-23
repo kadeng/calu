@@ -2,14 +2,20 @@
 
 See agent/records/PLAN.md §5.
 
-`calu run` issues one token per session, prints it once on the terminal and stores only its
-SHA-256 in the database (`client_tokens`). A client sends the token in `initialize`; the session
-process hashes it and compares the hash in constant time. The token itself is never stored, so a
-leaked database does not give access to a running session.
+`calu run` issues one token per session that serves clients and prints it once on the terminal.
+A session of `calu serve` does not print its token but hands it to the server. `calu token`
+creates further tokens for a session (`calu.herd.mint_token`). The database holds only the
+SHA-256 of each (`client_tokens`), so a leaked database does not give access to a running session.
+
+A client sends the token in `initialize`. The session process hashes it and asks the database
+whether the hash is valid. It also knows the hash of its own token and compares it in constant
+time, so that this token still works while the database gives no answer
+(`calu.protocol.server.SessionServer.authenticate`). The tokens for the relay of `calu serve`
+(`calu.servers`) are made and hashed with the same functions.
 
 This is the local case: the WebSocket listens on 127.0.0.1 by default, and remote access goes
-through an SSH tunnel or a TLS proxy. How clients authenticate when the endpoint is reachable
-from other machines is still open (agent/records/PLAN.md Q4).
+through an SSH tunnel or a TLS proxy, with the same tokens. calu itself carries no TLS
+(agent/records/PLAN.md D30, Q4).
 """
 
 import hashlib

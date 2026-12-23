@@ -745,9 +745,9 @@ async def _counting(
 ) -> tuple[Places, Places, list[str] | None]:
     """Find the places of two views that count as uses of a unit.
 
-    A unit that only one of the views has is new or was removed. The review looks up its
-    users for that reason alone (`UnitLedger.to_follow`), with the filters of
-    `_enforced`. Here only the places that surely use it count. A new field `path`
+    A unit that only one of the views has is new or was removed. Its users are looked up for
+    that reason alone, by `_came_and_went`, or by the review (`UnitLedger.to_follow`) where
+    that function has no answer. Here only the places that surely use it count. A new field `path`
     otherwise sent every unit to review that reads `path` on an object codalu does not
     know the class of.
 
@@ -863,7 +863,7 @@ async def _name_changes(
     The users of a new and of a removed unit come from the same two views (`_came_and_went`).
 
     An undecided place counts as a use, except for a unit that only one of the views has
-    (`_counting`): the review looks up the users of a new and of a removed unit anyway.
+    (`_counting`): the users of a new and of a removed unit are looked up anyway.
 
     A file of the review can hold such code without having changed the name itself: it
     is in the review for another edit, and its unit that uses the name has the text it
@@ -875,7 +875,9 @@ async def _name_changes(
     mean another unit.
 
     Side effects: those of `_ledger` and `ViewLedger.present`; for a coverage gap those
-    of `_searched`, while the ledger's lock is held; a failure of codalu is noted
+    of `_searched`, while the ledger's lock is held; reads files; for each removed unit with
+    places codalu cannot decide, the model calls of `_sort_undecided`, made after the lock is
+    released (none with `honesty.dependents_judge` off); a failure of codalu is noted
     (`_failed`). In "enforce" mode one line of the debug log at level INFO says how many
     such names were found, for how many files the lookup failed, and the time.
 
@@ -981,7 +983,8 @@ async def _judged_here(session: Session, checkout: Checkout) -> list[str]:
         checkout: The checkout.
 
     Returns:
-        The files that were edited or reviewed, relative to the checkout's root, sorted.
+        The files with an entry in `HonestyState.settled` (planned for a review, edited, or
+        changed by a move of HEAD), relative to the checkout's root, sorted.
     """
     state = await anyio.to_thread.run_sync(partial(honesty_states._state_of, session), checkout)
     return sorted(dependents._checkout_path(session, key)[1] for key in list(state.settled))
@@ -1649,8 +1652,8 @@ async def _uses(
 ) -> dict[tuple[str, str], UnitUses]:
     """Ask codalu what each unit to judge calls or reads, for the unit's review task.
 
-    The question is put to a view with the text the review read of each planned file, as
-    `_outlines` does, so the names of the plan are the names of that view.
+    The question is put to a view with the text the review read of each planned file.
+    `_outlines` outlines the same texts, so the names of the plan are the names of that view.
 
     Side effects: those of `_ledger` and `ViewLedger.present`; a failure is noted
     (`_failed`) and costs the units of that checkout this part of their tasks. Writes one

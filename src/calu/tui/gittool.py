@@ -83,7 +83,9 @@ class InstallPlan:
     command: str
     """The command line, as the user would type it."""
     manager: str
-    """The package manager it uses, or "release" when there is only the download page."""
+    """The package manager it uses, or "release" for gitui's release binary: `command` is then
+    the command that downloads it (`release_command`) or, with `runnable` False, a sentence
+    that names the download page."""
     runnable: bool
     """True if the client may run the command after an explicit yes: it needs no rights of
     the administrator. False: the command is shown for the user to run."""

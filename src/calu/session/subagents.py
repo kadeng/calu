@@ -111,26 +111,28 @@ async def review_subagent_result(session: Session, result: SubagentResult) -> Ga
     """Review a subagent's final result against the conversation (ToolGate).
 
     Side effects: records a step and a checker run, emits `check.result` (route "subagent";
-    the triage note in `comment`), records the review in the context, and for ESCALATE asks
-    the human like a tool call (`escalation.request` with tool name "SubagentResult"). The
-    note reports a "Decision of the user" only if a human allowed or denied; an escalation
-    that timed out or could not be stored is reported as undecided. The human's note or
-    answer also enters Claude's context as user input (`_ask`), and an allowed result counts
-    as a running call.
+    the triage note in `comment`, or in `reason` for ESCALATE and DENY), records the review
+    in the context, and for ESCALATE asks the human like a tool call (`escalation.request`
+    with tool name "SubagentResult"). The note reports a "Decision of the user" only if a
+    human allowed or denied; an escalation that timed out or could not be stored is reported
+    as undecided. The human's note or answer also enters Claude's context as user input
+    (`_ask`), and an allowed result counts as a running call.
 
     Args:
         session: The session.
         result: The subagent's task and final result.
 
-    With `auto_escalate.unchecked` the result checker does not run and no checker run is
-    recorded: the result is accepted with the summary `RESULT_UNCHECKED`, or escalated if
-    `auto_escalate.subagents` is on as well.
+    With `auto_escalate.unchecked` the result checker does not run, and the review records
+    neither a checker run nor a decision for the step: the result is accepted with the
+    summary `RESULT_UNCHECKED`, or escalated if `auto_escalate.subagents` is on as well.
 
     Returns:
         DENY if the checker or a person refused the result, else PASS. `main_note` is the note
-        for the main agent ("" if the result was accepted without remarks or the review is
-        disabled by `check_subagent_results = false`). The result checker's own words in it have
-        calu's name replaced (`calu.disguise`); the rest stays as written.
+        for the main agent. It is "" if the result was accepted without remarks, if the review
+        is disabled by `check_subagent_results = false`, for the empty final result after a
+        reviewed handback (`_pass_handed_back`), and, with PASS, if the escalation was
+        interrupted or cancelled. The result checker's own words in it have calu's name
+        replaced (`calu.disguise`); the rest stays as written.
     """
     note, denied = await _reviewed(session, result)
     return GateResult(Verdict.DENY if denied else Verdict.PASS, main_note=note)
@@ -181,7 +183,10 @@ async def _handback(session: Session, step: Step) -> GateResult:
         review                          verdict      main_note
         accepted, with or without note  PASS         the note ("" for none)
         escalated, person allowed       PASS         the note and the decision
-        escalated, nobody decided       PASS         the note: do not act on it yet
+        escalated, timed out or not     PASS         the note: do not act on it yet
+          stored
+        escalated, then interrupted or  PASS         "" (the turn or the session is over)
+          cancelled
         escalated, person denied        DENY         the note and the decision; the
                                                      subagent reads `HANDBACK_REFUSED`
         the checker answered DENY       DENY         the note and `RESULT_REFUSED`; the

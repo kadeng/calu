@@ -86,11 +86,11 @@ Example script (JSON): {"turns": [[{"text": "Hi"}, {"tool": "Bash", "input": {"c
 
 `FakeScript.permission_mode` is the mode the runner starts in (default "auto", reported as a
 `permission_mode.changed` event when `run` starts, as the real runner reports the init message);
-`set_permission_mode` changes it and reports it the same way, also during a turn, and every
+`set_mode` changes it and reports it the same way, also during a turn, and every
 scripted tool call records the mode it ran in (`tool_modes`). The hook's answer depends on
 the mode at the moment it goes out, as with the SDK runner (`hook_answers`; D250): in auto mode a
 PASS gets no decision and the scripted classifier approves the step; in another mode a PASS
-runs on the checkers' word. `permission_mode_error` makes the next `set_permission_mode` fail
+runs on the checkers' word. `permission_mode_error` makes the next `set_mode` fail
 as a refused mode would.
 
 Messages sent with priority "next" during a turn are taken in after the current action (a
@@ -284,8 +284,9 @@ class FakeRunner:
         """How often `set_model` was called."""
         self._rate_limits: dict[str, RateLimit] = {}
         self.transcript_uuids = False
-        """If True, every user message and every text of the main agent carries a transcript
-        uuid, as with the real runner, so that the session records fork points (D36)."""
+        """If True, every message that starts a turn and every text of the main agent carries a
+        transcript uuid, as with the real runner, so that the session records fork points
+        (D36). A message taken in during a turn carries none."""
         self._tasks: TaskGroup | None = None
         self._asks: set[anyio.CancelScope] = set()
         """The scopes of the tool calls that wait for a human; an interrupt cancels them."""
@@ -294,9 +295,9 @@ class FakeRunner:
         self._mode: str | None = script.permission_mode
         """The main agent's execution/permission mode (`Runner.mode`)."""
         self.mode_changes: list[str] = []
-        """Every mode `set_permission_mode` was called with, in order, for tests."""
+        """Every mode `set_mode` switched to, in order, for tests; a call that fails adds none."""
         self.permission_mode_error: str | None = None
-        """If set, the next `set_permission_mode` fails with this message and changes nothing."""
+        """If set, the next `set_mode` fails with this message and changes nothing."""
         self.tool_modes: list[tuple[str, str | None]] = []
         """(tool name, permission mode) of every scripted tool call, at its check."""
         self.hook_answers: list[tuple[str, str | None]] = []
@@ -332,7 +333,7 @@ class FakeRunner:
                 becomes `self.session_id` unless this is a plain resume.
 
         Raises:
-            ValueError: If the script contains an unknown action.
+            ExceptionGroup: With a ValueError in it, if the script contains an unknown action.
         """
         self.fork = fork
         if resume_id:
@@ -605,6 +606,7 @@ class FakeRunner:
 
         Raises:
             ValueError: If the turn contains an unknown action.
+            ExceptionGroup: With that ValueError in it, if the action is inside a "parallel".
         """
         actions = next(self._turns, None)
         if actions is None:
@@ -664,6 +666,7 @@ class FakeRunner:
 
         Raises:
             ValueError: If an action is unknown.
+            ExceptionGroup: With that ValueError in it, if the action is inside a "parallel".
         """
         for action in actions:
             if self._interrupted:
@@ -688,7 +691,9 @@ class FakeRunner:
             sink: Receives the events.
 
         Raises:
-            ValueError: If the action has none of the known keys.
+            ValueError: If the action, or a nested one of a subagent, has none of the known
+                keys.
+            ExceptionGroup: With that ValueError in it, if the action is inside a "parallel".
         """
         if "thinking" in action:
             await self._thinking(action, agent, sink)

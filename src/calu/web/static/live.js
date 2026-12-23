@@ -151,8 +151,9 @@
     return place(row, agentId);
   }
 
-  // The part of a tool's input a person reads first: the command, the path or the pattern.
-  // Anything else is shown as JSON, shortened.
+  // The part of a tool's input a person reads first: the first field of MAIN_FIELD that holds
+  // a text (the command, the path, the pattern ...), cut at 500 characters. An input without
+  // such a field is given as JSON, cut at 300. Nothing in the text shows that it was cut.
   const MAIN_FIELD = ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"];
   function toolText(input) {
     const field = MAIN_FIELD.find((name) => typeof (input || {})[name] === "string");
@@ -244,6 +245,9 @@
     place(row, params.agent_id);
   }
 
+  // Sends one request to the session through calu web and returns whether it was sent. If the
+  // connection is not open, the page's note says so and the result is false. The session's
+  // answer arrives later, in onMessage, as "result" or "refused".
   function send(method, params) {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       say(`${method} was not sent: this page is not attached to the session`);
@@ -255,9 +259,6 @@
 
   // ------------------------------------------------------------------ code honesty
 
-  // The code honesty state is the session's, in memory: it arrives with the snapshot and with
-  // every `honesty.update`. Certifying HEAD, asking for a review and clearing a mark are
-  // requests to the session.
   // The honesty checker's result of one step (`check.result.honesty`, `honesty_escalation`):
   // one line per file under the step's check, tagged "honesty" and never with a decision
   // class, because the honesty checker approves or refuses nothing (agent/records/PLAN.md D224).
@@ -277,6 +278,10 @@
     }
   }
 
+  // Draws the code honesty card anew; without a state, or with the mode "off", there is none.
+  // The code honesty state is the session's, in memory: it arrives with the snapshot and with
+  // every `honesty.update`. Certifying HEAD, asking for a review and clearing a mark are
+  // requests to the session.
   function renderHonesty(info) {
     const box = el("marks");
     box.replaceChildren();
@@ -446,8 +451,9 @@
 
   // The user's own words in the note of `escalation.resolved`, which for a denied step is the
   // whole text Claude received: "The user denied this step." and, if the user wrote one,
-  // "Note from the user: <note>" (calu.escalations; calu.tui.model.own_words does the same).
-  // "" for a denial without a note; any other text unchanged.
+  // "Note from the user: <note>" (calu.escalations). "" for a denial without a note; any other
+  // text unchanged, apart from white space around it. calu.tui.model.own_words does the same
+  // and also takes the answer out of the text for an answered question, which this does not.
   function ownWords(note) {
     const text = note.trim();
     const denied = "The user denied this step.";
@@ -779,7 +785,9 @@
   function renderHistory(history) {
     const box = el("earlier");
     box.replaceChildren();
-    // A turn that has not ended is the one running now: the stream below shows it.
+    // Turns without an end are left out: the one running now, which the stream below shows,
+    // but also a turn whose session was cut off and one that a fork copied while it waited on
+    // a decision. This list does not show those two.
     const turns = ((history && history.turns) || []).filter((turn) => turn.ended_at);
     box.hidden = !turns.length;
     if (!turns.length) return;
@@ -830,6 +838,8 @@
   const heldLines = new Map();
   const answeredCalls = new Set();  // tool_use_id of every question answered while attached
 
+  // Shows one event of the session's protocol on the page: a line in the stream, or a change
+  // of a card, the agent list or the controls. An event this page does not know is ignored.
   function onEvent(method, params) {
     const agent = params.agent_id || null;
     switch (method) {
@@ -918,7 +928,7 @@
         for (const [id, words] of activity) if (words.startsWith("held")) activity.set(id, "working");
         if (entry && (entry.request.questions || []).length && params.decision !== "cancelled") {
           // An answered question travels as a refusal of the call (D35): it is shown as the
-          // answer it is, and the call's "failed" result that follows is left out.
+          // answer it is, and the call's result that follows is shown without the mark "failed".
           answeredCalls.add(entry.request.tool_use_id);
           line("check", "the question was answered; the agent receives the answer as the result of its call", "",
                { className: "decision allow", text: "answered" }, about);
@@ -1006,6 +1016,8 @@
     showUnseen();
   }
 
+  // Shows the result of a request this page sent. Only the methods named here show anything;
+  // the effect of the others arrives as events.
   function onResult(method, result) {
     if (method === "session.history") renderHistory(result);
     else if (method === "honesty.review") {
@@ -1025,6 +1037,13 @@
     else if (method === "side.ask") sideAnswered(result.answer || "");
   }
 
+  // Handles one WebSocket message of calu web, by its `type`:
+  //   snapshot  the session's state after attaching: the page is emptied and filled from it
+  //   event     onEvent
+  //   result    onResult
+  //   refused   a request failed: shown where it was asked, else in the page's note; refusals
+  //             of usage.get and session.history, which the page sends by itself, are dropped
+  //   closed    the relay ended with an explanation: shown, and the page does not reconnect
   function onMessage(message) {
     const data = JSON.parse(message.data);
     if (data.type === "snapshot") {
@@ -1336,6 +1355,8 @@
       box.appendChild(remove);
     });
   }
+  // Adds image files to the next message. Files of another type, files above MAX_IMAGE_BYTES
+  // and files beyond MAX_IMAGES are left out; the form shows the reason for the last of them.
   function attachFiles(files) {
     problem("");
     let pending = chosenImages.length;
@@ -1359,6 +1380,10 @@
     if (files.length) { event.preventDefault(); attachFiles(files); }
   });
 
+  // Sends the form's text and images to the chosen agent (`chat.send`) with the delivery
+  // "queued" or "inject", and empties the form once the request is sent. If there is no text,
+  // if images are to go to a subagent, or if the page is not attached, it sends nothing, keeps
+  // the form's content and shows the reason.
   const message = (delivery) => {
     const text = el("text").value.trim();
     if (!text) { problem(chosenImages.length ? "Write a line with the image: a message needs text." : "Write a message first."); return; }

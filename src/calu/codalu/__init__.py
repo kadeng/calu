@@ -14,6 +14,10 @@ The modules, from the process outwards:
   a worker that failed and never passes a failure off as an answer.
 - `views`: the two states of a checkout a session compares, the one judged last and the
   present one.
+- `lookups`: single questions about a view or a text, answered in calu's terms.
+- `edits`: what an edit does to the units of its file.
+- `moves`: what differs between two views, and which units only moved.
+- `sweep`: a model call that sorts the places codalu could not decide.
 
 A failure of codalu is never an empty answer. A request that got no reply raises
 `CodaluLost`, and a request the worker refused raises `CodaluRefused`. The caller then

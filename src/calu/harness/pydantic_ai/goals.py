@@ -14,8 +14,9 @@ which the provider has the conversation in its cache. It is told to count only w
 conversation shows.
 
 A goal pauses until the user's next message when the user interrupts, when a turn or the check
-fails, when it gets nowhere (`Goal.stuck`), and when the check finds that the work waits for a
-decision of the user: an agent that is told to go on then may do what the user has not allowed.
+fails, when it gets nowhere (`Goal.stuck`), when the session is started again, and when the check
+finds that the work waits for a decision of the user: an agent that is told to go on then may do
+what the user has not allowed.
 
 This module has the texts and the rules; `CodingAgent` runs the turns and stores the goal.
 """

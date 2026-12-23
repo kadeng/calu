@@ -99,6 +99,9 @@ def ignored_named(command: str, cwd: Path, rules: Rules, roots: Collection[Path]
     Returns:
         The absolute paths, in the order of the command. A file outside `roots`, one that git
         lists, and one where git could not be asked are left out.
+
+    Raises:
+        UnicodeEncodeError: If the command holds a lone surrogate, which has no UTF-8 encoding.
     """
     found: list[Path] = []
     for link in command_files(command, cwd, rules):
