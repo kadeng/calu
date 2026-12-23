@@ -349,7 +349,8 @@ function commit(key: string, value: unknown): void {
 
 /**
  * Remove the stored value of a setting ("Reset to default"): show the row as unmodified at
- * once and send `unset`. The host answers `saved` and then fresh `data` with the value in effect.
+ * once, remove the errors at the row and its card, and send `unset`. The host answers `saved`
+ * and then fresh `data` with the value in effect.
  *
  * @param key The setting.
  * @returns Nothing.
@@ -357,6 +358,8 @@ function commit(key: string, value: unknown): void {
 function unset(key: string): void {
   const view = views.get(key);
   if (!data || !view) return;
+  const card = CARD_KEYS[key];
+  if (card) ui.cards.errors[card] = '';
   const row = settingRows().find((candidate) => candidate.key === key);
   const fallback = data.project === null && row && row.default_value !== undefined ? row.default_value : view.value;
   pending.begin(key, { value: view.value, isSet: view.modified }, { value: fallback, isSet: false });
@@ -368,7 +371,7 @@ function unset(key: string): void {
   }
   applyRowState(key, { value: fallback, isSet: false });
   post({ type: 'unset', key, project: data.project });
-  if (CARD_KEYS[key]) renderCards();
+  if (card) renderCards();
   renderStatus();
 }
 
@@ -387,7 +390,8 @@ function reloadSoon(): void {
  * Load another scope.
  *
  * @param project The project, or `null` for the global scope.
- * @returns Nothing. Open edits are forgotten: their answers belong to the old scope.
+ * @returns Nothing. Open edits are forgotten: their answers belong to the old scope. So are the
+ *   refused texts and the errors at the rows and cards.
  */
 function switchScope(project: string | null): void {
   ui.project = project;
@@ -395,6 +399,13 @@ function switchScope(project: string | null): void {
   attempted.clear();
   savedKeys.clear();
   failedKeys.clear();
+  for (const handle of rows.values()) {
+    if (handle.holdsRefused) handle.control.write(handle.synced);
+    handle.holdsRefused = false;
+    setRowError(handle, '');
+  }
+  ui.cards.errors = {};
+  renderCards();
   loading = true;
   loadError = '';
   post({ type: 'load', project });

@@ -26,6 +26,7 @@ import {
 } from '../../src/shared/honestyGraphModel';
 import { parseWebviewMessage } from '../../src/shared/messages';
 import { splitLine } from '../../src/shared/sourceRefs';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /** A node of `honesty.graph` as the session sends it. */
 function raw(id: string, state: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -314,5 +315,31 @@ describe('GraphRefresh', () => {
     refresh.want();
     vi.advanceTimersByTime(REFRESH_DEBOUNCE_MS);
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe.skipIf(!BROWSER)('a group of collapsed callers', () => {
+  it.each([
+    ['related', 'the callers of a changed unit', 'changed', ['related']],
+    ['caller', 'the callers of a dishonest unit', 'dishonest', ['caller']],
+    // One of them uses a dishonest unit: the group does not hide that.
+    ['caller', 'callers in both states', 'changed', ['related', 'caller']],
+  ])('is drawn as "%s" for %s', { timeout: PAGE_TIMEOUT }, async (expected, _what, targetState, states) => {
+    const callers = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, name: `c${i}`, state: states[i % states.length] }));
+    const graph = {
+      mode: 'track',
+      nodes: [{ id: 'unit', name: 'unit', state: targetState }, ...callers],
+      edges: callers.map((c) => ({ source: c.id, target: 'unit' })),
+    };
+    const seen = await inPage(
+      `const { HonestyGraphView } = await import('./webview/honestyGraph');
+      const root = document.getElementById('app');
+      const view = new HonestyGraphView(root, () => {});
+      view.update({ visible: true, attached: true, sessionId: 'S', honesty: { mode: 'track' }, steps: 0 });
+      view.receive({ type: 'honestyGraph', sessionId: 'S', graph: input });
+      return [...root.querySelectorAll('.hg-node.group')].map((node) => [node.dataset.state, node.classList.contains(node.dataset.state)]);`,
+      graph,
+    );
+    expect(seen).toEqual([[expected, true]]);
   });
 });

@@ -51,9 +51,13 @@ input.placeholder = 'type a message, or /help';
 input.setAttribute('aria-label', 'Message or command');
 const answer = node('div', 'arc-answer');
 answer.setAttribute('role', 'status');
+// Shown while ARC is switched off, beside the answer: some commands work then too.
+const switchedOff = node('div', 'arc-answer error', 'ARC is switched off (the setting arc.enabled): channels can be read, not written.');
+switchedOff.setAttribute('role', 'status');
+switchedOff.hidden = true;
 const members = node('aside', 'arc-members');
 form.append(input);
-chat.append(messages, form, answer);
+chat.append(messages, form, answer, switchedOff);
 body.append(channels, chat, members);
 app.append(head, body);
 
@@ -69,7 +73,8 @@ function say(text: string, error: boolean): void {
 }
 
 /**
- * Draw a snapshot into the view and keep it: the next typed line goes to its channel.
+ * Draw a snapshot into the view and keep it: the next typed line goes to its channel. The answer
+ * to the last line stays.
  *
  * @param view The snapshot.
  */
@@ -78,7 +83,7 @@ function draw(view: ArcSnapshot): void {
   head.replaceChildren(node('strong', '', view.channel ?? 'ARC'));
   if (view.topic) head.append(node('span', 'topic', ` ${view.topic}`));
   if (!view.channel) head.append(node('span', 'topic', ' no channel yet: /join #name opens one'));
-  if (!view.enabled) say('ARC is switched off (the setting arc.enabled): channels can be read, not written.', true);
+  switchedOff.hidden = view.enabled;
 
   channels.replaceChildren();
   for (const row of view.channels) {

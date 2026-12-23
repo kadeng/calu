@@ -135,6 +135,35 @@ export function ruleToSend(
   return draft.ruleOn && text ? { text, duration: draft.ruleFor, scope: draft.ruleScope } : undefined;
 }
 
+/** The files a message's texts were looked up as when it was rendered. */
+interface FileLinks {
+  /** The index `found` was last compared with. */
+  index: FileIndex;
+  /** Per looked up text the path of the known file, or `undefined`. */
+  found: Map<string, string | undefined>;
+}
+
+/** The file links of the messages rendered so far; an entry is replaced when one of them changes. */
+const fileLinks = new WeakMap<Item, FileLinks>();
+
+/**
+ * Return the file links of a message.
+ *
+ * @param item The message.
+ * @param index The files known now.
+ * @returns The same object as before while every text of the rendered message names the same
+ *   file as then; otherwise a new object without texts, which `build` fills.
+ */
+function linksOf(item: Item, index: FileIndex): FileLinks {
+  let links = fileLinks.get(item);
+  if (!links || (links.index !== index && [...links.found].some(([text, path]) => lookupFile(index, text)?.path !== path))) {
+    links = { index, found: new Map() };
+    fileLinks.set(item, links);
+  }
+  links.index = index;
+  return links;
+}
+
 /**
  * List what the look of an item depends on. Two calls that return identical entries (`===`)
  * mean the cached element can be reused.
@@ -142,7 +171,8 @@ export function ruleToSend(
  * @param item The item.
  * @param ctx The render context.
  * @returns The item itself, the tool or escalation it refers to, and the view-only flags that
- *   change its look (expanded, details open, attached).
+ *   change its look (expanded, details open, attached). For a message of the agent also an
+ *   object that changes when a file it names becomes known or ambiguous.
  */
 export function itemDeps(item: Item, ctx: Ctx): unknown[] {
   const expanded = ctx.expanded.has(String(item.id));
@@ -159,6 +189,8 @@ export function itemDeps(item: Item, ctx: Ctx): unknown[] {
       return [item, expanded, ctx.attached, ctx.view.turnBase];
     case 'relay':
       return [item, ctx.view.agents.find((a) => a.agent_id === item.to)];
+    case 'assistant':
+      return [item, expanded, linksOf(item, ctx.fileIndex())];
     default:
       return [item, expanded];
   }
@@ -192,7 +224,14 @@ function build(item: Item, ctx: Ctx): HTMLElement {
       return renderUser(item, ctx);
     case 'assistant': {
       const box = el('div', `item assistant${item.streaming ? ' streaming' : ''}${item.stored ? ' stored' : ''}`);
-      box.append(markdown(item.text, 'md', (text) => lookupFile(ctx.fileIndex(), text)));
+      const index = ctx.fileIndex();
+      const { found } = linksOf(item, index);
+      const resolve = (text: string): ReturnType<typeof lookupFile> => {
+        const file = lookupFile(index, text);
+        found.set(text, file?.path);
+        return file;
+      };
+      box.append(markdown(item.text, 'md', resolve));
       return box;
     }
     case 'thinking':

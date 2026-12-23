@@ -18,6 +18,7 @@ import {
   sideHistory,
   type ViewEvent,
 } from '../../src/shared/viewState';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /**
  * Shorthand for a reducer event.
@@ -484,5 +485,80 @@ describe('small helpers', () => {
       ev('ui.sideAnswer', { id: 2, error: 'failed' }),
     ]);
     expect(sideHistory(s)).toEqual([{ question: 'a?', answer: 'A' }]);
+  });
+});
+
+describe.skipIf(!BROWSER)('the keyboard focus on an escalation card', () => {
+  /** An attached session whose subagent `A1` waits with the steps "first", "second" and "third". */
+  const waiting = applyEvents(
+    { ...initialViewState(), bridge: { ...initialViewState().bridge, status: 'running' }, link: { ...initialViewState().link, status: 'attached' } },
+    [
+      ev('agents.update', { agents: [{ agent_id: 'A1', description: 'worker', background: true, status: 'running' }] }),
+      ev('assistant.text', { agent_id: null, text: 'Started.' }),
+      ...['first', 'second', 'third'].map((id) => request(id, { agent_id: 'A1' })),
+    ],
+  );
+  /** Loads the chat with the state; `focused` names the card that has the focus. */
+  const OPEN = `
+    await import('./webview/main');
+    send({ type: 'reset', state: input });
+    await frame();
+    const focused = () => document.activeElement?.dataset.esc ?? document.activeElement?.tagName;`;
+
+  it('goes to the step whose entry in the strip was clicked', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${OPEN}
+      const out = [focused()];
+      for (const key of ['first', 'second', 'third']) {
+        document.querySelector('[role="tab"][data-tab="main"]').click();
+        await frame();
+        document.querySelector('[data-action="jumpEsc"][data-key="' + key + '"]').click();
+        await frame();
+        out.push(focused());
+      }
+      return out;`,
+      waiting,
+    );
+    // The state asked for the newest step at the start.
+    expect(seen).toEqual(['third', 'first', 'second', 'third']);
+  });
+
+  it('goes to the clicked step also while the honesty graph is open', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${OPEN}
+      const out = [];
+      for (const key of ['first', 'second']) {
+        document.querySelector('[role="tab"][data-tab="main"]').click();
+        await frame();
+        const graph = () => document.querySelector('[data-testid="header-honesty-graph"]');
+        graph().click();
+        await frame();
+        const before = graph().getAttribute('aria-pressed');
+        document.querySelector('[data-action="jumpEsc"][data-key="' + key + '"]').click();
+        await frame();
+        out.push([before, graph().getAttribute('aria-pressed'), focused()]);
+      }
+      return out;`,
+      applyEvents(waiting, [ev('honesty.update', { mode: 'track', marks: [] })]),
+    );
+    expect(seen).toEqual([
+      ['true', 'false', 'first'],
+      ['true', 'false', 'second'],
+    ]);
+  });
+
+  it('goes to a new step after a click on an entry, and not to the clicked one again', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `${OPEN}
+      document.querySelector('[role="tab"][data-tab="main"]').click();
+      await frame();
+      document.querySelector('[data-action="jumpEsc"][data-key="first"]').click();
+      await frame();
+      send({ type: 'event', event: { method: 'escalation.request', params: { escalation_id: 'fourth', agent_id: 'A1', tool_name: 'Bash', tool_input: {}, reason: 'r' } } });
+      await frame();
+      return focused();`,
+      waiting,
+    );
+    expect(seen).toBe('fourth');
   });
 });

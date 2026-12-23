@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_LINE, memberDetail, messageParts, parseArcToHost, type ArcMessageRow } from '../../src/shared/arc';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 const at = '2026-12-04T10:02:00+00:00';
 const time = (): string => '10:02';
@@ -72,5 +73,25 @@ describe('memberDetail', () => {
     expect(memberDetail({ nick: 'b', kind: 'agent', state: 'idle', where: 'calu on box', wake: 'mention' })).toBe('calu on box · wake mention');
     expect(memberDetail({ nick: 'b', kind: 'agent', state: 'not running', where: '', wake: 'all' })).toBe('wake all');
     expect(memberDetail({ nick: 'k', kind: 'user', state: 'you', where: '', wake: 'off' })).toBe('');
+  });
+});
+
+describe.skipIf(!BROWSER)('the ARC view while ARC is switched off', () => {
+  it('keeps the answer to a line, and says that ARC is off until it is on again', { timeout: PAGE_TIMEOUT }, async () => {
+    const snapshot = { enabled: false, user: 'kim', channel: '#dev', topic: 'the build', channels: [], messages: [], members: [] };
+    const seen = await inPage(
+      `await import('./webview/arc/main');
+      const look = () => [...document.querySelectorAll('.arc-chat [role=status]')].filter((node) => !node.hidden).map((node) => node.textContent);
+      send({ type: 'snapshot', snapshot: input });
+      const off = look();
+      send({ type: 'answer', text: '#dev  2 members', error: false, toLine: true });
+      send({ type: 'snapshot', snapshot: input });
+      const answered = look();
+      send({ type: 'snapshot', snapshot: { ...input, enabled: true } });
+      return { off, answered, on: look() };`,
+      snapshot,
+    );
+    const notice = 'ARC is switched off (the setting arc.enabled): channels can be read, not written.';
+    expect(seen).toEqual({ off: ['', notice], answered: ['#dev  2 members', notice], on: ['#dev  2 members'] });
   });
 });

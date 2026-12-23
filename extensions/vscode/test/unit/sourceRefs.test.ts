@@ -1,6 +1,8 @@
 // Source references in chat text become links that open the file at a line.
 import { describe, expect, it } from 'vitest';
 import { fileUrlPath, findSourceRefs, sourceRefHref, splitLine } from '../../src/shared/sourceRefs';
+import { applyEvents, initialViewState } from '../../src/shared/viewState';
+import { BROWSER, PAGE_TIMEOUT, inPage } from './webviewPage';
 
 /** Return the references of a text as "path" or "path:line" strings. */
 function refs(text: string): string[] {
@@ -70,5 +72,80 @@ describe('a click on a source reference', () => {
     expect(linkMessage('hello_world.py:1293')).toEqual({ type: 'openLink', href: 'hello_world.py:1293' });
     expect(linkMessage('src/app.py#L12')).toEqual({ type: 'openLink', href: 'src/app.py#L12' });
     expect(linkMessage('vscode:extension/x')).toBeUndefined();
+  });
+});
+
+describe.skipIf(!BROWSER)('the files a rendered message names', () => {
+  it('leaves a file link to an unknown file as text, whatever its text names', { timeout: PAGE_TIMEOUT }, async () => {
+    const seen = await inPage(
+      `const { markdown } = await import('./webview/markdown');
+      const known = (text) => (text === 'a.py' ? { path: '/w/a.py' } : undefined);
+      return input.map((text) => {
+        const root = markdown(text, 'md', known);
+        return [...root.querySelectorAll('a, [title]')].map((node) => [node.tagName, node.dataset.path ?? node.getAttribute('href'), node.title, node.textContent]);
+      });`,
+      [
+        '[b.py](file:///w/sub/b.py)',
+        '[`b.py`](file:///w/sub/b.py#L3)',
+        // Another file of that name is known.
+        '[`a.py`](file:///w/sub/a.py)',
+        // Beside such a link, references still become links.
+        '[b.py](file:///w/sub/b.py), c.py and `a.py`',
+      ],
+    );
+    expect(seen).toEqual([
+      [['SPAN', null, '/w/sub/b.py', 'b.py']],
+      [['SPAN', null, '/w/sub/b.py:3', 'b.py']],
+      [['SPAN', null, '/w/sub/a.py', 'a.py']],
+      [
+        ['SPAN', null, '/w/sub/b.py', 'b.py'],
+        ['A', 'c.py', 'Open c.py', 'c.py'],
+        ['A', '/w/a.py', 'Open file', 'a.py'],
+      ],
+    ]);
+  });
+
+  it('links a file in a finished message once a tool call names it, and renders no other message again', { timeout: PAGE_TIMEOUT }, async () => {
+    const said = applyEvents(initialViewState(), [
+      { method: 'assistant.text', params: { agent_id: null, text: 'See `Makefile` and [m](file:///w/sub/m.txt).' } },
+      { method: 'turn.result', params: {} },
+      { method: 'assistant.text', params: { agent_id: null, text: 'Nothing to `link`.' } },
+      { method: 'turn.result', params: {} },
+    ]);
+    const read = (id: string, path: string) => ({ method: 'tool.files', params: { tool_use_id: id, agent_id: null, files: [{ raw: path, path }] } });
+    const first = applyEvents(said, [read('t1', '/w/Makefile')]);
+    const seen = await inPage(
+      `const { itemDeps, renderItem } = await import('./webview/items');
+      const { buildFileIndex } = await import('./src/shared/chatModel');
+      const items = input[0].items.main.filter((item) => item.kind === 'assistant');
+      const kept = items.map(() => ({ deps: [], links: [] }));
+      return input.map((view) => {
+        const index = buildFileIndex(view.tools);
+        const ctx = { view, expanded: new Set(), fileIndex: () => index };
+        return items.map((item, i) => {
+          const deps = itemDeps(item, ctx);
+          const same = deps.length === kept[i].deps.length && deps.every((dep, n) => dep === kept[i].deps[n]);
+          if (!same) kept[i] = { deps, links: [...renderItem(item, ctx).querySelectorAll('a')].map((a) => a.dataset.path) };
+          return [same ? 'kept' : 'rendered', ...kept[i].links];
+        });
+      });`,
+      [
+        said,
+        said,
+        first,
+        applyEvents(first, [read('t2', '/w/other.txt')]),
+        applyEvents(first, [read('t2', '/w/sub/m.txt')]),
+        applyEvents(first, [read('t2', '/v/Makefile')]),
+      ],
+    );
+    expect(seen).toEqual([
+      [['rendered'], ['rendered']],
+      [['kept'], ['kept']],
+      [['rendered', '/w/Makefile'], ['kept']],
+      [['kept', '/w/Makefile'], ['kept']],
+      [['rendered', '/w/Makefile', '/w/sub/m.txt'], ['kept']],
+      // Two files of that name: the name is ambiguous again.
+      [['rendered'], ['kept']],
+    ]);
   });
 });

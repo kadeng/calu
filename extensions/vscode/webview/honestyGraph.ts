@@ -514,14 +514,16 @@ export class HonestyGraphView {
   /**
    * Build the SVG group of one node: the pulsing ring of a review, the pill (square corners
    * for a file or a group) on a background in the page's colour, the glyph of the state, the
-   * label and the count.
+   * label and the count. A group of collapsed callers has the state "related" if all of them
+   * have it, else "caller".
    *
    * @param placed The node with its place.
    * @returns A focusable `<g role="button">` with an `aria-label` that names the state.
    */
   private nodeElement(placed: PlacedNode): SVGGElement {
     const node = this.nodes.get(placed.id);
-    const state = node?.state ?? 'caller';
+    const related = placed.group?.members.every((id) => this.nodes.get(id)?.state === 'related') === true;
+    const state = node?.state ?? (related ? 'related' : 'caller');
     const target = placed.group ? this.nodes.get(placed.group.target) : undefined;
     const label = node
       ? nodeLabel(node)

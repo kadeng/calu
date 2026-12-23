@@ -253,8 +253,11 @@ let renderQueued = false;
 let attachments: OutgoingImage[] = [];
 /** Keys of the open escalations already announced to screen readers. */
 let announced = new Set<string>();
-/** True after a focus request of the state: the next render moves the focus to the new card. */
-let focusNewCard = false;
+/**
+ * The escalation card the next render moves the focus to: a key after a click on an entry of the
+ * strip, `true` (the last open card) after a focus request of the state, else `undefined`.
+ */
+let focusCard: string | true | undefined;
 /** The draft key the composer text currently belongs to. */
 let draftKey = '_';
 
@@ -1396,8 +1399,9 @@ function pruneItemCache(): void {
 }
 
 /**
- * After a focus request of the state (a new escalation): scroll its card into view and move
- * the keyboard focus to the card itself, so that Tab reaches Allow and Deny next.
+ * After a focus request of the state (a new escalation) or a click on an entry of the strip:
+ * scroll the card into view and move the keyboard focus to the card itself, so that Tab reaches
+ * Allow and Deny next. Does nothing if the clicked step is not open any more.
  *
  * The focus never goes to a button and never leaves a text field. A key pressed for a message
  * the user was about to type (Space, Enter) must not decide a step that appeared in that
@@ -1406,10 +1410,11 @@ function pruneItemCache(): void {
  * @returns Nothing.
  */
 function focusOpenCard(): void {
-  if (!focusNewCard) return;
-  focusNewCard = false;
-  const cards = list.querySelectorAll<HTMLElement>('.esc.open');
-  const card = cards[cards.length - 1];
+  const wanted = focusCard;
+  if (wanted === undefined) return;
+  focusCard = undefined;
+  const cards = [...list.querySelectorAll<HTMLElement>('.esc.open')];
+  const card = wanted === true ? cards.at(-1) : cards.find((c) => c.dataset.esc === wanted);
   if (!card) return;
   reveal(list, card);
   const active = document.activeElement;
@@ -2558,8 +2563,9 @@ function onClick(event: MouseEvent): void {
       jumpButton.hidden = true;
       return;
     case 'jumpEsc':
-      focusNewCard = true;
       if (data.tab) switchTab(data.tab);
+      // After the switch: with the honesty graph open, it renders the tab that is left first.
+      focusCard = data.key;
       requestAnimationFrame(() => reveal(list, list.querySelector(`[data-esc="${CSS.escape(data.key ?? '')}"]`), 'center'));
       render();
       return;
@@ -2865,7 +2871,7 @@ function syncUiWithState(): void {
  * Switch to the tab named by a new focus request of the state (an escalation arrived there).
  * Each request (`view.focus.seq`) is handled once, so the user can switch tabs afterwards.
  *
- * @returns Nothing. Side effect: may change `ui.tab`, `ui.focusSeq`, `focusNewCard`, and
+ * @returns Nothing. Side effect: may change `ui.tab`, `ui.focusSeq`, `focusCard`, and
  *   `ui.graph` with `stick` (an open honesty graph closes; the next render shows the chat).
  */
 function applyFocus(): void {
@@ -2878,7 +2884,7 @@ function applyFocus(): void {
     ui.graph = false;
     stick = chatScroll === 'bottom';
   }
-  focusNewCard = true;
+  focusCard = true;
 }
 
 /**
@@ -2907,7 +2913,7 @@ function onHostMessage(message: HostMessage): void {
       applyFocus();
       syncDraft();
       scheduleRender();
-      if (!wasAttached && isAttached(view) && document.hasFocus() && !focusNewCard) requestAnimationFrame(() => input.focus());
+      if (!wasAttached && isAttached(view) && document.hasFocus() && focusCard === undefined) requestAnimationFrame(() => input.focus());
       return;
     }
     case 'event':
