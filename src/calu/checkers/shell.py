@@ -35,6 +35,7 @@ import tree_sitter_bash
 from tree_sitter import Language, Node, Parser
 
 from calu import asuser
+from calu.checkers.search import _expand_braces
 from calu.disguise import COVER
 
 _PARSER = Parser(Language(tree_sitter_bash.language()))
@@ -1043,22 +1044,17 @@ def _search_filter(name: str, values: list[str]) -> str | None:
 
 
 def _alternatives(glob: str) -> list[str]:
-    """Expand the first innermost `{a,b}` of a glob.
+    """Expand every `{a,b}` of a glob, also several groups and nested ones.
 
     Args:
         glob: A file filter, e.g. "*.{ts,tsx}".
 
     Returns:
-        The alternatives, without braces and commas. What stands in further braces, and any
-        other brace or comma, becomes "*", so that they match too much rather than too little.
+        The alternatives, without braces and commas; ["*"] if there are more than
+        `calu.checkers.search.MAX_ALTERNATIVES`. A brace or comma outside a complete group
+        becomes "*", so that they match too much rather than too little.
     """
-    group = re.search(r"\{([^{}]*)\}", glob)
-    options = (
-        [glob[: group.start()] + option + glob[group.end() :] for option in group[1].split(",")]
-        if group
-        else [glob]
-    )
-    return [re.sub(r"\{.*\}|[{},]", "*", option) for option in options]
+    return [re.sub(r"[{},]", "*", option) for option in _expand_braces(glob)]
 
 
 def _any_case(glob: str) -> str:

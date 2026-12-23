@@ -35,6 +35,10 @@ TIME_LIMIT_S = 3.0
 """Longest a listing may take; a slower tree (a Windows drive under WSL, `/`) is reported as
 incomplete, which sends the step to the checker instead of stalling it (D168)."""
 
+MAX_ALTERNATIVES = 200
+"""Most alternatives the braces of one glob are expanded to; a glob with more matches every
+file, because each further group multiplies their number."""
+
 
 @dataclass
 class SearchedFiles:
@@ -64,8 +68,8 @@ def searched_files(
         directory: An absolute directory. A file lists itself, whatever the other arguments
             say: `rg x .env` reads it. Any other path lists nothing.
         glob: The search's file glob: a pattern for the base name, or for the path relative to
-            `directory` if it contains "/"; one level of braces is expanded (`*.{ts,tsx}`). A
-            negated glob ("!...") filters nothing.
+            `directory` if it contains "/"; braces are expanded (`*.{ts,tsx}`), more than
+            `MAX_ALTERNATIVES` of them to every file. A negated glob ("!...") filters nothing.
         git_ignore: Whether the search leaves out what git ignores.
         hidden: Whether the search reads files whose path has a part starting with ".".
 
@@ -234,19 +238,32 @@ def _git_files(directory: Path, deadline: float | None = None) -> list[str] | No
 
 
 def _expand_braces(glob: str) -> list[str]:
-    """Expand one level of `{a,b}` in a glob.
+    """Expand every `{a,b}` in a glob, also several groups and nested ones.
 
     Args:
         glob: The glob, e.g. "*.{ts,tsx}".
 
     Returns:
-        The alternatives, e.g. ["*.ts", "*.tsx"]; the glob itself if it has no braces.
+        The distinct alternatives, e.g. ["*.ts", "*.tsx"]; the glob itself if it has no
+        braces, and ["*"] if there are more than `MAX_ALTERNATIVES`.
     """
-    match = re.search(r"\{([^{}]*)\}", glob)
-    if match is None:
-        return [glob]
-    head, tail = glob[: match.start()], glob[match.end() :]
-    return [head + option + tail for option in match.group(1).split(",")]
+    forms = [glob]
+    while True:
+        expanded: list[str] = []
+        for form in forms:
+            # The innermost group first: it holds no other group, so its commas are its own.
+            match = re.search(r"\{([^{}]*)\}", form)
+            if match is None:
+                expanded.append(form)
+                continue
+            head, tail = form[: match.start()], form[match.end() :]
+            expanded += [head + option + tail for option in match.group(1).split(",")]
+        expanded = list(dict.fromkeys(expanded))
+        if len(expanded) > MAX_ALTERNATIVES:
+            return ["*"]
+        if expanded == forms:
+            return forms
+        forms = expanded
 
 
 def _glob_matches(pattern: str, relative: str) -> bool:

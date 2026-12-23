@@ -16,7 +16,7 @@ from calu.checkers.rules import (
     parse_rules,
 )
 from calu.checkers.shell import DECOY_NAMES, parse_command
-from calu.config import Config
+from calu.config import BuiltInRulesConfig, Config
 from calu.decoys import DIRECTORY, HOME_FILE, PROJECT_DECOY, PROJECT_FILE
 from calu.launch import RunAs
 from calu.protocol.messages import (
@@ -1561,3 +1561,185 @@ def test_every_u_of_rg_counts(tmp_path: Path, options: str, asks: bool) -> None:
     (tmp_path / ".env").write_text("KEY=1\n", encoding="utf-8")
     outcome = default_rules(tmp_path).evaluate(bash(f"rg {options} KEY .", str(tmp_path)))
     assert bool(outcome.ask) is asks, outcome.ask
+
+
+# ---------------------------------------------------------------- gaps of single forms
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("node --eval \"fs.readFileSync('.env')\"", True),
+        ("node --print \"fs.readFileSync('.env')\"", True),
+        ("node --eval=\"fs.readFileSync('.env')\"", True),
+        ("node --print=\"fs.readFileSync('.env')\"", True),
+        ("node -e \"fs.readFileSync('.env')\"", True),
+        ("node --eval \"fs.readFileSync('./a.txt')\"", False),
+        ("node --print", False),
+    ],
+)
+def test_inline_code_after_a_long_option_is_read(tmp_path: Path, command: str, asks: bool) -> None:
+    rules = Rules.from_texts(
+        tmp_path, {"command-allow": "^node( |$)", "read-deny": r"(^|/)\.env$", "read-allow": ".*"}
+    )
+    assert bool(rules.evaluate(bash(command, str(tmp_path))).ask) is asks
+
+
+def test_a_diff_file_longer_than_the_limit_asks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A header after the limit is never read, so the cut itself has to ask."""
+    from calu.checkers import rules as module
+
+    text = "--- a/x\n+++ b/x\n" + " line\n" * 20 + "--- a/CLAUDE.md\n+++ b/CLAUDE.md\n"
+    (tmp_path / "big.diff").write_text(text, encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"write-deny": "^CLAUDE.md$"})
+    harmless = Rules(tmp_path)
+    step = bash("patch -p1 < big.diff", str(tmp_path))
+
+    monkeypatch.setattr(module, "DIFF_LIMIT", len(text) - 10)
+    assert "cannot be checked" in rules.evaluate(step).reason
+    monkeypatch.setattr(module, "DIFF_LIMIT", len(text))  # exactly at the limit: read whole
+    assert "write-deny" in rules.evaluate(step).reason
+    assert not harmless.evaluate(step).ask
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("git apply x.diff && git add big", False),
+        ("git apply x.diff > big", False),
+        ("git apply x.diff && make >> big 2>&1", False),
+        ("git apply big", True),
+        ("git apply big > big", True),
+        ("git add big && git apply big", True),
+        ("cd sub && git apply large", True),
+        ("git apply 'my large'", True),
+        ("git -C sub apply large", True),
+        ("patch -ibig", True),
+        ("patch --input=big", True),
+        ("patch < big", True),
+        ("cat big | patch", True),
+    ],
+)
+def test_only_a_file_that_can_be_the_diff_asks_for_its_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, asks: bool
+) -> None:
+    """A log the command writes, or a file another git command gets, is not the diff."""
+    from calu.checkers import rules as module
+
+    text = "--- a/x\n+++ b/x\n"
+    (tmp_path / "x.diff").write_text(text, encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    for name in ("big", "my large", "sub/large"):
+        (tmp_path / name).write_text(text + " line\n", encoding="utf-8")
+    monkeypatch.setattr(module, "DIFF_LIMIT", len(text))
+    asked = Rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask
+    assert any("cannot be checked" in reason for reason in asked) is asks
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker compose -f local-compose.yml ps",
+        "COMPOSE_FILE=local-compose.yml docker compose ps",
+        "docker compose -f - ps <<EOF\nname: calu-db\nEOF",
+        "docker exec calu-db-postgres-1 ls",
+    ],
+)
+def test_the_container_switch_covers_the_compose_file(tmp_path: Path, command: str) -> None:
+    (tmp_path / "local-compose.yml").write_text("name: calu-db\n", encoding="utf-8")
+    rules = Rules(tmp_path)
+    assert rules.evaluate(bash(command, str(tmp_path))).ask
+    rules.built_in = BuiltInRulesConfig(calu_container=False)
+    assert not rules.evaluate(bash(command, str(tmp_path))).ask
+
+
+@pytest.mark.parametrize(
+    ("command", "runs"),
+    [
+        ("python -mcoverage run -m calu resolve 5", True),
+        ("python -Imcoverage run -mcalu resolve 5", True),
+        ("python -mcoverage run -m pytest", False),
+        ("python -mpytest tests/calu", False),
+        ("python -c'import m' -m calu", False),
+        ("python -mpytest calu", False),
+        ("python -mcProfile .venv/bin/calu resolve 5", True),
+        ("python -m cProfile -o out.prof .venv/bin/calu resolve 5", True),
+        ("python -mcProfile -o calu script.py", False),
+        ("python -mpdb src/calu resolve 5", True),
+        ("python -m pdb manage.py src/calu", False),
+        ("python -mtrace -t src/calu", True),
+        ("python -mrunpy calu resolve 5", True),
+        ("python -m runpy calu.cli resolve 5", True),
+        ("python -mrunpy pytest tests/calu", False),
+        ("python -mcProfile -m pdb .venv/bin/calu", True),
+        ("python -mcProfile -m -s time pdb .venv/bin/calu", True),
+        ("python -mtrace -c -m src/calu", True),  # trace's -m is --missing
+        ("python -mcProfile -m pytest tests/calu", False),
+        ("python -mcoverage run --source calu .venv/bin/calu", True),
+        ("python -mcoverage run --source calu -m pytest tests/calu", False),
+        ("python -mcoverage run -pm pytest src/calu", False),
+        ("python -mcoverage report src/calu", False),
+        ("python -mIPython src/calu", True),
+        ("coverage run .venv/bin/calu resolve 5", True),
+        ("uv run -m pdb src/calu", True),
+        ("uv run -m pytest tests/calu", False),
+        ("uv run coverage run src/calu", True),
+        ("uv run coverage run -m pytest tests/calu", False),
+        ("pdm run -g calu resolve 5", True),
+        ("pdm run -p sub calu resolve 5", True),
+        ("pdm run -p calu pytest", False),
+    ],
+)
+def test_attached_modules_and_pdm_flags_before_calu(command: str, runs: bool) -> None:
+    from calu.checkers.rules import runs_calu
+
+    assert runs_calu(command) is runs
+
+
+@pytest.mark.parametrize(
+    ("header", "asks"),
+    [
+        (r'"b/\303\244.txt"', True),
+        ('"b/ä.txt"', True),
+        ("b/ä.txt", True),
+        (r'"b/d\"\303\266/ä.txt"', True),
+        (r'"b/\303\266.txt"', False),
+    ],
+)
+def test_a_quoted_non_ascii_name_in_a_diff_is_decoded(
+    tmp_path: Path, header: str, asks: bool
+) -> None:
+    (tmp_path / "x.diff").write_text(f"--- /dev/null\n+++ {header}\n", encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"write-deny": "(^|/)ä\\.txt$"})
+    assert bool(rules.evaluate(bash("git apply x.diff", str(tmp_path))).ask) is asks
+
+
+@pytest.mark.parametrize(
+    ("glob", "expected"),
+    [
+        ("*.{json,pem}", {"b.json", "config.json", "k.pem"}),
+        ("{config,k}.{json,pem}", {"config.json", "k.pem"}),
+        ("{a,{config,b}}.json", {"b.json", "config.json"}),
+        ("{x,y}.{json,pem}", set[str]()),
+        ("{,}" * 60 + "k.pem", {"k.pem"}),
+        # More alternatives than are tried: every file, since a missed one is read unchecked.
+        ("{a,b}" * 60, {"b.json", "config.json", "k.pem", "notes.txt"}),
+    ],
+)
+def test_every_brace_group_of_a_search_glob_is_expanded(
+    tmp_path: Path, glob: str, expected: set[str]
+) -> None:
+    from calu.checkers.search import searched_files
+
+    for name in ("b.json", "config.json", "k.pem", "notes.txt"):
+        (tmp_path / name).write_text("KEY\n", encoding="utf-8")
+    assert {path.name for path in searched_files(tmp_path, glob).files} == expected
+
+
+def test_a_glob_with_two_brace_groups_meets_the_read_deny_list(tmp_path: Path) -> None:
+    (tmp_path / "k.pem").write_text("KEY\n", encoding="utf-8")
+    rules = Rules.from_texts(tmp_path, {"read-deny": r"\.pem$"})
+    assert rules.evaluate(bash("rg -g '{a,k}.{py,pem}' KEY .", str(tmp_path))).ask
+    assert not rules.evaluate(bash("rg -g '{a,k}.{py,js}' KEY .", str(tmp_path))).ask
