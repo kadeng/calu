@@ -306,8 +306,9 @@ class DetailScreen(ClosesOnce[None]):
         a closed step, `n` returns and shows a message instead. Any other printable key (but
         space, which scrolls) returns to the session and is typed into the input, so a reply
         begun here is not lost. Every other key cancels a waiting first press too. A key that
-        came in one burst with the one that closed the screen is typed as well, and decides
-        nothing.
+        follows the second press at once takes the decision back
+        (`CaluApp.take_back_decision`). A key that came in one burst with the one that closed
+        the screen is typed as well, and decides nothing.
 
         Args:
             event: The key.
@@ -319,7 +320,7 @@ class DetailScreen(ClosesOnce[None]):
                 app.composer.insert(event.character)
         elif event.key in {"w", "escape", "q"}:
             event.stop()
-            if app.armed:
+            if app.take_back_decision(typed=False) or app.armed:
                 app.disarm()
                 self.redraw()
             else:
@@ -331,14 +332,16 @@ class DetailScreen(ClosesOnce[None]):
                 self.redraw()
         elif event.key == "n":
             event.stop()
+            app.take_back_decision(typed=False)
             self.dismiss()
             app.begin_note(self.escalation_id)
         elif event.is_printable and event.character and event.key != "space":
             event.stop()
+            app.take_back_decision(typed=True)
             app.disarm()
             self.dismiss()
             app.composer.focus()
             app.composer.insert(event.character)
-        elif app.armed:
+        elif app.take_back_decision(typed=False) or app.armed:
             app.disarm()
             self.redraw()

@@ -908,6 +908,21 @@ async def test_new_needs_no_conversation_and_says_why_nothing_started() -> None:
         assert "no session started: no `calu serve` answered" in run.app.message
 
 
+@pytest.mark.parametrize("line", ["/new", "/fork"])
+async def test_a_new_session_asks_before_it_ends_a_running_turn(line: str) -> None:
+    session = FakeSession()
+    access = FakeAdmin(session)
+    async with running("escalation", session=session, admin=access) as run:
+        await command(run, line)
+        assert isinstance(run.app.screen, ConfirmScreen)
+        await run.press("enter")
+        assert access.requests == [] and "no session started" in run.app.message
+        await command(run, line)
+        await run.press("y")
+        await run.pilot.pause()
+        assert len(access.requests) == 1 and run.app.switch_to == "started-1"
+
+
 async def test_without_the_credential_fork_names_the_command_instead() -> None:
     session = FakeSession()
     async with running(

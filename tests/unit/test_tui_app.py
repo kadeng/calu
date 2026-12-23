@@ -825,6 +825,7 @@ async def test_slash_commands_do_what_the_line_client_does() -> None:
         await run.press(*"shutdown", "enter")
         await run.pilot.pause()
         assert run.session.sent("shutdown") == [{}]
+        assert run.app.model.state == "stopped" and run.app.model.queue == []
 
 
 async def test_mode_switches_claude_codes_permission_mode_with_completion() -> None:
@@ -1148,6 +1149,23 @@ async def test_a_click_on_a_button_of_a_card_that_changed_does_nothing() -> None
         run.app.post_message(Picked("option", "e1:q1:2"))
         await run.pilot.pause()
         assert decision.picks[1] == {2}
+
+
+async def test_a_question_is_declined_by_the_second_click_only() -> None:
+    """ "decline" stands right beside "send", so one click must not drop the answers."""
+    async with running("question_multi", size=(120, 36)) as run:
+        await run.press("1")
+        run.clock.advance(0.6)
+        await click_button(run, "decline")
+        assert run.session.sent("escalation.decide") == []
+        assert "Click again to decline the question" in run.line("card")
+        await run.press("x")
+        assert run.composer == "x" and not run.app.armed, "a key forgets the click"
+        await run.press("backspace")
+        await click_button(run, "decline")
+        assert run.session.sent("escalation.decide") == []
+        await click_button(run, "decline: click again")
+        assert run.session.sent("escalation.decide")[0]["decision"] == "deny"
 
 
 async def test_send_clicked_twice_sends_without_a_choice_just_before() -> None:

@@ -58,7 +58,7 @@ from textual.geometry import Size
 from textual.widgets import Static
 
 from calu import asuser, herd
-from calu.acp.modes import LADDER, PERMISSION_NAMES
+from calu.acp.modes import LADDER, PERMISSION_NAMES, mode_of
 from calu.checkouts import WORKTREES, checkout_name
 from calu.controls import visible
 from calu.homes import tilde_path
@@ -143,9 +143,14 @@ CARD_SETTLE_S = 0.5
 `alt+a`, `alt+d`, a digit, Enter on a question) are ignored: a key aimed at the item that was
 there a moment ago must not reach the one that took its place."""
 
-HOLD_S = 0.15
-"""The second press of `a` or `d` is carried out this long after it. A third press of the
-same key within that time means the key is held down and repeats: nothing is decided."""
+HOLD_S = 0.3
+"""The second press of `a` or `d` is carried out this long after it, unless another key follows
+within that time. The same key again means that it is held down and repeats. Any other key means
+that the two letters begin a word ("aardvark"). In both cases nothing is decided."""
+
+ARM_S = 5.0
+"""The first press of a key that needs a second one is forgotten after this many seconds, at the
+next tick of the client's clock (`CaluApp._second`)."""
 
 REPEAT_QUIET_S = 0.5
 """After a held key was recognised, that letter is ignored until it has been quiet for this
@@ -313,6 +318,8 @@ class CaluApp(App[None]):
         (`_run_link`). None otherwise."""
         self._first_session_id: str | None = None
         """The session row id the client attached to first (`_run_link` compares it)."""
+        self._started_id: str | None = None
+        """The session row id that this client's last start answered with (`_restart`)."""
         self.environ: Mapping[str, str] = os.environ
         """The environment `f4` reads `CALU_GIT_TOOL` from."""
         self.which: gittool.Which = shutil.which
@@ -357,8 +364,10 @@ class CaluApp(App[None]):
         self.selected: str | None = None
         """The escalation the card shows; None shows the oldest open one."""
         self.armed = ""
-        """A value of `ARM_KEYS` (or "send") after the first press of a key that needs a
-        second one; "" otherwise."""
+        """A value of `ARM_KEYS` (or "send", "decline") after the first press of a key or the
+        first click that needs a second one; "" otherwise."""
+        self._armed_at = 0.0
+        """When that first press was made; it is forgotten after `ARM_S`."""
         self.armed_for: str | None = None
         """The escalation the first press was made for; the second one acts on no other."""
         self._confirmed: tuple[str, str] | None = None
@@ -478,15 +487,15 @@ class CaluApp(App[None]):
         A connection the session closed because this client's minted token belonged to the
         session row that ended (`ENDED_WITH_SESSION`: the session was stopped and started
         again, and runs a new row) is followed: when the client learned the new row's id
-        and can find sessions itself, it ends with that id in `switch_to`, and `calu attach`
-        attaches to it with a token of its own, as after `/switch`. Otherwise the client
-        stays detached and says why.
+        (from its own start or from a snapshot) and can find sessions itself, it ends with
+        that id in `switch_to`, and `calu attach` attaches to it with a token of its own, as
+        after `/switch`. Otherwise the client stays detached and says why.
         """
         await self.link.run()
         if self.link.error is not None:
             self.exit()
             return
-        now = self.model.calu_session_id
+        now = self._started_id or self.model.calu_session_id
         if (
             ENDED_WITH_SESSION in self.link.closed_reason
             and now is not None
@@ -731,10 +740,16 @@ class CaluApp(App[None]):
         self.render_all()
 
     def _second(self) -> None:
-        """Advance what shows a time: the waiting steps, the status bar, the card."""
+        """Advance what shows a time: the waiting steps, the status bar, the card.
+
+        Also forgets a first press that is older than `ARM_S`.
+        """
         self._tick += 1
         if not self.model.decisions and not self.model.working():
             return
+        if self.armed and self.clock() - self._armed_at >= ARM_S:
+            self.disarm()
+            self._render_footer()
         transcript = self.transcript
         transcript.now = self.clock()
         waiting = {
@@ -1302,8 +1317,9 @@ class CaluApp(App[None]):
                 "detail": "show the detail",
                 "own": "write an own answer",
                 "send": "send the answer",
+                "decline": "decline",
             }.get(self.armed, self.armed)
-            letter = ARM_LETTER.get(self.armed, "enter")
+            letter = ARM_LETTER.get(self.armed, "click" if self.armed == "decline" else "enter")
             soft = self.armed in {"note", "detail", "own"}
             parts.append((9, f"{letter} or enter" if soft else letter, f"again: {what}"))
             parts.append((9, "any other key", "types"))
@@ -1476,7 +1492,7 @@ class CaluApp(App[None]):
             "question" the tab of a question of the set, by its index (as ← and →)
             "answers"  Enter on a question: send the answers, or go to the next question;
                        a click after a first one that only armed "send" sends
-            "decline"  alt+d on a question
+            "decline"  alt+d on a question, with the second click
 
         The button's key names the item and the question it was drawn for
         (`card_button_key`). A click that arrives after the card moved on to another item
@@ -1516,8 +1532,11 @@ class CaluApp(App[None]):
                 self._second_press("send", decision.escalation_id)
             else:
                 self._enter_on_question(decision)
-        elif kind == "decline":
-            self.action_decide("deny")
+        elif kind == "decline" and not self._settling(decision):
+            if self.armed == "decline" and self.armed_for == decision.escalation_id:
+                self.action_decide("deny")
+            else:
+                self._arm("decline", decision)
         self.render_all()
 
     def _render_card_buttons(self, decision: Decision | None, armed: str) -> None:
@@ -1546,14 +1565,14 @@ class CaluApp(App[None]):
         if not decision.is_question:
             self.show_step_buttons(row, decision.escalation_id, armed, "Show everything")
             return
-        again = ARM_LETTER.get(armed, "")
+        again = "decline" if armed == "decline" else ARM_LETTER.get(armed, "")
         question = decision.current
 
         def key(value: str) -> str:
             """Build the key of a button of this card.
 
             Args:
-                value: The letter or the option's index.
+                value: The letter, the option's index or "decline".
 
             Returns:
                 The key with the item and the question.
@@ -1568,7 +1587,11 @@ class CaluApp(App[None]):
         buttons += [
             ("own answer" + (": click again" if again == "o" else ""), "card", key("o")),
             ("send", "answers", key("")),
-            ("decline", "decline", key("")),
+            (
+                "decline" + (": click again" if again == "decline" else ""),
+                "decline",
+                key("decline"),
+            ),
         ]
         colours = self.palette
         row.show(buttons, f"{colours.fg} on {colours.button}", key(again) if again else "")
@@ -1818,6 +1841,8 @@ class CaluApp(App[None]):
                                            key is left to the composer
             a or d repeats (held down)     ignored, and a decision it confirmed a moment
                                            ago is taken back
+            another key right after a      takes the decision back; a printable one types
+            second a or d (`HOLD_S`)       the two letters and itself
             a first press is pending       the same key (for n, w, o and a finished answer
                                            also Enter) carries it out, for the escalation it
                                            was made for and for no other; any other key
@@ -1861,6 +1886,10 @@ class CaluApp(App[None]):
             return False
         if not composer.text and key in {"a", "d"} and self._held_key(key):
             return True
+        if self._confirmed is not None:
+            printable = event.is_printable and bool(event.character)
+            self.take_back_decision(typed=printable and self.mode == "chat" and not composer.text)
+            return not printable
         if self.armed:
             return self._armed_key(event)
         entries = self._slash_entries()
@@ -1973,10 +2002,11 @@ class CaluApp(App[None]):
         """Remember the first press of a key that needs a second one.
 
         Args:
-            armed: A value of `ARM_KEYS`, or "send".
+            armed: A value of `ARM_KEYS`, "send" or "decline".
             decision: The open item the press was made for.
         """
         self.armed, self.armed_for = armed, decision.escalation_id
+        self._armed_at = self.clock()
         self.render_all()
 
     def _defer(self, delay: float, work: Callable[[], None]) -> None:
@@ -1992,11 +2022,12 @@ class CaluApp(App[None]):
             work()
 
     def _confirm(self, wanted: str, escalation_id: str) -> None:
-        """Take the second press of `a` or `d`: decide `HOLD_S` later unless the key repeats.
+        """Take the second press of `a` or `d`: decide `HOLD_S` later unless a key follows.
 
         A key that is held down sends the same letter again and again. The first two of them
-        look like the two presses of a decision. The decision is therefore sent only if no
-        third press of the letter follows within `HOLD_S` (`_held_key` sees that press).
+        look like the two presses of a decision. So do the first two letters of a word such as
+        "aardvark". The decision is therefore sent only if no further key follows within
+        `HOLD_S` (`_held_key` sees the same letter, `take_back_decision` serves the others).
 
         Args:
             wanted: "allow" or "deny".
@@ -2005,12 +2036,34 @@ class CaluApp(App[None]):
         self._confirmed = (wanted, escalation_id)
 
         def carry_out() -> None:
-            """Send the decision if no further press of the letter took it back."""
+            """Send the decision if no further key took it back."""
             if self._confirmed == (wanted, escalation_id):
                 self._confirmed = None
                 self.decide_now(wanted, escalation_id)
 
         self.defer(HOLD_S, carry_out)
+
+    def take_back_decision(self, typed: bool) -> bool:
+        """Take back a decision whose second press came less than `HOLD_S` ago, if there is one.
+
+        Side effects: shows a message and, with `typed`, puts the two letters into the
+        composer, because they began a text.
+
+        Args:
+            typed: Whether the key that followed goes on with a text.
+
+        Returns:
+            True if there was such a decision.
+        """
+        if self._confirmed is None:
+            return False
+        letter = ARM_LETTER[self._confirmed[0]]
+        self._confirmed = None
+        if typed:
+            self.composer.insert(letter * 2)
+        self.flash("another key followed at once: nothing was decided")
+        self.render_all()
+        return True
 
     def _held_key(self, key: str) -> bool:
         """Recognise a decision letter that repeats because the key is held down.
@@ -2140,7 +2193,8 @@ class CaluApp(App[None]):
 
         A repeat of the letter from a key held down is ignored before anything else
         (`_held_key`). When it follows a confirmation, it takes that confirmation back,
-        forgets the pending first press, shows a message and redraws the screen.
+        forgets the pending first press, shows a message and redraws the screen. Another
+        letter right after a confirmation takes it back too, and is then handled as usual.
 
         An `a` for a step whose command or change the card does not show whole opens the
         detail screen instead: such a step is allowed from there, where all of it is shown.
@@ -2155,6 +2209,7 @@ class CaluApp(App[None]):
         """
         if self._held_key(letter):
             return
+        self.take_back_decision(typed=False)
         decision = (
             self.current_decision()
             if escalation_id is None
@@ -2689,7 +2744,7 @@ class CaluApp(App[None]):
         Only the first of these steps that applies is taken:
 
         1. Cancel a yes-or-no question.
-        2. Forget a first decision key.
+        2. Forget a first decision key, or take back a second one that has just been pressed.
         3. Close the list of slash commands.
         4. End a search.
         5. Leave note or answer mode.
@@ -2701,6 +2756,8 @@ class CaluApp(App[None]):
         """
         if self.ask is not None:
             self.ask = None
+        elif self.take_back_decision(typed=False):
+            return  # its message stays
         elif self.armed:
             self.disarm()
         elif self._slash_entries():
@@ -3620,6 +3677,8 @@ class CaluApp(App[None]):
 
             no credential            ──► say which command does the same
             password needed          ──► ask for it (again after a wrong one)
+            a turn or a background   ──► ask first: `calu serve` stops this session when the
+            task runs here               new one starts in the same directory (D337)
             the server started it    ──► remember the session in `switch_to` and end the
                                          client; `calu attach` attaches to it next
             no server, or a refusal  ──► say why; nothing else changes
@@ -3709,7 +3768,34 @@ class CaluApp(App[None]):
             else:
                 self._spawn(file(None))
 
-        ask()
+        def confirmed(yes: bool | None) -> None:
+            """Go on after a yes.
+
+            Args:
+                yes: The answer of the confirmation, or True where none is needed.
+            """
+            if yes:
+                ask()
+            else:
+                self.flash("no session started")
+
+        if not self.model.working() and not self.model.usage.background_tasks:
+            confirmed(True)
+            return
+        self.push_screen(
+            ConfirmScreen(
+                "Start another session in this directory while this one works?",
+                [
+                    "calu serve then stops this session, unless serve.one_session_per_directory "
+                    "is off",
+                    "its running turn ends; its background tasks and subagents are lost",
+                    f"messages in the queue that {self.model.agent_name} has not read are lost",
+                    "the conversation shown now stays stored and can be resumed later",
+                ],
+                self.palette,
+            ),
+            confirmed,
+        )
 
     def _cmd_shutdown(self, rest: str) -> None:
         """Shut down calu after a typed confirmation (`/shutdown`, or `/shutdown confirm`).
@@ -3769,15 +3855,15 @@ class CaluApp(App[None]):
                 else "used by the start (enter)"
             )
             now = self.next_model or self.model.model_name or "default"
-            entries = [
-                (
-                    f"{name}{'  (now)' if name == now else ''}",
-                    partial(self.run_command, "model", name),
-                    how,
-                )
-                for name in ("default", *self.capabilities.models)
-            ]
-            self.search_commands(entries, placeholder="model… (/model <id> takes any model id)")
+            names = ("default", *self.capabilities.models)
+            if now not in names:
+                names = (now, *names)
+            self._offer(
+                "model",
+                [(name, name, how) for name in names],
+                now,
+                "model… (/model <id> takes any model id)",
+            )
             return
         if running and live:
             self._request(self.actions.set_model(rest))
@@ -3808,15 +3894,7 @@ class CaluApp(App[None]):
                 else "used by the start (enter)"
             )
             now = self.next_effort or self.model.effort or "default"
-            entries = [
-                (
-                    f"{name}{'  (now)' if name == now else ''}",
-                    partial(self.run_command, "effort", name),
-                    how,
-                )
-                for name in efforts
-            ]
-            self.search_commands(entries, placeholder="effort…")
+            self._offer("effort", [(name, name, how) for name in efforts], now, "effort…")
             return
         if rest not in efforts:
             self.flash(f"effort is one of: {', '.join(efforts)}", error=True)
@@ -3898,6 +3976,9 @@ class CaluApp(App[None]):
         outcome = await self.actions.restart(resume, model, effort)
         if outcome.ok:
             self.next_model = self.next_effort = None
+            # The session closes this connection soon if the client's token belonged to the
+            # row before; a reload has then forgotten the model's id (`_run_link`).
+            self._started_id = (outcome.data or {}).get("calu_session_id")
             if reload:
                 self.link.reload()
         self.report(outcome)
@@ -3940,25 +4021,74 @@ class CaluApp(App[None]):
             answered,
         )
 
+    def _offer(
+        self, command: str, values: Sequence[tuple[str, str, str]], now: str | None, hint: str
+    ) -> None:
+        """List the values of a setting to choose from, the present one first and marked.
+
+        The list opens with its first entry selected, so Enter at once changes nothing.
+
+        Args:
+            command: The command a choice runs, with the value as its argument.
+            values: Per value: the argument, the name shown and a line of help.
+            now: The argument of the present value; None or an unknown one marks none.
+            hint: The text in the empty search field.
+        """
+        self.search_commands(
+            [
+                (
+                    f"{name}  (now)" if value == now else name,
+                    partial(self.run_command, command, value),
+                    text,
+                )
+                for value, name, text in sorted(values, key=lambda entry: entry[0] != now)
+            ],
+            placeholder=hint,
+        )
+
     def _cmd_level(self, rest: str) -> None:
         """Set the supervision level, or list the levels (`/level [name]`).
+
+        The level without checkers is set only after a yes, unless it is in force already.
 
         Args:
             rest: The id or a part of the name of a ladder mode; empty opens the list.
         """
+        present = mode_of(self.model.auto_escalate)
         if not rest:
-            entries = [
-                (mode.name, partial(self.run_command, "level", mode.id), mode.description)
-                for mode in LADDER
-            ]
-            self.search_commands(entries, placeholder="supervision level…")
+            levels = [(mode.id, mode.name, mode.description) for mode in LADDER]
+            self._offer("level", levels, present, "supervision level…")
             return
         wanted = rest.lower()
         mode = next((m for m in LADDER if wanted == m.id or wanted in m.name.lower()), None)
         if mode is None:
             self.flash("levels: " + ", ".join(f"{m.id} ({m.name})" for m in LADDER), error=True)
             return
-        self._request(self.actions.set_level(mode.id), f"supervision level: {mode.name}")
+
+        def answered(yes: bool | None) -> None:
+            """Set the level after a yes.
+
+            Args:
+                yes: The answer of the confirmation, or True where none is needed.
+            """
+            if yes:
+                self._request(self.actions.set_level(mode.id), f"supervision level: {mode.name}")
+            else:
+                self.flash(f"the supervision level stays: {self.model.level()}")
+
+        if mode.id != "unchecked" or present == mode.id:
+            answered(True)
+            return
+        self.push_screen(
+            ConfirmScreen(
+                f"Switch the checkers off ({mode.name})?",
+                [mode.description],
+                self.palette,
+                yes="switches them off",
+                no="keeps the level",
+            ),
+            answered,
+        )
 
     def _cmd_mode(self, rest: str) -> None:
         """Switch Claude Code's permission mode, or list the modes (`/mode [mode]`).
@@ -3968,15 +4098,10 @@ class CaluApp(App[None]):
         """
         if not rest:
             current = self.model.permission_mode
-            entries = [
-                (
-                    mode + (" (now)" if mode == current else ""),
-                    partial(self.run_command, "mode", mode),
-                    PERMISSION_NAMES[mode][1],
-                )
-                for mode in SWITCHABLE_PERMISSION_MODES
+            modes = [
+                (mode, mode, PERMISSION_NAMES[mode][1]) for mode in SWITCHABLE_PERMISSION_MODES
             ]
-            self.search_commands(entries, placeholder="permission mode…")
+            self._offer("mode", modes, current, "permission mode…")
             return
         found = argument_completions(f"/mode {rest.strip()}")
         exact = [mode for mode in found if mode.lower() == rest.strip().lower()]
@@ -4504,17 +4629,8 @@ class CaluApp(App[None]):
             "enforce-commit": "marked or unreviewed code runs, and is not committed",
             "enforce": "marked or unreviewed code does not run and is not committed",
         }
-        self.search_commands(
-            [
-                (
-                    f"{mode}{'  (now)' if mode == self.model.honesty_mode else ''}",
-                    partial(self.run_command, "honesty", mode),
-                    about[mode],
-                )
-                for mode in MODES
-            ],
-            placeholder="honesty mode…",
-        )
+        modes = [(mode, mode, about[mode]) for mode in MODES]
+        self._offer("honesty", modes, self.model.honesty_mode, "honesty mode…")
 
     def _cmd_honesty_review(self, rest: str) -> None:
         """Ask calu to review the unreviewed files now (`/honesty-review`).
@@ -5247,10 +5363,7 @@ class CaluApp(App[None]):
                 self._store("theme", rest)
             return
         names = sorted(self.available_themes, key=lambda name: (not name.startswith("calu"), name))
-        self.search_commands(
-            [(name, partial(self.run_command, "theme", name)) for name in names],
-            placeholder="theme…",
-        )
+        self._offer("theme", [(name, name, "") for name in names], self.theme, "theme…")
 
     def _store(self, name: str, value: bool | int | str) -> None:
         """Write one setting to `tui.toml`, if this client has a settings file.

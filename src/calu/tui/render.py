@@ -1734,6 +1734,7 @@ ARMED_TEXT = {
     "detail": "press w again or enter: everything the checker saw",
     "own": "press o again or enter: write your own answer",
     "send": "press enter again to send your answer",
+    "decline": "click again to decline the question",
 }
 """What the card says after the first press of a key that needs a second one."""
 

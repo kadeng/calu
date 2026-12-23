@@ -789,6 +789,10 @@ class FakeSession:
                 self.claude_session_id = params.get("resume_id") or "0new0000-claude"
                 await self.emit("session.state", {"state": "starting"})
                 await self.emit("session.state", {"state": "idle"})
+                return {
+                    "claude_session_id": self.claude_session_id,
+                    "calu_session_id": self.calu_session_id,
+                }
             case "honesty.clear":
                 kept = [mark for mark in self.honesty_marks if mark["id"] != params["mark_id"]]
                 if len(kept) == len(self.honesty_marks):
@@ -834,6 +838,8 @@ class FakeSession:
             case "statusbar.set":
                 return await self._statusbar_set(str(params.get("command") or ""))
             case "shutdown":
+                await self.emit("chat.queue", {"messages": []})
+                await self.emit("session.state", {"state": "stopped"})
                 self.drop(1000, "calu is shutting down")
             case _:
                 return self.results.get(method, {})

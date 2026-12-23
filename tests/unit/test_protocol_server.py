@@ -263,6 +263,45 @@ async def test_shutdown_ends_the_server(tmp_path: Path):
             await run.server.shutdown.wait()
 
 
+async def test_the_client_that_shuts_down_gets_the_last_events_before_the_answer(tmp_path: Path):
+    """Otherwise it would go on to show a running step and queued messages as waiting."""
+    turns = [[{"tool": "Bash", "input": {"command": "deploy # calu:escalate"}, "result": "ok"}]]
+    async with served(tmp_path, turns) as run:
+        events = Events()
+        async with client(run, events) as protocol:
+            await protocol.request("session.start", {})
+            await protocol.request("chat.send", {"text": "ship it"})
+            await events.wait_for("escalation.request")
+            for text in ("then test", "then rest"):
+                await protocol.request("chat.send", {"text": text})
+            assert not run.server.shutdown.is_set()
+            assert await protocol.request("shutdown") == {}
+            assert events.of("session.state")[-1]["state"] == "stopped"
+            assert events.of("chat.queue")[-1]["messages"] == []
+            assert any("2 queued message(s) were not" in p["message"] for p in events.of("log"))
+        with anyio.fail_after(5):
+            await run.server.shutdown.wait()
+
+
+@pytest.mark.parametrize("hangs", [True, False])
+async def test_a_session_that_cannot_be_stopped_does_not_keep_the_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hangs: bool
+):
+    async def stop() -> None:
+        if hangs:
+            await anyio.sleep_forever()
+        raise RuntimeError("the runner is gone")
+
+    monkeypatch.setattr("calu.protocol.server.END_WAIT_S", 0.05)
+    async with served(tmp_path) as run:
+        async with client(run, Events()) as protocol:
+            with monkeypatch.context() as patched:
+                patched.setattr(run.session, "stop", stop)
+                assert await protocol.request("shutdown") == {}
+        with anyio.fail_after(5):
+            await run.server.shutdown.wait()
+
+
 async def test_the_session_list_comes_from_the_store(tmp_path: Path):
     from datetime import UTC, datetime
 

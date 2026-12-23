@@ -187,6 +187,10 @@ REFUSAL_WAIT_S = 2.0
 requests that are checking, or have just found, the revoked token (`Client.revoke`). The wait
 normally ends with the response; the bound is for a client that does not read."""
 
+END_WAIT_S = 10.0
+"""How long a `shutdown` request waits for the end of the session before the process ends anyway.
+The process then stops the session itself, with a shorter wait for a database that stays away."""
+
 GRACE_S = 0.1
 """How long `listen` keeps the connections open after a `shutdown` request, so that the events
 and responses already written reach the clients."""
@@ -1056,6 +1060,8 @@ class Client:
         """True once an `initialize` succeeded; stays True after a revocation."""
         self._lock = anyio.Lock()
         self._subscription: Subscription | None = None
+        self._pushed = anyio.Event()
+        """Set when `_push` has ended: everything the subscription held is sent."""
         self._last_sent = 0  # so a replayed event is not sent twice
         self._tasks: TaskGroup | None = None
         """Runs the tasks that push events; None before `serve` and after the disconnect."""
@@ -1239,7 +1245,8 @@ class Client:
         Side effects: those of the request (`_dispatch`). Once a `shutdown` request is served,
         this method sets `SessionServer.shutdown`, which ends the process, also when the client
         has disconnected and its response cannot be sent. With a connected client the order is
-        response, event, close of this connection.
+        end of the session with its last events, response, `SessionServer.shutdown`, close of
+        this connection.
 
         Args:
             text: One received message.
@@ -1330,8 +1337,8 @@ class Client:
 
         Side effects: before any request that is not in `READ_ONLY_METHODS`, checks the client's
         token against the database (`_token_still_valid`); a revoked token is refused with -32001.
-        The request itself acts on the session or on this client. `shutdown` only gets its empty
-        result here; `_handle_message` carries it out.
+        The request itself acts on the session or on this client. `shutdown` only ends the
+        session here (`_end_session`); `_handle_message` then ends the process.
 
         Args:
             method: The request method.
@@ -1533,8 +1540,27 @@ class Client:
                     params.key, params.value, client=self.name or "unknown"
                 )
             case "shutdown":
+                await self._end_session()
                 return {}
         raise RpcError(-32601, f"unhandled method {method!r}")
+
+    async def _end_session(self) -> None:
+        """Stop the session before a `shutdown` ends the process. Never raises.
+
+        The clients thus get the session's last events (lost messages, "stopped") while their
+        connections are still open; the one that asked has them before the answer. Waits at
+        most `END_WAIT_S`; an error is logged.
+
+        Side effects: those of `Session.stop`; ends this client's event subscription.
+        """
+        try:
+            with anyio.move_on_after(END_WAIT_S):
+                await self.server.session.stop()
+                if self._subscription is not None:
+                    self.close()  # what it still holds is sent
+                    await self._pushed.wait()
+        except Exception:
+            log.exception("stopping the session for a shutdown failed")
 
     async def _initialize(self, params: InitializeParams) -> Any:
         """Check the client's token and answer `initialize`.
@@ -1628,22 +1654,24 @@ class Client:
         # task of an earlier subscription must not send its leftover queue a second time.
         self._last_sent = self.server.bus.last_seq
         self._subscription = self.server.bus.subscribe()
-        tasks.start_soon(self._push)
+        self._pushed = anyio.Event()
+        tasks.start_soon(self._push, self._subscription, self._pushed)
         return EventsSubscribeResult(
             events=events, complete=complete, last_seq=self.server.bus.last_seq
         )
 
-    async def _push(self) -> None:
+    async def _push(self, subscription: Subscription, pushed: anyio.Event) -> None:
         """Send the subscribed events to the client until the subscription ends.
 
         A client that fell too far behind (`Subscription.overflowed`) is disconnected with the
         close code `CLOSE_FELL_BEHIND`: it has missed events, and a connection that stays open
         without events would look attached while it shows nothing new. The client connects
         again and replays from the last sequence number it received.
+
+        Args:
+            subscription: The subscription to serve.
+            pushed: Set when no further event of it is sent.
         """
-        subscription = self._subscription
-        if subscription is None:
-            return
         try:
             async for event in subscription.events():
                 if event.seq > self._last_sent:
@@ -1651,6 +1679,8 @@ class Client:
                     await self.send(encode_event(event))
         except ConnectionClosed:
             return
+        finally:
+            pushed.set()
         if subscription.overflowed:
             log.warning("client %r fell too far behind; closing its connection", self.name)
             if self._subscription is subscription:

@@ -2016,7 +2016,7 @@ Every client shows an escalated step as a card with the same content:
 
 | Keys | Effect |
 |---|---|
-| `a a`, `d d` | allow, deny (while the input is empty; a key that is held down decides nothing) |
+| `a a`, `d d` | allow, deny (while the input is empty). A key that is held down decides nothing, nor does a word that begins with a doubled letter, such as "aardvark" |
 | `n n` | write a note first, then allow or deny |
 | `w w` | the full-screen detail; `w`, `q` or Escape returns |
 | `alt+a`, `alt+d`, `alt+n`, `alt+w` | the same with a single key press, also while the input holds text |
@@ -2025,7 +2025,8 @@ Every client shows an escalated step as a card with the same content:
 
 - The second press acts on the step that the card showed at the first press. Any other key
   after the first press is typed as text, so a reply that begins with "a" or "n" is a message.
-- The first click on the Allow or Deny button arms it and the second carries it out.
+- The first click on the Allow or Deny button, or on "decline" under a question, arms it and
+  the second carries it out. A first press or click is forgotten after five seconds.
 - The card wraps a long command and states how much of it the card does not show. You can allow
   such a step only from the detail screen, which shows all of it; `a` on the card opens that
   screen.
@@ -2090,7 +2091,7 @@ question waits like any escalation.
 | Client | Control |
 |---|---|
 | VSCode, PyCharm | the level selector in the chat's header |
-| Full-screen client | `/level [name]` |
+| Full-screen client | `/level [name]`; without a name it lists the levels, the present one first. "Unchecked / Claude Code only" asks for a yes |
 | Web live view | the three switches "always ask me about ..." |
 | ACP editor | the mode picker or the three boolean options |
 | Command line | `calu config set auto_escalate.edits true` (and `.commands`, `.subagents`) |
@@ -5186,7 +5187,7 @@ for Claude. A `/word` that Calu does not know goes to Claude Code as typed.
 | `/usage` | the usage panel |
 | `/honesty`, `/trust [commit or branch]`, `/trust-file <path>`, `/honesty-review`, `/honesty-review-stop`, `/clear-mark <id>` | code honesty |
 | `/sessions`, `/history` | stored sessions; the stored turns of a session |
-| `/running`, `/switch <id>`, `/new [text]`, `/fork [text]` | other sessions (line client: through a relay only) |
+| `/running`, `/switch <id>`, `/new [text]`, `/fork [text]` | other sessions (line client: through a relay only). The full-screen client asks before `/new` and `/fork` while a turn or a background task runs, because `calu serve` then ends this session |
 | `/interrupt` | end Claude's current turn |
 | `/stop`, `/start [resume id \| new]` | stop the Claude session inside the running Calu session, and start it again. `/start` goes on with the same conversation, `/start <id>` with the stored conversation of that Claude session id, and `/start new` begins a new one. While a session runs, the full-screen client stops it first; the line client's `/start` is refused until `/stop` |
 | `/shutdown` | stop the session and end its process |

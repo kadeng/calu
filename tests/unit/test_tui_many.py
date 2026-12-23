@@ -564,6 +564,28 @@ async def test_a_client_whose_token_ended_with_the_stopped_row_follows_the_resta
         assert run.app.switch_to == "calu-8e52"
 
 
+async def test_a_resumed_conversation_is_followed_when_its_history_did_not_arrive() -> None:
+    """`/start <id>` in a running session: the old row's token ends while the client, which has
+    just forgotten the session data, waits for the stored history."""
+
+    class NewRow(FakeSession):
+        async def handle(self, method: str, params: dict[str, Any]) -> Any:
+            if method == "session.start":
+                self.calu_session_id = "calu-8e52"
+            if method == "session.history" and self.calu_session_id == "calu-8e52":
+                self.drop(CLOSE_TOKEN_REVOKED, ENDED_WITH_SESSION)
+                raise ConnectionError("the connection closed before the response arrived")
+            return await super().handle(method, params)
+
+    session = NewRow()
+    async with running("simple_turn", session=session) as run:
+        await command(run, "/start 0ther000-claude")
+        await run.press("y")
+        await run.pilot.pause(0.2)
+        assert session.sent("session.start")[0]["resume_id"] == "0ther000-claude"
+        assert run.app.switch_to == "calu-8e52"
+
+
 async def test_a_token_that_ended_with_the_only_row_known_leaves_the_client_detached() -> None:
     session = FakeSession()
     async with running("simple_turn", session=session) as run:

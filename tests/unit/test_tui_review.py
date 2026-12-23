@@ -32,7 +32,7 @@ from textual.app import SuspendNotSupported
 from calu.protocol.client import RequestFailed
 from calu.protocol.messages import CLOSE_FELL_BEHIND, CLOSE_TOKEN_REVOKED
 from calu.tui import render, scenarios, start
-from calu.tui.app import HOLD_S, help_lines
+from calu.tui.app import ARM_S, HOLD_S, help_lines
 from calu.tui.capabilities import Capabilities
 from calu.tui.connection import Link
 from calu.tui.difftools import marked_rows, word_spans
@@ -395,6 +395,50 @@ async def test_a_held_key_decides_nothing() -> None:
         waiting[0][1]()
         await run.pilot.pause()
         assert [sent["decision"] for sent in decided(run)] == ["allow"]
+
+
+@pytest.mark.parametrize("detail", [False, True])
+@pytest.mark.parametrize("word", ["aardvark", "ddrescue"])
+async def test_a_word_that_begins_with_a_doubled_letter_decides_nothing(
+    word: str, detail: bool
+) -> None:
+    async with running("escalation") as run:
+        waiting: list[Callable[[], None]] = []
+        run.app.defer = lambda delay, work: waiting.append(work)
+        if detail:
+            await run.press("w", "w")
+        run.clock.advance(0.6)  # the card has settled
+        for key in word:
+            await run.pilot.press(key)
+        await run.pilot.pause()
+        assert run.composer == word and len(waiting) == 1
+        waiting[0]()
+        await run.pilot.pause()
+        assert decided(run) == [] and not run.app.armed
+
+
+async def test_escape_takes_the_second_press_back() -> None:
+    async with running("escalation") as run:
+        waiting: list[Callable[[], None]] = []
+        run.app.defer = lambda delay, work: waiting.append(work)
+        await run.press("a", "a", "escape")
+        waiting[0]()
+        await run.pilot.pause()
+        assert decided(run) == [] and run.composer == ""
+        assert "nothing was decided" in run.line("composer-head")
+
+
+async def test_a_first_press_runs_out() -> None:
+    async with running("escalation") as run:
+        await run.press("a")
+        run.clock.advance(ARM_S - 1)
+        run.app._second()
+        assert run.app.armed == "allow"
+        run.clock.advance(1)
+        run.app._second()
+        assert run.app.armed == "" and "a,a allow" in run.line("card")
+        await run.press("a")
+        assert decided(run) == [], "this is a first press again"
 
 
 # ------------------------------------------------------------------ questions
@@ -1068,6 +1112,44 @@ async def test_the_model_list_marks_the_model_in_use() -> None:
         run.app.run_command("effort")
         assert [entry[0] for entry in offered[0] if "(now)" in entry[0]] == ["opus  (now)"]
         assert [entry[0] for entry in offered[1] if "(now)" in entry[0]] == ["high  (now)"]
+
+
+@pytest.mark.parametrize("command", ["level", "mode", "model", "effort", "theme"])
+async def test_enter_on_a_list_that_just_opened_keeps_the_present_value(command: str) -> None:
+    """`/level`, Enter, Enter once switched the checkers off."""
+    async with running("simple_turn") as run:
+        model = run.app.model
+        model.model_name = "a-model-the-list-does-not-have"
+        chosen: list[tuple[str, str]] = []
+        now = {
+            "level": "checkers",
+            "mode": model.permission_mode,
+            "model": model.model_name,
+            "effort": model.effort,
+            "theme": run.app.theme,
+        }[command]
+        open_list = run.app.run_command
+        run.app.run_command = lambda *words: chosen.append(words)  # type: ignore[method-assign]
+        open_list(command)
+        await run.pilot.pause(0.3)
+        await run.press("enter")
+        await run.pilot.pause(0.2)
+        assert chosen == [(command, now)]
+
+
+async def test_the_level_without_checkers_needs_a_yes() -> None:
+    async with running("simple_turn") as run:
+        run.app.run_command("level", "unchecked")
+        await run.press("enter")
+        assert run.session.sent("auto_escalate.set") == [], "enter is no yes"
+        assert "stays: Checkers decide" in run.line("composer-head")
+        run.app.run_command("level", "unchecked")
+        await run.press("y")
+        await run.pilot.pause()
+        assert [sent["unchecked"] for sent in run.session.sent("auto_escalate.set")] == [True]
+        run.app.run_command("level", "unchecked")
+        await run.pilot.pause()
+        assert not isinstance(run.app.screen, ConfirmScreen), "nothing changes: no question"
 
 
 def test_the_help_fits_eighty_columns_and_can_be_filtered() -> None:
