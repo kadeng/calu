@@ -113,6 +113,10 @@ DEPENDENCIES = "@deps/"
 """How the path of a coverage gap begins that is about a dependency's declaration, which
 lies outside the checkout."""
 
+NESTED_CHECKOUT = "nested checkout skipped"
+"""The cause of the coverage gap codalu reports for a submodule or another repository inside the
+checkout, with its directory as the path."""
+
 
 @dataclass(frozen=True)
 class Gap:
@@ -212,7 +216,9 @@ class Impact:
 
         Returns:
             The files a coverage gap names, sorted. A gap below "@deps/" is about a
-            dependency's declaration outside the checkout and names none. None if a gap
+            dependency's declaration outside the checkout and names none. Neither does the gap
+            of a submodule or another nested repository: its code is no code of the checkout.
+            None if a gap
             names no file at all: then no search of single files makes up for it. Empty for
             a unit that can't be reached from another file (`confined`).
         """
@@ -222,7 +228,7 @@ class Impact:
         for gap in self.gaps:
             if gap.path is None:
                 return None
-            if not gap.path.startswith(DEPENDENCIES):
+            if gap.cause != NESTED_CHECKOUT and not gap.path.startswith(DEPENDENCIES):
                 files.add(gap.path)
         return sorted(files)
 

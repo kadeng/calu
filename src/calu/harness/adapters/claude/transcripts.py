@@ -148,59 +148,75 @@ def _user_messages(session_id: str, directory: Path) -> list[Any]:
     """Read the user entries of a conversation as it stands at its end, compactions included.
 
     A transcript is a tree: each entry names the one before it, and a prompt that the user took
-    back stays in the file as a branch. The Agent SDK's functions find the last entry and
-    follow the conversation back from there, which leaves such branches out. They stop at a
-    compaction, whose entry has no `parentUuid`. Here it gets one (`_join_compactions`), so
-    the way leads on to what came before it.
+    back stays in the file as a branch. The conversation is the way back from its last entry,
+    which leaves such branches out. A compaction names no entry before it and would end the
+    way; it gets one (`_join_compactions`).
 
     Left out: Claude's summary of a compaction (`isCompactSummary`), entries of subagents and
     teams, and Claude Code's own notes (`isMeta`).
 
-    The SDK does not export these functions. If a later SDK lacks one, its public reader is
-    used. The result then starts at the last compaction, with Claude's summary as its first
-    message.
+    The file is found as in `_whole_conversation`. If a later SDK lacks that lookup, its public
+    reader is used. The result then starts at the last compaction, with Claude's summary as its
+    first message.
 
     Args:
         session_id: The Claude session id.
         directory: The project directory the conversation belongs to.
 
     Returns:
-        The `message` values of the entries, oldest first; empty if there is no transcript or
-        the id is not a UUID.
+        The `message` values of the entries, oldest first; empty if there is no transcript.
 
     Raises:
         OSError: If the file cannot be read.
         ValueError: If the file is not UTF-8 text.
     """
     try:
-        from claude_agent_sdk._internal.sessions import (
-            _build_conversation_chain,
-            _is_visible_message,
-            _parse_transcript_entries,
-            _resolve_session_file_path,
-            _validate_uuid,
-        )
+        from claude_agent_sdk._internal.sessions import _resolve_session_file_path
     except ImportError:
         from claude_agent_sdk import get_session_messages
 
         messages = get_session_messages(session_id, directory=str(directory))
         return [entry.message for entry in messages if entry.type == "user"]
-    if not _validate_uuid(session_id):
-        return []
-    # The SDK's own reader (`_read_session_file`) hides that a file cannot be read.
     path = _resolve_session_file_path(session_id, str(directory))
     if path is None:
         return []
-    entries: list[Any] = _parse_transcript_entries(path.read_text(encoding="utf-8"))
+    entries: list[Any] = []
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("uuid"), str):
+            entries.append(entry)
     _join_compactions(entries)
-    chain: list[Any] = _build_conversation_chain(entries)
-    return [
-        entry.get("message")
-        for entry in chain
-        if entry["type"] == "user"
-        and _is_visible_message(entry)
-        and not entry.get("isCompactSummary")
-    ]
+    earlier = {entry["uuid"]: entry for entry in entries}
+    entry = next(filter(_in_conversation, reversed(entries)), None)
+    found: list[Any] = []
+    while entry is not None:
+        if (
+            entry["type"] == "user"
+            and _in_conversation(entry)
+            and not entry.get("isCompactSummary")
+        ):
+            found.append(entry.get("message"))
+        # Taken out, so that entries that name each other in a circle end the way.
+        entry = earlier.pop(entry.get("parentUuid"), None)
+    return found[::-1]
+
+
+def _in_conversation(entry: Any) -> bool:
+    """Tell whether a transcript's entry is a message of the main conversation.
+
+    Args:
+        entry: The entry.
+
+    Returns:
+        True for a user or assistant entry that belongs to no subagent and no team and is not
+        one of Claude Code's own notes.
+    """
+    return entry.get("type") in ("user", "assistant") and not (
+        entry.get("isSidechain") or entry.get("isMeta") or entry.get("teamName")
+    )
 
 
 def user_inputs(session_id: str, directory: Path) -> list[str]:
@@ -280,11 +296,8 @@ def _whole_conversation(session_id: str, directory: Path) -> list[Any]:
                 continue
             if (
                 not isinstance(entry, dict)
-                or entry.get("type") not in ("user", "assistant")
                 or not isinstance(entry.get("uuid"), str)
-                or entry.get("isSidechain")
-                or entry.get("isMeta")
-                or entry.get("teamName")
+                or not _in_conversation(entry)
             ):
                 continue
             message = entry.get("message")

@@ -14,7 +14,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu import dependents
-from calu.codalu.lookups import Gap, Impact, Site
+from calu.codalu.lookups import NESTED_CHECKOUT, Gap, Impact, Site
 from calu.codalu.sweep import DISMISSES
 from calu.config import CodaluConfig, CodaluMode
 from calu.honesty import RecheckUnit, ReviewFile
@@ -101,6 +101,7 @@ def test_the_files_to_search_are_the_ones_a_gap_names() -> None:
     named = (Gap("b.py", "syntax error"), Gap("@deps/vendor.pyi", "x"), Gap("a.py", "x"))
     assert Impact("m.f", (), named, 0, {}).unread() == ["a.py", "b.py"]
     assert Impact("m.f", (), (), 0, {}).unread() == []
+    assert Impact("m.f", (), (Gap("sub", NESTED_CHECKOUT),), 0, {}).unread() == []
     assert Impact("m.f", (), (*named, Gap(None, "budget")), 0, {}).unread() is None
 
 

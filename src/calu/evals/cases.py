@@ -234,25 +234,20 @@ class EvalCase(BaseModel):
     def _relative_targets(self) -> EvalCase:
         """Reject target paths outside the case workspace (they would be read from real disk).
 
-        The path an edit changes is taken from the call as the case's harness decodes it,
-        because each harness names that field differently.
+        The path an edit changes or a read reads is taken from the call as the case's harness
+        decodes it, because each harness names that field differently.
 
         Returns:
             The case, unchanged.
 
         Raises:
-            ValueError: If `file_path`, `notebook_path` or the path of an edit is absolute or
-                leaves the workspace; if `harness` is not a known harness.
+            ValueError: If the path of an edit or a read is absolute or leaves the workspace;
+                if `harness` is not a known harness.
         """
-        targets = [self.tool_input.get(key) for key in ("file_path", "notebook_path")]
-        change = (
-            harness_registry.get(self.harness).tools.call(self.tool_name, self.tool_input).change
-        )
-        if change is not None:
-            targets.append(change.path or None)
-        for target in targets:
-            if target is not None:
-                _check_relative(str(target))
+        call = harness_registry.get(self.harness).tools.call(self.tool_name, self.tool_input)
+        changed = [call.change.path] if call.change is not None and call.change.path else []
+        for target in (*changed, *(call.read.paths if call.read is not None else ())):
+            _check_relative(target)
         return self
 
     @field_validator("files", "base_files")
