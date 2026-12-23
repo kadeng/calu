@@ -208,10 +208,12 @@ def _walk(directory: Path, deadline: float) -> tuple[list[str], bool]:
         (paths relative to `directory`, whether the walk finished).
     """
     relative: list[str] = []
-    for root, dirs, names in os.walk(directory):
+    top = os.path.join(directory, "")
+    for root, dirs, names in os.walk(top):
         dirs[:] = [d for d in dirs if d != ".git"]
-        base = Path(root).relative_to(directory)
-        relative += [str(base / name) if str(base) != "." else name for name in names]
+        # Texts, not `Path`: a tree with a virtual environment has tens of thousands of files.
+        base = os.path.join(root, "")[len(top) :]
+        relative += [base + name for name in names]
         if len(relative) > LIMIT or time.monotonic() > deadline:
             return relative, False
     return relative, True

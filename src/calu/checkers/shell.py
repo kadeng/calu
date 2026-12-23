@@ -92,6 +92,17 @@ IN_PLACE_COMMANDS: dict[str, re.Pattern[str]] = {
 (`sed -Ei`, `perl -pi`). Only letters without a separate or free-form value may stand before the
 `i`; after another letter it belongs to that option's value (`perl -Mstrict`)."""
 
+NAME_FILTERS = frozenset(
+    {"--include", "--exclude", "--exclude-dir", "--glob", "--iglob", "--ignore", "--hide"}
+)
+"""Options of `NAME_FILTER_COMMANDS` whose value is a pattern for file names and no file:
+`grep --include=*.md` neither reads nor writes the `AGENTS.md` that the shell puts there."""
+
+NAME_FILTER_COMMANDS = frozenset(
+    {"grep", "egrep", "fgrep", "rg", "ag", "diff", "ls", "tree", "du", "tar", "rsync"}
+)
+"""The commands in which `NAME_FILTERS` have that meaning."""
+
 COMBINED_FLAGS: dict[str, re.Pattern[str]] = {
     "rg": re.compile(r"-[.0abcFhHiIlLnNopPqsSuUvVwxz]*"),
     "ag": re.compile(r"-[0acDfFhHiLlnoQrRsStuUvVwz]*"),
@@ -549,6 +560,8 @@ class _Walker:
                 continue
             if value.startswith("-"):
                 option_value = _option_value(value)
+                if name in NAME_FILTER_COMMANDS and value.partition("=")[0] in NAME_FILTERS:
+                    continue
                 if option_value:
                     word = _Word(option_value, arg.glob)
                     self.add_path(word, "read", f"value of an option of {name}")

@@ -875,17 +875,29 @@ class Rules:
             The covered ones, as `display` shows them.
         """
         private = calu_private_dirs()
-        return [
-            self.display(path)
-            for path in paths
-            if self._deny_rule(
-                path,
-                "read",
-                private,
-                decoys=decoys or not _DECOY_FILE.search(path.as_posix()),
-            )
-            is not None
-        ]
+        forms: dict[str, tuple[bool, str]] = {}
+        denied: list[str] = []
+        for path in paths:
+            text = str(path)
+            parent, name = os.path.split(text)
+            # What takes the time is asked once per directory: whether it lies in one of calu's
+            # own, with links followed, and its matching form. A link among the files can lead
+            # elsewhere, so it is looked at by itself.
+            if parent not in forms:
+                directory = Path(parent)
+                own = self.built_in.calu_files and (
+                    built_in_path_rule(directory, private) is not None
+                )
+                forms[parent] = (own, self.match_form(directory))
+            inside, form = forms[parent]
+            named = decoys or not _DECOY_FILE.search(text)
+            if (
+                inside
+                or self._deny_pattern(name if form == "." else f"{form}/{name}", "read", named)
+                or (os.path.islink(text) and self._deny_rule(path, "read", private, decoys=named))
+            ):
+                denied.append(self.display(path))
+        return denied
 
     def in_trace_directory(self, path: Path) -> bool:
         """Tell whether `path` is the trace directory or lies in it.
@@ -1004,14 +1016,27 @@ class Rules:
         form = self.match_form(path)
         if decoys and self.built_in.decoys and _DECOY.search(form):
             return BUILT_IN_DECOY
-        files = self.built_in.calu_files
-        own = built_in_path_rule(path, private) if files else None
+        own = built_in_path_rule(path, private) if self.built_in.calu_files else None
         if own is None and kind == "write":
             own = self.trace_rule(path) or self.human_diffs_rule(path)
-        if own is not None:
-            return own
+        return own or self._deny_pattern(form, kind, decoys)
+
+    def _deny_pattern(self, form: str, kind: str, decoys: bool) -> Rule | None:
+        """Return the first deny rule whose pattern matches a path's matching form.
+
+        Args:
+            form: The form (`match_form`).
+            kind: "read" or "write".
+            decoys: False skips the rule for decoy paths.
+
+        Returns:
+            The rule; None if no pattern matches. Looks at the text alone: `_deny_rule` adds
+            the rules that ask where a path lies.
+        """
+        if decoys and self.built_in.decoys and _DECOY.search(form):
+            return BUILT_IN_DECOY
         built_in: tuple[Rule, ...] = ()
-        if files:
+        if self.built_in.calu_files:
             built_in = BUILT_IN_READ_DENY if kind == "read" else BUILT_IN_WRITE_DENY
         return _first_match([*built_in, *self.lists(f"{kind}-deny")[0]], form)
 

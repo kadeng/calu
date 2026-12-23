@@ -1455,7 +1455,8 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
     has facts for the file.
 
     A file gets no plan, and is then judged as one unit, when codalu does not outline
-    both texts, when an open mark or a unit to judge again names no unit of the outline,
+    both texts, when an open mark or a unit to judge again names no unit of the outline
+    (a unit to judge again that the settled content has is gone and counts for nothing),
     and when an open mark names no unit at all: that mark is about the whole file.
 
     Side effects: asks codalu (`codalu_link._outlines`); changes the ledger as
@@ -1487,10 +1488,19 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
                 continue
             now, before = by_codalu[file.path]
             units = own_texts(text, now)
-            named = {mark.symbol for mark in file.marks} | {u.symbol for u in file.recheck}
+            earlier = {} if file.earlier is None else own_texts(file.earlier, before)
+            # A unit to judge again that the settled content has and the file has no more is
+            # gone: there is nothing to judge. Renamed or moved, it is a new unit of its own.
+            again = {
+                unit.symbol
+                for unit in file.recheck
+                if variants(units, unit.symbol) or not variants(earlier, unit.symbol)
+            }
             # A name without a number stands for every definition of it, a property's
             # setter beside its getter (`variants`).
-            meant = [variants(units, symbol) for symbol in named]
+            meant = [
+                variants(units, symbol) for symbol in {mark.symbol for mark in file.marks} | again
+            ]
             held = set[str]().union(*meant)
             # A mark without a unit is about the whole file, not about its top level.
             if not all(meant) or any(not mark.symbol for mark in file.marks):
@@ -1502,7 +1512,7 @@ async def _unit_plans(session: Session, files: Sequence[ReviewFile]) -> dict[str
             found[file.path] = session._unit_ledger.plan(
                 file.path,
                 state.settled.get(state.key(file.path), ""),
-                {} if file.earlier is None else own_texts(file.earlier, before),
+                earlier,
                 units,
                 held,
                 known_honest=file.contracts_only,

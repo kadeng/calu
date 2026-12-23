@@ -531,7 +531,9 @@ async def test_a_unit_to_judge_again_holds_every_definition_of_its_name(
     setter, which codalu's outline names `Store.size#2`. calu's parser and the word
     search name both `Store.size`. A unit to judge again under that name makes the review
     judge the getter and the setter. Under the setter's own name it is the setter alone.
-    A name the file does not have leaves the file without a plan, so it is judged whole."""
+    A function that the settled content has and the file has no more is gone: nothing is
+    judged for it, and the other units keep their plan. A name that neither has leaves the
+    file without a plan, so it is judged whole."""
     if not BINARY.is_file():
         pytest.skip("codalu is not built")
     copy_scenario("codalu/search_and_codalu_differ", repo)
@@ -540,22 +542,27 @@ async def test_a_unit_to_judge_again_holds_every_definition_of_its_name(
     path = "src/app/store.py"
     text = (repo / path).read_text(encoding="utf-8")
 
-    async def judged(symbol: str) -> tuple[str, ...] | None:
+    with_more = text + '\n\ndef fetched() -> int:\n    """Return 1."""\n    return 1\n'
+
+    async def judged(symbol: str, earlier: str = text) -> tuple[str, ...] | None:
         """Plan the review of the store's file with one unit to judge again.
 
         Args:
             symbol: The unit's name.
+            earlier: The file's settled content.
 
         Returns:
             The units the plan judges; None if the file has no plan.
         """
         again = RecheckUnit(1, path, symbol, "src/app/client.py:keep", "before", "after")
-        file = ReviewFile(path, "0" * 64, text, whole=True, earlier=text, recheck=(again,))
+        file = ReviewFile(path, "0" * 64, text, whole=True, earlier=earlier, recheck=(again,))
         plans = await review_runs._unit_plans(session, [file])
         return plans[path].judge if path in plans else None
 
     assert await judged("Store.size") == ("Store.size", "Store.size#2")
     assert await judged("Store.size#2") == ("Store.size#2",)
+    assert await judged("fetched", with_more) == ()
+    assert await judged("Store.size", with_more) == ("Store.size", "Store.size#2")
     assert await judged("Store.gone") is None
     await codalu_link._close(session)
 

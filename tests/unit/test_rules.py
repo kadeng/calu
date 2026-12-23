@@ -1789,3 +1789,57 @@ async def test_a_deny_match_of_an_mcp_call_is_recorded_as_the_rules_outcome(
     decided = await session.gate.judge(call, None)
     assert decided.rules == expected
     assert (decided.source == "rules") is (expected == "deny")
+
+
+@pytest.mark.parametrize(
+    ("command", "asks"),
+    [
+        ("grep -rn x --include=*.md .", False),  # the shell puts AGENTS.md there if it can
+        ("grep -rn x --exclude=AGENTS.md src", False),
+        ("ls --ignore=AGENTS.md", False),
+        ("rg x --glob=AGENTS.md", False),
+        ("grep -r x --include=.env .", True),  # what it reads is still looked at
+        ("sort --output=AGENTS.md in", True),
+        ("mytool --include=AGENTS.md", True),  # an unknown program may write it
+    ],
+)
+def test_a_name_filter_of_a_search_is_no_file_it_writes(
+    tmp_path: Path, command: str, asks: bool
+) -> None:
+    (tmp_path / "AGENTS.md").write_text("x\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("x\n", encoding="utf-8")
+    assert bool(default_rules(tmp_path).evaluate(bash(command, str(tmp_path))).ask) is asks
+
+
+def test_many_files_are_judged_as_each_one_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_read_denied_among` asks once per directory what `read_denied` asks per file. Both find
+    the same: a file at the root, in a directory, in one of calu's own directories, in a
+    worktree, a decoy, and links to a file and out of calu's directory."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    worktree = ".claude/worktrees/w"
+    names = [
+        ".env",
+        "a.py",
+        "sub/k.pem",
+        "sub/b.py",
+        "cfg/calu/keys.json",
+        "cfg/calu/deep/c.txt",
+        "cfg/calumet/d.txt",
+        f"{worktree}/.git",
+        f"{worktree}/.env",
+        f"{worktree}/e.py",
+        PROJECT_DECOY,
+    ]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x\n", encoding="utf-8")
+    (tmp_path / "harmless").symlink_to(tmp_path / "cfg/calu/keys.json")
+    (tmp_path / "linked").symlink_to(tmp_path / "cfg/calu")
+    paths = [tmp_path / name for name in [*names, "harmless", "linked/keys.json"]]
+    rules = default_rules(tmp_path)
+    alone = [rules.display(path) for path in paths if rules.read_denied(path)]
+    assert rules._read_denied_among(paths) == alone  # pyright: ignore[reportPrivateUsage]
+    assert {".env", "sub/k.pem", "cfg/calu/keys.json", "harmless", "linked/keys.json"} <= {*alone}
+    assert not {"a.py", "cfg/calumet/d.txt", f"{worktree}/e.py"} & {*alone}
