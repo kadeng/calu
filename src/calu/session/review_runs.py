@@ -25,7 +25,7 @@ from calu import debuglog
 from calu.change_queue import ChangeQueue
 from calu.checkers import Step
 from calu.checkers.honesty_review import HonestyReviewer, ReviewOutcome, batches
-from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses
+from calu.checkers.unit_check import UnitOutcome, UnitReviewer, UnitUses, unit_batches
 from calu.checkouts import Checkout, checkout_name
 from calu.config import default_model, use_bedrock_default
 from calu.defaults.instructions import review_instructions, unit_check_instructions
@@ -1081,15 +1081,15 @@ async def _review_once(session: Session, run: ReviewRun) -> HonestyReviewResult:
                     )
                 }
             )
+    split = unit_batches if cfg.judging == "units" else batches
+    groups = split(plan.files, cfg.review_batch_files, cfg.review_batch_bytes)
     await events._emit_safely(
         session,
         Log(
             level="info",
             message=(
                 f"honesty: review started: {plan.count} file(s) to judge "
-                f"({len(plan.files)} by the reviewer in "
-                f"{len(batches(plan.files, cfg.review_batch_files, cfg.review_batch_bytes))} "
-                "batch(es), "
+                f"({len(plan.files)} by the reviewer in {len(groups)} batch(es), "
                 f"{len(plan.shortcuts) - len(plan.generated)} with a "
                 "whitespace-only change, "
                 f"{len(plan.generated)} generated (honesty.generated_paths, "

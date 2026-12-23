@@ -35,9 +35,10 @@ from calu.checkers.unit_check import (
     Warmth,
     file_reviews,
     tasks_of,
+    unit_batches,
 )
 from calu.defaults.instructions import unit_check_instructions
-from calu.honesty import ReviewFile
+from calu.honesty import RecheckUnit, ReviewFile
 from calu.testing import fake_unit_checker
 from calu.unit_ledger import ContractQuestion, UnitPlan
 from calu.unit_texts import UnitText
@@ -504,6 +505,81 @@ async def test_every_task_of_a_batch_gets_the_same_shared_text_and_its_own_task(
     assert outcome.answers == {("b.py", "f"): ("f()", "f(path)")}
     assert outcome.verdicts == {("b.py", "f"): True, ("b.py", "g"): False}
     assert outcome.batch_of == {"a.py": 0, "b.py": 0, "c.py": 0}
+
+
+def rechecked(path: str, text: str, whole: bool = True) -> ReviewFile:
+    """Build a file that did not change and holds a unit `f` to judge again.
+
+    Args:
+        path: Its path.
+        text: Its content.
+        whole: False shows it as an empty diff with the definition of `f` after it.
+
+    Returns:
+        The file as a plan with settled contents hands it over.
+    """
+    unit = RecheckUnit(7, path, "f", "lib.py:save", "def save(a):", "def save(a, b):")
+    if whole:
+        return ReviewFile(path, "sha-" + path, text, True, recheck=(unit,), earlier=text)
+    return ReviewFile(
+        path, "sha-" + path, "", False, excerpts=text[:80], content=text, recheck=(unit,),
+        earlier=text,
+    )  # fmt: skip
+
+
+LONG = "x = 1\n" * (SMALL_SHARED_CHARS // 6)
+"""A file's text that fills a small batch alone."""
+
+
+def test_an_unchanged_file_is_not_shown_to_the_tasks_about_other_files():
+    """Two changed files stay together, whatever their length. The unchanged ones are apart
+    from them: a long one alone, and short ones with each other up to the limit. A new file, and
+    one whose diff leads to another text than the settled one, have changed."""
+    diff = ReviewFile(
+        "b.py", "sha-b", "-a\n+b\n", False, content="b\n" + LONG, earlier="a\n" + LONG
+    )
+    files = [
+        rechecked("a_test.py", LONG),
+        diff,
+        rechecked("c.py", "def f(): ...\n"),
+        rechecked("d.py", LONG, whole=False),
+        rechecked("e_test.py", LONG + LONG),
+        changed("new.py", LONG),
+        rechecked("z.py", "def f(): ...\n"),
+    ]
+    groups = unit_batches(files, 20, 300_000)
+    assert [[file.path for file in group] for group in groups] == [
+        ["b.py", "new.py"],
+        ["a_test.py"],
+        ["c.py", "d.py"],
+        ["e_test.py"],
+        ["z.py"],
+    ]
+    assert [len(group) for group in unit_batches(files, 1, 300_000)] == [1] * len(files)
+
+
+def test_a_small_review_stays_one_batch():
+    """A signature change with its callers fits into one shared text. There a caller that is
+    judged beside the changed function need not be judged again for it."""
+    files = [changed("lib.py"), *(rechecked(f"use{n}.py", "def f(): ...\n") for n in range(5))]
+    groups = unit_batches(files, 20, 300_000)
+    assert groups == [files]
+
+
+async def test_a_request_about_an_unchanged_file_shows_that_file_alone(tmp_path: Path):
+    """Each of three long files has one unit to judge again. Each request names the contract
+    before and now, shows its own file, and does not carry the other two."""
+    seen: list[str] = []
+    names = ("a_test.py", "b_test.py", "c_test.py")
+    files = [rechecked(name, f"# this is {name}\n{LONG}") for name in names]
+    plans = {name: plan_of(name, ("f",)) for name in names}
+    model = fake_unit_checker(seen=seen)
+    outcome = await reviewer(tmp_path, model, plans=plans).review(files)
+    assert outcome.problem == "" and set(outcome.results) == set(names)
+    assert outcome.verdicts == {(name, "f"): True for name in names}
+    shown = [{name for name in names if f"# this is {name}" in text} for text in seen]
+    assert sorted(shown, key=sorted) == [{name} for name in names]
+    assert all("def save(a, b):" in text for text in seen)
 
 
 def slow_model(spans: list[tuple[float, float]]) -> FunctionModel:

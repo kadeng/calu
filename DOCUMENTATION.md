@@ -2792,6 +2792,12 @@ What the reviewer gets for one file:
 | with marks, larger than 30,000 bytes, a Python file whose marks name its functions or classes | the change, and the present source of the marked definitions |
 | with other marks | the whole file |
 
+With `honesty.judging` "units" the files that changed are shown together, and each request about
+one unit carries all of them. A file that did not change, but holds code to judge again because
+something it uses changed, goes only to the requests about itself. Such files share a request
+while they have at most 20,000 characters together, and a review of no more than 20,000
+characters is not split.
+
 Where a change is not enough to judge, the reviewer asks for the whole file, and gets it in a
 second round. A small change of a large file is therefore judged from its diff, and a file is
 read whole only when that is needed. The texts of verified contents are kept in memory only;
