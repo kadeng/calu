@@ -337,3 +337,125 @@ def test_a_relayed_message_is_listed_with_the_users_own_words() -> None:
     found = [Transcript(session_id="outside", last_activity=now, first_input="first")]
     (row,) = herd.with_transcripts([], set(), found, lambda _id: wrapped, 5, now=now)
     assert row.last_input == "run them again\n\nall of them"
+
+
+def compaction(number: int, last: str) -> list[dict]:
+    """Build the two entries Claude Code writes when it compacts a conversation.
+
+    Args:
+        number: The number of the compaction, for the ids: "c1" and "s1" for 1.
+        last: The id of the last entry before it.
+
+    Returns:
+        The boundary, which has no parent, and the summary Claude wrote, a user entry.
+    """
+    boundary = entry("system", f"c{number}", None, "", subtype="compact_boundary")
+    summary = f"This session is being continued. SUMMARY {number}"
+    return [
+        boundary | {"logicalParentUuid": last},
+        entry("user", f"s{number}", f"c{number}", summary, isCompactSummary=True),
+    ]
+
+
+def test_what_the_user_typed_before_a_compaction_is_reported_and_no_summary(
+    project: Path, tmp_path: Path
+):
+    """The checkers got Claude's summary as the user's words, and lost what the user had typed
+    before it. The conversation has two compactions. A prompt that the user took back, before a
+    compaction or after one, is still in the file and is not reported."""
+    write_transcript(
+        tmp_path,
+        [
+            entry("user", "p1", None, "Never push to main."),
+            entry("assistant", "b1", "p1", [{"type": "text", "text": "Understood."}]),
+            entry("user", "x1", "b1", "taken back before the compaction"),
+            entry("assistant", "x2", "x1", [{"type": "text", "text": "Dropped."}]),
+            entry("user", "p2", "b1", "Fix the parser."),
+            entry("assistant", "b2", "p2", [{"type": "text", "text": "Fixed."}]),
+            *compaction(1, "b2"),
+            entry("user", "x3", "s1", "taken back after the compaction"),
+            entry("user", "p3", "s1", "Add tests."),
+            entry("assistant", "b3", "p3", [{"type": "text", "text": "Added."}]),
+            *compaction(2, "b3"),
+            entry("user", "p4", "s2", "Go on."),
+        ],
+    )
+    assert user_inputs(SESSION, project) == [
+        "Never push to main.",
+        "Fix the parser.",
+        "Add tests.",
+        "Go on.",
+    ]
+
+
+def test_a_compaction_the_user_went_back_behind_is_not_followed(project: Path, tmp_path: Path):
+    """The user compacts, and then goes back to a place before the compaction. The
+    conversation continues from there, so what was typed after the compaction is not in it."""
+    write_transcript(
+        tmp_path,
+        [
+            entry("user", "p1", None, "first"),
+            entry("assistant", "b1", "p1", [{"type": "text", "text": "Done."}]),
+            entry("user", "x1", "b1", "taken back"),
+            *compaction(1, "x1"),
+            entry("user", "x2", "s1", "typed after the compaction"),
+            entry("user", "p2", "b1", "second"),
+        ],
+    )
+    assert user_inputs(SESSION, project) == ["first", "second"]
+
+
+@pytest.mark.parametrize(
+    ("dropped", "logical", "tail"),
+    [
+        ([entry("user", "x1", "b1", "taken back")], "never-written", "b1"),
+        ([], "k1", "k1"),
+        ([], "never-written", None),
+    ],
+    ids=["only the kept tail is in the file", "both stand after it", "no name is in the file"],
+)
+def test_a_compaction_that_names_no_earlier_entry_does_not_end_the_conversation(
+    project: Path, tmp_path: Path, dropped: list[dict], logical: str, tail: str | None
+):
+    """An automatic compaction can name an entry that Claude Code never wrote to the file, or
+    one it wrote after the compaction. The kept tail says where the conversation stood, also
+    when a prompt the user took back is written after it. Without a usable name, a subagent's
+    entry before the compaction is not taken for that place."""
+    boundary, summary = compaction(1, logical)
+    if tail:
+        boundary["compactMetadata"] = {"preservedSegment": {"tailUuid": tail}}
+    lines = [
+        entry("user", "p1", None, "Never push to main."),
+        entry("assistant", "b1", "p1", [{"type": "text", "text": "Understood."}]),
+        *dropped,
+        entry("user", "w1", None, "a subagent's prompt", isSidechain=True),
+        boundary,
+        summary,
+        entry("assistant", "k1", "s1", [{"type": "text", "text": "Kept."}]),
+        entry("user", "p2", "k1", "Go on."),
+    ]
+    write_transcript(tmp_path, lines)
+    assert user_inputs(SESSION, project) == ["Never push to main.", "Go on."]
+
+
+def test_a_forked_conversation_that_begins_with_a_compaction_is_read(project: Path, tmp_path: Path):
+    """A fork's file can begin with the compaction, which names a kept entry after it. Nothing
+    stands before it, so it has no parent, and the conversation is still found."""
+    boundary, summary = compaction(1, "k1")
+    kept = entry("user", "k1", "s1", "Go on.")
+    write_transcript(tmp_path, [boundary, summary, kept])
+    assert user_inputs(SESSION, project) == ["Go on."]
+
+
+def test_a_transcript_that_cannot_be_read_is_logged(
+    project: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """The checkers then get no message of the user, and the log says why."""
+
+    def refuse(self: Path, *_args: object, **_more: object) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert user_inputs(SESSION, project) == []
+    assert f"reading the transcript of {SESSION} failed" in caplog.text
+    assert "Permission denied" in caplog.text

@@ -232,9 +232,13 @@ async def test_the_commands_do_not_get_the_providers_key(
     [
         ("mistral:mistral-small-latest", {"MISTRAL_API_KEY", "MISTRAL_BASE_URL"}),
         ("anthropic:claude-haiku-5-5", {"ANTHROPIC_API_KEY"}),
-        ("openai-responses:gpt-x", {"OPENAI_API_KEY"}),
+        ("openai-responses:gpt-x", {"OPENAI_API_KEY", "OPENAI_API_VERSION"}),
         ("google:gemini-x", {"GOOGLE_API_KEY", "GEMINI_API_KEY"}),
         ("bedrock:eu.anthropic.x", {"AWS_REGION", "AWS_ACCESS_KEY_ID"}),
+        ("bedrock-mantle:openai.x", {"AWS_REGION", "AWS_ACCESS_KEY_ID"}),
+        ("azure:gpt-x", {"AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "OPENAI_API_VERSION"}),
+        ("cohere:command-x", {"CO_API_KEY", "CO_BASE_URL"}),
+        ("huggingface:x/y", {"HF_TOKEN"}),
         ("ollama:qwen", {"OLLAMA_BASE_URL"}),
         ("test", set()),
         ("*:x", set()),
@@ -246,9 +250,10 @@ async def test_the_commands_do_not_get_the_providers_key(
 def test_only_the_models_own_provider_is_handed_over(model: str, names: set[str]) -> None:
     """The checkers' other keys stay with calu."""
     everything = {
-        "ANTHROPIC_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_REGION", "CALU_TOKEN", "GEMINI_API_KEY",
-        "GOOGLE_API_KEY", "MISTRAL_API_KEY", "MISTRAL_BASE_URL", "OLLAMA_BASE_URL",
-        "OPENAI_API_KEY", "PATH", "PGPASSWORD",
+        "ANTHROPIC_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_REGION", "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_ENDPOINT", "CALU_TOKEN", "CO_API_KEY", "CO_BASE_URL", "GEMINI_API_KEY",
+        "GOOGLE_API_KEY", "HF_TOKEN", "MISTRAL_API_KEY", "MISTRAL_BASE_URL", "OLLAMA_BASE_URL",
+        "OPENAI_API_KEY", "OPENAI_API_VERSION", "PATH", "PGPASSWORD",
     }  # fmt: skip
     assert provider_environment(model, dict.fromkeys(everything, "x")).keys() == names
 

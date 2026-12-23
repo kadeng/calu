@@ -2236,13 +2236,13 @@ def first_prompt(transcript_path: Any, limit: int = 20_000) -> str:
         limit: Most characters returned.
 
     Returns:
-        The prompt text, cut to `limit` characters; "" when the file cannot be read or has no
-        user text.
+        The prompt text, cut to `limit` characters, with U+FFFD in place of bytes that are not
+        UTF-8; "" when the file cannot be read or has no user text.
     """
     if not isinstance(transcript_path, str) or not transcript_path:
         return ""
     try:
-        with open(transcript_path, encoding="utf-8") as handle:
+        with open(transcript_path, encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 try:
                     entry = json.loads(line)

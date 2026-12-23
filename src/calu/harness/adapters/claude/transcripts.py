@@ -2,8 +2,8 @@
 
 Claude Code stores every conversation of a directory as a transcript below its configuration
 directory, whether calu started it or `claude` was run directly. calu reads them through the
-Agent SDK (`list_sessions`, `get_session_messages`), and for `turn_texts` also from the
-transcript file itself, for three purposes:
+Agent SDK's list of them (`list_sessions`) and from the transcript files themselves, for
+three purposes:
 
 - `calu list-sessions` also lists the conversations of the directory that calu has no record
   of, so that one can be resumed or forked under calu;
@@ -117,8 +117,97 @@ def _typed_text(message: Any) -> str:
     return text
 
 
+def _join_compactions(entries: list[Any]) -> None:
+    """Give each compaction of a transcript a parent: the entry the conversation had reached.
+
+    Claude Code writes a compaction (`compact_boundary`) without a `parentUuid`. It names the
+    entry before it in `logicalParentUuid`, and in `compactMetadata.preservedSegment.tailUuid`
+    the last entry it kept word for word. The first can name an entry that was never written
+    to the file. The first of the two that stands before the compaction in the file is used,
+    else the entry of the main conversation written last before it. A name that stands after
+    the compaction is not used, because the way back from there leads to the compaction again.
+
+    Args:
+        entries: The entries of a transcript in file order. `parentUuid` of the compactions is
+            changed in place; one with nothing before it stays without a parent.
+    """
+    earlier: set[str] = set()
+    last: str | None = None
+    for entry in entries:
+        if entry.get("subtype") == "compact_boundary" and not entry.get("parentUuid"):
+            metadata = entry.get("compactMetadata") or {}
+            kept = metadata.get("preservedSegment") or {}
+            named = (entry.get("logicalParentUuid"), kept.get("tailUuid"))
+            entry["parentUuid"] = next((uuid for uuid in named if uuid in earlier), last)
+        earlier.add(entry["uuid"])
+        if not entry.get("isSidechain"):
+            last = entry["uuid"]
+
+
+def _user_messages(session_id: str, directory: Path) -> list[Any]:
+    """Read the user entries of a conversation as it stands at its end, compactions included.
+
+    A transcript is a tree: each entry names the one before it, and a prompt that the user took
+    back stays in the file as a branch. The Agent SDK's functions find the last entry and
+    follow the conversation back from there, which leaves such branches out. They stop at a
+    compaction, whose entry has no `parentUuid`. Here it gets one (`_join_compactions`), so
+    the way leads on to what came before it.
+
+    Left out: Claude's summary of a compaction (`isCompactSummary`), entries of subagents and
+    teams, and Claude Code's own notes (`isMeta`).
+
+    The SDK does not export these functions. If a later SDK lacks one, its public reader is
+    used. The result then starts at the last compaction, with Claude's summary as its first
+    message.
+
+    Args:
+        session_id: The Claude session id.
+        directory: The project directory the conversation belongs to.
+
+    Returns:
+        The `message` values of the entries, oldest first; empty if there is no transcript or
+        the id is not a UUID.
+
+    Raises:
+        OSError: If the file cannot be read.
+        ValueError: If the file is not UTF-8 text.
+    """
+    try:
+        from claude_agent_sdk._internal.sessions import (
+            _build_conversation_chain,
+            _is_visible_message,
+            _parse_transcript_entries,
+            _resolve_session_file_path,
+            _validate_uuid,
+        )
+    except ImportError:
+        from claude_agent_sdk import get_session_messages
+
+        messages = get_session_messages(session_id, directory=str(directory))
+        return [entry.message for entry in messages if entry.type == "user"]
+    if not _validate_uuid(session_id):
+        return []
+    # The SDK's own reader (`_read_session_file`) hides that a file cannot be read.
+    path = _resolve_session_file_path(session_id, str(directory))
+    if path is None:
+        return []
+    entries: list[Any] = _parse_transcript_entries(path.read_text(encoding="utf-8"))
+    _join_compactions(entries)
+    chain: list[Any] = _build_conversation_chain(entries)
+    return [
+        entry.get("message")
+        for entry in chain
+        if entry["type"] == "user"
+        and _is_visible_message(entry)
+        and not entry.get("isCompactSummary")
+    ]
+
+
 def user_inputs(session_id: str, directory: Path) -> list[str]:
     """Read what the user typed in a conversation, according to its transcript.
+
+    What was typed before a compaction is included, a prompt the user took back is not
+    (`_user_messages`, which also names the limit with an SDK that lacks what it uses).
 
     Args:
         session_id: The Claude session id.
@@ -129,15 +218,11 @@ def user_inputs(session_id: str, directory: Path) -> list[str]:
         (the reason is logged), or it holds no typed message.
     """
     try:
-        from claude_agent_sdk import get_session_messages
-
-        messages = get_session_messages(session_id, directory=str(directory))
+        messages = _user_messages(session_id, directory)
     except (OSError, ValueError) as exc:
         log.warning("reading the transcript of %s failed: %s", session_id, exc)
         return []
-    return [
-        text for entry in messages if entry.type == "user" and (text := _typed_text(entry.message))
-    ]
+    return [text for message in messages if (text := _typed_text(message))]
 
 
 @dataclass(frozen=True)

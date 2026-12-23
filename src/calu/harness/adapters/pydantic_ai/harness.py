@@ -122,15 +122,17 @@ class PydanticAiHarness:
         refused = any(f"status_code: {status}" in text for status in (401, 403))
         return self.failure_hint(text, config) if refused else ""
 
-    def _missing(self, config: Config, workspace: Path) -> list[str]:
-        """Say what a session in a project lacks or has to assume (see `missing`).
+    def _missing(self, config: Config, workspace: Path) -> tuple[list[str], list[str]]:
+        """Say what a session in a project lacks, and what calu has to assume for it.
 
         Args:
             config: Session configuration.
             workspace: The project directory.
 
         Returns:
-            One entry per finding, as `missing` lists them.
+            One entry per missing thing, as `missing` lists them, and the notes about a session
+            that works: that the model's context window is not known and
+            `pydantic_ai.context_window` is not set.
         """
         from pydantic_ai.models import infer_model
 
@@ -138,6 +140,7 @@ class PydanticAiHarness:
         from calu.models import resolve_model
 
         found: list[str] = []
+        notes: list[str] = []
         model = model_of(config)
         given = config.pydantic_ai
         try:
@@ -146,7 +149,7 @@ class PydanticAiHarness:
             found.append(f"The model {model} cannot be used: {exc}")
         else:
             if window is None and given.context_window is None:
-                found.append(
+                notes.append(
                     f"calu does not know the context window of {model} and assumes "
                     f"{ASSUMED_WINDOW} tokens. `pydantic_ai.context_window` sets it."
                 )
@@ -157,10 +160,10 @@ class PydanticAiHarness:
                     f"The agent's commands will be refused, because their sandbox does not "
                     f"start: {problem}. `pydantic_ai.sandbox` = false runs them without one."
                 )
-        return found
+        return found, notes
 
     def missing(self, config: Config, environ: Mapping[str, str] | None = None) -> list[str]:
-        """Say whether the model, its context window or the sandbox needs the user's attention.
+        """Say whether a usable model, with its key, or a working sandbox is missing.
 
         Imports Pydantic AI and starts bubblewrap once.
 
@@ -169,14 +172,13 @@ class PydanticAiHarness:
             environ: Unused: Pydantic AI reads the keys from `os.environ`.
 
         Returns:
-            One entry per finding: the model cannot be used (its key is missing, for example);
-            the sandbox is switched on and does not start; or the model's context window is
-            unknown and `pydantic_ai.context_window` is not set. In the last case a session
-            works, with an assumed window.
+            One entry per missing thing: the model cannot be used (its key is missing, for
+            example), or the sandbox is switched on and does not start. Empty if a session can
+            work; an unknown context window is only named by `start_warnings`.
         """
         _ = environ
         # Any directory shows whether the sandbox starts. The user may not enter calu's own.
-        return self._missing(config, Path(tempfile.gettempdir()))
+        return self._missing(config, Path(tempfile.gettempdir()))[0]
 
     def start_warnings(
         self,
@@ -193,11 +195,13 @@ class PydanticAiHarness:
             workspace: The project directory; None for the current one.
 
         Returns:
-            What `missing` lists, for this directory. That the sandbox is switched off is said
-            for every harness alike (`calu.preflight`).
+            What `missing` lists, for this directory, and that the model's context window is
+            not known if `pydantic_ai.context_window` is not set either. That the sandbox is
+            switched off is said for every harness alike (`calu.preflight`).
         """
         _ = environ
-        return self._missing(config, workspace or Path.cwd())
+        found, notes = self._missing(config, workspace or Path.cwd())
+        return found + notes
 
 
 PYDANTIC_AI_HARNESS = PydanticAiHarness()

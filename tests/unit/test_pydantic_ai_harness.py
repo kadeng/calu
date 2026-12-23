@@ -1585,3 +1585,21 @@ def test_what_follows_a_cut_off_line_is_kept(tmp_path: Path, fragment: str) -> N
     assert store.user_inputs(cid) == ["one"] and len(store.load(cid)) == 2
     assert store.goal(cid) == "h"
     assert b"\n\n" not in path.read_bytes()
+
+
+def test_an_unknown_context_window_does_not_count_as_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session works with an assumed window, so `missing` does not name it, and a caller such
+    as `calu doctor` does not call the harness unready. A sandbox that does not start is named
+    for the same model."""
+    problems = [""]
+    monkeypatch.setattr(
+        "calu.harness.adapters.pydantic_ai.harness.sandbox_problem", lambda *_, **__: problems[0]
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-key")
+    config = Config(pydantic_ai=PydanticAiConfig(model="openai:a-model-nobody-knows", sandbox=True))
+    assert PYDANTIC_AI_HARNESS.missing(config) == []
+    problems[0] = "no bwrap"
+    (sandbox,) = PYDANTIC_AI_HARNESS.missing(config)
+    assert "no bwrap" in sandbox

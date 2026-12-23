@@ -111,23 +111,35 @@ GONE = (ConnectionError, anyio.BrokenResourceError, anyio.ClosedResourceError)
 STOP_S = 10.0
 """How long the agent may take to end its turn and store it, before its process is ended."""
 
+VARIABLE_FAMILIES = {"bedrock": "AWS", "cohere": "CO", "huggingface": "HF"}
+"""How the variables of a provider start whose own name they don't start with."""
+
 
 def provider_environment(model: str, environ: Mapping[str, str]) -> dict[str, str]:
     """Pick the variables that a model's provider needs.
+
+    They are chosen by name. A provider's variables start with the part of its prefix before
+    the first hyphen, in capitals, or with the name in `VARIABLE_FAMILIES`. The variables of
+    its key in `PROVIDER_KEYS_BY_PREFIX` are added, and for Azure `OPENAI_API_VERSION`, which
+    Pydantic AI reads for it.
 
     Args:
         model: A Pydantic AI model string, for example "mistral:mistral-small-2603".
         environ: calu's environment.
 
     Returns:
-        The provider's key and its other variables, such as `MISTRAL_BASE_URL`; for Bedrock the
-        `AWS_*` variables. No key of another provider, and nothing of calu's own.
+        The provider's key and its other variables, such as `MISTRAL_BASE_URL`; for both
+        Bedrock providers the `AWS_*` variables. No key of another provider, and nothing of
+        calu's own.
     """
     prefix = model.partition(":")[0]
-    family = {"bedrock": "AWS"}.get(prefix, prefix.partition("-")[0].upper())
+    base = prefix.partition("-")[0]
+    family = VARIABLE_FAMILIES.get(base, base.upper())
     if not family.isalnum() or family == "CALU":
         return {}
     keys = PROVIDER_KEYS_BY_PREFIX.get(prefix, ())
+    if base == "azure":
+        keys = (*keys, "OPENAI_API_VERSION")
     return {n: v for n, v in environ.items() if n.startswith(f"{family}_") or n in keys}
 
 
