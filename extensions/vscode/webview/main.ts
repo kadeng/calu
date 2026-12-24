@@ -1814,13 +1814,14 @@ function renderComposer(): void {
   const phase = sessionPhase(view.session.state);
   const busy = attached && (phase === 'busy' || phase === 'waiting');
   const blocked = !ui.side && target.to === null;
-  input.disabled = !attached || blocked;
-  // A stopped session takes no message, but the commands: the field stays usable for "/start".
+  // A stopped session takes no message, but the commands: the field stays usable for "/start",
+  // also after its connection closed.
   const stopped = stoppedMessage(view);
-  const placeholder = !attached
-    ? 'No session is attached.'
-    : stopped
-      ? stopped
+  input.disabled = (!attached && !stopped) || blocked;
+  const placeholder = stopped
+    ? stopped
+    : !attached
+      ? 'No session is attached.'
       : ui.side
         ? 'Ask a side question…'
         : target.to === null
@@ -1971,8 +1972,8 @@ function syncDraft(): void {
  */
 function sendInput(delivery: 'queued' | 'inject'): void {
   const text = input.value.trim();
-  if (!isAttached(view) && !text.startsWith('/')) return;
   const stopped = stoppedMessage(view);
+  if (!isAttached(view) && !stopped && !text.startsWith('/')) return;
   if (ui.side) {
     if (!text) return;
     if (stopped) {

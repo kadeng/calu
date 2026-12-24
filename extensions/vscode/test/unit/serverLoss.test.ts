@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IdeStatusResult } from '../../src/bridgeProtocol';
 import { activityLine, waitingSince } from '../../src/shared/activity';
-import { decisionsWaiting, linkBanner, setupCards, statusBarEntry, transcriptEnded } from '../../src/shared/chatModel';
+import { decisionsWaiting, linkBanner, sessionLabel, setupCards, statusBarEntry, tabList, transcriptEnded } from '../../src/shared/chatModel';
 import { buildHints } from '../../src/shared/hints';
 import { lostCause, serverCheck, serverStoppedAfterLoss, serverStoppedMessage } from '../../src/shared/serverLoss';
 import { applyEvents, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
@@ -126,6 +126,52 @@ describe('the chat after the server stopped', () => {
   it('a detach (the bridge restarted) is not an ended session', () => {
     const s = stateOf(running, attached, unreachable, { method: 'ui.detached', params: {} });
     expect(transcriptEnded(s)).toBe(false);
+  });
+});
+
+describe('the chat after the session said that it stopped', () => {
+  const agy = { state: 'running', claude_session_id: 'c-1', agent_name: 'Antigravity', harness: 'antigravity', capabilities: {} };
+  const attachedAgy: ViewEvent = { method: 'ui.attached', params: { session_id: 's1', initialize: { workspace: '/w' }, snapshot: agy, events: [] } };
+  const stops = (state: string): ViewEvent => ({ method: 'session.state', params: { state } });
+  const reconnecting: ViewEvent = { method: 'ui.link', params: { state: 'reconnecting', message: 'no reason given' } };
+  const noSession: ViewEvent = { method: 'ui.hints', params: { hints: buildHints({ caluMissing: false, status: status(0, 1), attached: false, noServer: false }) } };
+
+  it.each([
+    ['unreachable', 'stopped', 'This session is stopped and takes no message.'],
+    // Another program has the port now, or the relay refuses the session: it ended all the same.
+    ['refused', 'stopped', 'This session is stopped and takes no message.'],
+    ['closed', 'failed', 'This session ended with an error and takes no message.'],
+  ])('keeps its card and its transcript when the bridge gives up (cause %s, session %s)', (cause, said_, message) => {
+    const lost: ViewEvent = { method: 'ui.link', params: { state: 'lost', message: 'gone', cause } };
+    const s = stateOf(running, attachedAgy, said, stops(said_), reconnecting, lost, noSession);
+    const cards = setupCards(s);
+    expect(cards.map((c) => c.id)).toEqual(['session-stopped']);
+    expect(cards[0]).toMatchObject({ primary: { label: 'Resume the conversation', message: { type: 'startConversation' } }, secondary: [{ label: 'New session' }] });
+    expect(cards[0].message).toContain(message);
+    expect(s.items.main).toHaveLength(1);
+    expect(s.session).toMatchObject({ claudeSessionId: 'c-1', agent: { name: 'Antigravity' } });
+    expect(sessionLabel(s)).toMatchObject({ label: 'w', dot: said_ });
+    expect(statusBarEntry(s).text).toBe('$(shield) calu: session ended');
+  });
+
+  it('names the stopped server too, and ends with a detach or the next session', () => {
+    const lost = stateOf(running, attached, stops('stopped'), reconnecting, unreachable);
+    const hints = buildHints({ caluMissing: false, status: status(0, 0), attached: false, noServer: false, serverStopped: true });
+    expect(setupCards(applyEvents(lost, [{ method: 'ui.hints', params: { hints } }])).map((c) => c.id)).toEqual(['session-stopped', 'server-stopped']);
+    expect(setupCards(applyEvents(lost, [{ method: 'ui.detached', params: {} }, noSession])).map((c) => c.id)).toEqual(['no-session']);
+    expect(setupCards(applyEvents(lost, [attached]))).toEqual([]);
+  });
+
+  it('does not take a session that vanished without a word for a stopped one', () => {
+    expect(setupCards(stateOf(running, attached, reconnecting, unreachable, noSession)).map((c) => c.id)).toEqual(['no-session']);
+  });
+
+  it('shows no subagent as running from the moment the session stopped', () => {
+    const agents: ViewEvent = { method: 'agents.update', params: { agents: [{ agent_id: 'a1', description: 'Lint', status: 'running' }, { agent_id: 'a2', description: 'Test', status: 'completed' }] } };
+    const tabs = (...events: ViewEvent[]): string[] => tabList(stateOf(running, attached, agents, ...events), 'main', {}).map((t) => t.status);
+    expect(tabs()).toEqual(['', 'running', 'completed']);
+    expect(tabs(stops('stopped'))).toEqual(['', 'stopped', 'completed']);
+    expect(tabs(stops('stopped'), reconnecting, unreachable)).toEqual(['', 'stopped', 'completed']);
   });
 });
 

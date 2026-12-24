@@ -1300,7 +1300,10 @@ export class ChatHost implements Disposable {
    * React to a lost connection to the session (`shared/serverLoss.ts`). Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
    * "Retry". If the session's address does not answer but a server runs, the session ended.
-   * The chat then shows the session list and no notification. Any other loss: offer to attach
+   * The chat then shows the session list and no notification. A session that had said before
+   * that it stopped (`ViewState.link.stopped`) keeps its card "Resume the conversation" instead
+   * of the list, whatever the cause is, and the stopped server is named only if `ide.status`
+   * says for sure that none runs. Any other loss: offer to attach
    * again; "Attach again" tries the same session first and opens the session picker if that fails
    * for any reason.
    *
@@ -1311,11 +1314,14 @@ export class ChatHost implements Disposable {
   private async onLinkLost(message: string, cause: unknown): Promise<void> {
     const sessions = this.sessions;
     sessions.attachedId = null;
+    const stopped = this.chat.state.link.stopped === true;
     const why = lostCause(cause, message);
-    if (why === 'unreachable') {
-      const status = await sessions.refreshStatus();
+    if (stopped || why === 'unreachable') {
+      const check = serverCheck(await sessions.refreshStatus());
       void sessions.refresh();
-      if (!serverStoppedAfterLoss(why, serverCheck(status))) {
+      // The user may have resumed the conversation while the status was asked.
+      if (sessions.attachedId !== null) return;
+      if (stopped ? check !== 'stopped' : !serverStoppedAfterLoss(why, check)) {
         this.updateHints();
         return;
       }

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { BridgeCore, LaunchError, errorCode, errorText, type Launched, type Launcher } from '../../src/host/bridgeCore';
 import { ChatHost, type ChatView, type HostUi } from '../../src/host/chatHost';
 import type { SessionsUi } from '../../src/host/sessions';
+import { setupCards, stoppedMessage } from '../../src/shared/chatModel';
 import type { HostMessage } from '../../src/shared/messages';
 import { applyEvent, honestyStoredNote, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
@@ -736,6 +737,30 @@ describe('ChatHost', () => {
     await host.handle({ type: 'startConversation', claudeSessionId: 'C9' });
     expect(script.asked).toEqual(['calu: take up the conversation C9?']);
     expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C9' });
+    host.dispose();
+  });
+
+  it.each([
+    ['a server runs', 1, ['session-stopped'], []],
+    ['the server cannot be asked', undefined, ['session-stopped'], []],
+    ['no server runs', 0, ['session-stopped', 'server-stopped'], ['calu: the calu server stopped; the session ended with it.']],
+  ])('a stopped session keeps its card after its connection is lost, and it resumes: %s', async (_when, servers, cards, asked) => {
+    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const { bridge, view, host, script } = await started({
+      'ide.attach': () => attach,
+      'ide.start': () => ({ ...attach, session_id: 's2' }),
+      'ide.status': () => ({ findings: [], database: { reachable: true }, server: { sessions_running: 0, servers_running: servers }, locked: false }),
+    });
+    bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
+    bridge.notify('ide.link', { state: 'reconnecting', message: 'no reason given' });
+    bridge.notify('ide.link', { state: 'lost', message: 'gone', cause: 'unreachable' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(setupCards(view.state).map((c) => c.id)).toEqual(cards);
+    expect(script.asked).toEqual(asked);
+    await host.handle({ type: 'startConversation' });
+    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C1' });
+    expect(host.sessions.attachedId).toBe('s2');
+    expect(stoppedMessage(view.state)).toBe('');
     host.dispose();
   });
 

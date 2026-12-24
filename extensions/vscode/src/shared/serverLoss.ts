@@ -10,6 +10,10 @@
  *                                                                   [Start server] [Retry]
  *       any other cause (revoked token, refused, closed)         -> "connection lost" with
  *                                                                   "Attach again" (as before)
+ *       any cause, after the session said that it stopped        -> its card "Resume the
+ *       (`ViewState.link.stopped`)                                  conversation" stays; with
+ *                                                                   "stopped" also "The calu
+ *                                                                   server stopped"
  *
  *     while "The calu server stopped" is shown: Retry, or every check of the status timer
  *       serverCheck "running" -> attach as at the start (the same session, else the workspace's)
