@@ -298,6 +298,11 @@ code or work to a central place than the case is worth. They are on the local br
     resume there with a separate "New conversation" would be the same everywhere; it waits for the owner.
   - `/honesty` in the terminal client changes the stored setting; the other clients change the conversation's only.
   - The PyCharm plugin has the old order of values for `/honesty` and the old text of the level Unchecked (dormant).
+- `AGENTS.md` files in subdirectories, and for a session started in a subdirectory the one of the
+  repository's root, are not given to calu's own agent. Claude Code reads both; it cuts a long one
+  in a subdirectory (40,000 to 200,000 characters, by its documentation) and calu does not notice.
+- The question about a changed decoy file is a tracked background task (`decoy_watch`), so a chat that opens
+  meanwhile waits up to two minutes for the history. The question about AGENTS.md had the same defect.
 - `/model default` for a stopped session of calu's own agent keeps the model of its last run
   (`PydanticAiRunner.set_model`: None means the model the session started with).
 - `src/calu/cli.py` should become a package with one module per command group.

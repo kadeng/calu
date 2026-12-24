@@ -40,8 +40,13 @@ from anyio.abc import Process
 
 from calu.acp.peer import Peer
 from calu.checkers.model import Step
+from calu.harness.adapters.antigravity import rules
 from calu.harness.adapters.antigravity.config import AntigravityConfig
-from calu.harness.adapters.antigravity.gemini_dir import PRE_TOOL_TIMEOUT_S, prepare_gemini_dir
+from calu.harness.adapters.antigravity.gemini_dir import (
+    PRE_TOOL_TIMEOUT_S,
+    default_gemini_dir,
+    prepare_gemini_dir,
+)
 from calu.harness.adapters.antigravity.hook_server import HookServer
 from calu.harness.adapters.antigravity.install import agy_cli_path, agy_start, is_version_tested
 from calu.harness.api.harness import Capabilities
@@ -193,7 +198,8 @@ class AntigravityRunner:
             config: Antigravity section of the session configuration.
             system_append: Text appended to the system prompt of a new conversation via
                 `_meta.antigravity.systemPrompt.append`. A resumed one keeps what it was
-                started with.
+                started with. The project's instruction files that `agy` would cut off
+                follow it (`calu.harness.adapters.antigravity.rules`).
             hidden_env: Environment variable names blanked in `agy`'s environment.
             command: Command line used in place of `agy acp --gemini-dir ...`, by tests with a
                 scripted ACP server. No directory is prepared and no version checked then.
@@ -407,17 +413,27 @@ class AntigravityRunner:
                 "this version of calu, and its hooks change between releases. calu runs 1.6.x."
             )
         params: dict[str, Any] = {"cwd": str(self._workspace), "mcpServers": []}
+        # `agy` shows its agent only the beginning of a long AGENTS.md, so calu passes it on.
+        whole = await anyio.to_thread.run_sync(rules.whole_rules, self._workspace)
+        record = Path(self._config.gemini_dir or default_gemini_dir()) / "calu-rules"
         if resume_id is None:
             method = "session/new"
-            append = {"systemPrompt": {"append": self._system_append}}
-            params["_meta"] = {"antigravity": append}
+            told = "\n\n".join(part for part in (self._system_append, whole) if part)
         else:
             method = "session/resume" if fork is None else "session/fork"
             params["sessionId"] = resume_id
+            told = await anyio.to_thread.run_sync(rules.for_resume, record, resume_id, whole)
+        if told or resume_id is None:
+            params["_meta"] = {"antigravity": {"systemPrompt": {"append": told}}}
         opened = await self._peer.request(method, params)
         if not opened.get("sessionId"):
             raise StartRefused("Antigravity CLI opened no conversation.")
         self.session_id = str(opened["sessionId"])
+        try:
+            await anyio.to_thread.run_sync(rules.remember, record, self.session_id, whole)
+        except OSError:
+            # The next resume passes the files on again, which costs tokens and loses nothing.
+            log.warning("noting which project rules agy has failed", exc_info=True)
         offered = (opened.get("models") or {}).get("availableModels") or []
         levels = [
             str(level["value"])

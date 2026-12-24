@@ -332,6 +332,20 @@ class ToolVocabulary(Protocol):
         """
         ...
 
+    def ask_person(self, question: Question) -> tuple[str, dict[str, Any]]:
+        """Build a synthetic question `(tool_name, tool_input)` in this harness's terms.
+
+        Used when calu itself asks a person something with named choices, so that every client
+        shows it as it shows a question of the agent.
+
+        Args:
+            question: The question.
+
+        Returns:
+            `(tool_name, tool_input)` suitable for constructing a `Step`.
+        """
+        ...
+
     def describe(self, name: str) -> list[str]:
         """Return checker prompt lines describing what `name` does and what its parameters mean.
 

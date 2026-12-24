@@ -241,6 +241,22 @@ class Harness(Protocol):
         """
         ...
 
+    def unread_instructions(self, workspace: Path, config: Config) -> str:
+        """Say what of the project's standing instructions the agent would not get.
+
+        The session asks a person before the agent begins if this is not empty
+        (`calu.session.instructions`). It may read files.
+
+        Args:
+            workspace: The project directory.
+            config: Session configuration.
+
+        Returns:
+            Sentences for a person, each with the file and what happens to it; "" if the
+            agent gets every instruction file in full.
+        """
+        ...
+
     def start_warnings(
         self,
         config: Config,

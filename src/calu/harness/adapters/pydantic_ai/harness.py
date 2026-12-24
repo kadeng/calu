@@ -19,6 +19,7 @@ from calu.harness.api.harness import BriefingTerms, Capabilities, Installation, 
 from calu.harness.api.runner import Runner
 from calu.harness.api.settings import SettingsBridge
 from calu.harness.api.tools import ToolVocabulary
+from calu.harness.pydantic_ai.prompts import unread_instructions
 from calu.harness.pydantic_ai.sandbox import sandbox_problem
 from calu.reporting import system_prompt_part
 
@@ -179,6 +180,19 @@ class PydanticAiHarness:
         _ = environ
         # Any directory shows whether the sandbox starts. The user may not enter calu's own.
         return self._missing(config, Path(tempfile.gettempdir()))[0]
+
+    def unread_instructions(self, workspace: Path, config: Config) -> str:
+        """Say what of `AGENTS.md`, or of `CLAUDE.md` without one, the agent would not get.
+
+        Args:
+            workspace: The project directory.
+            config: Unused.
+
+        Returns:
+            As `calu.harness.pydantic_ai.prompts.unread_instructions`.
+        """
+        _ = config
+        return unread_instructions(workspace)
 
     def start_warnings(
         self,

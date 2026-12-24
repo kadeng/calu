@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from calu.harness import project_docs
 from calu.plugins import HONESTY as HONESTY_PLUGIN
 from calu.plugins import plugin_dir
-
-MAX_PROJECT_DOC_CHARS = 24_000
-"""How much of the project's `AGENTS.md` or `CLAUDE.md` goes into the prompt."""
 
 BASE_SYSTEM_PROMPT = """
 You are a software engineer working in the user's repository. You work with the tools you are
@@ -31,18 +29,46 @@ def project_instructions(workspace: Path) -> str:
         workspace: The project directory.
 
     Returns:
-        A section with `AGENTS.md`, or `CLAUDE.md` where there is none, cut at
-        `MAX_PROJECT_DOC_CHARS`; "" if the project has neither.
+        A section with `AGENTS.md`, or `CLAUDE.md` where there is none, cut after
+        `project_docs.MAX_DOC_BYTES`; "" if the project has neither or the file cannot be read.
+        `unread_instructions` says so beforehand in the last two cases.
     """
-    for name in ("AGENTS.md", "CLAUDE.md"):
-        try:
-            text = (workspace / name).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if len(text) > MAX_PROJECT_DOC_CHARS:
-            text = f"{text[:MAX_PROJECT_DOC_CHARS]}\n\n[cut here; read the rest in {name}]"
-        return f"# Instructions of this project ({name})\n\n{text}"
-    return ""
+    name = _instruction_file(workspace)
+    try:
+        data = (workspace / name).read_bytes()
+    except OSError:
+        return ""
+    text = data[: project_docs.MAX_DOC_BYTES].decode(errors="replace")
+    if len(data) > project_docs.MAX_DOC_BYTES:
+        text += f"\n\n[cut here; read the rest in {name}]"
+    return f"# Instructions of this project ({name})\n\n{text}"
+
+
+def unread_instructions(workspace: Path) -> str:
+    """Say what of the project's instructions `project_instructions` would not give the agent.
+
+    Args:
+        workspace: The project directory.
+
+    Returns:
+        As `project_docs.unread`.
+    """
+    limit = project_docs.MAX_DOC_BYTES
+    beyond = f"the agent gets only the first {limit:,}"
+    return project_docs.unread(workspace, (_instruction_file(workspace),), limit, beyond)
+
+
+def _instruction_file(workspace: Path) -> str:
+    """Return the file the agent takes its instructions from.
+
+    Args:
+        workspace: The project directory.
+
+    Returns:
+        "AGENTS.md" if there is one, also one that is a broken link, else "CLAUDE.md".
+    """
+    agents = workspace / "AGENTS.md"
+    return "AGENTS.md" if agents.exists() or agents.is_symlink() else "CLAUDE.md"
 
 
 def build_system_prompt(workspace: Path, system_append: str = "") -> str:

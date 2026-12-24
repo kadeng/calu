@@ -3630,3 +3630,21 @@ commit was refused each time, because it came in one line with `git add`.
 
 Automated tests of the last state: 6206 unit, 401 database, 85 browser, 738 of the VSCode extension and its 10 in a real
 VSCode, and 27 root tests.
+
+## BO. An agent gets all of AGENTS.md (2026-12-24, requirement 138, D369)
+
+How it was measured: a file with 17 codewords spread over its whole length, and the question which of them the agent sees
+without a tool. For Claude Code 2.1.352 the request itself was read, from a stand-in for the API.
+
+| Agent | Before | Now |
+|---|---|---|
+| Claude Code | 3,900,000 characters arrive in full, 160,000 also in a subagent; of 4,300,000 nothing | the same, and an error |
+| Antigravity CLI 1.6.3 (Gemini Neon) | of 30,000 characters the first 23,000 or so | 72,000 and 160,000 in full, new and resumed |
+| calu's own agent (Haiku) | the first 24,000 characters (from the code) | 72,000 and 160,000 in full, main agent and subagent |
+
+`agy` alone also took 400,000 characters of added system prompt, after a resume as well. A resume adds to the earlier text and
+does not replace it. Claude Code ignores instruction files below its own temporary directory, so a test project must be elsewhere.
+
+In VSCode (`calu-uitest-4`, scripted agent, an AGENTS.md of 4.6 MB): the error, the question, a message that waits, "Run
+anyway" and "Stop the session" are ok. Fixed on the way: the chat said "Restoring the conversation…" until the answer. Not looked
+at: the web page, the terminal clients and Android, which show the question as any other.

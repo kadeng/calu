@@ -17,8 +17,8 @@ in parts, read all of them.
 | `agent/standing-instructions/code-layout.md` | What each module and package does and where its tests and designs are |
 
 This file has the rules that matter most and stays short, because a coding agent can cut a long
-one off: calu's own reads the first 24,000 characters. Long reference texts go into that
-directory, with a row in this table.
+one off: Antigravity CLI shows its agent the first 24,000 bytes. Long reference texts go into
+that directory, with a row in this table.
 
 ## The README's first section belongs to the owner
 

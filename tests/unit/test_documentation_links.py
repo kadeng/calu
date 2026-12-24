@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from calu.harness.pydantic_ai.prompts import MAX_PROJECT_DOC_CHARS
+from calu.harness.adapters.antigravity.rules import SHOWN_BYTES
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -112,12 +112,12 @@ def test_every_module_is_in_the_contributors_table() -> None:
 
 
 def test_an_agent_gets_all_of_agents_md_and_learns_of_every_standing_instruction() -> None:
-    """calu's own agent cuts a longer AGENTS.md off, and the rules at its end were lost.
+    """AGENTS.md fits into what every agent shows by itself, also without calu.
 
     Each file in `agent/standing-instructions/` is mandatory reading, so AGENTS.md names it.
     """
     text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert len(text) <= MAX_PROJECT_DOC_CHARS
+    assert len(text.encode()) <= SHOWN_BYTES
     directory = ROOT / "agent" / "standing-instructions"
     files = [path.relative_to(ROOT).as_posix() for path in sorted(directory.rglob("*.md"))]
     assert len(files) >= 2

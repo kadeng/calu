@@ -20,6 +20,8 @@ is how calu starts `agy`, the hook command is the one in `DIR/config/hooks.json`
     {"session_id": "root", "version": "1.6.1", "models": ["low", "neon"], "levels": ["low"],
      "exit_after_open": false,
      "holds": "session/new",               this request gets no answer; it writes the file "held"
+     "writes_opening": false,              true: the parameters of session/new and the like are
+                                           added to the file "opened.jsonl" in the project
      "answers_at_end": false,              true: the held request is answered when stdin ends
      "turns": [[ACTION, ...], ...]}        one list per turn that a prompt starts
 
@@ -73,6 +75,7 @@ class Server:
         self.levels = list(script.get("levels", ["low", "medium", "high"]))
         self.exit_after_open = bool(script.get("exit_after_open", False))
         self.holds = script.get("holds")
+        self.writes_opening = bool(script.get("writes_opening", False))
         self.answers_at_end = bool(script.get("answers_at_end", False))
         self.turns = list(script.get("turns", []))
         self.cwd = os.getcwd()
@@ -264,6 +267,9 @@ class Server:
             return {"protocolVersion": 1, "agentInfo": {"name": "agy", "version": self.version}}
         if method in ("session/new", "session/load", "session/resume", "session/fork"):
             self.cwd = params["cwd"]
+            if self.writes_opening:
+                with open("opened.jsonl", "a", encoding="utf-8") as log:
+                    log.write(json.dumps(params) + "\n")
             if method != "session/new":
                 self.session_id = params["sessionId"]
             if method == "session/load":

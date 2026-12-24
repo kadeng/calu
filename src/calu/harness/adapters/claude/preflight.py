@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from calu import asuser
 from calu.credentials import CredentialError, CredentialStore
+from calu.harness import project_docs
 from calu.harness.adapters.claude.config import ClaudeConfig, PermissionMode
 from calu.preflight import (
     NAMESPACE_REMEDY,
@@ -190,6 +191,75 @@ def self_approval_warnings(config: Config, store: CredentialStore | None = None)
         "password are kept from the programs Claude runs only by the checkers' judgement, and "
         "such a credential can resolve escalations. Switch the sandbox on, or put a password "
         f"back on them ({password_commands(unprotected)})."
+    ]
+
+
+MAX_INSTRUCTIONS_BYTES = 4 * 1024 * 1024
+"""Claude Code takes an instruction file up to this size whole and leaves out a longer one
+(2.1.352: all of 3.9 million bytes were in the request, nothing of 4.3 million)."""
+
+CLAUDE_FILES = ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")
+"""Claude Code's own instruction files of a project."""
+
+
+def unread_instructions(config: Config, workspace: Path) -> str:
+    """Say which instruction file of the project Claude Code would leave out for its length.
+
+    Args:
+        config: The session configuration.
+        workspace: The project directory.
+
+    Returns:
+        As `project_docs.unread`; "" if `claude.setting_sources` leaves the project's files out
+        on purpose. `AGENTS.md` counts only where Claude Code reads it (`agents_md_warnings`).
+    """
+    if "project" not in config.claude.setting_sources:
+        return ""
+    names = CLAUDE_FILES if _claude_file(workspace) else (*CLAUDE_FILES, "AGENTS.md")
+    beyond = "Claude Code leaves out a file of more than 4 MiB without saying so"
+    return project_docs.unread(workspace, names, MAX_INSTRUCTIONS_BYTES, beyond)
+
+
+def _claude_file(workspace: Path) -> Path | None:
+    """Find the file because of which Claude Code does not read the project's `AGENTS.md`.
+
+    Args:
+        workspace: The project directory.
+
+    Returns:
+        The nearest `CLAUDE.md` or `CLAUDE.local.md` in the project or above it, or None.
+    """
+    for directory in (workspace, *workspace.parents):
+        for name in ("CLAUDE.md", "CLAUDE.local.md"):
+            if (directory / name).is_file():
+                return directory / name
+    return None
+
+
+def agents_md_warnings(config: Config, workspace: Path | None) -> list[str]:
+    """Say that Claude Code does not read an `AGENTS.md` beside a `CLAUDE.md`.
+
+    Args:
+        config: The session configuration.
+        workspace: The project directory; None skips the check.
+
+    Returns:
+        One warning, or [] if there is no `AGENTS.md`, no `CLAUDE.md`, both are the same file,
+        or the `CLAUDE.md` mentions `AGENTS.md`.
+    """
+    if workspace is None or "project" not in config.claude.setting_sources:
+        return []
+    agents, claude = workspace / "AGENTS.md", _claude_file(workspace)
+    try:
+        if claude is None or not agents.is_file() or claude.samefile(agents):
+            return []
+        if "AGENTS.md" in claude.read_text(encoding="utf-8", errors="replace"):
+            return []
+    except OSError:
+        return []
+    return [
+        f"Claude Code does not read this project's AGENTS.md, because {claude} exists. To have "
+        "both read, add the line `@AGENTS.md` to that file."
     ]
 
 
@@ -621,8 +691,8 @@ def start_warnings(
         workspace: Project directory; None skips project-local files.
 
     Returns:
-        Combined list of sandbox, network, settings-source, settings-file, and self-approval
-        warnings.
+        Combined list of sandbox, network, settings-source, settings-file, self-approval and
+        `AGENTS.md` warnings.
     """
     return (
         sandbox_warnings(config)
@@ -631,4 +701,5 @@ def start_warnings(
         + setting_source_warnings(config, workspace=workspace)
         + settings_file_sandbox_warnings(config, workspace=workspace)
         + self_approval_warnings(config)
+        + agents_md_warnings(config, workspace)
     )

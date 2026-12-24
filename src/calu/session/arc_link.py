@@ -220,7 +220,7 @@ async def _arc_wake(session: Session) -> None:
     runner = session.runner
     if runner is None or session._run_state.run_done.is_set() or session.state != "idle":
         return
-    if not session.arc.wants_turn():
+    if session._run_state.instructions_open or not session.arc.wants_turn():
         return
     delivery = session.arc.take(starts_turn=True)
     if delivery is None:

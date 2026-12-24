@@ -815,6 +815,34 @@ itself, with the same effect and without asking; the shipped instructions tell i
 empty final result after a reviewed report passes without a check; the step
 records why.
 
+**The agent gets all of your `AGENTS.md`, or you are asked.** Your most important rules are in
+that file, and an agent that reads only the beginning works without the rest. So Calu checks the
+file when a session starts:
+
+| Agent | Gets the whole file up to | A longer file |
+|---|---|---|
+| Claude Code | 4 MiB | is left out completely |
+| Antigravity CLI | 400,000 bytes | is cut off there |
+| Calu's own agent | 400,000 bytes | is cut off there |
+
+Antigravity CLI by itself cuts a file after 24,000 bytes. Calu passes such a file on in full, so
+its limit doesn't matter in a Calu session.
+
+If the agent would miss something, or the file can't be read, every client shows an error with the
+file, its length and what to do, and asks you to choose:
+
+- **Run anyway:** the agent works without the missing part. This is how you let it shorten the
+  file for you.
+- **Stop the session:** you repair the file first.
+
+What you write before you choose waits and reaches the agent afterwards. In an unattended run
+the question waits like any other (`escalation_timeout_s`), and the session stops if nobody
+answers.
+
+To repair a file that is too long, keep the most important rules in it, move the rest into other
+files, and say in it that the agent has to read them. Claude Code reads `CLAUDE.md` and not
+`AGENTS.md` if a project has both; Calu then shows a warning at the start.
+
 **What Claude is told about Calu.** Calu appends a briefing to Claude Code's system prompt in
 every session. It says what Calu is, that you can switch the checkers, change their
 instructions and change the settings at any time, and how Calu's messages reach Claude: the

@@ -15,6 +15,7 @@ from typing import Any
 
 import anyio
 import pytest
+from anyio.abc import TaskGroup
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo as PaiAgentInfo
 from pydantic_ai.models.function import FunctionModel
@@ -36,6 +37,7 @@ from calu.protocol.messages import (
     CheckResult,
     EscalationRequest,
     HonestyUpdate,
+    Log,
     SessionState,
     ToolResult,
     TurnResult,
@@ -43,6 +45,7 @@ from calu.protocol.messages import (
 )
 from calu.session import Session, SessionError, configuration, events
 from calu.session.found_changes import by_command
+from calu.session.instructions import RUN_ANYWAY, STOP
 from calu.store import MemorySessionStore
 from calu.testing import fake_models, judging_honesty_checker
 from tests.unit.helpers import Recorder, default_settings
@@ -472,3 +475,87 @@ def test_the_questions_of_every_harness_reach_the_queue() -> None:
         (shown,) = (one.for_clients() for one in call.questions)
         assert (shown["question"], shown["options"][0]["label"]) == ("Which?", "A")
     assert escalated_call({}) is None
+
+
+TOO_LONG = {"claude": 4_300_000, "antigravity": 400_001, "pydantic_ai": 400_001}
+"""A length of AGENTS.md of which each agent would not get all."""
+
+
+async def asked_about_instructions(
+    session: Session, recorder: Recorder, tasks: TaskGroup
+) -> EscalationRequest:
+    """Start a session, send it a message, and wait for the question about AGENTS.md.
+
+    Args:
+        session: The session.
+        recorder: Its events.
+        tasks: Runs the session.
+
+    Returns:
+        The question. The message has not reached the agent.
+    """
+    await session.start(tasks)
+    await session.send_chat(ChatSendParams(text="go", delivery="inject"))
+    (asked,) = await recorder.wait_for(EscalationRequest)
+    await anyio.sleep(0.2)
+    assert recorder.of(UserInput) == []
+    assert [message.held for message in recorder.of(ChatQueue)[-1].messages] == [True]
+    assert session.state == "escalated"
+    return asked
+
+
+@pytest.mark.parametrize("name", HARNESSES)
+async def test_an_agent_that_would_get_a_part_of_agents_md_begins_only_if_a_person_says_so(
+    name: str, project: Path
+) -> None:
+    """The clients get an error that names the file, its length and the repair, and a question
+    with two choices. An answer in other words is asked about again. "Run anyway" sends the
+    message that waited."""
+    (project / "AGENTS.md").write_text("x" * TOO_LONG[name], encoding="utf-8")
+    session, recorder, _store = session_on(name, project, [])
+    async with anyio.create_task_group() as tasks:
+        asked = await asked_about_instructions(session, recorder, tasks)
+        with anyio.fail_after(5):  # a chat that opens reads it at once
+            assert (await session.history()).turns == []
+        (error,) = [event.message for event in recorder.of(Log) if event.level == "error"]
+        assert f"AGENTS.md has {TOO_LONG[name]:,} bytes" in error
+        assert "shorten the file" in error
+        (question,) = asked.questions
+        assert question["question"] == error
+        assert [option["label"] for option in question["options"]] == [RUN_ANYWAY, STOP]
+        await session.decide_escalation(asked.escalation_id, "deny", None, answer="hm")
+        again = (await recorder.wait_for(EscalationRequest, count=2))[1]
+        assert recorder.of(UserInput) == []
+        await session.decide_escalation(again.escalation_id, "deny", None, answer=RUN_ANYWAY)
+        await recorder.wait_for(TurnResult)
+        await session.stop()
+    assert [event.text for event in recorder.of(UserInput)] == ["go"]
+
+
+@pytest.mark.parametrize("name", HARNESSES)
+@pytest.mark.parametrize("answer", [STOP, None], ids=["stop", "declined"])
+async def test_the_session_stops_if_the_person_wants_to_repair_agents_md_first(
+    name: str, answer: str | None, project: Path
+) -> None:
+    """Nothing reaches the agent."""
+    (project / "AGENTS.md").write_text("x" * TOO_LONG[name], encoding="utf-8")
+    session, recorder, _store = session_on(name, project, [])
+    async with anyio.create_task_group() as tasks:
+        asked = await asked_about_instructions(session, recorder, tasks)
+        await session.decide_escalation(asked.escalation_id, "deny", None, answer=answer)
+        with anyio.fail_after(10):
+            while session.state != "stopped":
+                await anyio.sleep(0.01)
+    assert recorder.of(UserInput) == []
+
+
+@pytest.mark.parametrize("name", HARNESSES)
+async def test_nobody_is_asked_about_an_agents_md_the_agent_gets_in_full(
+    name: str, project: Path
+) -> None:
+    """That holds for a file of the length at which agents used to cut."""
+    (project / "AGENTS.md").write_text("x" * 390_000, encoding="utf-8")
+    session, recorder, _store = session_on(name, project, [])
+    await one_turn(session, recorder)
+    assert recorder.of(EscalationRequest) == []
+    assert not [event for event in recorder.of(Log) if event.level == "error"]

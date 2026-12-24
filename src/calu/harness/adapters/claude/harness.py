@@ -217,6 +217,20 @@ class ClaudeHarness:
             return [str(exc)]
         return []
 
+    def unread_instructions(self, workspace: Path, config: Config) -> str:
+        """Say which instruction file of the project Claude Code would leave out.
+
+        Args:
+            workspace: The project directory.
+            config: Session configuration.
+
+        Returns:
+            As `calu.harness.adapters.claude.preflight.unread_instructions`.
+        """
+        from calu.harness.adapters.claude import preflight as claude_preflight
+
+        return claude_preflight.unread_instructions(config, workspace)
+
     def start_warnings(
         self,
         config: Config,

@@ -30,6 +30,7 @@ from calu.session import (
     events,
     found_changes,
     human_edits,
+    instructions,
     requests,
     tool_gate,
     trace_files,
@@ -155,6 +156,10 @@ async def start(
     or "stopped". It records no fork origin and no inherited turns, and for a new
     conversation no Claude session id. The row of a failed resume or fork has the id of the
     conversation it read (`_restore_context`).
+
+    If the agent would not get all of the project's `AGENTS.md`, a person is asked once the
+    session has started, and no message reaches the agent before that
+    (`calu.session.instructions`).
 
     ARC, the agent relay chat: once the runner is ready, the session reads the chat
     channels of its conversation (`ArcLink.sync`). A fork is joined into the channels
@@ -282,6 +287,7 @@ async def start(
     for warning in await anyio.to_thread.run_sync(session.startup_warnings, of_this_run):
         await session.emit(Log(level="warning", message=warning))
     session._permission_mode = None  # the new run reports its own
+    unread = await instructions._check_instructions(session)
     runner = session.runner = session.runner_factory()
     # After the runner is set and without an await in between: the end of an earlier run
     # closes the trace only while its own runner is the current one (`_run`).
@@ -354,6 +360,9 @@ async def start(
             "storing an inherited turn with the fork", session.store.save_turn(turn)
         )
     await events._set_state(session, "idle")
+    if unread:
+        # Not a tracked background task: reading the history waits for those.
+        tg.start_soon(instructions._ask_about_instructions, session, unread)
 
 
 async def _run(

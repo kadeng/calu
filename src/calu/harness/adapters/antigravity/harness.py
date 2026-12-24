@@ -10,6 +10,7 @@ from typing import Any
 
 from calu import asuser
 from calu.config import Config
+from calu.harness.adapters.antigravity import rules
 from calu.harness.adapters.antigravity.acp_runner import (
     ANTIGRAVITY_CAPABILITIES,
     AntigravityRunner,
@@ -154,6 +155,19 @@ class AntigravityHarness:
         if user_login() is None:
             found.append(f"Antigravity CLI has no login. {_login_advice(config)}")
         return found
+
+    def unread_instructions(self, workspace: Path, config: Config) -> str:
+        """Say what of `AGENTS.md` and `GEMINI.md` the agent would not get.
+
+        Args:
+            workspace: The project directory.
+            config: Unused.
+
+        Returns:
+            As `rules.unread`: calu passes on what `agy` cuts off, up to a limit of its own.
+        """
+        _ = config
+        return rules.unread(workspace)
 
     def start_warnings(
         self,

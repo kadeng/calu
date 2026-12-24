@@ -143,6 +143,20 @@ class FakeHarness:
         _ = (config, environ)
         return []
 
+    def unread_instructions(self, workspace: Path, config: Config) -> str:
+        """Check the instruction files as Claude Code's adapter does, whose name this one has.
+
+        Args:
+            workspace: The project directory.
+            config: Session configuration.
+
+        Returns:
+            As `calu.harness.adapters.claude.preflight.unread_instructions`.
+        """
+        from calu.harness.adapters.claude.preflight import unread_instructions
+
+        return unread_instructions(config, workspace)
+
     def start_warnings(
         self,
         config: Config,

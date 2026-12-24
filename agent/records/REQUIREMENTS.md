@@ -1489,6 +1489,17 @@ broken down or extended. Derived requirements and design decisions belong in
     broken code or adding large binary content unless the user explicitly asked for it."
 137. No Nemotron (stated 2026-12-24): "We should not use Nemotron for anything anymore, including
     testing." "Use Haiku instead"
+138. AGENTS.md is never read in part (stated 2026-12-24): "It is never acceptable that AGENTS.md is
+    only partially read. This is a hard error for any coding session. It's where the most
+    important standing instructions live, if it's truncated, this is an error. Ensure this is true
+    for all harnesses and try to make the limits on AGENTS.md larger." "With error, I mean, it's an
+    error surfaced to the user in the UI with a clear message and remediation." "The session may
+    still run ( for example to fix AGENTS.md ) but it may not be skipped over silently. It might
+    be an overrideable error in the UIs via a "run anyway" button on the error dialog or such."
+139. A small AGENTS.md (stated 2026-12-24): "Make AGENTS.md smaller, you can offload some parts into
+    separate files that you make mandatory reading through AGENTS.md - place them into
+    agent/standing-instructions, tell the agent everything in there is mandatory. But still, the
+    most important things must remain in AGENTS.md - use good judgement."
 
 ## Soft goals and priorities
 

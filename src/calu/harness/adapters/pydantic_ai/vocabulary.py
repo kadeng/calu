@@ -301,6 +301,17 @@ class PydanticAiVocabulary:
         """
         return ("write_file", {"path": path, "content": content})
 
+    def ask_person(self, question: Question) -> tuple[str, dict[str, Any]]:
+        """Build a synthetic `ask_user` call with one question of calu's own.
+
+        Args:
+            question: The question.
+
+        Returns:
+            `("ask_user", {"questions": [...]})`.
+        """
+        return "ask_user", {"questions": [question.for_clients()]}
+
     def describe(self, name: str) -> list[str]:
         """Return checker prompt lines describing `name`.
 

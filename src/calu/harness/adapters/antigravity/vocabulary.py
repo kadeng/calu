@@ -471,6 +471,17 @@ class AntigravityVocabulary:
         """
         return ("write_file", {"Path": path, "Content": content, "Overwrite": True})
 
+    def ask_person(self, question: Question) -> tuple[str, dict[str, Any]]:
+        """Build a synthetic `ask_question` call with one question of calu's own.
+
+        Args:
+            question: The question.
+
+        Returns:
+            `("ask_question", {"questions": [...]})`.
+        """
+        return "ask_question", {"questions": [question.for_clients()]}
+
     def describe(self, name: str) -> list[str]:
         """Return checker prompt lines describing `name`.
 

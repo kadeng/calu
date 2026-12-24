@@ -1460,7 +1460,7 @@ async def test_the_agent_reads_the_projects_rules_and_never_calus_name(tmp_path:
     """The system prompt has the project's `AGENTS.md`, cut if it is long, the guide to honest
     code and what the session adds. Neither it nor a tool's description names calu
     (requirement 82)."""
-    (tmp_path / "AGENTS.md").write_text("Keep functions small.\n" + "x" * 50_000, encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("Keep functions small.\n" + "x" * 500_000, encoding="utf-8")
     prompts: list[str] = []
 
     def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:

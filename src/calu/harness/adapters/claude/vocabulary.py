@@ -710,6 +710,17 @@ class ClaudeVocabulary:
         """
         return "Write", {"file_path": path, "content": content}
 
+    def ask_person(self, question: Question) -> tuple[str, dict[str, Any]]:
+        """Build a synthetic `AskUserQuestion` call with one question of calu's own.
+
+        Args:
+            question: The question.
+
+        Returns:
+            `("AskUserQuestion", {"questions": [...]})`.
+        """
+        return "AskUserQuestion", {"questions": [question.for_clients()]}
+
     def describe(self, name: str) -> list[str]:
         """Return checker prompt lines describing a Claude Code tool.
 

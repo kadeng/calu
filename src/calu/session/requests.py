@@ -901,6 +901,9 @@ async def send_chat(session: Session, params: ChatSendParams) -> None:
     (`retract_queued`) or send it at once (`send_queued_now`). Claude reads such a
     message at the end of the turn either way. Every other message is written at once.
 
+    While the question about incomplete standing instructions is open
+    (`RunState.instructions_open`), every message for the main agent is held.
+
     Args:
         session: The session.
         params: Text, delivery and target of the message.
@@ -912,7 +915,10 @@ async def send_chat(session: Session, params: ChatSendParams) -> None:
             images. A message that is held is not checked for images.
     """
     runner = events._require_running(session)
-    if params.delivery == "queued" and params.to == "main" and session._run_state.busy:
+    waits = session._run_state.instructions_open or (
+        params.delivery == "queued" and session._run_state.busy
+    )
+    if waits and params.to == "main":
         queued = QueuedMessage(
             id=f"q{next(session._queue_ids)}",
             text=params.text,
@@ -1128,7 +1134,8 @@ async def _release_held(session: Session) -> None:
 
     A written message goes as a "later" message and starts the next turn. It stays in
     the queue, no longer held, until Claude takes it in. Does nothing without held
-    messages or without a running session. A failed write is reported as a `log` error
+    messages, without a running session, or while the question about incomplete standing
+    instructions is open. A failed write is reported as a `log` error
     and the message is dropped from the queue. The next held message is then written in
     its place, unless a message the user chose to send at once was written: then the
     others stay held.
@@ -1141,6 +1148,7 @@ async def _release_held(session: Session) -> None:
     """
     if (
         not session._run_state.held
+        or session._run_state.instructions_open
         or session.runner is None
         or session._run_state.run_done.is_set()
     ):
@@ -1260,11 +1268,14 @@ async def add_comment(session: Session, params: CommentAddParams) -> Comment:
         The comment as sent to Claude.
 
     Raises:
-        SessionError: If no session runs (the comment is then neither sent nor stored).
+        SessionError: If no session runs, or while the question about incomplete standing
+            instructions is open. The comment is then neither sent nor stored.
         ValueError: If the selection lies outside the document, or a diff comment lacks
             `before_text`.
     """
     runner = events._require_running(session)
+    if session._run_state.instructions_open:
+        raise SessionError("first answer the question about the project's instructions")
     if params.kind == "diff":
         if params.before_text is None:
             raise ValueError("a diff comment needs before_text")

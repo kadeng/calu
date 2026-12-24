@@ -805,6 +805,8 @@ async def _tell_late(session: Session) -> None:
         return
     if session._pending or session._run_state.held or session._run_state.interrupted:
         return
+    if session._run_state.instructions_open:
+        return
     marker = "" if session._marker_note == MARKER_CLEAN else session._marker_note
     # A remark that waits for a running subagent starts no turn.
     _settle_remarks(session)

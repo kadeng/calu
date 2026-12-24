@@ -214,6 +214,10 @@ class RunState:
     interrupted: bool = False
     """The user interrupted the last turn and has not written since. calu then starts no turn
     of its own for a late note (`calu.session.found_changes._tell_late`)."""
+    instructions_open: bool = False
+    """The agent would not get all of the project's standing instructions, and nobody has decided
+    yet whether it runs anyway (`calu.session.instructions`). Until then calu writes nothing to
+    it: messages of the user wait in `held`."""
     subagents_stopped: bool = False
     """An interrupt came while no turn of the main agent was open. It ends the background
     subagents, and no turn result follows that would end `busy`
