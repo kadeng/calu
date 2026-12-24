@@ -62,6 +62,23 @@ def test_a_check_result_shows_the_decision_and_the_comment():
     assert line == "  [command checker: ALLOW] Lists files. (harmless) comment: Use -1."
 
 
+@pytest.mark.parametrize(
+    ("route", "decision", "who"),
+    [
+        (Route.QUESTION, Decision.ESCALATE, "question for you: ESCALATE"),
+        (Route.ALLOW, Decision.PASS, "rule: PASS"),
+        (Route.DENY, Decision.DENY, "rule: DENY"),
+        (Route.SUBAGENT, Decision.ESCALATE, "subagent checker: ESCALATE"),
+    ],
+)
+def test_no_checker_is_named_where_none_can_run(route: Route, decision: Decision, who: str):
+    """A question of the agent read "question checker: ESCALATE"."""
+    event = CheckResult(
+        tool_use_id="t1", tool_name="X", route=route, decision=decision, step_summary="S"
+    )
+    assert format_event(event) == f"  [{who}] S"
+
+
 def test_a_pass_that_nobody_judged_is_printed_as_unjudged():
     event = CheckResult(
         tool_use_id="t1",
@@ -71,7 +88,7 @@ def test_a_pass_that_nobody_judged_is_printed_as_unjudged():
         step_summary="Edits a.py.",
         judged=False,
     )
-    assert format_event(event) == "  [edit checker: UNJUDGED] Edits a.py."
+    assert format_event(event) == "  [edit step: UNJUDGED] Edits a.py."
 
 
 def test_the_honesty_checkers_result_is_shown_per_file_and_never_as_a_decision():

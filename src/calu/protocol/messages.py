@@ -1674,6 +1674,31 @@ def shown_decision(decision: str, judged: bool) -> str:
     return UNJUDGED if upper == "PASS" and not judged else upper
 
 
+def shown_judge(route: Route, judged: bool) -> str:
+    """Name who a line client says decided about a step, in front of the decision.
+
+    The event does not say whether a rule decided a step that is on the route of a checker;
+    the checker is named then, and the reason names the rule.
+
+    Args:
+        route: The route of a `check.result`.
+        judged: Its `judged` (`CheckResult.judged`).
+
+    Returns:
+        "question for you" for a question of the agent and "rule" for a step that the tool
+        policy allows, denies or escalates: no checker runs for these. "<route> step" for a
+        step that nobody judged, and "<route> checker" otherwise.
+
+    Example:
+        `shown_judge(Route.EDIT, True)` returns "edit checker".
+    """
+    if route is Route.QUESTION:
+        return "question for you"
+    if route in (Route.ALLOW, Route.DENY, Route.ESCALATE):
+        return "rule"
+    return f"{route.value} {'checker' if judged else 'step'}"
+
+
 class EscalationRequest(Event):
     """A tool call waits for the human's decision (`escalation.decide`)."""
 

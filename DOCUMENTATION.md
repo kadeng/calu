@@ -1071,8 +1071,8 @@ calu config set auto_escalate.unchecked true  # no checker runs at all
 Claude Code's own decision: its permission mode and its sandbox. Antigravity CLI and Calu's
 own agent have no approval of their own under Calu, so there the step simply runs. Code
 honesty is not enforced at this level either, whatever `honesty.mode` says: no honesty check
-and no honesty review runs. The VSCode chat, the web interface and the full-screen client then
-show "not enforced (Unchecked)" with the honesty state. A step that passes this way is marked
+and no honesty review runs. The VSCode chat and the full-screen client then show "not enforced
+(Unchecked)" with the honesty state, and the web interface says it in a sentence. A step that passes this way is marked
 "UNJUDGED" instead of "PASS" in every client and in the session's history, because nobody
 judged it.
 
