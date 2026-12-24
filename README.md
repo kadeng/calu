@@ -11,7 +11,7 @@ own based on [Pydantic AI](https://pydantic.dev/docs/ai/harness/).
   against rules you write. Combat AI slop language, enforce confidentiality rules,
   prevent overengineering, prevent the agent from deviating from your most important rules.
 - **[Code honesty](CODE_HONESTY_EXPLAINER.md) enforcement** makes the code API documentation trustworthy. Calu can ensure
-  that each function does what it says and says what it does, no surprises allowed. See also
+  that each function does what it says and says what it does, no surprises allowed. 
 - **Full featured agentic coding user interfaces** with a Terminal UI, Web App,
   VSCode Extension and Android App. No need to compromise on usability or features.
 - **Improved security.** Checkers enforce your project's rules on data and
