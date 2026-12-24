@@ -166,7 +166,7 @@ from calu.protocol.client import (
 )
 from calu.protocol.messages import MAX_FRAME_BYTES
 from calu.protocol.schema import protocol_schema
-from calu.run import RunOptions, default_socket_path, harden_process, run_session
+from calu.run import RunOptions, default_socket_path, harden_process, run_session, stop_signals
 from calu.serve import ServeOptions
 from calu.serve import os_user as serve_os_user
 from calu.serve import serve as serve_sessions
@@ -3906,7 +3906,8 @@ def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
         CredentialError: If the credential store is corrupt (a wrong password is a CliError).
         local_db.DockerError: If the local database cannot be started.
         psycopg.Error: On database errors.
-        KeyboardInterrupt: On Ctrl-C or SIGTERM, after the session was stopped in order.
+        KeyboardInterrupt: On Ctrl-C, SIGTERM or a closed terminal, after the session was
+            stopped in order.
     """
     workspace, prompt = _workspace_and_prompt(args)
     if args.background_timeout is not None and (
@@ -3950,23 +3951,27 @@ def cmd_run(args: argparse.Namespace, store: CredentialStore) -> None:
             "session's status only: `calu attach` in another terminal shows the conversation."
         )
     url = _session_login(store)
-    # SIGTERM (a service manager, `docker stop`, `kill`) stops the session in order, as
-    # Ctrl-C does; a handler can only be installed in the main thread.
+    # SIGTERM (a service manager, `docker stop`, `kill`) and SIGHUP (the terminal was closed)
+    # stop the session in order, as Ctrl-C does; a handler can only be installed in the main
+    # thread.
     in_main = threading.current_thread() is threading.main_thread()
-    previous = signal.signal(signal.SIGTERM, _terminate_as_interrupt) if in_main else None
+    previous = {
+        number: signal.signal(number, _terminate_as_interrupt)
+        for number in (stop_signals() if in_main else [])
+    }
     try:
         database_keys = _database_keys(url)
         code = asyncio.run(run_session(url, options, database_keys=database_keys))
     finally:
-        if in_main:
-            signal.signal(signal.SIGTERM, previous)
+        for number, handler in previous.items():
+            signal.signal(number, handler)
         wipe(url)
     if code:
         raise CliError("the session ended with an error (see the lines above and the log file)")
 
 
 def _terminate_as_interrupt(_number: int, _frame: object) -> None:
-    """Handle SIGTERM of `calu run` as Ctrl-C: the session stops in order.
+    """Handle a signal that ends `calu run` as Ctrl-C: the session stops in order.
 
     Without it the process ended at once: the session's row kept its last state, its
     sockets stayed behind and nothing was said (found in the root box, 2026-11-18).

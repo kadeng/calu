@@ -373,8 +373,13 @@ async def test_an_idle_session_without_a_client_ends_after_the_idle_time(
     assert "with no client attached: ending it" in capsys.readouterr().out
 
 
-async def test_calu_serve_as_a_process_answers_and_stops_on_sigterm(db_url: str, tmp_path: Path):
-    """The command itself: the password on stdin, a refused request, SIGTERM.
+@pytest.mark.parametrize("ending", [signal.SIGTERM, signal.SIGHUP])
+async def test_calu_serve_as_a_process_answers_and_stops_in_order(
+    db_url: str, tmp_path: Path, ending: signal.Signals
+):
+    """The command itself: the password on stdin, a refused request, a signal.
+
+    A closed terminal (SIGHUP) once ended the server without stopping its sessions.
 
     Starts `calu serve` with a credential store, its log file and its runtime directory in
     `tmp_path`; no Claude Code is started,
@@ -415,9 +420,11 @@ async def test_calu_serve_as_a_process_answers_and_stops_on_sigterm(db_url: str,
                 )
                 done = await session_requests.wait_for(db, await session_requests.file(db, wanted))
             assert done.state == "failed" and "is not a directory" in done.message
-            process.send_signal(signal.SIGTERM)
+            process.send_signal(ending)
             await process.wait()
-        assert process.returncode == 0, errors.read_text(encoding="utf-8", errors="replace")
+        text = errors.read_text(encoding="utf-8", errors="replace")
+        assert "Traceback" not in text and "ended with an error" not in text, text
+        assert process.returncode == 0, text
     finally:
         if process.returncode is None:
             process.kill()

@@ -4641,8 +4641,9 @@ Calu chooses the database in this order:
   own account. It also reports a bubblewrap that is installed but cannot create the sandbox that
   Claude Code builds (a container without the right to create user namespaces, or without the
   right to a new `/proc`).
-- **Stopping.** Ctrl-C and SIGTERM (`kill`, `docker stop`, a service manager) stop `calu run`
-  and `calu serve` cleanly: Calu cancels the open escalations, sets the state in the sessions'
+- **Stopping.** Ctrl-C, SIGTERM (`kill`, `docker stop`, a service manager) and closing the
+  terminal stop `calu run` and `calu serve` cleanly; started with `nohup`, they outlive the
+  terminal. Calu cancels the open escalations, sets the state in the sessions'
   database rows to "stopped" and removes the sessions' sockets.
 - **`PATH` under `--sudo`.** sudo gives Calu a `PATH` of its own (`secure_path`). Calu asks your
   login shell for yours at every session start and gives that one to the agent. A program that

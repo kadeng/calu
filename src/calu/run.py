@@ -49,6 +49,7 @@ import dataclasses
 import functools
 import logging
 import os
+import signal
 import socket
 import sys
 import tempfile
@@ -56,6 +57,7 @@ import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -234,7 +236,9 @@ def say(text: str, error: bool = False) -> None:
     """Print one line about the session that runs in this task.
 
     Side effects: writes to stdout, or to stderr for an error; appends an error to `ERRORS`
-    when a list is set there.
+    when a list is set there. A line that cannot be written, because the terminal or the
+    program that read the output is gone, is dropped: it must not end a server with all its
+    sessions.
 
     Args:
         text: The line, without the label.
@@ -245,7 +249,20 @@ def say(text: str, error: bool = False) -> None:
         text = one_line(text, 500)
         if (collected := ERRORS.get()) is not None:
             collected.append(text)
-    print(f"{LABEL.get()}{text}", file=sys.stderr if error else sys.stdout, flush=True)
+    with suppress(OSError):
+        print(f"{LABEL.get()}{text}", file=sys.stderr if error else sys.stdout, flush=True)
+
+
+def stop_signals() -> list[signal.Signals]:
+    """Name the signals besides Ctrl-C that end `calu run` and `calu serve` in order.
+
+    Returns:
+        SIGTERM, and SIGHUP, which a closed terminal sends; without SIGHUP if this process
+        ignores it, because it was started with `nohup` to outlive the terminal.
+    """
+    if signal.getsignal(signal.SIGHUP) is signal.SIG_IGN:
+        return [signal.SIGTERM]
+    return [signal.SIGTERM, signal.SIGHUP]
 
 
 @dataclass(frozen=True)

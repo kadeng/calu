@@ -2,6 +2,8 @@
 
 import io
 import os
+import signal
+import sys
 import tempfile
 from pathlib import Path
 
@@ -29,7 +31,17 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.run import Activity, Console, IdleSignal, format_event, read_lines, read_lines_until
+from calu.run import (
+    ERRORS,
+    Activity,
+    Console,
+    IdleSignal,
+    format_event,
+    read_lines,
+    read_lines_until,
+    say,
+    stop_signals,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -706,3 +718,37 @@ async def test_a_missing_fork_point_is_explained_without_a_migration_number(
     assert "no fork point for turn 3 of conv-a" in printed
     assert "calu records them only for turns it saw itself" in printed
     assert "migration" not in printed
+
+
+def test_a_process_started_with_nohup_outlives_its_terminal() -> None:
+    """A closed terminal ends `calu run` and `calu serve` in order, unless the signal was
+    already ignored when they started."""
+    before = signal.getsignal(signal.SIGHUP)
+    try:
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        assert stop_signals() == [signal.SIGTERM, signal.SIGHUP]
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        assert stop_signals() == [signal.SIGTERM]
+    finally:
+        signal.signal(signal.SIGHUP, before)
+
+
+def test_a_line_that_nobody_reads_ends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`calu serve | tee log` whose reader is gone: the next line about any session once ended
+    the server with all of them. An error line is still collected for the client."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    gone = io.TextIOWrapper(io.FileIO(writer, "w", closefd=False), write_through=True)
+    monkeypatch.setattr(sys, "stdout", gone)
+    monkeypatch.setattr(sys, "stderr", gone)
+    collected: list[str] = []
+    token = ERRORS.set(collected)
+    try:
+        with pytest.raises(BrokenPipeError):
+            print("the pipe is broken", file=gone, flush=True)
+        say("a status line")
+        say("a failure", error=True)
+    finally:
+        ERRORS.reset(token)
+        os.close(writer)
+    assert collected == ["a failure"]

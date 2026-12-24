@@ -67,6 +67,7 @@ from calu.run import (
     one_line,
     run_from,
     say,
+    stop_signals,
 )
 from calu.servers import Hosted, StartRefused
 from calu.session_requests import SessionRequest
@@ -1176,14 +1177,16 @@ async def serve(
     user: str | None = None,
     database_keys: Mapping[str, str] | None = None,
 ) -> int:
-    """Answer session requests until SIGINT or SIGTERM, then stop every session.
+    """Answer session requests until a signal, then stop every session.
+
+    The signals are SIGINT and those of `calu.run.stop_signals`.
 
     Side effects: with `options.run_as`, switches the process's file access and the programs
     it starts to that user for good (`calu.asuser.enter`). Clears the process's "dumpable"
     flag (`calu.run.harden_process`), loads the checker keys once, at its start
     (`calu.keys.load`: the environment's, then the env file's, then `database_keys` for the
     names still unset; all their names hidden from the coding agent), installs handlers for
-    SIGINT and SIGTERM for the time it runs, and
+    those signals for the time it runs, and
     everything `Server.run` does. A `bytearray` passed as `url` is wiped; a copy of the
     connection string stays in this process's memory, so that sessions can be started and
     lost connections reopened.
@@ -1224,8 +1227,8 @@ async def serve(
     async with anyio.create_task_group() as tg:
 
         async def until_signal() -> None:
-            """Cancel the server at the first SIGINT or SIGTERM."""
-            with anyio.open_signal_receiver(signal.SIGINT, signal.SIGTERM) as signals:
+            """Cancel the server at the first of the signals."""
+            with anyio.open_signal_receiver(signal.SIGINT, *stop_signals()) as signals:
                 async for _ in signals:
                     tg.cancel_scope.cancel()
                     return
