@@ -255,6 +255,14 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
 - When working under `lib/codalu/`, read `lib/codalu/AGENTS.md` first for Codalu's soundness
   and testing invariants.
 
+## The README's first section belongs to the owner
+
+The owner writes the first section of `README.md` by hand: everything between the title and
+"## Quickstart". Do not reformulate, reorder, shorten or extend it without a clear instruction
+from the owner to do so. This holds for sweeps over the documentation, style fixes and remarks
+of checkers too. If something there is wrong, outdated or misspelled, tell the owner and leave
+the text as it is.
+
 ## Documentation style (Peer RFC)
 
 For documents meant for both humans and agents — especially design docs, RFCs, architecture
