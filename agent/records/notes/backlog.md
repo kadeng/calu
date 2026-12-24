@@ -290,6 +290,13 @@ code or work to a central place than the case is worth. They are on the local br
   - `/effort` in the line client, and `/model` through ACP or typed into `calu run`, go to Claude Code as text.
   - `calu container join` does not check that Claude Code's sandbox gets its own `/proc`.
   - `/stop` with an open escalation waits while the database is down.
+  - calu's own agent without its sandbox (`pydantic_ai.sandbox` false) leaves a running command behind when calu is killed
+    with SIGKILL. Within the sandbox the command dies with calu.
+  - A deny or ask rule that decides a step on the command or edit route is shown under that checker's name: `check.result`
+    does not say who decided.
+  - Start on the live page of `calu web` begins a new conversation, while every other client resumes the stopped one. A
+    resume there with a separate "New conversation" would be the same everywhere; it waits for the owner.
+  - `/honesty` in the terminal client changes the stored setting; the other clients change the conversation's only.
   - The PyCharm plugin has the old order of values for `/honesty` and the old text of the level Unchecked (dormant).
 - `/model default` for a stopped session of calu's own agent keeps the model of its last run
   (`PydanticAiRunner.set_model`: None means the model the session started with).

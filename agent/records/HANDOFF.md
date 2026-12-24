@@ -26,16 +26,27 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-23): test round BK is done, its fixes wait for the push
+## NOW (2026-12-24): stabilization
 
-The sweep is merged and pushed (`e1449e3c`). The test round after it, with benchmarks of honesty, is section BK
-of `test-plan.md`. Its fixes and the callers view of VSCode (requirement 135, D365) are on `main` and not pushed
-until the owner says so. Next steps:
+The owner asked for a stable calu before new features. Six testers looked off the happy path
+(`stabilization-2026-12-23/README.md` has the findings and what became of each), and the fixes were
+tried with real agents (`test-plan.md`, section BN). `origin/main` is at `0b9d19cc`; everything after
+it is on local `main` and waits for the owner's go to push.
 
-1. The owner's go for the push. An installed calu then needs a new codalu build and `calu setup` (migrations 0017 to 0019).
-2. The benchmark of whole sessions (four tasks in a clone of calu, honesty on and off) was run with a script that is not in
-   the repository yet; it belongs into `scripts/manual/`.
-3. `backlog.md` has what was left in on purpose.
+1. A helper fixes the odd paths around a stopped session in the chat (a reload starts a session, the first
+   click on "New session", the header, stale entries). Merge it, then look at it in the desktop
+   `calu-stab-1`.
+2. Before a push: all layers of tests once more, the leak checks, then CI.
+3. An installed calu then needs `calu upgrade`, `calu setup` (migrations 0017 to 0020, and the new checker
+   texts) and the new VSCode extension.
+4. After the work: remove the Antigravity login and its copies from `calu-stab-6`, run
+   `setup-real.sh --remove-key` there, and stop the `calu-stab-*` desktops.
+5. The benchmark of whole sessions (four tasks in a clone of calu, honesty on and off) was run with a script
+   that is not in the repository yet; it belongs into `scripts/manual/`.
+
+Waiting for the owner: Q37, Q38, the open proposals for more lenient checker instructions, and whether Start in
+`calu web` should resume the conversation as the other clients do (`backlog.md`). Not to be done:
+work on `honesty.judging` "edits", and moves or renames recognised by comparison (`backlog.md`).
 
 ## Before that (2026-12-23): every agent runs as the user under root
 

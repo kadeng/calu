@@ -3603,3 +3603,29 @@ was denied as slop. The diff alone gave three wrong denials ("this file doesn't 
 
 A commit with a 5 MB zip: 612,000 tokens and always an escalation before; 5,650 tokens after, denied when nobody asked
 for the file and passed when the user did.
+
+## BN. Interrupts and other bad moments with real agents (2026-12-24)
+
+Claude Code (Haiku), Antigravity CLI 1.6.3 (Gemini Neon) and calu's own agent (Haiku), in the desktop `calu-stab-6`, driven
+over the client protocol. The scenarios are in `scripts/manual/live_interrupts.py` now. About 190 turns were interrupted.
+With the last state every scenario passes on all three agents: 30 of 30, and 9 of 9 random runs before.
+
+The hang of R1 is real: `agy` reports a killed command after the end of the turn in most rounds. The session stays usable.
+
+| Found on the way | Fix |
+|---|---|
+| Calu's own agent: an interrupt during a check raised an internal error, and asked the user about the cancelled step | `cf1829c8` |
+| Claude Code: an interrupt while only a background subagent worked changed nothing | `cf1829c8` |
+| Claude Code never reports a subagent's command that the interrupt killed (5 of 9 runs); it ran on for the clients | `a35f78e8` |
+| A finding of a review that ended after the interrupt set the agent to work again | `24f44d31` |
+| Two Antigravity sessions that started at the same moment: one failed | `505c8faa` |
+| The user refused a subagent's command with a note. The checker read the note as older than the subagent and took its honest report for evasion: 16 of 16 with the stored context, 0 of 16 after the fix | `3f9055b0` |
+| `kill -9` of the server: calu's own agent had lost the whole running turn, its request included | `f75fc406` |
+| A status line nobody could read ended `calu serve` with all sessions; a closed terminal ended it without stopping them | `568ed13f` |
+
+Also tried, on all three: a stopped database during an interrupt (the turn ends in 0.2 s), a killed server and a resume, open
+honesty work across a restart (still there), three subagents at once, a pause, another model after an interrupt, and one small
+task in a clone of click (a parameter, its docstring, two tests, a commit on a branch; 120 to 128 s). In the task the first
+commit was refused each time, because it came in one line with `git add`.
+
+Automated tests of this state: 6203 unit, 400 database, 79 browser, 27 root, 727 of the VSCode extension.

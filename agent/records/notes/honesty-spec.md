@@ -86,6 +86,9 @@ between the baseline and the present state for the files that are unreviewed or 
 
 - Input: the list of those files; for each, the diff against the baseline (or the whole file
   if new), fenced as data like every other untrusted text.
+- Without a baseline a review that a person asked for judges every file whole. Any other
+  review judges only the files with an open mark, so that a corrected file loses its mark, and
+  certifies nothing.
 - It works in batches of files run concurrently (bounded concurrency), each batch one agent
   run with a bounded request budget; it may read other files with its tools.
 - Deterministic shortcut before any model call: a file whose change is whitespace-only is
