@@ -1,9 +1,9 @@
 # Working in this repository
 
 For coding agents: the rules the owner set for the work, and facts about the development
-machine that cost time once. `AGENTS.md` has the code layout, the commands and the coding
-rules; this note has what goes beyond them. The facts about the machine were true on
-2026-12-01. Check one before relying on it.
+machine that cost time once. `AGENTS.md` has the commands and the coding rules, and
+`agent/standing-instructions/` the code layout; this note has what goes beyond them. The facts
+about the machine were true on 2026-12-01. Check one before relying on it.
 
 ## The owner's rules
 

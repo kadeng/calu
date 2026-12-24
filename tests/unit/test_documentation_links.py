@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from calu.harness.pydantic_ai.prompts import MAX_PROJECT_DOC_CHARS
+
 ROOT = Path(__file__).resolve().parents[2]
 
 DOCUMENTS = (
@@ -22,6 +24,8 @@ DOCUMENTS = (
     "DOCUMENTATION.md",
     "LICENSE.md",
     "AGENTS.md",
+    "agent/standing-instructions/code-layout.md",
+    "agent/standing-instructions/repository-files.md",
     "agent/records/HANDOFF.md",
     "agent/records/PLAN.md",
     "agent/records/REQUIREMENTS.md",
@@ -88,12 +92,13 @@ def test_the_check_would_notice_a_dead_anchor() -> None:
 
 
 def test_every_module_is_in_the_contributors_table() -> None:
-    """AGENTS.md lists what each module of `src/calu` is for.
+    """`code-layout.md` lists what each module of `src/calu` is for.
 
     A module it omits is hard to find, so the test fails when one is missing. The first check,
     on 2026-11-11, found five missing modules, among them `honesty.py`.
     """
-    table = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    layout = "agent/standing-instructions/code-layout.md"
+    table = (ROOT / layout).read_text(encoding="utf-8")
     package = ROOT / "src" / "calu"
     missing = []
     for entry in sorted(package.iterdir()):
@@ -103,4 +108,17 @@ def test_every_module_is_in_the_contributors_table() -> None:
         if entry.is_dir() or entry.suffix == ".py":
             if key not in table:
                 missing.append(key)
-    assert missing == [], f"AGENTS.md does not say what these are for: {', '.join(missing)}"
+    assert missing == [], f"{layout} does not say what these are for: {', '.join(missing)}"
+
+
+def test_an_agent_gets_all_of_agents_md_and_learns_of_every_standing_instruction() -> None:
+    """calu's own agent cuts a longer AGENTS.md off, and the rules at its end were lost.
+
+    Each file in `agent/standing-instructions/` is mandatory reading, so AGENTS.md names it.
+    """
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert len(text) <= MAX_PROJECT_DOC_CHARS
+    directory = ROOT / "agent" / "standing-instructions"
+    files = [path.relative_to(ROOT).as_posix() for path in sorted(directory.rglob("*.md"))]
+    assert len(files) >= 2
+    assert [name for name in files if f"`{name}`" not in text] == []

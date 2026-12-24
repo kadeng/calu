@@ -128,13 +128,21 @@ def test_the_cover_name_is_written_out_nowhere_in_the_documents() -> None:
     name as a word in any capitalization. The documents for people write it with a character
     reference between its two halves, and the records say "the cover name" and "the decoy
     folder". The test reads `README.md`, `DOCUMENTATION.md`, `AGENTS.md`, `LICENSE.md` and
-    every `*.md` file under `docs/`, `agent/records/`, `extensions/` (without
-    `node_modules`), `uitest/` and `.claude/skills/`. It writes nothing. The session traces
-    in `agent/traces/` are not read: they are not in git and record what was said."""
+    every `*.md` file under `docs/`, `agent/records/`, `agent/standing-instructions/`,
+    `extensions/` (without `node_modules`), `uitest/` and `.claude/skills/`. It writes nothing.
+    The session traces in `agent/traces/` are not read: they are not in git and record what
+    was said."""
     word = re.compile(rf"(?<![A-Za-z]){re.escape(COVER)}(?![A-Za-z])", re.IGNORECASE)
     files = [REPOSITORY / name for name in ("README.md", "DOCUMENTATION.md", "AGENTS.md")]
     files.append(REPOSITORY / "LICENSE.md")
-    for directory in ("docs", "agent/records", "extensions", "uitest", ".claude/skills"):
+    for directory in (
+        "docs",
+        "agent/records",
+        "agent/standing-instructions",
+        "extensions",
+        "uitest",
+        ".claude/skills",
+    ):
         files.extend(
             path
             for path in sorted((REPOSITORY / directory).rglob("*.md"))

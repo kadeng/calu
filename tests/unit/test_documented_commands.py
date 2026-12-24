@@ -152,7 +152,13 @@ def test_every_command_is_documented_somewhere() -> None:
     assert len(commands) > 15, f"only {len(commands)} commands found"
     documentation = "\n".join(
         (ROOT / name).read_text(encoding="utf-8")
-        for name in ("README.md", "DOCUMENTATION.md", "docs/TESTING.md", "AGENTS.md")
+        for name in (
+            "README.md",
+            "DOCUMENTATION.md",
+            "docs/TESTING.md",
+            "AGENTS.md",
+            "agent/standing-instructions/code-layout.md",
+        )
     )
     undocumented = [name for name in commands if f"calu {name}" not in documentation]
     assert undocumented == [], f"not documented: {', '.join(undocumented)}"
