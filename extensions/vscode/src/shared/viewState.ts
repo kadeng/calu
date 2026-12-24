@@ -2400,7 +2400,8 @@ function pauseOf(p: Record<string, unknown>): ViewState['pause'] {
  *
  *     1. drop the transcript of the session shown before, with its agents' tabs, unless
  *        `resumed` is true; then also reset `lastSeq`, `turnBase`, the cost and context
- *        figures, `honestyStored` and `checkHumanEdits`. Step 3 sets the agents again.
+ *        figures, `honestyStored` and `checkHumanEdits`, and forget the conversation of
+ *        another session. Step 3 sets the agents again.
  *        `resumed` means that the host attached again to the session this state shows, asked
  *        only for the events after `lastSeq` and got them without a gap. This happens after
  *        a restart of the bridge. The transcript then stays and the events continue it
@@ -2436,7 +2437,8 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
   // Cost, model calls and context belong to the session shown before; the limits are the
   // account's and stay. The replayed turns and the next `ui.usage` bring this session's numbers.
   const fresh = { ...state.usage, costUsd: null, numTurns: 0, context: null };
-  let next: ViewState = resumed ? unpendEscalations(state) : { ...clearTranscript(state), lastSeq: 0, turnBase: null, usage: fresh };
+  const session = state.session.sessionId === p.session_id ? state.session : { ...state.session, claudeSessionId: null };
+  let next: ViewState = resumed ? unpendEscalations(state) : { ...clearTranscript(state), session, lastSeq: 0, turnBase: null, usage: fresh };
   for (const raw of Array.isArray(p.events) ? p.events : []) {
     const e = obj(raw);
     if (typeof e.method !== 'string' || NOT_REPLAYED.has(e.method) || e.method.startsWith('ui.') || e.method === 'bridge.status') continue;
