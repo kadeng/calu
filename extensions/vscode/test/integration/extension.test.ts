@@ -259,8 +259,9 @@ suite('calu extension', function () {
     // The bridge tries again for 15 s before it gives up the link.
     this.timeout(120000);
     const exited = new Promise<void>((resolve) => scripted?.once('exit', () => resolve()));
-    scripted?.stdin?.end();
-    scripted?.kill('SIGTERM');
+    // Killed, so that the session does not say that it stopped: without a database nobody could
+    // tell then whether a server runs, and the chat would show the session's card alone.
+    scripted?.kill('SIGKILL');
     await exited;
     const stopped = await waitFor('the server-stopped card', () => (api.chat.state.hints.some((h) => h.id === 'server-stopped') ? api.chat.state : undefined), 60000);
     assert.equal(stopped.link.status, 'lost');
