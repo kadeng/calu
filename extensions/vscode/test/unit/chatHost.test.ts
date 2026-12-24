@@ -771,18 +771,22 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  const serverGone = 'calu: the calu server stopped; the session ended with it.';
   it.each([
-    ['a server runs', 1, ['session-stopped'], []],
-    ['the server cannot be asked', undefined, ['session-stopped'], []],
-    ['no server runs', 0, ['session-stopped', 'server-stopped'], ['calu: the calu server stopped; the session ended with it.']],
-  ])('a stopped session keeps its card after its connection is lost, and it resumes: %s', async (_when, servers, cards, asked) => {
+    ['it said so, a server runs', true, 1, ['session-stopped'], []],
+    ['it said so, the server cannot be asked', true, undefined, ['session-stopped'], []],
+    ['it said so, no server runs', true, 0, ['session-stopped', 'server-stopped'], [serverGone]],
+    ['it was killed, a server runs', false, 1, ['session-stopped'], []],
+    ['it was killed, the server cannot be asked', false, undefined, ['session-stopped', 'server-stopped'], [serverGone]],
+    ['it was killed with its server', false, 0, ['session-stopped', 'server-stopped'], [serverGone]],
+  ])('an ended session keeps its card after its connection is lost, and it resumes: %s', async (_when, said, servers, cards, asked) => {
     const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
     const { bridge, view, host, script } = await started({
       'ide.attach': () => attach,
       'ide.start': () => ({ ...attach, session_id: 's2' }),
       'ide.status': () => ({ findings: [], database: { reachable: true }, server: { sessions_running: 0, servers_running: servers }, locked: false }),
     });
-    bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
+    if (said) bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
     bridge.notify('ide.link', { state: 'reconnecting', message: 'no reason given' });
     bridge.notify('ide.link', { state: 'lost', message: 'gone', cause: 'unreachable' });
     await new Promise((r) => setTimeout(r, 20));

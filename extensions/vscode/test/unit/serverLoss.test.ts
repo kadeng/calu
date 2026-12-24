@@ -71,11 +71,12 @@ describe('the chat after the server stopped', () => {
     expect(hints.map((h) => h.id)).toEqual(['server-stopped']);
     const s = stateOf(running, attached, said, unreachable, { method: 'ui.hints', params: { hints } });
     const cards = setupCards(s);
-    expect(cards.map((c) => c.id)).toEqual(['server-stopped']);
-    expect(cards[0].message).toMatch(/^The calu server stopped;/);
-    expect(cards[0].serverHelp).toBe(false);
-    expect(cards[0].primary).toEqual({ label: 'Start server', message: { type: 'startServer' } });
-    expect(cards[0].secondary).toEqual([{ label: 'Retry', message: { type: 'retryServer' } }]);
+    // The session's own card stands first and stays where it is when the other one arrives.
+    expect(cards.map((c) => c.id)).toEqual(['session-stopped', 'server-stopped']);
+    expect(cards[1].message).toMatch(/^The calu server stopped;/);
+    expect(cards[1].serverHelp).toBe(false);
+    expect(cards[1].primary).toEqual({ label: 'Start server', message: { type: 'startServer' } });
+    expect(cards[1].secondary).toEqual([{ label: 'Retry', message: { type: 'retryServer' } }]);
     expect(statusBarEntry(s).text).toBe('$(shield) calu: server stopped');
   });
 
@@ -95,10 +96,17 @@ describe('the chat after the server stopped', () => {
     expect(retried[0].message).toContain('14:02:11');
   });
 
-  it('with the server back but the session gone: the session list, the transcript still marked ended', () => {
+  it('with the server back but the session gone: its conversation can be resumed, the transcript still marked ended', () => {
     const back = buildHints({ caluMissing: false, status: status(0, 1), attached: false, noServer: false });
     const s = stateOf(running, attached, said, unreachable, { method: 'ui.hints', params: { hints: back } });
-    expect(setupCards(s).map((c) => c.id)).toEqual(['no-session']);
+    expect(setupCards(s)).toMatchObject([
+      {
+        id: 'session-stopped',
+        message: 'This session no longer answers and takes no message. Resume its conversation, or start a new session.',
+        primary: { label: 'Resume the conversation', message: { type: 'startConversation' } },
+      },
+    ]);
+    expect(sessionLabel(s).label).toBe('w');
     expect(transcriptEnded(s)).toBe(true);
     expect(statusBarEntry(s).text).toBe('$(shield) calu: session ended');
   });
@@ -164,8 +172,13 @@ describe('the chat after the session said that it stopped', () => {
     expect(setupCards(applyEvents(lost, [attached]))).toEqual([]);
   });
 
-  it('does not take a session that vanished without a word for a stopped one', () => {
-    expect(setupCards(stateOf(running, attached, reconnecting, unreachable, noSession)).map((c) => c.id)).toEqual(['no-session']);
+  it('offers nothing to resume without a conversation, after a revoked token, and before the bridge gives up', () => {
+    const early: ViewEvent = { method: 'ui.attached', params: { session_id: 's1', snapshot: { state: 'idle' }, events: [] } };
+    expect(setupCards(stateOf(running, early, unreachable, noSession))).toMatchObject([{ id: 'session-stopped', primary: { label: 'New session' }, secondary: [] }]);
+    // The session may still run: nothing says that it ended.
+    const revoked: ViewEvent = { method: 'ui.link', params: { state: 'lost', message: 'revoked', cause: 'revoked' } };
+    expect(setupCards(stateOf(running, attached, revoked, noSession)).map((c) => c.id)).toEqual(['link-lost', 'no-session']);
+    expect(setupCards(stateOf(running, attached, reconnecting))).toEqual([]);
   });
 
   it('shows no subagent as running from the moment the session stopped', () => {

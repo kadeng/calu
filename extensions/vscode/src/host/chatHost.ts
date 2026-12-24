@@ -1306,11 +1306,11 @@ export class ChatHost implements Disposable {
   /**
    * React to a lost connection to the session (`shared/serverLoss.ts`). Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
-   * "Retry". If the session's address does not answer but a server runs, the session ended.
-   * The chat then shows the session list and no notification. A session that had said before
-   * that it stopped (`ViewState.link.stopped`) keeps its card "Resume the conversation" instead
-   * of the list, whatever the cause is, and the stopped server is named only if `ide.status`
-   * says for sure that none runs. Any other loss: offer to attach
+   * "Retry", beside the session's card "Resume the conversation" (`stoppedMessage`). If the
+   * session's address does not answer but a server runs, the session ended. The chat then shows
+   * that card alone and no notification. For a session that had said before that it stopped
+   * (`ViewState.link.stopped`), whatever the cause is, the stopped server is named only if
+   * `ide.status` says for sure that none runs. Any other loss: offer to attach
    * again; "Attach again" tries the same session first and opens the session picker if that fails
    * for any reason.
    *

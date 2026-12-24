@@ -3,17 +3,15 @@
  *
  *     ide.link lost {cause}
  *       cause "unreachable" ──► ide.status ──► serverCheck
- *          "running"  (a server or a session of this host runs)  -> the session ended; the
- *                                                                   server still runs: the
- *                                                                   session list is shown
- *          "stopped" / "unknown"                                  -> "The calu server stopped"
+ *          in each case                                           -> the session ended: its card
+ *                                                                   "Resume the conversation"
+ *          "stopped" / "unknown"                                  -> also "The calu server stopped"
  *                                                                   [Start server] [Retry]
  *       any other cause (revoked token, refused, closed)         -> "connection lost" with
  *                                                                   "Attach again" (as before)
- *       any cause, after the session said that it stopped        -> its card "Resume the
- *       (`ViewState.link.stopped`)                                  conversation" stays; with
- *                                                                   "stopped" also "The calu
- *                                                                   server stopped"
+ *       any cause, after the session said that it stopped        -> its card stays; "The calu
+ *       (`ViewState.link.stopped`)                                  server stopped" only with
+ *                                                                   "stopped"
  *
  *     while "The calu server stopped" is shown: Retry, or every check of the status timer
  *       serverCheck "running" -> attach as at the start (the same session, else the workspace's)

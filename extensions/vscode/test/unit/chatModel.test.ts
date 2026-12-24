@@ -287,7 +287,9 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
   it.each([
     ['while its connection stands', [stopped]],
     ['after its connection was lost', [stopped, { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } }]],
-  ])('keeps a message it cannot send, says why, and still takes the commands, %s', { timeout: PAGE_TIMEOUT }, async (_when, events) => {
+    // Killed with its server: it did not say that it stopped.
+    ['after it was killed', [{ method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } }], 'no longer answers'],
+  ])('keeps a message it cannot send, says why, and still takes the commands, %s', { timeout: PAGE_TIMEOUT }, async (_when, events, what = 'is stopped') => {
     const seen = await inPage(
       `await import('./webview/main');
       send({ type: 'reset', state: input });
@@ -306,7 +308,7 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
       return [...out, posted.at(-1)];`,
       stateOf(running, attached, ...events),
     );
-    const why = 'This session is stopped and takes no message. Resume its conversation, or start a new session.';
+    const why = `This session ${what} and takes no message. Resume its conversation, or start a new session.`;
     expect(seen).toEqual([
       false,
       why,
