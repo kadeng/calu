@@ -33,8 +33,8 @@ own based on [Pydantic AI](https://pydantic.dev/docs/ai/harness/).
 choose another one, and you decide which of them your project needs. 
 
 You can use your Claude and Antigravity subscriptions for the main coding agent(s), but
-you will also require API keys or cloud accounts (or local models) for the checker agents.
-These are usually low cost. If you have a Claude Code subscription, you can use your
+you will also require API keys, cloud accounts or local models for the checker agents.
+These are usually comparatively low cost. If you have a Claude Code subscription, you can use your
 monthly API credits for these.
 
 ## Quickstart
