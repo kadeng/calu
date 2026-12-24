@@ -208,6 +208,18 @@ class _Message:
         ]
 
 
+@dataclass
+class _Stored:
+    """What the conversation's file has of the running turn."""
+
+    message: _Message
+    """What started the turn."""
+    start: int
+    """How many messages the history had before it."""
+    count: int = 0
+    """How many of the turn's messages the file has in their last form."""
+
+
 @dataclass(frozen=True)
 class _TurnEnd:
     """How a turn ended."""
@@ -573,7 +585,7 @@ class CodingAgent:
                 start = len(run.all_messages()) - len(run.new_messages())
                 if self._interrupted:
                     run.cancel()
-                await self._follow(run)
+                await self._follow(run, stored=_Stored(message, start))
             end = replace(end, result=run.result.output if run.result else "")
         except RunCancelled:
             end = replace(end, subtype="interrupted")
@@ -596,12 +608,19 @@ class CodingAgent:
             await self._keep(message, added, compacted=bool(run.compactions))
         return end
 
-    async def _follow(self, run: AgentRun[Caller, str], agent_id: Caller = None) -> None:
+    async def _follow(
+        self,
+        run: AgentRun[Caller, str],
+        agent_id: Caller = None,
+        stored: _Stored | None = None,
+    ) -> None:
         """Carry a run out to its end, and report what happens in it.
 
         Args:
             run: The run, just begun.
             agent_id: The subagent whose run it is; None for the main agent.
+            stored: For a turn of the main agent: what its file has of it. Each step is added
+                to the file before it is carried out. None stores nothing.
         """
         compactions = 0
         async for node in run:
@@ -610,6 +629,11 @@ class CodingAgent:
             if len(run.compactions) > compactions:
                 compactions = len(run.compactions)
                 await self._say(f"*{COMPACTED}*", agent_id)
+            if stored is not None:
+                coming: list[ModelMessage] = (
+                    [node.request] if Agent.is_model_request_node(node) else []
+                )
+                await self._keep_part(run, stored, coming)
             if Agent.is_call_tools_node(node):
                 await self._report_response(node.model_response, agent_id)
 
@@ -720,6 +744,40 @@ class CodingAgent:
             compacted=self._history if compacted else None,
         )
         await self._write(store, "This turn could not be stored and will be missing after a resume")
+
+    async def _keep_part(
+        self, run: AgentRun[Caller, str], stored: _Stored, coming: list[ModelMessage]
+    ) -> None:
+        """Add what a running turn has gained to the file, so that a crash does not lose it.
+
+        A failure is only logged: `_keep` writes the whole turn at its end, and tells the user
+        if that fails too.
+
+        Args:
+            run: The turn.
+            stored: What the file has of it; brought up to date by this.
+            coming: The request that is about to be sent, with the results of the last calls.
+                It is written again once it is part of the run, because a message of the user
+                can still be added to it.
+        """
+        have = turn_messages(run, stored.start)
+        fresh = [*have[stored.count :], *coming]
+        if not fresh:
+            return
+        write = partial(
+            self._store.append_part,
+            self.session_id or "",
+            prompt_uuid=stored.message.uuid,
+            source=stored.message.source,
+            user_text=stored.message.text,
+            start=stored.count,
+            messages=fresh,
+        )
+        try:
+            await anyio.to_thread.run_sync(write)
+            stored.count = len(have)
+        except OSError:
+            log.exception("a step of the running turn could not be written")
 
     async def _save_goal(self) -> None:
         """Record in the conversation's file which goal there is now."""

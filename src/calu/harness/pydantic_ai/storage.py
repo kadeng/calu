@@ -4,6 +4,8 @@
         {"type": "header", "workspace": ..., "created_at": ...}
         {"type": "turn", "prompt_uuid": ..., "source": ..., "user_text": ..., "messages": [...],
          "compacted": [...]}
+        {"type": "part", "prompt_uuid": ..., "source": ..., "user_text": ..., "from": n,
+         "messages": [...]}
         {"type": "goal", "condition": ...}
 
 A turn's `messages` are what the turn added to the conversation, in Pydantic AI's own form.
@@ -11,6 +13,9 @@ A turn's `messages` are what the turn added to the conversation, in Pydantic AI'
 left of the whole conversation up to then, and the next turn goes on from it.
 A turn is found by `prompt_uuid`, the id calu's database keeps for it as well, so a fork before
 a turn cuts at the turn a person picked, however the two sides count.
+A turn is written when it ends. The "part" lines before it say what it has added so far:
+`messages` are the turn's messages from the `n`th on, in place of what an earlier part said
+about those. They count only for a turn without a "turn" line, one whose process died.
 A "goal" line says which goal the agent has from there on; "" is none.
 
 Pydantic AI is imported only where messages are built from the file or written to it. Listing
@@ -22,7 +27,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -112,12 +117,33 @@ class ConversationStore:
             conversation: Its id.
 
         Returns:
-            The "turn" lines.
+            As for `_turns_of`.
 
         Raises:
             FileNotFoundError: If there is no such conversation.
         """
-        return [record for record in self._records(conversation) if record["type"] == "turn"]
+        return self._turns_of(self._records(conversation))
+
+    @staticmethod
+    def _turns_of(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Pick the turns out of a conversation's lines.
+
+        Args:
+            records: The lines, oldest first.
+
+        Returns:
+            The "turn" lines, and for a turn that has none a record of the same form, put
+            together from its parts. Its last calls can lack their results.
+        """
+        turns: dict[str, dict[str, Any]] = {}
+        for record in records:
+            if record["type"] == "turn":
+                turns[record["prompt_uuid"]] = record
+            elif record["type"] == "part":
+                known = turns.get(record["prompt_uuid"], {"messages": []})["messages"]
+                messages = [*known[: record["from"]], *record["messages"]]
+                turns[record["prompt_uuid"]] = {**record, "type": "turn", "messages": messages}
+        return list(turns.values())
 
     def create(self, workspace: Path, conversation: str | None = None) -> str:
         """Start a conversation.
@@ -169,6 +195,38 @@ class ConversationStore:
             record["compacted"] = ModelMessagesTypeAdapter.dump_python(list(compacted), mode="json")
         self._append(conversation, record)
 
+    def append_part(
+        self,
+        conversation: str,
+        *,
+        prompt_uuid: str,
+        source: str,
+        user_text: str,
+        start: int,
+        messages: Sequence[Any],
+    ) -> None:
+        """Record what a running turn has added since the last part, in case it never ends.
+
+        Args:
+            conversation: Its id.
+            prompt_uuid: As for `append_turn`.
+            source: As for `append_turn`.
+            user_text: As for `append_turn`.
+            start: How many of the turn's messages stay as the earlier parts gave them.
+            messages: The turn's Pydantic AI messages after those.
+        """
+        from pydantic_ai.messages import ModelMessagesTypeAdapter
+
+        record = {
+            "type": "part",
+            "prompt_uuid": prompt_uuid,
+            "source": source,
+            "user_text": user_text,
+            "from": start,
+            "messages": ModelMessagesTypeAdapter.dump_python(list(messages), mode="json"),
+        }
+        self._append(conversation, record)
+
     def append_goal(self, conversation: str, condition: str) -> None:
         """Record which goal the agent has now.
 
@@ -201,17 +259,18 @@ class ConversationStore:
 
         Returns:
             The Pydantic AI messages: what the last compaction left and the turns after it, or
-            all turns if there was none.
+            all turns if there was none. A call without a result, which a turn that was cut off
+            can leave, has one that says so.
 
         Raises:
             FileNotFoundError: If there is no such conversation.
         """
-        from pydantic_ai.messages import ModelMessagesTypeAdapter
+        from pydantic_ai.messages import ModelMessagesTypeAdapter, repair_messages
 
         messages: list[Any] = []
         for turn in self._turns(conversation):
             messages = turn.get("compacted") or [*messages, *turn["messages"]]
-        return ModelMessagesTypeAdapter.validate_python(messages)
+        return repair_messages(ModelMessagesTypeAdapter.validate_python(messages))
 
     def fork(
         self,
@@ -271,7 +330,7 @@ class ConversationStore:
             records = list(self._records(path.stem))
             if not records or records[0].get("workspace") != project:
                 continue
-            turns = [record for record in records if record["type"] == "turn"]
+            turns = self._turns_of(records)
             asked = [turn["user_text"] for turn in turns if turn["source"] != NOT_FROM_USER]
             used = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
             found.append(Transcript(path.stem, used, asked[0] if asked else ""))

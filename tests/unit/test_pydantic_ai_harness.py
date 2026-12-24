@@ -6,6 +6,7 @@ The model is a scripted `FunctionModel`, so nothing is sent anywhere. The tests 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -21,6 +22,7 @@ from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
+    ModelMessagesTypeAdapter,
     ModelRequest,
     ModelResponse,
     TextPart,
@@ -1585,6 +1587,114 @@ def test_what_follows_a_cut_off_line_is_kept(tmp_path: Path, fragment: str) -> N
     assert store.user_inputs(cid) == ["one"] and len(store.load(cid)) == 2
     assert store.goal(cid) == "h"
     assert b"\n\n" not in path.read_bytes()
+
+
+def texts_of(messages: list[ModelMessage]) -> list[tuple[str, str]]:
+    """Write down what a conversation says, without times and ids of requests.
+
+    Args:
+        messages: The conversation.
+
+    Returns:
+        The kind and the content or the arguments of each part.
+    """
+    return [
+        (part.part_kind, str(getattr(part, "content", None) or getattr(part, "args", "")))
+        for message in messages
+        for part in message.parts
+    ]
+
+
+@pytest.mark.parametrize(("compact_at", "complete"), [(600_000, 5), (10_000, 2)])
+async def test_a_process_that_dies_in_a_turn_loses_none_of_its_steps(
+    tmp_path: Path, compact_at: int, complete: int
+) -> None:
+    """A turn was written at its end only: when calu was killed during a long one, the resumed
+    agent did not even know what it had been asked. At every request to the model and before
+    every call, the file is read here as a new process would read it. A message sent while the
+    turn runs is in it one step after the model got it, and a compaction within the turn takes
+    nothing away. `complete` counts the requests before the first compaction."""
+    write_files(tmp_path, 4, 12_000)
+    store = ConversationStore(tmp_path / ".store")
+    reader = Reader(reads=4)
+    ids: list[str] = []
+    lacks: list[list[tuple[str, str]]] = []
+    calls: list[str] = []
+
+    def model(messages: list[ModelMessage], info: PaiAgentInfo) -> ModelResponse:
+        """Compare the file with the request, then answer it."""
+        stored = texts_of(store.load(ids[0]))
+        lacks.append([part for part in texts_of(messages) if part not in stored])
+        return reader(messages, info)
+
+    class Watching(Gate):
+        """Reads the file before each call."""
+
+        async def pre_tool_use(self, *args: Any, **kwargs: Any) -> Any:
+            """Note the last call of the file and what stands for its result."""
+            *_, call, result = store.load(ids[0])[-2:]
+            calls.append(call.parts[-1].tool_call_id)
+            assert result.parts[0].tool_call_id == calls[-1]
+            assert (result.parts[0].metadata or {}).get("pydantic_ai_synthesized_tool_return")
+            if len(calls) == 2:
+                await session.runner.send("And look twice.", "next")
+            return await super().pre_tool_use(*args, **kwargs)
+
+    async with running(tmp_path, model, Watching(), compact_at_tokens=compact_at) as session:
+        ids.append(session.runner.session_id or "")
+        await session.runner.send("Read them all.", "later")
+        await session.turns(1)
+        assert calls == ["r0", "r1", "r2", "r3"]
+        sent = [("user-prompt", "And look twice.")]
+        assert lacks[:complete] == [[], [], sent, [], []][:complete]
+        assert store.user_inputs(ids[0]) == ["Read them all."]
+        lines = list(store._records(ids[0]))
+    # The same file without the line that closes the turn: the process died just before.
+    assert [line["type"] for line in lines].count("turn") == 1 and lines[-1]["type"] == "turn"
+    path = tmp_path / ".store" / f"{ids[0]}.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines[:-1]), encoding="utf-8")
+    (cut_off,) = store._turns(ids[0])
+    whole = ModelMessagesTypeAdapter.validate_python(lines[-1]["messages"])
+    assert texts_of(store.load(ids[0])) == texts_of(whole)
+    assert "And look twice." in str(cut_off["messages"])
+
+    again = Reader(reads=0)
+    async with running(tmp_path, again, resume_id=ids[0]) as session:
+        await session.runner.send("Go on.", "later")
+        await session.turns(1)
+    known = str(again.seen[0])
+    assert all(text in known for text in ("Read them all.", "file 0", "file 3", "And look twice."))
+    assert store.user_inputs(ids[0]) == ["Read them all.", "Go on."]
+
+
+def test_a_turn_without_an_end_is_put_together_from_its_parts(tmp_path: Path) -> None:
+    """A later part replaces what an earlier one said about the same messages. The line of a
+    whole turn counts more than its parts, wherever other turns stand, and a fork can cut
+    before a turn that has parts only."""
+    store = ConversationStore(tmp_path)
+    cid = store.create(tmp_path)
+
+    def part(uuid: str, start: int, messages: list[ModelMessage]) -> None:
+        """Append a part of a turn."""
+        store.append_part(
+            cid, prompt_uuid=uuid, source="user", user_text=uuid, start=start, messages=messages
+        )
+
+    part("u1", 0, turn("one", "old"))
+    store.append_turn(
+        cid, prompt_uuid="u1", source="user", user_text="u1", messages=turn("one", "new")
+    )
+    part("u2", 0, turn("two", "x")[:1])
+    part("u2", 0, turn("two, and more", "y"))
+    part("u2", 2, turn("three", "z"))
+    store.append_goal(cid, "g")
+    part("u4", 0, turn("four", "4")[:1])
+    said = [text for _, text in texts_of(store.load(cid))]
+    assert said == ["one", "new", "two, and more", "y", "three", "z", "four"]
+    assert store.user_inputs(cid) == ["u1", "u2", "u4"] and store.goal(cid) == "g"
+    copy = store.fork(cid, tmp_path, before="u2")
+    assert [text for _, text in texts_of(store.load(copy))] == ["one", "new"]
+    assert store.load(store.fork(cid, tmp_path)) == store.load(cid)
 
 
 def test_an_unknown_context_window_does_not_count_as_missing(
