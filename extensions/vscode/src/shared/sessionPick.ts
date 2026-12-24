@@ -9,7 +9,7 @@
  */
 
 import type { IdeSessionsResult, RunningSession, StoredConversation } from '../bridgeProtocol';
-import { sessionTitle } from './viewState';
+import { sessionTitle, type SessionEntry } from './viewState';
 
 /** What choosing an entry does. */
 export type SessionChoice =
@@ -81,6 +81,44 @@ function runningPick(s: RunningSession, attachedId: string | null): SessionPick 
     detail: `${s.directory} · ${s.id.slice(0, 8)}`,
     choice: { kind: 'attach', sessionId: s.id },
     current: s.id === attachedId,
+  };
+}
+
+/** What the chat says to a choice of a session whose process is gone. */
+export type GoneSession =
+  /** Nothing can be done with it: a notice says why. */
+  | { kind: 'says'; text: string }
+  /** Its conversation can be resumed: a dialog asks. */
+  | { kind: 'asks'; question: string; detail: string };
+
+/**
+ * Name a session of the list for a sentence.
+ *
+ * @param entry The session.
+ * @returns Its title and the first 8 characters of its id, which tell sessions of one folder apart.
+ */
+export function namedSession(entry: SessionEntry): string {
+  return `${sessionTitle(entry)} (${entry.id.slice(0, 8)})`;
+}
+
+/**
+ * Decide what to say when the user chooses a session whose process is gone (`stale`).
+ *
+ * @param entry The session.
+ * @param running The conversation of the attached session while that session runs, else `null`.
+ * @returns "says" if it has no conversation, or if the attached session runs that conversation
+ *   already; else "asks", with what a resume does.
+ */
+export function goneSession(entry: SessionEntry, running: string | null): GoneSession {
+  const gone = `The session ${namedSession(entry)} seems to be gone: its process no longer reports to calu.`;
+  if (entry.conversation === null) return { kind: 'says', text: `${gone} It has no conversation to resume.` };
+  if (entry.conversation === running) return { kind: 'says', text: `${gone} The session in this chat continues its conversation.` };
+  return {
+    kind: 'asks',
+    question: `calu: resume the conversation of ${namedSession(entry)}?`,
+    detail:
+      `${gone} A new session takes its conversation up in ${entry.directory}, unless another session runs it already. ` +
+      'A session of the same server that runs in that folder stops then, unless serve.one_session_per_directory is off.',
   };
 }
 

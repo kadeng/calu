@@ -403,6 +403,8 @@ export interface SessionEntry {
   stale: boolean;
   /** When the session started (ISO time); `null` if not reported. */
   startedAt: string | null;
+  /** The id of its conversation; `null` if it has none yet. */
+  conversation: string | null;
 }
 
 /** One side question (`side.ask`) with its answer; never part of the conversation. */
@@ -1287,6 +1289,7 @@ export function parseSessions(raw: unknown): SessionEntry[] {
       here: s.here === true,
       stale: s.stale === true,
       startedAt: typeof s.started_at === 'string' && s.started_at ? s.started_at : null,
+      conversation: typeof s.claude_session_id === 'string' && s.claude_session_id ? s.claude_session_id : null,
     }));
   return [...list.filter((s) => s.here), ...list.filter((s) => !s.here)];
 }
