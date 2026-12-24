@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from calu import cli
+from calu import admin, cli
 from calu.defaults import library
 from calu.defaults.instructions import (
     SHIPPED_TEXTS,
@@ -144,13 +144,8 @@ class CheckerTable:
         return [(name, name, "m", 1, 1, 1, True, 2) for name in sorted(self.texts)]
 
 
-@pytest.mark.parametrize("held", [True, False])
-def test_the_command_says_that_it_replaced_the_older_section(
-    held: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """`calu checker template use test-triggers --checker command --append` on both texts."""
-    old = (WITH_TRIGGERS / "command.md").read_text("utf-8")
-    table = CheckerTable({"command": old if held else without_test_triggers(old)})
+def use_triggers(monkeypatch: pytest.MonkeyPatch, table: CheckerTable) -> None:
+    """Run `calu checker template use test-triggers --checker command --append` on `table`."""
 
     def run(_store: Any, work: Any, _args: Any) -> None:
         """Run the command's work on the table, as `_admin_command` does on the database."""
@@ -161,7 +156,44 @@ def test_the_command_says_that_it_replaced_the_older_section(
         ["checker", "template", "use", "test-triggers", "--checker", "command", "--append"],
         store_factory=lambda: cast(Any, None),
     )
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_the_command_says_that_it_replaced_the_older_section(
+    held: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The report names the replaced section only if there was one."""
+    old = (WITH_TRIGGERS / "command.md").read_text("utf-8")
+    table = CheckerTable({"command": old if held else without_test_triggers(old)})
+    use_triggers(monkeypatch, table)
     said = capsys.readouterr().out
     assert "template test-triggers added to the command checker" in said
     assert ('took the place of the older section "# Test triggers"' in said) is held
     assert table.texts["command"].count("# Test triggers") == 1
+
+
+@pytest.mark.parametrize("template_first", [False, True])
+def test_two_sections_of_an_earlier_append_become_one(
+    template_first: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A calu that appended the template behind the older section left two, and the next run
+    refused the text because it holds the template."""
+    old = (WITH_TRIGGERS / "command.md").read_text("utf-8")
+    rules = without_test_triggers(old)
+    section = old[old.index("# Test triggers") :].rstrip() + "\n"
+    template = library.template("test-triggers").text
+    own = "# Our rules\n\nShort lines.\n"
+    parts = [template, own, section] if template_first else [section, template, own]
+    table = CheckerTable({"command": "\n".join([rules, *parts])})
+    use_triggers(monkeypatch, table)
+    assert "took the place of the older section" in capsys.readouterr().out
+    fixed = "\n".join([rules, own, template])
+    assert table.texts["command"] == fixed
+    # One section, the template's: there is nothing left to repair, and the command says so.
+    with pytest.raises(admin.AdminError, match="contain template 'test-triggers'"):
+        asyncio.run(
+            admin.use_template(
+                cast(Any, table), "command", library.template("test-triggers"), append=True
+            )
+        )
+    assert table.texts["command"] == fixed

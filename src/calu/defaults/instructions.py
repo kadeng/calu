@@ -180,6 +180,19 @@ def holds_test_triggers(text: str) -> bool:
     return TEST_TRIGGER in text
 
 
+def trigger_sections(text: str) -> int:
+    """Count the sections of test triggers in a checker's instructions.
+
+    Args:
+        text: The user's part of a checker's instructions.
+
+    Returns:
+        How many lines are the heading `TEST_TRIGGERS_HEADING`. Two mean that an earlier calu
+        appended the template behind the section of an older one.
+    """
+    return sum(line.strip() == TEST_TRIGGERS_HEADING for line in text.splitlines())
+
+
 def without_test_triggers(text: str) -> str:
     r"""Return a checker's instructions without the section of test triggers.
 
