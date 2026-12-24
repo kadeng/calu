@@ -77,6 +77,10 @@ shipped until 2026-12-24 ended with it as well. The section runs to the next hea
 first level or to the end of the text (`without_test_triggers`)."""
 
 
+TEST_TRIGGER = "calu:test-"
+"""How every test trigger begins."""
+
+
 def _read(relative: str) -> str:
     """Read a file shipped in `calu/defaults/checkers/`.
 
@@ -161,6 +165,19 @@ def superseded_instructions(name: str) -> list[str]:
         except FileNotFoundError:
             continue
     return found
+
+
+def holds_test_triggers(text: str) -> bool:
+    """Tell whether a checker's instructions name the test triggers.
+
+    Args:
+        text: The user's part of a checker's instructions.
+
+    Returns:
+        True if the text holds a trigger word anywhere (`TEST_TRIGGER`), also without the
+        heading of the shipped section: the checker then answers to it.
+    """
+    return TEST_TRIGGER in text
 
 
 def without_test_triggers(text: str) -> str:

@@ -7,10 +7,13 @@ from typing import NoReturn
 
 import pytest
 
-from calu import cli, doctor, logins
+from calu import admin, cli, doctor, logins
 from calu.credentials import CredentialStore
+from calu.db import Db
 from calu.db import place as db_place
 from calu.db.target import Target
+from calu.defaults import library
+from calu.defaults.instructions import default_instructions
 from calu.doctor import Finding
 from calu.launch import RunAs
 from tests.unit.test_migrations import NEXT, SHIPPED, Recorded
@@ -753,3 +756,55 @@ def test_aws_that_cannot_be_reached_does_not_make_the_credentials_bad() -> None:
     expired = ClientError({"Error": {"Code": "ExpiredToken"}}, "GetCallerIdentity")
     (refused,) = doctor.aws_findings(lambda: Session(expired))
     assert not refused.ok and "ExpiredToken" in refused.detail
+
+
+@pytest.mark.anyio
+async def test_the_doctor_names_the_checkers_that_hold_test_triggers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The triggers are for testing only; a checker of the user's own is looked at as well."""
+    texts = {
+        "command": default_instructions("command"),
+        "edit": default_instructions("edit") + "\n" + library.template("test-triggers").text,
+        # Without the heading of the shipped section the checker answers to the word all the same.
+        "ours": "- `calu:test-deny` in the step: DENY.\n",
+        "words": "# Test triggers\n\nOur unit tests are triggered by a push.\n",
+    }
+
+    class Connection:
+        """A connection that is only closed; the table is read from `texts`."""
+
+        async def close(self) -> None:
+            """Do nothing."""
+
+    async def connect(_url: str) -> Connection:
+        """Return the stand-in."""
+        return Connection()
+
+    async def one(_self: Db, _statement: str, params: tuple[str, ...]) -> tuple[str]:
+        """Answer `admin.instructions`."""
+        return (texts[params[0]],)
+
+    async def rows(_self: Db, statement: str, _params: object = ()) -> list[tuple[object, ...]]:
+        """Answer `admin.checkers`; there is no project and no stored setting."""
+        if "FROM checker_types" not in statement:
+            return []
+        return [(name, "command", "m", 1, 1, 1, True, 1) for name in texts]
+
+    async def no_settings(_db: Db, _project: str | None) -> dict[str, object]:
+        """No scope stores a setting."""
+        return {}
+
+    monkeypatch.setattr(doctor, "connect", connect)
+    monkeypatch.setattr(Db, "one", one)
+    monkeypatch.setattr(Db, "all", rows)
+    monkeypatch.setattr(admin, "settings", no_settings)
+    found = await doctor.instruction_findings("postgresql://unused")
+    triggers = [f for f in found if "test triggers" in f.detail]
+    assert [(f.name, f.ok, f.essential) for f in triggers] == [
+        ("checker edit", False, False),
+        ("checker ours", False, False),
+    ]
+    assert triggers[0].line().startswith("note    checker edit: its instructions hold the test")
+    assert "`calu checker edit edit`" in triggers[0].advice
+    assert len(found) == 4, "one finding per shipped text and one per checker with triggers"

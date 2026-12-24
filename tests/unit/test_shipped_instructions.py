@@ -1,13 +1,16 @@
 """Every text calu ships is known by its hash, also its earlier versions (PLAN.md D248)."""
 
+import asyncio
 import json
 import pwd
 import socket
 from importlib import resources
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
+from calu import cli
 from calu.defaults import library
 from calu.defaults.instructions import (
     SHIPPED_TEXTS,
@@ -74,6 +77,32 @@ def test_the_text_with_test_triggers_of_an_earlier_calu_is_outdated() -> None:
     assert shipped_status("command", added).kind == "edited"
 
 
+@pytest.mark.parametrize("name", KINDS_WITHOUT)
+def test_the_appended_triggers_replace_the_section_of_an_older_calu(name: str) -> None:
+    """Such a checker had two sections "# Test triggers" with different wordings."""
+    template = library.template("test-triggers")
+    old = (WITH_TRIGGERS / f"{name}.md").read_text("utf-8")
+    text, replaced = library.appended(old, template)
+    assert replaced
+    assert text == without_test_triggers(old) + "\n" + template.text
+    assert text.count("# Test triggers") == 1
+    # The user's own section behind the old one stays, in front of the template.
+    text, replaced = library.appended(old + "\n# Our rules\n\nShort lines.\n", template)
+    assert replaced and text.count("# Test triggers") == 1
+    assert text.endswith("# Our rules\n\nShort lines.\n\n" + template.text)
+
+
+def test_only_the_template_of_the_triggers_takes_a_section_out() -> None:
+    """Another template goes behind the whole text, also behind test triggers."""
+    old = (WITH_TRIGGERS / "command.md").read_text("utf-8")
+    other = library.template("command-project-rules")
+    assert library.appended(old, other) == (old.rstrip("\n") + "\n\n" + other.text, False)
+    triggers = library.template("test-triggers")
+    assert library.appended("Own.\n", triggers) == ("Own.\n\n" + triggers.text, False)
+    assert library.appended("", triggers) == (triggers.text, False)
+    assert library.appended("# Test triggers\n\n- old\n", triggers) == (triggers.text, True)
+
+
 def test_a_home_directory_is_written_as_a_tilde() -> None:
     me = pwd.getpwuid(__import__("os").getuid())
     host = socket.gethostname()
@@ -88,3 +117,51 @@ def test_a_home_directory_is_written_as_a_tilde() -> None:
     if root not in ("/", "") and me.pw_name != "root":
         assert tilde_path(root + "/x", me.pw_name, host) == "~root/x"
     assert tilde_path("/home/devil/p", "dev", "elsewhere.example") == "/home/devil/p"
+
+
+class CheckerTable:
+    """The part of `calu.db.Db` that `admin.use_template` uses, on a dict."""
+
+    def __init__(self, texts: dict[str, str]) -> None:
+        """Keep the instructions by checker name; a checker's route is its name."""
+        self.texts = texts
+
+    async def one(self, statement: str, params: Any = ()) -> tuple[Any, ...] | None:
+        """Answer the statements on one checker: its instructions, its route, the update."""
+        if statement.startswith("UPDATE checker_types SET instructions"):
+            text, name, _version = params
+            self.texts[name] = text
+            return (2,)
+        name = params[0]
+        if name not in self.texts:
+            return None
+        if statement.startswith("SELECT route"):
+            return (name,)
+        return (self.texts[name], 1, name)
+
+    async def all(self, _statement: str, _params: Any = ()) -> list[tuple[Any, ...]]:
+        """Return the rows of `admin.checkers`."""
+        return [(name, name, "m", 1, 1, 1, True, 2) for name in sorted(self.texts)]
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_the_command_says_that_it_replaced_the_older_section(
+    held: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`calu checker template use test-triggers --checker command --append` on both texts."""
+    old = (WITH_TRIGGERS / "command.md").read_text("utf-8")
+    table = CheckerTable({"command": old if held else without_test_triggers(old)})
+
+    def run(_store: Any, work: Any, _args: Any) -> None:
+        """Run the command's work on the table, as `_admin_command` does on the database."""
+        print(asyncio.run(work(table)))
+
+    monkeypatch.setattr(cli, "_admin_command", run)
+    cli.main(
+        ["checker", "template", "use", "test-triggers", "--checker", "command", "--append"],
+        store_factory=lambda: cast(Any, None),
+    )
+    said = capsys.readouterr().out
+    assert "template test-triggers added to the command checker" in said
+    assert ('took the place of the older section "# Test triggers"' in said) is held
+    assert table.texts["command"].count("# Test triggers") == 1

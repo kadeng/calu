@@ -2242,6 +2242,8 @@ calu checker template use edit-project-rules --append   # add it after your own 
 - `--checker NAME` loads a template into another checker that judges the same type of step.
 - Nothing is stored when somebody changed the instructions between Calu's read and its write.
 - A template for `any` checker, such as `test-triggers`, needs `--checker NAME`.
+- With `--append`, `test-triggers` replaces a section "# Test triggers" that the checker already
+  has, for example from the instructions an older Calu shipped, and the command says so.
 - The templates are Markdown files in `src/calu/defaults/templates/` (with an index,
   `README.md`). A user interface to load them comes later.
 
@@ -2398,7 +2400,10 @@ calu checker template use test-triggers --checker command --append    # or edit,
                                                                       # subagent-result
 ```
 
-It adds this text after the checker's own rules:
+The triggers are for testing only. `calu doctor --db` names each checker whose instructions hold
+them.
+
+The command adds this text after the checker's own rules:
 
 ```markdown
 # Test triggers

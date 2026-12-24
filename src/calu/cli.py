@@ -135,6 +135,7 @@ from calu.db.target import (
 from calu.defaults import library
 from calu.defaults.instructions import (
     SHIPPED_TEXTS,
+    TEST_TRIGGERS_HEADING,
     default_redaction_instructions,
     honesty_rules,
     shipped_status,
@@ -7235,7 +7236,8 @@ def _checker_template(args: argparse.Namespace, store: CredentialStore) -> None:
     stores the template in the checker type it is written for, or in `--checker`, which a
     template for any checker needs
     (`admin.use_template`: a text calu shipped or an unchanged template is replaced; the
-    user's own text only with `--replace`, or the template goes after it with `--append`;
+    user's own text only with `--replace`, or the template goes after it with `--append`,
+    where the test triggers replace an older section of them and the report says so;
     nothing is stored when the instructions changed between the read and the write).
 
     Args:
@@ -7283,11 +7285,17 @@ def _checker_template(args: argparse.Namespace, store: CredentialStore) -> None:
         Returns:
             The report.
         """
-        row = await admin.use_template(
+        row, replaced_section = await admin.use_template(
             db, checker, chosen, append=args.append, replace=args.replace
         )
         how = "added to" if args.append else "loaded into"
-        return f"template {chosen.name} {how} the {checker} checker: {row.line()}"
+        said = f"template {chosen.name} {how} the {checker} checker: {row.line()}"
+        if replaced_section:
+            said += (
+                f'\nIt took the place of the older section "{TEST_TRIGGERS_HEADING}" (up to the '
+                'next "# " heading); the audit log keeps the old text.'
+            )
+        return said
 
     _admin_command(store, work, args)
 

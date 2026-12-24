@@ -37,7 +37,7 @@ from calu.config import (
 )
 from calu.db import Db
 from calu.defaults.instructions import SHIPPED_TEXTS, ShippedStatus, shipped_status
-from calu.defaults.library import Template, matching
+from calu.defaults.library import Template, appended, matching
 from calu.setup import RuleRow as SetupRuleRow
 from calu.setup import parse_rule_file, recommended_rules
 
@@ -1537,10 +1537,11 @@ async def update_instructions(db: Db, name: str) -> CheckerRow:
 
 async def use_template(
     db: Db, name: str, template: Template, append: bool = False, replace: bool = False
-) -> CheckerRow:
+) -> tuple[CheckerRow, bool]:
     """Load a template of instructions into a checker (`calu checker template use`, D250).
 
-        append                     stored text + blank line + template
+        append                     stored text + blank line + template; the template of the
+                                   test triggers replaces their older section (`appended`)
         replace                    template
         neither: stored text is    calu's shipped text (any version), an unchanged
                                    template, or empty   -> template
@@ -1558,7 +1559,8 @@ async def use_template(
         replace: Replace the stored text even when it is the user's own.
 
     Returns:
-        The definition after the change.
+        The definition after the change, and whether `append` took an older section of test
+        triggers out of the stored text.
 
     Raises:
         AdminError: In any of these cases:
@@ -1588,8 +1590,9 @@ async def use_template(
         )
     if template.text.strip() in stored and (append or matching(stored) == template):
         raise AdminError(f"the {name} checker's instructions contain template {template.name!r}")
+    replaced_section = False
     if append:
-        text = stored.rstrip("\n") + "\n\n" + template.text if stored.strip() else template.text
+        text, replaced_section = appended(stored, template)
     else:
         shipped = name in SHIPPED_TEXTS and shipped_status(name, stored).kind != "edited"
         if not (replace or shipped or matching(stored) is not None or not stored.strip()):
@@ -1609,4 +1612,4 @@ async def use_template(
             "nothing was stored. Look at them and run the command again"
         )
     found = [checker for checker in await checkers(db) if checker.name == name]
-    return found[0]
+    return found[0], replaced_section

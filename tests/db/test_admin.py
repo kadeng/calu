@@ -551,7 +551,8 @@ async def test_a_template_is_loaded_into_a_checker_without_losing_own_text(db_ur
     review = library.template("review-findings")
     edit_rules = library.template("edit-project-rules")
     try:
-        row = await admin.use_template(db, "subagent-result", review)
+        row, replaced_section = await admin.use_template(db, "subagent-result", review)
+        assert not replaced_section
         assert await admin.instructions(db, "subagent-result") == review.text
         assert row.version > 1
         with pytest.raises(admin.AdminError, match="contain template"):
