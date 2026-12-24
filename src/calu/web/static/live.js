@@ -422,13 +422,15 @@
       follow.onclick = () => follow_(request.agent_id);
       head.append(" · ", follow);
     }
+    // No checker runs for a question of the agent, nor at the level Unchecked.
+    const checked = !isQuestion && !unchecked;
     if (/^\d+$/.test(String(id))) {
       // The escalation's own page: the recent conversation and each checker's verdict.
       const why = document.createElement("a");
       why.href = `/escalations/${id}`;
       why.target = "_blank";
       why.rel = "noopener";
-      why.textContent = "what the checker saw";
+      why.textContent = checked ? "what the checker saw" : "the step and what led to it";
       head.append(" · ", why);
     }
     card.appendChild(head);
@@ -439,7 +441,7 @@
       const raw = document.createElement("details");
       const label = document.createElement("summary");
       label.className = "muted";
-      label.textContent = "the call as the checker saw it";
+      label.textContent = "the call in full";
       const rendered = document.createElement("pre");
       rendered.textContent = visible(request.rendered || "");
       raw.append(label, rendered);
@@ -1096,11 +1098,12 @@
       attached = true;
       say("attached");
       for (const info of data.snapshot.agents || []) { agents.set(info.agent_id, info); numberOf(info.agent_id); }
-      for (const request of data.snapshot.escalations || []) addEscalation(request);
-      onState(data.snapshot.state);
       honesty = data.snapshot.honesty;
       ownApproval = data.snapshot.capabilities?.own_approval !== false;
+      // Before the cards, which say whether a checker saw the step.
       renderSupervision(data.snapshot.auto_escalate);
+      for (const request of data.snapshot.escalations || []) addEscalation(request);
+      onState(data.snapshot.state);
       renderChoices(data.snapshot.capabilities, data.snapshot.model);
       renderPermission(data.snapshot.permission_mode, null);
       limits = data.snapshot.rate_limits || [];

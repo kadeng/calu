@@ -7,6 +7,7 @@ browser, but no database and no session.
 
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -315,6 +316,91 @@ async def test_the_live_view_says_that_nothing_is_enforced_without_checkers(
     live.event("check.result", route="command", decision="PASS", step_summary="listed files")
     await page.wait_for_function("document.querySelectorAll('#stream .check').length === 5")
     assert "command checker: listed files" in await page.inner_text("#stream")
+
+
+QUESTION = {"question": "Which greeting?", "header": "Greeting", "options": [{"label": "Hi"}]}
+
+
+@pytest.mark.parametrize(
+    ("unchecked", "questions", "link", "calls"),
+    [
+        (True, [QUESTION], "the step and what led to it", ["the call in full"]),
+        (False, [QUESTION], "the step and what led to it", ["the call in full"]),
+        (True, [], "the step and what led to it", []),
+        (False, [], "what the checker saw", []),
+    ],
+    ids=["question-unchecked", "question", "rule-unchecked", "checked"],
+)
+async def test_a_card_names_a_checker_only_if_one_saw_the_step(
+    page: Any,
+    base: str,
+    live: Live,
+    unchecked: bool,
+    questions: list[dict[str, Any]],
+    link: str,
+    calls: list[str],
+) -> None:
+    """A question's card at the level Unchecked said "what the checker saw". Both the cards of
+    the first snapshot and those that arrive later are looked at."""
+    request = {"tool_name": "Bash", "reason": "r", "rendered": "R", "questions": questions}
+    live.snapshot |= {
+        "state": "escalated",
+        "auto_escalate": {"unchecked": unchecked},
+        "escalations": [{**request, "escalation_id": "7", "tool_use_id": "t7"}],
+    }
+    await attached(page, base)
+    live.event("escalation.request", **request, escalation_id="8", tool_use_id="t8")
+    await page.wait_for_selector("[data-escalation='8']")
+    for number in ("7", "8"):
+        card = page.locator(f"[data-escalation='{number}']")
+        assert await card.locator("a").all_text_contents() == [link]
+        assert await card.locator("summary").all_text_contents() == calls
+
+
+@pytest.mark.parametrize("judged", [True, False])
+async def test_the_page_of_an_escalation_names_a_checker_only_if_one_ran(
+    page: Any, base: str, monkeypatch: pytest.MonkeyPatch, judged: bool
+) -> None:
+    """The link of a question's card leads to this page."""
+    row = herd.EscalationRow(
+        id=7,
+        session_id=SESSION,
+        state="open",
+        reason="The agent asks.",
+        created_at=datetime(2026, 12, 24, tzinfo=UTC),
+        rendered="R",
+        hostname="box",
+        directory="/w",
+    )
+    run = SimpleNamespace(
+        checker_name="command", checker_version=1, model="m", decision="ESCALATE", reason="r"
+    )
+
+    async def escalation(_db: Any, _number: int) -> herd.EscalationRow:
+        """The one escalation."""
+        return row
+
+    async def context(_db: Any, _number: int) -> dict[str, Any]:
+        """What was stored with it."""
+        return {"recent": "User: hello"}
+
+    async def runs(_db: Any, _number: int) -> list[Any]:
+        """The checkers that judged the step."""
+        return [run] if judged else []
+
+    monkeypatch.setattr(herd, "escalation", escalation)
+    monkeypatch.setattr(herd, "escalation_context", context)
+    monkeypatch.setattr(herd, "escalation_runs", runs)
+    await page.goto(f"{base}/escalations/7")
+    assert await page.locator("h2").all_text_contents() == (
+        [
+            "What the checkers decided",
+            "The step, as the checker saw it",
+            "The conversation the checker had",
+        ]
+        if judged
+        else ["The step", "The conversation before it"]
+    )
 
 
 async def test_the_live_view_of_claude_code_names_its_own_decision(
