@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   STARTING_CARD,
   STOPPED_CARD,
+  answersRequests,
   buildFileIndex,
   checkImage,
   decisionKind,
@@ -270,6 +271,20 @@ describe('setup cards', () => {
     ]);
   });
 
+  it('locks what needs an answer as soon as the session has stopped', () => {
+    const state = (name: string): ViewEvent => ({ method: 'session.state', params: { state: name } });
+    const link = (status: string): ViewEvent => ({ method: 'ui.link', params: { state: status, message: '' } });
+    for (const name of ['starting', 'idle', 'running', 'escalated']) expect(answersRequests(stateOf(running, attached, state(name))), name).toBe(true);
+    // A connection that is tried again carries the request later; one of a stopped session never does.
+    expect(answersRequests(stateOf(running, attached, state('idle'), link('reconnecting')))).toBe(true);
+    for (const name of ['stopped', 'failed']) {
+      expect(answersRequests(stateOf(running, attached, state(name))), name).toBe(false);
+      expect(answersRequests(stateOf(running, attached, state(name), link('reconnecting'))), name).toBe(false);
+      expect(answersRequests(stateOf(running, attached, state(name), link('reconnecting'), link('lost'))), name).toBe(false);
+    }
+    expect(answersRequests(stateOf(running))).toBe(false);
+  });
+
   it('leaves the stopped session out while a new one is on its way, and once one runs', () => {
     const stopped: ViewEvent = { method: 'session.state', params: { state: 'stopped' } };
     const asked = stateOf(running, attached, stopped, { method: 'ui.starting', params: { title: 'Resuming the conversation', slow: false } });
@@ -320,7 +335,15 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
 });
 
 describe.skipIf(!BROWSER)('the header of a stopped session', () => {
-  it('still says how honesty stood, and offers no change', { timeout: PAGE_TIMEOUT }, async () => {
+  // The bridge tries to reconnect for some seconds before it gives the link up.
+  const reconnecting: ViewEvent = { method: 'ui.link', params: { state: 'reconnecting', message: 'gone' } };
+  const lost: ViewEvent = { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } };
+  const moments: [string, ViewEvent[]][] = [
+    ['at once', []],
+    ['while the bridge reconnects', [reconnecting]],
+    ['after the link was given up', [reconnecting, lost]],
+  ];
+  it.each(moments)('still says how honesty stood, and offers no change, %s', { timeout: PAGE_TIMEOUT }, async (_when, links) => {
     const snapshot = { state: 'stopped', workspace: '/w', claude_session_id: 'c1', model: 'opus', honesty: { mode: 'enforce', unreviewed_count: 3, baseline: 'abc' } };
     const seen = await inPage(
       `await import('./webview/main');
@@ -335,7 +358,7 @@ describe.skipIf(!BROWSER)('the header of a stopped session', () => {
         running,
         { method: 'ui.attached', params: { session_id: 's1', snapshot, events: [] } },
         { method: 'ui.checkHumanEdits', params: { value: true } },
-        { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } },
+        ...links,
       ),
     );
     expect(seen).toEqual(['Honesty: 3 unreviewed', 'opus', true, []]);

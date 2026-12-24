@@ -497,6 +497,7 @@ describe.skipIf(!BROWSER)('the keyboard focus on an escalation card', () => {
   const waiting = applyEvents(
     { ...initialViewState(), bridge: { ...initialViewState().bridge, status: 'running' }, link: { ...initialViewState().link, status: 'attached' } },
     [
+      ev('session.state', { state: 'escalated' }),
       ev('agents.update', { agents: [{ agent_id: 'A1', description: 'worker', background: true, status: 'running' }] }),
       ev('assistant.text', { agent_id: null, text: 'Started.' }),
       ...['first', 'second', 'third'].map((id) => request(id, { agent_id: 'A1' })),

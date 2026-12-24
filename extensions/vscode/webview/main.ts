@@ -26,6 +26,7 @@
 
 import { ACTIVITY_VERBS, FRAME_MS, activityLine, sessionPhase, waitingSince } from '../src/shared/activity';
 import {
+  answersRequests,
   buildFileIndex,
   checkImage,
   closableKeys,
@@ -523,7 +524,7 @@ function buildSelect(name: string, testid: string, label: string, options: reado
  * @returns The elements of the row.
  */
 function buildQuickRow(): HTMLElement[] {
-  const attached = isAttached(view);
+  const attached = answersRequests(view);
   const checkers = actionButton('', 'post', { class: 'quiet-button', 'data-type': 'editChecker', title: "Edit a checker's instructions" });
   checkers.append(icon('checklist'), el('span', '', 'Checkers'));
   const context = actionButton('', 'post', { class: 'quiet-button', 'data-type': 'showContext', title: 'Show the conversation as the checkers see it' });
@@ -649,7 +650,7 @@ function permissionSelect(attached: boolean): HTMLSelectElement {
 function buildHonestyMenu(): HTMLElement {
   const h = view.honesty;
   const mode = h?.mode && (HONESTY_MODES as readonly string[]).includes(h.mode) ? h.mode : 'off';
-  const attached = isAttached(view);
+  const attached = answersRequests(view);
   const menu = el('div', 'menu honesty-menu', undefined, { role: 'menu', 'aria-label': 'Code honesty' });
   menu.append(el('div', 'menu-heading', 'Code honesty mode', { role: 'presentation' }));
   const texts: Record<HonestyMode, string> = {

@@ -879,6 +879,18 @@ export function stoppedMessage(state: ViewState): string {
 }
 
 /**
+ * Tell whether the session in view answers requests: the header's selectors and the honesty
+ * menu are usable only then. After a session said that it stopped, its link counts as attached
+ * for some seconds more, while the bridge tries to reconnect.
+ *
+ * @param state The view state.
+ * @returns True if a session is attached that did not stop.
+ */
+export function answersRequests(state: ViewState): boolean {
+  return isAttached(state) && stoppedMessage(state) === '';
+}
+
+/**
  * Build the card of a session in view that ended.
  *
  * @param message `stoppedMessage` (not "").
