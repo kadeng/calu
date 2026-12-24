@@ -521,6 +521,28 @@ async def test_a_large_paste_is_one_marker_and_is_sent_in_full() -> None:
         assert run.session.sent("chat.send")[0]["text"] == f"log: {pasted}"
 
 
+@pytest.mark.parametrize(
+    ("pasted", "shown"),
+    [
+        ("line\n" * 40, "[pasted 40 lines #1]"),
+        ("line\r" * 40, "[pasted 40 lines #1]"),
+        # An empty line at the end is a line of its own; its own end adds none.
+        ("line\n" * 40 + "\n", "[pasted 41 lines #1]"),
+        ("line\n" * 5, "line\n" * 5),
+        ("line\n" * 5 + "line", "[pasted 6 lines #1]"),
+        ("x" * 1300 + "\n", "[pasted 1 line #1]"),
+    ],
+    ids=["final-newline", "final-return", "empty-last-line", "five-lines", "six-lines", "one-long"],
+)
+async def test_the_final_line_end_of_a_paste_is_no_line_of_its_own(pasted: str, shown: str) -> None:
+    """`tmux paste-buffer -p` of a file with 40 lines showed "[pasted 41 lines]"."""
+    async with running() as run:
+        run.app.post_message(events.Paste(pasted))
+        await run.pilot.pause()
+        assert run.composer == shown
+        assert run.app.composer.value == pasted.replace("\r", "\n")
+
+
 @pytest.mark.parametrize("ending", ["\r", "\r\n"])
 async def test_a_paste_with_carriage_returns_has_lines_and_is_sent_with_newlines(
     ending: str,
@@ -548,7 +570,7 @@ async def test_a_paste_marker_can_be_expanded_and_a_small_paste_is_plain_text() 
         run.app.composer.set_text("")
         run.app.post_message(events.Paste("x\n" * 9))
         await run.pilot.pause()
-        assert run.composer == "[pasted 10 lines #1]"
+        assert run.composer == "[pasted 9 lines #1]"
         await run.press("alt+e")
         assert run.composer == "x\n" * 9
 
