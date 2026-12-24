@@ -194,6 +194,22 @@ class ContextBuilder:
         """
         self._ensure_turn().steps.append(record)
 
+    def answered(self, tool_use_id: str, outcome: str, note: str = "") -> None:
+        """Note on a step of the running turn how the user decided about it.
+
+        Does nothing without a running turn or without a step of that id.
+
+        Args:
+            tool_use_id: The call's id.
+            outcome: "allowed" or "denied".
+            note: The user input that holds the user's note with the decision, word for word as
+                `user_input` recorded it; "" for none.
+        """
+        for record in reversed(self.current.steps if self.current and tool_use_id else []):
+            if record.tool_use_id == tool_use_id:
+                record.answered, record.user_note = outcome, note
+                return
+
     def end_turn(self, answer: str) -> TurnRecord | None:
         """Close the running turn with Claude's `answer` and add it to the unfolded turns.
 

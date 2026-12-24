@@ -32,8 +32,16 @@ class StepRecord(BaseModel):
     """One tool call of a turn. `summary` is the checker's step summary, or a short label."""
 
     tool_name: str
+    tool_use_id: str = ""
+    """The call's id; "" if it had none or the record was read from the database."""
     agent_id: str | None = None
     decision: str | None = None
+    answered: str = ""
+    """"allowed" or "denied" once the user decided about a step that waited for them."""
+    user_note: str = ""
+    """The entry of `TurnRecord.user_inputs` that holds the user's note with that decision.
+    `render` shows it after this step and not with the turn's request: a checker that read "no
+    resets here" before all steps took what Claude had done until then for a way around it."""
     summary: str
     comment: str = ""
     """The checker's comment to Claude on this step, if one was sent."""
@@ -123,8 +131,10 @@ class TurnRecord(BaseModel):
             The pieces, in order.
         """
         blocks = [f"## Turn {self.index}"]
+        placed = {step.user_note for step in self.steps if step.user_note}
         for text in self.user_inputs:
-            blocks.append("**User:**\n\n" + _indent(text))
+            if text not in placed:
+                blocks.append("**User:**\n\n" + _indent(text))
         parts: list[str] = []
         if self.steps:
             parts.append("\n\n".join([*blocks, "**Steps:**\n\n"]))
@@ -136,6 +146,8 @@ class TurnRecord(BaseModel):
                     label = "Claude's words, not narrated" if s.verbatim else "Narration"
                     lines.append(f"- **{label}{who}:** {narration}")
                 decision = f", {safe_name(s.decision)}" if s.decision else ""
+                if s.answered:
+                    decision += f", {safe_name(s.answered)} by the user"
                 comment = (
                     f" (**checker comment sent:** {inline(s.comment, MAX_COMMENT_CHARS)})"
                     if s.comment
@@ -145,6 +157,8 @@ class TurnRecord(BaseModel):
                     comment += f" (**Claude was told:** {inline(s.told, MAX_COMMENT_CHARS)})"
                 summary = inline(s.summary, MAX_SUMMARY_CHARS)
                 lines.append(f"- [{safe_name(s.tool_name)}{decision}]{who} {summary}{comment}")
+                if s.user_note:
+                    lines.append("\n**User:**\n\n" + _indent(s.user_note) + "\n")
                 parts.append(("\n" if i else "") + "\n".join(lines))
         else:
             parts.append("\n\n".join(blocks))

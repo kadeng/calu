@@ -1146,6 +1146,17 @@ async def test_the_note_of_a_human_decision_is_user_input_for_the_checkers(tmp_p
         await rec.wait_for(TurnResult)
         await session.stop()
     (recorded,) = session.context.turns
+    assert [step.answered for step in recorded.steps] == ["denied", "allowed", "allowed"]
+    # A note stands where it was written: after the step it is about, before the next one.
+    request, *shown = recorded.render().split("- [Bash, ESCALATE, ")
+    assert "    go" in request and "waited for approval" not in request
+    assert [text.partition(" by the user]")[0] for text in shown] == [
+        "denied",
+        "allowed",
+        "allowed",
+    ]
+    assert ["write it to ./env.sh" in text for text in shown] == [True, False, False]
+    assert ["ok, once" in text for text in shown] == [False, False, True]
     assert recorded.user_inputs == [
         "go",
         "[The user denied a Bash step of this turn that waited for approval, and wrote this "

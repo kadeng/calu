@@ -98,11 +98,11 @@ CHECKER_COMMENT_ABOUT = " on your edit of {place}"
 
 
 DECISION_NOTE_TEMPLATE = (
-    "[The user {decision} a {tool} step of this turn that waited for approval, and wrote this "
+    "[The user {decision} a {tool} step{who} of this turn that waited for approval, and wrote this "
     "note to Claude]\n{note}"
 )
 """How the note a human wrote with a decision about an escalation is recorded as user input
-in the checkers' context. `decision` is "allowed" or "denied"."""
+in the checkers' context. `decision` is "allowed" or "denied", `who` names a subagent."""
 
 
 SENT_BACK_LABEL = "Commit_certified"
@@ -1238,6 +1238,7 @@ async def _record_check(
         summary = CHECKED_AGAIN_SUMMARY.format(where=again, summary=summary)
     record = StepRecord(
         tool_name=step.tool_name,
+        tool_use_id=step.tool_use_id or "",
         agent_id=step.agent_id,
         decision=result.decision.value,
         summary=summary,
@@ -1482,6 +1483,8 @@ async def _ask(session: Session, step: Step) -> Asked:
         # A human has seen the jump and decided: that answers the alarm. A jump that was
         # detected since then has another reason and stays.
         session._run_state.clock_alarm = None
+    if asked.outcome in ("allowed", "denied"):
+        session.context.answered(step.tool_use_id or "", asked.outcome)
     note = asked.answer.note.strip()
     if asked.outcome == "cancelled" and note == honesty_gate.CERTIFIED_RETRY:
         tool = safe_name(step.tool_name)
@@ -1501,11 +1504,12 @@ async def _ask(session: Session, step: Step) -> Asked:
         # The note is the user's own text, and Claude acts on it ("not there, write it to
         # X instead"). Without it the checkers see Claude follow an instruction nobody
         # gave and refuse the step the user just asked for.
-        session.context.user_input(
-            DECISION_NOTE_TEMPLATE.format(
-                decision=asked.outcome, tool=safe_name(step.tool_name), note=note
-            )
+        who = f" of the subagent {safe_name(step.agent_id)}" if step.agent_id else ""
+        text = DECISION_NOTE_TEMPLATE.format(
+            decision=asked.outcome, tool=safe_name(step.tool_name), who=who, note=note
         )
+        session.context.user_input(text)
+        session.context.answered(step.tool_use_id or "", asked.outcome, text)
     if asked.outcome == "answered" and asked.answer.answer.strip():
         # The same holds for the answer to a question: Claude acts on it next. The
         # question goes with it, because an answer alone ("Spaces") means nothing in the
