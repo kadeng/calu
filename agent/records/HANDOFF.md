@@ -33,14 +33,12 @@ The owner asked for a stable calu before new features. Six testers looked off th
 tried with real agents (`test-plan.md`, section BN). `origin/main` is at `0b9d19cc`; everything after
 it is on local `main` and waits for the owner's go to push.
 
-1. A helper fixes the odd paths around a stopped session in the chat (a reload starts a session, the first
-   click on "New session", the header, stale entries). Merge it, then look at it in the desktop
-   `calu-stab-1`.
-2. Before a push: all layers of tests once more, the leak checks, then CI.
+1. The last look at the chat's odd paths around a stopped session runs in the desktop `calu-stab-1`; its report
+   says what is left. All layers of tests passed on this state, and the leak checks are clean.
+2. After the owner's go: push, then look at CI.
 3. An installed calu then needs `calu upgrade`, `calu setup` (migrations 0017 to 0020, and the new checker
    texts) and the new VSCode extension.
-4. After the work: remove the Antigravity login and its copies from `calu-stab-6`, run
-   `setup-real.sh --remove-key` there, and stop the `calu-stab-*` desktops.
+4. Stop `calu-stab-1` when its report is in. `calu-stab-6` is stopped; its key and logins are removed.
 5. The benchmark of whole sessions (four tasks in a clone of calu, honesty on and off) was run with a script
    that is not in the repository yet; it belongs into `scripts/manual/`.
 

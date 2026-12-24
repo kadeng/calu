@@ -3628,4 +3628,5 @@ honesty work across a restart (still there), three subagents at once, a pause, a
 task in a clone of click (a parameter, its docstring, two tests, a commit on a branch; 120 to 128 s). In the task the first
 commit was refused each time, because it came in one line with `git add`.
 
-Automated tests of this state: 6203 unit, 400 database, 79 browser, 27 root, 727 of the VSCode extension.
+Automated tests of the last state: 6206 unit, 401 database, 85 browser, 738 of the VSCode extension and its 10 in a real
+VSCode, and 27 root tests.
