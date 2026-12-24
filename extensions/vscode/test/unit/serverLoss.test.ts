@@ -118,7 +118,9 @@ describe('the chat after the server stopped', () => {
     expect(linkBanner(cut)).toBe('Reconnecting to the session… — no reason given');
     expect(statusBarEntry(cut).text).toBe('$(shield) calu: reconnecting');
     const shut = stateOf(running, attached, { method: 'session.state', params: { state: 'stopped' } }, reconnecting);
-    expect(linkBanner(shut)).toBe('The session has ended.');
+    // Its card says so already (the next `describe`): no banner that comes and goes above it.
+    expect(linkBanner(shut)).toBeUndefined();
+    expect(setupCards(shut).map((c) => c.id)).toEqual(['session-stopped']);
     expect(statusBarEntry(shut).text).toBe('$(shield) calu: session ended');
     expect(linkBanner(stateOf(running, attached))).toBeUndefined();
   });

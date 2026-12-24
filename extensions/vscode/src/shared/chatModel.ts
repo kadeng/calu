@@ -1328,12 +1328,13 @@ function reconnectsToEnded(state: ViewState): boolean {
  * Word the banner of a link that reconnects.
  *
  * @param state The view state.
- * @returns "The session has ended." if the session said so before the connection closed, else
- *   that calu reconnects, with the bridge's reason; `undefined` while nothing reconnects.
+ * @returns That calu reconnects, with the bridge's reason; `undefined` while nothing reconnects.
+ *   Also `undefined` if the session said before that it ended: its card (`stoppedCard`) says so,
+ *   and a banner above the card would move the card's buttons when the bridge gives up.
  */
 export function linkBanner(state: ViewState): string | undefined {
   if (state.bridge.status !== 'running' || state.link.status !== 'reconnecting') return undefined;
-  if (reconnectsToEnded(state)) return 'The session has ended.';
+  if (reconnectsToEnded(state)) return undefined;
   return `Reconnecting to the session…${state.link.message ? ` — ${state.link.message}` : ''}`;
 }
 

@@ -1,4 +1,5 @@
 // Pure helpers of the chat webview: texts, session dropdown, tabs, setup cards, usage, links, images.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   STARTING_CARD,
@@ -313,6 +314,41 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
       [[{ type: 'startConversation' }], '', expect.any(String)],
       { type: 'startConversation' },
     ]);
+  });
+});
+
+describe.skipIf(!BROWSER)('the card of a stopped session', () => {
+  it('keeps its buttons where they are while the bridge reconnects and gives up', { timeout: PAGE_TIMEOUT }, async () => {
+    const help = { command: 'calu serve', tool: 'plain', detach: '', note: 'n' };
+    const seen = await inPage(
+      `document.head.append(Object.assign(document.createElement('style'), { textContent: input.css }));
+      await import('./webview/main');
+      send({ type: 'reset', state: input.start });
+      await frame();
+      const button = () => [...document.querySelectorAll('.setup-actions button')].find((b) => b.textContent === 'New session');
+      const first = button();
+      const top = first.getBoundingClientRect().top;
+      const out = [];
+      for (const event of input.then) {
+        send({ type: 'event', event });
+        await frame();
+        out.push([button() === first, button().getBoundingClientRect().top - top, document.querySelectorAll('.banner').length]);
+      }
+      return out;`,
+      {
+        css: readFileSync('media/chat.css', 'utf8'),
+        start: stateOf(running, attached, { method: 'session.state', params: { state: 'stopped' } }),
+        then: [
+          { method: 'ui.link', params: { state: 'reconnecting', message: 'gone' } },
+          { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } },
+          // What the host sends after the loss: the hints, the server command, the session list.
+          { method: 'ui.hints', params: { hints: [{ id: 'no-session', level: 'info', message: 'No session is attached.', action: 'newSession', actionLabel: 'New session' }] } },
+          { method: 'ui.serverHelp', params: help },
+          { method: 'ui.sessions', params: { running: [{ id: 's9', directory: '/w', here: true }] } },
+        ],
+      },
+    );
+    expect(seen).toEqual(Array.from({ length: 5 }, () => [true, 0, 0]));
   });
 });
 

@@ -1261,7 +1261,10 @@ function renderSetup(): boolean {
   const empty = (own(view.items, MAIN) ?? []).length === 0 && view.agents.length === 0;
   const full = empty && cards.some((c) => !c.compact);
   setupSlot.className = `setup-slot${full ? ' full' : ''}`;
-  setSection(setupSlot, JSON.stringify([cards, view.serverHelp, cards.some((c) => c.sessionList) ? view.sessions.list : 0, full]), () => [
+  // Only what a card shows counts: a rebuild between the press and the release of the mouse
+  // button loses the click.
+  const shows = [cards, cards.some((c) => c.serverHelp) ? view.serverHelp : 0, cards.some((c) => c.sessionList) ? view.sessions.list : 0, full];
+  setSection(setupSlot, JSON.stringify(shows), () => [
     ...(full ? [logo()] : []),
     ...cards.map(buildSetupCard),
   ]);
