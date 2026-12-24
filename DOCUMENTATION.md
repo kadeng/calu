@@ -4068,9 +4068,10 @@ calu start ~/src/other --no-attach                  # another directory; attach 
   resume, a fork, or `/start` in a client of a stopped session. The stopped session's clients
   get a warning. It names the new session and the `/start` line that takes the conversation
   up again. In VSCode and the web interface's chat pane, `/start` and the button "Resume the
-  conversation" of a stopped session resume it in a new session in the folder. Either way, the session that took over stops. calu never
-  resumes a stopped session by itself. An editor that reattaches by itself, for example
-  after a reload, attaches to the session that runs in its folder instead. Choosing the
+  conversation" of a stopped session resume it in a new session in the folder. Either way, the session that took over stops. The
+  server never resumes a stopped session by itself. An editor that reattaches by itself, for
+  example after a reload, attaches to the session that runs in its folder. If none runs there,
+  it resumes the session that it showed (see "Remembered sessions"). Choosing the
   stopped session in the editor resumes it. `calu attach` in the directory takes the session
   that runs there, too. The rule counts the calu sessions of this server only. A subagent's
   worktree is another directory. Other servers, other hosts and plain Claude Code are not affected.
