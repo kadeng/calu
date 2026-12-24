@@ -23,7 +23,7 @@ own based on [Pydantic AI](https://pydantic.dev/docs/ai/harness/).
 - **Stay in the loop.** Designed to keep you in the loop, not just waiting.
   Pause agents mid-run without killing them, follow edits in spectator mode, ask read-only
   questions about selected code, or drop inline review comments straight into the agent's stream.
-- **Review Separation** Optionally Keep track of human edits and messages in summarized
+- **Review Separation** Optionally keep track of human edits and messages in summarized
   agent chat session logs, which allows to review which human requirements went in separately
   from the bulk of text that an agent might produce.
 - **Highly configurable** Most checks are optional and can be given instructions, code
