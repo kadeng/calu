@@ -84,6 +84,8 @@ interface Script {
   agent?: number;
   /** The conversation whose Fork button is used in the session picker; without it the pick is cancelled. */
   forkOf?: string;
+  /** The session to choose in the session picker. */
+  attachTo?: string;
   asked: string[];
 }
 
@@ -124,7 +126,7 @@ function fakeUi(script: Script): HostUi & SessionsUi {
     handle: async () => undefined,
     error: () => undefined,
     info: () => undefined,
-    pickSession: async () => (script.forkOf ? { choice: { kind: 'stored', claudeSessionId: script.forkOf }, fork: true } : undefined),
+    pickSession: async () => (script.attachTo ? { choice: { kind: 'attach', sessionId: script.attachTo }, fork: false } : script.forkOf ? { choice: { kind: 'stored', claudeSessionId: script.forkOf }, fork: true } : undefined),
     pickAgent: async (agents) => {
       script.asked.push(...agents.map((a) => `${a.name} · ${a.model}`));
       return agents[script.agent ?? agents.length];
@@ -771,18 +773,22 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  const serverGone = 'calu: the calu server stopped; the session ended with it.';
   it.each([
-    ['a server runs', 1, ['session-stopped'], []],
-    ['the server cannot be asked', undefined, ['session-stopped'], []],
-    ['no server runs', 0, ['session-stopped', 'server-stopped'], ['calu: the calu server stopped; the session ended with it.']],
-  ])('a stopped session keeps its card after its connection is lost, and it resumes: %s', async (_when, servers, cards, asked) => {
+    ['it said so, a server runs', true, 1, ['session-stopped'], []],
+    ['it said so, the server cannot be asked', true, undefined, ['session-stopped'], []],
+    ['it said so, no server runs', true, 0, ['session-stopped', 'server-stopped'], [serverGone]],
+    ['it was killed, a server runs', false, 1, ['session-stopped'], []],
+    ['it was killed, the server cannot be asked', false, undefined, ['session-stopped', 'server-stopped'], [serverGone]],
+    ['it was killed with its server', false, 0, ['session-stopped', 'server-stopped'], [serverGone]],
+  ])('an ended session keeps its card after its connection is lost, and it resumes: %s', async (_when, said, servers, cards, asked) => {
     const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
     const { bridge, view, host, script } = await started({
       'ide.attach': () => attach,
       'ide.start': () => ({ ...attach, session_id: 's2' }),
       'ide.status': () => ({ findings: [], database: { reachable: true }, server: { sessions_running: 0, servers_running: servers }, locked: false }),
     });
-    bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
+    if (said) bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
     bridge.notify('ide.link', { state: 'reconnecting', message: 'no reason given' });
     bridge.notify('ide.link', { state: 'lost', message: 'gone', cause: 'unreachable' });
     await new Promise((r) => setTimeout(r, 20));
@@ -793,6 +799,62 @@ describe('ChatHost', () => {
     expect(host.sessions.attachedId).toBe('s2');
     expect(stoppedMessage(view.state)).toBe('');
     host.dispose();
+  });
+
+  describe('a chosen session whose process is gone', () => {
+    const row = (id: string, conversation: string | null, stale = true) => ({ id, name: '', directory: `/w/${id}`, state: 'idle', claude_session_id: conversation, open_escalations: 0, started_at: '', stale, here: true });
+    const attached = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const list = [row('s1', 'C1', false), row('same', 'C1'), row('none', null), row('other', 'C5'), row('late', 'C6', false)];
+    /** Attached to s1; an attach by another id gives the session that continues that conversation. */
+    const start = (script: Partial<Script> = {}) =>
+      started({ 'ide.attach': (p) => (p.session === null || p.session === 's1' ? attached : { ...attached, session_id: 's7' }), 'ide.sessions': () => ({ running: list }) }, script);
+    const notices = (view: FakeView): string[] => (view.state.items.main ?? []).flatMap((i) => (i.kind === 'notice' ? [i.text] : []));
+
+    it.each([
+      ['same', 'The session same (same) seems to be gone: its process no longer reports to calu. The session in this chat continues its conversation.'],
+      ['none', 'The session none (none) seems to be gone: its process no longer reports to calu. It has no conversation to resume.'],
+    ])('says why nothing happens (%s)', async (id, text) => {
+      const { bridge, view, host, script } = await start();
+      const before = bridge.requests.length;
+      await host.handle({ type: 'switchSession', sessionId: id });
+      expect(notices(view)).toEqual([text]);
+      expect(script.asked).toEqual([]);
+      expect(bridge.requests.slice(before)).toEqual([]);
+      host.dispose();
+    });
+
+    it('offers to resume its conversation, from the list and from the picker', async () => {
+      const no = await start({ confirm: false });
+      await no.host.handle({ type: 'switchSession', sessionId: 'other' });
+      expect(no.script.asked).toEqual(['calu: resume the conversation of other (other)?']);
+      expect(no.host.sessions.attachedId).toBe('s1');
+      no.host.dispose();
+      const yes = await start({ attachTo: 'other' });
+      await yes.host.sessions.pick();
+      expect(yes.script.asked).toEqual(['calu: resume the conversation of other (other)?']);
+      expect(yes.bridge.last('ide.attach')).toEqual({ session: 'other', after_seq: 0 });
+      expect(yes.host.sessions.attachedId).toBe('s7');
+      expect(notices(yes.view)).toEqual(['The session other (other) no longer runs. The session in this chat continues its conversation.']);
+      yes.host.dispose();
+    });
+
+    it('offers it too once the session in this chat, which ran that conversation, stopped', async () => {
+      const { bridge, host, script } = await start({ confirm: false });
+      bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
+      await host.handle({ type: 'switchSession', sessionId: 'same' });
+      expect(script.asked).toEqual(['calu: resume the conversation of same (same)?']);
+      host.dispose();
+    });
+
+    it('says so as well if the list did not know yet that it is gone, and nothing for one that runs', async () => {
+      const { view, host, script } = await start();
+      await host.handle({ type: 'switchSession', sessionId: 'late' });
+      expect(notices(view)).toEqual(['The session late (late) no longer runs. The session in this chat continues its conversation.']);
+      await host.handle({ type: 'switchSession', sessionId: 's1' });
+      expect(notices(view)).toEqual([]);
+      expect(script.asked).toEqual([]);
+      host.dispose();
+    });
   });
 
   it("names a fork made with the picker's Fork button, and cuts it before the turn that was typed", async () => {

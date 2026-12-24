@@ -173,6 +173,8 @@ export class Sessions {
    *   start finds it; called whenever `lastAttachedId` changes.
    * @param busy Shows the slow actions in the chat (`ui.busy` "list" and "attach"); default: a
    *   tracker of its own on `dispatch`.
+   * @param open Attaches to a session that the user chose in the picker (`ChatHost.openSession`,
+   *   which also speaks for a session that no longer runs); default: `attach`.
    */
   constructor(
     protected readonly bridge: BridgeCore,
@@ -183,6 +185,7 @@ export class Sessions {
     private readonly sessionName: (sessionId: string) => string | undefined = () => undefined,
     private readonly remember: (sessionId: string | null) => void = () => undefined,
     private readonly busy: BusyTracker = new BusyTracker(dispatch),
+    private readonly open: (sessionId: string) => Promise<unknown> = (id) => this.attach(id),
   ) {}
 
   /**
@@ -227,7 +230,7 @@ export class Sessions {
     const chosen = await this.ui.pickSession(buildSessionPicks(sessions, this.attachedId));
     if (!chosen) return;
     if (chosen.choice.kind === 'new') await this.newSession();
-    else if (chosen.choice.kind === 'attach') await this.attach(chosen.choice.sessionId);
+    else if (chosen.choice.kind === 'attach') await this.open(chosen.choice.sessionId);
     else if (chosen.fork) await this.fork(chosen.choice.claudeSessionId);
     else await this.resumeConversation(chosen.choice.claudeSessionId);
   }

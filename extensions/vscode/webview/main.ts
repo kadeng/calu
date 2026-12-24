@@ -665,7 +665,7 @@ function buildHonestyMenu(): HTMLElement {
   }
   menu.append(buildJudgingEntries(attached, mode === 'off'));
   const stored = honestyStoredNote(h, view.honestyStored, view.conversation);
-  menu.append(buildCheckHumanEditsEntry(mode === 'off'));
+  menu.append(buildCheckHumanEditsEntry(attached, mode === 'off'));
   menu.append(
     el(
       'div',
@@ -784,12 +784,14 @@ function buildJudgingEntries(attached: boolean, modeOff: boolean): HTMLElement {
 
 /**
  * Build the checkbox "Check my own saves" of the honesty menu (`honesty.check_human_edits`).
- * It is disabled while the honesty mode is "off", because the setting has no effect then.
+ * It is disabled without an attached session, whose project it is stored for, and while the
+ * honesty mode is "off", because the setting has no effect then.
  *
+ * @param attached True if a session is attached.
  * @param modeOff True if the honesty mode is "off".
  * @returns A `menuitemcheckbox` button with a second line that explains it.
  */
-function buildCheckHumanEditsEntry(modeOff: boolean): HTMLElement {
+function buildCheckHumanEditsEntry(attached: boolean, modeOff: boolean): HTMLElement {
   const on = view.checkHumanEdits === true;
   const what = `Each save in this editor is checked for honesty, like an edit of ${view.session.agent.name}'s. Costs one checker call per save.`;
   const button = actionButton('', 'checkHumanEdits', {
@@ -808,7 +810,7 @@ function buildCheckHumanEditsEntry(modeOff: boolean): HTMLElement {
       modeOff ? 'Needs an honesty mode other than "Off".' : what,
     ),
   );
-  button.disabled = modeOff;
+  button.disabled = !attached || modeOff;
   return button;
 }
 
@@ -1261,7 +1263,10 @@ function renderSetup(): boolean {
   const empty = (own(view.items, MAIN) ?? []).length === 0 && view.agents.length === 0;
   const full = empty && cards.some((c) => !c.compact);
   setupSlot.className = `setup-slot${full ? ' full' : ''}`;
-  setSection(setupSlot, JSON.stringify([cards, view.serverHelp, cards.some((c) => c.sessionList) ? view.sessions.list : 0, full]), () => [
+  // Only what a card shows counts: a rebuild between the press and the release of the mouse
+  // button loses the click.
+  const shows = [cards, cards.some((c) => c.serverHelp) ? view.serverHelp : 0, cards.some((c) => c.sessionList) ? view.sessions.list : 0, full];
+  setSection(setupSlot, JSON.stringify(shows), () => [
     ...(full ? [logo()] : []),
     ...cards.map(buildSetupCard),
   ]);

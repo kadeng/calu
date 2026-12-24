@@ -119,9 +119,14 @@ folder.
 - **If the attached session stops**, for example because another client ended it, the chat says
   so with **Resume the conversation** and **New session**. The transcript and the two buttons
   stay until you choose one, attach to another session or detach.
+- **A session marked "stale"** in the session list no longer reports to calu; its process is
+  most likely gone. When you choose it, the chat asks whether to resume its conversation, or
+  says why it can't: it has no conversation, or the session in this chat continues it already.
 - **If the calu server stops**, the chat says "The calu server stopped" with **Start server**
   (a terminal with the server command, as "Open terminal with this command") and **Retry**.
-  The last session's transcript stays readable, greyed under "Session ended". Its open cards
+  Beside it stands **Resume the conversation**: with a server running again it takes the
+  conversation up in a new session. The last session's transcript stays readable, greyed under
+  "Session ended". Its open cards
   become one line "Session ended" each, since nothing can decide them any more.
 - **When a server runs again**, the chat attaches as at the start. The server counts as
   running again after **Retry**, or after the chat's own check. That check runs every 10

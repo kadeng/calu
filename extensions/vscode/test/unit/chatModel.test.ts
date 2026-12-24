@@ -1,4 +1,5 @@
 // Pure helpers of the chat webview: texts, session dropdown, tabs, setup cards, usage, links, images.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   STARTING_CARD,
@@ -286,7 +287,9 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
   it.each([
     ['while its connection stands', [stopped]],
     ['after its connection was lost', [stopped, { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } }]],
-  ])('keeps a message it cannot send, says why, and still takes the commands, %s', { timeout: PAGE_TIMEOUT }, async (_when, events) => {
+    // Killed with its server: it did not say that it stopped.
+    ['after it was killed', [{ method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } }], 'no longer answers'],
+  ])('keeps a message it cannot send, says why, and still takes the commands, %s', { timeout: PAGE_TIMEOUT }, async (_when, events, what = 'is stopped') => {
     const seen = await inPage(
       `await import('./webview/main');
       send({ type: 'reset', state: input });
@@ -305,7 +308,7 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
       return [...out, posted.at(-1)];`,
       stateOf(running, attached, ...events),
     );
-    const why = 'This session is stopped and takes no message. Resume its conversation, or start a new session.';
+    const why = `This session ${what} and takes no message. Resume its conversation, or start a new session.`;
     expect(seen).toEqual([
       false,
       why,
@@ -313,6 +316,64 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
       [[{ type: 'startConversation' }], '', expect.any(String)],
       { type: 'startConversation' },
     ]);
+  });
+});
+
+describe.skipIf(!BROWSER)('the header of a stopped session', () => {
+  it('still says how honesty stood, and offers no change', { timeout: PAGE_TIMEOUT }, async () => {
+    const snapshot = { state: 'stopped', workspace: '/w', claude_session_id: 'c1', model: 'opus', honesty: { mode: 'enforce', unreviewed_count: 3, baseline: 'abc' } };
+    const seen = await inPage(
+      `await import('./webview/main');
+      send({ type: 'reset', state: input });
+      await frame();
+      const chip = document.querySelector('[data-testid="header-honesty"]');
+      chip.click();
+      await frame();
+      const entries = [...document.querySelectorAll('.honesty-menu button')];
+      return [chip.textContent, document.querySelector('[data-testid="header-model"]').value, entries.length > 8, entries.filter((b) => !b.disabled).map((b) => b.textContent)];`,
+      stateOf(
+        running,
+        { method: 'ui.attached', params: { session_id: 's1', snapshot, events: [] } },
+        { method: 'ui.checkHumanEdits', params: { value: true } },
+        { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } },
+      ),
+    );
+    expect(seen).toEqual(['Honesty: 3 unreviewed', 'opus', true, []]);
+  });
+});
+
+describe.skipIf(!BROWSER)('the card of a stopped session', () => {
+  it('keeps its buttons where they are while the bridge reconnects and gives up', { timeout: PAGE_TIMEOUT }, async () => {
+    const help = { command: 'calu serve', tool: 'plain', detach: '', note: 'n' };
+    const seen = await inPage(
+      `document.head.append(Object.assign(document.createElement('style'), { textContent: input.css }));
+      await import('./webview/main');
+      send({ type: 'reset', state: input.start });
+      await frame();
+      const button = () => [...document.querySelectorAll('.setup-actions button')].find((b) => b.textContent === 'New session');
+      const first = button();
+      const top = first.getBoundingClientRect().top;
+      const out = [];
+      for (const event of input.then) {
+        send({ type: 'event', event });
+        await frame();
+        out.push([button() === first, button().getBoundingClientRect().top - top, document.querySelectorAll('.banner').length]);
+      }
+      return out;`,
+      {
+        css: readFileSync('media/chat.css', 'utf8'),
+        start: stateOf(running, attached, { method: 'session.state', params: { state: 'stopped' } }),
+        then: [
+          { method: 'ui.link', params: { state: 'reconnecting', message: 'gone' } },
+          { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } },
+          // What the host sends after the loss: the hints, the server command, the session list.
+          { method: 'ui.hints', params: { hints: [{ id: 'no-session', level: 'info', message: 'No session is attached.', action: 'newSession', actionLabel: 'New session' }] } },
+          { method: 'ui.serverHelp', params: help },
+          { method: 'ui.sessions', params: { running: [{ id: 's9', directory: '/w', here: true }] } },
+        ],
+      },
+    );
+    expect(seen).toEqual(Array.from({ length: 5 }, () => [true, 0, 0]));
   });
 });
 

@@ -27,6 +27,8 @@ import { flagsForLevel } from '../shared/levels';
 import type { HostMessage, WebviewMessage } from '../shared/messages';
 import { lostCause, serverCheck, serverStoppedAfterLoss } from '../shared/serverLoss';
 import { neutraliseBidi } from '../shared/bidi';
+import { stoppedMessage } from '../shared/chatModel';
+import { goneSession, namedSession } from '../shared/sessionPick';
 import { presentSetting, rulesNotice, trustArgs } from '../shared/slashCommands';
 import { describeStatusbar, statusbarOf } from '../shared/statusbar';
 import { isAttached, own, sessionTitle, sideHistory, type EscalationView, type ViewEvent, type ViewState } from '../shared/viewState';
@@ -242,6 +244,7 @@ export class ChatHost implements Disposable {
       (id) => this.sessionName(id),
       remember,
       this.busy,
+      (id) => this.openSession(id),
     );
     if (remembered) this.sessions.lastAttachedId = remembered;
   }
@@ -496,7 +499,7 @@ export class ChatHost implements Disposable {
         await this.sessions.newSession();
         return;
       case 'switchSession':
-        if (state.sessions.list.some((s) => s.id === message.sessionId)) await this.sessions.attach(message.sessionId);
+        await this.openSession(message.sessionId);
         return;
       case 'renameSession': {
         const entry = state.sessions.list.find((s) => s.id === message.sessionId);
@@ -679,6 +682,35 @@ export class ChatHost implements Disposable {
       void this.loadHistory(result.session_id);
       void this.loadStoredHonesty(result.session_id);
     }
+  }
+
+  /**
+   * Attach to a session that the user chose in the session list or the picker.
+   *
+   *     its process is gone (`stale`)   ──► `goneSession`: a notice says why nothing happens, or
+   *                                         a dialog offers to resume its conversation
+   *     another session was attached    ──► a notice: that one continues its conversation. The
+   *                                         bridge does this for a session that no longer runs
+   *
+   * @param id The session's id; one that the list does not hold is ignored.
+   * @returns A promise that resolves when it is attached, the user declined or the failure was
+   *   shown (never rejects).
+   */
+  private async openSession(id: string): Promise<void> {
+    const state = this.chat.state;
+    const entry = state.sessions.list.find((s) => s.id === id);
+    if (!entry) return;
+    if (entry.stale) {
+      const running = isAttached(state) && stoppedMessage(state) === '' ? state.session.claudeSessionId : null;
+      const gone = goneSession(entry, running);
+      if (gone.kind === 'says') {
+        this.notice('info', gone.text);
+        return;
+      }
+      if (!(await this.ui.confirm(gone.question, gone.detail, 'Resume'))) return;
+    }
+    if (!(await this.sessions.attach(id)) || this.sessions.attachedId === id) return;
+    this.notice('info', `The session ${namedSession(entry)} no longer runs. The session in this chat continues its conversation.`);
   }
 
   /**
@@ -1306,11 +1338,11 @@ export class ChatHost implements Disposable {
   /**
    * React to a lost connection to the session (`shared/serverLoss.ts`). Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
-   * "Retry". If the session's address does not answer but a server runs, the session ended.
-   * The chat then shows the session list and no notification. A session that had said before
-   * that it stopped (`ViewState.link.stopped`) keeps its card "Resume the conversation" instead
-   * of the list, whatever the cause is, and the stopped server is named only if `ide.status`
-   * says for sure that none runs. Any other loss: offer to attach
+   * "Retry", beside the session's card "Resume the conversation" (`stoppedMessage`). If the
+   * session's address does not answer but a server runs, the session ended. The chat then shows
+   * that card alone and no notification. For a session that had said before that it stopped
+   * (`ViewState.link.stopped`), whatever the cause is, the stopped server is named only if
+   * `ide.status` says for sure that none runs. Any other loss: offer to attach
    * again; "Attach again" tries the same session first and opens the session picker if that fails
    * for any reason.
    *

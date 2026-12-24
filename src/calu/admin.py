@@ -36,7 +36,12 @@ from calu.config import (
     merge_settings,
 )
 from calu.db import Db
-from calu.defaults.instructions import SHIPPED_TEXTS, ShippedStatus, shipped_status
+from calu.defaults.instructions import (
+    SHIPPED_TEXTS,
+    ShippedStatus,
+    shipped_status,
+    trigger_sections,
+)
 from calu.defaults.library import Template, appended, matching
 from calu.setup import RuleRow as SetupRuleRow
 from calu.setup import parse_rule_file, recommended_rules
@@ -1568,7 +1573,8 @@ async def use_template(
             - No checker has that name.
             - Its route differs from the route of the checker type the template is written for.
             - Both `append` and `replace` are given.
-            - With `append`, the stored text already contains the template.
+            - With `append`, the stored text already contains the template, unless it holds
+              several sections of test triggers and the template is theirs.
             - Without `append`, the stored text is the template itself.
             - The stored text is the user's own and neither option is given.
             - The definition changed since it was read.
@@ -1588,7 +1594,9 @@ async def use_template(
             f"template {template.name!r} is written for the {template.checker} checker (route "
             f"{meant[0]}); the {name} checker judges another type of step (route {route})"
         )
-    if template.text.strip() in stored and (append or matching(stored) == template):
+    # Two sections of test triggers: `appended` leaves one, although the template is in there.
+    doubled = append and trigger_sections(template.text) > 0 and trigger_sections(stored) > 1
+    if template.text.strip() in stored and not doubled and (append or matching(stored) == template):
         raise AdminError(f"the {name} checker's instructions contain template {template.name!r}")
     replaced_section = False
     if append:

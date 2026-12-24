@@ -267,7 +267,7 @@ suite('calu extension', function () {
     assert.equal(stopped.link.cause, 'unreachable');
     // The test has no database, so its card ("database") stands next to it.
     const cards = setupCards(stopped);
-    assert.deepEqual(cards.map((c) => c.id).filter((id) => id !== 'database'), ['server-stopped']);
+    assert.deepEqual(cards.map((c) => c.id).filter((id) => id !== 'database'), ['session-stopped', 'server-stopped']);
     const card = cards.find((c) => c.id === 'server-stopped')!;
     assert.equal(card.primary?.label, 'Start server');
     assert.deepEqual(card.secondary.map((a) => a.label), ['Retry']);

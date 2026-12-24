@@ -455,14 +455,14 @@ export function sessionLabel(state: ViewState): { label: string; title: string; 
  * @returns `label`, `title` and `dot` as `sessionLabel` describes them.
  */
 function idleSessionLabel(state: ViewState): { label: string; title: string; dot: string } {
-  // A stopped session stays in view after its connection closed (`stoppedMessage`).
-  const stopped = state.link.stopped === true;
-  const id = state.sessions.attachedId ?? (stopped ? state.session.sessionId : null);
+  // An ended session stays in view after its connection closed (`stoppedMessage`).
+  const ended = transcriptEnded(state);
+  const id = state.sessions.attachedId ?? (ended ? state.session.sessionId : null);
   if (!id || state.link.status === 'detached') return { label: 'No session', title: 'No session is attached. Choose or start one.', dot: 'detached' };
   const entry = state.sessions.list.find((s) => s.id === id);
   const label = sessionTitle(entry ?? { id, name: '', directory: state.session.workspace ?? '' });
   const where = entry?.directory || state.session.workspace || '';
-  if (state.link.status !== 'attached' && !stopped) {
+  if (state.link.status !== 'attached' && !ended) {
     return { label, title: `${where}\n${state.link.status}${state.link.message ? `: ${state.link.message}` : ''}`, dot: state.link.status };
   }
   return { label, title: `${where}\nSession ${id.slice(0, 8)}, ${state.session.state}`, dot: sessionPhase(state.session.state) };
@@ -514,8 +514,8 @@ export function tabList(state: ViewState, active: string, seen: Readonly<Record<
   const open: Record<string, number> = {};
   // A session that ended leaves no decision to make and no subagent running: its tabs count no
   // decision and a subagent that was running shows as stopped, from the moment the session said
-  // that it stopped (`stoppedMessage`) or its connection was lost for good (`transcriptEnded`).
-  const ended = transcriptEnded(state) || stoppedMessage(state) !== '';
+  // that it stopped or its connection was lost for good.
+  const ended = stoppedMessage(state) !== '';
   for (const e of Object.values(state.escalations)) {
     if (e.status === 'open' && !ended) open[e.agentKey] = (Object.hasOwn(open, e.agentKey) ? open[e.agentKey] : 0) + 1;
   }
@@ -855,28 +855,31 @@ export function asksAboutSession(state: ViewState): boolean {
   return state.hints.some((h) => h.id === REATTACH_CARD) && setupCards(state).some((c) => c.id === REATTACH_CARD);
 }
 
-/** Id of the card that says how to go on after the session in view stopped (`stoppedCard`). */
+/** Id of the card that says how to go on after the session in view ended (`stoppedCard`). */
 export const STOPPED_CARD = 'session-stopped';
 
 /**
- * Say that the session in view takes no message because it stopped, and what to do.
+ * Say that the session in view takes no message because it ended, and what to do. It ended if
+ * it said that it stopped or failed, or if nothing answers at its address any more
+ * (`transcriptEnded`), as after its server was killed.
  *
  * @param state The view state.
  * @returns Two sentences, for the card, the composer's placeholder and its answer to Enter. They
- *   stay after the stopped session's connection closed (`ViewState.link.stopped`), until
- *   another session is attached or the user detaches. "" if the session in view did not say
- *   that it stopped, or if none is in view.
+ *   stay until another session is attached or the user detaches. "" if the session in view did
+ *   not end, or if none is in view.
  */
 export function stoppedMessage(state: ViewState): string {
   const phase = sessionPhase(state.session.state);
-  if (!(isAttached(state) || state.link.stopped) || (phase !== 'stopped' && phase !== 'failed')) return '';
-  const what = phase === 'failed' ? 'ended with an error' : 'is stopped';
+  const vanished = transcriptEnded(state) && !state.link.stopped;
+  const said = (isAttached(state) || state.link.stopped) && (phase === 'stopped' || phase === 'failed');
+  if (!vanished && !said) return '';
+  const what = vanished ? 'no longer answers' : phase === 'failed' ? 'ended with an error' : 'is stopped';
   const next = state.session.claudeSessionId ? 'Resume its conversation, or start a new session.' : 'Start a new session.';
   return `This session ${what} and takes no message. ${next}`;
 }
 
 /**
- * Build the card of a session in view that stopped.
+ * Build the card of a session in view that ended.
  *
  * @param message `stoppedMessage` (not "").
  * @param resumable True if the session has a conversation to resume.
@@ -956,7 +959,7 @@ export function hintAction(hint: SetupHint): CardAction | undefined {
  *                                         New session, Resume a stored conversation…) and the list
  *     attached                         -> the hints that still apply (e.g. "claude-missing"),
  *                                         as one dismissible line each (`compact`)
- *     the session in view stopped      -> `stoppedCard` before them: Resume the conversation
+ *     the session in view ended        -> `stoppedCard` before them: Resume the conversation
  *                                         (secondary: New session). It stays after the connection
  *                                         closed, in place of "no-session"
  *     a session request waits          -> `startingCard` first; the "no-session",
@@ -1043,8 +1046,8 @@ export function setupCards(state: ViewState, dismissed: readonly string[] = []):
       });
   }
   if (stopped) cards.unshift(stoppedCard(stopped, state.session.claudeSessionId !== null));
-  // A session that nothing answers for ended: the "server-stopped" card or the session list
-  // says what to do, and the transcript is marked "Session ended" (`sessionEnded`).
+  // A session that nothing answers for ended: its card says what to do, and the transcript is
+  // marked "Session ended" (`sessionEnded`).
   if (!attached && state.link.status === 'lost' && state.link.cause !== 'unreachable') {
     cards.unshift(card('link-lost', 'warning', `The connection to the session was lost${state.link.message ? `: ${state.link.message}` : '.'}`));
   }
@@ -1328,12 +1331,13 @@ function reconnectsToEnded(state: ViewState): boolean {
  * Word the banner of a link that reconnects.
  *
  * @param state The view state.
- * @returns "The session has ended." if the session said so before the connection closed, else
- *   that calu reconnects, with the bridge's reason; `undefined` while nothing reconnects.
+ * @returns That calu reconnects, with the bridge's reason; `undefined` while nothing reconnects.
+ *   Also `undefined` if the session said before that it ended: its card (`stoppedCard`) says so,
+ *   and a banner above the card would move the card's buttons when the bridge gives up.
  */
 export function linkBanner(state: ViewState): string | undefined {
   if (state.bridge.status !== 'running' || state.link.status !== 'reconnecting') return undefined;
-  if (reconnectsToEnded(state)) return 'The session has ended.';
+  if (reconnectsToEnded(state)) return undefined;
   return `Reconnecting to the session…${state.link.message ? ` — ${state.link.message}` : ''}`;
 }
 

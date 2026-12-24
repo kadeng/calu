@@ -1,6 +1,7 @@
 // The chat view's reducer: session events, the extension's own events, malformed input.
 import { describe, expect, it } from 'vitest';
 import {
+  honestyChip,
   MAIN,
   MAX_IMAGE_DATA,
   MAX_ITEMS_PER_AGENT,
@@ -332,7 +333,7 @@ describe('header state', () => {
     ]);
     expect(s.sessions.loaded).toBe(true);
     expect(s.sessions.list.map((x) => x.id)).toEqual(['s-here', 's-other']);
-    expect(s.sessions.list[0]).toEqual({ id: 's-here', name: 'refactor', directory: '/w', state: 'escalated', openEscalations: 2, here: true, stale: false, startedAt: null });
+    expect(s.sessions.list[0]).toEqual({ id: 's-here', name: 'refactor', directory: '/w', state: 'escalated', openEscalations: 2, here: true, stale: false, startedAt: null, conversation: null });
     expect(s.serverHelp?.tool).toBe('tmux');
     expect(s.hints).toHaveLength(1);
     // An error keeps the last list; an empty ui.serverHelp clears the help.
@@ -370,7 +371,7 @@ describe('link and files', () => {
     expect(applyEvent(attached, ev('bridge.status', { status: 'exited', message: 'gone' })).link.status).toBe('detached');
   });
 
-  it('shows the settings of a fresh window once the attached session ended or was left', () => {
+  it('keeps what an ended session had, and shows the settings of a fresh window once a session was left', () => {
     const fresh = initialViewState();
     const attached = applyEvents(fresh, [
       ev('bridge.status', { status: 'running' }),
@@ -384,7 +385,7 @@ describe('link and files', () => {
           model: 'sonnet',
           effort: 'high',
           report_verbosity: 'technical',
-          honesty: { mode: 'enforce', marks: 1 },
+          honesty: { mode: 'enforce', unreviewed_count: 2, review_running: true },
           conversation_settings: { own: { 'honesty.mode': 'enforce', 'claude.effort': 'high' }, honesty_judging: 'edits' },
         },
         events: [],
@@ -405,10 +406,20 @@ describe('link and files', () => {
       reportVerbosity: s.session.reportVerbosity,
       project: s.session.project,
     });
-    const ended = applyEvent(attached, ev('ui.link', { state: 'lost', cause: 'unreachable', message: 'the session ended' }));
-    expect(settings(ended)).toEqual(settings(fresh));
-    // The conversation stays known: `/start` takes it up again.
-    expect(ended.session).toMatchObject({ sessionId: 's1', claudeSessionId: 'C1', workspace: '/w' });
+    // Killed with its server, or stopped and closed: the header went back to "Honesty: off".
+    for (const before of [attached, applyEvent(attached, ev('session.state', { state: 'failed' }))]) {
+      const ended = applyEvent(before, ev('ui.link', { state: 'lost', cause: 'unreachable', message: 'the session ended' }));
+      expect(settings(ended)).toEqual({
+        ...settings(attached),
+        // Nothing runs in it any more, and calu's present settings say nothing about it.
+        honesty: { ...attached.honesty, review_running: false },
+        honestyStored: null,
+        reviewAsked: false,
+      });
+      expect(honestyChip(ended.honesty, ended.reviewAsked).label).toBe('Honesty: 2 unreviewed, no baseline');
+      // The conversation stays known: `/start` takes it up again.
+      expect(ended.session).toMatchObject({ sessionId: 's1', claudeSessionId: 'C1', workspace: '/w', state: before === attached ? 'stopped' : 'failed' });
+    }
     expect(settings(applyEvent(attached, ev('ui.detached')))).toEqual(settings(fresh));
     // A link that is given up for another reason keeps them: the same session may come back.
     expect(settings(applyEvent(attached, ev('ui.link', { state: 'lost', cause: 'closed', message: 'gone' })))).toEqual(settings(attached));

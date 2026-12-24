@@ -52,7 +52,7 @@
 </table>
 {% endif %}
 
-<h2>The step, as the checker saw it</h2>
+<h2>{{ 'The step, as the checker saw it' if runs else 'The step' }}</h2>
 <pre>{{ rendered }}</pre>
 {% if changeset %}<h2>The change that would be committed</h2><pre>{{ changeset }}</pre>{% endif %}
 {% if files %}
@@ -63,7 +63,7 @@
 {% endfor %}
 {% endif %}
 {% if recent %}
-<h2>The conversation the checker had</h2>
+<h2>{{ 'The conversation the checker had' if runs else 'The conversation before it' }}</h2>
 <pre>{{ recent }}</pre>
 {% endif %}
 {% endblock %}
