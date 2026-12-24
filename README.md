@@ -2,44 +2,35 @@
 
 [![checks](https://github.com/kadeng/calu/actions/workflows/checks.yml/badge.svg)](https://github.com/kadeng/calu/actions/workflows/checks.yml) ![status: alpha, mostly functional but not completely tested](https://img.shields.io/badge/status-alpha-orange)
 
-Calu is a coding agent with supervision built in. You work with it as with any other coding
-agent: in VSCode, in the browser, in a terminal or on your phone. The difference is that
-independent checker agents judge every tool call before it runs, by rules you write, so you
-don't have to watch or approve each step yourself. You can switch checkers on or off,
-tighten or relax supervision, and rewrite rules while a session is running.
+Calu is an agentic coding system with supervision built in. Underneath, each session runs 
+an agentic coding harness of your choice: [Claude Code](https://claude.com/claude-code), 
+[Google's Antigravity CLI (`agy`)](https://antigravity.google/), or Calu's
+own based on Pydantic AI.
 
-Underneath, each session runs on an agent of your choice:
-[Claude Code](https://claude.com/claude-code), Google's Antigravity CLI (`agy`), or Calu's
-own, which works with models of Anthropic, OpenAI, Mistral, Bedrock, Fireworks, or a local
-Ollama.
-
-- **Three agents to choose from, one place to work.** You pick the agent per session, not
-  for the server as a whole, and use the same VSCode extension, web UI, terminal UI, Android
-  app, checkers, and history with each of them. Claude Code is the well-tested one; the
-  other two are new.
-- **Checker agents** judge every command, edit, commit, and subagent result against rules
-  you write. On Claude Code they work alongside auto mode. Antigravity CLI and Pydantic AI
-  have no such second judge in a Calu session, so there the checkers also stop what is
-  dangerous by itself.
-- **Code honesty enforcement** makes the code API documentation trustworthy. Calu can ensure
-  that each function does what it says and says what it does, no surprises allowed.
-- **Stronger operational security.** Checkers enforce your project's rules on data and
+- **Independent checker agents** judge every command, edit, commit, and subagent result
+  against rules you write. Combat AI slop language, enforce confidentiality rules,
+  prevent overengineering, prevent the agent from deviating from your most important rules.
+- **[Code honesty](CODE_HONESTY_EXPLAINER.md] enforcement** makes the code API documentation trustworthy. Calu can ensure
+  that each function does what it says and says what it does, no surprises allowed. See also
+- **Full featured agentic coding user interfaces** with a Terminal UI, Web App,
+  VSCode Extension and Android App. No need to compromise on usability or features.
+- **Improved security.** Checkers enforce your project's rules on data and
   destinations, read the agent's thinking, and trip an alarm if an agent tries to tamper
   with its supervision.
 - **Multi-agent collaboration across harnesses.** Sessions keep running headless when no
   client is attached, and agents on different harnesses can coordinate in shared
   Agent-Relay-Chat (ARC) channels whenever you join them in.
-- **Stay in the loop without babysitting.** Pause agents mid-run without killing them,
-  follow edits in spectator mode, ask read-only questions about selected code, or drop
-  inline review comments straight into the agent's stream.
-
-Most checkers are optional and configurable, and the code honesty checkers are optional too.
-Calu is designed with speed and cost in mind: the checks run on a small, fast model unless you
-choose another one, and you decide which of them your project needs. Nearly all of it can be
-configured, also while a session is running.
-
-Agents also cheat and deceive more than most users notice. "Are helpful AI models
-trustworthy?" [below](#more-about-calu) has the evidence, and what Calu does about it.
+- **Stay in the loop.** Designed to keep you in the loop, not just waiting.
+  Pause agents mid-run without killing them, follow edits in spectator mode, ask read-only
+  questions about selected code, or drop inline review comments straight into the agent's stream.
+- **Review Separation** Keep track of agent edits and your inputs separately, which allows
+  to **review which human requirements went in** separately from the bulk of text that an agent
+  might produce.
+- **Highly configurable** Most checks are optional and can be given instructions, code
+  honesty checkers are optional. Adapt and change standing instructions while a coding
+  session is running.
+- **Designed with speed and cost in mind** the checks run on a small, fast model unless you
+choose another one, and you decide which of them your project needs. 
 
 ## Quickstart
 
