@@ -38,7 +38,8 @@ def test_a_key_is_encrypted_in_the_credential_stores_format_and_decrypts_again()
 def test_a_changed_moved_or_foreign_row_is_refused_and_named() -> None:
     """14.2: the encryption authenticates; a row that does not decrypt is never used."""
     entry = keys.seal("MISTRAL_API_KEY", FAKE, "user-pw", TEST_KDF)
-    changed = dict(entry, ciphertext="A" + str(entry["ciphertext"])[1:])
+    text = str(entry["ciphertext"])
+    changed = dict(entry, ciphertext=("B" if text[0] == "A" else "A") + text[1:])
     foreign = keys.seal("OPENAI_API_KEY", "planted", "not-the-password", TEST_KDF)
     with pytest.raises(WrongPassword):
         keys.unseal("MISTRAL_API_KEY", changed, "user-pw")
