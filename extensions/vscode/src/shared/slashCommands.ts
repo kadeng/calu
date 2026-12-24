@@ -13,6 +13,7 @@
  * not in the table is sent as chat text too (a custom command of the project).
  */
 
+import type { ConversationSettingSetParams } from '../protocol.generated';
 import { LEVELS, LEVEL_IDS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, levelOf, type LevelId, type PermissionModeId } from './levels';
 import { CLAUDE_EFFORTS, CLAUDE_MODELS, HONESTY_MODES, isConversationId, type ClaudeEffort, type HonestyMode, type WebviewMessage } from './messages';
 import { CLAUDE_AGENT, type AgentView, type ViewState } from './viewState';
@@ -166,6 +167,24 @@ export function presentValues(view: Pick<ViewState, 'session' | 'conversation' |
     mode: view.permissionMode ?? 'unknown',
     honesty: view.honesty?.mode || 'off',
   };
+}
+
+/**
+ * Return the value in force of a setting that a conversation can hold itself, as the selectors
+ * and the "(now)" row of the completion list show it. A choice of this value has nothing to
+ * change: storing it would pin the conversation to it, and a later change of calu's settings
+ * would no longer reach the conversation.
+ *
+ * @param view The chat's state.
+ * @param key "honesty.mode", "honesty.judging", or the effort or the reporting level of the
+ *   session's harness.
+ * @returns The value; for the effort the one of `presentValues`.
+ */
+export function presentSetting(view: Parameters<typeof presentValues>[0], key: ConversationSettingSetParams['key']): string {
+  if (key === 'honesty.judging') return view.conversation.honestyJudging;
+  if (key.endsWith('.report_verbosity')) return view.session.reportVerbosity;
+  const present = presentValues(view);
+  return key === 'honesty.mode' ? present.honesty : present.effort;
 }
 
 /** One row of the completion list. */

@@ -5,7 +5,7 @@ import { BridgeCore, LaunchError, errorCode, errorText, type Launched, type Laun
 import { ChatHost, type ChatView, type HostUi } from '../../src/host/chatHost';
 import type { SessionsUi } from '../../src/host/sessions';
 import { setupCards, stoppedMessage } from '../../src/shared/chatModel';
-import type { HostMessage } from '../../src/shared/messages';
+import type { HostMessage, WebviewMessage } from '../../src/shared/messages';
 import { applyEvent, honestyStoredNote, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
 type Answer = (params: Record<string, unknown>) => unknown;
@@ -406,6 +406,37 @@ describe('ChatHost', () => {
     });
     await host.handle({ type: 'setEffort', effort: 'low' });
     expect(bridge.last('session.call')).toMatchObject({ params: { key: 'pydantic_ai.effort', value: 'low' } });
+    host.dispose();
+  });
+
+  it('sends nothing for a value that is in force already, wherever it comes from', async () => {
+    const snapshot = {
+      state: 'idle',
+      harness: 'pydantic_ai',
+      capabilities: { efforts: ['low', 'high'] },
+      effort: 'low',
+      report_verbosity: 'technical',
+      honesty: { mode: 'track' },
+      conversation_settings: { own: {}, honesty_judging: 'edits' },
+    };
+    const { bridge, view, host } = await started({ 'ide.attach': () => ({ ...ATTACH, snapshot }) });
+    const sent = async (message: WebviewMessage): Promise<unknown> => {
+      const before = bridge.requests.length;
+      await host.handle(message);
+      return bridge.requests.slice(before).map((r) => r.params.params);
+    };
+    expect(await sent({ type: 'setHonestyMode', mode: 'track' })).toEqual([]);
+    expect(await sent({ type: 'setHonestyJudging', judging: 'edits' })).toEqual([]);
+    expect(await sent({ type: 'setEffort', effort: 'low' })).toEqual([]);
+    expect(await sent({ type: 'setReportVerbosity', level: 'technical' })).toEqual([]);
+    expect(view.state.items.main ?? []).toEqual([]);
+    expect(await sent({ type: 'setHonestyMode', mode: 'enforce' })).toEqual([{ key: 'honesty.mode', value: 'enforce' }]);
+    expect(await sent({ type: 'setHonestyJudging', judging: 'units' })).toEqual([{ key: 'honesty.judging', value: 'units' }]);
+    // The conversation chose "high" for its next start: that is the value in force now, and the
+    // effort it runs with is a change again.
+    bridge.notify('session.event', { method: 'conversation_settings.changed', params: { settings: { own: { 'pydantic_ai.effort': 'high' }, honesty_judging: 'units' } } });
+    expect(await sent({ type: 'setEffort', effort: 'high' })).toEqual([]);
+    expect(await sent({ type: 'setEffort', effort: 'low' })).toEqual([{ key: 'pydantic_ai.effort', value: 'low' }]);
     host.dispose();
   });
 
