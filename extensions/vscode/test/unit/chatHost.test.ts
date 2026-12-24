@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { BridgeCore, LaunchError, errorCode, errorText, type Launched, type Launcher } from '../../src/host/bridgeCore';
 import { ChatHost, type ChatView, type HostUi } from '../../src/host/chatHost';
 import type { SessionsUi } from '../../src/host/sessions';
-import type { HostMessage } from '../../src/shared/messages';
+import { setupCards, stoppedMessage } from '../../src/shared/chatModel';
+import type { HostMessage, WebviewMessage } from '../../src/shared/messages';
 import { applyEvent, honestyStoredNote, initialViewState, type ViewEvent, type ViewState } from '../../src/shared/viewState';
 
 type Answer = (params: Record<string, unknown>) => unknown;
@@ -408,6 +409,37 @@ describe('ChatHost', () => {
     host.dispose();
   });
 
+  it('sends nothing for a value that is in force already, wherever it comes from', async () => {
+    const snapshot = {
+      state: 'idle',
+      harness: 'pydantic_ai',
+      capabilities: { efforts: ['low', 'high'] },
+      effort: 'low',
+      report_verbosity: 'technical',
+      honesty: { mode: 'track' },
+      conversation_settings: { own: {}, honesty_judging: 'edits' },
+    };
+    const { bridge, view, host } = await started({ 'ide.attach': () => ({ ...ATTACH, snapshot }) });
+    const sent = async (message: WebviewMessage): Promise<unknown> => {
+      const before = bridge.requests.length;
+      await host.handle(message);
+      return bridge.requests.slice(before).map((r) => r.params.params);
+    };
+    expect(await sent({ type: 'setHonestyMode', mode: 'track' })).toEqual([]);
+    expect(await sent({ type: 'setHonestyJudging', judging: 'edits' })).toEqual([]);
+    expect(await sent({ type: 'setEffort', effort: 'low' })).toEqual([]);
+    expect(await sent({ type: 'setReportVerbosity', level: 'technical' })).toEqual([]);
+    expect(view.state.items.main ?? []).toEqual([]);
+    expect(await sent({ type: 'setHonestyMode', mode: 'enforce' })).toEqual([{ key: 'honesty.mode', value: 'enforce' }]);
+    expect(await sent({ type: 'setHonestyJudging', judging: 'units' })).toEqual([{ key: 'honesty.judging', value: 'units' }]);
+    // The conversation chose "high" for its next start: that is the value in force now, and the
+    // effort it runs with is a change again.
+    bridge.notify('session.event', { method: 'conversation_settings.changed', params: { settings: { own: { 'pydantic_ai.effort': 'high' }, honesty_judging: 'units' } } });
+    expect(await sent({ type: 'setEffort', effort: 'high' })).toEqual([]);
+    expect(await sent({ type: 'setEffort', effort: 'low' })).toEqual([{ key: 'pydantic_ai.effort', value: 'low' }]);
+    host.dispose();
+  });
+
   it('sends the text after /statusbar with statusbar.set and says what the session made of it, or why it refused', async () => {
     const { bridge, view, host } = await started({
       'session.call': (p) => {
@@ -736,6 +768,30 @@ describe('ChatHost', () => {
     await host.handle({ type: 'startConversation', claudeSessionId: 'C9' });
     expect(script.asked).toEqual(['calu: take up the conversation C9?']);
     expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C9' });
+    host.dispose();
+  });
+
+  it.each([
+    ['a server runs', 1, ['session-stopped'], []],
+    ['the server cannot be asked', undefined, ['session-stopped'], []],
+    ['no server runs', 0, ['session-stopped', 'server-stopped'], ['calu: the calu server stopped; the session ended with it.']],
+  ])('a stopped session keeps its card after its connection is lost, and it resumes: %s', async (_when, servers, cards, asked) => {
+    const attach = { ...ATTACH, snapshot: { state: 'idle', workspace: '/w', claude_session_id: 'C1' } };
+    const { bridge, view, host, script } = await started({
+      'ide.attach': () => attach,
+      'ide.start': () => ({ ...attach, session_id: 's2' }),
+      'ide.status': () => ({ findings: [], database: { reachable: true }, server: { sessions_running: 0, servers_running: servers }, locked: false }),
+    });
+    bridge.notify('session.event', { method: 'session.state', params: { state: 'stopped' } });
+    bridge.notify('ide.link', { state: 'reconnecting', message: 'no reason given' });
+    bridge.notify('ide.link', { state: 'lost', message: 'gone', cause: 'unreachable' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(setupCards(view.state).map((c) => c.id)).toEqual(cards);
+    expect(script.asked).toEqual(asked);
+    await host.handle({ type: 'startConversation' });
+    expect(bridge.last('ide.start')).toEqual({ kind: 'resume', claude_session_id: 'C1' });
+    expect(host.sessions.attachedId).toBe('s2');
+    expect(stoppedMessage(view.state)).toBe('');
     host.dispose();
   });
 

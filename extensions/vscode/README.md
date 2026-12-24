@@ -116,6 +116,9 @@ folder.
 - **If the bridge (`calu ide`) stops**, open approval cards stay open and say "connection lost"
   (nothing was decided). **Restart bridge** attaches to the same session again and continues
   the transcript; the session list appears only if that session is gone.
+- **If the attached session stops**, for example because another client ended it, the chat says
+  so with **Resume the conversation** and **New session**. The transcript and the two buttons
+  stay until you choose one, attach to another session or detach.
 - **If the calu server stops**, the chat says "The calu server stopped" with **Start server**
   (a terminal with the server command, as "Open terminal with this command") and **Retry**.
   The last session's transcript stays readable, greyed under "Session ended". Its open cards

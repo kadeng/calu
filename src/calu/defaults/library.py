@@ -19,6 +19,8 @@ D250).
 from dataclasses import dataclass
 from importlib import resources
 
+from calu.defaults.instructions import without_test_triggers
+
 HEADER_LINE = "---"
 """The line that opens and closes a template's header."""
 
@@ -135,6 +137,27 @@ def matching(text: str) -> Template | None:
     """
     wanted = _normal(text)
     return next((found for found in templates() if _normal(found.text) == wanted), None)
+
+
+def appended(stored: str, template: Template) -> tuple[str, bool]:
+    """Put a template after a checker's instructions (`calu checker template use --append`).
+
+    The template of the test triggers takes the place of the section that the instructions
+    already have (`without_test_triggers`): the defaults calu shipped until 2026-12-24 ended
+    with an older wording of it.
+
+    Args:
+        stored: The checker's instructions.
+        template: The template.
+
+    Returns:
+        The instructions, a blank line and the template's text, and whether an older section
+        of test triggers was taken out. Without other instructions, the template's text alone.
+    """
+    triggers = without_test_triggers(template.text) != template.text
+    kept = without_test_triggers(stored) if triggers else stored
+    text = kept.rstrip("\n") + "\n\n" + template.text if kept.strip() else template.text
+    return text, kept != stored
 
 
 def _normal(text: str) -> str:

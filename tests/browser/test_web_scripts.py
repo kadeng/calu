@@ -283,7 +283,7 @@ async def test_the_live_view_says_that_nothing_is_enforced_without_checkers(
     }
     await attached(page, base)
     assert await page.text_content("#honesty h3") == (
-        "Code honesty (enforce, not enforced (Unchecked)): not clean"
+        "Code honesty (enforce): not clean. The level Unchecked does not enforce it."
     )
     assert "the agent has no approval of its own" in await page.inner_text("#level-note")
     live.event(
@@ -298,12 +298,22 @@ async def test_the_live_view_says_that_nothing_is_enforced_without_checkers(
     assert await page.text_content("#stream .check") == (
         "UNJUDGED command step: ran the tests No checker ran."
     )
+    # A question is for the person, and the tool policy is no checker either.
+    for route, decision in (("question", "ESCALATE"), ("deny", "DENY"), ("subagent", "PASS")):
+        live.event("check.result", route=route, decision=decision, step_summary="S", judged=True)
+    await page.wait_for_function("document.querySelectorAll('#stream .check').length === 4")
+    shown = await page.locator("#stream .check").all_text_contents()
+    assert [text.strip() for text in shown[1:]] == [
+        "ESCALATE question for you: S",
+        "DENY rule: S",
+        "PASS subagent checker: S",
+    ]
     # Another level, chosen in any client: the mode is enforced again.
     live.event("auto_escalate.changed", settings={"edits": True})
     await page.wait_for_function("document.getElementById('level-note').hidden")
     assert await page.text_content("#honesty h3") == "Code honesty (enforce): not clean"
     live.event("check.result", route="command", decision="PASS", step_summary="listed files")
-    await page.wait_for_function("document.querySelectorAll('#stream .check').length === 2")
+    await page.wait_for_function("document.querySelectorAll('#stream .check').length === 5")
     assert "command checker: listed files" in await page.inner_text("#stream")
 
 
@@ -411,7 +421,7 @@ async def test_start_opens_the_live_view_of_the_session_it_began(
     page: Any, base: str, live: Live
 ) -> None:
     """The page worked on the new session under the address of the one that had stopped."""
-    live.snapshot["state"] = "stopped"
+    live.snapshot |= {"state": "stopped", "auto_escalate": {"unchecked": True}}
     await attached(page, base)
     await page.click("#start")
     await page.wait_for_function("document.getElementById('note').textContent === 'attached'")
@@ -426,6 +436,8 @@ async def test_start_opens_the_live_view_of_the_session_it_began(
     await page.wait_for_url(f"{base}/sessions/{began}/live")
     history = await page.get_attribute("a:has-text('recorded history')", "href")
     assert history is not None and history.endswith(f"/sessions/{began}")
+    # The page of the new session shows the level from its first snapshot, without a reload.
+    assert "Supervision level: Unchecked" in await page.inner_text("#level-note")
 
 
 async def test_the_arc_page_shows_bidirectional_controls_as_signs(page: Any, base: str) -> None:

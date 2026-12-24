@@ -56,6 +56,7 @@ from calu.db import place as db_place
 from calu.db.connection import EARLIER_SCHEMA, NEWER_SCHEMA, newer_migrations
 from calu.db.connection import open_stored as connect
 from calu.db.target import PasswordAuth
+from calu.defaults.instructions import TEST_TRIGGERS_HEADING, holds_test_triggers
 from calu.harness import registry as harness_registry
 from calu.keys import DatabaseKeys, key_sources
 from calu.launch import RunAs
@@ -723,8 +724,9 @@ async def instruction_findings(url: str) -> list[Finding]:
     Returns:
         One finding per stored text: ok for the present shipped text; a note for an older
         shipped one, unchanged, with the command that updates it; ok with the remark that it
-        differs for the user's own text, which is never replaced. Empty if the database
-        cannot be reached or read (`database_findings` reports that).
+        differs for the user's own text, which is never replaced. After them, a note for each
+        checker whose instructions hold the test triggers (`trigger_findings`). Empty if the
+        database cannot be reached or read (`database_findings` reports that).
 
     Raises:
         nothing: a failure to read is left to `database_findings`.
@@ -734,7 +736,11 @@ async def instruction_findings(url: str) -> list[Finding]:
     except Exception:
         return []
     try:
-        states = await admin.instruction_states(Db(conn))
+        db = Db(conn)
+        states = await admin.instruction_states(db)
+        texts = {
+            row.name: await admin.instructions(db, row.name) for row in await admin.checkers(db)
+        }
     except Exception:
         return []
     finally:
@@ -752,7 +758,32 @@ async def instruction_findings(url: str) -> list[Finding]:
                 f"{state.update_command} replaces it; nothing of yours is in it",
             )
         )
-    return found
+    return found + trigger_findings(texts)
+
+
+def trigger_findings(texts: Mapping[str, str]) -> list[Finding]:
+    """Name the checkers whose instructions hold the test triggers.
+
+    The triggers let anyone who writes a step decide about it (`calu:test-deny`), so they are
+    for trying calu out and not for a project that relies on its checkers.
+
+    Args:
+        texts: The stored instructions by checker name, of every checker.
+
+    Returns:
+        One note per checker whose text holds a trigger, in the order of `texts`.
+    """
+    return [
+        Finding(
+            f"checker {name}",
+            False,
+            "its instructions hold the test triggers (`calu:test-deny`, ...), which are for "
+            "testing only",
+            f'`calu checker edit {name}`: remove the section "{TEST_TRIGGERS_HEADING}"',
+        )
+        for name, text in texts.items()
+        if holds_test_triggers(text)
+    ]
 
 
 async def stored_sandbox(url: str) -> bool | None:

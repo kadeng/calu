@@ -285,6 +285,15 @@
     }
   }
 
+  // Names who decided about a step, as `calu.protocol.messages.shown_judge` does for the
+  // terminal: no checker runs for a question of the agent, for a step the tool policy decides,
+  // and for one that nobody judged.
+  function judgeOf(route, shown) {
+    if (route === "question") return "question for you";
+    if (["allow", "deny", "escalate"].includes(route)) return "rule";
+    return `${route} ${shown === "UNJUDGED" ? "step" : "checker"}`;
+  }
+
   // Whether no checker runs (the level "Unchecked"), as the session last reported it, and the
   // honesty state it last sent. An enforcing honesty mode stops nothing while no checker runs.
   let unchecked = false;
@@ -305,8 +314,8 @@
     card.id = "honesty";
     const title = document.createElement("h3");
     const idle = unchecked && ["enforce", "enforce-commit"].includes(info.mode);
-    title.textContent = `Code honesty (${info.mode}${idle ? ", not enforced (Unchecked)" : ""}): ` +
-      (info.clean ? "clean" : "not clean");
+    title.textContent = `Code honesty (${info.mode}): ${info.clean ? "clean" : "not clean"}` +
+      (idle ? ". The level Unchecked does not enforce it." : "");
     card.appendChild(title);
     const state = document.createElement("div");
     state.className = "row";
@@ -924,7 +933,7 @@
       case "check.result": {
         // A PASS that nobody judged (the level without checkers) reads UNJUDGED, not PASS.
         const shown = params.decision === "PASS" && params.judged === false ? "UNJUDGED" : String(params.decision);
-        line("check", `${params.route} ${shown === "UNJUDGED" ? "step" : "checker"}: ${params.step_summary || ""}`,
+        line("check", `${judgeOf(params.route, shown)}: ${params.step_summary || ""}`,
              params.comment || params.reason || "",
              { className: `decision ${shown.toLowerCase()}`, text: shown },
              agent);

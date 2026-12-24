@@ -59,6 +59,7 @@ import {
   type SetupCard,
   type TabView,
 } from '../src/shared/chatModel';
+import { draftFollows, draftOwner, type DraftOwner } from '../src/shared/drafts';
 import { fixMarksMessage } from '../src/shared/honestyFix';
 import { fileClick, menuFor, rowClick, type ItemActionId } from '../src/shared/itemMenu';
 import { LEVELS, PERMISSION_MODES, PERMISSION_MODE_TEXTS, levelLabel, levelOf, type LevelId, type PermissionModeId } from '../src/shared/levels';
@@ -260,8 +261,8 @@ let announced = new Set<string>();
  * strip, `true` (the last open card) after a focus request of the state, else `undefined`.
  */
 let focusCard: string | true | undefined;
-/** The draft key the composer text currently belongs to. */
-let draftKey = '_';
+/** The session the composer text currently belongs to. */
+let composerOwner: DraftOwner = { key: '_', conversation: null };
 
 // ------------------------------------------------------------------ skeleton
 
@@ -1814,13 +1815,14 @@ function renderComposer(): void {
   const phase = sessionPhase(view.session.state);
   const busy = attached && (phase === 'busy' || phase === 'waiting');
   const blocked = !ui.side && target.to === null;
-  input.disabled = !attached || blocked;
-  // A stopped session takes no message, but the commands: the field stays usable for "/start".
+  // A stopped session takes no message, but the commands: the field stays usable for "/start",
+  // also after its connection closed.
   const stopped = stoppedMessage(view);
-  const placeholder = !attached
-    ? 'No session is attached.'
-    : stopped
-      ? stopped
+  input.disabled = (!attached && !stopped) || blocked;
+  const placeholder = stopped
+    ? stopped
+    : !attached
+      ? 'No session is attached.'
       : ui.side
         ? 'Ask a side question…'
         : target.to === null
@@ -1915,42 +1917,44 @@ function setInput(text: string): void {
 }
 
 /**
- * Return the key under which the composer text is kept: the attached session's id.
- *
- * @returns The attached session's id; else the id of the session in view; else "_".
- */
-function currentDraftKey(): string {
-  return view.sessions.attachedId ?? view.session.sessionId ?? '_';
-}
-
-/**
  * Remember the composer text for the current session and schedule a save.
  *
  * @returns Nothing. Side effect: updates `ui.drafts` (at most `MAX_DRAFTS` non-empty entries).
  */
 function storeDraft(): void {
-  if (input.value) ui.drafts[draftKey] = input.value;
-  else delete ui.drafts[draftKey];
+  if (input.value) ui.drafts[composerOwner.key] = input.value;
+  else delete ui.drafts[composerOwner.key];
   const keys = Object.keys(ui.drafts);
   for (const key of keys.slice(0, Math.max(0, keys.length - MAX_DRAFTS))) delete ui.drafts[key];
   persist();
 }
 
 /**
- * After the state changed: if the draft key changed, keep the text written for the previous key,
- * show the draft of the new key and drop the images attached to the previous key's message.
- * The key changes when another session is attached and also when the session in view changes
- * while none is attached (see `currentDraftKey`).
+ * After the state changed: if another session is in view (`draftOwner`), keep the text written
+ * for the previous one, show the draft of the new one and drop the images attached to the
+ * previous one's message. If the new session continues the same conversation (`draftFollows`),
+ * the text and the images stay in the composer and belong to the new session.
  *
  * @returns Nothing.
  */
 function syncDraft(): void {
-  const key = currentDraftKey();
-  if (key === draftKey) return;
+  const from = composerOwner;
+  const to = draftOwner(view);
+  // The conversation of a session can become known later than its id.
+  if (to.key === from.key) {
+    composerOwner = to;
+    return;
+  }
+  if (draftFollows(from, to, ui.drafts)) {
+    delete ui.drafts[from.key];
+    composerOwner = to;
+    storeDraft();
+    return;
+  }
   storeDraft();
-  draftKey = key;
+  composerOwner = to;
   attachments = [];
-  input.value = Object.hasOwn(ui.drafts, key) ? ui.drafts[key] : '';
+  input.value = Object.hasOwn(ui.drafts, to.key) ? ui.drafts[to.key] : '';
   growInput();
   updateCompletions();
 }
@@ -1971,8 +1975,8 @@ function syncDraft(): void {
  */
 function sendInput(delivery: 'queued' | 'inject'): void {
   const text = input.value.trim();
-  if (!isAttached(view) && !text.startsWith('/')) return;
   const stopped = stoppedMessage(view);
+  if (!isAttached(view) && !stopped && !text.startsWith('/')) return;
   if (ui.side) {
     if (!text) return;
     if (stopped) {
@@ -3009,8 +3013,8 @@ function onHostMessage(message: HostMessage): void {
 // Start of the page: build the skeleton, register the listeners, restore the composer draft,
 // render the state so far and tell the host that the page is ready (`ready`).
 buildSkeleton();
-draftKey = currentDraftKey();
-input.value = Object.hasOwn(ui.drafts, draftKey) ? ui.drafts[draftKey] : '';
+composerOwner = draftOwner(view);
+input.value = Object.hasOwn(ui.drafts, composerOwner.key) ? ui.drafts[composerOwner.key] : '';
 document.addEventListener('click', onClick);
 document.addEventListener('auxclick', (event) => {
   // A middle click on a link must not navigate either.

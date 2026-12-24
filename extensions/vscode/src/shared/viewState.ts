@@ -502,9 +502,11 @@ export interface ViewState {
   /**
    * The connection between the bridge and the attached session. `cause`: why a "lost" link
    * was given up (`lostCause`); "unreachable" means the session ended for this view
-   * (`sessionEnded` in `serverLoss.ts`).
+   * (`sessionEnded` in `serverLoss.ts`). `stopped`: true on a "lost" link whose session had
+   * said before that it stopped or failed; its `cause` is always "unreachable", and
+   * `session.state` keeps what the session said.
    */
-  link: { status: LinkStatus; message?: string; cause?: LostCause };
+  link: { status: LinkStatus; message?: string; cause?: LostCause; stopped?: true };
   /**
    * The attached session, or what is still known of the last one. Before the first attach it is
    * `noSession()`; after `ui.detached` too, but with the `workspace` kept. When the bridge stops,
@@ -660,7 +662,8 @@ export interface ViewState {
  *   state;
  * - `ui.link` `{state: "attached" | "reconnecting" | "lost", message, cause?}`: the bridge's
  *   `ide.link` (`cause` only with "lost"). For a session that ended (cause "unreachable") the
- *   honesty settings, model, effort, reporting level and project become a fresh window's;
+ *   honesty settings, model, effort, reporting level and project become a fresh window's. A
+ *   session that said it stopped or failed ended whatever the cause is (`ViewState.link.stopped`);
  * - `ui.attached` `{session_id, initialize, snapshot, events, complete, resumed?}`: the result
  *   of `ide.attach` / `ide.start`; replaces the transcript and resets the sequence number, the
  *   cost, the context and the honesty settings the host sends again, or with `resumed` continues
@@ -1831,10 +1834,12 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
     case 'ui.link': {
       const status = p.state === 'attached' || p.state === 'reconnecting' || p.state === 'lost' ? p.state : undefined;
       if (!status) return state;
-      const cause = status === 'lost' ? lostCause(p.cause, p.message) : undefined;
+      // A session that stops closes its connection, and the bridge gives up some seconds later.
+      const stopped = status === 'lost' && isAttached(state) && (state.session.state === 'stopped' || state.session.state === 'failed');
+      const cause = stopped ? 'unreachable' : status === 'lost' ? lostCause(p.cause, p.message) : undefined;
       const next: ViewState = {
         ...state,
-        link: { status, ...(str(p.message) && p.message ? { message: p.message } : {}), ...(cause ? { cause } : {}) },
+        link: { status, ...(str(p.message) && p.message ? { message: p.message } : {}), ...(cause ? { cause } : {}), ...(stopped ? { stopped } : {}) },
       };
       if (status !== 'lost') return next;
       // The session can no longer be reached: nothing is streaming, and nothing can be decided
@@ -1846,7 +1851,9 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       };
       // A session that ended shows no settings any more; its conversation stays known for
       // `/start`. Another loss keeps them: the same session may be attached again.
-      return cause === 'unreachable' ? withoutSessionSettings(lost, ['sessionId', 'claudeSessionId', 'workspace']) : lost;
+      if (cause !== 'unreachable') return lost;
+      const ended = withoutSessionSettings(lost, ['sessionId', 'claudeSessionId', 'workspace']);
+      return stopped ? { ...ended, session: { ...ended.session, state: state.session.state, agent: state.session.agent } } : ended;
     }
     case 'ui.attached':
       return applyAttach(state, p);
@@ -2393,7 +2400,8 @@ function pauseOf(p: Record<string, unknown>): ViewState['pause'] {
  *
  *     1. drop the transcript of the session shown before, with its agents' tabs, unless
  *        `resumed` is true; then also reset `lastSeq`, `turnBase`, the cost and context
- *        figures, `honestyStored` and `checkHumanEdits`. Step 3 sets the agents again.
+ *        figures, `honestyStored` and `checkHumanEdits`, and forget the conversation of
+ *        another session. Step 3 sets the agents again.
  *        `resumed` means that the host attached again to the session this state shows, asked
  *        only for the events after `lastSeq` and got them without a gap. This happens after
  *        a restart of the bridge. The transcript then stays and the events continue it
@@ -2429,7 +2437,8 @@ export function applyAttach(state: ViewState, p: Record<string, unknown>): ViewS
   // Cost, model calls and context belong to the session shown before; the limits are the
   // account's and stay. The replayed turns and the next `ui.usage` bring this session's numbers.
   const fresh = { ...state.usage, costUsd: null, numTurns: 0, context: null };
-  let next: ViewState = resumed ? unpendEscalations(state) : { ...clearTranscript(state), lastSeq: 0, turnBase: null, usage: fresh };
+  const session = state.session.sessionId === p.session_id ? state.session : { ...state.session, claudeSessionId: null };
+  let next: ViewState = resumed ? unpendEscalations(state) : { ...clearTranscript(state), session, lastSeq: 0, turnBase: null, usage: fresh };
   for (const raw of Array.isArray(p.events) ? p.events : []) {
     const e = obj(raw);
     if (typeof e.method !== 'string' || NOT_REPLAYED.has(e.method) || e.method.startsWith('ui.') || e.method === 'bridge.status') continue;

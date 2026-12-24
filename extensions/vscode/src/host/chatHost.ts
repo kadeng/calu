@@ -27,7 +27,7 @@ import { flagsForLevel } from '../shared/levels';
 import type { HostMessage, WebviewMessage } from '../shared/messages';
 import { lostCause, serverCheck, serverStoppedAfterLoss } from '../shared/serverLoss';
 import { neutraliseBidi } from '../shared/bidi';
-import { rulesNotice, trustArgs } from '../shared/slashCommands';
+import { presentSetting, rulesNotice, trustArgs } from '../shared/slashCommands';
 import { describeStatusbar, statusbarOf } from '../shared/statusbar';
 import { isAttached, own, sessionTitle, sideHistory, type EscalationView, type ViewEvent, type ViewState } from '../shared/viewState';
 import { errorText, type BridgeCore } from './bridgeCore';
@@ -533,7 +533,7 @@ export class ChatHost implements Disposable {
         // For this conversation alone. The effort is fixed when a run starts, so the choice
         // applies from the conversation's next resume or fork.
         await this.run('Changing the effort', async () => {
-          await this.setConversationSetting(`${this.chat.state.session.agent.harness}.effort`, message.effort);
+          if (!(await this.setConversationSetting(`${this.chat.state.session.agent.harness}.effort`, message.effort))) return;
           this.notice('info', `Effort "${message.effort}" applies to this conversation from its next resume or fork. Other sessions keep the default in Settings.`);
         });
         return;
@@ -598,13 +598,13 @@ export class ChatHost implements Disposable {
         return;
       case 'setHonestyMode':
         await this.run('Changing the honesty mode', async () => {
-          await this.setConversationSetting('honesty.mode', message.mode);
+          if (!(await this.setConversationSetting('honesty.mode', message.mode))) return;
           this.notice('info', `Honesty mode "${message.mode}" applies to this conversation, its resumes and its forks.`);
         });
         return;
       case 'setHonestyJudging':
         await this.run('Changing the way of judging honesty', async () => {
-          await this.setConversationSetting('honesty.judging', message.judging);
+          if (!(await this.setConversationSetting('honesty.judging', message.judging))) return;
           this.notice('info', `Honesty is judged by "${message.judging}" in this conversation, its resumes and its forks.`);
         });
         return;
@@ -874,23 +874,30 @@ export class ChatHost implements Disposable {
    * Change a setting for the attached conversation alone (`conversation_settings.set`):
    * calu's stored settings and other sessions keep their values; resumes and forks of the
    * conversation inherit it. The session answers every client with
-   * `conversation_settings.changed`, which the view follows.
+   * `conversation_settings.changed`, which the view follows. The value that is in force
+   * already (`presentSetting`) is not sent, and `HostUi.flash` says so: the conversation keeps
+   * following calu's stored settings.
    *
    * @param key "honesty.mode", "honesty.judging", or the reporting level or the effort of the
    *   session's harness (`<harness>.report_verbosity`, `<harness>.effort`).
    * @param value The new value ("default" is a value of the effort and the reporting level).
-   * @returns A promise that resolves when the session took the change.
+   * @returns True when the session took the change; false if the value is in force already.
    * @throws (rejects) Error if no session is attached ("Attach a session first …") or the
    *   session refused the change.
    */
   private async setConversationSetting(
     key: ConversationSettingSetParams['key'],
     value: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!isAttached(this.chat.state)) {
       throw new Error("Attach a session first; this changes the attached conversation. The defaults for new sessions are in calu's Settings.");
     }
+    if (presentSetting(this.chat.state, key) === value) {
+      this.ui.flash(`calu: "${value}" applies already; nothing was changed.`);
+      return false;
+    }
     await this.bridge.session('conversation_settings.set', { key, value });
+    return true;
   }
 
   /**
@@ -1300,7 +1307,10 @@ export class ChatHost implements Disposable {
    * React to a lost connection to the session (`shared/serverLoss.ts`). Nothing answers at the
    * session's address and no server runs: say "The calu server stopped" with "Start server" and
    * "Retry". If the session's address does not answer but a server runs, the session ended.
-   * The chat then shows the session list and no notification. Any other loss: offer to attach
+   * The chat then shows the session list and no notification. A session that had said before
+   * that it stopped (`ViewState.link.stopped`) keeps its card "Resume the conversation" instead
+   * of the list, whatever the cause is, and the stopped server is named only if `ide.status`
+   * says for sure that none runs. Any other loss: offer to attach
    * again; "Attach again" tries the same session first and opens the session picker if that fails
    * for any reason.
    *
@@ -1311,11 +1321,14 @@ export class ChatHost implements Disposable {
   private async onLinkLost(message: string, cause: unknown): Promise<void> {
     const sessions = this.sessions;
     sessions.attachedId = null;
+    const stopped = this.chat.state.link.stopped === true;
     const why = lostCause(cause, message);
-    if (why === 'unreachable') {
-      const status = await sessions.refreshStatus();
+    if (stopped || why === 'unreachable') {
+      const check = serverCheck(await sessions.refreshStatus());
       void sessions.refresh();
-      if (!serverStoppedAfterLoss(why, serverCheck(status))) {
+      // The user may have resumed the conversation while the status was asked.
+      if (sessions.attachedId !== null) return;
+      if (stopped ? check !== 'stopped' : !serverStoppedAfterLoss(why, check)) {
         this.updateHints();
         return;
       }
