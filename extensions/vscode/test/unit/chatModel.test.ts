@@ -317,6 +317,29 @@ describe.skipIf(!BROWSER)('the composer of a stopped session', () => {
   });
 });
 
+describe.skipIf(!BROWSER)('the header of a stopped session', () => {
+  it('still says how honesty stood, and offers no change', { timeout: PAGE_TIMEOUT }, async () => {
+    const snapshot = { state: 'stopped', workspace: '/w', claude_session_id: 'c1', model: 'opus', honesty: { mode: 'enforce', unreviewed_count: 3, baseline: 'abc' } };
+    const seen = await inPage(
+      `await import('./webview/main');
+      send({ type: 'reset', state: input });
+      await frame();
+      const chip = document.querySelector('[data-testid="header-honesty"]');
+      chip.click();
+      await frame();
+      const entries = [...document.querySelectorAll('.honesty-menu button')];
+      return [chip.textContent, document.querySelector('[data-testid="header-model"]').value, entries.length > 8, entries.filter((b) => !b.disabled).map((b) => b.textContent)];`,
+      stateOf(
+        running,
+        { method: 'ui.attached', params: { session_id: 's1', snapshot, events: [] } },
+        { method: 'ui.checkHumanEdits', params: { value: true } },
+        { method: 'ui.link', params: { state: 'lost', message: 'gone', cause: 'unreachable' } },
+      ),
+    );
+    expect(seen).toEqual(['Honesty: 3 unreviewed', 'opus', true, []]);
+  });
+});
+
 describe.skipIf(!BROWSER)('the card of a stopped session', () => {
   it('keeps its buttons where they are while the bridge reconnects and gives up', { timeout: PAGE_TIMEOUT }, async () => {
     const help = { command: 'calu serve', tool: 'plain', detach: '', note: 'n' };

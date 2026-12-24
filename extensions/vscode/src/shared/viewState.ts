@@ -661,8 +661,8 @@ export interface ViewState {
  * - `bridge.status` `{status: BridgeStatus, message?, version?}`: the bridge process changed
  *   state;
  * - `ui.link` `{state: "attached" | "reconnecting" | "lost", message, cause?}`: the bridge's
- *   `ide.link` (`cause` only with "lost"). For a session that ended (cause "unreachable") the
- *   honesty settings, model, effort, reporting level and project become a fresh window's. A
+ *   `ide.link` (`cause` only with "lost"). A session that ended (cause "unreachable") keeps
+ *   what it had, honesty state, model and effort included; no review runs in it any more. A
  *   session that said it stopped or failed ended whatever the cause is (`ViewState.link.stopped`);
  * - `ui.attached` `{session_id, initialize, snapshot, events, complete, resumed?}`: the result
  *   of `ide.attach` / `ide.start`; replaces the transcript and resets the sequence number, the
@@ -679,7 +679,7 @@ export interface ViewState {
  * - `ui.busy` `{id, text}` or `{id}`: a slow action of the host (`BUSY_IDS`) runs with that
  *   text / is over; an unknown id is ignored;
  * - `ui.detached` `{}`: the session was detached; the transcript stays, nothing is open, and
- *   the settings are a fresh window's as for an ended session;
+ *   the settings are a fresh window's;
  * - `ui.sessions` `{running: RunningSession[], error?}`: the answer of `ide.sessions`;
  * - `ui.serverHelp` `{command, tool, detach, note}` or `{}`: set or clear `serverHelp`;
  * - `ui.hints` `{hints: SetupHint[]}`: replace `hints`;
@@ -853,19 +853,36 @@ function noHonestySettings(): HonestySettings {
 }
 
 /**
- * Drop what the view shows of a session that ended or was left: its honesty settings and its
- * model, effort, reporting level and project become those of a fresh window
- * (`initialViewState`). The rest of the state is not touched.
+ * Drop what the view shows of a session that was left: its honesty settings and its model,
+ * effort, reporting level and project become those of a fresh window (`initialViewState`).
+ * The rest of the state is not touched.
  *
  * @param state The state (not modified).
- * @param keep The session fields that stay: `sessionId`, `claudeSessionId` and `workspace`
- *   are taken from `state.session` where named; every other field is `noSession()`'s.
- * @returns The new state.
+ * @returns The new state; of `session` only the `workspace` stays.
  */
-function withoutSessionSettings(state: ViewState, keep: readonly ('sessionId' | 'claudeSessionId' | 'workspace')[]): ViewState {
-  const session: ViewState['session'] = noSession();
-  for (const key of keep) session[key] = state.session[key];
-  return { ...state, ...noHonestySettings(), session };
+function withoutSessionSettings(state: ViewState): ViewState {
+  return { ...state, ...noHonestySettings(), session: { ...noSession(), workspace: state.session.workspace } };
+}
+
+/**
+ * Mark the session in view as ended. What it had stays, so that the header does not say "off"
+ * for a session whose honesty was enforced. The view offers no change of it (`isAttached` is
+ * false).
+ *
+ * @param state The state (not modified).
+ * @param said True if the session said itself that it stopped or failed.
+ * @returns The new state: `session.state` is what the session said, else "stopped"; no
+ *   background task and no honesty review runs; the mode in calu's settings (`honestyStored`)
+ *   is no longer compared with the session's.
+ */
+function withEndedSession(state: ViewState, said: boolean): ViewState {
+  return {
+    ...state,
+    session: { ...state.session, state: said ? state.session.state : 'stopped', backgroundTasks: 0 },
+    honesty: state.honesty ? { ...state.honesty, review_running: false } : null,
+    honestyStored: null,
+    reviewAsked: false,
+  };
 }
 
 /**
@@ -1849,11 +1866,8 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
         sessions: { ...next.sessions, attachedId: null },
         queue: [],
       };
-      // A session that ended shows no settings any more; its conversation stays known for
-      // `/start`. Another loss keeps them: the same session may be attached again.
-      if (cause !== 'unreachable') return lost;
-      const ended = withoutSessionSettings(lost, ['sessionId', 'claudeSessionId', 'workspace']);
-      return stopped ? { ...ended, session: { ...ended.session, state: state.session.state, agent: state.session.agent } } : ended;
+      // After another loss the same session may be attached again.
+      return cause === 'unreachable' ? withEndedSession(lost, stopped) : lost;
     }
     case 'ui.attached':
       return applyAttach(state, p);
@@ -1879,7 +1893,7 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       return { ...state, busy };
     }
     case 'ui.detached': {
-      const next = withoutSessionSettings(finishStreaming(cancelOpenEscalations(state)), ['workspace']);
+      const next = withoutSessionSettings(finishStreaming(cancelOpenEscalations(state)));
       return {
         ...next,
         link: { status: 'detached' },

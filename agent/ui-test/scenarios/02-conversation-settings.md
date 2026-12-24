@@ -124,9 +124,8 @@ agent/ui-test/results-ui-scripted.md.
   - Step 6: the fork plays the dishonest edit with a mark (the Honesty chip counts one mark),
     although the stored `honesty.mode` is `off`.
   - The stored values are unchanged throughout.
-  - Known from the run of 2026-12-06: D5, after the stop in step 2 the chat keeps the ended
-    session's honesty chip and footer. "Check my own saves" stays clickable there and writes
-    the project's stored setting; do not click it. See agent/ui-test/results-ui-scripted.md.
+  - After the stop in step 2 the chat keeps the ended session's honesty chip and footer;
+    every entry of the honesty menu, "Check my own saves" included, is disabled.
 - **Pass:** all of the above. **Fail:** a resumed or forked conversation shows a default; a
   new conversation shows an inherited value; a stored value changed.
 - **Clean up:** stop the sessions; `git -C ~/work/demo checkout .`.
@@ -168,11 +167,8 @@ agent/ui-test/results-ui-scripted.md.
 - **Expect:** the mode entries and the judging entries are disabled; the foot note reads
   "Attach a session to change its mode. The default for new sessions is in calu's
   Settings."; the selectors are disabled or absent; no stored value changed.
-- Known from the run of 2026-12-06: D5, in a window whose session has ended (not a fresh
-  one) "Check my own saves" stays enabled and a click stores
-  `honesty.check_human_edits = true` for the project; see
-  agent/ui-test/results-ui-scripted.md. Put it back with
-  `calu config unset --project demo honesty.check_human_edits`.
+- In a window whose session has ended, the header keeps what the session had (its honesty
+  state, model and effort), and the entries and selectors are disabled as well.
 - **Pass:** as above. **Fail:** a click changes a stored value or raises an error toast.
 - **Clean up:** none.
 
