@@ -5,7 +5,7 @@
 Calu is an agentic coding system with supervision built in. Underneath, each session runs 
 an agentic coding harness of your choice: [Claude Code](https://claude.com/claude-code), 
 [Google's Antigravity](https://antigravity.google/), or Calu's
-own based on Pydantic AI. 
+own based on [Pydantic AI](https://pydantic.dev/docs/ai/harness/). 
 
 - **Independent checker agents** judge every command, edit, commit, and subagent result
   against rules you write. Combat AI slop language, enforce confidentiality rules,
