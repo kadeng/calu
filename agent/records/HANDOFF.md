@@ -28,8 +28,8 @@ channel `#calu`.
 
 ## NOW (2026-12-25): type checkers and further languages for codalu
 
-The branch `feature/c-family` (worktree `calu3-cxx`) has C, C++ and CUDA (requirement 142, D375; `test-plan.md`, section BT). It
-waits for the owner.
+codalu reads C, C++ and CUDA (requirement 142, D375; `test-plan.md`, section BT). This is merged. A live session, a project with a
+`compile_commands.json`, an installed CUDA SDK and an older `clangd` have not been tried.
 
 Requirement 141 is built and merged to `main`: codalu asks a type checker about Python, TypeScript and Rust (D372, D373) and
 reads Kotlin (D374). Tests and measurements: `test-plan.md`, sections BQ to BS.

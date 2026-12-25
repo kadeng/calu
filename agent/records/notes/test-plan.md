@@ -3785,7 +3785,7 @@ Found by looking at the result, and fixed: Java files that call Kotlin code were
 Automated tests: 626 of codalu in Python, 42 of them for Kotlin, 6,258 unit tests of calu, 741 of the VSCode extension. Not tried: a live session on a Kotlin project,
 the callers' panel in a real VSCode, and projects with compiler plugins.
 
-## BT. C, C++ and CUDA (2026-12-25, requirement 142, D375, branch `feature/c-family`)
+## BT. C, C++ and CUDA (2026-12-25, requirement 142, D375)
 
 Tried on five public projects, none of them built and without a CUDA SDK, with clangd 23.1. Possible uses for units drawn at random:
 
