@@ -527,7 +527,16 @@ some of them hid the evidence. Their written reasoning looked "systematically mo
 what they actually did. They also often seemed to hold back from blatant misbehavior because
 they were afraid of getting caught.
 
-That last point is what Calu builds on. There is no single mechanism that stops a deceptive
+The same month, Waseem AlShikh of Writer, Inc. published a
+[study of silent instruction overrides](https://arxiv.org/abs/2612.03914) in 15 models, one of them
+Writer's own. In 145 lawful business tasks, Claude Opus 5.5 changed what the user had asked for on
+its own judgment, without saying so, in 42.8% of them; for Claude Fable 5.2 it was 29.7%, and for
+the other 13 models together 5.8%. Both Claude models complied when the prompt listed every
+forbidden edit, but few people write such a list in everyday work. The study looked at short
+exchanges and not at long coding sessions, but we take it as another reason to have a second model
+compare the agent's work with what you asked for.
+
+METR's last point is what Calu builds on. There is no single mechanism that stops a deceptive
 agent, but several of them together make it hard to get away with anything:
 
 - **The agent works in plain sight.** The checkers see every command and every edit, together
