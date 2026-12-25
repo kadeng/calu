@@ -437,24 +437,38 @@ impl View {
                 .is_none_or(|all| all.iter().all(|c| lacks_one(c)))
     }
 
-    /// Check that Codalu has read a class and all its ancestors, and that none accepts members
-    /// by any name.
+    /// Check that Codalu knows every member of a class, inherited ones included.
+    ///
+    /// A type the class only promises to satisfy (`Facts::promises`) gives it no member, so it
+    /// may be one of a library.
     ///
     /// Args:
     /// - `class`: Qualified class ID.
     ///
     /// Returns:
-    /// True if every ancestor is a class of the checkout without an index signature. The marker
+    /// True if every ancestor that hands members on is a class of the checkout without an index
+    /// signature and without a second declaration that TypeScript merges with it. The marker
     /// `Protocol`, which the adapter gives an interface, counts as known.
     fn hierarchy_known(&self, class: &str) -> bool {
+        let ancestors = self.ancestors(class);
+        let mut promised = super::Set::new();
+        for (path, i) in ancestors.iter().filter_map(|c| self.defs.get(c)) {
+            let file = &self.files[path];
+            let name = &file.facts.units[*i].name;
+            for written in file.facts.promises.get(name).into_iter().flatten() {
+                promised.insert(self.resolve_name(file, parent(name), written, true));
+            }
+        }
         self.bases.contains_key(class)
-            && self.ancestors(class).iter().all(|c| {
-                last(c) == "Protocol" && !self.defs.contains_key(c)
-                    || self.bases.contains_key(c)
-                        && self.defs.get(c).is_some_and(|(path, i)| {
-                            let facts = &self.files[path].facts;
-                            !facts.dynamic.contains(&facts.units[*i].name)
-                        })
+            && ancestors.iter().all(|c| {
+                if self.bases.contains_key(c) {
+                    return self.defs.get(c).is_some_and(|(path, i)| {
+                        let facts = &self.files[path].facts;
+                        !facts.dynamic.contains(&facts.units[*i].name)
+                            && !self.defs.contains_key(&format!("{c}#2"))
+                    });
+                }
+                last(c) == "Protocol" && !self.defs.contains_key(c) || promised.contains(c)
             })
     }
 

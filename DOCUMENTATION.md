@@ -3104,14 +3104,36 @@ Codalu parses files that Claude writes, so Calu starts it with as little as it n
   directory that says so and why ("codalu reads … without a sandbox").
 
 Codalu answers "unknown" for a place where it cannot tell what is used, such as a call on a
-value without a type. A changed unit can have hundreds of such places. In Python code it then
-asks the type checker [ty](https://docs.astral.sh/ty/), which comes with Calu, what the name
-there stands for. If your `Database.get` changed and the `a` in `a.get(key)` is a `dict`, the place is
-ruled out. This takes a second or two for the first question and a fraction of a second later. `ty`
-runs in Codalu's sandbox and keeps the project's types in memory, about 500 MB for one of the
-size of Calu's own.
+value without a type. A changed unit can have hundreds of such places. It then asks a type
+checker what the name there stands for. If your `Database.get` changed and the `a` in
+`a.get(key)` is a `dict`, the place is ruled out. The type checkers come with Calu and run in
+Codalu's sandbox:
 
-`ty` has to find your code and its packages. Calu works out the source directories from the
+| Language | Type checker | Setting | Memory | First answer |
+|---|---|---|---|---|
+| Python | [ty](https://docs.astral.sh/ty/) | `honesty.codalu.type_oracle` | about 500 MB | after 1 to 2 s |
+| TypeScript, JavaScript | the [TypeScript](https://www.typescriptlang.org/) compiler, version 7 | `honesty.codalu.typescript_oracle` | about 300 MB | after 1 s |
+| Rust | [rust-analyzer](https://rust-analyzer.github.io/) | `honesty.codalu.rust_oracle` | 1 to 2 GB | 10 to 30 s after the session first needs Codalu |
+
+The numbers are for projects of 30,000 to 60,000 lines. Later answers take a fraction of a
+second. Codalu starts a type checker only if the project has code of its language, and it doesn't
+wait for `rust-analyzer`: until that has read the project, the model below gets the places. Each
+worktree has type checkers of its own, so several Rust worktrees need a lot of memory. The
+value `off` switches one off, and for the last two you can name another program:
+
+```bash
+calu config set honesty.codalu.rust_oracle off
+calu config set honesty.codalu.typescript_oracle /opt/typescript/lib/tsc
+```
+
+They only read your project. The TypeScript compiler uses the `tsconfig.json` files and
+`node_modules`; a git worktree without its own `node_modules` has no types for installed
+packages, so more places stay undecided there. `rust-analyzer` needs `cargo`, which it looks for on the
+`PATH` and in `~/.cargo/bin` (`honesty.codalu.rust_toolchain` names another toolchain), and the
+packages you have downloaded already. It runs no build script and no procedural macro, so the
+code those generate is unknown to it.
+
+For Python, `ty` has to find your code and its packages. Calu works out the source directories from the
 `__init__.py` files, and takes the nearest `.venv` or `venv` above them. A git worktree without an
 environment of its own uses the main checkout's, with its own sources. For another layout, say
 where things are:
@@ -3120,10 +3142,10 @@ where things are:
 calu config set honesty.codalu.source_roots '["backend/src", "tools"]'
 calu config set honesty.codalu.python_environment envs/py314
 calu config set honesty.codalu.python_paths '["vendor"]'
-calu config set honesty.codalu.type_oracle off     # ask no type checker
+calu config set honesty.codalu.type_oracle off     # ask no type checker about Python
 ```
 
-What `ty` cannot tell either goes to a model, if you allow that. With
+What a type checker cannot tell either goes to a model, if you allow that. With
 `honesty.dependents_judge` on, Calu puts them to a model in one listing, as a person skims
 the result of a search: two lines around each place, grouped by file and function. The model
 may dismiss a place only because the shown lines prove that the code there uses something

@@ -5,6 +5,10 @@ export declare class Client {
   /** Close the connection. */
   close(): void;
 }
+/** Anything that can be closed. */
+export interface Closeable {
+  close(): void;
+}
 /** Anything that can be read from. */
 export interface Readable {
   read(size: number): string;

@@ -327,3 +327,5 @@ code or work to a central place than the case is worth. They are on the local br
   would make the extra step unnecessary and repeat it at every join. A sudo-capable `dev` as
   the container's default user (`calu container create --user dev --sudo`, `USER dev`) was
   discussed with the owner on 2026-12-09 as the simpler arrangement; not designed yet.
+- codalu doesn't find the roots of Rust packages by itself, and calu names none. So `crate::` paths and traits of other packages
+  stay open, and only `rust-analyzer` settles them (`lib/codalu/TODO.md`). Reading the `Cargo.toml` files would also help without it.

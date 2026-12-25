@@ -424,6 +424,70 @@ Hydra `_target_` entries can also call project code without any source import;
 test fully qualified names alongside unrelated short names as in
 [tests/test_config.py](tests/test_config.py).
 
+## Letting a type checker decide the rest
+
+Your adapter will leave places open. In `const seen = load(); seen.get("a")`, nothing in the
+file says what `seen` is, so a change of `Database.get` makes it `unknown`. With a common name
+that adds up: `Id.new` had 327 such places in our own Rust code. A reviewer or a model has to
+read each of them, though a compiler knows the answer.
+
+So Codalu can ask one. It sends a language server the position of the called name and gets back
+where that name is defined. **The server says what a name stands for; Codalu decides what
+follows from it.** Keep it that way: a server knows nothing about contracts or reviews, and its
+"references" leave out calls that go through an interface.
+
+```text
+unknown site  ─►  Question  ─►  LanguageServer  ─►  Answer  ─►  Dialect::meaning  ─►  View::settle
+                  (path,        hover,              (text,      (Origin: a unit,      reaches,
+                   name)        typeDefinition,      places)     a library member,    covered,
+                                definition                       a plain value …)     ruled_out,
+                                                                                      or unknown
+```
+
+**First count, then build.** Open a real project, pick 300 units at random, and count the `unknown`
+sites and their causes. If most of them come from an import or a path your adapter could resolve,
+fix the adapter: that helps everyone, with or without the program.
+
+**Check that the program is usable.** We need all of these:
+
+| Question | Why |
+| --- | --- |
+| Can it answer without running the project's build? | Codalu must not run project code. `rust-analyzer` has settings for it. The Kotlin server runs Gradle unless you describe the project to it. |
+| May we ship it, and does it keep working? | Calu installs a fixed version, because we read the text it writes. JetBrains' Kotlin server stops working about a month after each build. |
+| Does it count columns in UTF-8? | `LanguageServer` insists on `positionEncoding: utf-8`. |
+| How long until the first correct answer, and how much memory does it take? | A round has 5 s. A program that needs longer is started by `open` (`Kind::starts_early`) and says when it's ready (`Dialect::announces_ready`). |
+| What does it say for a name it can't resolve? | Some answer with an empty list, some print the unknown name as if it were a type. |
+
+**Then add four things.**
+
+1. A `Dialect` in [`type_oracle/`](crates/codalu-cli/src/type_oracle/mod.rs): how to start the program, its
+   settings, and `meaning`, which turns one answer into `Origin`s. `Sources::find` gives you the
+   declaration at a place, for project and library files. Return `None` whenever a part is
+   uncertain. A program that is no language server implements `TypeOracle` directly.
+2. An entry in `Kind`, and a field in `TypeOracles` in [`protocol.rs`](crates/codalu-cli/src/protocol.rs). Raise
+   `PROTOCOL_VERSION`.
+3. The rules in [`View::settle`](crates/codalu-core/src/resolve/impact/settle.rs). Write down for your language when
+   a value can have a type it doesn't name. Python has protocols, TypeScript accepts any object whose
+   members fit, and in Rust a trait's method runs whatever implements it. These cases stay open.
+4. In Calu, a setting and the program's place in `src/calu/codalu/oracle.py`, and a pinned download
+   in `scripts/get-type-checkers.sh`. Calu passes paths and knows nothing about the language.
+
+**Test the answers, and what they must not do.** Follow
+[`test_typescript_oracle.py`](tests/test_typescript_oracle.py) or [`test_rust_oracle.py`](tests/test_rust_oracle.py): one small
+project with every kind of use, each named by a text on its line, and a table with the expected
+answers. A wrong `ruled_out` is the only expensive mistake, so put in the cases that could cause
+one: a union with the class in it, an intersection, an object the class fits, an implementation in
+another package, a class below a library class.
+
+Then check a few hundred units of two real projects, one of them not ours, against the server's
+own list of references for each unit. No place on that list may be `ruled_out` unless you can say why.
+This found two wrong rules that all small tests had passed:
+
+- For a call on `A | B`, the TypeScript server names one of the two definitions, so we ruled out the
+  other class.
+- In a Rust workspace Codalu may not know that a trait lives in another package. The implementation then
+  looked like an unrelated method.
+
 ## Checking the integration
 
 Debug with the smallest test for each feature first. When a caller goes

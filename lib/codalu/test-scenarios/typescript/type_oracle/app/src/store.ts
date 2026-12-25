@@ -1,3 +1,5 @@
+import type { Closeable } from "remotelib";
+
 /** Something with a key. */
 export interface Keyed {
   /** The key. */
@@ -48,6 +50,16 @@ export class Replica extends Database {
   override get(key: string): string {
     return key + "!";
   }
+}
+
+/** Closes files. It inherits nothing from the library's interface. */
+export class Files implements Closeable {
+  /** Look a file up. */
+  get(key: string): string {
+    return key;
+  }
+  /** Close all files. */
+  close(): void {}
 }
 
 /** A map with settings. */

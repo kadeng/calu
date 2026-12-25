@@ -26,25 +26,20 @@ and what is pushed. Other sessions push to `main` too (the clones `~/projects/ca
 `~/projects/calu`): fetch and merge before every push, and announce a push in the ARC
 channel `#calu`.
 
-## NOW (2026-12-24): stabilization
+## NOW (2026-12-25): type checkers and further languages for codalu
 
-The owner asked for a stable calu before new features. Six testers looked off the happy path
-(`stabilization-2026-12-23/README.md` has the findings and what became of each), and the fixes were
-tried with real agents (`test-plan.md`, section BN). `origin/main` is at `0b9d19cc`; everything after
-it is on local `main` and waits for the owner's go to push.
+Requirement 141. `ty` for Python and the change from pyright to pyrefly are on `origin/main` (`728e709b`).
 
-1. The last look at the chat's odd paths around a stopped session runs in the desktop `calu-stab-1`; its report
-   says what is left. All layers of tests passed on this state, and the leak checks are clean.
-2. After the owner's go: push, then look at CI.
-3. An installed calu then needs `calu upgrade`, `calu setup` (migrations 0017 to 0020, and the new checker
-   texts) and the new VSCode extension.
-4. Stop `calu-stab-1` when its report is in. `calu-stab-6` is stopped; its key and logins are removed.
-5. The benchmark of whole sessions (four tasks in a clone of calu, honesty on and off) was run with a script
-   that is not in the repository yet; it belongs into `scripts/manual/`.
+1. Local `main` has one commit on top: ty dropped an answer on its first use, which made CI fail. It waits for the owner's go.
+2. `feature/type-oracle-typescript-rust` (worktree `calu3-oracle`) is built on that and tested (`test-plan.md`, section BR). It has
+   the README's section "Languages" and the new chapter of `lib/codalu/ADDING_A_LANGUAGE.md`.
+3. `feature/kotlin` (worktree `calu3-kotlin`) is built on 2: a Kotlin adapter for codalu, without a type checker. No usable
+   language server exists; what was tried is in `kotlin-for-codalu.md`.
+4. An installation needs `calu upgrade` afterwards, because codalu's protocol version changes, and a server restart.
 
-Waiting for the owner: Q37, Q38, the open proposals for more lenient checker instructions, and whether Start in
-`calu web` should resume the conversation as the other clients do (`backlog.md`). Not to be done:
-work on `honesty.judging` "edits", and moves or renames recognised by comparison (`backlog.md`).
+Waiting for the owner: the merge of both branches, whether Kotlin gets a type checker, Q37, Q38, the open proposals for more lenient
+checker instructions, and whether Start in `calu web` should resume the conversation as the other clients do (`backlog.md`).
+Not to be done: work on `honesty.judging` "edits", and moves or renames recognised by comparison (`backlog.md`).
 
 ## Before that (2026-12-23): every agent runs as the user under root
 

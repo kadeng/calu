@@ -24,6 +24,7 @@ Mandatory reading, like everything in this directory (`AGENTS.md`). The source p
 | `pyproject.toml` | Package, dependencies, ruff, pyrefly and pytest settings |
 | `docker-compose.yml`, `docker/dev.Dockerfile` | Development system `dev` and test database `caludb` |
 | `scripts/wsl-test.sh` | Format check, lint, type check and tests in WSL |
+| `scripts/get-type-checkers.sh` | Downloads the type checkers codalu asks about TypeScript and Rust, in fixed versions with their SHA-256. `install.sh` runs it for an installation, CI and a developer for the tests |
 | `scripts/db-tests.sh` | The database layer (`uv run pytest -m 'db and not live and not browser'`, extra pytest arguments passed on); the form a sandboxed Calu session can run outside the sandbox (DOCUMENTATION.md, "Developing Calu inside Calu") |
 | `.github/workflows/checks.yml` | CI: the same checks, the database and browser layers, the installed wheel, and the job `codalu`, which builds and tests `lib/codalu` and runs calu's tests that need the built program |
 | `.github/workflows/vscode-extension.yml` | Builds and tests the VSCode extension as `calu.vsix` (artifact `calu-vsix`), also in a real VSCode (`extensions/vscode/scripts/test-in-docker.sh`); a push to `main` replaces the file on the pre-release `vscode-extension-latest`; `release.yml` calls it and attaches the file to a tag's draft release |

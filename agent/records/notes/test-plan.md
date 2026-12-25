@@ -3702,3 +3702,53 @@ empty read-only home. The last one showed that ty could not unpack its standard 
 
 Automated tests: 6249 unit, 401 database, 85 browser, 560 of codalu in Python and its Rust tests. Not tried: a session in VSCode, calu as root, and a project
 other than calu.
+
+## BR. Type checkers for TypeScript and Rust (2026-12-25, requirement 141, D373, branch `feature/type-oracle-typescript-rust`)
+
+**Places codalu can't decide**, for units drawn at random with a fixed seed:
+
+| Project | Units | Undecided before | after | Time for all lookups |
+|---|---|---|---|---|
+| calu's VSCode extension (TypeScript, 149 files) | 300 | 6,349 | 1,658 | 8.2 s |
+| hono (TypeScript, 400 files, installed packages missing) | 400 | 10,265 | 6,183 | 22.6 s |
+| codalu itself (Rust, 35 files) | 300 | 2,296 | 94 | 2.5 s |
+| ripgrep (Rust, 105 files) | 400 | 17,035 | 1,609 | 16.8 s |
+
+What is left in TypeScript is mostly data typed `unknown` or `Record<string, unknown>`, and functions held in variables. In
+ripgrep it is calls through a trait of another package. The npm installation of hono failed, so its libraries had no types.
+
+**Is a use ruled out that is one?** The servers were asked for the references of every unit, and each reference was looked up
+among the places that were ruled out, by line and column. A script did this in the scratch directory; it isn't in the repository.
+
+| Project | Units | Ruled out through the type checker | Among the references |
+|---|---|---|---|
+| ripgrep | 2,818 | about 139,000 settled places in all | 0 |
+| codalu | 640 | 5,306 | 0 |
+| hono | 281 | 3,868 | 0 |
+| the extension | 1,307 | 19,791 | 90 |
+
+The 90 are no mistakes. TypeScript lists the members of all classes that implement one interface together, and codalu keeps
+them apart: after a change of `Disposable.dispose` a call on a `ChatHost` runs `ChatHost.dispose`, which has a contract of its own.
+
+The check found two wrong rules that the small tests had passed: a variant such as `Scope::Unit` did not count as a use
+of the enum, and an implementation of a trait in another package was taken for an unrelated method. The scenario tests found
+a third: for a call on `A | B` the TypeScript server names only one definition.
+
+**With a real model** (Haiku), `scripts/manual/compare_lookup_modes.py`, one run each:
+
+| | Without: wait, units to judge again, input tokens | With |
+|---|---|---|
+| TypeScript, 25 random units | 92 s, 111, 67,991 | 75 s, 78, 47,266 |
+| TypeScript, 5 common names | 67 s, 197, 80,681 | 66 s, 64, 31,727 |
+| Rust, 25 random units | 56 s, 43, 29,204 | 44 s, 41, 10,532 |
+| Rust, 7 common names | 196 s, 792, 396,121 | 93 s, 230, 61,375 |
+
+Before very long lines were cut, the 25 random TypeScript units took 1,429,924 input tokens, because of a checked-in bundle.
+
+**rust-analyzer's start** on codalu's code: 13 s until it is ready, the first round of 282 places 4.7 s, later ones 0.1 s, 1.8 s
+after a changed signature, 1.5 GB. tsc on the extension: 2,931 places in 1.0 s, 282 MB.
+
+Both programs ran in calu's sandbox for codalu through calu's own launcher, and a session test uses the compiler there.
+Automated tests: 6,258 unit and 401 database tests, 584 of codalu in Python and its Rust tests. Not tried: a live session on a TypeScript or
+Rust project, calu as root, VSCode, a machine without glibc, and arm64.
+

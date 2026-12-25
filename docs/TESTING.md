@@ -284,7 +284,7 @@ for the disk (recreate it once: `docker compose up -d caludb --wait`).
 | Job | What it runs |
 |---|---|
 | `checks` | `ruff format --check`, `ruff check`, `pyrefly check`, then `pytest -m 'not live and not browser and not fuzz'` against a `postgres:18` service -- the unit and database layers |
-| `codalu` | In `lib/codalu`: the compiler `rust-toolchain.toml` pins, `cargo build --locked --release`, `cargo test`, `cargo clippy`, `cargo fmt --check` and the scenario tests (`python3 -m unittest discover -s tests`). Then Calu's unit tests that use Codalu, against the built program. In every other job these tests are skipped, because no program is there |
+| `codalu` | In `lib/codalu`: the compiler `rust-toolchain.toml` pins, `cargo build --locked --release`, `cargo test`, `cargo clippy`, `cargo fmt --check`, the type checkers for TypeScript and Rust (`scripts/get-type-checkers.sh`) and the scenario tests (`python3 -m unittest discover -s tests`). Then Calu's unit tests that use Codalu, against the built program. In every other job these tests are skipped, because no program is there |
 | `browser` | `playwright install --with-deps chromium` (a runner has root, so it needs no `scripts/get-browser.sh`), then `pytest -m browser` |
 | `package` | `uv build`, then installs the wheel into a throwaway environment and runs `calu --version`, `calu protocol` and an import of the package data out of `site-packages` -- the check that D41 traded the single binary for |
 

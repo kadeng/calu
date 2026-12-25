@@ -1516,6 +1516,11 @@ broken down or extended. Derived requirements and design decisions belong in
     functionality we use in abstractions so it's easy to replace ty with something else in the
     future or to extend the approach to further languages with other type oracles".
 
+141. Type oracles for further languages (stated 2026-12-25): "Yes, merge. Then TypeScript, Rust and
+    Kotlin equivalents in new branches. Update the documentation for adding new languages. Make it
+    clear in the Readme (not in the initial section, but in a later one) that code honesty relies on
+    some language specific features from codalu and which languages are supported well so far."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

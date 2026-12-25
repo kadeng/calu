@@ -104,7 +104,7 @@ outside the Windows checkout: `UV_PROJECT_ENVIRONMENT=$HOME/.cache/calu-venv`).
 - `scripts/wsl-test.sh [pytest args]`: all of the above
 - Sync with `uv sync`. calu is one package without optional extras: the web interface and the full-screen terminal client are ordinary dependencies.
 - CI runs the same checks on every push and pull request, plus the browser layer, the installed wheel and codalu's build and tests (`.github/workflows/checks.yml`). The live layer never runs in CI.
-- The tests that use the real codalu program are skipped where it is not built. Before a run that should include them: `~/.cargo/bin/cargo build --locked --release` in `lib/codalu`. The Python files below `lib/codalu` are formatted and checked for Python 3.12 (`lib/codalu/ruff.toml`), because they run on the machine's own `python3`.
+- The tests that use the real codalu program are skipped where it is not built. Before a run that should include them: `~/.cargo/bin/cargo build --locked --release` in `lib/codalu`, and `scripts/get-type-checkers.sh ~/.cache/calu-type-checkers` for those that ask the TypeScript compiler or `rust-analyzer`. The Python files below `lib/codalu` are formatted and checked for Python 3.12 (`lib/codalu/ruff.toml`), because they run on the machine's own `python3`.
 - Every `calu ...` line in the documentation's code blocks is parsed by the real parser in a test (`tests/unit/test_documented_commands.py`), so a renamed flag or a stale example fails the suite rather than a reader's terminal.
 
 ## Documentation style (Peer RFC)

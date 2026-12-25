@@ -58,6 +58,13 @@ log = logging.getLogger(__name__)
 CONTEXT_LINES = 2
 """Lines shown before and after a site."""
 
+LINE_BYTES = 600
+"""A longer line is not shown whole. Checked-in bundles of JavaScript have lines of 10,000
+characters, and with every place such a line was in the listing five times."""
+
+AROUND_BYTES = 200
+"""How much of a line over `LINE_BYTES` is shown before and after the start of each site."""
+
 LISTING_CHARS = 200_000
 """How many characters of listing go into one request. A longer listing is split between its
 chunks (the sites of one cause in one file); a chunk that alone is longer is sent whole."""
@@ -152,6 +159,32 @@ class _Chunk:
     """Id -> site, for the sites the text shows."""
 
 
+def _shown(line: str, columns: Sequence[int]) -> str:
+    """Cut a very long line to the parts around its sites.
+
+    Args:
+        line: The line.
+        columns: Where the sites on it start, in bytes (`Site.column`), in ascending order.
+            Empty for a context line.
+
+    Returns:
+        The line as it is, up to `LINE_BYTES`. Otherwise `AROUND_BYTES` on both sides of each
+        site, or the start of a context line, with "…" for each part that is left out.
+    """
+    raw = line.encode("utf-8", "replace")
+    if len(raw) <= LINE_BYTES:
+        return line
+    parts: list[tuple[int, int]] = []
+    for column in columns or (0,):
+        start, end = max(0, column - AROUND_BYTES), min(len(raw), column + AROUND_BYTES)
+        if parts and start <= parts[-1][1]:
+            start = parts.pop()[0]
+        parts.append((start, end))
+    cut = " … ".join(raw[start:end].decode("utf-8", "ignore") for start, end in parts)
+    before, after = parts[0][0] > 0, parts[-1][1] < len(raw)
+    return f"{'… ' if before else ''}{cut}{' …' if after else ''}"
+
+
 def _chunks(sites: Sequence[Site], lines_of: LinesOf) -> tuple[list[_Chunk], int]:
     """Render the sites as chunks of a listing, one per cause and file.
 
@@ -160,7 +193,7 @@ def _chunks(sites: Sequence[Site], lines_of: LinesOf) -> tuple[list[_Chunk], int
     `CONTEXT_LINES` lines before and after it. Sites of one unit whose lines overlap or
     touch share one run of lines. A site line has its id in front and a `:` after the line
     number; a context line has a `-`. A line with several sites has all their ids, from
-    left to right (`[s5,s6]`).
+    left to right (`[s5,s6]`). A very long line is cut (`_shown`).
 
     Args:
         sites: The sites.
@@ -203,9 +236,10 @@ def _chunks(sites: Sequence[Site], lines_of: LinesOf) -> tuple[list[_Chunk], int
                 if previous and number != previous + 1:
                     parts.append("  ...")
                 names = marks.get(number, ())
+                text = _shown(lines[number - 1], [ids[name].column for name in names])
                 tag = f"[{','.join(names)}]" if names else ""
                 mark = ":" if names else "-"
-                parts.append(f"  {tag:>7} {number:>5}{mark} {lines[number - 1]}".rstrip())
+                parts.append(f"  {tag:>7} {number:>5}{mark} {text}".rstrip())
                 previous = number
         chunks.append(_Chunk(cause, "\n".join(parts), ids))
     return chunks, hidden

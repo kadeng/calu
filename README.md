@@ -441,8 +441,27 @@ Surprisingly, finding the callers reliably turned out to be the most complicated
 honesty enforcement: a function can be re-exported under another name, inherited, or passed
 around as a value before anyone calls it. So we're building [Codalu](lib/codalu/README.md),
 an analyzer that names the callers of a changed function in Python, TypeScript, JavaScript
-and Rust. A small model looks at the places Codalu can't decide. For other languages, Calu
-searches the project for the name instead. You can also use Codalu on its own.
+and Rust. You can also use Codalu on its own.
+
+### Languages
+
+The honesty checker is a model, so it can judge an edit in any language. What comes after
+the edit needs a program that knows the language: something has to split a file into functions
+and classes, follow imports, and tell which class a call belongs to. Codalu does that, so code
+honesty works as well as Codalu reads your language:
+
+| Language | Support | What to expect |
+|---|---|---|
+| Python | good | Tested the most, because Calu is written in it. |
+| TypeScript, JavaScript | good, less tested | Follows re-exports, `tsconfig.json` paths and interfaces. Values typed `any` or `unknown` cost an extra model call. |
+| Rust | good, less tested | Follows traits and calls inside macros. Code that a build script or a procedural macro generates isn't seen. |
+| Any other | basic | A changed file is reviewed as a whole, and Calu searches the project for the changed name. That re-checks more code than needed, and it can miss code that gets a function under another name. |
+
+For the first three, Codalu asks a type checker where it can't decide by itself: `ty`, the
+TypeScript compiler or `rust-analyzer`. Calu installs them. They stay in memory while a session
+runs: about 300 MB for TypeScript, 500 MB for Python and 1 to 2 GB for Rust in projects of
+30,000 to 60,000 lines. What they can't tell either goes to a small model.
+[Adding a language](lib/codalu/ADDING_A_LANGUAGE.md) says what another one takes.
 
 ### Before code runs or is committed
 

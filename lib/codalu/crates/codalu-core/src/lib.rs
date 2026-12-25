@@ -947,6 +947,9 @@ pub struct Facts {
     pub guards: BTreeMap<(usize, String), Vec<String>>,
     /// File-local class names that define a dynamic member fallback (`__getattr__` or index signature).
     pub dynamic: BTreeSet<String>,
+    /// File-local class name to the types it only promises to satisfy (`implements` in
+    /// TypeScript). They are among its `Unit::bases`, but it inherits no member from them.
+    pub promises: BTreeMap<String, Vec<String>>,
     /// Inline `codalu: implements Proto` comments (`#` in Python, `//` in TypeScript),
     /// stored as `(class_local_name, raw_protocol_spelling, start, end)`.
     pub declared_bindings: Vec<(String, String, u32, u32)>,

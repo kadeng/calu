@@ -87,6 +87,13 @@ class TypeScriptOracle(OracleTest):
         self.assertEqual(found["class below a library class"], "reaches")
         self.assertEqual(found["the class"], "ruled_out")
 
+    def test_a_class_inherits_nothing_from_what_it_implements(self):
+        """``Files implements Closeable`` from a library. A ``Map`` still has more than it."""
+        found = self.store("Files.get", self.setup)
+        self.assertEqual(found["library map"], "ruled_out")
+        self.assertEqual(found["the class"], "ruled_out")
+        self.assertEqual(found["object type the class fits"], "unknown")
+
     def test_a_library_interface_can_be_satisfied_by_any_class(self):
         """``Database`` has a ``read`` and never names ``Readable``."""
         self.assertEqual(

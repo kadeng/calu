@@ -2084,16 +2084,20 @@ impl<'s> Collector<'s> {
             .iter()
             .map(|e| self.src(e.expression.span()).into())
             .collect();
-        bases.extend(
-            x.implements
-                .iter()
-                .map(|e| self.src(e.expression.span()).to_string()),
-        );
+        let promises: Vec<String> = x
+            .implements
+            .iter()
+            .map(|e| self.src(e.expression.span()).to_string())
+            .collect();
+        bases.extend(promises.iter().cloned());
         if let Some(dec) = x.decorators.first() {
             span.start = span.start.min(dec.span.start);
         }
         let idx = self.define(span, name, "class", x.body.span.start, bases, false);
         let class_name = self.f.units[idx].name.clone();
+        if !promises.is_empty() {
+            self.f.promises.insert(class_name.clone(), promises);
+        }
         self.scan_implements_comments(&class_name, span.start, x.body.span.start);
         for dec in &x.decorators {
             self.visit_decorator(dec);

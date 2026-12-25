@@ -9,6 +9,8 @@ that lookup for a random sample of functions and methods of a checkout, three ti
     "enforce", type_oracle "off"   codalu, then the sweep's model
     "enforce", type_oracle "ty"    codalu, a type checker, then the sweep's model
 
+It works for every language codalu reads; codalu names the functions and methods.
+
 For each mode it prints the time waited, the model requests and tokens, and the number
 of units recorded, per unit and in total, and writes the rows as JSON. The requests and
 tokens are those of the model calls that succeeded, each counted as one request
@@ -21,7 +23,10 @@ tokens are those of the model calls that succeeded, each counted as one request
 
 `--modes codalu types` leaves the word search out. `--named Pause.wait` measures the named
 units instead of a sample. The type checker finds the installed packages in the environment of
-the repository this script belongs to, since a clone has none.
+the repository this script belongs to, since a clone has none. Those for TypeScript and Rust are
+looked for where `scripts/get-type-checkers.sh ~/.cache/calu-type-checkers` puts them. For Rust use
+`--warm 40`: `rust-analyzer` reads the project first, and the lookups of a session that has just
+begun do not wait for it.
 
 Give it a clone, not the checkout you work in: it builds sessions on the directory with
 the tests' helper, which is written for throwaway repositories. The model is named as a
@@ -35,11 +40,11 @@ reviewer runs. It prints no environment value.
 """
 
 import argparse
-import ast
 import json
 import random
 import re
 import statistics
+import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -52,20 +57,30 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY))
 
 from calu.codalu import sweep as sweep_module
+from calu.codalu.worker import CodaluRefused, Worker
 from calu.config import CodaluConfig
 from calu.dependents import ContractChange
 from calu.models import resolve_model
 from calu.protocol.messages import Log
 from calu.refindex import judge as judge_module
+from calu.refindex.launch import plain
 from calu.session import codalu_link
 from calu.session import dependents as session_dependents
 from tests.unit.test_honesty_session import session_on
 
 BINARY = REPOSITORY / "lib/codalu/target/release/codalu"
+CHECKERS = Path.home() / ".cache/calu-type-checkers"
 MODES = {
     "search": CodaluConfig(mode="off", binary=str(BINARY)),
-    "codalu": CodaluConfig(binary=str(BINARY), type_oracle="off"),
-    "types": CodaluConfig(binary=str(BINARY), python_environment=str(REPOSITORY / ".venv")),
+    "codalu": CodaluConfig(
+        binary=str(BINARY), type_oracle="off", typescript_oracle="off", rust_oracle="off"
+    ),
+    "types": CodaluConfig(
+        binary=str(BINARY),
+        python_environment=str(REPOSITORY / ".venv"),
+        typescript_oracle=str(CHECKERS / "typescript/tsc"),
+        rust_oracle=str(CHECKERS / "rust-analyzer"),
+    ),
 }
 """The settings to compare, by the name used in the output."""
 ADDED = " Also appends one line to the audit log."
@@ -115,9 +130,9 @@ def counting(name: str, real: Callable[..., Awaitable[Any]]) -> Callable[..., Aw
 
 
 def sample(root: Path, folder: str, count: int, named: list[str]) -> list[ContractChange]:
-    """Draw functions and methods of a folder's Python files, with a fixed seed.
+    """Draw functions and methods of a folder, with a fixed seed.
 
-    Side effects: reads and parses the Python files below `root / folder`.
+    Side effects: starts codalu, which reads the files below `root / folder`, and stops it.
 
     Args:
         root: The checkout.
@@ -126,29 +141,34 @@ def sample(root: Path, folder: str, count: int, named: list[str]) -> list[Contra
         named: The dotted names of the units to take instead; empty to draw.
 
     Returns:
-        A contract change per drawn unit: a top-level function or a method of a top-level
-        class whose name does not start with two underscores. Its contract before is its
-        name and the first line of its doc comment, and its contract now has `ADDED`
-        appended.
+        A contract change per drawn unit: a function or method that is not inside another
+        function and whose name does not start with two underscores. Its contract before is its
+        signature with the doc comment, and its contract now has `ADDED` appended.
     """
+    listed = subprocess.run(
+        ["git", "ls-files", folder], cwd=root, capture_output=True, text=True, check=True
+    )
     found: list[ContractChange] = []
-    for path in sorted((root / folder).rglob("*.py")):
-        local = path.relative_to(root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        scopes = [("", tree.body)] + [
-            (node.name + ".", node.body) for node in tree.body if isinstance(node, ast.ClassDef)
-        ]
-        for prefix, body in scopes:
-            for node in body:
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                if node.name.startswith("__"):
-                    continue
-                doc = (ast.get_docstring(node) or "").split("\n")[0]
-                before = f"def {node.name}(...):\n{doc}"
-                found.append(
-                    ContractChange(local, prefix + node.name, node.lineno, before, before + ADDED)
-                )
+    worker = Worker(plain((str(BINARY), "serve"), root), 60)
+    try:
+        files = listed.stdout.splitlines()
+        view = worker.call("open", {"root": str(root), "analysis": files})["view"]
+        for path in files:
+            try:
+                units = worker.call("outline", {"view": view, "path": path})["units"]
+            except CodaluRefused:
+                continue
+            for unit in units:
+                name = str(unit["name"])
+                last = name.rsplit(".", 1)[-1]
+                if unit["kind"] in ("function", "method") and not (
+                    "<" in name or last.startswith("__")
+                ):
+                    before = str(unit["signature"])
+                    change = ContractChange(path, name, unit["line"], before, before + ADDED)
+                    found.append(change)
+    finally:
+        worker.close()
     if named:
         return [change for change in found if change.qualname in named]
     random.Random(20261218).shuffle(found)
@@ -156,7 +176,7 @@ def sample(root: Path, folder: str, count: int, named: list[str]) -> list[Contra
 
 
 async def looked_up(
-    root: Path, mode: str, model: str, changes: list[ContractChange]
+    root: Path, mode: str, model: str, changes: list[ContractChange], warm: float
 ) -> list[dict[str, object]]:
     """Let one session look up the users of each changed unit in one mode.
 
@@ -168,6 +188,7 @@ async def looked_up(
         mode: One of `MODES`.
         model: The model of the judge and of the sweep.
         changes: The changed units.
+        warm: Seconds to wait after a first lookup that is not counted; 0 for none.
 
     Returns:
         One row per unit: the mode, the unit, the seconds the lookup took, the units
@@ -185,6 +206,9 @@ async def looked_up(
         codalu=MODES[mode],
     )
     session.checkouts.refresh()
+    if warm:
+        await session_dependents._judge_dependents(session, changes[:1])
+        await anyio.sleep(warm)
     rows: list[dict[str, object]] = []
     for change in changes:
         USED.clear()
@@ -249,6 +273,7 @@ async def main() -> None:
     parser.add_argument("--units", type=int, default=40, help="how many units to draw")
     parser.add_argument("--named", nargs="+", default=[], help="units to measure, by name")
     parser.add_argument("--modes", nargs="+", choices=list(MODES), default=list(MODES))
+    parser.add_argument("--warm", type=float, default=0, help="seconds to wait before measuring")
     options = parser.parse_args()
     if not BINARY.is_file():
         raise SystemExit(f"codalu is not built: {BINARY}")
@@ -258,7 +283,7 @@ async def main() -> None:
     changes = sample(root, options.folder, options.units, options.named)
     rows: list[dict[str, object]] = []
     for mode in options.modes:
-        rows += await looked_up(root, mode, options.model, changes)
+        rows += await looked_up(root, mode, options.model, changes, options.warm)
     options.report.write_text(json.dumps(rows, indent=1), encoding="utf-8")
     for mode in options.modes:
         print(summary(mode, [row for row in rows if row["mode"] == mode]))

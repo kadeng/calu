@@ -260,6 +260,38 @@ cross-language bindings, and config scanners cover:
 | TypeScript and JavaScript, including TSX and JSX | Relative imports, `tsconfig.json` `paths`/`baseUrl`, barrel exports, interfaces, structural `type` aliases, property signatures, accessors, and inline `// codalu: implements` annotations. A class can supply an interface without an `implements` clause. |
 | Rust | Grouped and renamed imports, explicit and reference/smart-pointer/blanket trait implementations, multi-trait UFCS (`<X as Trait>::method`), and calls through trait objects. A call inside `assert!(save())` stays `unknown` because Codalu doesn't expand macros. |
 
+### Type checkers
+
+Codalu infers few types itself. With `type_oracles` in an `impact` request it asks a type checker
+what the name at each `unknown` site stands for, and applies its own rules to the answer:
+
+```json
+{"python": {"kind": "ty", "program": "/opt/ty", "source_roots": ["src"], "environment": ".venv"},
+ "typescript": {"kind": "typescript", "program": "/opt/typescript/lib/tsc"},
+ "rust": {"kind": "rust_analyzer", "program": "/opt/rust-analyzer", "environment": "/opt/rust"}}
+```
+
+`typescript` needs version 7 or later of the compiler and answers for JavaScript too. `environment` is
+the directory with the installed packages for Python, and the toolchain's directory for Rust.
+Codalu starts a program in the checkout and keeps it running. Give the same parameter to `open`
+as well: `rust-analyzer` needs 10 to 30 s to read a project, and `open` starts it without waiting.
+Until it's ready, `impact` answers as if it weren't there and says so.
+
+A site that was settled has `"type_oracle": true`. `type_oracle` of the reply says how many sites were
+asked about and settled, how long that took, and any problem. The programs run no code of the project
+and write nothing into it. Without `Cargo.lock`, `rust-analyzer` knows no downloaded packages, because
+Codalu doesn't let `cargo` create that file.
+
+Known limits:
+
+- **TypeScript:** a value of type `any` or `unknown`, and a function in a variable or property, stay
+  `unknown`. So does a member of a library type if an object of the changed class would fit it.
+- **Rust:** without `source_roots` or `projects` Codalu doesn't know which file `crate::` starts from
+  in a package below the checkout's root. The type checker settles the calls all the same, but a call
+  of a function that is imported under another name is reported at the import, not at the call.
+- **Rust:** a call through a trait of another package stays `unknown` for its implementations. Packages
+  and dependencies that are added later aren't known until the program starts again.
+
 ### Python and native extensions
 
 Callable classes (`__call__`) follow the Operation model: querying `C.__call__`
@@ -417,7 +449,7 @@ worker).
 | `view` | `base` and optional `files` or updated `declared_bindings`/`excluded_bindings`. Returns another handle, possibly with the same ID. |
 | `release` | `view`. Release once per successful `open` or `view`. Process exit frees all handles. |
 | `changes` | `old`, `new`. Reports changed units, bindings, obligations, `protocol_matches`, and `protocol_unmatches`. |
-| `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. `confined` maps a target to the function around it if the target is a local function that never leaves it: nothing inside uses its name for more than a call. For a function in a callback that is the callback's scope. Such a target has no users elsewhere, so coverage gaps in other files don't concern it. Optional `type_oracles` names a type checker to ask about the `unknown` sites, such as `{"python": {"kind": "ty", "program": "/path/to/ty", "source_roots": ["src"], "environment": ".venv"}}`. Codalu starts it in the checkout and keeps it running. A site it settled has `"type_oracle": true`, and `type_oracle` of the reply says how many were asked about and settled, how long it took, and any problem. |
+| `impact` | `view` or `new`, optional `old`, and `targets`. Each site says which view it came from; includes relevant `protocol_matches`. `confined` maps a target to the function around it if the target is a local function that never leaves it: nothing inside uses its name for more than a call. For a function in a callback that is the callback's scope. Such a target has no users elsewhere, so coverage gaps in other files don't concern it. Optional `type_oracles` names type checkers to ask about the `unknown` sites ([Type checkers](#type-checkers)). A site it settled has `"type_oracle": true`, and `type_oracle` of the reply says how many were asked about and settled, how long it took, and any problem. |
 | `unit`, `callees` | `view`, `target`. Inspect a definition or the definitions it uses. |
 | `outline`, `types` | `view`. Supply `path` for a file outline; `types` returns the type hierarchy across the view. |
 | `parse` | `path`, `text`. The units of a text that belongs to no view, such as a file as it will be after an edit: name, kind, lines, signature, documentation, and the names its own code binds (`binds`: imports, constants, attributes, parameters). `imports` lists those that an import alone binds; `changes` has a row for each of them that means something else in the later view. `outline` has the same fields. `gaps` holds syntax errors. Reads no file and needs no `open`. |

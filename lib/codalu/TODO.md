@@ -198,8 +198,13 @@ duck-typing scan are in place:
     and concrete project classes (`matching_classes`), parallelized across files with Rayon.
 - [x] **Type oracle for Python** (`type_oracles` of `impact`, [type_oracle](crates/codalu-cli/src/type_oracle/mod.rs)):
   point lookups to `ty` for the `unknown` sites, decided by `View::settle`.
-- [ ] **Type oracle, open:** the context manager of a `with` statement (`__exit__`), class targets,
-  `__call__`, and dialects for TypeScript and Rust.
+- [x] **Type oracles for TypeScript and Rust** ([typescript.rs](crates/codalu-cli/src/type_oracle/typescript.rs),
+  [rust_analyzer.rs](crates/codalu-cli/src/type_oracle/rust_analyzer.rs)).
+- [ ] **Type oracle, open:** in Python the context manager of a `with` statement (`__exit__`), class
+  targets and `__call__`; in TypeScript a type alias as the type of a variable.
+- [ ] **Rust packages without configuration:** work out the package roots from the `Cargo.toml` files, so
+  that `crate::` paths and traits of other packages resolve without `projects`. Calu passes neither
+  `projects` nor Rust source roots, so there only `rust-analyzer` follows them.
 - [ ] **Stage 4 tools:** negative-only package scan, trace-to-facts, persistent cache, and
   measured evaluation of `suggest_none_returns`.
 
