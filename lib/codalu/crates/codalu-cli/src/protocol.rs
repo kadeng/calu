@@ -10,6 +10,8 @@
 //! All byte positions in requests and responses refer to the decoded UTF-8 text
 //! of the referenced view.
 
+use crate::type_oracle::Setup;
+use codalu_core::Language;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +22,7 @@ use std::collections::BTreeMap;
 /// Raise it with every change to the requests, to the replies, or to the
 /// meaning of either. The schema of `codalu schema` describes requests only,
 /// so a changed reply shape is visible to a caller through this number alone.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// JSON-RPC protocol version accepted by the worker (always `"2.0"`).
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -122,11 +124,41 @@ struct ProtocolBinding {
 }
 
 /// Programs that can say what a name stands for, by language.
-#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct TypeOracles {
+pub struct TypeOracles {
     /// The program for Python code.
-    python: Option<crate::type_oracle::Setup>,
+    python: Option<Setup>,
+    /// The program for TypeScript and JavaScript code.
+    typescript: Option<Setup>,
+    /// The program for Rust code.
+    rust: Option<Setup>,
+}
+
+impl TypeOracles {
+    /// List the programs, each once.
+    ///
+    /// Returns:
+    /// The setups that are given, or an error if one stands under a language it doesn't read.
+    pub fn all(&self) -> Result<Vec<&Setup>, String> {
+        let given = [
+            ("python", &self.python, Language::Python),
+            ("typescript", &self.typescript, Language::TypeScript),
+            ("rust", &self.rust, Language::Rust),
+        ];
+        let mut all = vec![];
+        for (name, setup, language) in given {
+            if let Some(setup) = setup {
+                if !setup.kind.reads(language) {
+                    return Err(format!(
+                        "the program under `{name}` is for another language"
+                    ));
+                }
+                all.push(setup);
+            }
+        }
+        Ok(all)
+    }
 }
 
 /// Method name and parameters for one worker command.
@@ -170,6 +202,8 @@ enum Command {
         declared_bindings: Option<Vec<ProtocolBinding>>,
         /// `(provider, protocol)` pairs explicitly excluded from structural protocol matching.
         excluded_bindings: Option<Vec<ProtocolBinding>>,
+        /// The type checkers that `impact` will be given for this checkout. One that needs long to read a project is started now, so that it is ready later. Changes nothing about the view.
+        type_oracles: Option<Box<TypeOracles>>,
     },
     /// Derive a new view from `base` using its checkout and settings, acquiring one handle.
     ///

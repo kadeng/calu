@@ -26,6 +26,7 @@ mod dependencies;
 mod layout;
 mod rust;
 mod yaml;
+use crate::protocol::TypeOracles;
 use crate::type_oracle::{self, Question, Setup, TypeOracle};
 use codalu_core::{
     Facts, digest,
@@ -1100,6 +1101,20 @@ impl Snapshot {
     }
 }
 
+/// Read the parameter `type_oracles` of a request.
+///
+/// Args:
+/// - `params`: The request's parameters.
+///
+/// Returns:
+/// The programs; none if the parameter is missing. An error if it can't be read.
+fn type_oracles(params: &V) -> Result<TypeOracles> {
+    match params.get("type_oracles") {
+        None | Some(V::Null) => Ok(TypeOracles::default()),
+        Some(given) => serde_json::from_value(given.clone()).map_err(|e| e.to_string()),
+    }
+}
+
 /// Resident state of one worker instance.
 ///
 /// Snapshots with identical content IDs share one entry in `views` and are
@@ -1151,7 +1166,7 @@ impl Server {
             let mut oracles = self.oracles.borrow_mut();
             let oracle = oracles
                 .entry(key.clone())
-                .or_insert_with(|| type_oracle::start(setup, &snap.root));
+                .or_insert_with(|| type_oracle::start(setup, &snap.root, &snap.index.files));
             match oracle {
                 Err(why) => problem = why.clone(),
                 Ok(oracle) => {
@@ -1242,6 +1257,17 @@ impl Server {
             }
             let (id, v) = Snapshot::read(p, base, &pool)?;
             let result = json!({"view":id,"files":v.index.files.len(),"units":v.index.defs.len(),"build_us":v.elapsed,"timings_us":v.timings,"coverage_gaps":v.index.gaps,"limits":LIMITS});
+            let programs = type_oracles(p)?;
+            for setup in programs.all()? {
+                let files = &v.index.files;
+                if setup.kind.starts_early() && files.values().any(|f| setup.kind.reads(f.language))
+                {
+                    self.oracles
+                        .get_mut()
+                        .entry((v.root.clone(), setup.clone()))
+                        .or_insert_with(|| type_oracle::start(setup, &v.root, files));
+                }
+            }
             *self.handles.entry(id.clone()).or_default() += 1;
             // The same immutable facts may now have fresher disk stamps.
             // A synthetic overlay must not replace an equivalent disk scan.
@@ -1350,9 +1376,8 @@ impl Server {
                 let mut emitted_matches = BTreeSet::new();
                 let mut confined = Map::new();
                 let mut asked = vec![];
-                let setup: Option<Setup> =
-                    serde_json::from_value(p["type_oracles"]["python"].clone())
-                        .map_err(|e| e.to_string())?;
+                let programs = type_oracles(p)?;
+                let programs = programs.all()?;
                 for name in names {
                     let n = name.as_str().ok_or("invalid target")?;
                     let targets = [v, &prev.index]
@@ -1384,8 +1409,10 @@ impl Server {
                         }
                         let other = if key == id { &prev.index } else { v };
                         let mut found = view.impact(&t, p["selectors"] == true, other);
+                        let language = view.defs.get(&t).map(|(path, _)| view.files[path].language);
                         if key == id
-                            && let Some(setup) = &setup
+                            && let Some(language) = language
+                            && let Some(setup) = programs.iter().find(|s| s.kind.reads(language))
                         {
                             asked.push(self.settle(setup, snap, &t, &mut found));
                         }

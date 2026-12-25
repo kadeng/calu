@@ -17,8 +17,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from codalu import Worker
-from scenario import BINARY, copy_scenario
+from scenario import BINARY, Worker, copy_scenario
 
 HERE = Path(__file__).resolve()
 TY = Path(os.getenv("TY") or HERE.parents[3] / ".venv/bin/ty")

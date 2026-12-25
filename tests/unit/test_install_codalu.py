@@ -95,6 +95,10 @@ def install(
         (source / "lib" / "codalu" / "rust-toolchain.toml").write_text(
             f'# made up\n[toolchain]\nchannel = "{PINNED}"\nprofile = "minimal"\n'
         )
+        (source / "scripts").mkdir()
+        (source / "scripts" / "get-type-checkers.sh").write_text(
+            '[ -e "$HOME/no-network" ] && exit 1\necho checkers >"$1/rust-analyzer"\n'
+        )
         for command in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-q", "-m", "x"]):
             subprocess.run(
                 ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *command],
@@ -290,3 +294,19 @@ def test_without_codalu_builds_nothing_and_a_failed_build_is_a_warning(tmp_path:
 
     required = install(tmp_path / "c", "--with-codalu", rustup=True, builds=False)
     assert required.done.returncode != 0 and not required.program.exists()
+
+
+def test_the_type_checkers_go_beside_the_program_and_are_optional(tmp_path: Path) -> None:
+    """The source's own script places them. When it fails, codalu is installed all the same and
+    the script says what is missing."""
+    first = install(tmp_path, rustup=True)
+    assert first.done.returncode == 0
+    placed = first.program.parent / "rust-analyzer"
+    assert placed.read_text() == "checkers\n"
+    placed.unlink()
+    first.program.unlink()
+    (first.home / "no-network").touch()
+    again = install(tmp_path, "--with-codalu", rustup=True)
+    assert again.done.returncode == 0
+    assert again.program.is_file() and not placed.exists()
+    assert "without the type checkers that are missing" in again.done.stderr

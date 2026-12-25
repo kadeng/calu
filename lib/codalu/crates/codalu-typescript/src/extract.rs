@@ -15,7 +15,9 @@
 //! by [`crate::link_modules`] once the full snapshot is known. All byte spans
 //! refer to the supplied UTF-8 buffer.
 
-use codalu_core::{CallShape, Facts, LintKind, LocalKind, Scope, SiteKind, Unit, digest, join};
+use codalu_core::{
+    Access, CallShape, Facts, LintKind, LocalKind, Scope, SiteKind, Unit, digest, join,
+};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
@@ -3689,6 +3691,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .map(|a| self.src(a.span()).into())
                 .collect(),
         );
+        self.f.sites.last_mut().unwrap().access = Access::New;
         self.receiver(&x.callee);
         for arg in &x.arguments {
             self.visit_labelled(&x.callee, &x.arguments, arg);

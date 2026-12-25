@@ -11,13 +11,17 @@
 //!    and `export *` chains against the files and `tsconfig.json` configs
 //!    present in that view.
 //!
+//! [`shapes()`] lists the object types of one file for the type oracle.
+//!
 //! [`check`] is a separate lightweight syntax survey. Nothing in this crate
 //! opens files on disk, executes JavaScript, or invokes `tsc` or Node.
 
 mod extract;
 mod modules;
+mod shapes;
 pub use extract::extract;
 pub use modules::link_modules;
+pub use shapes::{Shape, shapes};
 
 use std::path::Path;
 

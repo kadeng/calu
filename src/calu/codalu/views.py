@@ -120,6 +120,7 @@ class ViewLedger:
         self,
         service: CodaluService,
         scope: Callable[[frozenset[str]], Scope],
+        type_checkers: Callable[[Scope], Mapping[str, Any] | None] | None = None,
     ) -> None:
         """Start without a view; the first `present` opens the checkout.
 
@@ -129,6 +130,9 @@ class ViewLedger:
                 in it besides the ones on disk (see `present`). It may block, so it runs in
                 a worker thread, and it may raise `CodaluError` when the files cannot be
                 listed.
+            type_checkers: Names the type checkers for a scope (`calu.codalu.oracle.oracles`).
+                They go with the opening, so that codalu starts one that needs long to read
+                a project. It runs in a worker thread too. None to announce none.
         """
         self.failures = 0
         """How many requests of this ledger got no reply, a `release` not counted."""
@@ -139,6 +143,7 @@ class ViewLedger:
         self.service = service
         """The checkout's worker, which other sessions may share."""
         self._scope = scope
+        self._type_checkers = type_checkers
         self._present: str | None = None
         self._opened: Scope | None = None
         self._files: frozenset[str] = frozenset()
@@ -228,7 +233,12 @@ class ViewLedger:
         started = time.monotonic()
         await self._free(self._present)
         self._present = None
-        reply = await self._call("open", scope.open_params(self.root), fresh=True)
+        params: dict[str, Any] = dict(scope.open_params(self.root))
+        if self._type_checkers is not None:
+            announced = await anyio.to_thread.run_sync(self._type_checkers, scope)
+            if announced:
+                params["type_oracles"] = announced
+        reply = await self._call("open", params, fresh=True)
         self._opened = scope
         self._files = frozenset(scope.analysis)
         self._present = str(reply["view"])

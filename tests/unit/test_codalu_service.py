@@ -230,7 +230,7 @@ async def test_a_program_of_another_protocol_version_is_never_started(tmp_path: 
     control.write_text(json.dumps({"version": 1}), "utf-8")
     service = service_on(control)
     for _ in range(2):
-        with pytest.raises(CodaluUnusable, match="version 1; this calu needs version 3"):
+        with pytest.raises(CodaluUnusable, match="version 1; this calu needs version 4"):
             await service.call("open", {"root": str(tmp_path)})
     assert service.unusable and service.generation == 0
     assert sent(control) == []

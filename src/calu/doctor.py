@@ -46,10 +46,11 @@ from dotenv import dotenv_values
 from calu import __version__, admin, asuser, launch, logins, preflight
 from calu.changes import default_root
 from calu.codalu import binary as codalu_binary
+from calu.codalu.oracle import oracles
 from calu.codalu.scope import scope_of
 from calu.codalu.service import REQUEST_TIMEOUT_S as CODALU_REQUEST_TIMEOUT_S
 from calu.codalu.worker import CodaluError, CodaluRefused, Worker
-from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, Config, user_env_file
+from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, CodaluConfig, Config, user_env_file
 from calu.credentials import CredentialStore
 from calu.db import Db, applied_versions, earlier_migrations, migrations
 from calu.db import place as db_place
@@ -1148,8 +1149,9 @@ def codalu_findings(
         project. A missing program with `setting` None is reported with the note that it
         was judged with the setting unset. Otherwise its detail has the time of the first
         read, the number of files read and of units found, the coverage gaps by cause (the
-        three most frequent), and which of the project's languages (`CHECKED_LANGUAGES`)
-        the program reads.
+        three most frequent), which of the project's languages (`CHECKED_LANGUAGES`) the
+        program reads, and for which of them calu's package lacks the type checker codalu
+        asks (`calu.codalu.oracle`).
     """
     given = setting is not None
     if setting is None:
@@ -1222,6 +1224,17 @@ def codalu_findings(
         detail += f". It reads {', '.join(read)}"
     if unread:
         detail += f". It does not read {', '.join(unread)}: calu's word search covers those"
+    asked = oracles(CodaluConfig(), workspace, workspace, scope.source_roots) or {}
+    alone = [
+        CHECKED_LANGUAGES[language]
+        for language in ("python", "typescript", "rust")
+        if language in first and language not in asked
+    ]
+    if alone:
+        detail += (
+            f". calu's package has no type checker for {', '.join(alone)}, so a model reads more "
+            "of the places codalu cannot decide. `calu upgrade` places it there"
+        )
     return [Finding("codalu", True, detail)]
 
 

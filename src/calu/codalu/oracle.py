@@ -1,9 +1,11 @@
-"""Which type checker codalu may ask, and where that finds a project's code.
+"""Which type checkers codalu may ask, and where they find a project's code.
 
 codalu cannot tell the type of every value. For a place it cannot decide it can ask a type
 checker what the name there stands for, and then decides by its own rules
 (`lib/codalu/crates/codalu-cli/src/type_oracle/mod.rs`). codalu starts that program itself, in
-its own sandbox. calu only says which program it is and where the project's code lies:
+its own sandbox. calu only says which program it is and where the project's code lies.
+
+For Python:
 
     source roots        `honesty.codalu.source_roots`, else the ones codalu gets
                         (`calu.codalu.scope.import_roots`)
@@ -15,8 +17,14 @@ A git worktree usually has no environment of its own. It gets the main checkout'
 source roots are searched first, so its own code is found and not the main checkout's, also
 when that is installed in the environment as an editable package.
 
-`ty` comes with calu, in the version whose answers codalu was tested with. It is not looked for
-in the project or on the `PATH`, so nothing the supervised agent writes answers for it.
+The compiler of TypeScript and `rust-analyzer` find the code themselves, by the `tsconfig.json`
+and `Cargo.toml` files. A worktree has no `node_modules` of its own, so there the types of
+installed JavaScript packages are unknown and the places that need them stay undecided.
+
+All programs come with calu, in the versions whose answers codalu was tested with: `ty` as a
+Python package, the others by `scripts/get-type-checkers.sh`, which `install.sh` runs. None is
+looked for in the project or on the `PATH`, so nothing the supervised agent writes answers for
+them.
 """
 
 import logging
@@ -26,12 +34,40 @@ from typing import Any
 
 from ty import find_ty_bin
 
+from calu.codalu.binary import SHIPPED
 from calu.config import CodaluConfig
 
 log = logging.getLogger(__name__)
 
 ENVIRONMENTS = (".venv", "venv")
 """The names under which a Python environment is looked for, in this order."""
+
+
+PROGRAMS = SHIPPED.parent
+"""Where an installation of calu keeps the programs that are no Python packages."""
+
+
+def _program(setting: str, shipped: str) -> str:
+    """Find the program of a setting such as `honesty.codalu.rust_oracle`.
+
+    Args:
+        setting: The setting's value.
+        shipped: The program's path below `PROGRAMS`.
+
+    Returns:
+        The path the setting names (a leading "~" is the home directory), else the one of
+        calu's own program. "" if the setting is "off" or there is no such file. A missing
+        file the setting names is logged.
+    """
+    named = setting.strip()
+    if named == "off":
+        return ""
+    path = Path(named).expanduser() if named else PROGRAMS / shipped
+    if path.is_file():
+        return str(path)
+    if named:
+        log.warning("the type checker `%s` that the settings name is missing", path)
+    return ""
 
 
 def environment(root: Path, source_roots: Iterable[str]) -> Path | None:
@@ -58,21 +94,19 @@ def environment(root: Path, source_roots: Iterable[str]) -> Path | None:
     return None
 
 
-def oracles(
+def _python(
     settings: CodaluConfig, root: Path, main: Path, source_roots: Iterable[str]
-) -> Mapping[str, Any] | None:
-    """Build the parameter `type_oracles` of codalu's `impact` request for a checkout.
-
-    Side effects: looks for the program and for environments on disk.
+) -> dict[str, Any] | None:
+    """Describe the type checker for Python.
 
     Args:
-        settings: The settings `honesty.codalu`.
-        root: The checkout's root.
-        main: The main checkout's root; `root` itself for the main checkout.
-        source_roots: The import roots codalu uses for the checkout.
+        settings: As `oracles`.
+        root: As `oracles`.
+        main: As `oracles`.
+        source_roots: As `oracles`.
 
     Returns:
-        The parameter. None with `honesty.codalu.type_oracle` "off", or if the program that
+        The setup. None with `honesty.codalu.type_oracle` "off", or if the program that
         comes with calu is missing, which is logged.
     """
     if settings.type_oracle == "off":
@@ -98,4 +132,36 @@ def oracles(
         setup["environment"] = str(found)
     if settings.python_paths:
         setup["extra_paths"] = [str(root / Path(p).expanduser()) for p in settings.python_paths]
-    return {"python": setup}
+    return setup
+
+
+def oracles(
+    settings: CodaluConfig, root: Path, main: Path, source_roots: Iterable[str]
+) -> Mapping[str, Any] | None:
+    """Build the parameter `type_oracles` of codalu's requests for a checkout.
+
+    codalu starts a program only when the project has code of its language.
+
+    Side effects: looks for the programs and for Python environments on disk.
+
+    Args:
+        settings: The settings `honesty.codalu`.
+        root: The checkout's root.
+        main: The main checkout's root; `root` itself for the main checkout.
+        source_roots: The Python import roots codalu uses for the checkout.
+
+    Returns:
+        The parameter, with the languages for which there is a program. None if there is
+        none at all.
+    """
+    found: dict[str, Any] = {}
+    if python := _python(settings, root, main, source_roots):
+        found["python"] = python
+    if program := _program(settings.typescript_oracle, "typescript/tsc"):
+        found["typescript"] = {"kind": "typescript", "program": program}
+    if program := _program(settings.rust_oracle, "rust-analyzer"):
+        found["rust"] = {"kind": "rust_analyzer", "program": program}
+        if settings.rust_toolchain.strip():
+            toolchain = Path(settings.rust_toolchain.strip()).expanduser()
+            found["rust"]["environment"] = str(toolchain)
+    return found or None

@@ -704,6 +704,9 @@ pub enum Access {
     Path,
     /// Explicit value method call, such as Rust `codec.encode()`. Never resolves to a free function.
     Method,
+    /// Explicit construction, such as JavaScript `new Encoder()`. In a language that writes it, a
+    /// call without it never constructs a class.
+    New,
 }
 
 /// Kind of use site recorded by an adapter or refined during resolution.

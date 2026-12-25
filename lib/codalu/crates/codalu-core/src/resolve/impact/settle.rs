@@ -14,22 +14,23 @@
 //! An answer never makes a site quieter than the rules allow. If the answer is a base class
 //! or a protocol of the target's class, the site stays `covered` or `unknown`.
 
-use super::{ImpactPlan, SiteKind, View, last, parent, rank};
+use super::{ImpactPlan, SiteKind, View, join, last, matches_target, parent, rank};
 use crate::Language;
 
-/// What one name at a site stands for, as a type checker found it.
+/// What one name at a site stands for, as a type checker found it. No language uses all of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     /// A function, method or class of the checkout, by its unit ID.
     Unit(String),
-    /// A field that a class of the checkout declares or assigns, by the class's unit ID.
+    /// A field that a class of the checkout declares or assigns, or a variant of an enum, by the
+    /// unit ID of the class or enum.
     Field(String),
     /// A function or class at the top level of a library file.
     LibraryName,
-    /// A method or field of a library class. `open` is true if the class is a protocol,
-    /// which a class of the checkout can satisfy without naming it.
+    /// A method or field of a library class. `open` is true if the class is a protocol or a
+    /// trait, so that the call may run a method of the checkout.
     LibraryMember {
-        /// True for a member of a protocol.
+        /// True for a member of a protocol or trait.
         open: bool,
     },
     /// A value of a class of the checkout, by the class's unit ID.
@@ -40,6 +41,10 @@ pub enum Origin {
     /// Some callable, of which only the return type is known: the bare name of each
     /// alternative.
     Returns(Vec<String>),
+    /// A value of an object type, or a member such a type declares, in a language where any
+    /// object with the members satisfies the type (TypeScript). Holds the names of the members
+    /// that are not optional. Never used for a type that can be called.
+    Shape(Vec<String>),
 }
 
 /// A type checker's whole answer about the name at one site.
@@ -56,6 +61,9 @@ pub struct Meaning {
 impl View {
     /// Decide sites that [`View::impact`] answered `unknown`, with a type checker's answers.
     ///
+    /// The table is for Python. `settle_typescript` and `settle_rust` have the
+    /// rules of the other languages.
+    ///
     /// | Target | What decides |
     /// |---|---|
     /// | method | the class that defines the called method, by the rules for a receiver declared as that class |
@@ -70,8 +78,8 @@ impl View {
     ///
     /// Returns:
     /// Per site the new answer and its reason. `None` if the site stays `unknown`: the target
-    /// is no Python unit or runs without its own name (`__call__`, a hook, a native export),
-    /// the site names another member, or the rules cannot decide with this answer.
+    /// is of a language without rules or runs without its own name (`__call__`, a hook, a native
+    /// export), the site names another member, or the rules cannot decide with this answer.
     pub fn settle(
         &self,
         target: &str,
@@ -80,24 +88,51 @@ impl View {
         let Some(plan) = self.plan_impact(target, false, self) else {
             return vec![None; sites.len()];
         };
-        let python = self
+        let language = self
             .defs
             .get(target)
-            .is_some_and(|(path, _)| self.files[path].language == Language::Python);
-        if !python
-            || !plan.present
-            || plan.is_call_op
-            || plan.callable
-            || plan.implicit
-            || plan.module_getattr
-            || !plan.python.class_names().is_empty()
-        {
+            .map(|(path, _)| self.files[path].language);
+        if !plan.present || !plan.python.class_names().is_empty() {
+            return vec![None; sites.len()];
+        }
+        match language {
+            Some(Language::Python) => {}
+            Some(Language::TypeScript | Language::JavaScript) => {
+                return sites
+                    .iter()
+                    .map(|(_, _, meaning)| self.settle_typescript(&plan, meaning))
+                    .collect();
+            }
+            Some(Language::Rust) => {
+                return sites
+                    .iter()
+                    .map(|(_, _, meaning)| self.settle_rust(&plan, meaning))
+                    .collect();
+            }
+            _ => return vec![None; sites.len()],
+        }
+        if plan.is_call_op || plan.callable || plan.implicit || plan.module_getattr {
             return vec![None; sites.len()];
         }
         sites
             .iter()
             .map(|(kind, expression, meaning)| self.settle_site(&plan, kind, expression, meaning))
             .collect()
+    }
+
+    /// Find the type a name stands for in a file.
+    ///
+    /// Args:
+    /// - `path`: Checkout-relative path of a file of the view.
+    /// - `scope`: File-local name of the scope the name is written in; empty for the top level.
+    /// - `name`: The name as written.
+    ///
+    /// Returns:
+    /// The ID of a type of the checkout. `None` for any other name, and for a file that is not in
+    /// the view.
+    pub fn type_named(&self, path: &str, scope: &str, name: &str) -> Option<String> {
+        let id = self.resolve_name(self.files.get(path)?, scope, name, true);
+        self.bases.contains_key(&id).then_some(id)
     }
 
     /// Decide one site of [`View::settle`].
@@ -127,7 +162,9 @@ impl View {
                             Some(("reaches", id.clone()))
                         }
                         Origin::Unit(id) if self.protocols.contains(parent(id)) => None,
-                        Origin::LibraryMember { open: true } | Origin::Field(_) => None,
+                        Origin::LibraryMember { open: true }
+                        | Origin::Field(_)
+                        | Origin::Shape(_) => None,
                         Origin::Returns(names) if !self.cannot_return(names, &plan.classes) => None,
                         other => Some(("ruled_out", self.names(other))),
                     })
@@ -161,10 +198,264 @@ impl View {
         worst(&meaning.values, |origin| match origin {
             Origin::Unit(id) if id == target => Some(("reaches", id.clone())),
             Origin::Unit(id) if self.protocols.contains(parent(id)) => None,
-            Origin::LibraryMember { open: true } | Origin::Field(_) | Origin::Returns(_) => None,
+            Origin::LibraryMember { open: true }
+            | Origin::Field(_)
+            | Origin::Returns(_)
+            | Origin::Shape(_) => None,
             Origin::Instance(class) if !self.python_instance(class) => None,
             other => Some(("ruled_out", self.names(other))),
         })
+    }
+
+    /// Decide one site of [`View::settle`] for a target written in TypeScript or JavaScript.
+    ///
+    /// The type checker's definition of a name is the declaration the compiler chose. What a
+    /// site can run follows from the class or interface with that declaration, as for a
+    /// receiver that is declared with that type:
+    ///
+    /// | The name is declared as | The site |
+    /// |---|---|
+    /// | the target, or a member of the target class | `reaches` |
+    /// | a member of another class or interface of the checkout | what [`View::dispatch`] says of a receiver of that type |
+    /// | a member of an object type without a name, or of a library type | `ruled_out` if no object with the target can have that type ([`View::misses`]) |
+    /// | another function or class | `ruled_out` |
+    /// | a variable, for a target that is no member | `ruled_out` if its value cannot be called |
+    ///
+    /// Args:
+    /// - `plan`: The prepared query.
+    /// - `meaning`: The type checker's answer for the last name of the site.
+    ///
+    /// Returns:
+    /// The new answer and its reason, or `None` if the site stays `unknown`.
+    fn settle_typescript(
+        &self,
+        plan: &ImpactPlan<'_>,
+        meaning: &Meaning,
+    ) -> Option<(&'static str, String)> {
+        let target = plan.target;
+        if plan.ctor {
+            return worst(&meaning.values, |origin| match origin {
+                Origin::Unit(id) => {
+                    let class = if self.bases.contains_key(id) {
+                        id.as_str()
+                    } else {
+                        parent(id)
+                    };
+                    if plan.classes.contains(class) {
+                        Some(("reaches", id.clone()))
+                    } else if self.protocols.contains(class) {
+                        None
+                    } else {
+                        Some(("ruled_out", self.names(origin)))
+                    }
+                }
+                Origin::LibraryName => Some(("ruled_out", self.names(origin))),
+                _ => None,
+            });
+        }
+        if plan.member_target {
+            return worst(&meaning.declared, |origin| match origin {
+                Origin::Unit(id) if matches_target(id, target) => Some(("reaches", id.clone())),
+                Origin::Unit(id) if self.bases.contains_key(parent(id)) => {
+                    self.member_of(parent(id), plan, origin)
+                }
+                // The field has no contract of its own, so it has that of every type above.
+                Origin::Field(owner) if self.ancestors(owner).iter().any(|c| c == plan.class) => {
+                    Some(("reaches", self.names(origin)))
+                }
+                Origin::Field(owner) => self.member_of(owner, plan, origin),
+                Origin::Shape(names) => self
+                    .misses(plan.class, names)
+                    .then(|| ("ruled_out", self.names(origin))),
+                Origin::Unit(_) | Origin::LibraryName => Some(("ruled_out", self.names(origin))),
+                _ => None,
+            });
+        }
+        worst(&meaning.values, |origin| match origin {
+            Origin::Unit(id) if matches_target(id, target) || parent(id) == target => {
+                Some(("reaches", id.clone()))
+            }
+            Origin::Unit(id) if self.protocols.contains(parent(id)) => None,
+            Origin::Shape(names) => names
+                .iter()
+                .any(|name| !function_has(name))
+                .then(|| ("ruled_out", self.names(origin))),
+            Origin::Unit(_) | Origin::LibraryName | Origin::Plain => {
+                Some(("ruled_out", self.names(origin)))
+            }
+            _ => None,
+        })
+    }
+
+    /// Decide a TypeScript site whose name is a member of a class or interface of the checkout.
+    ///
+    /// Args:
+    /// - `owner`: ID of the class or interface that declares the name.
+    /// - `plan`: The prepared query for a member.
+    /// - `origin`: The declaration, for the reason.
+    ///
+    /// Returns:
+    /// What [`View::dispatch`] says of a receiver of that type. If it says `unknown`, the site is
+    /// `ruled_out` if neither of the two types is below the other and, for an interface, no
+    /// object with the target can have that type. `None` if that is not certain either.
+    fn member_of(
+        &self,
+        owner: &str,
+        plan: &ImpactPlan<'_>,
+        origin: &Origin,
+    ) -> Option<(&'static str, String)> {
+        let found = self.dispatch(owner, plan.target);
+        if found.0 != "unknown" {
+            return Some(found);
+        }
+        let below = |a: &str, b: &str| self.ancestors(a).iter().any(|x| x == b);
+        // A class of a library is below none of the project's. Any other base that isn't known,
+        // such as what a function returns, may be one of them.
+        let bases_known = |class: &str| {
+            self.ancestors(class)
+                .iter()
+                .all(|c| self.bases.contains_key(c) || !self.defs.contains_key(parent(c)))
+        };
+        let apart = !below(owner, plan.class)
+            && !below(plan.class, owner)
+            && bases_known(owner)
+            && bases_known(plan.class);
+        let fits = self.protocols.contains(owner) && {
+            let required: Vec<String> = self
+                .protocol_roles
+                .get(owner)
+                .into_iter()
+                .flatten()
+                .filter(|(_, role)| !role.optional)
+                .map(|((name, _), _)| name.clone())
+                .collect();
+            !self.misses(plan.class, &required)
+        };
+        (apart && !fits).then(|| ("ruled_out", self.names(origin)))
+    }
+
+    /// Decide one site of [`View::settle`] for a target written in Rust.
+    ///
+    /// Rust chooses the called function by names alone, except for a call on a trait: that runs
+    /// the implementation of whatever type the value has.
+    ///
+    /// | The name stands for | The site |
+    /// |---|---|
+    /// | the target, or a variant or method of the target type | `reaches` |
+    /// | an implementation of the target, a trait's method | `reaches`, as for a known receiver |
+    /// | an implementation of a trait Codalu has not found, for a target in a trait | `reaches` if the two traits have one name, else not decided |
+    /// | the declaration of the target in a trait | `covered` |
+    /// | a method of a library trait | `ruled_out` unless the target implements a library trait |
+    /// | a method of another trait of the checkout | `ruled_out` unless that trait is above the target's |
+    /// | another function, method or type, a variant, or a value that cannot be called | `ruled_out` |
+    ///
+    /// Args:
+    /// - `plan`: The prepared query.
+    /// - `meaning`: The type checker's answer for the last name of the site.
+    ///
+    /// Returns:
+    /// The new answer and its reason, or `None` if the site stays `unknown`.
+    fn settle_rust(
+        &self,
+        plan: &ImpactPlan<'_>,
+        meaning: &Meaning,
+    ) -> Option<(&'static str, String)> {
+        let target = plan.target;
+        let duty = |a: &str, b: &str| self.obligations.contains_key(&(a.into(), b.into()));
+        // The trait a method implements: `None` for no trait, and a name outside `bases` for one
+        // that Codalu has not found in the checkout. It may be there all the same, in another
+        // package.
+        let implements = |method: &str| {
+            let (path, i) = self.defs.get(method)?;
+            let facts = &self.files[path].facts;
+            let (_, written) = facts.impl_traits.get(&facts.units[*i].name)?;
+            Some(self.impl_contracts.get(method).unwrap_or(written).clone())
+        };
+        let contract = implements(target);
+        let in_trait = self.unit(plan.class).is_some_and(|u| u.is_trait);
+        worst(&meaning.values, |origin| match origin {
+            Origin::Unit(id) if matches_target(id, target) => Some(("reaches", id.clone())),
+            // `Scope::Unit` and `Scope::new` use the type `Scope`.
+            Origin::Field(owner) if owner == target => Some(("reaches", self.names(origin))),
+            Origin::Unit(id) if self.declaring_type(id) == target => Some(("reaches", id.clone())),
+            Origin::Unit(id) if duty(id, target) => {
+                Some(("reaches", format!("{id} implements {target}")))
+            }
+            Origin::Unit(id) if duty(target, id) => Some(("covered", id.clone())),
+            Origin::Unit(id)
+                if in_trait && implements(id).is_some_and(|own| !self.bases.contains_key(&own)) =>
+            {
+                (implements(id).as_deref().map(last) == Some(last(plan.class)))
+                    .then(|| ("reaches", format!("{id} implements a {}", last(plan.class))))
+            }
+            Origin::Unit(id) if self.unit(parent(id)).is_some_and(|u| u.is_trait) => contract
+                .as_ref()
+                .is_none_or(|own| {
+                    self.bases.contains_key(own)
+                        && !self.ancestors(own).iter().any(|t| t == parent(id))
+                })
+                .then(|| ("ruled_out", self.names(origin))),
+            Origin::LibraryMember { open: true } => contract
+                .as_ref()
+                .is_none_or(|own| self.bases.contains_key(own))
+                .then(|| ("ruled_out", self.names(origin))),
+            Origin::Unit(_)
+            | Origin::Field(_)
+            | Origin::LibraryName
+            | Origin::LibraryMember { open: false }
+            | Origin::Plain => Some(("ruled_out", self.names(origin))),
+            _ => None,
+        })
+    }
+
+    /// Check that no object with a class's members can have a type that requires other ones.
+    ///
+    /// Args:
+    /// - `class`: Qualified ID of the class or interface with the target.
+    /// - `required`: Names of the members the type requires.
+    ///
+    /// Returns:
+    /// True if the class and everything below it is known completely, and each of them lacks one
+    /// of the members.
+    fn misses(&self, class: &str, required: &[String]) -> bool {
+        let lacks_one = |c: &str| {
+            self.hierarchy_known(c)
+                && required.iter().any(|name| {
+                    self.member(c, name).is_none()
+                        && !self.ancestors(c).iter().any(|a| {
+                            self.defs.get(a).is_some_and(|(path, i)| {
+                                let facts = &self.files[path].facts;
+                                facts.types.contains_key(&join(&facts.units[*i].name, name))
+                            })
+                        })
+                })
+        };
+        lacks_one(class)
+            && self
+                .providers
+                .get(class)
+                .is_none_or(|all| all.iter().all(|c| lacks_one(c)))
+    }
+
+    /// Check that Codalu has read a class and all its ancestors, and that none accepts members
+    /// by any name.
+    ///
+    /// Args:
+    /// - `class`: Qualified class ID.
+    ///
+    /// Returns:
+    /// True if every ancestor is a class of the checkout without an index signature. The marker
+    /// `Protocol`, which the adapter gives an interface, counts as known.
+    fn hierarchy_known(&self, class: &str) -> bool {
+        self.bases.contains_key(class)
+            && self.ancestors(class).iter().all(|c| {
+                last(c) == "Protocol" && !self.defs.contains_key(c)
+                    || self.bases.contains_key(c)
+                        && self.defs.get(c).is_some_and(|(path, i)| {
+                            let facts = &self.files[path].facts;
+                            !facts.dynamic.contains(&facts.units[*i].name)
+                        })
+            })
     }
 
     /// Decide whether a name with a known origin can run a member of a class.
@@ -212,7 +503,10 @@ impl View {
             Origin::LibraryMember { open: false } => self
                 .closed(class)
                 .then(|| ("ruled_out", self.names(origin))),
-            Origin::LibraryMember { open: true } | Origin::Field(_) | Origin::Returns(_) => None,
+            Origin::LibraryMember { open: true }
+            | Origin::Field(_)
+            | Origin::Returns(_)
+            | Origin::Shape(_) => None,
             Origin::Instance(owner) if !self.python_instance(owner) => None,
             other => Some(("ruled_out", self.names(other))),
         }
@@ -283,14 +577,46 @@ impl View {
     fn names(&self, origin: &Origin) -> String {
         match origin {
             Origin::Unit(id) => format!("resolves to {id}"),
-            Origin::Field(class) => format!("reads a field of {class}"),
+            Origin::Field(class) => format!("names a field or variant of {class}"),
             Origin::LibraryName => "resolves to a library's function or class".into(),
             Origin::LibraryMember { .. } => "resolves to a member of a library class".into(),
             Origin::Instance(class) => format!("holds an instance of {class}"),
             Origin::Plain => "holds a value that is no function".into(),
             Origin::Returns(names) => format!("callable returns {}", names.join(" or ")),
+            Origin::Shape(names) => {
+                let some: Vec<_> = names.iter().take(4).map(String::as_str).collect();
+                format!("belongs to an object with {}", some.join(", "))
+            }
         }
     }
+}
+
+/// Check whether every JavaScript function has a member.
+///
+/// Args:
+/// - `name`: The member's name.
+///
+/// Returns:
+/// True for the members of `Function.prototype` and `Object.prototype`.
+fn function_has(name: &str) -> bool {
+    matches!(
+        name,
+        "apply"
+            | "arguments"
+            | "bind"
+            | "call"
+            | "caller"
+            | "constructor"
+            | "hasOwnProperty"
+            | "isPrototypeOf"
+            | "length"
+            | "name"
+            | "propertyIsEnumerable"
+            | "prototype"
+            | "toLocaleString"
+            | "toString"
+            | "valueOf"
+    )
 }
 
 /// Decide for every alternative and keep the answer that asks for the most attention.

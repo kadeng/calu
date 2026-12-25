@@ -6,24 +6,26 @@
 //!   3. collect the answers until `DEADLINE`, close the files
 //! ```
 //!
-//! `hover` says how certain the type is, `typeDefinition` where the function or the value's
-//! class is defined, and `definition` where the name is declared. References are never asked
-//! for.
+//! `hover` gives the type as text, `typeDefinition` where the value's class is defined, and
+//! `definition` where the name is declared. References are never asked for.
 //!
 //! The files are opened before the first question, because a later opening cancels the
 //! questions a server is working on. A file is asked about only if its text on disk is the
 //! one the view was built from.
 //!
-//! What differs between servers and languages is in a [`Dialect`].
+//! What differs between servers and languages is in a [`Dialect`], above all how the three
+//! answers are read. For that a dialect gets [`Sources`], which finds the declaration at a place
+//! an answer names.
 
 use super::{Answers, Question, Setup, TypeOracle};
-use codalu_core::resolve::{Files, Meaning, Origin, View, last};
-use codalu_core::{Facts, Language, digest, join};
+use codalu_core::resolve::{Files, Meaning, View, last};
+use codalu_core::{Facts, Language, Unit, digest, join};
 use serde_json::{Value as V, json};
 use std::collections::{BTreeMap as Map, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -43,7 +45,8 @@ pub trait Dialect {
     ///
     /// Args:
     /// - `setup`: The program and the project's layout.
-    /// - `section`: The section the server asks for.
+    /// - `section`: The section the server asks for; empty for the options that go with
+    ///   `initialize`.
     ///
     /// Returns:
     /// The settings, or null for a section it has no answer for.
@@ -58,22 +61,37 @@ pub trait Dialect {
     /// True if it does.
     fn reads(&self, language: Language) -> bool;
 
-    /// The protocol's language ID of these files.
+    /// The protocol's language ID of a file.
+    ///
+    /// Args:
+    /// - `path`: The file's path.
     ///
     /// Returns:
     /// For example `python`.
-    fn language_id(&self) -> &'static str;
+    fn language_id(&self, path: &str) -> &'static str;
 
-    /// Read how the server writes a type.
-    ///
-    /// Args:
-    /// - `hover`: The text of a hover, in plain text.
+    /// Say whether the server announces when it has read the project
+    /// (`experimental/serverStatus`). Nothing is asked before that.
     ///
     /// Returns:
-    /// The shape, or `None` if any part of the type is unknown or says too little.
-    fn shape(&self, hover: &str) -> Option<Shape>;
+    /// False for a server that is ready at once, or that reads files as they are asked for.
+    fn announces_ready(&self) -> bool {
+        false
+    }
 
-    /// Read the declarations of a library file.
+    /// Say whether a file outside the view is installed code for certain, judged by its path.
+    ///
+    /// Args:
+    /// - `path`: Absolute path of the file.
+    ///
+    /// Returns:
+    /// False if it may be another copy of the project.
+    fn is_installed(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+
+    /// Read the declarations of a file outside the view.
     ///
     /// Args:
     /// - `path`: The file.
@@ -83,25 +101,25 @@ pub trait Dialect {
     /// The decoded text and its facts, or `None` if it can't be decoded.
     fn library(&self, path: &Path, bytes: &[u8]) -> Option<(String, Facts)>;
 
-    /// Check that a statement which declares a function or class names it at an offset.
+    /// Put the three answers about one name together.
     ///
     /// Args:
-    /// - `text`: The file's text.
-    /// - `offset`: Byte offset of a name.
+    /// - `sources`: Finds the declarations at the places.
+    /// - `answer`: The answers.
     ///
     /// Returns:
-    /// True if the name is the one being declared, not one that is assigned or used.
-    fn declares(&self, text: &str, offset: usize) -> bool;
+    /// The meaning, or `None` if the answers say too little for certain.
+    fn meaning(&self, sources: &mut Sources<'_>, answer: &Answer) -> Option<Meaning>;
+}
 
-    /// Check whether a class can be satisfied by a class that doesn't name it.
-    ///
-    /// Args:
-    /// - `facts`: Facts of the file.
-    /// - `class`: The class's unit index.
-    ///
-    /// Returns:
-    /// True for a protocol, or whatever the language calls it.
-    fn is_open(&self, facts: &Facts, class: usize) -> bool;
+/// The server's three answers about one name.
+pub struct Answer {
+    /// The text of the hover, in Markdown. Empty without an answer.
+    pub hover: String,
+    /// Where the types of the name's value are defined.
+    pub types: Vec<Place>,
+    /// Where the name is declared.
+    pub definitions: Vec<Place>,
 }
 
 /// What is asked about every name.
@@ -115,12 +133,193 @@ const DEADLINE: Duration = Duration::from_secs(5);
 /// Longest time to wait for the server's answer to `initialize`.
 const START: Duration = Duration::from_secs(10);
 
-/// A file outside the view that an answer pointed into, with its declarations.
-struct Library {
-    /// Its text.
-    text: String,
+/// The text of a file and its declarations.
+type Source = (Arc<str>, Arc<Facts>);
+
+/// Files that answers point into, inside and outside the view.
+#[derive(Default)]
+struct Read {
+    /// Files outside the view, read once. `None` for one that could not be read.
+    libraries: HashMap<PathBuf, Option<Source>>,
+    /// Files of the view read in this round, by checkout-relative path. `None` for one whose
+    /// text is not the view's.
+    texts: HashMap<String, Option<Arc<str>>>,
+    /// Paths by which the view's files are imported, below their source roots.
+    own: BTreeSet<PathBuf>,
+}
+
+impl Read {
+    /// Read a file of the view from disk, once per round.
+    ///
+    /// Args:
+    /// - `root`: Canonical checkout root.
+    /// - `view`: The present view.
+    /// - `path`: Checkout-relative path.
+    ///
+    /// Returns:
+    /// The text, or `None` if the file changed since the view was built, or is not UTF-8.
+    fn text(&mut self, root: &Path, view: &View, path: &str) -> Option<Arc<str>> {
+        self.texts
+            .entry(path.to_owned())
+            .or_insert_with(|| {
+                let bytes = std::fs::read(root.join(path)).ok()?;
+                if digest(&bytes) != view.files.get(path)?.hash {
+                    return None;
+                }
+                String::from_utf8(bytes).ok().map(Arc::from)
+            })
+            .clone()
+    }
+}
+
+/// Finds the declarations at the places that answers name.
+pub struct Sources<'a> {
+    /// What is particular to the server.
+    dialect: &'a dyn Dialect,
+    /// Canonical checkout root.
+    root: &'a Path,
+    /// The present view.
+    view: &'a View,
+    /// The files read so far.
+    read: &'a mut Read,
+}
+
+impl Sources<'_> {
+    /// Find the type a name stands for at a place of the view.
+    ///
+    /// Args:
+    /// - `spot`: The place, whose file and scope give the name its meaning.
+    /// - `name`: The name as written.
+    ///
+    /// Returns:
+    /// The ID of a type of the checkout, or `None` if Codalu finds none.
+    pub fn type_named(&self, spot: &Spot, name: &str) -> Option<String> {
+        let path = spot.file.strip_prefix(self.root).ok()?.to_str()?;
+        self.view.type_named(path, &spot.unit().name, name)
+    }
+
+    /// Find what stands at a place.
+    ///
+    /// Args:
+    /// - `place`: File, line and column.
+    ///
+    /// Returns:
+    /// The place with its file. `None` if the file can't be read, is not the view's text, or may
+    /// be another copy of a file of the project.
+    pub fn find(&mut self, place: &Place) -> Option<Spot> {
+        let (module, text, facts) = if let Ok(path) = place.file.strip_prefix(self.root)
+            && let Some(path) = path.to_str()
+            && let Some(file) = self.view.files.get(path)
+        {
+            let text = self.read.text(self.root, self.view, path)?;
+            (Some(file.module.clone()), text, file.facts.clone())
+        } else {
+            // Another copy of the project, such as the main checkout seen from a worktree, or an
+            // installed one. Its classes are the project's, so they are no library classes.
+            if !self.dialect.is_installed(&place.file) {
+                let mut below = place.file.components();
+                while below.next().is_some() {
+                    if self.read.own.contains(below.as_path()) {
+                        return None;
+                    }
+                }
+            }
+            let (text, facts) = self
+                .read
+                .libraries
+                .entry(place.file.clone())
+                .or_insert_with(|| {
+                    let bytes = std::fs::read(&place.file).ok()?;
+                    let (text, facts) = self.dialect.library(&place.file, &bytes)?;
+                    Some((Arc::from(text), Arc::new(facts)))
+                })
+                .clone()?;
+            (None, text, facts)
+        };
+        let offset = line_start(&facts, place.line)? + place.column;
+        text.get(offset..)?;
+        let around = facts
+            .units
+            .iter()
+            .rposition(|u| u.start as usize <= offset && offset < u.end as usize)
+            .unwrap_or(0);
+        Some(Spot {
+            file: place.file.clone(),
+            module,
+            text,
+            facts,
+            offset,
+            around,
+        })
+    }
+}
+
+/// A place in a file that was read, with the declaration around it.
+pub struct Spot {
+    /// Absolute path of the file.
+    pub file: PathBuf,
+    /// The file's module if it is of the view, `None` for a library.
+    pub module: Option<String>,
+    /// The file's text.
+    pub text: Arc<str>,
     /// Its declarations.
-    facts: Facts,
+    pub facts: Arc<Facts>,
+    /// Byte offset of the place.
+    pub offset: usize,
+    /// Index of the innermost unit around it; 0 for the file's top level.
+    pub around: usize,
+}
+
+impl Spot {
+    /// Give the innermost declaration around the place.
+    ///
+    /// Returns:
+    /// The unit.
+    pub fn unit(&self) -> &Unit {
+        &self.facts.units[self.around]
+    }
+
+    /// Check whether the word at the place is the name of the unit around it.
+    ///
+    /// Returns:
+    /// False at the top level and for any other word. True does not say that the word is the
+    /// one that declares the unit; it may be another use of the name inside it.
+    pub fn is_unit_name(&self) -> bool {
+        self.around > 0
+            && self.text[self.offset..]
+                .strip_prefix(last(&self.unit().name))
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    }
+
+    /// Give the ID of a unit of the file.
+    ///
+    /// Args:
+    /// - `index`: The unit's index.
+    ///
+    /// Returns:
+    /// The ID with the file's module; the name in the file for a library.
+    pub fn id(&self, index: usize) -> String {
+        let module = self.module.as_deref().unwrap_or("");
+        join(module, &self.facts.units[index].name)
+    }
+
+    /// Find the class whose body holds the place.
+    ///
+    /// Returns:
+    /// Index of the unit around the place if that is a class, or of the class directly around
+    /// it. `None` in a function outside a class.
+    pub fn class(&self) -> Option<usize> {
+        if self.unit().kind == "class" {
+            return Some(self.around);
+        }
+        let (owner, _) = self.unit().name.rsplit_once('.')?;
+        self.facts.units.iter().position(|u| {
+            u.name == owner
+                && u.kind == "class"
+                && u.start as usize <= self.offset
+                && self.offset < u.end as usize
+        })
+    }
 }
 
 /// One running language server for one checkout.
@@ -137,13 +336,11 @@ pub struct LanguageServer<D> {
     id: u64,
     /// Content hash per file as the server was told last. Empty before the first round.
     told: Map<String, String>,
-    /// Library files read so far. `None` for one that could not be read.
-    libraries: HashMap<PathBuf, Option<Library>>,
-    /// Files of the view read in this round, by checkout-relative path. `None` for one whose
-    /// text is not the view's.
-    texts: HashMap<String, Option<Arc<str>>>,
-    /// Paths by which the view's files are imported, below their source roots.
-    own: BTreeSet<PathBuf>,
+    /// The files read so far.
+    read: Read,
+    /// Set by the reader thread once the server says that it has read the project. True from the
+    /// start for a server that doesn't say so.
+    ready: Arc<AtomicBool>,
 }
 
 impl<D> Drop for LanguageServer<D> {
@@ -184,6 +381,8 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         let (sender, replies) = channel();
         let back = input.clone();
         let (speaker, wishes) = (dialect.clone(), setup.clone());
+        let ready = Arc::new(AtomicBool::new(!dialect.announces_ready()));
+        let announced = ready.clone();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(output);
             while let Some(message) = receive(&mut reader) {
@@ -203,6 +402,10 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
                     if send(&back, &reply).is_err() {
                         break;
                     }
+                } else if message["method"] == "experimental/serverStatus"
+                    && message["params"]["quiescent"] == true
+                {
+                    announced.store(true, Ordering::Relaxed);
                 }
             }
         });
@@ -213,20 +416,23 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             replies,
             id: 0,
             told: Map::new(),
-            libraries: HashMap::new(),
-            texts: HashMap::new(),
-            own: BTreeSet::new(),
+            read: Read::default(),
+            ready,
         };
         let uri = uri_of(root);
+        let options = server.dialect.settings(setup, "");
         let id = server.request(
             "initialize",
             json!({"processId":null,"rootUri":uri,
                 "workspaceFolders":[{"uri":uri,"name":"checkout"}],
+                "initializationOptions":options,
                 "capabilities":{
                     "general":{"positionEncodings":["utf-8"]},
-                    "workspace":{"configuration":true},
+                    "experimental":{"serverStatusNotification":true},
+                    "workspace":{"configuration":true,
+                        "didChangeWatchedFiles":{"dynamicRegistration":true}},
                     // Diagnostics are pulled, never pushed: opening a file costs no check.
-                    "textDocument":{"diagnostic":{},"hover":{"contentFormat":["plaintext"]}}}}),
+                    "textDocument":{"diagnostic":{},"hover":{"contentFormat":["markdown"]}}}}),
         )?;
         let reply = server
             .collect(BTreeSet::from([id]), Instant::now() + START)
@@ -330,7 +536,7 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
                 )?;
             }
         }
-        self.own = now
+        self.read.own = now
             .keys()
             .map(|path| {
                 let below = Path::new(path);
@@ -359,9 +565,13 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         questions: &[Question],
         answers: &mut Answers,
     ) -> Result<(), String> {
-        let until = Instant::now() + DEADLINE;
         self.follow(root, &view.files)?;
-        self.texts.clear();
+        if !self.ready.load(Ordering::Relaxed) {
+            answers.problem = "the type checker is still reading the project".into();
+            return Ok(());
+        }
+        let until = Instant::now() + DEADLINE;
+        self.read.texts.clear();
         let mut texts: Map<&str, Option<Arc<str>>> = Map::new();
         for question in questions {
             let path = question.path.as_str();
@@ -371,14 +581,14 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
                 .is_some_and(|file| self.dialect.reads(file.language));
             texts
                 .entry(path)
-                .or_insert_with(|| read.then(|| self.text(root, view, path))?);
+                .or_insert_with(|| read.then(|| self.read.text(root, view, path))?);
         }
         for (path, text) in &texts {
             if let Some(text) = text {
                 self.notify(
                     "textDocument/didOpen",
                     json!({"textDocument":{"uri":uri_of(&root.join(path)),
-                        "languageId":self.dialect.language_id(),"version":1,"text":text.as_ref()}}),
+                        "languageId":self.dialect.language_id(path),"version":1,"text":text.as_ref()}}),
                 )?;
             }
         }
@@ -438,10 +648,21 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             }
         }
         let mut meanings = HashMap::new();
-        for (place, [hover, kind, declared]) in asked {
+        let mut sources = Sources {
+            dialect: &*self.dialect,
+            root,
+            view,
+            read: &mut self.read,
+        };
+        for (place, [hover, types, definitions]) in asked {
             let mut take = |id: u64| replies.remove(&id).unwrap_or(V::Null);
-            let (hover, kind, declared) = (take(hover), take(kind), take(declared));
-            if let Some(meaning) = self.meaning(root, view, &hover, &kind, &declared) {
+            let text = take(hover)["contents"]["value"].take();
+            let answer = Answer {
+                hover: text.as_str().unwrap_or_default().to_owned(),
+                types: locations(&take(types)),
+                definitions: locations(&take(definitions)),
+            };
+            if let Some(meaning) = self.dialect.meaning(&mut sources, &answer) {
                 meanings.insert(place, meaning);
             }
         }
@@ -451,143 +672,6 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             }
         }
         Ok(())
-    }
-
-    /// Read a file of the view from disk, once per round.
-    ///
-    /// Args:
-    /// - `root`: Canonical checkout root.
-    /// - `view`: The present view.
-    /// - `path`: Checkout-relative path.
-    ///
-    /// Returns:
-    /// The text, or `None` if the file changed since the view was built, or is not UTF-8.
-    fn text(&mut self, root: &Path, view: &View, path: &str) -> Option<Arc<str>> {
-        self.texts
-            .entry(path.to_owned())
-            .or_insert_with(|| {
-                let bytes = std::fs::read(root.join(path)).ok()?;
-                if digest(&bytes) != view.files.get(path)?.hash {
-                    return None;
-                }
-                String::from_utf8(bytes).ok().map(Arc::from)
-            })
-            .clone()
-    }
-
-    /// Put the three answers about one name together.
-    ///
-    /// Args:
-    /// - `root`: Canonical checkout root.
-    /// - `view`: The present view.
-    /// - `hover`: Reply to `hover`: the name's type as text.
-    /// - `kind`: Reply to `typeDefinition`: where the function or the value's class is defined.
-    /// - `declared`: Reply to `definition`: where the name is declared.
-    ///
-    /// Returns:
-    /// The meaning. `None` if a part of the type is not known to the type checker, or if a
-    /// value's type is a function type, a protocol or anything else that says too little.
-    fn meaning(
-        &mut self,
-        root: &Path,
-        view: &View,
-        hover: &V,
-        kind: &V,
-        declared: &V,
-    ) -> Option<Meaning> {
-        let shape = self.dialect.shape(hover["contents"]["value"].as_str()?)?;
-        if let Shape::Returns(names) = shape {
-            return Some(Meaning {
-                values: vec![Origin::Returns(names)],
-                declared: vec![],
-            });
-        }
-        let mut values = vec![];
-        for place in locations(kind) {
-            let named = self.named(root, view, &place)?;
-            values.push(match (&shape, named) {
-                (Shape::Function, Named::Unit(id, kind)) if kind != "class" => Origin::Unit(id),
-                (Shape::Function, Named::Library(origin, false)) => origin,
-                (Shape::Class, Named::Unit(id, "class")) => Origin::Unit(id),
-                (Shape::Class, Named::Library(_, true)) => Origin::LibraryName,
-                (Shape::Value, Named::Unit(id, "class")) => Origin::Instance(id),
-                (Shape::Value, Named::Library(Origin::LibraryMember { open: true }, true)) => {
-                    return None;
-                }
-                (Shape::Value, Named::Library(_, true)) => Origin::Plain,
-                _ => return None,
-            });
-        }
-        if values.is_empty() {
-            return None;
-        }
-        let declared = locations(declared)
-            .iter()
-            .map(|place| match self.named(root, view, place)? {
-                Named::Unit(id, _) => Some(Origin::Unit(id)),
-                Named::Field(class) => Some(Origin::Field(class)),
-                Named::Library(origin, _) => Some(origin),
-            })
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
-        Some(Meaning { values, declared })
-    }
-
-    /// Find the declaration at a place an answer names.
-    ///
-    /// Args:
-    /// - `root`: Canonical checkout root.
-    /// - `view`: The present view.
-    /// - `place`: File, line and column.
-    ///
-    /// Returns:
-    /// The declaration, or `None` if there is none with that name, or the file can't be read
-    /// or is not the view's.
-    fn named(&mut self, root: &Path, view: &View, place: &Place) -> Option<Named> {
-        if let Ok(path) = place.file.strip_prefix(root)
-            && let Some(path) = path.to_str()
-            && let Some(file) = view.files.get(path)
-        {
-            let text = self.text(root, view, path)?;
-            return match declaration(&*self.dialect, &file.facts, &text, place)? {
-                Found::Unit(i) => {
-                    let unit = &file.facts.units[i];
-                    Some(Named::Unit(join(&file.module, &unit.name), unit.kind))
-                }
-                Found::Field(i) => {
-                    Some(Named::Field(join(&file.module, &file.facts.units[i].name)))
-                }
-            };
-        }
-        // Another copy of the project, such as the main checkout seen from a worktree, or an
-        // installed one. Its classes are the project's, so they are no library classes.
-        let mut below = place.file.components();
-        while below.next().is_some() {
-            if self.own.contains(below.as_path()) {
-                return None;
-            }
-        }
-        let library = self
-            .libraries
-            .entry(place.file.clone())
-            .or_insert_with(|| {
-                let bytes = std::fs::read(&place.file).ok()?;
-                let (text, facts) = self.dialect.library(&place.file, &bytes)?;
-                Some(Library { text, facts })
-            })
-            .as_ref()?;
-        let facts = &library.facts;
-        let (class, is_class) = match declaration(&*self.dialect, facts, &library.text, place)? {
-            Found::Field(i) => (Some(i), false),
-            Found::Unit(i) if facts.units[i].kind == "class" => (Some(i), true),
-            Found::Unit(i) => (class_around(facts, facts.units[i].start as usize, i), false),
-        };
-        Some(Named::Library(
-            class.map_or(Origin::LibraryName, |i| Origin::LibraryMember {
-                open: self.dialect.is_open(facts, i),
-            }),
-            is_class,
-        ))
     }
 }
 
@@ -612,47 +696,15 @@ impl<D: Dialect + Send + Sync + 'static> TypeOracle for LanguageServer<D> {
     }
 }
 
-/// A declaration an answer points to.
-enum Named {
-    /// A unit of the checkout: its ID and kind.
-    Unit(String, &'static str),
-    /// A field of a class of the checkout, by the class's ID.
-    Field(String),
-    /// A declaration in a library file; true if it is a class. A class counts as a member of
-    /// itself here, so that `open` tells whether it is a protocol.
-    Library(Origin, bool),
-}
-
 /// A place in a file, as the server names it.
-struct Place {
-    /// The file.
-    file: PathBuf,
-    /// Zero-based line.
-    line: usize,
-    /// Zero-based column in UTF-8 bytes.
-    column: usize,
-}
-
-/// What stands at a place of a file.
-enum Found {
-    /// The name of the unit with this index.
-    Unit(usize),
-    /// Another name, in the body of the class with this index or in one of its methods.
-    Field(usize),
-}
-
-/// What a server says about the value of a name, as far as its text tells.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Shape {
-    /// Every alternative is one certain function or method.
-    Function,
-    /// Every alternative is one certain class.
-    Class,
-    /// Every alternative is an instance of a named type.
-    Value,
-    /// Some callable, of which only the return type is known: the bare name of each
-    /// alternative.
-    Returns(Vec<String>),
+pub struct Place {
+    /// The file.
+    pub file: PathBuf,
+    /// Zero-based line.
+    pub line: usize,
+    /// Zero-based column in UTF-8 bytes.
+    pub column: usize,
 }
 
 /// Find the last name of a site's expression in the text.
@@ -662,18 +714,138 @@ pub enum Shape {
 /// - `question`: The site.
 ///
 /// Returns:
-/// Byte offset of the name's first character. `None` if the text at the site is not the
-/// expression, as for one that spans lines, or if it does not end with a name.
+/// Byte offset of the name's first character: where [`end_of`] finds it, else the site's start
+/// if the name stands there. The second is for a site that has no written expression, such as
+/// `get` in `const { get } = store`. `None` if the name is in neither place.
 fn name_at(text: &str, question: &Question) -> Option<usize> {
+    end_of(text, question).or_else(|| {
+        let expression = question.expression.as_str();
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '#');
+        let name = expression.rsplit(|c| !word(c)).next()?;
+        let rest = text.get(question.start..)?.strip_prefix(name)?;
+        (!name.is_empty() && !rest.starts_with(word)).then_some(question.start)
+    })
+}
+
+/// Follow a site's expression through the text up to its last name.
+///
+/// An adapter writes an expression in a normal form: `a.b` for `a?.b`, `a!.b`, `a::b` and for a
+/// chain over several lines. So the two are compared without spaces, comments and these marks.
+/// A site of `new C()` starts at `new`, and its expression is `C`.
+///
+/// Args:
+/// - `text`: The file's text.
+/// - `question`: The site.
+///
+/// Returns:
+/// Byte offset of the name's first character. `None` if the text at the site is not the
+/// expression, or if it does not end with a name.
+fn end_of(text: &str, question: &Question) -> Option<usize> {
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '#');
     let expression = question.expression.as_str();
-    text.get(question.start..)?.strip_prefix(expression)?;
-    let name = expression
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| c.is_alphanumeric() || *c == '_')
-        .last()?
-        .0;
-    Some(question.start + name)
+    let mut rest = text.get(question.start..)?;
+    if let Some(after) = rest.strip_prefix("new")
+        && after.starts_with(char::is_whitespace)
+        && !expression.starts_with("new ")
+    {
+        rest = after;
+    }
+    let last_name = expression.len() - expression.rsplit(|c| !word(c)).next()?.len();
+    if last_name == expression.len() {
+        return None;
+    }
+    let mut wanted = expression.char_indices().peekable();
+    let mut before = None;
+    while let Some(&(at, c)) = wanted.peek() {
+        let here = rest.chars().next()?;
+        let skipped = if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            rest.find("*/")? + 2
+        } else if here == c && !(at == last_name && before.is_some_and(word)) {
+            if at == last_name {
+                return Some(text.len() - rest.len());
+            }
+            wanted.next();
+            before = Some(here);
+            here.len_utf8()
+        } else if c == '.' && rest.starts_with("::") {
+            wanted.next();
+            before = Some('.');
+            2
+        } else if here.is_whitespace() || matches!(here, '?' | '!') {
+            before = Some(here);
+            here.len_utf8()
+        } else if c.is_whitespace() {
+            wanted.next();
+            0
+        } else {
+            return None;
+        };
+        rest = &rest[skipped..];
+    }
+    None
+}
+
+/// Take the declaration out of a hover: its last block of code that is no path.
+///
+/// Args:
+/// - `hover`: The hover in Markdown.
+///
+/// Returns:
+/// The code without the fence. With two blocks one after another it is the second, because
+/// `rust-analyzer` writes the path of the item in the first. `None` without a block.
+pub fn code_block(hover: &str) -> Option<&str> {
+    let block = |text: &str| -> Option<(usize, usize, usize)> {
+        let fence = text.find("```")?;
+        let start = fence + text[fence..].find('\n')? + 1;
+        let end = start + text[start..].find("\n```")?;
+        Some((fence, start, end))
+    };
+    let (_, start, end) = block(hover)?;
+    let rest = &hover[end + 4..];
+    match block(rest) {
+        Some((fence, start, end)) if rest[..fence].trim().is_empty() => Some(&rest[start..end]),
+        _ => Some(&hover[start..end]),
+    }
+}
+
+/// Split a type at a separator that stands outside all brackets and quotes.
+///
+/// Args:
+/// - `text`: The type.
+/// - `separator`: `|` or `&`.
+///
+/// Returns:
+/// The trimmed parts.
+pub fn split(text: &str, separator: char) -> Vec<&str> {
+    let (mut depth, mut start, mut quote) = (0usize, 0, None);
+    let mut parts = vec![];
+    let mut before = ' ';
+    for (i, c) in text.char_indices() {
+        match quote {
+            Some(q) => {
+                if c == q && before != '\\' {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' | '`' => quote = Some(c),
+                '[' | '(' | '{' | '<' => depth += 1,
+                // The `>` of an arrow closes nothing.
+                '>' if matches!(before, '=' | '-') => {}
+                ']' | ')' | '}' | '>' => depth = depth.saturating_sub(1),
+                c if c == separator && depth == 0 => {
+                    parts.push(text[start..i].trim());
+                    start = i + 1;
+                }
+                _ => {}
+            },
+        }
+        before = c;
+    }
+    parts.push(text[start..].trim());
+    parts
 }
 
 /// Word a place of the view as the parameters of a lookup.
@@ -718,62 +890,6 @@ fn line_start(facts: &Facts, line: usize) -> Option<usize> {
         None => Some(0),
         Some(before) => facts.newlines.get(before).map(|n| *n as usize + 1),
     }
-}
-
-/// Find what is declared at a place.
-///
-/// Args:
-/// - `dialect`: What is particular to the language.
-/// - `facts`: Facts of the file.
-/// - `text`: Its text.
-/// - `place`: The place; only its line and column are used.
-///
-/// Returns:
-/// The unit whose name stands there; else the class around the place, whose field the name
-/// is. `None` outside every class, and inside a function that is no method.
-fn declaration(dialect: &impl Dialect, facts: &Facts, text: &str, place: &Place) -> Option<Found> {
-    let offset = line_start(facts, place.line)? + place.column;
-    let here = text.get(offset..)?;
-    let inside = |u: &codalu_core::Unit| u.start as usize <= offset && offset < u.end as usize;
-    let (index, unit) = facts
-        .units
-        .iter()
-        .enumerate()
-        .skip(1)
-        .rev()
-        .find(|(_, u)| inside(u))?;
-    let name = last(&unit.name);
-    let name = name.split('#').next().unwrap_or(name);
-    if here
-        .strip_prefix(name)
-        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-        && dialect.declares(text, offset)
-    {
-        return Some(Found::Unit(index));
-    }
-    if unit.kind == "class" {
-        return Some(Found::Field(index));
-    }
-    class_around(facts, offset, index).map(Found::Field)
-}
-
-/// Find the class a method belongs to.
-///
-/// Args:
-/// - `facts`: Facts of the file.
-/// - `offset`: A byte offset inside the method.
-/// - `index`: The method's unit index.
-///
-/// Returns:
-/// Index of the class directly around the unit, or `None` for a function outside a class.
-fn class_around(facts: &Facts, offset: usize, index: usize) -> Option<usize> {
-    let (owner, _) = facts.units[index].name.rsplit_once('.')?;
-    facts.units.iter().position(|u| {
-        u.name == owner
-            && u.kind == "class"
-            && u.start as usize <= offset
-            && offset < u.end as usize
-    })
 }
 
 /// Read the places of a `definition` or `typeDefinition` reply.
@@ -897,6 +1013,51 @@ fn receive(reader: &mut impl BufRead) -> Option<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last name is found behind marks and line breaks the expression leaves out, and not in a
+    /// text that says something else.
+    #[test]
+    fn a_name_is_found_in_the_text_as_it_is_written() {
+        for (text, expression, name) in [
+            ("a.get(1)", "a.get", Some(2)),
+            ("get(1)", "get", Some(0)),
+            ("a?.b!.get", "a.b.get", Some(6)),
+            ("a\n    // get\n    .get()", "a.get", Some(18)),
+            ("codec::encode(1)", "codec.encode", Some(7)),
+            ("new shop.Store(1)", "shop.Store", Some(9)),
+            ("newer.get", "newer.get", Some(6)),
+            ("rows[0].get", "rows[0].get", Some(8)),
+            ("this.#key", "this.#key", Some(5)),
+            ("f(a, b).get", "f(a, b).get", Some(8)),
+            ("get, set } = store", "<destr@1>.get", Some(0)),
+            ("b.get(1)", "a.get", None),
+            ("a[0]", "a[0]", None),
+        ] {
+            let question = Question {
+                path: String::new(),
+                start: 0,
+                expression: expression.into(),
+            };
+            assert_eq!(name_at(text, &question), name, "{text}");
+        }
+    }
+
+    /// The path `rust-analyzer` writes first is not taken for the declaration, and neither is an
+    /// example in the documentation.
+    #[test]
+    fn a_hover_gives_the_declaration() {
+        for (hover, code) in [
+            ("```python\nint\n```", Some("int")),
+            (
+                "```rust\nshop::Row\n```\n\n```rust\npub id: Name\n```\n\n---\n\n```\nlet x = 1;\n```",
+                Some("pub id: Name"),
+            ),
+            ("```rust\nn: u8\n```\ntext\n```\nx\n```", Some("n: u8")),
+            ("no code", None),
+        ] {
+            assert_eq!(code_block(hover), code, "{hover}");
+        }
+    }
 
     /// A path with a space, a percent sign and a letter outside ASCII survives the round trip.
     #[test]

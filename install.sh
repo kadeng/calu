@@ -60,7 +60,10 @@
 #                       root installation. The build takes a few minutes. When it fails, the
 #                       script says why and goes on (with --with-codalu it stops): calu is
 #                       installed by then, and a session without the program judges every
-#                       changed file whole.
+#                       changed file whole. Then the clone's scripts/get-type-checkers.sh
+#                       downloads the language servers codalu asks about TypeScript and Rust
+#                       code (26 MB, 76 MB unpacked) into the same directory, in versions and
+#                       with SHA-256 sums written there. A failure is a warning.
 #       get_rust        the compiler for that build, in the version that
 #                       lib/codalu/rust-toolchain.toml pins. The script changes no Rust
 #                       installation it finds:
@@ -522,6 +525,10 @@ codalu_build() {
         { install -d -m 755 "$package/_bin" \
             && install -m 755 target/release/codalu "$package/_bin/codalu"; } \
             || { say "the program could not be copied to $package/_bin"; exit 1; }
+        # The language servers codalu asks about TypeScript and Rust. The versions and their
+        # SHA-256 are in that script. Without them a model reads more of the undecided places.
+        bash "$work/calu/scripts/get-type-checkers.sh" "$package/_bin" \
+            || say "warning: codalu works without the type checkers that are missing (see above)"
     )
     status=$?
     rm -rf "$work" "$(own_rust_dir)"

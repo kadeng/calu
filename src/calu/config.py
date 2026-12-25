@@ -465,6 +465,25 @@ class CodaluConfig(ConfigModel):
     python_paths: list[str] = Field(default_factory=list[str])
     """More directories to import Python packages from, before the installed ones. A relative
     path starts at the project, in a git worktree at that worktree."""
+    typescript_oracle: str = ""
+    """The type checker codalu asks about TypeScript and JavaScript code, as `type_oracle` for
+    Python. Empty: the TypeScript compiler in calu's own package, which `install.sh` places
+    there. Without that program nothing is asked. `off`: none.
+
+    Otherwise the path of a `tsc` of version 7 or later. calu does not take the project's own.
+    The compiler reads the project's `tsconfig.json` and `node_modules`, and keeps about 300 MB
+    in memory for a project of 60,000 lines."""
+    rust_oracle: str = ""
+    """The type checker codalu asks about Rust code, as `type_oracle` for Python. Empty:
+    `rust-analyzer` in calu's own package, which `install.sh` places there. Without that
+    program nothing is asked. `off`: none. Otherwise the path of a `rust-analyzer`.
+
+    It needs the Rust toolchain of the project (`rust_toolchain`) and the downloaded packages.
+    It builds nothing: no build script and no procedural macro runs. It reads the project when
+    the session first needs codalu, which takes 10 to 30 s, and keeps 1 to 2 GB in memory."""
+    rust_toolchain: str = ""
+    """The directory of the Rust toolchain with `bin/cargo` and `bin/rustc`. Empty:
+    `rust-analyzer` looks for `cargo` on the `PATH` and in `~/.cargo/bin`."""
 
 
 class HonestyConfig(ConfigModel):

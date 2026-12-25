@@ -47,20 +47,27 @@ def test_the_doctor_says_where_it_looked_when_there_is_no_program(tmp_path: Path
 
 
 def test_the_doctor_reports_another_protocol_version(tmp_path: Path) -> None:
-    """A program that prints protocol version 4 is reported with both versions and is not
+    """A program that prints protocol version 5 is reported with both versions and is not
     started as a worker."""
     control = tmp_path / "control.json"
-    control.write_text(json.dumps({"version": 4}), "utf-8")
+    control.write_text(json.dumps({"version": 5}), "utf-8")
     (finding,) = doctor.codalu_findings(tmp_path, str(FAKE), scripted(control))
     assert not finding.ok
-    assert "speaks protocol version 4; this calu needs version 3" in finding.detail
+    assert "speaks protocol version 5; this calu needs version 4" in finding.detail
     assert sent(control) == []
 
 
-def test_the_doctor_reports_what_the_program_read(tmp_path: Path) -> None:
+@pytest.mark.parametrize("complete", [True, False])
+def test_the_doctor_reports_what_the_program_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, complete: bool
+) -> None:
     """The report has the counts of the program's reply, the gaps by cause with the most
     frequent first, and the languages split by whether the program has an outline for a
-    file of them. The worker gets git's list of files and is stopped afterwards."""
+    file of them. A language of the project without a type checker is named; Rust is not,
+    because the project has none. The worker gets git's list of files and is stopped
+    afterwards."""
+    checkers = {"python": {}} | ({"typescript": {}} if complete else {})
+    monkeypatch.setattr(doctor, "oracles", lambda *_: checkers)
     control = tmp_path / "control.json"
     project = tmp_path / "project"
     repository(
@@ -76,13 +83,17 @@ def test_the_doctor_reports_what_the_program_read(tmp_path: Path) -> None:
     control.write_text(json.dumps({"opened": opened, "unread": [".kt"]}), "utf-8")
     (finding,) = doctor.codalu_findings(project, str(FAKE), scripted(control))
     assert finding.ok
+    missing = (
+        ". calu's package has no type checker for TypeScript and JavaScript, so a model reads "
+        "more of the places codalu cannot decide. `calu upgrade` places it there"
+    )
     head, _, rest = finding.detail.partition(" s: ")
     assert head.startswith(f"`{FAKE}` read 2 of 4 file(s) in ")
     assert rest == (
         "7 units, 3 coverage gap(s) (2 x missing dependency declaration; 1 x read error). "
         "It reads Python, TypeScript and JavaScript. "
         "It does not read Kotlin: calu's word search covers those"
-    )
+    ) + ("" if complete else missing)
     requests = sent(control)
     assert requests[0]["params"]["analysis"] == ["app/C.kt", "r.md", "src/a.py", "web/b.ts"]
     assert [entry["method"] for entry in requests] == ["open", "outline", "outline", "outline"]

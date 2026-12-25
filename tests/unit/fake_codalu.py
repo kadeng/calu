@@ -3,7 +3,7 @@
 It is started as `python fake_codalu.py CONTROL <arguments of codalu>` and speaks codalu's
 protocol on its standard input and output, with made-up answers:
 
-- `protocol-version` prints the version the control file names, 3 by default.
+- `protocol-version` prints the version the control file names, 4 by default.
 - `serve` answers one JSON-RPC request per line. `open` and `view` make a view and count
   its handles as codalu does: `view` without `files` returns the base view again and adds a
   handle, `view` with `files` makes a new one, `release` frees one handle. A request that
@@ -13,7 +13,7 @@ protocol on its standard input and output, with made-up answers:
 `CONTROL` is a JSON file that the test may rewrite between requests. The worker reads it
 before each request:
 
-    {"version": 3}            the protocol version to print
+    {"version": 4}            the protocol version to print
     {"die_on": "impact"}      exit without a reply when this method arrives
     {"hang_on": "impact"}     never answer this method
     {"refuse": "outline"}     answer this method with the error -32602 "unknown file"
@@ -121,7 +121,7 @@ def main() -> None:
     """
     path, command = Path(sys.argv[1]), sys.argv[2:]
     if command == ["protocol-version"]:
-        print(control(path).get("version", 3))
+        print(control(path).get("version", 4))
     elif command == ["serve"]:
         serve(path)
     else:

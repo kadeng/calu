@@ -12,7 +12,7 @@
 //!        (point lookups over the              (none so far)
 //!         Language Server Protocol)
 //!               ▲
-//!        lsp::Dialect: ty (Python)
+//!        lsp::Dialect: ty (Python), typescript, rust_analyzer
 //! ```
 //!
 //! To replace a program or to add one for another language: a program with a language server
@@ -20,9 +20,13 @@
 //! [`Kind`]. Nothing else in Codalu knows which program answers.
 
 mod lsp;
+mod rust_analyzer;
 mod ty;
+mod typescript;
 
-use codalu_core::resolve::{Meaning, View};
+use codalu_core::Language;
+use codalu_core::resolve::{Files, Meaning, View};
+use lsp::Dialect;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -36,6 +40,38 @@ use std::path::Path;
 pub enum Kind {
     /// The Python type checker `ty`.
     Ty,
+    /// The TypeScript compiler's own language server, `tsc --lsp`, from version 7 on. For
+    /// TypeScript and JavaScript.
+    #[serde(rename = "typescript")]
+    TypeScript,
+    /// The Rust language server `rust-analyzer`.
+    RustAnalyzer,
+}
+
+impl Kind {
+    /// Say whether the program reads files of a language.
+    ///
+    /// Args:
+    /// - `language`: A file's language.
+    ///
+    /// Returns:
+    /// True if it does.
+    pub fn reads(self, language: Language) -> bool {
+        match self {
+            Kind::Ty => ty::Ty.reads(language),
+            Kind::TypeScript => typescript::TypeScript::default().reads(language),
+            Kind::RustAnalyzer => rust_analyzer::RustAnalyzer::default().reads(language),
+        }
+    }
+
+    /// Say whether the program needs so long to read a project that it is worth starting before
+    /// the first question.
+    ///
+    /// Returns:
+    /// True for `rust-analyzer`.
+    pub fn starts_early(self) -> bool {
+        self == Kind::RustAnalyzer
+    }
 }
 
 /// Which program answers for one language, and where it finds the code of a project.
@@ -45,15 +81,15 @@ pub enum Kind {
 #[serde(deny_unknown_fields)]
 pub struct Setup {
     /// What the program is.
-    kind: Kind,
+    pub kind: Kind,
     /// Path of the program.
     program: String,
-    /// Directories an import of the project's own code starts from, in search order. Omit to let the program find them.
+    /// Directories an import of the project's own code starts from, in search order. Python only. Omit to let the program find them.
     #[serde(default)]
     source_roots: Vec<String>,
-    /// The environment with the installed packages, for Python its directory or its interpreter. Omit to let the program look for it.
+    /// Where the installed packages are. For Python the environment's directory or interpreter, for Rust the directory of the toolchain. Omit to let the program look for it.
     environment: Option<String>,
-    /// More directories to import from, searched before the installed packages.
+    /// More directories to import from, searched before the installed packages. Python only.
     #[serde(default)]
     extra_paths: Vec<String>,
 }
@@ -105,11 +141,30 @@ pub trait TypeOracle {
 /// Args:
 /// - `setup`: The program and the project's layout.
 /// - `root`: Canonical checkout root.
+/// - `files`: Files of the view it is started for.
 ///
 /// Returns:
 /// The running program, or why it can't be used.
-pub fn start(setup: &Setup, root: &Path) -> Result<Box<dyn TypeOracle>, String> {
-    match setup.kind {
-        Kind::Ty => Ok(Box::new(lsp::LanguageServer::start(ty::Ty, setup, root)?)),
+pub fn start(setup: &Setup, root: &Path, files: &Files) -> Result<Box<dyn TypeOracle>, String> {
+    use lsp::LanguageServer;
+    let places = !setup.source_roots.is_empty() || !setup.extra_paths.is_empty();
+    if setup.kind != Kind::Ty && places {
+        return Err("`source_roots` and `extra_paths` are for Python only".into());
     }
+    if setup.kind == Kind::TypeScript && setup.environment.is_some() {
+        return Err("`environment` is for Python and Rust only".into());
+    }
+    Ok(match setup.kind {
+        Kind::Ty => Box::new(LanguageServer::start(ty::Ty, setup, root)?),
+        Kind::TypeScript => Box::new(LanguageServer::start(
+            typescript::TypeScript::default(),
+            setup,
+            root,
+        )?),
+        Kind::RustAnalyzer => Box::new(LanguageServer::start(
+            rust_analyzer::RustAnalyzer::new(root, files),
+            setup,
+            root,
+        )?),
+    })
 }

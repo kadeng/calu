@@ -111,10 +111,39 @@ def test_the_settings_name_the_environment_and_further_paths(tmp_path: Path) -> 
     assert setup(tree, main, ("src",), settings)["environment"] == str(own)
 
 
+def test_the_programs_for_typescript_and_rust(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """calu's own programs are used where they are, a setting names another one, and `off` or a
+    path without a file gives none."""
+    monkeypatch.setattr(oracle, "PROGRAMS", tmp_path / "_bin")
+    assert set(oracle.oracles(CodaluConfig(), tmp_path, tmp_path, ()) or {}) == {"python"}
+    tsc, analyzer = tmp_path / "_bin/typescript/tsc", tmp_path / "_bin/rust-analyzer"
+    tsc.parent.mkdir(parents=True)
+    tsc.touch()
+    analyzer.touch()
+    given = oracle.oracles(CodaluConfig(type_oracle="off"), tmp_path, tmp_path, ("src",))
+    assert given == {
+        "typescript": {"kind": "typescript", "program": str(tsc)},
+        "rust": {"kind": "rust_analyzer", "program": str(analyzer)},
+    }
+    other = tmp_path / "other"
+    other.touch()
+    named = CodaluConfig(
+        type_oracle="off", typescript_oracle="off", rust_oracle=str(other), rust_toolchain="/rust"
+    )
+    assert oracle.oracles(named, tmp_path, tmp_path, ()) == {
+        "rust": {"kind": "rust_analyzer", "program": str(other), "environment": "/rust"}
+    }
+    lost = named.model_copy(update={"rust_oracle": str(tmp_path / "gone")})
+    assert oracle.oracles(lost, tmp_path, tmp_path, ()) is None
+
+
 def test_no_type_checker_is_named_when_it_is_off_or_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Without the program the review goes on without it."""
+    monkeypatch.setattr(oracle, "PROGRAMS", tmp_path / "_bin")
     assert oracle.oracles(CodaluConfig(type_oracle="off"), tmp_path, tmp_path, ()) is None
 
     def missing() -> str:
@@ -186,6 +215,39 @@ async def test_the_model_reads_only_what_the_type_checker_leaves(
     assert "settings.get" in shown[0] and "copied.get" in shown[0]
     assert len(recorded(without)) == 4
     await codalu_link._close(without)
+
+
+@pytest.mark.anyio
+async def test_the_typescript_compiler_leaves_only_what_has_no_type(repo: Path) -> None:
+    """`Database.get` of the scenario `typed_by_the_compiler` changes. The compiler runs in
+    calu's sandbox for codalu, as in a session. It finds that `mainDatabase` uses the changed
+    method and `setting` a map, so the sweep's model is shown `anything` alone."""
+    tsc = Path.home() / ".cache/calu-type-checkers/typescript/tsc"
+    if not BINARY.is_file() or not tsc.is_file():
+        pytest.skip("codalu is not built or scripts/get-type-checkers.sh has not run")
+    copy_scenario("codalu/typed_by_the_compiler", repo)
+    store, uses = "src/store.ts", "src/uses.ts"
+    change = dependents.ContractChange(store, "Database.get", 4, "of `key`", "of `key`, or fail")
+    shown: list[str] = []
+
+    def keep_all(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Record what the sweep shows and dismiss nothing."""
+        shown.extend(
+            str(part.content)
+            for message in messages
+            for part in message.parts
+            if isinstance(part, UserPromptPart)
+        )
+        return ModelResponse([ToolCallPart(info.output_tools[0].name, {"dismissed": []})])
+
+    session, rec = await enforcing(repo, judge=True, sweep=FunctionModel(keep_all))
+    session.config.honesty.codalu.typescript_oracle = str(tsc)
+    assert await session_dependents._judge_dependents(session, [change])
+    assert recorded(session) == {(uses, "mainDatabase"), (uses, "anything")}
+    assert "source.get" in shown[0]
+    assert "settings.get" not in shown[0] and "database.get" not in shown[0]
+    assert "the type checker settled 2 of 3 undecided place(s)" in logs(rec)
+    await codalu_link._close(session)
 
 
 @pytest.mark.anyio

@@ -30,7 +30,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import anyio
 
@@ -114,10 +114,27 @@ async def _ledger(session: Session, checkout: Checkout) -> ViewLedger | None:
             await _switch_off(session, f"no program at `{where}`")
             return None
         ledger = ViewLedger(
-            SHARED.acquire(root, binary, confined), partial(_scope, session, checkout)
+            SHARED.acquire(root, binary, confined),
+            partial(_scope, session, checkout),
+            partial(_type_checkers, session, checkout),
         )
         session._codalu[root] = ledger
     return None if ledger.given_up else ledger
+
+
+def _type_checkers(session: Session, checkout: Checkout, scope: Scope) -> Mapping[str, Any] | None:
+    """Name the type checkers codalu may ask about a checkout.
+
+    Args:
+        session: The session.
+        checkout: The checkout.
+        scope: codalu's scope of it.
+
+    Returns:
+        As `calu.codalu.oracle.oracles`.
+    """
+    main = session.checkouts.main.root
+    return oracles(session.config.honesty.codalu, checkout.root, main, scope.source_roots)
 
 
 def _scope(session: Session, checkout: Checkout, also: frozenset[str]) -> Scope:

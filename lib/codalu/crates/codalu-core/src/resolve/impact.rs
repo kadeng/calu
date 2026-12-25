@@ -2261,6 +2261,15 @@ impl View {
         {
             kind = SiteKind::Select;
             ("reaches", "concrete value".into())
+        } else if plan.ctor
+            && f.language.is_js_ts()
+            && s.kind == SiteKind::Call
+            && s.access != Access::New
+            && s.expr != "super"
+        {
+            // JavaScript constructs a class with `new` or `super()` only. A function that is
+            // called and constructs one has a site of its own.
+            return None;
         } else if plan.member == "constructor"
             && s.kind == SiteKind::Call
             && s.expr == "super"
