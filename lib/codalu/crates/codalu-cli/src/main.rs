@@ -39,12 +39,12 @@ usage: codalu serve
        codalu duck_types ROOT
        codalu parse-check [options] PATH...
 
-parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs, .cjs and .rs file below the
-paths and prints a summary per language.
+parse-check parses every .py, .pyi, .ts, .tsx, .mts, .cts, .js, .jsx, .mjs, .cjs, .rs, .kt and .kts file
+below the paths and prints a summary per language.
 
 options:
   --no-ignore      also read hidden files and files that .gitignore excludes
-  --only LANG      python, typescript or rust
+  --only LANG      python, typescript, rust or kotlin
   --jsonl FILE     write one JSON object per file to FILE
   --list N         print the first N files that are not clean (default 20)
   --jobs N         number of worker threads (default: one per core)
@@ -61,6 +61,8 @@ enum Language {
     Typescript,
     /// Rust source files (`.rs`).
     Rust,
+    /// Kotlin sources and scripts (`.kt`, `.kts`).
+    Kotlin,
 }
 
 /// Most severe outcome encountered while reading, decoding, or parsing one file.
@@ -217,6 +219,7 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
                     "python" => Language::Python,
                     "typescript" => Language::Typescript,
                     "rust" => Language::Rust,
+                    "kotlin" => Language::Kotlin,
                     other => return Err(format!("unknown language {other:?}")),
                 });
             }
@@ -259,6 +262,7 @@ fn language_of(path: &Path) -> Option<Language> {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("py" | "pyi") => Some(Language::Python),
         Some("rs") => Some(Language::Rust),
+        Some("kt" | "kts") => Some(Language::Kotlin),
         Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs") => {
             Some(Language::Typescript)
         }
@@ -476,6 +480,30 @@ fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
                 },
             }
         }
+        Language::Kotlin => {
+            let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                return undecodable("invalid UTF-8".into());
+            };
+            let script = path.extension().is_some_and(|extension| extension == "kts");
+            match codalu_kotlin::check(text, script) {
+                Ok(total) => Parsed {
+                    outcome: Outcome::Clean,
+                    problem_count: 0,
+                    problems: vec![],
+                    definitions: total,
+                },
+                Err(problem) => Parsed {
+                    outcome: Outcome::Problems,
+                    problem_count: 1,
+                    problems: vec![ReportedProblem {
+                        line: line_of(text, problem.offset),
+                        message: problem.message,
+                    }],
+                    definitions: 0,
+                },
+            }
+        }
         Language::Typescript => {
             let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
             let Ok(text) = std::str::from_utf8(bytes) else {
@@ -563,7 +591,12 @@ fn parse_check(options: &Options) -> Result<(), String> {
     let wall = started.elapsed();
     panic::set_hook(previous_hook);
 
-    for language in [Language::Python, Language::Typescript, Language::Rust] {
+    for language in [
+        Language::Python,
+        Language::Typescript,
+        Language::Rust,
+        Language::Kotlin,
+    ] {
         let of_language: Vec<&Record> = records
             .iter()
             .filter(|record| record.language == language)

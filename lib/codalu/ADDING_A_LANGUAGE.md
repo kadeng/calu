@@ -46,7 +46,8 @@ the shared resolver builds and queries the resulting view.
 | [`Cargo.toml`](Cargo.toml) and [`crates/codalu-cli/Cargo.toml`](crates/codalu-cli/Cargo.toml) | Register the adapter crate and its dependencies. |
 | [`crates/codalu-cli/src/main.rs`](crates/codalu-cli/src/main.rs) | `parse-check` calls the adapter's `check` function to survey syntax support. |
 | [`crates/codalu-cli/src/service.rs`](crates/codalu-cli/src/service.rs) | `supported`, `dialect`, `module`, and `parse` pick which files to index and call `extract`; `Snapshot::read` assembles each view. |
-| [`crates/codalu-core/src/lib.rs`](crates/codalu-core/src/lib.rs) | `Unit` describes a definition, `Site` describes one use, and `Facts` holds both along with imports and type evidence. |
+| [`crates/codalu-core/src/lib.rs`](crates/codalu-core/src/lib.rs) | `Unit` describes a definition, `Site` describes one use, and `Facts` holds both along with imports and type evidence. `Language` gets a variant; decide there whether types belong to a contract only by naming it (`is_nominal`) and which languages run together (`same_runtime`). |
+| [`crates/codalu-core/src/resolve/scoping.rs`](crates/codalu-core/src/resolve/scoping.rs) and the two other `scoping.rs` | Lookup rules for languages with packages, overloads, implicit receivers and extension functions. An adapter switches them on by filling `Facts::scoping`. |
 | [`crates/codalu-cli/src/service/layout.rs`](crates/codalu-cli/src/service/layout.rs) | `Layout` assigns files to projects and source roots so language linkers can resolve imports against them. |
 | [`crates/codalu-core/src/resolve.rs`](crates/codalu-core/src/resolve.rs) | `View::build` and `refresh` link the files; `changes` finds affected definitions, `impact` finds their users, and `callees` follows calls in reverse. |
 
@@ -113,7 +114,7 @@ behavior of an untouched caller in another.
 
 ## Choosing an existing adapter to follow
 
-All three existing adapters emit the same `Unit` and `Site` shapes, just
+All four existing adapters emit the same `Unit` and `Site` shapes, just
 extracted from different language rules:
 
 **Python** is a good model for languages with runtime binding.
@@ -144,6 +145,16 @@ method ID anchored to the file holding its body. Explicit trait implementations
 also give us contract evidence directly, where Python and TypeScript often rely
 on annotations or structural matching.
 
+**Kotlin** is the model for languages in which a bare name has many possible owners, such as
+Java, C#, Scala or Swift. In `save(x)`, `save` can be a method of the class around it, a method it
+inherits, a function in another file of the same package, or a member of the object that a
+surrounding function literal works on. [The Kotlin crate](crates/codalu-kotlin/src/lib.rs) records
+uses as written and fills [`Facts::scoping`](crates/codalu-core/src/lib.rs) with what the rules need:
+the package, companion objects, delegates, and where each function literal is passed. The shared
+rules in `scoping.rs` do the rest. If your language fits, you write an extractor and a small table
+of library functions, and leave the core alone. If it nearly fits, extend these rules rather than
+adding a second set.
+
 ## Implementing an adapter
 
 ### 1. Pick a small project and a parser
@@ -159,7 +170,11 @@ text. Remember that the worker must index a checkout without running project
 code, invoking a build system, or loading plugins.
 
 We use Rust parsers and ship Codalu under the MIT license, so check the
-parser's license and its transitive dependencies too. See
+parser's license and its transitive dependencies too. Check the time it takes as well as the
+result: feed it a few hundred nested brackets of every kind. The Kotlin parser needs twice as
+long for each further level of a function type, so 20 levels hang it, and 8,000 parentheses
+overflow the stack, which ends the whole worker. If yours has such limits, refuse the file before
+parsing it, as [`syntax.rs`](crates/codalu-kotlin/src/syntax.rs) does, and report a gap. See
 [REQUIREMENTS.md](REQUIREMENTS.md) R18, R19, R30, and R45 for parser and
 optional compiler/language-server constraints.
 
@@ -191,7 +206,8 @@ Inspect the summary counts and the JSONL rows. Keep in mind that exit code 0
 only means the survey completed — it still exits 0 when zero files matched or
 when files had syntax errors. Also note that `parse-check` honors `.gitignore`
 by default, whereas the worker index uses the explicit scopes you pass in
-`open`.
+`open`. The worker removes a byte order mark before it calls your adapter; `parse-check`
+doesn't.
 
 ### 3. Let the worker open a source file
 
@@ -209,6 +225,14 @@ In [`service.rs`](crates/codalu-cli/src/service.rs), update four functions:
 | `dialect` | Can two files with identical bytes share parsed `Facts`? (For example, `.d.ts` and `.ts` need distinct cache keys.) |
 | `module` | What module name does a path get relative to its source root? |
 | `parse` | Which decoder and extractor handle these bytes? Add your branch before the TypeScript `else` fallback. |
+
+A module name has to be unique per file, or two private functions of one name share an ID. If
+several files share a package, add the file: Kotlin's `Store.kt` in `package shop` is
+`shop.StoreKt`. The linker then lets the files of a package see each other.
+
+Think about who else can call this code. Java can call Kotlin, and Codalu doesn't read Java. A
+file like that would be a silent miss, so `Snapshot::read` reports each one as a gap
+(`calls_kotlin`), and Calu searches it by word.
 
 When decoding or parsing fails, return `Facts::broken(text, reason)` with the
 best decoded text from the current buffer and an error message. That records a
@@ -239,6 +263,10 @@ later.
    `owner` is `run`'s index and the final vector holds call arguments. Always
    use `facts.site(...)` instead of pushing directly onto `facts.sites` so the
    name is also registered in `Facts::uses` for reverse lookup.
+   Use the kind that fits, because the rules depend on it: `Call` runs the name, `Reference` passes
+   a function or class on without calling it, `Read` and `Write` reach a property's getter and
+   setter, and `Receiver` is a bare name before a dot (`store` in `store.save()`). A constructor is
+   a unit named `constructor`, whatever the language calls it.
 4. Visit nested declarations inside their parents, restoring the previous owner
    and scope on exit, and finish with `facts.finish(text)` so each unit gets an
    own-text hash isolated from edits inside its children.
@@ -297,6 +325,11 @@ judgement scope. See [tests/test_layout.py](tests/test_layout.py) for passing
 `projects`, `source_roots`, `test_roots`, `analysis`, and `judgement` to
 `open`.
 
+`File` is built in two places in `service.rs`, for a parsed and for a reused file. A new field has to
+be set in both, compared in `View::refresh`, and carried over in `Layout::restore_links`. The table
+of aliases is shared by all languages, so don't register a name there that another language could
+use, such as a function without a package.
+
 Whenever you add new evidence that can change link or lookup results, check
 `Layout::restore_links` and `View::refresh` too: edit only that piece of
 evidence and verify that a fast refresh matches a cold build (a stale link
@@ -330,6 +363,9 @@ For a change to `Circle.draw`, verify all four `impact` answers:
 | `s.draw()` with `s: Shape` and a `Shape.draw` declaration | `covered`. Check the agreement between `Circle.draw` and `Shape.draw` once. |
 | `x.draw()` with an unknown receiver | `unknown`. Review the use and include the reason. |
 | `q.draw()` with `q` known to use only an unrelated implementation | `ruled_out`. Keep the evidence for the exclusion. |
+
+The reason of a `covered` answer is the ID of the declaration, because the reply uses it to find
+the obligation.
 
 A `covered` call can still execute at runtime — Calu only skips reviewing the
 call site because there's a separate **obligation** checking the implementation
@@ -446,7 +482,9 @@ unknown site  ─►  Question  ─►  LanguageServer  ─►  Answer  ─►  
 
 **First count, then build.** Open a real project, pick 300 units at random, and count the `unknown`
 sites and their causes. If most of them come from an import or a path your adapter could resolve,
-fix the adapter: that helps everyone, with or without the program.
+fix the adapter: that helps everyone, with or without the program. Kotlin has no type checker here:
+its adapter leaves 3 places per unit open, against 8 in Rust and 21 in TypeScript without one, and
+no program met the conditions below.
 
 **Check that the program is usable.** We need all of these:
 
@@ -507,6 +545,11 @@ wrong answer:
 - Break a file with a syntax error, then repair it, verifying that `impact`
   still surfaces the old view's coverage gap after the repair. Put two
   occurrences on the same line so a hit on one can't hide a miss on the other.
+- Ask the language's own compiler, if it can say where each name leads, and compare every use in a
+  few real projects, some of them not yours. This found most of the mistakes in the Kotlin adapter,
+  after its own tests had passed. Place each difference: a miss, a wrong exclusion, or two rules
+  that both make sense.
+- Make a thousand random edits to a real project and compare each refreshed view with a cold one.
 - Compare against a trusted runtime trace collected outside the worker (record
   caller, location, and target before sending anything to Codalu) and
   investigate every missed or `ruled_out` call; see

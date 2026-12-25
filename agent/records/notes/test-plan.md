@@ -3752,3 +3752,35 @@ Both programs ran in calu's sandbox for codalu through calu's own launcher, and 
 Automated tests: 6,258 unit and 401 database tests, 584 of codalu in Python and its Rust tests. Not tried: a live session on a TypeScript or
 Rust project, calu as root, VSCode, a machine without glibc, and arm64.
 
+## BS. codalu reads Kotlin (2026-12-25, requirement 141, D374, branch `feature/kotlin`)
+
+**Against the compiler.** The Analysis API named the target of each call in two modules; codalu was asked for the users of each target.
+
+| | Calls | Target in the project | reaches | unknown | ruled out or missing |
+|---|---|---|---|---|---|
+| `jetbrains/shared` | 3,174 | 1,057, 2 of them without a unit | 1,051 | 4 | 0 |
+| `android/sessionview` | 806 | 369 | 365 | 4 | 0 |
+
+The same comparison for every use, not only these calls: 19,061 "reaches" and 13 "unknown" in `extensions/jetbrains`, 5,589 and 219 in
+`extensions/android`. Of eight open-source projects six had nothing ruled out or missing. kotlinx.coroutines had 11 and okio 2 such places,
+put down to the setup, which merged the sources of several platforms; they were not looked into further.
+
+**Against JetBrains' server**, as a second source: of 1,000 calls with a recorded answer 323 lead into the project. 294 were "reaches", and the
+other 29 are `copy(...)` of a data class, which the server places at the class and codalu at its constructor. 12 of these were
+asked for one by one, and all are "reaches" there.
+
+**Other languages stay as they were**: outlines, `lint`, gaps, 400 `impact` and 200 `callees` answers each on calu's Python code, on hono and on
+ripgrep are identical with and without the change, at the same speed.
+
+**300 random units**: 1,269 reaches, 61 covered, 12,131 ruled out, 905 unknown. Opening 213 files takes 0.26 s, a query 43 ms in the median.
+
+**With a real model** (Haiku), 15 random units of `extensions/jetbrains`, one run: the word search used until now waited 56 s, sent 310,239 tokens and
+found 14 units to judge again. codalu waited 43 s, sent 2,231 tokens and found 28. The search had missed users: 0 instead of 6 for
+`Synchronizer.reconcile`, 0 instead of 4 for `Synchronizer.skipText`. Most of codalu's time were two constructors with 16 and 11 s. Codalu listed
+1,391 places in Python and Rust files for each, and calu fetched the outline of 359 files before it threw them away. After the fix the
+first takes under 2 s.
+
+Found by looking at the result, and fixed: Java files that call Kotlin code were missing without a gap.
+
+Automated tests: 626 of codalu in Python, 42 of them for Kotlin, 6,258 unit tests of calu, 741 of the VSCode extension. Not tried: a live session on a Kotlin project,
+the callers' panel in a real VSCode, and projects with compiler plugins.

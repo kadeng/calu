@@ -36,6 +36,8 @@ EXTENSIONS = {
     ".mjs",
     ".cjs",
     ".rs",
+    ".kt",
+    ".kts",
     ".yml",
     ".yaml",
     ".json",

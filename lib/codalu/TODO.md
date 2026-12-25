@@ -198,6 +198,13 @@ duck-typing scan are in place:
     and concrete project classes (`matching_classes`), parallelized across files with Rayon.
 - [x] **Type oracle for Python** (`type_oracles` of `impact`, [type_oracle](crates/codalu-cli/src/type_oracle/mod.rs)):
   point lookups to `ty` for the `unknown` sites, decided by `View::settle`.
+- [x] **Kotlin ([codalu-kotlin](crates/codalu-kotlin)):** packages, implicit receivers,
+  extension functions, overloads, properties, operators, delegation and function literals.
+  The lookup rules are in `scoping.rs` of [codalu-core](crates/codalu-core/src/resolve) and
+  apply to every language whose adapter fills `Facts::scoping`. The answers were compared with
+  the Kotlin compiler on calu's two extensions and on eight open-source libraries.
+- [ ] **Kotlin, open:** a type oracle for the `unknown` sites, overloads that differ only in
+  the types of their parameters, and Java files in the same project.
 - [x] **Type oracles for TypeScript and Rust** ([typescript.rs](crates/codalu-cli/src/type_oracle/typescript.rs),
   [rust_analyzer.rs](crates/codalu-cli/src/type_oracle/rust_analyzer.rs)).
 - [ ] **Type oracle, open:** in Python the context manager of a `with` statement (`__exit__`), class

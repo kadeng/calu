@@ -10,6 +10,7 @@ covers for each language and cross-language boundary.
 ```text
 test-scenarios/
   python/           Python modules, packages, values, protocols, and ecosystem patterns
+  kotlin/           Kotlin packages, receivers, extension functions, operators, and scripts
   rust/             Rust crates, traits, patterns, macros, and module layouts
   typescript/       TypeScript and JavaScript (ESM/CJS) modules, classes, and configs
   cross-language/   PyO3 (Rust <-> Python) bindings and multi-language workspaces

@@ -506,7 +506,7 @@ impl Layout {
 
     /// Fast-path link reuse across body-only edits: copy `module`, `source_root`,
     /// `is_test`, `links`, `module_exports`, `default_export`, `parent_modules`,
-    /// and `scoped_links` from `previous` onto edited files when nothing that
+    /// `namespaces` and `scoped_links` from `previous` onto edited files when nothing that
     /// affects module resolution changed.
     ///
     /// Returns `false` (leaving `files` untouched for full relinking) if any of
@@ -517,14 +517,16 @@ impl Layout {
     ///   directories on disk must be re-checked even if checkout files match),
     /// - any edited file changed its `imports`, `alternatives`, `specifiers`,
     ///   `exports`, `export_all`, `reexports`, `cjs_export`, `submodules`,
-    ///   `value_aliases`, `raw_config` (such as `tsconfig.json`), or `ts_config`
+    ///   `value_aliases`, the package of a Kotlin file,
+    ///   `raw_config` (such as `tsconfig.json`), or `ts_config`
     ///   (or, when JS/TS re-exports exist, a JS/TS file's top-level names),
     /// - any edited file changed its `dependencies::import_sites` sequence or
     ///   (when `search_roots` are configured) its `dependencies::seed_project_refs`
     ///   target requests,
     /// - any edited `.rs` file changed its literal `include!` paths, inline
     ///   `mod` declarations, or (when configs reference `crate::*` across
-    ///   multiple crates) unit/import names, or
+    ///   multiple crates) unit/import names,
+    /// - with several projects, any edited Kotlin file changed its top-level names, or
     /// - any edited file in multi-project mode, or any edited configuration
     ///   file when the previous snapshot has a Rust crate root other than `crate`
     ///   (`binary`, `bin.<name>`, or a test), changed its qualified `text_names`.
@@ -611,6 +613,10 @@ impl Layout {
                 || a.cjs_export != b.cjs_export
                 || a.submodules != b.submodules
                 || a.value_aliases != b.value_aliases
+                || !same_package(a, b)
+                || !self.projects.is_empty()
+                    && file.language.is_kotlin()
+                    && !super::kotlin::declared_names(file).eq(super::kotlin::declared_names(old))
                 || a.raw_config != b.raw_config
                 || a.ts_config != b.ts_config
                 || has_ts_reexports
@@ -644,6 +650,7 @@ impl Layout {
             file.default_export.clone_from(&old.default_export);
             file.parent_modules.clone_from(&old.parent_modules);
             file.scoped_links.clone_from(&old.scoped_links);
+            file.namespaces.clone_from(&old.namespaces);
         }
         true
     }
@@ -834,6 +841,7 @@ impl Layout {
                     Arc::make_mut(file).links.clear();
                 }
             }
+            super::kotlin::name_modules(files);
             return dependencies::python(files, &shared, gaps, pool);
         }
         let mut groups: Map<String, Files> = Map::new();
@@ -891,6 +899,7 @@ impl Layout {
                 options["search_roots"] = V::Array(roots);
             }
             let mut missing = vec![];
+            super::kotlin::name_modules(&mut group);
             dependencies::python(&mut group, &options, &mut missing, pool)?;
             gaps.extend(missing.into_iter().filter(|gap| {
                 let Some(import) = gap["name"].as_str() else {
@@ -918,15 +927,16 @@ impl Layout {
     /// Link Rust crates/modules and, in multi-project mode, bind non-Rust
     /// absolute imports and qualified text literals to their owning project.
     ///
-    /// Always runs [`super::rust::link`] first (even in single-project mode),
-    /// and then disambiguates `crate::*` references in configuration files when a
+    /// Always runs [`super::rust::link`] and [`super::kotlin::link`] first (even in
+    /// single-project mode), and then disambiguates `crate::*` references in configuration files when a
     /// project contains more than one Rust crate root (`lib.rs`, `main.rs`,
     /// `bin/*`, or an integration test). A symbol that exactly one crate defines
     /// or imports binds to that crate. Several matches clear the link to `""` and
     /// record an `"ambiguous Rust crate reference"` gap. Without a match, this
     /// pass adds neither a link nor a gap.
     ///
-    /// When `projects` is non-empty, resolves each non-Rust file's absolute
+    /// When `projects` is non-empty, resolves for each file in a language without a linker
+    /// of its own here (every one but Rust and Kotlin) the absolute
     /// imports, fallback alternatives, and [`text_names`] that are not already
     /// linked by an earlier pass (such as TypeScript `link_modules`): local
     /// project modules win over `depends_on` projects, a unique `depends_on`
@@ -943,6 +953,7 @@ impl Layout {
     ///   configuration files, and ambiguous multi-project import gaps.
     pub(super) fn link(&self, checkout: &Path, files: &mut Files, gaps: &mut Vec<V>) {
         super::rust::link(checkout, &self.projects, files, gaps);
+        super::kotlin::link(&self.projects, files);
         // Index Rust crate roots and defined/imported symbols per (project, crate_root)
         // so config references like `crate::entry` can bind cleanly when `lib.rs` and
         // `main.rs` / `bin/*` coexist in the same project.
@@ -1030,7 +1041,7 @@ impl Layout {
             }
         }
         for (path, f) in files.iter_mut() {
-            if f.language.is_rust() {
+            if f.language.is_rust() || f.language.is_kotlin() {
                 continue;
             }
             let f = Arc::make_mut(f);
@@ -1082,6 +1093,19 @@ impl Layout {
             }
         }
     }
+}
+
+/// Compare the packages that two versions of a file name in their headers.
+///
+/// Args:
+/// - `a`: One version's facts.
+/// - `b`: The other version's facts.
+///
+/// Returns:
+/// `true` if both name the same package or have none.
+fn same_package(a: &Facts, b: &Facts) -> bool {
+    let package = |facts: &Facts| facts.scoping.as_ref().map(|s| s.package.clone());
+    package(a) == package(b)
 }
 
 /// Check whether a project's module set supplies an absolute import or one of its parent modules.

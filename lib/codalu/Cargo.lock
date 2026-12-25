@@ -133,6 +133,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "codalu-core",
+ "codalu-kotlin",
  "codalu-python",
  "codalu-rust",
  "codalu-typescript",
@@ -155,6 +156,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thin-vec",
+]
+
+[[package]]
+name = "codalu-kotlin"
+version = "0.0.0"
+dependencies = [
+ "codalu-core",
+ "ktrs-lexer",
+ "ktrs-parser",
+ "ktrs-syntax",
 ]
 
 [[package]]
@@ -602,6 +613,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6da542c53c54a5df6dc91dff7dab9f196fd5f860162694782525290c58f1de9"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ktrs-lexer"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e085425e4b01ec2d56f4159051bf9152f149b5501ce13f7d05eb3a895c721f58"
+dependencies = [
+ "ktrs-syntax",
+]
+
+[[package]]
+name = "ktrs-parser"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec8d43d9549490689477385c7678bbd22ecbc445973ab364e8ecb69dd4882bcc"
+dependencies = [
+ "ktrs-lexer",
+ "ktrs-syntax",
+]
+
+[[package]]
+name = "ktrs-syntax"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b29166c66ba5e9edb079497726eae48b28a5dc405b5e189d54ff96ddbd38e4f"
+dependencies = [
+ "text-size",
 ]
 
 [[package]]
@@ -1517,6 +1556,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "text-size"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f18aa187839b2bdb1ad2fa35ead8c4c2976b64e4363c386d45ac0f7ee85c9233"
 
 [[package]]
 name = "textwrap"

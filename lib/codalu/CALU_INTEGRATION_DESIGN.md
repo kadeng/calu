@@ -109,7 +109,7 @@ matched the server's `references` on 400 sampled units with nothing missing.
 ## 2. What Codalu brings
 
 Codalu is a Rust worker (`codalu serve`, JSON-RPC over stdio) that parses Python,
-TypeScript/JavaScript and Rust itself, plus YAML/JSON/XML config references such as Hydra
+TypeScript/JavaScript, Rust and Kotlin itself, plus YAML/JSON/XML config references such as Hydra
 `_target_`. It needs no language server and no model. Three properties matter for Calu.
 
 **Four answers per site, with a reason.** For a changed unit it lists every place that

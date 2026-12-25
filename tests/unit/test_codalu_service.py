@@ -214,7 +214,7 @@ async def test_a_refused_request_leaves_the_worker_and_its_views(tmp_path: Path)
         view = opened.result["view"]
         control.write_text(json.dumps({"refuse": "outline"}), "utf-8")
         with pytest.raises(CodaluRefused) as refused:
-            await service.call("outline", {"view": view, "path": "c.kt"}, 1)
+            await service.call("outline", {"view": view, "path": "c.java"}, 1)
         assert (refused.value.code, refused.value.message) == (-32602, "unknown file")
         asked = await service.call("stats", {"view": view}, 1)
         assert asked.generation == 1 and asked.result["handles"] == {view: 1}

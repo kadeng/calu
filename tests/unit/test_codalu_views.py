@@ -144,7 +144,7 @@ async def test_a_refused_request_is_no_failure_and_keeps_the_present_view(
         present = await ledger.present()
         control.write_text(json.dumps({"refuse": "outline"}), "utf-8")
         with pytest.raises(CodaluRefused):
-            await ledger.ask("outline", view=present, path="c.kt")
+            await ledger.ask("outline", view=present, path="c.java")
         assert ledger.failures == 0 and not ledger.given_up
         assert await ledger.present() == present
     finally:

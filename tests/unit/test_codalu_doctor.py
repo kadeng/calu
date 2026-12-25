@@ -72,7 +72,12 @@ def test_the_doctor_reports_what_the_program_read(
     project = tmp_path / "project"
     repository(
         project,
-        {"src/a.py": "x = 1\n", "web/b.ts": "let x = 1\n", "app/C.kt": "val x = 1\n", "r.md": ""},
+        {
+            "src/a.py": "x = 1\n",
+            "web/b.ts": "let x = 1\n",
+            "app/C.java": "class C {}\n",
+            "r.md": "",
+        },
     )
     gaps = [
         {"path": "src/a.py", "cause": "missing dependency declaration"},
@@ -80,7 +85,7 @@ def test_the_doctor_reports_what_the_program_read(
         {"path": "web/b.ts", "io": "permission denied"},
     ]
     opened = {"files": 2, "units": 7, "coverage_gaps": gaps}
-    control.write_text(json.dumps({"opened": opened, "unread": [".kt"]}), "utf-8")
+    control.write_text(json.dumps({"opened": opened, "unread": [".java"]}), "utf-8")
     (finding,) = doctor.codalu_findings(project, str(FAKE), scripted(control))
     assert finding.ok
     missing = (
@@ -92,10 +97,10 @@ def test_the_doctor_reports_what_the_program_read(
     assert rest == (
         "7 units, 3 coverage gap(s) (2 x missing dependency declaration; 1 x read error). "
         "It reads Python, TypeScript and JavaScript. "
-        "It does not read Kotlin: calu's word search covers those"
+        "It does not read Java: calu's word search covers those"
     ) + ("" if complete else missing)
     requests = sent(control)
-    assert requests[0]["params"]["analysis"] == ["app/C.kt", "r.md", "src/a.py", "web/b.ts"]
+    assert requests[0]["params"]["analysis"] == ["app/C.java", "r.md", "src/a.py", "web/b.ts"]
     assert [entry["method"] for entry in requests] == ["open", "outline", "outline", "outline"]
 
 

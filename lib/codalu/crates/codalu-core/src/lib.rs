@@ -33,6 +33,8 @@ pub enum Language {
     JavaScript,
     /// Rust source (`.rs`).
     Rust,
+    /// Kotlin source or script (`.kt`, `.kts`).
+    Kotlin,
     /// Structured configuration file (YAML, JSON, TOML, XML, `.ini`, `.cfg`, etc.).
     Config,
     /// Any other file kind without language-specific rules.
@@ -65,6 +67,8 @@ impl Language {
             Self::JavaScript
         } else if path.ends_with(".rs") {
             Self::Rust
+        } else if path.ends_with(".kt") || path.ends_with(".kts") {
+            Self::Kotlin
         } else if path.ends_with(".yaml")
             || path.ends_with(".yml")
             || path.ends_with(".json")
@@ -112,6 +116,26 @@ impl Language {
     /// `true` for [`Language::Rust`].
     pub fn is_rust(self) -> bool {
         self == Self::Rust
+    }
+
+    /// Check whether this file is Kotlin source or a Kotlin script.
+    ///
+    /// Returns:
+    /// `true` for [`Language::Kotlin`].
+    pub fn is_kotlin(self) -> bool {
+        self == Self::Kotlin
+    }
+
+    /// Check whether a type of this language belongs to a contract only if it names it.
+    ///
+    /// A Python class or a TypeScript object can satisfy a protocol it has never heard of,
+    /// because it has the right members. A Rust type implements a trait and a Kotlin class an
+    /// interface only where the source says so.
+    ///
+    /// Returns:
+    /// `true` for [`Language::Rust`] and [`Language::Kotlin`].
+    pub fn is_nominal(self) -> bool {
+        self.is_rust() || self.is_kotlin()
     }
 
     /// Check whether this file is TypeScript or JavaScript source.
@@ -634,11 +658,137 @@ pub struct Unit {
     /// Explicit Python metaclass expression (`class C(metaclass=Meta):`) extracted from the AST.
     #[serde(skip)]
     pub metaclass: Option<String>,
+    /// What only a language with overloads and extension functions declares.
+    #[serde(skip)]
+    pub declared: Declared,
     /// Own-text BLAKE3 digest after [`Facts::finish`]. Covers `doc`, the unit's own source
     /// bytes, and direct children's names (excluding child bodies) so editing a method body
     /// does not mark its enclosing class as changed. Before [`Facts::finish`], holds the
     /// raw-span digest for ordinary units (or empty on newly merged overloads).
     pub hash: String,
+}
+
+/// Parts of a declaration that only a file with [`Facts::scoping`] has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declared {
+    /// Type an extension function or property is called on: `Money` for
+    /// `fun Money.format()`. `None` for every other declaration.
+    pub receiver: Option<String>,
+    /// Deferred expression (without the leading `=`) whose value the unit returns, if the source
+    /// writes no return type: `clock.now()` for `fun now() = clock.now()`.
+    pub returned: Option<String>,
+    /// True if the source says that the member overrides an inherited one.
+    pub overrides: bool,
+    /// True for a member without a body or a value, which another class has to supply.
+    pub is_abstract: bool,
+    /// True for a class whose only instance goes by the class's name.
+    pub is_object: bool,
+    /// True for an entry of an enum. For the compiler its value has the enum's type.
+    pub is_entry: bool,
+    /// True for an interface. What is declared in it without an instance is not inherited.
+    pub is_interface: bool,
+    /// True for a declaration that another one of the same qualified name implements, in a
+    /// file for another platform (`expect`).
+    pub expected: bool,
+    /// True for such an implementation (`actual`).
+    pub actual: bool,
+    /// True for a class that code outside the indexed files may derive from.
+    pub open: bool,
+    /// True for a top-level declaration that only its own file can use.
+    pub file_private: bool,
+    /// Name under which code reads or writes this method like a property: `title` for a
+    /// `getTitle()` that overrides a method of a Java class.
+    pub property: Option<String>,
+    /// True if calling an instance like a function runs this method.
+    pub runs_on_call: bool,
+}
+
+/// What a function of the standard library does with a function literal and what it returns.
+///
+/// Each part is a type in which these words stand for the types of a call's parts:
+///
+/// | Word | Stands for |
+/// |---|---|
+/// | `$subject` | the value the function is called on, or without one its first argument |
+/// | `$item`, `$key`, `$value` | one item of the subject, and the two parts of an item that is a pair |
+/// | `$first`, `$second` | the two parts of the subject itself |
+/// | `$at` | what an index into the subject gives |
+/// | `$argument` | the first argument |
+/// | `$types` | the type arguments, or `?` without them |
+/// | `$elements` | the type argument, or without one the arguments |
+/// | `$result` | what the function literal returns |
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibraryCall {
+    /// `this` inside a function literal passed to it; `None` if the literal has none of its own.
+    pub this: Option<&'static str>,
+    /// First parameter of the function literal; `None` if it has none.
+    pub parameter: Option<&'static str>,
+    /// What the call returns.
+    pub returns: &'static str,
+}
+
+/// Where a function literal is used, for [`Scoping::literals`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionLiteral {
+    /// Whole call without its arguments, as a lookup expression in the scope around the literal.
+    /// Empty for a literal that is no argument.
+    pub callee: String,
+    /// Arguments of that call, the literal included.
+    pub args: Vec<String>,
+    /// Declared type of the variable or parameter that a literal without a call is given to,
+    /// as written; empty without one.
+    pub expected: String,
+    /// Deferred expression that the literal returns, in its own scope.
+    pub result: String,
+}
+
+/// How bare names and member calls work in a file whose language has packages, overloads,
+/// implicit receivers and extension functions.
+///
+/// In such a language `save(x)` can be a method of the class around it or of one of its base
+/// classes, a function of another file of the same package, or a member of the object that a
+/// surrounding function literal works on. The rules are in [`resolve`]'s module `scoping`.
+#[derive(Debug)]
+pub struct Scoping {
+    /// Package of the file's top-level names; empty for the unnamed package. Several files
+    /// can share it and see each other's names without an import.
+    pub package: String,
+    /// File-local class name to the file-local name of the object whose members the class's
+    /// name gives access to (a companion object).
+    pub companions: BTreeMap<String, String>,
+    /// File-local class name to the types whose members the class forwards to another object
+    /// (`class Cache(m: Store) : Store by m`).
+    pub delegates: BTreeMap<String, Vec<String>>,
+    /// File-local name of a member the compiler writes to the unit it is made from: the
+    /// `copy` of a data class to its constructor.
+    pub generated: BTreeMap<String, String>,
+    /// Scope of a function literal to the place it is used at.
+    pub literals: BTreeMap<String, FunctionLiteral>,
+    /// Looks up a function of the standard library by its bare name. Its answer counts only
+    /// where no indexed declaration has that name.
+    pub library: fn(&str) -> Option<LibraryCall>,
+    /// Looks up the type of a property of the standard library, with the words of
+    /// [`LibraryCall`].
+    pub library_property: fn(&str) -> Option<&'static str>,
+    /// Says whether a library type is one that no class can derive from, such as a number.
+    pub is_final: fn(&str) -> bool,
+}
+
+impl Scoping {
+    /// Compare what other files can see. The function literals are left out, because they are
+    /// only read when a place inside them is looked up.
+    ///
+    /// Args:
+    /// - `other`: The same file's scoping in another version.
+    ///
+    /// Returns:
+    /// `true` if every other table is the same.
+    pub fn same_interface(&self, other: &Self) -> bool {
+        self.package == other.package
+            && self.companions == other.companions
+            && self.delegates == other.delegates
+            && self.generated == other.generated
+    }
 }
 
 /// An annotated class field that may become a parameter of a generated constructor
@@ -961,6 +1111,9 @@ pub struct Facts {
     pub gaps: Vec<String>,
     /// Adapter diagnostics as `(start_byte, kind, message)`.
     pub lint: Vec<(u32, LintKind, String)>,
+    /// Lookup rules of a language with packages, overloads and extension functions; `None` for
+    /// every other language.
+    pub scoping: Option<Scoping>,
     /// Raw text retained for resolver configuration files such as `tsconfig.json`.
     pub raw_config: Option<String>,
     /// True when this file is parsed as a raw JSONC TypeScript/JavaScript config (either

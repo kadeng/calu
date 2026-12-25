@@ -377,7 +377,7 @@ impl View {
         }
 
         // 6. Structural protocol matching: concrete project classes against non-empty named
-        // protocols (excluding `@deps/` and `.rs` files as candidate classes, while still
+        // protocols (excluding `@deps/` and files of nominal languages as candidate classes, while still
         // indexing `@deps/` base members inherited by concrete project classes).
         let required_names: Set<&str> = roles
             .values()
@@ -390,7 +390,7 @@ impl View {
             .collect();
         let mut by_member: Map<&str, Set<String>> = Map::new();
         for (id, (path, idx)) in self.defs.iter() {
-            if self.files[path].language.is_rust() {
+            if self.files[path].language.is_nominal() {
                 continue;
             }
             let u = &self.files[path].facts.units[*idx];
@@ -408,7 +408,7 @@ impl View {
             for class in providers.get(owner).into_iter().flatten() {
                 if !self.protocols.contains(class)
                     && self.defs.get(class).is_some_and(|(p, _)| {
-                        !p.starts_with("@deps/") && !self.files[p].language.is_rust()
+                        !p.starts_with("@deps/") && !self.files[p].language.is_nominal()
                     })
                 {
                     by_member.entry(m).or_default().insert(class.clone());
@@ -432,7 +432,7 @@ impl View {
             for class in providers.get(owner).into_iter().flatten() {
                 if !self.protocols.contains(class)
                     && self.defs.get(class).is_some_and(|(p, _)| {
-                        !p.starts_with("@deps/") && !self.files[p].language.is_rust()
+                        !p.starts_with("@deps/") && !self.files[p].language.is_nominal()
                     })
                 {
                     by_member.entry(m).or_default().insert(class.clone());
@@ -442,7 +442,7 @@ impl View {
         // Also index class/instance attributes so classes satisfying a protocol's
         // `@property` or attribute annotation via `self.<attr>` or a dataclass field match.
         for file in self.files.values() {
-            if file.language.is_rust() {
+            if file.language.is_nominal() {
                 continue;
             }
             for key in file.facts.types.keys() {
@@ -459,7 +459,7 @@ impl View {
                 for class in providers.get(&owner).into_iter().flatten() {
                     if !self.protocols.contains(class)
                         && self.defs.get(class).is_some_and(|(p, _)| {
-                            !p.starts_with("@deps/") && !self.files[p].language.is_rust()
+                            !p.starts_with("@deps/") && !self.files[p].language.is_nominal()
                         })
                     {
                         by_member.entry(attr).or_default().insert(class.clone());

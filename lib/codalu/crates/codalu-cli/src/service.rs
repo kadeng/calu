@@ -23,6 +23,7 @@
 
 mod config;
 mod dependencies;
+mod kotlin;
 mod layout;
 mod rust;
 mod yaml;
@@ -65,13 +66,15 @@ const LIMITS: &[&str] = &[
 ///
 /// Returns:
 /// `true` for a case-sensitive extension handled by a source or config adapter
-/// (`.rs`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`,
+/// (`.rs`, `.kt`, `.kts`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`,
 /// `.cjs`, `.yaml`, `.yml`, `.json`, `.xml`).
 fn supported(p: &Path) -> bool {
     matches!(
         p.extension().and_then(|e| e.to_str()),
         Some(
-            "rs" | "py"
+            "rs" | "kt"
+                | "kts"
+                | "py"
                 | "pyi"
                 | "ts"
                 | "tsx"
@@ -88,11 +91,26 @@ fn supported(p: &Path) -> bool {
         )
     )
 }
+/// Say whether a file is in a language that Codalu does not read and that can use Kotlin code.
+///
+/// Args:
+/// - `p`: Candidate file path.
+///
+/// Returns:
+/// `true` for the sources of the other languages that compile to the same class files.
+fn calls_kotlin(p: &Path) -> bool {
+    matches!(
+        p.extension().and_then(|e| e.to_str()),
+        Some("java" | "scala" | "groovy")
+    )
+}
 /// Derive the unprefixed module name for a file relative to its import root.
 ///
 /// Configuration files live under `@config/<path>` so a config file such as
 /// `app.yaml` cannot collide with a source module such as `app.py`. Rust files
-/// follow crate module conventions (`codalu_rust::module`). For Python and
+/// follow crate module conventions (`codalu_rust::module`). A Kotlin file's
+/// name lacks its package here, which only its text has; `kotlin::name_modules`
+/// adds it. For Python and
 /// JS/TS, the final extension is stripped, a trailing `/__init__` collapses to
 /// its parent package directory, and `/` becomes `.`.
 ///
@@ -107,6 +125,9 @@ fn module(p: &str) -> String {
     }
     if p.ends_with(".rs") {
         return codalu_rust::module(p);
+    }
+    if p.ends_with(".kt") || p.ends_with(".kts") {
+        return codalu_kotlin::module(p, "");
     }
     let n = p.rsplit_once('.').map_or(p, |x| x.0);
     n.strip_suffix("/__init__").unwrap_or(n).replace('/', ".")
@@ -549,6 +570,7 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
             module_exports: Map::new(),
             default_export: None,
             parent_modules: Vec::new(),
+            namespaces: Vec::new(),
             scoped_links: Map::new(),
             is_test: false,
             review,
@@ -567,6 +589,8 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
         {
             if language.is_rust() {
                 codalu_rust::extract(text)
+            } else if language.is_kotlin() {
+                codalu_kotlin::extract(text, path.ends_with(".kts"))
             } else if path.ends_with(".xml") {
                 config::xml(text)
             } else if is_ts_config(path) {
@@ -596,6 +620,7 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
         module_exports: Map::new(),
         default_export: None,
         parent_modules: Vec::new(),
+        namespaces: Vec::new(),
         scoped_links: Map::new(),
         is_test: false,
         review,
@@ -672,6 +697,9 @@ struct Snapshot {
     /// Directory-walk and file-read coverage gaps (I/O failures, skipped symlinks,
     /// and non-UTF8 filenames) inherited by overlays unless overwritten.
     scan_gaps: Vec<V>,
+    /// Files that may use Kotlin code and that Codalu does not read ([`calls_kotlin`]). Each is a
+    /// coverage gap as long as the snapshot has a Kotlin file.
+    unread: Vec<String>,
     /// Link and dependency coverage gaps for this snapshot's module graph,
     /// carried forward unchanged whenever `restore_links` reuses prior links.
     link_gaps: Vec<V>,
@@ -822,7 +850,7 @@ impl Snapshot {
         let layout = Arc::new(layout::Layout::parse(&settings)?);
         let mut gaps = vec![];
         let mut read_start = start;
-        let (mut files, scan_gaps) = if let Some(overlay) =
+        let (mut files, scan_gaps, mut unread) = if let Some(overlay) =
             p.get("files").filter(|v| !v.is_null() && base.is_some())
         {
             let previous = base.ok_or("overlay requires base")?;
@@ -855,9 +883,10 @@ impl Snapshot {
                 }
             }
             gaps = scan_gaps.clone();
-            (files, scan_gaps)
+            (files, scan_gaps, previous.unread.clone())
         } else {
             let mut paths = vec![];
+            let mut unread = vec![];
             let filter_root = root.clone();
             let filter = layout.clone();
             let skipped_checkouts = Arc::new(Mutex::new(vec![]));
@@ -907,6 +936,12 @@ impl Snapshot {
                                 .replace('\\', "/");
                             gaps.push(json!({"path": rel, "cause": "symlink skipped"}));
                         }
+                    }
+                    Ok(e)
+                        if e.file_type().is_some_and(|t| t.is_file()) && calls_kotlin(e.path()) =>
+                    {
+                        let rel = e.path().strip_prefix(&root).unwrap();
+                        unread.push(rel.to_string_lossy().replace('\\', "/"));
                     }
                     Ok(e) if e.file_type().is_some_and(|t| t.is_file()) && supported(e.path()) => {
                         let rel = e.path().strip_prefix(&root).unwrap();
@@ -990,7 +1025,7 @@ impl Snapshot {
                 }
             }
             let scan_gaps = gaps.clone();
-            (files, scan_gaps)
+            (files, scan_gaps, unread)
         };
         reconcile_ts_configs(&mut files);
         timings.insert("read_and_parse", read_start.elapsed().as_micros());
@@ -998,6 +1033,11 @@ impl Snapshot {
         // Only actual I/O errors invalidate incremental link reuse and `View::refresh`;
         // standing deterministic scan gaps (such as skipped symlinks or non-UTF8 paths)
         // are carried in `scan_gaps` without disabling incremental updates.
+        unread.sort_unstable();
+        if files.values().any(|f| f.language.is_kotlin()) {
+            let cause = "in a language Codalu does not read, and may use the Kotlin code";
+            gaps.extend(unread.iter().map(|p| json!({"path":p,"cause":cause})));
+        }
         let io_clean = !gaps.iter().any(|g| g.get("io").is_some());
         let reused = io_clean
             && base.is_some_and(|previous| {
@@ -1044,6 +1084,7 @@ impl Snapshot {
                     index: previous.index.clone(),
                     io_clean,
                     scan_gaps,
+                    unread,
                     link_gaps,
                     file_ids,
                     timings,
@@ -1092,6 +1133,7 @@ impl Snapshot {
                 index: Arc::new(index),
                 io_clean,
                 scan_gaps,
+                unread,
                 link_gaps,
                 file_ids,
                 timings,

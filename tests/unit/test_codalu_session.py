@@ -154,10 +154,10 @@ async def test_a_failure_that_is_no_lost_worker_is_only_logged(
 async def test_a_file_codalu_does_not_read_costs_the_other_files_nothing(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A review of a Rust file and a Kotlin file of the scenario
-    `users_in_other_languages`. codalu refuses a view that replaces a Kotlin file, so the
-    Kotlin file is left out of the views: the Rust file gets both outlines, of the text
-    read and of the earlier text, and the Kotlin file gets none."""
+    """A review of a Rust file and a Java file of the scenario
+    `users_in_other_languages`. codalu refuses a view that replaces a Java file, so the
+    Java file is left out of the views: the Rust file gets both outlines, of the text
+    read and of the earlier text, and the Java file gets none."""
     if not BINARY.is_file():
         pytest.skip("codalu is not built")
     copy_scenario("codalu/users_in_other_languages", repo)
@@ -167,13 +167,13 @@ async def test_a_file_codalu_does_not_read_costs_the_other_files_nothing(
     )
     session.checkouts.refresh()
     rust = (repo / "src/c.rs").read_text("utf-8")
-    kotlin = (repo / "app/Main.kt").read_text("utf-8")
+    java = (repo / "app/Main.java").read_text("utf-8")
     earlier = "pub fn print_something_c() {}\n"
     found = await codalu_link._outlines(
         session,
         [
             ReviewFile("src/c.rs", "0" * 64, rust, whole=True, earlier=earlier),
-            ReviewFile("app/Main.kt", "1" * 64, kotlin, whole=True, earlier=kotlin),
+            ReviewFile("app/Main.java", "1" * 64, java, whole=True, earlier=java),
         ],
     )
     assert list(found) == ["src/c.rs"]

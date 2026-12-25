@@ -1,8 +1,8 @@
 # Fast code lookups for Calu
 
 Codalu is a standalone, language-extensible indexing core for codebases in
-general. It currently supports Python, TypeScript, JavaScript, and Rust, along
-with cross-language bindings (such as PyO3) and configuration files (YAML,
+general. It currently supports Python, TypeScript, JavaScript, Rust, and Kotlin,
+along with cross-language bindings (such as PyO3) and configuration files (YAML,
 JSON, and XML — including Hydra `_target_` references) that can refer to
 functions, classes, or methods in the codebase and therefore must be taken into
 account. Its main job is answering **"what calls this?"** (`impact`) — finding
@@ -258,6 +258,7 @@ cross-language bindings, and config scanners cover:
 | --- | --- |
 | Python and `.pyi` stubs | Imports, re-exports, decorators and functions passed as values. For `sorted(items, key=score)`, Codalu finds the code that chose `score`. |
 | TypeScript and JavaScript, including TSX and JSX | Relative imports, `tsconfig.json` `paths`/`baseUrl`, barrel exports, interfaces, structural `type` aliases, property signatures, accessors, and inline `// codalu: implements` annotations. A class can supply an interface without an `implements` clause. |
+| Kotlin and `.kts` scripts | Packages and imports, implicit receivers, extension functions, properties with accessors, operators, delegation, and calls through interfaces. See [below](#kotlin-packages-receivers-and-overloads). |
 | Rust | Grouped and renamed imports, explicit and reference/smart-pointer/blanket trait implementations, multi-trait UFCS (`<X as Trait>::method`), and calls through trait objects. A call inside `assert!(save())` stays `unknown` because Codalu doesn't expand macros. |
 
 ### Type checkers
@@ -343,6 +344,53 @@ obligation **and** still looks up explicit callers such as `Config::default()`,
   the file, producing an `include` site marked `unknown`. Codalu recognizes
   literal paths in `include!`, `include_str!`, and `include_bytes!`; a computed
   `include!` path records a gap because the generated source could hide callers.
+
+### Kotlin packages, receivers and overloads
+
+Codalu reads `.kt` and `.kts` files. A unit is named after its package, its file
+and its place in the file, because two files of one package can each have a
+private `save`: `save` in `Store.kt` with `package shop.store` is
+`shop.store.StoreKt.save`. A name in a script ends in `Kts` instead of `Kt`. When
+two files would get the same module name, as in a multiplatform project, the
+directory is added: `app.PlatformKt@jvm.platform`. Constructors and `init`
+blocks are units named `constructor`, and a setter is `count#2` beside its getter
+`count`.
+
+| What the code does | How Codalu answers |
+| --- | --- |
+| `save("a")` | Codalu looks in the scopes around the call, then at the members of the objects around it (the class, a companion object, the receiver of an extension function or of a function literal), then at explicit imports, the package, and star imports. |
+| `shape.draw()` | The type comes from a declaration, from `val shape = Circle()`, from the result of a function, or from an `is` check. A call on an interface is `covered` for its implementations, and `bindings` lists the obligation. |
+| `money.format()` | A member comes before an extension function. An extension function counts only if it is visible at the call and extends the type. |
+| `items.forEach { it.run() }` | `it`, named parameters and `this` get their types from the called function: from its declaration if it is in the project, and from a table for the common functions of the standard library. |
+| `a + b`, `a[0]`, `x in xs`, `val (a, b) = p`, `val x by Cached()`, `price(3)` | The use reaches the operator function (`plus`, `get`, `contains`, `component1`, `getValue`, `invoke`). |
+| `settings.limit = 3` | The use reaches the setter. A read reaches the getter. |
+| `class Logged(s: Store) : Store by s` | Every implementation of `Store` can run behind `Logged`, so none is ruled out. |
+
+Codalu doesn't run Gradle or the Kotlin compiler, and it doesn't read libraries.
+These are the limits:
+
+- **Java files aren't read**, and neither are Scala and Groovy files. Each one in a
+  project with Kotlin code is a coverage gap, because it can call that code; Calu
+  searches such files by word. A Kotlin class whose base class is a Java class
+  of the project keeps its calls `unknown` where the base could matter.
+- **Overloads are told apart by number and names of the arguments, not by their
+  types.** `print(1)` reaches both `print(Int)` and `print(String)`.
+- **Smart casts don't follow the flow.** An `is` check adds a type for the whole
+  function, so a call can be reported for one class too many.
+- **Library functions outside the table have an unknown result.** Calls on it are
+  `unknown`, and so are calls in a literal that such a function takes.
+- **Library code that calls an override gives no row:** `equals`, `hashCode`,
+  `toString`, `compareTo` and the iterator functions show up under `bindings` as
+  `convention.<name>`. `==` and `for` over such a class aren't listed as uses.
+- **A type that is only written in a signature isn't a use.** `impact` for a class
+  lists where it is built, imported or named as a value.
+- **`expect` and `actual`:** a call reaches the `expect` declaration and each
+  `actual` one, whatever platform the caller is compiled for.
+- **Generated code is known only for data classes and enums** (`copy`,
+  `componentN`). Code from compiler plugins and annotation processors is not.
+- **Gaps are reported** for a `contract { }` that narrows a type, for a context
+  receiver without a name, for a syntax error, and for a file that nests deeper than the parser can take
+  (500 brackets, or 8 function types or annotations inside each other).
 
 ### Configuration files
 
@@ -644,7 +692,7 @@ also builds its own crate docs.
 ## Adding a language
 
 [Adding a language to Codalu](ADDING_A_LANGUAGE.md) walks through a re-export
-edit from parser to caller lookup, compares the Python, TypeScript, and Rust
+edit from parser to caller lookup, compares the Python, TypeScript, Rust, and Kotlin
 adapters, and shows how to test a new one. This checkout also ships the
 `codalu-add-language` skill for Codex, Claude, and Antigravity.
 
@@ -673,3 +721,9 @@ full rebuild.
 ## License
 
 [MIT](LICENSE), copyright 2026 Kai Londenberg.
+
+The Kotlin adapter links the crates `ktrs-lexer`, `ktrs-parser` and `ktrs-syntax`.
+They contain code from the Kotlin compiler under the Apache License 2.0, and the
+published crates have no license files. The [license](licenses/ktrs/LICENSE-APACHE)
+and the [notice](licenses/ktrs/NOTICE) of ktrs are therefore copied here. Pass both
+on with the program.

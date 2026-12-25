@@ -27,6 +27,7 @@ mod indirect;
 mod protocols;
 mod python_exports;
 mod rust_traits;
+mod scoping;
 mod transfers;
 mod types;
 use crate::{Access, Facts, Language, LintKind, Site, SiteKind, Unit, join};
@@ -71,6 +72,10 @@ pub struct File {
     /// first (`parent_modules[0]` is `super::`, `parent_modules[1]` is `super::super::`, ...).
     /// A `"?"` entry marks an ambiguous mount so [`relative_in`] refuses to guess across it.
     pub parent_modules: Vec<String>,
+    /// Packages and classes whose names the file uses without naming them, for a file with
+    /// [`crate::Facts::scoping`]: the first entry that has a name decides. The entries of one
+    /// inner list are equal.
+    pub namespaces: Vec<Vec<String>>,
     /// Inline-module-scoped links `(inline_mod_scope, raw_import) -> resolved_module`,
     /// keeping Rust inline `mod a` / `mod b` imports isolated from file-root scope.
     pub scoped_links: Map<(String, String), String>,
@@ -223,6 +228,15 @@ pub struct View {
     pub bases: Arc<Map<String, Vec<String>>>,
     /// Precomputed C3 method resolution orders for classes without hierarchy cycles or conflicts.
     linearizations: Arc<Map<String, Vec<String>>>,
+    /// Qualified name of a top-level declaration, without its file, to its units, for files
+    /// with [`crate::Facts::scoping`].
+    packages: Arc<Map<String, Vec<String>>>,
+    /// Bare name to the functions with parameters in those files.
+    callables: Arc<Map<String, Vec<String>>>,
+    /// Bare names of all fields and properties in those files.
+    values: Arc<Set<String>>,
+    /// Bare names of everything declared in a class in those files.
+    members: Arc<Set<String>>,
     /// Final `(implementation, declaration)` contract obligations and their witnesses.
     obligations: Arc<Obligations>,
     /// Type/protocol ID to all concrete classes (and subtypes) that can provide it at runtime.
@@ -727,6 +741,7 @@ fn unit_interface_equal(x: &Unit, y: &Unit) -> bool {
         && x.is_static == y.is_static
         && x.is_trait == y.is_trait
         && x.metaclass == y.metaclass
+        && x.declared == y.declared
         && x.overloads.len() == y.overloads.len()
         && x.overloads
             .iter()
@@ -781,6 +796,7 @@ impl View {
                         || file.default_export != previous.default_export
                         || file.parent_modules != previous.parent_modules
                         || file.scoped_links != previous.scoped_links
+                        || file.namespaces != previous.namespaces
                     {
                         return false;
                     }
@@ -811,6 +827,11 @@ impl View {
                         || a.type_aliases != b.type_aliases
                         || a.dynamic != b.dynamic
                         || a.declared_bindings != b.declared_bindings
+                        || match (&a.scoping, &b.scoping) {
+                            (Some(a), Some(b)) => !a.same_interface(b),
+                            (None, None) => false,
+                            _ => true,
+                        }
                         || a.units.len() != b.units.len()
                         || a.units
                             .iter()
@@ -859,6 +880,10 @@ impl View {
             indirect: self.indirect.clone(),
             bases: self.bases.clone(),
             linearizations: self.linearizations.clone(),
+            packages: self.packages.clone(),
+            callables: self.callables.clone(),
+            values: self.values.clone(),
+            members: self.members.clone(),
             obligations: self.obligations.clone(),
             providers: self.providers.clone(),
             protocols: self.protocols.clone(),
@@ -1040,6 +1065,7 @@ impl View {
                 &mut alternatives,
             );
         }
+        let tables = scoping::index(&files, &mut aliases, &mut alternatives);
         let mut v = Self {
             files,
             gaps,
@@ -1063,6 +1089,10 @@ impl View {
             indirect: Arc::default(),
             bases: Arc::default(),
             linearizations: Arc::default(),
+            packages: Arc::new(tables.packages),
+            callables: Arc::new(tables.callables),
+            values: Arc::new(tables.values),
+            members: Arc::new(tables.members),
             obligations: Arc::default(),
             providers: Arc::default(),
             protocols: Set::new(),
@@ -1088,10 +1118,10 @@ impl View {
             let f = &v.files[p];
             let u = &f.facts.units[*i];
             if u.kind == "class" {
-                let b = u
-                    .bases
-                    .iter()
+                let written = u.bases.iter();
+                let b = written
                     .map(|s| v.resolve(f, parent(&u.name), bare(s)))
+                    .chain(v.shared_declaration(f, u))
                     .collect();
                 Arc::make_mut(&mut v.bases).insert(n.clone(), b);
             }
@@ -1158,6 +1188,7 @@ impl View {
         }
         v.link_impls();
         let conditional = v.index_exports(&alternatives);
+        v.index_scoped_spellings();
         v.timings.insert("tables", now.elapsed().as_micros());
         // Rust `impl` blocks can appear in any order across files, so a type implementing
         // both `Super` and `Sub: Super` can end up with `bases = [Super, Sub]`. That order
@@ -1512,6 +1543,9 @@ impl View {
     /// Returns:
     /// The resolved spelling, an external name or `?` for an ambiguous alias.
     fn resolve_name(&self, f: &File, mut scope: &str, n: &str, qualified_path: bool) -> String {
+        if f.facts.scoping.is_some() {
+            return self.scoped_name(f, scope, n);
+        }
         let is_rs = f.language.is_rust();
         if n.starts_with('.') && is_rs {
             return self.expand(&relative_in(f, &self.defs[&f.module].0, scope, n));
@@ -2041,6 +2075,10 @@ impl View {
                     .push(Witness::Convention);
                 continue;
             }
+            if self.files[path].facts.scoping.is_some() {
+                // `collect_overrides` follows the overloads and written base classes.
+                continue;
+            }
             let c = self.declaring_type(n);
             if !self.bases.contains_key(c) {
                 // Handle Rust `impl Trait for ExternalType` where the receiver type is not
@@ -2134,8 +2172,10 @@ impl View {
         // when `Mixin` and `Base` are unrelated but both define `save()`, `C`'s MRO picks
         // `Mixin.save` ahead of `Base.save`, so `Mixin.save` owes `Base.save`'s contract
         // on instances of `C`. Skip Rust because traits do not shadow each other via MRO.
+        self.collect_overrides(&mut obs);
         for (c, bases) in self.bases.iter() {
             if bases.len() < 2
+                || self.is_scoped(c)
                 || self
                     .defs
                     .get(c)
@@ -2579,6 +2619,10 @@ impl View {
                     }
                 }
             }
+            for (name, a, b) in self.reopened_names(old) {
+                bindings.push(json!({"name":name,"old":a.first(),"new":b.first()}));
+                targets.extend(a.into_iter().chain(b));
+            }
             // Follow nested exports once per pair. Two packages may re-export
             // each other or offer several public spellings for the same class.
             let mut visited = Set::new();
@@ -2712,6 +2756,11 @@ impl View {
             {
                 continue;
             }
+            if f.facts.scoping.is_some() {
+                let ids = self.scoped_callees(f, s);
+                results.push(json!({"site":self.location(p,s),"expression":s.expr,"definitions":ids.iter().map(|id|self.describe(id)).collect::<Vec<_>>()}));
+                continue;
+            }
             let mut ids = Set::new();
             let d = self.direct(p, f, s);
             if s.kind == SiteKind::Call {
@@ -2830,6 +2879,8 @@ impl View {
                     targets.iter().any(|&k| {
                         !self.bases.contains_key(k)
                             && !matches!(k, "None" | "NoneType" | "null" | "undefined")
+                            // A library type is known there, and nothing the project can change.
+                            && (f.facts.scoping.is_none() || types::scoping::is_unknown(k))
                             && !(f.language.is_python() && python_builtin(k))
                     })
                 }) {

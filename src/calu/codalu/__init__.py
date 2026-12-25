@@ -1,8 +1,8 @@
 """codalu as calu's source of the code that uses a changed unit.
 
 codalu (`lib/codalu`) is a worker program, `codalu serve`. It parses Python, TypeScript,
-JavaScript and Rust itself and says, for a changed function, method or class, which places
-of a checkout use it. calu starts one worker per checkout and asks it over JSON-RPC. The
+JavaScript, Rust and Kotlin itself and says, for a changed function, method or class, which
+places of a checkout use it. calu starts one worker per checkout and asks it over JSON-RPC. The
 design of the integration is `lib/codalu/CALU_INTEGRATION_DESIGN.md`.
 
 The modules, from the process outwards:

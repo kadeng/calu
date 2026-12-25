@@ -15,6 +15,7 @@ use crate::{Access, Language, LocalKind};
 use rayon::prelude::*;
 use serde_json::{Value, json};
 
+pub(super) mod scoping;
 mod settle;
 pub use settle::{Meaning, Origin};
 
@@ -106,6 +107,7 @@ impl View {
     /// | Python | built-in types with their containers, and instances of project classes whose bases are all known and no protocol (`python_instance`) |
     /// | TypeScript, JavaScript | `string`, `number`, `boolean`, `bigint` |
     /// | Rust | numbers, `bool`, `char`, `str`, `String` |
+    /// | Kotlin | the library types nothing can derive from (`Scoping::is_final`) |
     ///
     /// A container is a plain value even if functions are inside it: reading the field
     /// gives the container.
@@ -142,7 +144,8 @@ impl View {
                     | "str"
                     | "String"
             ),
-            _ => false,
+            Language::Kotlin => types::scoping::is_final(file, ty),
+            Language::Config | Language::Other => false,
         }
     }
 
@@ -895,6 +898,11 @@ impl View {
                     i == target && (selectors || self.unit(d).is_some_and(|u| u.doc.is_empty()))
                 }));
         let mut names = Set::from([m]);
+        names.extend(unit.declared.property.as_deref());
+        if ctor && target_view.is_scoped(target) {
+            // `constructor() : this(1)` names neither the class nor the constructor.
+            names.insert("this");
+        }
         let mut classes = Set::new();
         let mut decorated_callables = Set::new();
         let mut metaclass_targets = Set::new();
@@ -1271,8 +1279,11 @@ impl View {
             || ((plan.callable || plan.select) && scan_typed)
             || plan.unit.kind == "module"
             || touches_pkg
-            || plan.ctor
+            || plan.ctor && self.foreign_site(plan, f) != Some(false)
+            || plan.unit.declared.runs_on_call
         {
+            // A constructor also runs through a value or `super`, where nothing has its name. In
+            // a language that can't use the class such a place would be a match without any reason.
             let is_py = f.language.is_python();
             let value_call = plan.callable && is_py && scan_typed;
             let attributes = plan.implicit && !plan.callable && !plan.module_getattr && is_py;
@@ -1293,11 +1304,13 @@ impl View {
                                 )));
                 if s.kind == SiteKind::Call
                     && (attributes
+                        || plan.unit.declared.runs_on_call && f.facts.scoping.is_some()
                         || value_call
                         || constructor
                             && (plan.member == "constructor" && s.expr == "super"
                                 || (s.expr.starts_with("super(") && s.expr.ends_with(')'))
-                                || self.value_binding(f, site_scope, &s.expr).is_some()
+                                || f.facts.scoping.is_none()
+                                    && self.value_binding(f, site_scope, &s.expr).is_some()
                                 || is_py
                                     && s.expr.contains(['.', '[', '('])
                                     && !self.defs.contains_key(&self.direct(path, f, s))))
@@ -1915,7 +1928,9 @@ impl View {
         let target_kind = self.unit_kind(plan.target).unwrap_or(plan.unit.kind);
         if (target_kind == "set" && kind != SiteKind::Write)
             || (target_kind == "delete" && kind != SiteKind::Delete)
-            || (target_kind == "get" && matches!(kind, SiteKind::Write | SiteKind::Delete))
+            || (target_kind == "get"
+                && matches!(kind, SiteKind::Write | SiteKind::Delete)
+                && f.facts.scoping.is_none())
         {
             return None;
         }
@@ -2019,6 +2034,8 @@ impl View {
                 "reaches",
                 if f.language.is_rust() {
                     "Rust import names module"
+                } else if f.facts.scoping.is_some() {
+                    "import names a declaration of the file"
                 } else {
                     "import executes module"
                 }
@@ -2072,6 +2089,17 @@ impl View {
             )
         } else if plan.module_getattr || s.kind == SiteKind::Import {
             return None;
+        } else if f.facts.scoping.is_some() && s.kind != SiteKind::NameInText {
+            let (use_kind, answer) = self.classify_scoped(plan, f, s, query_cache)?;
+            kind = use_kind;
+            if answer.0 == "unknown"
+                && let Some(recv) = recv
+            {
+                let evidence = self.evidence(f, scope, recv);
+                claims = evidence.claims;
+                origins = evidence.origins;
+            }
+            answer
         } else if let Some(table) = indexed_table {
             (
                 "unknown",

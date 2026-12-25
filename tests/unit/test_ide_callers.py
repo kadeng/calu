@@ -97,8 +97,8 @@ async def test_other_languages(view: CallersView, tmp_path: Path):
         ("client.ts", 10, "Recorder.keep.stored"),
         ("client.ts", 19, "Recorder.latest#2"),
     ]
-    with pytest.raises(RpcError, match=r"has no facts for app/Main\.kt") as refused:
-        await ask(view, "app/Main.kt", 1)
+    with pytest.raises(RpcError, match=r"has no facts for app/Main\.java") as refused:
+        await ask(view, "app/Main.java", 1)
     assert refused.value.code == CODALU_FAILED
 
 

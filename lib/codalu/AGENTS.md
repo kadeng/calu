@@ -21,7 +21,7 @@ worse than `unknown`.
   bare form.
 - **Keep `codalu-core` language-neutral.** Before adding a syntax rule to `codalu-core`
   (brackets, delimiters like `#` or `?`, `await`, container names, utility types), check how
-  Python, TypeScript/JavaScript, and Rust each represent it. Do not let one language's
+  Python, TypeScript/JavaScript, Rust, and Kotlin each represent it. Do not let one language's
   token convention corrupt another's (for example `#2` duplicate suffixes colliding with JS
   `#private` methods, or `[]` unwrapping missing TS `<>`).
 - **Propagate to a fixed point, independent of file order.** Graph passes (re-exports,

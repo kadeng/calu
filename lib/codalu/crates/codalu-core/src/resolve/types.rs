@@ -13,10 +13,12 @@
 //!   type claims and upstream diagnostic origins (missing/imprecise annotations, unknown
 //!   decorators, missing callables, and recursive assignments).
 
-use super::{File, SiteKind, View, bare, calls, join, last, parent};
+use super::{File, Site, SiteKind, View, bare, calls, join, last, parent};
 use crate::Unit;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+pub(super) mod scoping;
 
 /// Per-file memoization cache for repeated expression type lookups within a single
 /// `impact` or `scan_file_transfers` pass.
@@ -27,6 +29,9 @@ use std::collections::HashMap;
 pub(super) struct QueryCache {
     /// Cached `(file_ptr, scope, expression)` to resolved candidate types.
     types: HashMap<(usize, String, String), Vec<String>>,
+    /// Cached `(file_ptr, scope)` of a function literal to the types of its `this`, and whether
+    /// it may have none of its own ([`Lookup::literal_this`]).
+    receivers: HashMap<(usize, String), (Vec<String>, bool)>,
 }
 
 /// Unknown type, kept alongside any known alternatives.
@@ -635,7 +640,16 @@ impl<'a> Lookup<'a> {
             if !called && file.language.is_python() {
                 return vec![format!("type[{id}]")];
             }
-            return vec![id.into()];
+            // As a value, the name of a class with a companion object is that object.
+            let companion = self.view.companion(id).filter(|_| !called);
+            let mut types = vec![companion.unwrap_or_else(|| id.into())];
+            if u.declared.is_entry {
+                types.extend(self.view.bases.get(id).into_iter().flatten().cloned());
+            }
+            return types;
+        }
+        if let Some((file, alias, value)) = self.view.alias_unit(id) {
+            return self.annotation(file, alias, value, depth + 1);
         }
         let kind = self.view.unit_kind(id).unwrap_or(u.kind);
         if !called && kind != "get" {
@@ -669,6 +683,11 @@ impl<'a> Lookup<'a> {
         if !all_safe || (context_mgr.is_none() && !self.view.preserves_result(file, u)) {
             self.origin(file, &u.name, "unrecognized decorator", Some(u.start));
             return unknown();
+        }
+        if u.returns.is_empty()
+            && let Some(value) = &u.declared.returned
+        {
+            return self.infer(file, &u.name, value, depth + 1);
         }
         if u.returns.is_empty() && u.overloads.is_empty() {
             self.origin(file, &u.name, "missing return annotation", Some(u.start));
@@ -782,6 +801,9 @@ impl<'a> Lookup<'a> {
     /// yields `["list[?]"]`.
     fn infer_uncached(&mut self, f: &'a File, scope: &str, expr: &str, depth: u8) -> Vec<String> {
         self.remaining -= 1;
+        if f.facts.scoping.is_some() {
+            return self.infer_scoped(f, scope, expr, depth);
+        }
         let raw = ungroup(expr.trim());
         if raw == "tuple[]" {
             return vec!["tuple[]".into()];
@@ -864,40 +886,7 @@ impl<'a> Lookup<'a> {
             return out;
         }
         if let Some((key, values)) = self.view.binding(f, scope, e) {
-            if self.active.iter().any(|&k| std::ptr::eq(k, key)) {
-                self.cycled = true;
-                self.origin(f, key, "recursive value assignment", None);
-                return unknown();
-            }
-            self.active.push(key);
-            if let Some(info) = &mut self.evidence
-                && let Some(start) = f.facts.claims.get(key)
-                && let Some((path, _)) = self.view.defs.get(&f.module)
-            {
-                let item = json!({"path":path,"start":start,"content_hash":f.hash,"name":key});
-                if !info.claims.contains(&item) {
-                    info.claims.push(item);
-                }
-            }
-            let mut out = vec![];
-            for value in values {
-                if self.remaining == 0 {
-                    out.push(self.cut_off());
-                    break;
-                }
-                if let Some(x) = value.strip_prefix('=') {
-                    let (origin, expr) = x.split_once('\0').unwrap_or((parent(key), x));
-                    out.extend(self.infer(f, origin, expr, depth + 1));
-                } else {
-                    let resolved = self.annotation(f, parent(key), value, depth + 1);
-                    if resolved.iter().any(|t| contains_top_type(t)) {
-                        self.origin(f, key, "missing or imprecise annotation", None);
-                    }
-                    out.extend(resolved);
-                }
-            }
-            self.active.pop();
-            return out;
+            return self.bound(f, key, values, depth);
         }
         if let Some(("", values)) = suffix(e, '[', ']') {
             if values.is_empty() {
@@ -1287,6 +1276,60 @@ impl<'a> Lookup<'a> {
         unknown()
     }
 
+    /// Find the types recorded for a variable or field: its annotations, and its initializers
+    /// in the scope they were written in. Records type claims and unknown annotations.
+    ///
+    /// Args:
+    /// - `f`: File that binds the name.
+    /// - `key`: Scoped name in that file's `types`.
+    /// - `values`: Its entries.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// Candidate types of all entries, or `["?"]` for a value that depends on itself.
+    fn bound(
+        &mut self,
+        f: &'a File,
+        key: &'a String,
+        values: &'a [String],
+        depth: u8,
+    ) -> Vec<String> {
+        if self.active.iter().any(|&k| std::ptr::eq(k, key)) {
+            self.cycled = true;
+            self.origin(f, key, "recursive value assignment", None);
+            return unknown();
+        }
+        self.active.push(key);
+        if let Some(info) = &mut self.evidence
+            && let Some(start) = f.facts.claims.get(key)
+            && let Some((path, _)) = self.view.defs.get(&f.module)
+        {
+            let item = json!({"path":path,"start":start,"content_hash":f.hash,"name":key});
+            if !info.claims.contains(&item) {
+                info.claims.push(item);
+            }
+        }
+        let mut out = vec![];
+        for value in values {
+            if self.remaining == 0 {
+                out.push(self.cut_off());
+                break;
+            }
+            if let Some(x) = value.strip_prefix('=') {
+                let (origin, expr) = x.split_once('\0').unwrap_or((parent(key), x));
+                out.extend(self.infer(f, origin, expr, depth + 1));
+            } else {
+                let resolved = self.annotation(f, parent(key), value, depth + 1);
+                if resolved.iter().any(|t| contains_top_type(t)) {
+                    self.origin(f, key, "missing or imprecise annotation", None);
+                }
+                out.extend(resolved);
+            }
+        }
+        self.active.pop();
+        out
+    }
+
     /// Resolve a written type annotation in its declaring scope, consuming one budget visit.
     ///
     /// An indexed class (in `View::bases`) keeps only its base name, also when it is called like
@@ -1365,9 +1408,14 @@ impl<'a> Lookup<'a> {
         if let Some((base, args)) = generic(ty) {
             let name = self.view.resolve(f, scope, base);
             let items = parts(args, ',');
+            if let Some((declaring, alias, value)) = self.view.alias_unit(&name) {
+                return self.annotation(declaring, alias, value, depth + 1);
+            }
             match last(&name) {
                 // A project class can have the name of a wrapper below.
                 _ if self.view.bases.contains_key(&name) => return vec![name],
+                // The wrappers are types of Python and TypeScript.
+                _ if f.facts.scoping.is_some() => {}
                 "Optional" | "Annotated" | "Final" | "ClassVar" | "Required" | "NotRequired" => {
                     return self.annotation(f, scope, items[0], depth + 1);
                 }
@@ -1451,6 +1499,9 @@ impl<'a> Lookup<'a> {
             at = parent(at);
         }
         let resolved = self.view.resolve(f, scope, bare(ty));
+        if let Some((declaring, alias, value)) = self.view.alias_unit(&resolved) {
+            return self.annotation(declaring, alias, value, depth + 1);
+        }
         if let Some((path, i)) = self.view.defs.get(parent(&resolved)) {
             let declaring = &self.view.files[path];
             let scope = &declaring.facts.units[*i].name;
@@ -1639,6 +1690,34 @@ impl View {
             cache: Some(cache),
         };
         lookup.infer(f, scope, expr, 0)
+    }
+
+    /// Find what a site in a file with [`crate::Facts::scoping`] can run, reusing earlier
+    /// type lookups of this query.
+    ///
+    /// Args:
+    /// - `cache`: Per-query memoization table.
+    /// - `f`: File containing the site.
+    /// - `s`: The site.
+    ///
+    /// Returns:
+    /// The units and receiver types, from a fresh lookup budget.
+    pub(super) fn found_cached(
+        &self,
+        cache: &mut QueryCache,
+        f: &File,
+        s: &Site,
+    ) -> scoping::Found {
+        let mut lookup = Lookup {
+            view: self,
+            remaining: 256,
+            active: Vec::new(),
+            cycled: false,
+            cut: false,
+            evidence: None,
+            cache: Some(cache),
+        };
+        lookup.found(f, s)
     }
 
     /// Explain which declarations and assumptions support a receiver answer.
