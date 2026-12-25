@@ -28,17 +28,18 @@ channel `#calu`.
 
 ## NOW (2026-12-25): type checkers and further languages for codalu
 
-Requirement 141. `ty` for Python and the change from pyright to pyrefly are on `origin/main` (`728e709b`).
+Requirement 141 is built and merged to `main`: codalu asks a type checker about Python, TypeScript and Rust (D372, D373) and
+reads Kotlin (D374). Tests and measurements: `test-plan.md`, sections BQ to BS.
 
-1. Local `main` has one commit on top: ty dropped an answer on its first use, which made CI fail. It waits for the owner's go.
-2. `feature/type-oracle-typescript-rust` (worktree `calu3-oracle`) is built on that and tested (`test-plan.md`, section BR). It has
-   the README's section "Languages" and the new chapter of `lib/codalu/ADDING_A_LANGUAGE.md`.
-3. `feature/kotlin` (worktree `calu3-kotlin`) is built on 2: a Kotlin adapter for codalu, without a type checker. No usable
-   language server exists; what was tried is in `kotlin-for-codalu.md`.
-4. An installation needs `calu upgrade` afterwards, because codalu's protocol version changes, and a server restart.
+1. An installation needs `calu upgrade`, because codalu's protocol version changed and two programs are downloaded, and a
+   server restart.
+2. Not tried yet: a live session on a TypeScript, Rust or Kotlin project, the callers' menu for Kotlin in a real VSCode, and
+   calu as root with the new programs.
+3. Next for Rust: codalu finds the roots of the packages by itself (`lib/codalu/TODO.md`).
 
-Waiting for the owner: the merge of both branches, whether Kotlin gets a type checker, Q37, Q38, the open proposals for more lenient
-checker instructions, and whether Start in `calu web` should resume the conversation as the other clients do (`backlog.md`).
+Waiting for the owner: whether `src/calu/refindex/lsp.py` and most of `servers.py` can go, now that codalu asks the type checkers
+itself; Q37, Q38; the open proposals for more lenient checker instructions; and whether Start in `calu web` should resume the
+conversation as the other clients do (`backlog.md`).
 Not to be done: work on `honesty.judging` "edits", and moves or renames recognised by comparison (`backlog.md`).
 
 ## Before that (2026-12-23): every agent runs as the user under root
