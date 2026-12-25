@@ -1742,10 +1742,12 @@ async def _follow_unit(
     # A second unit of one name in a file is `name#2`; code refers to it by the name. The `#`
     # of a private method of JavaScript, `Basket.#sum`, is part of its name.
     name = NUMBERED.sub("", change.name)
+    number = change.name if change.name != name else ""
     seen_as: SeenAs = "new" if change.name in plan.appeared else "answer"
     if not change.promise_changed:
         seen_as = "binds"
-    cause = ContractChange(plan.path, name, 0, change.before or name, change.now, seen_as)
+    sides = (change.before or name, change.now)
+    cause = ContractChange(plan.path, name, 0, *sides, seen_as, number)
     await _contract_read_from(session, cause.cause, plan.path, read_from)
     return await dependents._judge_dependents(
         session, [cause], judged_units=seen_with, extra=extra, search=change.promise_changed

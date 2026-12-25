@@ -190,24 +190,28 @@ def _changed_promises(path: str, units: EditedUnits | None) -> list[ContractChan
         units: What the edit does to the units; None if that is not known.
 
     Returns:
-        One change per unit, named without the number of a second definition: first the
-        changed ones, then the removed ones with line 0 and an empty contract now. A unit
-        inside a removed one is not listed.
+        One change per unit, named without the number of a second definition, which is in
+        `ContractChange.numbered`: first the changed ones, then the removed ones with line 0
+        and an empty contract now. A removed unit is not listed if a changed one has its
+        name, and neither is a unit inside a removed one.
     """
     if units is None:
         return []
-    found: dict[str, ContractChange] = {}
+    found: list[ContractChange] = []
     for unit in units.touched:
         name = NUMBERED.sub("", unit.name)
-        if name and not unit.keeps_promise and name not in found:
-            found[name] = ContractChange(
-                path, name, unit.now.first_line, unit.before.promise, unit.now.promise
-            )
+        if name and not unit.keeps_promise:
+            sides = (unit.before.promise, unit.now.promise)
+            number = unit.name if unit.name != name else ""
+            line = unit.now.first_line
+            found.append(ContractChange(path, name, line, *sides, numbered=number))
+    names = {change.qualname for change in found}
     for gone in units.removed:
         name = NUMBERED.sub("", gone.name)
-        if name not in found:
-            found[name] = ContractChange(path, name, 0, gone.signature or name, "")
-    return list(found.values())
+        if name not in names:
+            names.add(name)
+            found.append(ContractChange(path, name, 0, gone.signature or name, ""))
+    return found
 
 
 def _touched_name(said: str, units: EditedUnits) -> str | None:

@@ -124,15 +124,19 @@ class ContractChange:
     """The same after the change; "" if the definition was removed or renamed."""
     seen_as: SeenAs = "promise"
     """What is known about the change, for the log line (`what`)."""
+    numbered: str = ""
+    """The unit's name in codalu's outline if the file has another unit of its name before it:
+    "Printer.print#2" for the second overload of `print`. "" for every other unit."""
 
     @property
     def cause(self) -> str:
         """Name the changed unit for the honesty state.
 
         Returns:
-            "path:dotted.name"; "path:" for a module's code that runs at import.
+            "path:dotted.name", with the number of `numbered` if there is one: the users of
+            two overloads are recorded apart. "path:" for a module's code that runs at import.
         """
-        return f"{self.path}:{self.qualname}"
+        return f"{self.path}:{self.numbered or self.qualname}"
 
     @property
     def what(self) -> str:

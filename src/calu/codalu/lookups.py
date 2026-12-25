@@ -520,8 +520,9 @@ async def target_of(outlines: Outlines, unit: Unit) -> str | None:
 
     Args:
         outlines: The outlines of the view.
-        unit: The unit, its name without codalu's numbers such as "#2". With several
-            definitions of that name in the file (a property's getter and setter, a
+        unit: The unit. A name with one of codalu's numbers, such as "print#2", means that
+            definition, if the file still has it. Without a number and with several
+            definitions of the name in the file (overloads, a property's getter and setter, a
             definition per branch, a function inside each of these), the one that begins nearest to
             `unit.line` is meant, and the first one if the line is not known.
 
@@ -537,11 +538,11 @@ async def target_of(outlines: Outlines, unit: Unit) -> str | None:
     module = str(reply["module"])
     if not unit.qualname:
         return module
-    named = [
-        entry
-        for entry in reply["units"]
-        if entry["kind"] != MODULE and NUMBERED.sub("", str(entry["name"])) == unit.qualname
-    ]
+    entries = [entry for entry in reply["units"] if entry["kind"] != MODULE]
+    plain = NUMBERED.sub("", unit.qualname)
+    named = [entry for entry in entries if NUMBERED.sub("", str(entry["name"])) == plain]
+    if plain != unit.qualname:
+        named = [entry for entry in named if entry["name"] == unit.qualname] or named
     if not named:
         return None
     chosen = (

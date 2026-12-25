@@ -66,6 +66,7 @@ from calu.refindex import judge as judge_module
 from calu.refindex.launch import plain
 from calu.session import codalu_link
 from calu.session import dependents as session_dependents
+from calu.unit_texts import NUMBERED
 from tests.unit.test_honesty_session import session_on
 
 BINARY = REPOSITORY / "lib/codalu/target/release/codalu"
@@ -170,7 +171,11 @@ def sample(root: Path, folder: str, count: int, named: list[str]) -> list[Contra
                     "<" in name or last.startswith("__")
                 ):
                     before = str(unit["signature"])
-                    change = ContractChange(path, name, unit["line"], before, before + ADDED)
+                    # As a session names an overload: apart from its number.
+                    bare = NUMBERED.sub("", name)
+                    number = name if name != bare else ""
+                    sides = (before, before + ADDED)
+                    change = ContractChange(path, bare, unit["line"], *sides, numbered=number)
                     found.append(change)
     finally:
         worker.close()

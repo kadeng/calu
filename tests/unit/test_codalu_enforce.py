@@ -21,6 +21,7 @@ from calu.honesty import RecheckUnit, ReviewFile
 from calu.refindex.launch import plain
 from calu.session import Session, codalu_link, review_runs
 from calu.session import dependents as session_dependents
+from calu.unit_ledger import UnitChange, UnitPlan
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
 from tests.unit.scenarios import copy_scenario, scenario_files
@@ -564,6 +565,39 @@ async def test_a_unit_to_judge_again_holds_every_definition_of_its_name(
     assert await judged("fetched", with_more) == ()
     assert await judged("Store.size", with_more) == ("Store.size", "Store.size#2")
     assert await judged("Store.gone") is None
+    await codalu_link._close(session)
+
+
+async def test_the_changed_one_of_several_overloads_is_looked_up(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the scenario `overloads` each `print` has a caller of its own. A review that
+    finds the third one changed sends the caller of the third one to review, not that of
+    the first. An edit that changes two of them asks about both."""
+    if not BINARY.is_file():
+        pytest.skip("codalu is not built")
+    copy_scenario("codalu/overloads", repo)
+    monkeypatch.setattr(codalu_link, "confined", plain)
+    path = "app/Printer.java"
+
+    session, _rec = await enforcing(repo)
+    change = UnitChange("Printer.print#3", "Prints a switch.", "Prints yes or no.")
+    assert await review_runs._follow_unit(session, UnitPlan(path, {}, (), (), (), ()), change, ())
+    assert recorded(session) == {("app/Uses.java", "Uses.flag")}
+    await codalu_link._close(session)
+
+    text = (repo / path).read_text(encoding="utf-8")
+    after = text.replace("a number", "a sum").replace("a switch", "yes or no")
+    (repo / path).write_text(after, encoding="utf-8")
+    session, _rec = await enforcing(repo)
+    units = await codalu_link._edited_units(session, path, text, after)
+    changes = session_dependents._changed_promises(path, units)
+    assert [(c.qualname, c.numbered) for c in changes] == [
+        ("Printer.print", "Printer.print#2"),
+        ("Printer.print", "Printer.print#3"),
+    ]
+    assert await session_dependents._judge_dependents(session, changes)
+    assert recorded(session) == {("app/Uses.java", "Uses.number"), ("app/Uses.java", "Uses.flag")}
     await codalu_link._close(session)
 
 

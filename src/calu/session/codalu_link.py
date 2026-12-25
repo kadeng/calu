@@ -518,7 +518,7 @@ async def _users(
     Raises:
         CodaluError: A request to codalu failed.
     """
-    unit = Unit(change.path, change.qualname, change.line)
+    unit = Unit(change.path, change.numbered or change.qualname, change.line)
     async with ledger.lock:
         present = await ledger.present()
         impact: Impact | None = None
