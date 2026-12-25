@@ -46,12 +46,32 @@ As a language server, asked for the 97 to 100 references of one function right a
 ## Plan
 
 1. **pyrefly for the editor and for CI**, pyright and basedpyright removed (this branch, D371).
-2. **The unused client stays as it is.** Whether calu gets the type oracle of
-   `lib/codalu/CALU_INTEGRATION_DESIGN.md`, section 7, decides about it: then measure pyrefly and ty for it, or
-   delete the client (about 1,400 lines and its tests).
+2. **The unused client stays.** The owner keeps it for point lookups by a type oracle (requirement 113, Q29 part 5;
+   `lib/codalu/CALU_INTEGRATION_DESIGN.md`, section 7). The next section measures what such lookups would give.
 3. **Look again when pyrefly 1.6 is out**, or if an update brings many new errors. ty is the alternative.
 
 The way back is small: the changes to the code are valid for pyright too (checked), so only the configuration would change.
+
+## Point lookups at the places codalu can't decide
+
+The table of references above says nothing about the type oracle, which would never ask for references. So each
+server was asked for the receiver's type and for the definition of the called name, at the places codalu answers
+"unknown" on calu's own code. The servers had 15 s to start. "Resolved" means that the definition is somewhere else
+than the changed unit.
+
+| Changed unit | Undecided places | ty | pyrefly | basedpyright |
+|---|---|---|---|---|
+| `Pause.wait` | 268 | 256 resolved, 4.8 s | 264, 6.1 s | 264, 15.3 s |
+| `LspNavigator.close` | 487 | 480, 2.4 s | 482, 4.7 s | 482, 4.6 s |
+| `ConversationRow.line` | 56 | 55, 0.6 s | 44, 1.4 s | 53, 1.1 s |
+| 300 random units | 14,146 (8,193 distinct) | 13,156, 21.9 s | 13,279, 79.4 s | 13,496, 27.5 s |
+
+For comparison, the sweep on Haiku took 10 to 28 s for `Pause.wait` and left 177 to 185 units
+(`honesty-review-2026-12-22.md`, section 2).
+
+These numbers are an upper bound. A definition in a base class or a protocol can still run the changed unit, so a
+lookup alone proves nothing; codalu's rules have to decide with the type. Not measured: memory, the start of a server
+in a session, and whether a lookup would dismiss a call that really happens.
 
 ## What the change leaves
 

@@ -1126,12 +1126,10 @@ worth it for Python; for TypeScript and Rust, where the code is typed, it may ne
 Until that decision the language-server client stays in the tree, tested but unused.
 That's a cost: about 1,700 lines we'd delete if the answer turns out to be no.
 
-**Which Python server.** basedpyright is in maintenance mode since November 2026, so measure
-pyrefly and ty again before building this. Both answered `hover` and `definition` correctly
-right after their start (2026-12-25, pyrefly 1.5.3, ty 1.5.0). The present client can't use
-pyrefly for anything that rests on having read the whole project: asked at once, it gave 5 of
-97 references, and it sends no message when it's done. The client's table therefore still
-names basedpyright. The numbers are in `agent/records/notes/python-type-checker.md`.
+**Which Python server.** basedpyright is in maintenance mode since November 2026. ty and pyrefly
+answer the same lookups; ty was the fastest (2026-12-25, `agent/records/notes/python-type-checker.md`).
+Neither says when it has read the project, so the client's readiness rule needs an answer for
+them first. Until then the client's table names basedpyright.
 
 ---
 
