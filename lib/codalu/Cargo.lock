@@ -143,6 +143,7 @@ dependencies = [
  "blake3",
  "codalu-cfamily",
  "codalu-core",
+ "codalu-java",
  "codalu-kotlin",
  "codalu-python",
  "codalu-rust",
@@ -166,6 +167,15 @@ dependencies = [
  "serde",
  "serde_json",
  "thin-vec",
+]
+
+[[package]]
+name = "codalu-java"
+version = "0.0.0"
+dependencies = [
+ "codalu-core",
+ "tree-sitter",
+ "tree-sitter-java",
 ]
 
 [[package]]
@@ -1690,6 +1700,16 @@ name = "tree-sitter-cuda"
 version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e88ed4ad300c2fb7ed7dde1d9c1b0926bd93fc8ae1c8766898191bd85f2220f5"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-java"
+version = "0.23.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6"
 dependencies = [
  "cc",
  "tree-sitter-language",

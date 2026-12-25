@@ -114,7 +114,7 @@ behavior of an untouched caller in another.
 
 ## Choosing an existing adapter to follow
 
-All five existing adapters emit the same `Unit` and `Site` shapes, just
+All six existing adapters emit the same `Unit` and `Site` shapes, just
 extracted from different language rules:
 
 **Python** is a good model for languages with runtime binding.
@@ -154,6 +154,12 @@ the package, companion objects, delegates, and where each function literal is pa
 rules in `scoping.rs` do the rest. If your language fits, you write an extractor and a small table
 of library functions, and leave the core alone. If it nearly fits, extend these rules rather than
 adding a second set.
+
+**Java** shows what that saves. [Its crate](crates/codalu-java/src/lib.rs) has about 2,300 lines, and
+Kotlin's rules answer for it. We needed three additions, each a field of `Scoping` or a small module: variables
+and functions have separate names (`separate_names`), a lambda can stand for an interface with one method
+(`function_type`), and overloads differ by the types of their parameters
+([`overloads.rs`](crates/codalu-core/src/resolve/overloads.rs)).
 
 **C, C++ and CUDA** are the example of doing little.
 [The crate](crates/codalu-cfamily/src/lib.rs) lists the functions and classes, and then records every
@@ -238,9 +244,9 @@ A module name has to be unique per file, or two private functions of one name sh
 several files share a package, add the file: Kotlin's `Store.kt` in `package shop` is
 `shop.StoreKt`. The linker then lets the files of a package see each other.
 
-Think about who else can call this code. Java can call Kotlin, and Codalu doesn't read Java. A
+Think about who else can call this code. Scala can call Java and Kotlin, and Codalu doesn't read Scala. A
 file like that would be a silent miss, so `Snapshot::read` reports each one as a gap
-(`calls_kotlin`), and Calu searches it by word.
+(`calls_jvm`), and Calu searches it by word.
 
 When decoding or parsing fails, return `Facts::broken(text, reason)` with the
 best decoded text from the current buffer and an error message. That records a
@@ -527,7 +533,11 @@ another package, a class below a library class.
 
 Then check a few hundred units of two real projects, one of them not ours, against the server's
 own list of references for each unit. No place on that list may be `ruled_out` unless you can say why.
-This found three wrong rules that all small tests had passed:
+If the language has a compiler with an interface for programs, let it write down what each call means, and compare
+all of them. For Java that took a program of 90 lines, and it found mistakes in large projects that no
+scenario of ours had shown.
+
+This found wrong rules that all small tests had passed:
 
 - For a call on `A | B`, the TypeScript server names one of the two definitions, so we ruled out the
   other class.

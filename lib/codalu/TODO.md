@@ -205,8 +205,11 @@ duck-typing scan are in place:
   the Kotlin compiler on calu's two extensions and on eight open-source libraries.
 - [x] **C, C++ and CUDA ([codalu-cfamily](crates/codalu-cfamily/src/lib.rs)):** words as possible uses, and
   `clangd` for what they mean. Macros and templates are left to the reader on purpose.
-- [ ] **Kotlin, open:** a type oracle for the `unknown` sites, overloads that differ only in
-  the types of their parameters, and Java files in the same project.
+- [x] **Java ([codalu-java](crates/codalu-java)):** Kotlin's rules, with overloads by argument types. The answers
+  were compared with `javac` on six open-source projects.
+- [ ] **Kotlin, open:** a type oracle for the `unknown` sites, and overloads that differ only in
+  the types of their parameters (`overloads.rs` does it for Java).
+- [ ] **Java, open:** the result of `T find(Class<T> type)` from its argument, and record patterns as uses of the accessors.
 - [x] **Type oracles for TypeScript and Rust** ([typescript.rs](crates/codalu-cli/src/type_oracle/typescript.rs),
   [rust_analyzer.rs](crates/codalu-cli/src/type_oracle/rust_analyzer.rs)).
 - [ ] **Type oracle, open:** in Python the context manager of a `with` statement (`__exit__`), class

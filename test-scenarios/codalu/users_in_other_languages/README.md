@@ -1,4 +1,4 @@
-# Users of a function in Rust, TypeScript and Java
+# Users of a function in Rust, TypeScript and Scala
 
 Calu parses Python itself. In any other language it needs someone to say which unit a line
 belongs to. `tests/unit/test_codalu_lookups.py` asks Codalu for that on this project.
@@ -9,4 +9,4 @@ belongs to. `tests/unit/test_codalu_lookups.py` asks Codalu for that on this pro
 | `src/b.rs` | Two more callers, a function and a method of an `impl` block, and `idle`, which doesn't call it |
 | `web/store.ts` | `save` |
 | `web/client.ts` | Callers of `save` at the top level, in an arrow function inside a method, and in a setter |
-| `app/Main.java` | A caller in Java, which Codalu doesn't read |
+| `app/Main.scala` | A caller in Scala, which Codalu doesn't read |

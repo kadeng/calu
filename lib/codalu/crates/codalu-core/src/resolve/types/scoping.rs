@@ -26,6 +26,7 @@ use super::{
     BUDGET, Lookup, UNKNOWN, element, generic, parts, rfind_outer_dot, suffix, ungroup, unknown,
 };
 use crate::Access;
+use crate::jvm::{is_platform_type, is_top_type};
 use crate::resolve::{File, Site, SiteKind, View, bare, join, last, parent, scoping};
 
 /// Type of an object that only a library declares, so that its name is not known.
@@ -225,11 +226,19 @@ fn container(name: &str) -> &str {
         | "Flow"
         | "StateFlow"
         | "SharedFlow"
+        | "Stream"
+        | "Optional"
+        | "Queue"
+        | "Deque"
+        | "PriorityQueue"
+        | "SortedSet"
+        | "NavigableSet"
         | "MutableStateFlow"
         | "MutableSharedFlow"
         | "Channel" => "List",
-        "MutableMap" | "HashMap" | "LinkedHashMap" | "ConcurrentHashMap" | "TreeMap" => "Map",
-        "Pair" | "Triple" => "tuple",
+        "MutableMap" | "HashMap" | "LinkedHashMap" | "ConcurrentHashMap" | "TreeMap"
+        | "SortedMap" | "NavigableMap" | "ConcurrentMap" | "WeakHashMap" => "Map",
+        "Pair" | "Triple" | "Entry" => "tuple",
         _ => name,
     }
 }
@@ -560,6 +569,9 @@ impl<'a> Lookup<'a> {
     /// Returns:
     /// The types, and true if the literal may have no `this` of its own.
     fn literal_this(&mut self, f: &'a File, scope: &str, depth: u8) -> (Vec<String>, bool) {
+        if has_separate_names(f) {
+            return (vec![], true);
+        }
         let key = (std::ptr::from_ref(f) as usize, scope.to_owned());
         if let Some(cache) = &self.cache
             && let Some(known) = cache.receivers.get(&key)
@@ -712,7 +724,8 @@ impl<'a> Lookup<'a> {
         if literal.callee.is_empty() {
             let mut types = vec![];
             for ty in self.annotation(f, outer, &literal.expected, depth + 1) {
-                let Some((_, receiver, params)) = function_type(&ty) else {
+                let ty = self.lambda_type(f, &ty, depth);
+                let Some((_, receiver, params)) = ty.as_deref().and_then(function_type) else {
                     return (unknown(), true);
                 };
                 let part = index.map_or(receiver, |index| params.get(index).copied());
@@ -744,7 +757,9 @@ impl<'a> Lookup<'a> {
             let unit = &file.facts.units[*i];
             for (_, ty) in &unit.params {
                 for resolved in self.annotation(file, &unit.name, ty, depth + 1) {
-                    let Some((_, receiver, params)) = function_type(&resolved) else {
+                    let resolved = self.lambda_type(file, &resolved, depth);
+                    let Some((_, receiver, params)) = resolved.as_deref().and_then(function_type)
+                    else {
                         continue;
                     };
                     match index.map_or(receiver, |index| params.get(index).copied()) {
@@ -769,6 +784,21 @@ impl<'a> Lookup<'a> {
             // `run { }` on nothing.
             (Some(call), None) if subject.is_empty() && call.this == Some("$subject") => None,
             (Some(call), None) => call.this,
+            (Some(call), Some(index))
+                if literal.parameters > 1 && call.parameter == Some("$item") =>
+            {
+                // Two parameters take the key and the value of a mapping, or two of the items.
+                let types = self.infer(f, outer, used.subject, depth + 1);
+                for ty in &types {
+                    for item in items(ty) {
+                        match generic(&item) {
+                            Some(("tuple", _)) => out.extend(part(&item, Some(index), false)),
+                            _ => out.push(item),
+                        }
+                    }
+                }
+                return (out, false);
+            }
             (Some(call), Some(0)) => call.parameter,
             (Some(_), Some(_)) => Some(UNKNOWN),
             (None, None) => {
@@ -785,6 +815,41 @@ impl<'a> Lookup<'a> {
             None => absent = true,
         }
         (out, absent)
+    }
+
+    /// Find the function that a value of a type is, if a function literal can be given for it.
+    ///
+    /// Args:
+    /// - `f`: File in which the type is written.
+    /// - `ty`: Resolved type.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// A function type as it is, and for an interface with one method the type of that method.
+    /// `None` for every other type.
+    fn lambda_type(&mut self, f: &'a File, ty: &str, depth: u8) -> Option<String> {
+        if function_type(ty).is_some() {
+            return Some(ty.to_owned());
+        }
+        let class = bare(ty);
+        if self.view.bases.contains_key(class) {
+            let member = self.only_abstract_member(class)?;
+            let (path, i) = self.view.defs.get(&member)?;
+            let file = &self.view.files[path];
+            let unit = &file.facts.units[*i];
+            let mut parts = vec![UNKNOWN.to_owned()];
+            for (_, ty) in &unit.params {
+                parts.push(self.annotation(file, &unit.name, ty, depth + 1).join("|"));
+            }
+            return Some(format!("fun[{}]", parts.join(",")));
+        }
+        let lookup = f.facts.scoping.as_ref()?.function_type;
+        let args = generic(ty).map_or_else(Vec::new, |(_, args)| parts(args, ','));
+        let mut out = lookup(last(class))?.to_owned();
+        for i in 0..3 {
+            out = out.replace(&format!("${i}"), args.get(i).unwrap_or(&UNKNOWN));
+        }
+        Some(out)
     }
 
     /// Fill in a type of the standard library's table.
@@ -913,7 +978,13 @@ impl<'a> Lookup<'a> {
             let own = self.view.defs.range(prefix.clone()..);
             for (id, _) in own.take_while(|(id, _)| id.starts_with(&prefix)) {
                 let unit = self.view.unit(id)?;
-                if parent(id) == owner && unit.kind == "method" && unit.declared.is_abstract {
+                // Every object has these three, so an interface that names them asks for nothing.
+                let is_common = matches!(last(id), "equals" | "hashCode" | "toString");
+                if parent(id) == owner
+                    && unit.kind == "method"
+                    && unit.declared.is_abstract
+                    && !is_common
+                {
                     if found.is_some() {
                         return None;
                     }
@@ -1140,8 +1211,15 @@ impl<'a> Lookup<'a> {
                 && let Some((file, key)) = self.field(&ty, name)
             {
                 let (scope, field) = (parent(key), last(key));
+                let generated = file.facts.scoping.as_ref().map(|s| &s.generated);
+                let is_generated = generated.is_some_and(|all| all.contains_key(key));
                 for ty in self.infer(file, scope, field, depth + 1) {
-                    found.extend(self.invoked(&ty, args, depth));
+                    if is_generated && function_type(&ty).is_none() {
+                        // The accessor of a record has the type of the field.
+                        found.push(ty);
+                    } else {
+                        found.extend(self.invoked(&ty, args, depth));
+                    }
                 }
             }
             if found.is_empty() {
@@ -1357,8 +1435,10 @@ impl<'a> Lookup<'a> {
     ) -> Vec<String> {
         let mut out = vec![];
         let mut open = false;
+        let separate = has_separate_names(f);
         for level in self.levels(f, scope, name, depth) {
             let found = match (level, args) {
+                (Level::Value(_), Some(_)) if separate => continue,
                 (Level::Value(types) | Level::Narrowed(types), None) => types,
                 (Level::Narrowed(_), Some(_)) => continue,
                 (Level::Value(types), Some(args)) => {
@@ -1401,16 +1481,51 @@ impl<'a> Lookup<'a> {
                     found
                 }
             };
-            let certain = !found.is_empty() && args.is_none_or(<[&str]>::is_empty);
+            let certain = !found.is_empty() && (separate || args.is_none_or(<[&str]>::is_empty));
             out.extend(found);
             if certain {
                 break;
+            }
+        }
+        if separate && out.is_empty() && args.is_none() {
+            out = self.imported_field(f, name, depth);
+            if out.is_empty() && is_class_name(f, name) {
+                // `Arrays.sort()` names a class of a library.
+                return self.annotation(f, scope, name, depth + 1);
             }
         }
         if open && !out.is_empty() || out.is_empty() && args.is_none() {
             out.push(UNKNOWN.into());
         }
         out
+    }
+
+    /// Find the types of a field that a file has imported from its class.
+    ///
+    /// Args:
+    /// - `f`: File that uses the name.
+    /// - `name`: Bare name.
+    /// - `depth`: Current recursion depth.
+    ///
+    /// Returns:
+    /// The types, for `import static a.B.LIMIT` and for `import static a.B.*`. Nothing without
+    /// such an import, or if the class is not indexed.
+    fn imported_field(&mut self, f: &'a File, name: &str, depth: u8) -> Vec<String> {
+        let options = f.facts.alternatives.get(name).into_iter().flatten();
+        let raws = options.chain(f.facts.imports.get(name));
+        let one = raws.filter_map(|raw| f.links.get(raw).unwrap_or(raw).rsplit_once('.'));
+        let mut classes: Vec<&str> = one.map(|(class, _)| class).collect();
+        classes.extend(f.namespaces.iter().flatten().map(String::as_str));
+        for class in classes {
+            let class = self.view.expand(class);
+            if self.view.bases.contains_key(&class) {
+                let found = self.property(&class, name, depth);
+                if !found.is_empty() {
+                    return found;
+                }
+            }
+        }
+        vec![]
     }
 
     /// Check whether a value can be called like a function.
@@ -1455,6 +1570,16 @@ impl<'a> Lookup<'a> {
                         .is_some_and(|u| matches!(u.kind, "class" | "alias"))
                 })
                 .collect();
+        }
+        if has_separate_names(f) {
+            // `StoreKt.save()`: the functions of a Kotlin file are in a class named after it.
+            let package = f.package().unwrap_or_default();
+            for class in [&owner, &scoping::qualify(&package, receiver)] {
+                let own = view.variants(&join(class, name));
+                if !own.is_empty() {
+                    return own;
+                }
+            }
         }
         if owner != receiver {
             return vec![];
@@ -1533,9 +1658,25 @@ impl<'a> Lookup<'a> {
         };
         if receiver == "super" || receiver.starts_with("super@") || receiver.starts_with("super[") {
             let mut declared = None;
-            for class in self.inherited(f, scope, receiver, 0) {
+            let has_body = |id: &String| view.unit(id).is_some_and(|u| !u.declared.is_abstract);
+            let classes = self.inherited(f, scope, receiver, 0);
+            if has_separate_names(f) {
+                // An overload can come from a class farther up than the nearest one of its name.
+                for class in classes {
+                    for id in view.variants(&join(&class, name)) {
+                        let nearer = found.units.iter().map(|(id, _)| id);
+                        if !nearer
+                            .clone()
+                            .any(|n| has_body(n) && view.is_same_member(n, &id))
+                        {
+                            found.units.push((id, true));
+                        }
+                    }
+                }
+                return found;
+            }
+            for class in classes {
                 let own = view.variants(&join(&class, name));
-                let has_body = |id: &String| view.unit(id).is_some_and(|u| !u.declared.is_abstract);
                 if own.iter().any(has_body) {
                     declared = Some(own);
                     break;
@@ -1587,6 +1728,11 @@ impl<'a> Lookup<'a> {
             SiteKind::Call | SiteKind::Decorate | SiteKind::Implicit
         );
         let mut certain = true;
+        let separate = has_separate_names(f);
+        let is_function = |id: &String| {
+            view.unit(id)
+                .is_some_and(|u| matches!(u.kind, "function" | "method" | "class"))
+        };
         // A function is meant by a call or a reference, never by a plain read.
         let usable = |id: &String| {
             view.defs.get(id).is_some_and(|(path, i)| {
@@ -1606,6 +1752,7 @@ impl<'a> Lookup<'a> {
         for level in self.levels(f, scope, name, 0) {
             let taken = match level {
                 Level::Narrowed(_) => false,
+                Level::Value(_) if call && separate => false,
                 Level::Value(_) if reference => false,
                 Level::Value(types) => {
                     let mut callable = types.iter().filter(|ty| self.is_callable(ty)).peekable();
@@ -1618,6 +1765,7 @@ impl<'a> Lookup<'a> {
                 }
                 Level::Units(ids) => {
                     let before = found.units.len();
+                    let has_function = ids.iter().any(is_function);
                     for id in ids.iter().filter(|id| usable(id)) {
                         found.units.push((id.clone(), certain));
                         // The name of a class is its companion object, in a call only if that
@@ -1631,13 +1779,17 @@ impl<'a> Lookup<'a> {
                         .into_iter()
                         .filter(|id| view.unit(id).is_some_and(|u| u.declared.receiver.is_some()));
                     found.extensions.extend(extends.map(|id| (id, certain)));
-                    found.units.len() > before
+                    found.units.len() > before || call && separate && has_function
                 }
                 Level::Receiver(types) => {
                     let mut taken = false;
                     for ty in types {
                         let own = view.members(&ty, name);
-                        taken |= own.iter().any(usable) || self.field(&ty, name).is_some();
+                        taken |= if call && separate {
+                            own.iter().any(is_function)
+                        } else {
+                            own.iter().any(usable) || self.field(&ty, name).is_some()
+                        };
                         found.open |= is_unknown(&ty);
                         let extends = own.into_iter().filter(|id| {
                             view.unit(id).is_some_and(|u| u.declared.receiver.is_some())
@@ -1649,7 +1801,7 @@ impl<'a> Lookup<'a> {
                 }
             };
             if taken {
-                if !reference && (!call || args.is_empty()) {
+                if !reference && (!call || separate || args.is_empty()) {
                     return;
                 }
                 certain = false;
@@ -1668,6 +1820,45 @@ impl<'a> Lookup<'a> {
 /// The literal, or `None` if the scope is another kind.
 fn literal<'f>(f: &'f File, scope: &str) -> Option<&'f crate::FunctionLiteral> {
     f.facts.scoping.as_ref()?.literals.get(scope)
+}
+
+/// Check whether a bare name that leads to no declaration is the name of a class.
+///
+/// Args:
+/// - `f`: File in which it is written, in a language with [`has_separate_names`].
+/// - `name`: The name.
+///
+/// Returns:
+/// True for one of the implicit package, and for one that is written like a class and not like a
+/// constant. False if the file imports single members of classes that could have the name.
+fn is_class_name(f: &File, name: &str) -> bool {
+    let in_class = |raw: &str| {
+        let owner = raw.rsplit_once('.').map_or("", |(owner, _)| owner);
+        last(owner).starts_with(char::is_uppercase)
+    };
+    let imports = &f.facts.imports;
+    let stars = f.facts.alternatives.get("*").into_iter().flatten();
+    let mut opened = stars.chain(imports.get("*"));
+    if imports.get(name).is_some_and(|raw| in_class(raw))
+        || !imports.contains_key(name) && opened.any(|raw| in_class(raw))
+    {
+        return false;
+    }
+    let scoping = f.facts.scoping.as_ref();
+    let is_known = |s: &crate::Scoping| (s.is_final)(name) || (s.implicit_package)(name).is_some();
+    name.starts_with(char::is_uppercase)
+        && (scoping.is_some_and(is_known) || name.contains(char::is_lowercase))
+}
+
+/// Check whether functions and variables have separate names in a file's language.
+///
+/// Args:
+/// - `f`: The file.
+///
+/// Returns:
+/// [`crate::Scoping::separate_names`], false without scoping.
+pub(in crate::resolve) fn has_separate_names(f: &File) -> bool {
+    f.facts.scoping.as_ref().is_some_and(|s| s.separate_names)
 }
 
 /// Check whether nothing can derive from a library type.
@@ -1718,7 +1909,7 @@ impl View {
             let order = self.ancestors(is);
             let below = order.iter().any(|base| last(bare(base)) == last(wants))
                 || !indexed.0 && !indexed.1 && container(last(is)) == container(last(wants));
-            let answer = if is_unknown(&wanted) || matches!(wants, "Any" | "kotlin.Any") || below {
+            let answer = if is_unknown(&wanted) || is_top_type(wants) || below {
                 return ("reaches", format!("{id} extends {receiver}"));
             } else if is_final(file, is) && (indexed.1 || is_final(file, wants)) {
                 continue;
@@ -1729,7 +1920,11 @@ impl View {
                     (true, false) if order.iter().all(|base| self.bases.contains_key(base)) => {
                         continue;
                     }
-                    (false, true) if !self.may_have_unread_subclass(wants) => continue,
+                    (false, true)
+                        if !self.may_have_unread_subclass(wants) || is_platform_type(is) =>
+                    {
+                        continue;
+                    }
                     _ => ("unknown", format!("{ty} may be a {receiver}")),
                 }
             };

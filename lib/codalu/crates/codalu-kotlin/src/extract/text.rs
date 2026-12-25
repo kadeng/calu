@@ -79,34 +79,6 @@ pub(super) fn convention(name: &str, parameters: usize) -> Option<String> {
     known.then(|| format!("convention.{name}"))
 }
 
-/// Find the property name for a method that overrides a Java getter or setter.
-///
-/// Args:
-/// - `name`: Method name.
-/// - `parameters`: Number of its parameters.
-///
-/// Returns:
-/// `title` for `getTitle()` and `setTitle(x)`, `isEmpty` for `isEmpty()`, else `None`.
-pub(super) fn java_property(name: &str, parameters: usize) -> Option<String> {
-    let starts_upper = |rest: &str| rest.starts_with(char::is_uppercase);
-    if parameters == 0 && name.strip_prefix("is").is_some_and(starts_upper) {
-        return Some(name.to_owned());
-    }
-    let prefix = ["get", "set"].get(parameters)?;
-    let rest = name
-        .strip_prefix(prefix)
-        .filter(|rest| starts_upper(rest))?;
-    // `getURLPath` is read as `urlPath`.
-    let upper = rest.chars().take_while(|c| c.is_uppercase()).count();
-    let lowered = if upper > 1 && upper < rest.chars().count() {
-        upper - 1
-    } else {
-        upper
-    };
-    let small = rest.chars().take(lowered).flat_map(char::to_lowercase);
-    Some(small.chain(rest.chars().skip(lowered)).collect())
-}
-
 /// Name the function of an operator that also assigns.
 ///
 /// Args:
@@ -544,24 +516,6 @@ impl Walk<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Java's rule for property names keeps the last letter of an abbreviation.
-    #[test]
-    fn java_accessors_have_property_names() {
-        assert_eq!(java_property("getTitle", 0).as_deref(), Some("title"));
-        assert_eq!(java_property("getURLPath", 0).as_deref(), Some("urlPath"));
-        assert_eq!(java_property("getURL", 0).as_deref(), Some("url"));
-        assert_eq!(java_property("isOpen", 0).as_deref(), Some("isOpen"));
-        assert_eq!(java_property("setTitle", 1).as_deref(), Some("title"));
-        for (name, count) in [
-            ("getTitle", 1),
-            ("setTitle", 0),
-            ("getting", 0),
-            ("island", 0),
-        ] {
-            assert_eq!(java_property(name, count), None, "{name}");
-        }
-    }
 
     /// Comment signs go, the text's own asterisks and indentation stay.
     #[test]

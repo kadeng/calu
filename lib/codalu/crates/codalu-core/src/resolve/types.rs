@@ -547,6 +547,9 @@ struct Lookup<'a> {
     /// Set to `true` whenever the depth or visit limit cuts off part of the current subtree.
     /// The result alone doesn't always show it: a cut receiver can turn into a plain `"?"`.
     cut: bool,
+    /// Set to `true` when a type variable was replaced by its bound. The type is then only what
+    /// the value has at least.
+    is_bounded: bool,
     /// Optional sink collecting explicit type claims and diagnostic origins.
     evidence: Option<&'a mut Evidence>,
     /// Optional per-file memoization cache shared across queries.
@@ -1491,6 +1494,7 @@ impl<'a> Lookup<'a> {
         let mut at = scope;
         loop {
             if let Some(bound) = f.facts.type_bounds.get(&join(at, ty)) {
+                self.is_bounded |= bound != UNKNOWN;
                 return self.annotation(f, at, bound, depth + 1);
             }
             if at.is_empty() {
@@ -1634,6 +1638,7 @@ impl View {
             active: Vec::new(),
             cycled: false,
             cut: false,
+            is_bounded: false,
             evidence: None,
             cache: None,
         }
@@ -1656,10 +1661,36 @@ impl View {
             active: Vec::new(),
             cycled: false,
             cut: false,
+            is_bounded: false,
             evidence: None,
             cache: None,
         };
         lookup.infer(f, scope, expr, 0)
+    }
+
+    /// Find the types that a compiler gives an expression.
+    ///
+    /// Args:
+    /// - `f`: File containing the expression.
+    /// - `scope`: Local scope where lookup starts.
+    /// - `expr`: The expression.
+    ///
+    /// Returns:
+    /// The candidate types. `None` if one of them is only an upper bound, as for the result of
+    /// `<T extends Shape> T find()`, or if a limit cut the lookup off.
+    pub(super) fn static_types(&self, f: &File, scope: &str, expr: &str) -> Option<Vec<String>> {
+        let mut lookup = Lookup {
+            view: self,
+            remaining: 128,
+            active: Vec::new(),
+            cycled: false,
+            cut: false,
+            is_bounded: false,
+            evidence: None,
+            cache: None,
+        };
+        let types = lookup.infer(f, scope, expr, 0);
+        (!lookup.is_bounded && !lookup.cut).then_some(types)
     }
 
     /// Find types for a use, reusing any earlier answer from this query's cache
@@ -1686,6 +1717,7 @@ impl View {
             active: Vec::new(),
             cycled: false,
             cut: false,
+            is_bounded: false,
             evidence: None,
             cache: Some(cache),
         };
@@ -1714,6 +1746,7 @@ impl View {
             active: Vec::new(),
             cycled: false,
             cut: false,
+            is_bounded: false,
             evidence: None,
             cache: Some(cache),
         };
@@ -1737,6 +1770,7 @@ impl View {
             active: Vec::new(),
             cycled: false,
             cut: false,
+            is_bounded: false,
             evidence: Some(&mut info),
             cache: None,
         };

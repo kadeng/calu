@@ -1,6 +1,6 @@
-//! Name the modules of Kotlin files and connect their packages.
+//! Name the modules of Kotlin and Java files and connect their packages.
 //!
-//! A Kotlin file belongs to the package its header names, wherever it lies. Every file of the
+//! Such a file belongs to the package its header names, wherever it lies. Every file of the
 //! package sees the others' top-level names, and `import a.b.*` opens another package. So a
 //! file's names depend on the headers of all files, and this happens for a whole view.
 
@@ -9,21 +9,25 @@ use codalu_core::resolve::Files;
 use std::collections::{BTreeMap as Map, BTreeSet};
 use std::sync::Arc;
 
-/// Give each Kotlin file its module name.
+/// Give each Kotlin and Java file its module name.
 ///
-/// The name is package and file name (`codalu_kotlin::module`). Several files can have the
+/// The name is package and file name (`codalu_kotlin::module`, `codalu_java::module`). Several files can have the
 /// same one: one `Platform.kt` per target of a multiplatform project, one `Main.kt` per
 /// Gradle module. Each of them gets its directory added, so that none hides the other. A file
 /// at the top has none.
 ///
 /// Args:
-/// - `files`: Files of one project. Only `module` of Kotlin files is changed.
+/// - `files`: Files of one project. Only `module` of Kotlin and Java files is changed.
 pub(super) fn name_modules(files: &mut Files) {
     let mut names: Map<String, Vec<String>> = Map::new();
     for (path, file) in files.iter() {
-        if file.language.is_kotlin() {
+        if file.language.is_jvm() {
             let package = file.facts.scoping.as_ref().map_or("", |s| &s.package);
-            let name = codalu_kotlin::module(path, package);
+            let name = if file.language.is_kotlin() {
+                codalu_kotlin::module(path, package)
+            } else {
+                codalu_java::module(path, package)
+            };
             names.entry(name).or_default().push(path.clone());
         }
     }
@@ -46,7 +50,7 @@ pub(super) fn name_modules(files: &mut Files) {
     }
 }
 
-/// List the qualified names a Kotlin file declares at its top level.
+/// List the qualified names a Kotlin or Java file declares at its top level.
 ///
 /// Args:
 /// - `file`: The file.
@@ -66,7 +70,7 @@ pub(super) fn declared_names(
         .map(|(package, name, _)| codalu_core::join(package, name))
 }
 
-/// Set which packages each Kotlin file sees, and in a multi-project layout which project an
+/// Set which packages each Kotlin or Java file sees, and in a multi-project layout which project an
 /// import means.
 ///
 /// Without projects all files share one set of packages. With them, a file sees its own
@@ -75,7 +79,7 @@ pub(super) fn declared_names(
 ///
 /// Args:
 /// - `projects`: Configured projects, empty without them.
-/// - `files`: Files with their final module names. `namespaces` and `links` of the Kotlin files
+/// - `files`: Files with their final module names. `namespaces` and `links` of these files
 ///   are replaced.
 pub(super) fn link(projects: &Map<String, Project>, files: &mut Files) {
     let mut declared: Map<String, BTreeSet<String>> = Map::new();

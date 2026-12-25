@@ -284,8 +284,8 @@ async def _answer(
     if units is None:
         raise RpcError(
             CODALU_FAILED,
-            f"codalu has no facts for {path}: it reads Python, TypeScript, JavaScript, Rust and "
-            "Kotlin, and only files without a syntax error.",
+            f"codalu has no facts for {path}: it reads Python, TypeScript, JavaScript, Rust, "
+            "Kotlin, Java, C, C++ and CUDA, and only files without a syntax error.",
         )
     name = lookups.unit_around(units, line)
     if name == TOP:

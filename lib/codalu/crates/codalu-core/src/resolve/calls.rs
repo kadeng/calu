@@ -29,7 +29,7 @@ pub(super) enum ParsedArg<'a> {
 ///
 /// Python supports keyword arguments (`name=value`) and `*`/`**` spreads; TypeScript
 /// and JavaScript use `...` spreads and treat `x = 1` as a positional assignment expression;
-/// Kotlin supports `name=value` and `*` spreads; Rust has only positional arguments.
+/// Kotlin supports `name=value` and `*` spreads; Rust and Java have only positional arguments.
 ///
 /// Args:
 /// - `lang`: Source language of the file containing the call site.
@@ -68,9 +68,11 @@ pub(super) fn parse_call_arg(lang: Language, raw: &str) -> ParsedArg<'_> {
                 ParsedArg::Positional(trimmed)
             }
         }
-        Language::Rust | Language::CFamily | Language::Config | Language::Other => {
-            ParsedArg::Positional(trimmed)
-        }
+        Language::Rust
+        | Language::Java
+        | Language::CFamily
+        | Language::Config
+        | Language::Other => ParsedArg::Positional(trimmed),
     }
 }
 

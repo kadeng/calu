@@ -517,7 +517,7 @@ impl Layout {
     ///   directories on disk must be re-checked even if checkout files match),
     /// - any edited file changed its `imports`, `alternatives`, `specifiers`,
     ///   `exports`, `export_all`, `reexports`, `cjs_export`, `submodules`,
-    ///   `value_aliases`, the package of a Kotlin file,
+    ///   `value_aliases`, the package of a Kotlin or Java file,
     ///   `raw_config` (such as `tsconfig.json`), or `ts_config`
     ///   (or, when JS/TS re-exports exist, a JS/TS file's top-level names),
     /// - any edited file changed its `dependencies::import_sites` sequence or
@@ -526,7 +526,7 @@ impl Layout {
     /// - any edited `.rs` file changed its literal `include!` paths, inline
     ///   `mod` declarations, or (when configs reference `crate::*` across
     ///   multiple crates) unit/import names,
-    /// - with several projects, any edited Kotlin file changed its top-level names, or
+    /// - with several projects, any edited Kotlin or Java file changed its top-level names, or
     /// - any edited file in multi-project mode, or any edited configuration
     ///   file when the previous snapshot has a Rust crate root other than `crate`
     ///   (`binary`, `bin.<name>`, or a test), changed its qualified `text_names`.
@@ -615,8 +615,9 @@ impl Layout {
                 || a.value_aliases != b.value_aliases
                 || !same_package(a, b)
                 || !self.projects.is_empty()
-                    && file.language.is_kotlin()
-                    && !super::kotlin::declared_names(file).eq(super::kotlin::declared_names(old))
+                    && file.language.is_jvm()
+                    && !super::packages::declared_names(file)
+                        .eq(super::packages::declared_names(old))
                 || a.raw_config != b.raw_config
                 || a.ts_config != b.ts_config
                 || has_ts_reexports
@@ -841,7 +842,7 @@ impl Layout {
                     Arc::make_mut(file).links.clear();
                 }
             }
-            super::kotlin::name_modules(files);
+            super::packages::name_modules(files);
             return dependencies::python(files, &shared, gaps, pool);
         }
         let mut groups: Map<String, Files> = Map::new();
@@ -899,7 +900,7 @@ impl Layout {
                 options["search_roots"] = V::Array(roots);
             }
             let mut missing = vec![];
-            super::kotlin::name_modules(&mut group);
+            super::packages::name_modules(&mut group);
             dependencies::python(&mut group, &options, &mut missing, pool)?;
             gaps.extend(missing.into_iter().filter(|gap| {
                 let Some(import) = gap["name"].as_str() else {
@@ -927,7 +928,7 @@ impl Layout {
     /// Link Rust crates/modules and, in multi-project mode, bind non-Rust
     /// absolute imports and qualified text literals to their owning project.
     ///
-    /// Always runs [`super::rust::link`] and [`super::kotlin::link`] first (even in
+    /// Always runs [`super::rust::link`] and [`super::packages::link`] first (even in
     /// single-project mode), and then disambiguates `crate::*` references in configuration files when a
     /// project contains more than one Rust crate root (`lib.rs`, `main.rs`,
     /// `bin/*`, or an integration test). A symbol that exactly one crate defines
@@ -936,7 +937,7 @@ impl Layout {
     /// pass adds neither a link nor a gap.
     ///
     /// When `projects` is non-empty, resolves for each file in a language without a linker
-    /// of its own here (every one but Rust and Kotlin) the absolute
+    /// of its own here (every one but Rust, Kotlin and Java) the absolute
     /// imports, fallback alternatives, and [`text_names`] that are not already
     /// linked by an earlier pass (such as TypeScript `link_modules`): local
     /// project modules win over `depends_on` projects, a unique `depends_on`
@@ -953,7 +954,7 @@ impl Layout {
     ///   configuration files, and ambiguous multi-project import gaps.
     pub(super) fn link(&self, checkout: &Path, files: &mut Files, gaps: &mut Vec<V>) {
         super::rust::link(checkout, &self.projects, files, gaps);
-        super::kotlin::link(&self.projects, files);
+        super::packages::link(&self.projects, files);
         // Index Rust crate roots and defined/imported symbols per (project, crate_root)
         // so config references like `crate::entry` can bind cleanly when `lib.rs` and
         // `main.rs` / `bin/*` coexist in the same project.

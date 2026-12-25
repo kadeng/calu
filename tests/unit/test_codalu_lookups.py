@@ -2,7 +2,7 @@
 
 The tests with the real program read the scenario
 `test-scenarios/codalu/users_in_other_languages`: a function in Rust and one in TypeScript,
-each with users in its own language, and a Java file, which codalu does not read. They
+each with users in its own language, and a Scala file, which codalu does not read. They
 are skipped when the program was not built.
 """
 
@@ -180,7 +180,7 @@ async def test_what_a_unit_uses_comes_with_the_contracts(shop: ViewLedger) -> No
 async def test_the_unit_around_a_place_comes_from_codalus_outline(ledger: ViewLedger) -> None:
     """In Rust a method of an `impl` block is named after its type. In TypeScript an arrow
     function inside a method is a unit of its own, and a setter has the suffix "#2". A
-    line outside every unit is the top level. For the Java file codalu has no facts, so
+    line outside every unit is the top level. For the Scala file codalu has no facts, so
     its place is not known."""
     present = await ledger.present()
     places = [
@@ -191,7 +191,7 @@ async def test_the_unit_around_a_place_comes_from_codalus_outline(ledger: ViewLe
         ("web/client.ts", 10),
         ("web/client.ts", 11),
         ("web/client.ts", 19),
-        ("app/Main.java", 5),
+        ("app/Main.scala", 5),
     ]
     assert await lookups.units_around(ledger, present, places) == [
         "",

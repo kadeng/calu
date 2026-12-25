@@ -11,45 +11,11 @@ Kotlin compiler's own resolution when they were written.
 
 from collections import Counter
 
-from scenario import BINARY, Scenario, Worker, load_scenario
+from jvm import JvmScenario
+from scenario import BINARY, Worker, load_scenario
 
 
-class KotlinScenario(Scenario):
-    """Helpers that write the uses of a unit in a short form."""
-
-    def uses(self, review, target, answer, **conditions):
-        """List the owners of a target's uses with one answer.
-
-        Args:
-            review: The review returned by ``compare``.
-            target: Fully qualified unit name.
-            answer: The wanted answer.
-            conditions: Further fields of a site that must match, such as ``kind``.
-
-        Returns:
-            Sorted owner names without package and file. An owner with several uses comes
-            once for each.
-        """
-        sites = review.sites(target, answer=answer, **conditions)
-        return sorted(s["owner"].split("Kt.")[-1] for s in sites)
-
-    def assert_uses(self, review, target, **expected):
-        """Check every use of a target, in both versions.
-
-        Args:
-            review: The review returned by ``compare``.
-            target: Fully qualified unit name.
-            expected: Per answer the owners as ``uses`` lists them, separated by spaces.
-                An answer that is not given must have no use.
-        """
-        for old in (False, True):
-            for answer in ("reaches", "covered", "unknown", "ruled_out"):
-                owners = expected.get(answer, "").split()
-                with self.subTest(target=target, answer=answer, old=old):
-                    self.assertEqual(self.uses(review, target, answer, old=old), sorted(owners))
-
-
-class Names(KotlinScenario):
+class Names(JvmScenario):
     """Look up a name through scopes, packages and imports."""
 
     def test_packages(self):
@@ -222,19 +188,19 @@ class Names(KotlinScenario):
             {"StoreKt.make": "reaches", "named.make": "unknown"},
         )
 
-    def test_beside_java(self):
-        """A Java file can call the function, and Codalu does not read it.
+    def test_beside_groovy(self):
+        """A Groovy file can call the function, and Codalu does not read it.
 
         So it is a coverage gap, and a client searches it in its own way. In a project without
         Kotlin code the same file is none, also when the Kotlin file goes away in an overlay.
         """
-        java = "app/Main.java"
-        review = self.compare_scenario("kotlin/beside_java", ["shop.StoreKt.save"], gaps=[java])
+        groovy = "app/Main.groovy"
+        review = self.compare_scenario("kotlin/beside_groovy", ["shop.StoreKt.save"], gaps=[groovy])
         self.assert_uses(review, "shop.StoreKt.save", reaches="both both")
         root = str(self.root)
         with Worker(BINARY) as worker:
             view = worker.call("open", root=root)
-            self.assertEqual([gap["path"] for gap in view["coverage_gaps"]], [java])
+            self.assertEqual([gap["path"] for gap in view["coverage_gaps"]], [groovy])
             without = worker.call("view", base=view["view"], files={"app/Store.kt": None})
             self.assertEqual(without["coverage_gaps"], [])
             text = (self.root / "app/Store.kt").read_text()
@@ -242,7 +208,7 @@ class Names(KotlinScenario):
             self.assertEqual(again["coverage_gaps"], view["coverage_gaps"])
 
 
-class Members(KotlinScenario):
+class Members(JvmScenario):
     """Decide a member by the type it is used on."""
 
     def test_dispatch(self):
@@ -424,7 +390,7 @@ class Members(KotlinScenario):
         self.assert_uses(review, setter, reaches="changed")
 
 
-class Calls(KotlinScenario):
+class Calls(JvmScenario):
     """Follow constructors, operators, references and function literals."""
 
     def test_constructors(self):
@@ -521,7 +487,7 @@ class Calls(KotlinScenario):
         self.assert_uses(review, leaf, reaches=leaves, unknown="unread", ruled_out=nodes)
 
 
-class LookAlikes(KotlinScenario):
+class LookAlikes(JvmScenario):
     """Names that an easy reading takes for something else. Each case was once wrong."""
 
     def look(self, *targets):
@@ -633,7 +599,7 @@ class LookAlikes(KotlinScenario):
         self.assert_uses(review, "look.LiteralsKt.update", reaches="project", ruled_out="library")
 
 
-class Edits(KotlinScenario):
+class Edits(JvmScenario):
     """Compare an incremental view with a fresh one after an edit of one thing."""
 
     BASE = load_scenario("kotlin/edits")
@@ -718,7 +684,7 @@ class Edits(KotlinScenario):
     def test_open_class(self):
         """A class that was not read may derive from an open class.
 
-        It can be a Java class of the project.
+        It can be a Scala class of the project.
 
         It cannot derive from a final one.
         """
@@ -752,7 +718,7 @@ class Edits(KotlinScenario):
         self.assertEqual(word["owner"], "lib.SameNameKt")
 
 
-class Texts(KotlinScenario):
+class Texts(JvmScenario):
     """Read files as editors and other systems write them."""
 
     def test_line_ends_and_marks(self):

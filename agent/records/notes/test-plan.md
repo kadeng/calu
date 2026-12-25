@@ -3820,3 +3820,41 @@ runs it through the base class. `clangd` guesses a definition by the spelling wh
 A hundred files open at once took 10 GB in ThunderKittens, so `clangd` gets as many files at a time as there are processors, 24 at most.
 
 Not tried: a live session, a project with a `compile_commands.json`, an installed CUDA SDK, an older `clangd`, and arm64.
+
+## BU. Java (2026-12-25, requirement 143, D376 and D377, branch `feature/java`)
+
+**Against the compiler.** A small program had `javac` (JDK 25) write down which declaration each call, constructor and method reference means, and which
+method overrides which. codalu's answers for all methods and constructors of six projects were compared with that:
+
+| Project | Uses that the compiler sees | Missed or ruled out | Left open | Listed too many (of all places that are no use) |
+|---|---|---|---|---|
+| gson | 5,712 | 0 | 440 | 241 of 6,682 |
+| jsoup | 8,037 | 0 | 436 | 150 of 25,337 |
+| commons-lang | 6,283 | 0 | 2,242 | 2,213 of 146,862 |
+| junit4 | 2,759 | 0 | 478 | 134 of 9,062 |
+| guice | 6,290 | 0 | 1,144 | 287 of 34,409 |
+| javapoet | 974 | 0 | 45 | 124 of 7,024 |
+
+"Left open" goes to the model. "Listed too many" are overloads whose arguments codalu does not know for certain. One more place differed in junit4: a call on a value whose type is a type variable, where codalu
+was right and the comparison too coarse. `equals`, `hashCode` and `toString` were left out, because codalu lists them as conventions.
+
+The comparison found these mistakes, all fixed: `super.save(x).run()` was not recorded; a call to `super` looked only at the nearest class with the
+name; arrays, `Object` and `Class` were looked up by names that a project can use for classes of its own; `0.5f` was taken for a `double`; an annotation
+type is an `Annotation`; legal class hierarchies were reported as inconsistent. Two of them showed only when all units were compared and not 1,500.
+
+**With a real model** (Haiku), 12 random methods each, one run, the time the agent waits:
+
+| | Word search as before | codalu |
+|---|---|---|
+| gson | 227 s, 2.66 million tokens, 66 units to judge again | 10 s, 85,000, 541 |
+| commons-lang | 225 s, 2.86 million, 111 | 45 s, 607,000, 43 |
+
+541 is right: 294 of them call `new GsonBuilder()`, of which the word search found none.
+
+**Other languages.** The answers for Python, TypeScript and Rust are the same as before on Calu's own code. Those for Kotlin changed in 43 of the places compared on three projects.
+Each is now decided where it was open before, or has a better reason. Two causes were older mistakes: the name of a class inside a function was cut off at `<local@`, in every
+language, and a class of the Java or Kotlin library counted as a possible subclass of a project class.
+
+**D377** was found because the comparison script asked for `value#6` and got nothing. `test_the_changed_one_of_several_overloads_is_looked_up` covers both places.
+
+Not tried: a live session on a Java project, Lombok, Java 25's new syntax beyond the gap it gives, and a project with several modules set up as codalu projects.

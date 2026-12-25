@@ -16,6 +16,7 @@
 use super::{
     File, Files, Map, Obligations, Set, Unit, View, Witness, bare, calls, join, last, parent,
 };
+use crate::jvm::property_accessors;
 use crate::{CallShape, Language};
 use std::sync::Arc;
 
@@ -216,12 +217,13 @@ fn same_operation(a: &Unit, b: &Unit) -> bool {
 /// - `b`: The other one, with as many parameters.
 ///
 /// Returns:
-/// True if each pair of parameters names the same type, packages and type arguments aside.
+/// True if each pair of parameters names the same type or an array of it, packages and type
+/// arguments aside.
 fn same_parameters(a: &Unit, b: &Unit) -> bool {
-    a.params
-        .iter()
-        .zip(&b.params)
-        .all(|((_, x), (_, y))| last(bare(x)) == last(bare(y)))
+    a.params.iter().zip(&b.params).all(|((_, x), (_, y))| {
+        let arrays = |ty: &str| ty.matches("[]").count();
+        last(bare(x)) == last(bare(y)) && arrays(x) == arrays(y)
+    })
 }
 
 impl View {
@@ -297,6 +299,10 @@ impl View {
                 self.unit(id).is_some_and(|u| same_operation(u, wanted))
                     && self.corresponds(id, target)
             });
+            let is_exact = |id: &String| self.unit(id).is_some_and(|u| same_parameters(u, wanted));
+            if declared.iter().any(is_exact) {
+                own.retain(is_exact);
+            }
             if own.iter().any(|id| id == target) {
                 own = vec![target.to_owned()];
             } else if own.len() > 1 {
@@ -333,6 +339,19 @@ impl View {
         declared
     }
 
+    /// Check whether two members are declared alike, so that one takes the place of the other.
+    ///
+    /// Args:
+    /// - `a`: Qualified ID of one member.
+    /// - `b`: ID of the other one, with the same name.
+    ///
+    /// Returns:
+    /// True if they are the same kind of member and their parameters have the same types.
+    pub(super) fn is_same_member(&self, a: &str, b: &str) -> bool {
+        matches!((self.unit(a), self.unit(b)), (Some(a), Some(b))
+            if same_operation(a, b) && same_parameters(a, b))
+    }
+
     /// Check whether two members with the same number of parameters are no two overloads.
     ///
     /// Args:
@@ -340,14 +359,21 @@ impl View {
     /// - `target`: Another one of the same name.
     ///
     /// Returns:
-    /// False if one is in a base class of the other's class and the other does not say that
-    /// it overrides something, or if it overrides another overload, by its parameter types.
+    /// False if no class can override one of them, if one is in a base class of the other's
+    /// class and the other does not say that it overrides something, or if it overrides another
+    /// overload, by its parameter types.
     fn corresponds(&self, id: &str, target: &str) -> bool {
         let (home, other) = (parent(id), parent(target));
         let (Some(a), Some(b)) = (self.unit(id), self.unit(target)) else {
             return false;
         };
-        if home == other || same_parameters(a, b) {
+        if home == other {
+            return true;
+        }
+        if a.declared.is_fixed || b.declared.is_fixed {
+            return false;
+        }
+        if same_parameters(a, b) {
             return true;
         }
         let below = |lower: &str, upper: &str| self.ancestors(lower).iter().any(|c| c == upper);
@@ -366,6 +392,28 @@ impl View {
                     self.unit(sibling)
                         .is_some_and(|u| same_operation(u, lower) && same_parameters(u, lower))
                 })
+    }
+
+    /// Find a member that takes a call before `target` and that no other class overrides.
+    ///
+    /// Args:
+    /// - `class`: Qualified ID of the class that the call names or whose object it is on.
+    /// - `target`: ID of a member of another class with the same name.
+    ///
+    /// Returns:
+    /// The member with the same parameters in `class` or in a base class that comes before the
+    /// one of `target`, or `None`.
+    pub(super) fn fixed_before(&self, class: &str, target: &str) -> Option<String> {
+        let wanted = self.unit(target)?;
+        self.ancestors(class)
+            .iter()
+            .take_while(|owner| *owner != parent(target))
+            .flat_map(|owner| self.variants(&join(owner, last(target))))
+            .find(|id| {
+                self.unit(id).is_some_and(|u| {
+                    u.declared.is_fixed && same_operation(u, wanted) && same_parameters(u, wanted)
+                })
+            })
     }
 
     /// Find the object whose members the name of a class gives access to.
@@ -484,7 +532,15 @@ impl View {
                 return self.behind_alias(&join(&found, rest));
             }
         }
-        self.behind_alias(&self.expand(n))
+        let package = f
+            .facts
+            .scoping
+            .as_ref()
+            .and_then(|s| (s.implicit_package)(first));
+        match package.filter(|_| !self.aliases.contains_key(n) && !self.defs.contains_key(n)) {
+            Some(package) => join(package, n),
+            None => self.behind_alias(&self.expand(n)),
+        }
     }
 
     /// Look up a type alias that is a unit of its own.
@@ -529,10 +585,12 @@ impl View {
     }
 
     /// Register under which other names code uses a unit: an import can rename one of several
-    /// overloads, a type alias stands for a class, a class's name for its companion object, and
-    /// the compiler writes members from a constructor.
+    /// overloads, a type alias stands for a class, a class's name for its companion object, the
+    /// compiler writes members from a constructor, and Java calls the accessors of a Kotlin
+    /// property.
     pub(super) fn index_scoped_spellings(&mut self) {
         let mut found: Vec<(String, String)> = vec![];
+        let has_java = self.files.values().any(|f| f.language == Language::Java);
         for file in self.files.values() {
             let Some(scoping) = &file.facts.scoping else {
                 continue;
@@ -550,6 +608,12 @@ impl View {
             for unit in file.facts.units.iter().filter(|u| u.kind == "alias") {
                 let id = join(&file.module, &unit.name);
                 found.push((self.behind_alias(&id), last(&unit.name).to_owned()));
+            }
+            let properties = file.facts.units.iter();
+            for unit in properties.filter(|u| has_java && matches!(u.kind, "get" | "set")) {
+                let id = join(&file.module, &unit.name);
+                let names = property_accessors(last(&unit.name));
+                found.extend(names.map(|name| (id.clone(), name)));
             }
             for (class, companion) in &scoping.companions {
                 found.push((join(&file.module, companion), last(class).to_owned()));
@@ -595,6 +659,29 @@ impl View {
                             && (home == class || !self.ancestors(home).contains(owner))
                         {
                             obs.entry((member, declaration.clone()))
+                                .or_default()
+                                .push(Witness::Inheritance(class.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Record which generated member owes which declaration its contract: the accessor that a
+    /// record header makes can implement a method of an interface. The constructor stands for it.
+    ///
+    /// Args:
+    /// - `obs`: Obligation table to extend, with [`Witness::Inheritance`] entries.
+    pub(super) fn collect_generated_overrides(&self, obs: &mut Obligations) {
+        for file in self.files.values() {
+            let generated = file.facts.scoping.iter().flat_map(|s| &s.generated);
+            for (member, source) in generated {
+                let class = join(&file.module, parent(member));
+                for owner in self.ancestors(&class).iter().skip(1) {
+                    for id in self.variants(&join(owner, last(member))) {
+                        if self.unit(&id).is_some_and(|u| u.params.is_empty()) {
+                            obs.entry((join(&file.module, source), id))
                                 .or_default()
                                 .push(Witness::Inheritance(class.clone()));
                         }

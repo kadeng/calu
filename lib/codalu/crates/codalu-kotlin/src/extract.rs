@@ -7,6 +7,7 @@ mod text;
 
 use crate::library;
 use crate::syntax::{Kind, Node, Tree, with_tree};
+use codalu_core::jvm::accessor_property;
 use codalu_core::{
     Access, CallShape, Facts, FunctionLiteral, LocalKind, Scope, Scoping, SiteKind, Unit, join,
 };
@@ -38,7 +39,11 @@ pub fn extract(text: &str, script: bool) -> Facts {
             literals: BTreeMap::new(),
             library: library::call,
             library_property: library::property,
+            function_type: |_| None,
+            implicit_package: |_| None,
+            supertypes: |_| None,
             is_final: library::is_final,
+            separate_names: false,
         };
         if let Some(problem) = problem {
             let line = text[..problem.offset as usize].matches('\n').count() + 1;
@@ -619,7 +624,7 @@ impl<'t> Walk<'t> {
             unit.convention = text::convention(&name, count);
         }
         if overrides {
-            unit.declared.property = text::java_property(&name, count);
+            unit.declared.property = accessor_property(&name, count);
         }
         self.annotations(node, index);
         self.within(Scope::Unit(index as u32), index, |walk| {
@@ -1327,6 +1332,7 @@ impl<'t> Walk<'t> {
                     callee: callee.into(),
                     args,
                     expected: expected.into(),
+                    parameters: 1,
                     result: "?".into(),
                 },
             );
@@ -1343,6 +1349,9 @@ impl<'t> Walk<'t> {
                 .flat_map(|list| walk.t.children(list))
                 .filter(|&p| walk.t.kind(p) == Kind::VALUE_PARAMETER)
                 .collect();
+            if let Some(literal) = walk.scoping.literals.get_mut(&own) {
+                literal.parameters = parameters.len().max(1);
+            }
             for (i, p) in parameters.into_iter().enumerate() {
                 walk.pattern(p, &own, &format!("#{i}"));
             }

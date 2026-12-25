@@ -19,6 +19,7 @@ use compact_str::CompactString;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use thin_vec::ThinVec;
+pub mod jvm;
 pub mod resolve;
 
 /// Source language of an indexed file, used by [`resolve::View`] to apply language-specific
@@ -35,6 +36,8 @@ pub enum Language {
     Rust,
     /// Kotlin source or script (`.kt`, `.kts`).
     Kotlin,
+    /// Java source (`.java`).
+    Java,
     /// C, C++ or CUDA source or header. The three call each other and share headers.
     CFamily,
     /// Structured configuration file (YAML, JSON, TOML, XML, `.ini`, `.cfg`, etc.).
@@ -71,6 +74,8 @@ impl Language {
             Self::Rust
         } else if path.ends_with(".kt") || path.ends_with(".kts") {
             Self::Kotlin
+        } else if path.ends_with(".java") {
+            Self::Java
         } else if path.rsplit_once('.').is_some_and(|(_, ending)| {
             matches!(
                 ending,
@@ -109,8 +114,8 @@ impl Language {
     /// - `other`: The language of the other file.
     ///
     /// Returns:
-    /// `Some(true)` for the same language, and for TypeScript with JavaScript, which share
-    /// one runtime. `Some(false)` for two different programming languages. `None` when one
+    /// `Some(true)` for the same language, and for TypeScript with JavaScript and Kotlin with
+    /// Java, which share one runtime. `Some(false)` for two different programming languages. `None` when one
     /// of the two is no programming language Codalu reads ([`Language::Config`],
     /// [`Language::Other`]): such a file names code by text and belongs to no runtime.
     pub fn same_runtime(self, other: Self) -> Option<bool> {
@@ -118,7 +123,9 @@ impl Language {
         {
             return None;
         }
-        Some(self == other || (self.is_js_ts() && other.is_js_ts()))
+        Some(
+            self == other || self.is_js_ts() && other.is_js_ts() || self.is_jvm() && other.is_jvm(),
+        )
     }
 
     /// Check whether this file is Python source or a `.pyi` type stub.
@@ -145,16 +152,26 @@ impl Language {
         self == Self::Kotlin
     }
 
+    /// Check whether this file is Kotlin or Java source.
+    ///
+    /// Returns:
+    /// `true` for [`Language::Kotlin`] and [`Language::Java`], which see each other's
+    /// declarations by package and name.
+    pub fn is_jvm(self) -> bool {
+        matches!(self, Self::Kotlin | Self::Java)
+    }
+
     /// Check whether a type of this language belongs to a contract only if it names it.
     ///
     /// A Python class or a TypeScript object can satisfy a protocol it has never heard of,
-    /// because it has the right members. A Rust type implements a trait and a Kotlin class an
-    /// interface only where the source says so.
+    /// because it has the right members. A Rust type implements a trait and a Kotlin or Java
+    /// class an interface only where the source says so.
     ///
     /// Returns:
-    /// `true` for [`Language::Rust`], [`Language::Kotlin`] and [`Language::CFamily`].
+    /// `true` for [`Language::Rust`], [`Language::Kotlin`], [`Language::Java`] and
+    /// [`Language::CFamily`].
     pub fn is_nominal(self) -> bool {
-        self.is_rust() || self.is_kotlin() || self.is_c_family()
+        self.is_rust() || self.is_jvm() || self.is_c_family()
     }
 
     /// Check whether this file is C, C++ or CUDA source.
@@ -712,7 +729,8 @@ pub struct Declared {
     pub is_object: bool,
     /// True for an entry of an enum. For the compiler its value has the enum's type.
     pub is_entry: bool,
-    /// True for an interface. What is declared in it without an instance is not inherited.
+    /// True for an interface whose nested classes are not inherited by those that implement it.
+    /// That is so in Kotlin, and not in Java.
     pub is_interface: bool,
     /// True for a declaration that another one of the same qualified name implements, in a
     /// file for another platform (`expect`).
@@ -723,8 +741,11 @@ pub struct Declared {
     pub open: bool,
     /// True for a top-level declaration that only its own file can use.
     pub file_private: bool,
-    /// Name under which code reads or writes this method like a property: `title` for a
-    /// `getTitle()` that overrides a method of a Java class.
+    /// True for a member that no subclass overrides, although it can have one of the same name:
+    /// a Java method that is `private` or `static`.
+    pub is_fixed: bool,
+    /// Name under which Kotlin code reads or writes this method like a property: `title` for
+    /// the `getTitle()` of a Java class.
     pub property: Option<String>,
     /// True if calling an instance like a function runs this method.
     pub runs_on_call: bool,
@@ -765,6 +786,8 @@ pub struct FunctionLiteral {
     /// Declared type of the variable or parameter that a literal without a call is given to,
     /// as written; empty without one.
     pub expected: String,
+    /// Number of its parameters; 1 for the one that Kotlin calls `it`.
+    pub parameters: usize,
     /// Deferred expression that the literal returns, in its own scope.
     pub result: String,
 }
@@ -797,8 +820,21 @@ pub struct Scoping {
     /// Looks up the type of a property of the standard library, with the words of
     /// [`LibraryCall`].
     pub library_property: fn(&str) -> Option<&'static str>,
+    /// Looks up a library interface whose only method a function literal can be, by its bare
+    /// name. Gives the function type, in which `$0` is the interface's first type argument.
+    pub function_type: fn(&str) -> Option<&'static str>,
+    /// Looks up the package of a library type that every file sees without an import.
+    pub implicit_package: fn(&str) -> Option<&'static str>,
+    /// Lists the bare names of everything that a library type derives from. `None` for a type
+    /// that is not known. The top type is left out.
+    pub supertypes: fn(&str) -> Option<&'static [&'static str]>,
     /// Says whether a library type is one that no class can derive from, such as a number.
     pub is_final: fn(&str) -> bool,
+    /// True if functions and variables have separate names, as in Java: `save()` never calls a
+    /// variable, and it means the nearest function of that name whatever its arguments are. A
+    /// function literal then has no `this` of its own. In Kotlin a variable can be called, and
+    /// a call whose arguments don't fit goes on outwards.
+    pub separate_names: bool,
 }
 
 impl Scoping {

@@ -17,7 +17,10 @@
 //! an open class.
 
 use super::{ImpactPlan, SiteKind, View, bare, join, last, matches_target, parent, rank};
-use crate::resolve::types::scoping::{Found, is_final, is_unknown, is_unnamed_library};
+use crate::jvm::{is_platform_type, is_top_type};
+use crate::resolve::types::scoping::{
+    Found, has_separate_names, is_final, is_unknown, is_unnamed_library,
+};
 use crate::resolve::{File, Site, scoping, types};
 use crate::{Access, Unit};
 
@@ -82,12 +85,15 @@ impl View {
             s.kind,
             SiteKind::Call | SiteKind::Decorate | SiteKind::Implicit
         );
+        // Kotlin code uses the accessors of a Java class like properties. Java code does not.
         let is_property = unit.declared.property.as_deref() == Some(name)
+            && !has_separate_names(f)
             && !calls
             && s.kind != SiteKind::Reference;
         let named = name == plan.member
             || is_property
             || plan.ctor && (s.access == Access::New || plan.names.contains(name))
+            || unit.kind == "class" && s.access == Access::New
             || self.spellings.get(target).is_some_and(|a| a.contains(name));
         if named && !self.is_scoped(target) && plan.present {
             return Some((kind, self.same_name_elsewhere(f, s, cache)));
@@ -103,10 +109,19 @@ impl View {
         if !named || unit.declared.runs_on_call && name != plan.member {
             return self.selected_or_invoked(plan, f, s, &found, cache);
         }
+        if s.access == Access::New && !plan.ctor && found.units.iter().all(|(id, _)| id != target) {
+            // `super(1)` in another class.
+            return None;
+        }
         if !plan.present {
             return Some((kind, self.use_of_absent(plan, &found)));
         }
-        let args = || s.args.iter().map(|a| a.as_str());
+        // Java passes the object that a Kotlin function extends as the first argument.
+        let is_bridged = unit.declared.receiver.is_some() && has_separate_names(f);
+        let args = || {
+            let args = s.args.iter().map(|a| a.as_str());
+            args.skip(usize::from(is_bridged))
+        };
         if plan.ctor {
             if s.access == Access::New && !found.units.iter().any(|(id, _)| id == plan.class) {
                 // `super(1)` in another class.
@@ -123,6 +138,15 @@ impl View {
                 && !scoping::fits(f.language, takes.as_ref(), args())
             {
                 ("ruled_out", "the arguments fit another constructor".into())
+            } else if answer.0 != "ruled_out"
+                && calls
+                && !self.is_generated(target, name)
+                && self.has_other_arguments(f, s, target, &[])
+            {
+                (
+                    "ruled_out",
+                    "the arguments' types fit another constructor".into(),
+                )
             } else {
                 answer
             };
@@ -145,11 +169,45 @@ impl View {
         } else {
             kind
         };
-        let answer = if unit.declared.receiver.is_some() {
+        let mut answer = if unit.declared.receiver.is_some() && !is_bridged {
             self.extension_use(plan, f, s, name, &found)
         } else {
             self.plain_use(plan, name, is_property, &found)
         };
+        let target_language = self.files[&self.defs[target].0].language;
+        if calls && !is_bridged && matches!(answer.0, "reaches" | "covered" | "unknown") {
+            let mut on: Vec<String> = found.receivers.iter().map(|(ty, _)| ty.clone()).collect();
+            on.extend(
+                found
+                    .units
+                    .iter()
+                    .filter(|(id, _)| last(id) == plan.member)
+                    .map(|(id, _)| parent(id).to_owned()),
+            );
+            on.retain(|ty| {
+                !self
+                    .declarations_on(target, std::slice::from_ref(ty))
+                    .is_empty()
+                    || is_unknown(ty)
+                    || !self.bases.contains_key(bare(ty))
+            });
+            if !on.is_empty() && self.has_other_arguments(f, s, target, &on) {
+                answer = (
+                    "ruled_out",
+                    "the arguments' types fit another overload".into(),
+                );
+            }
+        }
+        let leads_nowhere = !found.local
+            && found.units.is_empty()
+            && found.receivers.iter().all(|r| is_unknown(&r.0));
+        if answer.0 == "ruled_out" && f.language != target_language && leads_nowhere {
+            // `@JvmName` and compiler plugins give Java other ways to a Kotlin function.
+            answer = (
+                "unknown",
+                format!("cannot establish destination of {}", s.expr),
+            );
+        }
         Some((kind, answer))
     }
 
@@ -379,7 +437,15 @@ impl View {
             if !self.is_generated(plan.target, name) {
                 continue;
             }
-            if ty == plan.class && self.members(ty, name).is_empty() {
+            let declared = self.members(ty, name);
+            let has_body = |id: &String| self.unit(id).is_some_and(|u| !u.declared.is_abstract);
+            let below = self.providers.get(ty).into_iter().flatten();
+            if let Some(declaration) = declared.first()
+                && ty != plan.class
+                && below.into_iter().any(|c| c == plan.class)
+            {
+                best = stronger(best, ("covered", declaration.clone()));
+            } else if ty == plan.class && !declared.iter().any(has_body) {
                 best = stronger(
                     best,
                     ("reaches", format!("{name} is made from the constructor")),
@@ -638,6 +704,16 @@ impl View {
             return ("unknown", "receiver lookup budget exhausted".into());
         }
         let below = || self.providers.get(class).into_iter().flatten();
+        let is_fixed = self.unit(target).is_some_and(|u| u.declared.is_fixed);
+        if is_fixed
+            && self.bases.contains_key(bare(ty))
+            && !self.ancestors(bare(ty)).iter().any(|c| c == class)
+        {
+            return (
+                "ruled_out",
+                format!("only {class} itself has this {member}"),
+            );
+        }
         if is_unnamed_library(ty) {
             // Only a class with a base in the library can be an object the library made known.
             return if below().any(|c| self.has_unread_base(c)) {
@@ -655,6 +731,9 @@ impl View {
         }
         if !self.bases.contains_key(base) {
             return self.member_of_library_type(f, base, target);
+        }
+        if let Some(id) = self.fixed_before(base, target) {
+            return ("ruled_out", format!("different member {id}"));
         }
         let own = self.run_by(base, target);
         if own.iter().any(|id| id == target) {
@@ -725,13 +804,36 @@ impl View {
         if same_name {
             return ("unknown", format!("{ty} may be {class}"));
         }
-        if below().any(|c| self.has_unread_base(c)) || last(ty) == "Any" {
+        let is_fixed = self.unit(target).is_some_and(|u| u.declared.is_fixed);
+        if !is_fixed && below().any(|c| self.may_be(f, c, ty)) || is_top_type(ty) {
             return ("unknown", format!("{class} may be a {ty}"));
         }
-        if self.may_have_unread_subclass(class) {
+        if self.may_have_unread_subclass(class) && !is_platform_type(ty) {
             return ("unknown", format!("{ty} may derive from {class}"));
         }
         ("ruled_out", format!("{class} is no {ty}"))
+    }
+
+    /// Check whether an object of an indexed class can be one of a library type.
+    ///
+    /// Args:
+    /// - `f`: File whose language the class is written in.
+    /// - `class`: Qualified class ID.
+    /// - `ty`: Resolved name of the library type.
+    ///
+    /// Returns:
+    /// True if a base class without an indexed declaration is the type or can derive from it.
+    fn may_be(&self, f: &File, class: &str, ty: &str) -> bool {
+        let known = f.facts.scoping.as_ref().map(|scoping| scoping.supertypes);
+        self.ancestors(class)
+            .iter()
+            .filter(|base| !self.bases.contains_key(*base) && !is_top_type(base))
+            .any(
+                |base| match known.and_then(|known| known(last(bare(base)))) {
+                    Some(above) => last(bare(base)) == last(ty) || above.contains(&last(ty)),
+                    None => true,
+                },
+            )
     }
 
     /// Check whether a class has a base class without an indexed declaration.
@@ -744,7 +846,7 @@ impl View {
     fn has_unread_base(&self, class: &str) -> bool {
         self.ancestors(class)
             .iter()
-            .any(|base| !self.bases.contains_key(base) && base != "Any")
+            .any(|base| !self.bases.contains_key(base) && !is_top_type(base))
     }
 
     /// Check whether code outside the indexed files may derive from a class.

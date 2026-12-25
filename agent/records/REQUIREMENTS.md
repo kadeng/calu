@@ -1526,6 +1526,8 @@ broken down or extended. Derived requirements and design decisions belong in
     preprocessor and templating. Try it on some smaller C, C++ and CUDA repos (maybe Thunderkittens
     library). Do this in a separate branch."
 
+143. Java (stated 2026-12-25, after C, C++ and CUDA were merged): "Now Java"
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

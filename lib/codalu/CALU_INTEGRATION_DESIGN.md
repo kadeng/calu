@@ -109,7 +109,7 @@ matched the server's `references` on 400 sampled units with nothing missing.
 ## 2. What Codalu brings
 
 Codalu is a Rust worker (`codalu serve`, JSON-RPC over stdio) that parses Python,
-TypeScript/JavaScript, Rust, Kotlin, C, C++ and CUDA itself, plus YAML/JSON/XML config references such as Hydra
+TypeScript/JavaScript, Rust, Kotlin, Java, C, C++ and CUDA itself, plus YAML/JSON/XML config references such as Hydra
 `_target_`. It needs no language server and no model. Three properties matter for Calu.
 
 **Four answers per site, with a reason.** For a changed unit it lists every place that
@@ -323,7 +323,7 @@ index; its client stays as the type oracle's transport.
 
 ### 4.4 A regression we accept, and its limit
 
-For languages Codalu doesn't parse yet (Kotlin, Java, C#, C and C++, Go), removing the
+For languages Codalu doesn't parse yet (C#, Go, Swift), removing the
 language-server stage means hits go from "confirmed or dismissed by a server" back to "word
 search plus judge", and files in those languages are judged whole because no outline
 exists. That's slower and noisier, never less safe: the search over-reports. The fix is a

@@ -1,0 +1,13 @@
+[package]
+name = "codalu-java"
+description = "Java definitions and uses for codalu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+codalu-core.workspace = true
+tree-sitter = "=0.27.3"
+tree-sitter-java = "=0.23.5"

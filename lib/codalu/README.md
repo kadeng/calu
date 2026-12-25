@@ -1,7 +1,7 @@
 # Fast code lookups for Calu
 
 Codalu is a standalone, language-extensible indexing core for codebases in
-general. It currently supports Python, TypeScript, JavaScript, Rust, Kotlin, and C, C++ and CUDA,
+general. It currently supports Python, TypeScript, JavaScript, Rust, Kotlin, Java, and C, C++ and CUDA,
 along with cross-language bindings (such as PyO3) and configuration files (YAML,
 JSON, and XML — including Hydra `_target_` references) that can refer to
 functions, classes, or methods in the codebase and therefore must be taken into
@@ -259,6 +259,7 @@ cross-language bindings, and config scanners cover:
 | Python and `.pyi` stubs | Imports, re-exports, decorators and functions passed as values. For `sorted(items, key=score)`, Codalu finds the code that chose `score`. |
 | TypeScript and JavaScript, including TSX and JSX | Relative imports, `tsconfig.json` `paths`/`baseUrl`, barrel exports, interfaces, structural `type` aliases, property signatures, accessors, and inline `// codalu: implements` annotations. A class can supply an interface without an `implements` clause. |
 | C, C++ and CUDA | Every whole word outside comments and strings, prototypes and definitions as one function, and `clangd` for what a name means. See [below](#c-c-and-cuda). |
+| Java | Packages, imports and static imports, inheritance, constructors, records, enums, lambdas and streams, overloads by argument types, and calls between Java and Kotlin. See [below](#java). |
 | Kotlin and `.kts` scripts | Packages and imports, implicit receivers, extension functions, properties with accessors, operators, delegation, and calls through interfaces. See [below](#kotlin-packages-receivers-and-overloads). |
 | Rust | Grouped and renamed imports, explicit and reference/smart-pointer/blanket trait implementations, multi-trait UFCS (`<X as Trait>::method`), and calls through trait objects. A call inside `assert!(save())` stays `unknown` because Codalu doesn't expand macros. |
 
@@ -371,9 +372,9 @@ blocks are units named `constructor`, and a setter is `count#2` beside its gette
 Codalu doesn't run Gradle or the Kotlin compiler, and it doesn't read libraries.
 These are the limits:
 
-- **Java files aren't read**, and neither are Scala and Groovy files. Each one in a
-  project with Kotlin code is a coverage gap, because it can call that code; Calu
-  searches such files by word. A Kotlin class whose base class is a Java class
+- **Scala and Groovy files aren't read.** Each one in a
+  project with Kotlin or Java code is a coverage gap, because it can call that code; Calu
+  searches such files by word. A class whose base class is a Scala class
   of the project keeps its calls `unknown` where the base could matter.
 - **Overloads are told apart by number and names of the arguments, not by their
   types.** `print(1)` reaches both `print(Int)` and `print(String)`.
@@ -393,6 +394,36 @@ These are the limits:
 - **Gaps are reported** for a `contract { }` that narrows a type, for a context
   receiver without a name, for a syntax error, and for a file that nests deeper than the parser can take
   (500 brackets, or 8 function types or annotations inside each other).
+
+### Java
+
+Java follows the same rules as Kotlin above, and the two languages see each other's classes. A unit is
+named after its package, its file and its place in it: `save` of the class `Store` in `Store.java` with
+`package shop` is `shop.StoreJava.Store.save`. Constructors and instance initializers are units named
+`constructor`. The header of a record is one too, and stands for the accessors it makes.
+
+| What the code does | How Codalu answers |
+| --- | --- |
+| `save("a")` | The nearest class around the call that has a `save`, its own or inherited, whatever the arguments are. After those come static imports. A variable called `save` is never meant. |
+| `print(1)` with `print(int)`, `print(long)` and `print(String)` | Only `print(int)` is reached. Codalu compares the types of the arguments as a compiler does, if it knows them for certain. If not, each overload that takes as many arguments is reached. |
+| `shape.draw()` | `covered` for each class that implements `Shape`. A private or static method of the same name in a subclass is another method. |
+| `stores.stream().filter(s -> s.save())` | `s` gets its type from the list, through a table of common library methods. A lambda for an interface of the project gets it from that interface's method. |
+| `new Circle()` in a class without a written constructor, or `class Disc extends Circle` | The constructor of `Circle` is reached from `Disc` too, although nobody writes the call. |
+| `try (var door = open())` | `door.close()` is a use. |
+
+Between Java and Kotlin, `getTitle()` and `title` are the same thing, in both directions. Java reaches the functions of
+`Store.kt` through `StoreKt`, and those of a companion object through the class or `Companion`.
+
+These are the limits:
+
+- **Generated code isn't seen**, such as the getters that Lombok writes. A call of one has an unknown result.
+- **The result of a generic method is known only by its bound.** In `T find()` with `T extends Shape`, it's a `Shape`.
+  Without a bound, calls on it are `unknown`.
+- **`equals`, `hashCode` and `toString` have no rows.** They're listed under `bindings` as
+  `convention.<name>`.
+- **Record patterns don't count as uses of the accessors**, only of the record.
+- **`@JvmName` isn't read**, so Java calls of a Kotlin function with another name there are missed.
+- **Syntax that is new in Java 25** (`import module`, code before `super()`) makes a file a coverage gap.
 
 ### C, C++ and CUDA
 
@@ -731,7 +762,7 @@ also builds its own crate docs.
 ## Adding a language
 
 [Adding a language to Codalu](ADDING_A_LANGUAGE.md) walks through a re-export
-edit from parser to caller lookup, compares the Python, TypeScript, Rust, and Kotlin
+edit from parser to caller lookup, compares the Python, TypeScript, Rust, Kotlin, and Java
 adapters, and shows how to test a new one. This checkout also ships the
 `codalu-add-language` skill for Codex, Claude, and Antigravity.
 

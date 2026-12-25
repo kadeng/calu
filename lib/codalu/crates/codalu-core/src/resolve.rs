@@ -25,6 +25,7 @@ mod duck_types;
 mod exports;
 mod impact;
 mod indirect;
+mod overloads;
 mod protocols;
 mod python_exports;
 mod rust_traits;
@@ -482,13 +483,13 @@ pub fn indexed_path(
 /// - `t`: Possibly quoted or parameterized type.
 ///
 /// Returns:
-/// Trimmed unquoted prefix before `[` or `<`.
+/// Trimmed unquoted prefix before `[` or `<`. The `<local@...>` in the name of a class that is
+/// declared in a function or block belongs to the name.
 pub fn bare(t: &str) -> &str {
-    t.trim()
-        .trim_matches(['\'', '"'])
-        .split(['[', '<'])
-        .next()
-        .unwrap_or("")
+    let name = t.trim().trim_matches(['\'', '"']);
+    let mut brackets = name.match_indices(['[', '<']);
+    let end = brackets.find(|(at, _)| !name[*at..].starts_with("<local@"));
+    end.map_or(name, |(at, _)| &name[..at])
 }
 /// Recognize Python's built-in exception classes by their resolved name.
 ///
@@ -1249,6 +1250,11 @@ impl View {
         let mut orders = Map::new();
         for class in v.bases.keys() {
             if linearize(class, &v.bases, &mut orders, 0).is_none() {
+                let is_jvm = v.files[&v.defs[class].0].language.is_jvm();
+                if is_jvm && let Some(order) = subclasses_first(class, &v.bases) {
+                    orders.insert(class.clone(), order);
+                    continue;
+                }
                 v.gaps.push(json!({"path":v.defs[class].0,"cause":"cyclic, inconsistent or excessively deep hierarchy","class":class}));
             }
         }
@@ -2184,6 +2190,7 @@ impl View {
         // `Mixin.save` ahead of `Base.save`, so `Mixin.save` owes `Base.save`'s contract
         // on instances of `C`. Skip Rust because traits do not shadow each other via MRO.
         self.collect_overrides(&mut obs);
+        self.collect_generated_overrides(&mut obs);
         for (c, bases) in self.bases.iter() {
             if bases.len() < 2
                 || self.is_scoped(c)
@@ -2919,6 +2926,40 @@ impl View {
         }
         result
     }
+}
+/// Put a class and everything it derives from in an order in which each class comes before its
+/// base classes.
+///
+/// Java and Kotlin let two classes name the same interfaces in different orders, for which there
+/// is no C3 order.
+///
+/// Args:
+/// - `class`: Qualified class ID.
+/// - `bases`: Direct base classes in declaration order.
+///
+/// Returns:
+/// The order, in which the first of two unrelated base classes comes first. `None` if a class
+/// derives from itself.
+fn subclasses_first(class: &str, bases: &Map<String, Vec<String>>) -> Option<Vec<String>> {
+    // Each entry is a class and whether its base classes are done.
+    let mut todo = vec![(class, false)];
+    let mut open: Vec<&str> = vec![];
+    let mut done: Vec<String> = vec![];
+    while let Some((name, is_done)) = todo.pop() {
+        if is_done {
+            open.pop();
+            done.push(name.to_owned());
+        } else if open.contains(&name) {
+            return None;
+        } else if !done.iter().any(|other| other == name) {
+            open.push(name);
+            todo.push((name, true));
+            let parents = bases.get(name).into_iter().flatten();
+            todo.extend(parents.map(|base| (base.as_str(), false)));
+        }
+    }
+    done.reverse();
+    Some(done)
 }
 /// Compute the C3 linearization (method resolution order) of `class`, preserving
 /// local base precedence and treating unindexed external classes as leaf nodes.

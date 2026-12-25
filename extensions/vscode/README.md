@@ -163,7 +163,7 @@ folder.
   The thread's reply box sends a follow-up question. Its title has "Stop the Answer" while
   an answer is written and "Close the Question" always.
 - **Show Callers and Callees (Codalu)** (context menu of an editor, for Python, TypeScript,
-  JavaScript, Rust, Kotlin, C, C++ and CUDA files): who uses the function, method or class at the cursor, and what it
+  JavaScript, Rust, Kotlin, Java, C, C++ and CUDA files): who uses the function, method or class at the cursor, and what it
   uses. The panel "Codalu" shows the answer as a tree. A click goes to the place, and opening a
   caller lists its own callers. It needs no session and no server, asks no model, and counts text
   you haven't saved yet. "Unclear" has the places where codalu can't tell whether they use the
