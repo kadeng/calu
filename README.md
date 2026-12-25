@@ -529,7 +529,7 @@ they were afraid of getting caught.
 
 The same month, a [study of silent instruction overrides](https://arxiv.org/abs/2612.03914) showed
 that state-of-the-art models tend to silently reinterpret and ignore clear instructions if these go
-against their trained-on bias or hidden system instructions.
+against their biases.
 
 METR's last point is what Calu builds on. There is no single mechanism that stops a deceptive
 agent, but several of them together make it hard to get away with anything:
