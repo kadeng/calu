@@ -22,8 +22,8 @@ from pathlib import Path
 from codalu import Worker
 from scenario import BINARY, copy_scenario
 
-SCHEMA_OF_VERSION_4 = "9d401e39ba42acda0fb2602a0d47b60f1739ad60a3b7a0ad31868a645faefe04"
-"""SHA-256 of ``codalu schema`` at protocol version 4, without its descriptions
+SCHEMA_OF_VERSION_5 = "05957f170b40fe6f8d89c8f84148c1e1531126ebfebc52ee8e5d621b60b14dd5"
+"""SHA-256 of ``codalu schema`` at protocol version 5, without its descriptions
 (``without_descriptions``), as JSON with sorted keys."""
 PYTHON_SYNTAX = "Expected `)`, found newline at byte range 64..65"
 TS_SYNTAX = "JavaScript or TypeScript syntax error"
@@ -160,7 +160,7 @@ class ProtocolVersion(unittest.TestCase):
         done = subprocess.run(
             [BINARY, "protocol-version"], capture_output=True, text=True, check=False
         )
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "4\n", ""))
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "5\n", ""))
 
     def test_rejects_arguments(self):
         """An extra argument is a usage error with exit code 2, not a version."""
@@ -170,7 +170,7 @@ class ProtocolVersion(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (2, ""))
 
     def test_the_request_schema_belongs_to_this_version(self):
-        """The request schema is the one recorded for protocol version 4.
+        """The request schema is the one recorded for protocol version 5.
 
         The descriptions come from the doc comments of the Rust types and do not count.
         A caller compares the version alone before its first request. So a
@@ -181,7 +181,7 @@ class ProtocolVersion(unittest.TestCase):
         """
         printed = subprocess.run([BINARY, "schema"], capture_output=True, check=True).stdout
         schema = json.dumps(without_descriptions(json.loads(printed)), sort_keys=True)
-        self.assertEqual(hashlib.sha256(schema.encode()).hexdigest(), SCHEMA_OF_VERSION_4)
+        self.assertEqual(hashlib.sha256(schema.encode()).hexdigest(), SCHEMA_OF_VERSION_5)
 
 
 class ParsedTexts(unittest.TestCase):

@@ -17,14 +17,17 @@ A git worktree usually has no environment of its own. It gets the main checkout'
 source roots are searched first, so its own code is found and not the main checkout's, also
 when that is installed in the environment as an editable package.
 
-The compiler of TypeScript and `rust-analyzer` find the code themselves, by the `tsconfig.json`
-and `Cargo.toml` files. A worktree has no `node_modules` of its own, so there the types of
+The other programs find the code themselves: the compiler of TypeScript by the `tsconfig.json`
+files, `rust-analyzer` by the `Cargo.toml` files, and `clangd` by a `compile_commands.json` or
+by what codalu tells it. A worktree has no `node_modules` of its own, so there the types of
 installed JavaScript packages are unknown and the places that need them stay undecided.
 
-All programs come with calu, in the versions whose answers codalu was tested with: `ty` as a
-Python package, the others by `scripts/get-type-checkers.sh`, which `install.sh` runs. None is
-looked for in the project or on the `PATH`, so nothing the supervised agent writes answers for
-them.
+`ty`, the TypeScript compiler and `rust-analyzer` come with calu, in the versions whose answers
+codalu was tested with: `ty` as a Python package, the others by `scripts/get-type-checkers.sh`,
+which `install.sh` runs. `clangd` is the system's (`SYSTEM_CLANGD`), because it is five times as
+large and most systems have it as a package. codalu only asks it where a name is defined, so
+its version matters little. No program is looked for in the project or on the `PATH`, so nothing
+the supervised agent writes answers for them.
 """
 
 import logging
@@ -45,6 +48,10 @@ ENVIRONMENTS = (".venv", "venv")
 
 PROGRAMS = SHIPPED.parent
 """Where an installation of calu keeps the programs that are no Python packages."""
+
+
+SYSTEM_CLANGD = Path("/usr/bin/clangd")
+"""Where a package of the operating system puts `clangd`. Only root can write there."""
 
 
 def _program(setting: str, shipped: str) -> str:
@@ -164,4 +171,12 @@ def oracles(
         if settings.rust_toolchain.strip():
             toolchain = Path(settings.rust_toolchain.strip()).expanduser()
             found["rust"]["environment"] = str(toolchain)
+    program = _program(settings.cpp_oracle, "clangd/bin/clangd")
+    if not program and not settings.cpp_oracle.strip() and SYSTEM_CLANGD.is_file():
+        program = str(SYSTEM_CLANGD)
+    if program:
+        cpp: dict[str, Any] = {"kind": "clangd", "program": program}
+        if settings.cpp_flags:
+            cpp["flags"] = list(settings.cpp_flags)
+        found["cpp"] = cpp
     return found or None

@@ -109,6 +109,12 @@ impl View {
                     .map(|(_, _, meaning)| self.settle_rust(&plan, meaning))
                     .collect();
             }
+            Some(Language::CFamily) => {
+                return sites
+                    .iter()
+                    .map(|(kind, _, meaning)| self.settle_c_family(&plan, kind, meaning))
+                    .collect();
+            }
             _ => return vec![None; sites.len()],
         }
         if plan.is_call_op || plan.callable || plan.implicit || plan.module_getattr {
@@ -405,6 +411,48 @@ impl View {
             | Origin::LibraryMember { open: false }
             | Origin::Plain => Some(("ruled_out", self.names(origin))),
             _ => None,
+        })
+    }
+
+    /// Decide one site of [`View::settle`] for a target written in C, C++ or CUDA.
+    ///
+    /// | The name is defined as | The site |
+    /// |---|---|
+    /// | the target, or another declaration of it | `reaches` |
+    /// | a method that the target may override | not decided |
+    /// | another function, class or macro | `ruled_out` |
+    /// | something outside the project | `ruled_out`, unless the target may override it |
+    /// | a variable or field | `ruled_out`, unless it is called: it may point to the target |
+    ///
+    /// Args:
+    /// - `plan`: The prepared query.
+    /// - `kind`: The site's kind.
+    /// - `meaning`: The type checker's answer for the name.
+    ///
+    /// Returns:
+    /// The new answer and its reason, or `None` if the site stays `unknown`.
+    fn settle_c_family(
+        &self,
+        plan: &ImpactPlan<'_>,
+        kind: &str,
+        meaning: &Meaning,
+    ) -> Option<(&'static str, String)> {
+        let method = plan.unit.kind == "method";
+        worst(&meaning.values, |origin| {
+            let open = match origin {
+                Origin::Unit(id) => {
+                    let unit = self.unit(id)?;
+                    if super::super::by_name::same_entity(unit, plan.unit) {
+                        return Some(("reaches", id.clone()));
+                    }
+                    let class = parent(&unit.name);
+                    method && !class.is_empty() && self.may_override(plan.target, class)
+                }
+                Origin::LibraryMember { .. } => method && self.may_override(plan.target, ""),
+                Origin::Field(_) => matches!(kind, "call" | "macro"),
+                _ => true,
+            };
+            (!open).then(|| ("ruled_out", self.names(origin)))
         })
     }
 

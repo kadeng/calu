@@ -12,13 +12,14 @@
 //!        (point lookups over the              (none so far)
 //!         Language Server Protocol)
 //!               ▲
-//!        lsp::Dialect: ty (Python), typescript, rust_analyzer
+//!        lsp::Dialect: ty (Python), typescript, rust_analyzer, clangd (C, C++, CUDA)
 //! ```
 //!
 //! To replace a program or to add one for another language: a program with a language server
 //! needs a [`lsp::Dialect`], any other one its own [`TypeOracle`]. Both get an entry in
 //! [`Kind`]. Nothing else in Codalu knows which program answers.
 
+mod clangd;
 mod lsp;
 mod rust_analyzer;
 mod ty;
@@ -46,6 +47,8 @@ pub enum Kind {
     TypeScript,
     /// The Rust language server `rust-analyzer`.
     RustAnalyzer,
+    /// The language server `clangd`, for C, C++ and CUDA.
+    Clangd,
 }
 
 impl Kind {
@@ -61,6 +64,7 @@ impl Kind {
             Kind::Ty => ty::Ty.reads(language),
             Kind::TypeScript => typescript::TypeScript::default().reads(language),
             Kind::RustAnalyzer => rust_analyzer::RustAnalyzer::default().reads(language),
+            Kind::Clangd => clangd::Clangd::default().reads(language),
         }
     }
 
@@ -92,6 +96,9 @@ pub struct Setup {
     /// More directories to import from, searched before the installed packages. Python only.
     #[serde(default)]
     extra_paths: Vec<String>,
+    /// Further compiler flags, such as `-DNAME`. C, C++ and CUDA only.
+    #[serde(default)]
+    flags: Vec<String>,
 }
 
 /// One `unknown` site whose name is to be looked up.
@@ -151,8 +158,11 @@ pub fn start(setup: &Setup, root: &Path, files: &Files) -> Result<Box<dyn TypeOr
     if setup.kind != Kind::Ty && places {
         return Err("`source_roots` and `extra_paths` are for Python only".into());
     }
-    if setup.kind == Kind::TypeScript && setup.environment.is_some() {
+    if matches!(setup.kind, Kind::TypeScript | Kind::Clangd) && setup.environment.is_some() {
         return Err("`environment` is for Python and Rust only".into());
+    }
+    if setup.kind != Kind::Clangd && !setup.flags.is_empty() {
+        return Err("`flags` are for C, C++ and CUDA only".into());
     }
     Ok(match setup.kind {
         Kind::Ty => Box::new(LanguageServer::start(ty::Ty, setup, root)?),
@@ -163,6 +173,11 @@ pub fn start(setup: &Setup, root: &Path, files: &Files) -> Result<Box<dyn TypeOr
         )?),
         Kind::RustAnalyzer => Box::new(LanguageServer::start(
             rust_analyzer::RustAnalyzer::new(root, files),
+            setup,
+            root,
+        )?),
+        Kind::Clangd => Box::new(LanguageServer::start(
+            clangd::Clangd::new(setup, root, files),
             setup,
             root,
         )?),

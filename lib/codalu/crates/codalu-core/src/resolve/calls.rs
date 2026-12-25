@@ -68,7 +68,9 @@ pub(super) fn parse_call_arg(lang: Language, raw: &str) -> ParsedArg<'_> {
                 ParsedArg::Positional(trimmed)
             }
         }
-        Language::Rust | Language::Config | Language::Other => ParsedArg::Positional(trimmed),
+        Language::Rust | Language::CFamily | Language::Config | Language::Other => {
+            ParsedArg::Positional(trimmed)
+        }
     }
 }
 

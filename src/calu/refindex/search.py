@@ -81,11 +81,11 @@ LANGUAGES: tuple[tuple[str, ...], ...] = (
     (".java",),
     (".rs",),
     (".go",),
-    (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp"),
+    (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".cu", ".cuh"),
     (".sh", ".bash"),
 )
 """File name endings that belong to one language, for `SearchIndex.same_language`. JavaScript
-and TypeScript count as one, and so do C and C++, because they call each other directly."""
+and TypeScript count as one, and so do C, C++ and CUDA, because they call each other directly."""
 
 
 def language_of(path: str) -> tuple[str, ...] | None:

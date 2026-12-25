@@ -67,8 +67,11 @@ const LIMITS: &[&str] = &[
 /// Returns:
 /// `true` for a case-sensitive extension handled by a source or config adapter
 /// (`.rs`, `.kt`, `.kts`, `.py`, `.pyi`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mts`, `.cts`, `.mjs`,
-/// `.cjs`, `.yaml`, `.yml`, `.json`, `.xml`).
+/// `.cjs`, `.yaml`, `.yml`, `.json`, `.xml`, and those of C, C++ and CUDA).
 fn supported(p: &Path) -> bool {
+    if codalu_core::Language::from_path(&p.to_string_lossy()).is_c_family() {
+        return true;
+    }
     matches!(
         p.extension().and_then(|e| e.to_str()),
         Some(
@@ -128,6 +131,9 @@ fn module(p: &str) -> String {
     }
     if p.ends_with(".kt") || p.ends_with(".kts") {
         return codalu_kotlin::module(p, "");
+    }
+    if codalu_core::Language::from_path(p).is_c_family() {
+        return codalu_cfamily::module(p);
     }
     let n = p.rsplit_once('.').map_or(p, |x| x.0);
     n.strip_suffix("/__init__").unwrap_or(n).replace('/', ".")
@@ -591,6 +597,8 @@ fn parse(path: &str, data: &[u8], old: Option<&Arc<File>>, review: bool, pool: &
                 codalu_rust::extract(text)
             } else if language.is_kotlin() {
                 codalu_kotlin::extract(text, path.ends_with(".kts"))
+            } else if language.is_c_family() {
+                codalu_cfamily::extract(text, path)
             } else if path.ends_with(".xml") {
                 config::xml(text)
             } else if is_ts_config(path) {

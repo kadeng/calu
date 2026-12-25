@@ -79,6 +79,27 @@ pub trait Dialect {
         false
     }
 
+    /// Prepare the server for a file that is about to be opened.
+    ///
+    /// Args:
+    /// - `path`: Absolute path of the file.
+    ///
+    /// Returns:
+    /// A notification to send first, as method and parameters; `None` for none.
+    fn before_open(&self, path: &Path) -> Option<(&'static str, V)> {
+        let _ = path;
+        None
+    }
+
+    /// Say how many files may be open at the same time. The files of a round are taken in groups of
+    /// this size, one after the other.
+    ///
+    /// Returns:
+    /// The number; no limit by default.
+    fn files_at_once(&self) -> usize {
+        usize::MAX
+    }
+
     /// Say whether a file outside the view is installed code for certain, judged by its path.
     ///
     /// Args:
@@ -438,7 +459,9 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             .collect(BTreeSet::from([id]), Instant::now() + START)
             .remove(&id)
             .ok_or_else(|| format!("{program} did not answer `initialize`"))?;
-        if reply["capabilities"]["positionEncoding"] != "utf-8" {
+        // `clangd` before version 20 says it in its own way.
+        let encoding = &reply["capabilities"]["positionEncoding"];
+        if encoding != "utf-8" && reply["offsetEncoding"] != "utf-8" {
             return Err(format!("{program} does not count columns in UTF-8"));
         }
         server.notify("initialized", json!({}))?;
@@ -572,8 +595,46 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         }
         let until = Instant::now() + DEADLINE;
         self.read.texts.clear();
+        let mut by_path: Map<&str, Vec<(usize, &Question)>> = Map::new();
+        for (index, question) in questions.iter().enumerate() {
+            let group = by_path.entry(question.path.as_str()).or_default();
+            group.push((index, question));
+        }
+        // The files with the most sites first, in case the time is not enough for all.
+        let mut paths: Vec<_> = by_path.into_values().collect();
+        paths.sort_by_key(|sites| std::cmp::Reverse(sites.len()));
+        for group in paths.chunks(self.dialect.files_at_once()) {
+            self.group(root, view, &group.concat(), until, answers)?;
+        }
+        Ok(())
+    }
+
+    /// Ask about the names in a group of files, which are open only meanwhile.
+    ///
+    /// Args:
+    /// - `root`: Canonical checkout root.
+    /// - `view`: The present view.
+    /// - `questions`: The sites with their places in the round.
+    /// - `until`: When to stop waiting. Nothing is asked after that.
+    /// - `answers`: Gets the meanings, and a problem if the time ran out.
+    ///
+    /// Returns:
+    /// An error if the server has ended.
+    fn group(
+        &mut self,
+        root: &Path,
+        view: &View,
+        questions: &[(usize, &Question)],
+        until: Instant,
+        answers: &mut Answers,
+    ) -> Result<(), String> {
+        if Instant::now() >= until {
+            answers.asked += questions.len();
+            answers.problem = "there was no time for all files".into();
+            return Ok(());
+        }
         let mut texts: Map<&str, Option<Arc<str>>> = Map::new();
-        for question in questions {
+        for (_, question) in questions {
             let path = question.path.as_str();
             let read = view
                 .files
@@ -585,6 +646,9 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         }
         for (path, text) in &texts {
             if let Some(text) = text {
+                if let Some((method, params)) = self.dialect.before_open(&root.join(path)) {
+                    self.notify(method, params)?;
+                }
                 self.notify(
                     "textDocument/didOpen",
                     json!({"textDocument":{"uri":uri_of(&root.join(path)),
@@ -594,7 +658,7 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
         }
         let mut asked: HashMap<(&str, usize), [u64; 3]> = HashMap::new();
         let mut places: Vec<Option<(&str, usize)>> = vec![];
-        for question in questions {
+        for (_, question) in questions {
             let place = texts[question.path.as_str()]
                 .as_ref()
                 .and_then(|text| name_at(text, question))
@@ -612,7 +676,7 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
             }
             asked.insert((path, offset), ids);
         }
-        answers.asked = places.iter().flatten().count();
+        answers.asked += places.iter().flatten().count();
         let wanted: BTreeSet<u64> = asked.values().flatten().copied().collect();
         let count = wanted.len();
         let mut replies = self.collect(wanted, until);
@@ -666,9 +730,9 @@ impl<D: Dialect + Send + Sync + 'static> LanguageServer<D> {
                 meanings.insert(place, meaning);
             }
         }
-        for (index, place) in places.iter().enumerate() {
+        for ((index, _), place) in questions.iter().zip(&places) {
             if let Some(meaning) = place.and_then(|p| meanings.get(&p)) {
-                answers.meanings.insert(index, meaning.clone());
+                answers.meanings.insert(*index, meaning.clone());
             }
         }
         Ok(())

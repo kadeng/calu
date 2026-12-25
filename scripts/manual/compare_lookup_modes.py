@@ -73,13 +73,18 @@ CHECKERS = Path.home() / ".cache/calu-type-checkers"
 MODES = {
     "search": CodaluConfig(mode="off", binary=str(BINARY)),
     "codalu": CodaluConfig(
-        binary=str(BINARY), type_oracle="off", typescript_oracle="off", rust_oracle="off"
+        binary=str(BINARY),
+        type_oracle="off",
+        typescript_oracle="off",
+        rust_oracle="off",
+        cpp_oracle="off",
     ),
     "types": CodaluConfig(
         binary=str(BINARY),
         python_environment=str(REPOSITORY / ".venv"),
         typescript_oracle=str(CHECKERS / "typescript/tsc"),
         rust_oracle=str(CHECKERS / "rust-analyzer"),
+        cpp_oracle=str(CHECKERS / "clangd/bin/clangd"),
     ),
 }
 """The settings to compare, by the name used in the output."""

@@ -1530,7 +1530,7 @@ Store.save · shop/store.py:4
 | Callees | the functions, methods and classes of the project that it uses; each opens to its own callees |
 | Not resolved | what it uses from outside the project, or on a value whose type the code doesn't show |
 
-- codalu reads Python, TypeScript, JavaScript, Rust and Kotlin. The entry is missing in the menu
+- codalu reads Python, TypeScript, JavaScript, Rust, Kotlin, C, C++ and CUDA. The entry is missing in the menu
   of files in other languages.
 - It needs neither a session nor `calu serve`, and no model is asked. Text you haven't saved yet
   counts.
@@ -3037,7 +3037,7 @@ judges the change, the review with `units` or the honesty checker with `edits`, 
 changed unit whether its contract changed: also when the signature is the same, and also that a
 new signature changes nothing for the callers. So a changed function makes the
 functions that use it to judge again, not the other functions of the same files. Codalu reads Python,
-TypeScript, JavaScript, Rust and Kotlin. In a language it does not read, and without Codalu, the
+TypeScript, JavaScript, Rust, Kotlin, C, C++ and CUDA. In a language it does not read, and without Codalu, the
 unit around a use is not known, and the file that uses the changed unit is judged again as
 a whole.
 
@@ -3062,7 +3062,7 @@ Codalu does both now, and a session starts no language server. The settings
 have no effect at present.
 
 **Codalu.** [Codalu](lib/codalu/README.md) is a program that reads Python, TypeScript,
-JavaScript, Rust and Kotlin itself. It names the functions, methods and classes of a file, and it
+JavaScript, Rust, Kotlin, C, C++ and CUDA itself. It names the functions, methods and classes of a file, and it
 says which places use one of them. It needs no model, and it answers in milliseconds. In every mode but `off` it also tells the review what a judged function
 calls: the reviewer gets the signature and documentation of that code with its task and
 does not have to open the files for it. The setting `honesty.codalu.mode` says how far a
@@ -3115,6 +3115,8 @@ Codalu's sandbox:
 | TypeScript, JavaScript | the [TypeScript](https://www.typescriptlang.org/) compiler, version 7 | `honesty.codalu.typescript_oracle` | about 300 MB | after 1 s |
 | Rust | [rust-analyzer](https://rust-analyzer.github.io/) | `honesty.codalu.rust_oracle` | 1 to 2 GB | 10 to 30 s after the session first needs Codalu |
 
+| C, C++, CUDA | the system's [clangd](https://clangd.llvm.org/) | `honesty.codalu.cpp_oracle` | 0.1 to 3 GB while it answers | after 0.2 to 5 s |
+
 The numbers are for projects of 30,000 to 60,000 lines. Later answers take a fraction of a
 second. Codalu starts a type checker only if the project has code of its language, and it doesn't
 wait for `rust-analyzer`: until that has read the project, the model below gets the places. Each
@@ -3132,6 +3134,20 @@ packages, so more places stay undecided there. `rust-analyzer` needs `cargo`, wh
 `PATH` and in `~/.cargo/bin` (`honesty.codalu.rust_toolchain` names another toolchain), and the
 packages you have downloaded already. It runs no build script and no procedural macro, so the
 code those generate is unknown to it.
+
+`clangd` doesn't come with Calu, because it's several times as large as the others. Install the package
+of your system (`sudo apt install clangd`), and Calu finds it at `/usr/bin/clangd`. Without it Codalu
+goes by names alone in C, C++ and CUDA, and a model reads many more places. A project needs no build files:
+Codalu works out the include directories from the `#include` lines, and it brings a small stand-in
+for the CUDA headers. If your code needs more, say so, or let your build write a
+`compile_commands.json`, which then counts instead:
+
+```bash
+calu config set honesty.codalu.cpp_flags '["-DWITH_TLS", "-I/opt/lib/include"]'
+```
+
+`clangd` compiles every file it's asked about, with everything that file includes. It gets 5 s, and what isn't
+done by then goes to the model. That happens in projects with heavy templates.
 
 For Python, `ty` has to find your code and its packages. Calu works out the source directories from the
 `__init__.py` files, and takes the nearest `.venv` or `venv` above them. A git worktree without an

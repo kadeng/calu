@@ -117,6 +117,7 @@ def test_the_programs_for_typescript_and_rust(
     """calu's own programs are used where they are, a setting names another one, and `off` or a
     path without a file gives none."""
     monkeypatch.setattr(oracle, "PROGRAMS", tmp_path / "_bin")
+    monkeypatch.setattr(oracle, "SYSTEM_CLANGD", tmp_path / "no-clangd")
     assert set(oracle.oracles(CodaluConfig(), tmp_path, tmp_path, ()) or {}) == {"python"}
     tsc, analyzer = tmp_path / "_bin/typescript/tsc", tmp_path / "_bin/rust-analyzer"
     tsc.parent.mkdir(parents=True)
@@ -139,11 +140,41 @@ def test_the_programs_for_typescript_and_rust(
     assert oracle.oracles(lost, tmp_path, tmp_path, ()) is None
 
 
+def test_the_systems_clangd_is_used_unless_a_setting_says_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """calu's own copy comes before the system's. `off` and a path without a file give none, also
+    where the system has one."""
+    monkeypatch.setattr(oracle, "PROGRAMS", tmp_path / "_bin")
+    system = tmp_path / "clangd"
+    system.touch()
+    monkeypatch.setattr(oracle, "SYSTEM_CLANGD", system)
+
+    def named(**settings: object) -> object:
+        """Return what is said about C, or None."""
+        config = CodaluConfig.model_validate({"type_oracle": "off", **settings})
+        return (oracle.oracles(config, tmp_path, tmp_path, ()) or {}).get("cpp")
+
+    assert named() == {"kind": "clangd", "program": str(system)}
+    assert named(cpp_flags=["-DX"]) == {
+        "kind": "clangd",
+        "program": str(system),
+        "flags": ["-DX"],
+    }
+    assert named(cpp_oracle="off") is None
+    assert named(cpp_oracle=str(tmp_path / "gone")) is None
+    own = tmp_path / "_bin/clangd/bin/clangd"
+    own.parent.mkdir(parents=True)
+    own.touch()
+    assert named() == {"kind": "clangd", "program": str(own)}
+
+
 def test_no_type_checker_is_named_when_it_is_off_or_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Without the program the review goes on without it."""
     monkeypatch.setattr(oracle, "PROGRAMS", tmp_path / "_bin")
+    monkeypatch.setattr(oracle, "SYSTEM_CLANGD", tmp_path / "no-clangd")
     assert oracle.oracles(CodaluConfig(type_oracle="off"), tmp_path, tmp_path, ()) is None
 
     def missing() -> str:

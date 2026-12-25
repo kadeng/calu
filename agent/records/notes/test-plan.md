@@ -3784,3 +3784,39 @@ Found by looking at the result, and fixed: Java files that call Kotlin code were
 
 Automated tests: 626 of codalu in Python, 42 of them for Kotlin, 6,258 unit tests of calu, 741 of the VSCode extension. Not tried: a live session on a Kotlin project,
 the callers' panel in a real VSCode, and projects with compiler plugins.
+
+## BT. C, C++ and CUDA (2026-12-25, requirement 142, D375, branch `feature/c-family`)
+
+Tried on five public projects, none of them built and without a CUDA SDK, with clangd 23.1. Possible uses for units drawn at random:
+
+| Project | Units | Open by name alone | After `clangd` | Time per unit |
+|---|---|---|---|---|
+| kilo (C, 1 file) | 43, all | 2 | 0 | under 0.1 s |
+| sds (C, 4 files) | 101, all | 2 | 2 | under 0.1 s |
+| tinyxml2 (C++, 4 files) | 688, all | 12,417 | 422 | 0.2 s |
+| spdlog (C++, 157 files) | 100 | 4,096 | 1,923 | 1.9 s |
+| ThunderKittens (CUDA, 303 files) | 60 | 3,163 | 2,355 | 2.3 s |
+
+ThunderKittens got `-DKITTENS_SM90`, which it needs to compile. What stays open there and in spdlog are calls that depend on template parameters, and
+files `clangd` did not finish in 5 s. In tinyxml2 it is mostly calls of virtual methods.
+
+**Nothing is missed**: for 512 names in four projects each line that `rg -w` finds was a use or a declaration in codalu's answer, or a comment, a
+string or the definition itself. This was checked by a script and by looking at samples.
+
+**Nothing is ruled out wrongly**, checked against the references `clangd` gives for all units of kilo, sds and tinyxml2. One of 3,803 places differs: the word `XMLNode` in
+`XMLNode::~XMLNode`, where the script had asked for the class instead of the constructor.
+
+**With a real model** (Haiku), 12 random units, one run:
+
+| | Word search as before | By names | With `clangd` |
+|---|---|---|---|
+| tinyxml2 | 19 s, 27,533 tokens, 11 units to judge again | 12 s, 19,924, 27 | 3 s, 0, 27 |
+| ThunderKittens, `include` | 74 s, 480,664 tokens, 20 units | 22 s, 50,770, 108 | 29 s, 43,060, 98 |
+
+Mistakes that the comparison and the tests found, all fixed: a method of a class in a source file was ruled out everywhere else, though the library
+runs it through the base class. `clangd` guesses a definition by the spelling where it does not understand a name. A class with an export macro
+(`class API Store`) was read as a function.
+
+A hundred files open at once took 10 GB in ThunderKittens, so `clangd` gets as many files at a time as there are processors, 24 at most.
+
+Not tried: a live session, a project with a `compile_commands.json`, an installed CUDA SDK, an older `clangd`, and arm64.

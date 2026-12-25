@@ -75,7 +75,8 @@ class OracleTest(unittest.TestCase):
             root: The checkout of the view; the scenario's copy by default.
 
         Returns:
-            Per use its answer, by the last text in quotes on its line. Imports are left out.
+            Per use its answer, by the last text in quotes on its line. Imports and declarations are
+            left out.
         """
         asked = {"type_oracles": {self.language: setup}} if setup else {}
         until = time.monotonic() + 60
@@ -88,7 +89,8 @@ class OracleTest(unittest.TestCase):
         self.assertEqual([one for one in problems if one], [])
         found = {}
         for site in reply["sites"]:
-            if not site["path"].endswith(self.suffixes) or site["kind"] == "import":
+            left_out = site["kind"] in ("import", "declaration")
+            if left_out or not site["path"].endswith(self.suffixes):
                 continue
             # A site may start lines above the name it is about.
             text = ((root or self.root) / site["path"]).read_bytes()

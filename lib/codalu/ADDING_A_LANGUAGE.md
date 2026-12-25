@@ -114,7 +114,7 @@ behavior of an untouched caller in another.
 
 ## Choosing an existing adapter to follow
 
-All four existing adapters emit the same `Unit` and `Site` shapes, just
+All five existing adapters emit the same `Unit` and `Site` shapes, just
 extracted from different language rules:
 
 **Python** is a good model for languages with runtime binding.
@@ -154,6 +154,14 @@ the package, companion objects, delegates, and where each function literal is pa
 rules in `scoping.rs` do the rest. If your language fits, you write an extractor and a small table
 of library functions, and leave the core alone. If it nearly fits, extend these rules rather than
 adding a second set.
+
+**C, C++ and CUDA** are the example of doing little.
+[The crate](crates/codalu-cfamily/src/lib.rs) lists the functions and classes, and then records every
+word outside comments and strings as a possible use, as `rg -w` would find it. The rules in
+[`by_name.rs`](crates/codalu-core/src/resolve/by_name.rs) answer only what the names alone settle, and
+a language server decides the rest. That's about 1,500 lines in all, against 6,000 for Kotlin. Take this
+way if the language has a good server and its lookup rules are hard. The price is that without the
+server most common names stay `unknown`.
 
 ## Implementing an adapter
 
@@ -519,12 +527,17 @@ another package, a class below a library class.
 
 Then check a few hundred units of two real projects, one of them not ours, against the server's
 own list of references for each unit. No place on that list may be `ruled_out` unless you can say why.
-This found two wrong rules that all small tests had passed:
+This found three wrong rules that all small tests had passed:
 
 - For a call on `A | B`, the TypeScript server names one of the two definitions, so we ruled out the
   other class.
 - In a Rust workspace Codalu may not know that a trait lives in another package. The implementation then
   looked like an unrelated method.
+- A class in a C++ source file can't be named anywhere else, so we ruled out all other files for its
+  methods. But a library runs them through the base class.
+
+Read what the server does when it doesn't know. `clangd` gives a definition for every name: where it
+doesn't understand one, it picks a name that is written alike. Only a hover shows the difference.
 
 ## Checking the integration
 

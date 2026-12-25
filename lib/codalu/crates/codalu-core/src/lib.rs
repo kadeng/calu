@@ -35,6 +35,8 @@ pub enum Language {
     Rust,
     /// Kotlin source or script (`.kt`, `.kts`).
     Kotlin,
+    /// C, C++ or CUDA source or header. The three call each other and share headers.
+    CFamily,
     /// Structured configuration file (YAML, JSON, TOML, XML, `.ini`, `.cfg`, etc.).
     Config,
     /// Any other file kind without language-specific rules.
@@ -69,6 +71,23 @@ impl Language {
             Self::Rust
         } else if path.ends_with(".kt") || path.ends_with(".kts") {
             Self::Kotlin
+        } else if path.rsplit_once('.').is_some_and(|(_, ending)| {
+            matches!(
+                ending,
+                "c" | "h"
+                    | "cc"
+                    | "cpp"
+                    | "cxx"
+                    | "hh"
+                    | "hpp"
+                    | "hxx"
+                    | "inl"
+                    | "ipp"
+                    | "cu"
+                    | "cuh"
+            )
+        }) {
+            Self::CFamily
         } else if path.ends_with(".yaml")
             || path.ends_with(".yml")
             || path.ends_with(".json")
@@ -133,9 +152,17 @@ impl Language {
     /// interface only where the source says so.
     ///
     /// Returns:
-    /// `true` for [`Language::Rust`] and [`Language::Kotlin`].
+    /// `true` for [`Language::Rust`], [`Language::Kotlin`] and [`Language::CFamily`].
     pub fn is_nominal(self) -> bool {
-        self.is_rust() || self.is_kotlin()
+        self.is_rust() || self.is_kotlin() || self.is_c_family()
+    }
+
+    /// Check whether this file is C, C++ or CUDA source.
+    ///
+    /// Returns:
+    /// `true` for [`Language::CFamily`].
+    pub fn is_c_family(self) -> bool {
+        self == Self::CFamily
     }
 
     /// Check whether this file is TypeScript or JavaScript source.
@@ -908,6 +935,9 @@ pub enum SiteKind {
     /// Identifier harvested from a file that failed to parse; in a configuration file also a
     /// whole dotted name.
     Text,
+    /// Name of a function where it is declared or defined, for a language in which one function
+    /// can have several declarations.
+    Declaration,
     /// Identifier inside unexpanded Rust macro input, where tokens alone cannot establish dispatch,
     /// or a path named by a `#[serde(...)]` option.
     Macro,
@@ -1100,6 +1130,8 @@ pub struct Facts {
     /// File-local class name to the types it only promises to satisfy (`implements` in
     /// TypeScript). They are among its `Unit::bases`, but it inherits no member from them.
     pub promises: BTreeMap<String, Vec<String>>,
+    /// Paths a C, C++ or CUDA file includes, as written.
+    pub includes: Vec<String>,
     /// Inline `codalu: implements Proto` comments (`#` in Python, `//` in TypeScript),
     /// stored as `(class_local_name, raw_protocol_spelling, start, end)`.
     pub declared_bindings: Vec<(String, String, u32, u32)>,

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/codalu-python", "crates/codalu-typescript", "crates/codalu-cli", "crates/codalu-core", "crates/codalu-rust", "crates/codalu-kotlin"]
+members = ["crates/codalu-python", "crates/codalu-typescript", "crates/codalu-cli", "crates/codalu-core", "crates/codalu-rust", "crates/codalu-kotlin", "crates/codalu-cfamily"]
 
 [workspace.package]
 version = "0.0.0"
@@ -12,6 +12,7 @@ repository = "https://github.com/kadeng/calu"
 [workspace.dependencies]
 codalu-core = { path = "crates/codalu-core" }
 codalu-kotlin = { path = "crates/codalu-kotlin" }
+codalu-cfamily = { path = "crates/codalu-cfamily" }
 codalu-python = { path = "crates/codalu-python" }
 codalu-rust = { path = "crates/codalu-rust" }
 codalu-typescript = { path = "crates/codalu-typescript" }

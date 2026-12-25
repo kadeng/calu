@@ -1,7 +1,7 @@
 # Fast code lookups for Calu
 
 Codalu is a standalone, language-extensible indexing core for codebases in
-general. It currently supports Python, TypeScript, JavaScript, Rust, and Kotlin,
+general. It currently supports Python, TypeScript, JavaScript, Rust, Kotlin, and C, C++ and CUDA,
 along with cross-language bindings (such as PyO3) and configuration files (YAML,
 JSON, and XML — including Hydra `_target_` references) that can refer to
 functions, classes, or methods in the codebase and therefore must be taken into
@@ -258,6 +258,7 @@ cross-language bindings, and config scanners cover:
 | --- | --- |
 | Python and `.pyi` stubs | Imports, re-exports, decorators and functions passed as values. For `sorted(items, key=score)`, Codalu finds the code that chose `score`. |
 | TypeScript and JavaScript, including TSX and JSX | Relative imports, `tsconfig.json` `paths`/`baseUrl`, barrel exports, interfaces, structural `type` aliases, property signatures, accessors, and inline `// codalu: implements` annotations. A class can supply an interface without an `implements` clause. |
+| C, C++ and CUDA | Every whole word outside comments and strings, prototypes and definitions as one function, and `clangd` for what a name means. See [below](#c-c-and-cuda). |
 | Kotlin and `.kts` scripts | Packages and imports, implicit receivers, extension functions, properties with accessors, operators, delegation, and calls through interfaces. See [below](#kotlin-packages-receivers-and-overloads). |
 | Rust | Grouped and renamed imports, explicit and reference/smart-pointer/blanket trait implementations, multi-trait UFCS (`<X as Trait>::method`), and calls through trait objects. A call inside `assert!(save())` stays `unknown` because Codalu doesn't expand macros. |
 
@@ -269,7 +270,8 @@ what the name at each `unknown` site stands for, and applies its own rules to th
 ```json
 {"python": {"kind": "ty", "program": "/opt/ty", "source_roots": ["src"], "environment": ".venv"},
  "typescript": {"kind": "typescript", "program": "/opt/typescript/lib/tsc"},
- "rust": {"kind": "rust_analyzer", "program": "/opt/rust-analyzer", "environment": "/opt/rust"}}
+ "rust": {"kind": "rust_analyzer", "program": "/opt/rust-analyzer", "environment": "/opt/rust"},
+ "cpp": {"kind": "clangd", "program": "/usr/bin/clangd", "flags": ["-DWITH_TLS"]}}
 ```
 
 `typescript` needs version 7 or later of the compiler and answers for JavaScript too. `environment` is
@@ -391,6 +393,43 @@ These are the limits:
 - **Gaps are reported** for a `contract { }` that narrows a type, for a context
   receiver without a name, for a syntax error, and for a file that nests deeper than the parser can take
   (500 brackets, or 8 function types or annotations inside each other).
+
+### C, C++ and CUDA
+
+What a name means here depends on macros, headers and compiler flags. Codalu doesn't try to
+work that out. It does what you'd do by hand: it searches for the name as a whole word, leaves out
+comments and strings, and asks `clangd` what each hit refers to.
+
+A unit is a function, a method, a prototype, a class, or a macro with parameters. It's named after its
+file and its place in it: `Store::get` in `src/store.cpp` is `src.store_cpp.shop.Store.get`.
+
+| Use of `save` | Without `clangd` | With it |
+| --- | --- | --- |
+| a call, and only one function of the project has that name | `reaches` | |
+| the prototype, for its definition, and the other way round | `reaches` | |
+| another file, for a `static` function, something in an unnamed namespace, or a class of a source file nobody includes | `ruled_out` | |
+| a member, a qualified name, or one of several functions | `unknown` | `reaches` or `ruled_out` |
+| a call of a virtual method that the target may override | `unknown` | `unknown` |
+| a call through a function pointer, or one that depends on a template parameter | `unknown` | `unknown` |
+
+`callees` lists all declarations of what is called, so a reviewer gets the documentation from the header.
+
+Without a `compile_commands.json` in the project or in `build`, Codalu guesses a command for each file: the
+language from the ending, the include directories from the `#include` lines and the files they
+fit. `flags` in the setup adds to that. If the CUDA SDK isn't in `/usr/local/cuda`, the header
+[`cuda.h`](crates/codalu-cli/src/type_oracle/cuda.h) stands in for it.
+
+These are the limits:
+
+- **Overloads with the same number of parameters count as one function.**
+- **Destructors and operators have no uses**, because their uses don't spell the name. `impact` reports only
+  their other declarations.
+- **A macro isn't expanded.** The names in its text are uses that belong to the macro.
+- **Macros that replace syntax**, such as `BEGIN_NAMESPACE`, can hide where a function starts or ends. Its
+  uses are still found, but may be listed for the wrong function.
+- **Files with other endings**, such as `.impl`, aren't read.
+- **`clangd` has 5 s for a lookup.** In ThunderKittens, a CUDA library of templates, that settles about
+  a quarter of the open places. In a plain C++ project it settles nearly all.
 
 ### Configuration files
 

@@ -139,7 +139,10 @@ KNOWN: tuple[ServerKind, ...] = (
     ),
     ServerKind("rust", (".rs",), ("rust-analyzer",), ready_rule="rust-analyzer"),
     ServerKind(
-        "cpp", (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp"), ("clangd",), ready_rule="progress"
+        "cpp",
+        (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".cu", ".cuh"),
+        ("clangd",),
+        ready_rule="progress",
     ),
     ServerKind("go", (".go",), ("gopls",)),
     ServerKind("java", (".java",), ("jdtls",), ready_rule="jdtls"),
@@ -168,7 +171,7 @@ CHECKED_LANGUAGES: Mapping[str, str] = {
     "kotlin": "Kotlin",
     "java": "Java",
     "csharp": "C#",
-    "cpp": "C and C++",
+    "cpp": "C, C++ and CUDA",
 }
 """The languages `calu doctor` names in its report on codalu, by their protocol id, with the
 name a person reads: for each that a project has files of, whether codalu reads it."""

@@ -1041,7 +1041,7 @@ impl Layout {
             }
         }
         for (path, f) in files.iter_mut() {
-            if f.language.is_rust() || f.language.is_kotlin() {
+            if f.language.is_nominal() {
                 continue;
             }
             let f = Arc::make_mut(f);

@@ -1521,6 +1521,11 @@ broken down or extended. Derived requirements and design decisions belong in
     clear in the Readme (not in the initial section, but in a later one) that code honesty relies on
     some language specific features from codalu and which languages are supported well so far."
 
+142. C, C++ and CUDA (stated 2026-12-25): "Good, now try adding C/C++/CUDA support to codalu and calu's
+    honesty checking, But don't overdo it. Use clangd and ripgrep, don't try to cover edge cases with
+    preprocessor and templating. Try it on some smaller C, C++ and CUDA repos (maybe Thunderkittens
+    library). Do this in a separate branch."
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

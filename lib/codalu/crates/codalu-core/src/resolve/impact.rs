@@ -145,7 +145,7 @@ impl View {
                     | "String"
             ),
             Language::Kotlin => types::scoping::is_final(file, ty),
-            Language::Config | Language::Other => false,
+            Language::CFamily | Language::Config | Language::Other => false,
         }
     }
 
@@ -727,15 +727,17 @@ impl View {
 }
 
 /// Precomputed query plan shared across per-file parallel evaluation in [`View::impact`].
-struct ImpactPlan<'a> {
+pub(super) struct ImpactPlan<'a> {
     /// Exact qualified target ID being queried.
-    target: &'a str,
+    pub(super) target: &'a str,
     /// Unit metadata from `self` (or `other` when the target was removed in `self`).
-    unit: &'a Unit,
+    pub(super) unit: &'a Unit,
+    /// Language of the file that declares it.
+    pub(super) language: Language,
     /// True when `target` exists in `self` (false when present only in the comparison view).
-    present: bool,
+    pub(super) present: bool,
     /// Bare member or symbol name (`last(target)`).
-    member: &'a str,
+    pub(super) member: &'a str,
     /// Declaring type of `target` (in `self` if present, otherwise `other`).
     class: &'a str,
     /// True when `target` is a method/member of a class, interface, or Rust trait impl, or a
@@ -1100,9 +1102,11 @@ impl View {
         } else {
             vec![false; self.paths.len()]
         };
+        let language = target_view.files[&target_view.defs[target].0].language;
         Some(ImpactPlan {
             target,
             unit,
+            language,
             present: present.is_some(),
             member: m,
             class,
@@ -1936,7 +1940,11 @@ impl View {
         }
         let closes_argument = plan.closing.is_some() && plan.closing == self.library_name(&direct);
         let config = unscoped(&f.module).starts_with("@config/");
-        let (answer, reason) = if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include) {
+        let (answer, reason) = if f.language.is_c_family() {
+            let (use_kind, answer) = self.classify_by_name(plan, f, s)?;
+            kind = use_kind;
+            answer
+        } else if matches!(s.kind, SiteKind::SourcePath | SiteKind::Include) {
             let source = self.resolve_source_path(path, config, &s.expr, &plan.sources)?;
             let reason = if s.kind == SiteKind::Include {
                 format!("{}! embeds {source}", s.args[0])

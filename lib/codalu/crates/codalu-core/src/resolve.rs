@@ -19,6 +19,7 @@
 //! scopes, and witness indices belong to one consistent [`View`]; derive a new snapshot
 //! with [`View::refresh`] or [`View::build`] rather than mutating tables in place.
 
+mod by_name;
 mod calls;
 mod duck_types;
 mod exports;
@@ -237,6 +238,10 @@ pub struct View {
     values: Arc<Set<String>>,
     /// Bare names of everything declared in a class in those files.
     members: Arc<Set<String>>,
+    /// Bare name to its units in C, C++ and CUDA files.
+    named: Arc<Map<String, Vec<String>>>,
+    /// Names, without directories, of the files those files include.
+    included: Arc<Set<String>>,
     /// Final `(implementation, declaration)` contract obligations and their witnesses.
     obligations: Arc<Obligations>,
     /// Type/protocol ID to all concrete classes (and subtypes) that can provide it at runtime.
@@ -332,7 +337,7 @@ fn unscoped(id: &str) -> &str {
 ///
 /// Returns:
 /// All components except the last, or the empty string for a bare name.
-fn parent(n: &str) -> &str {
+pub fn parent(n: &str) -> &str {
     n.rsplit_once('.').map_or("", |p| p.0)
 }
 /// Resolve an import's starting destination relative to `file`, before alias expansion.
@@ -827,6 +832,7 @@ impl View {
                         || a.type_aliases != b.type_aliases
                         || a.dynamic != b.dynamic
                         || a.declared_bindings != b.declared_bindings
+                        || a.includes != b.includes
                         || match (&a.scoping, &b.scoping) {
                             (Some(a), Some(b)) => !a.same_interface(b),
                             (None, None) => false,
@@ -884,6 +890,8 @@ impl View {
             callables: self.callables.clone(),
             values: self.values.clone(),
             members: self.members.clone(),
+            named: self.named.clone(),
+            included: self.included.clone(),
             obligations: self.obligations.clone(),
             providers: self.providers.clone(),
             protocols: self.protocols.clone(),
@@ -1066,6 +1074,7 @@ impl View {
             );
         }
         let tables = scoping::index(&files, &mut aliases, &mut alternatives);
+        let by_name = by_name::index(&files);
         let mut v = Self {
             files,
             gaps,
@@ -1093,6 +1102,8 @@ impl View {
             callables: Arc::new(tables.callables),
             values: Arc::new(tables.values),
             members: Arc::new(tables.members),
+            named: Arc::new(by_name.named),
+            included: Arc::new(by_name.included),
             obligations: Arc::default(),
             providers: Arc::default(),
             protocols: Set::new(),
@@ -2748,12 +2759,20 @@ impl View {
         let f = &self.files[p];
         let mut results = vec![];
         for (index, s) in f.facts.sites.iter().enumerate() {
-            if s.owner != *i
-                || !matches!(
-                    s.kind,
-                    SiteKind::Call | SiteKind::Read | SiteKind::Decorate | SiteKind::Implicit
-                )
-            {
+            if s.owner != *i {
+                continue;
+            }
+            if f.language.is_c_family() {
+                let ids = self.callees_by_name(f, s);
+                if s.kind == SiteKind::Call || !ids.is_empty() {
+                    results.push(json!({"site":self.location(p,s),"expression":s.expr,"definitions":ids.iter().map(|id|self.describe(id)).collect::<Vec<_>>()}));
+                }
+                continue;
+            }
+            if !matches!(
+                s.kind,
+                SiteKind::Call | SiteKind::Read | SiteKind::Decorate | SiteKind::Implicit
+            ) {
                 continue;
             }
             if f.facts.scoping.is_some() {

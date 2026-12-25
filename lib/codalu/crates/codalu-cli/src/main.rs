@@ -44,7 +44,7 @@ below the paths and prints a summary per language.
 
 options:
   --no-ignore      also read hidden files and files that .gitignore excludes
-  --only LANG      python, typescript, rust or kotlin
+  --only LANG      python, typescript, rust, kotlin or cpp
   --jsonl FILE     write one JSON object per file to FILE
   --list N         print the first N files that are not clean (default 20)
   --jobs N         number of worker threads (default: one per core)
@@ -63,6 +63,8 @@ enum Language {
     Rust,
     /// Kotlin sources and scripts (`.kt`, `.kts`).
     Kotlin,
+    /// C, C++ and CUDA sources and headers.
+    Cpp,
 }
 
 /// Most severe outcome encountered while reading, decoding, or parsing one file.
@@ -220,6 +222,7 @@ fn parse_options(arguments: &[String]) -> Result<Options, String> {
                     "typescript" => Language::Typescript,
                     "rust" => Language::Rust,
                     "kotlin" => Language::Kotlin,
+                    "cpp" => Language::Cpp,
                     other => return Err(format!("unknown language {other:?}")),
                 });
             }
@@ -265,6 +268,9 @@ fn language_of(path: &Path) -> Option<Language> {
         Some("kt" | "kts") => Some(Language::Kotlin),
         Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs") => {
             Some(Language::Typescript)
+        }
+        _ if codalu_core::Language::from_path(&path.to_string_lossy()).is_c_family() => {
+            Some(Language::Cpp)
         }
         _ => None,
     }
@@ -504,6 +510,29 @@ fn parse(bytes: &[u8], path: &Path, language: Language) -> Parsed {
                 },
             }
         }
+        Language::Cpp => {
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                return undecodable("invalid UTF-8".into());
+            };
+            let (definitions, problems) = codalu_cfamily::check(text);
+            Parsed {
+                outcome: if problems.is_empty() {
+                    Outcome::Clean
+                } else {
+                    Outcome::Problems
+                },
+                problem_count: problems.len(),
+                problems: problems
+                    .iter()
+                    .take(3)
+                    .map(|offset| ReportedProblem {
+                        line: line_of(text, *offset),
+                        message: "not understood".into(),
+                    })
+                    .collect(),
+                definitions,
+            }
+        }
         Language::Typescript => {
             let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
             let Ok(text) = std::str::from_utf8(bytes) else {
@@ -596,6 +625,7 @@ fn parse_check(options: &Options) -> Result<(), String> {
         Language::Typescript,
         Language::Rust,
         Language::Kotlin,
+        Language::Cpp,
     ] {
         let of_language: Vec<&Record> = records
             .iter()

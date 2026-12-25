@@ -47,13 +47,13 @@ def test_the_doctor_says_where_it_looked_when_there_is_no_program(tmp_path: Path
 
 
 def test_the_doctor_reports_another_protocol_version(tmp_path: Path) -> None:
-    """A program that prints protocol version 5 is reported with both versions and is not
+    """A program that prints protocol version 6 is reported with both versions and is not
     started as a worker."""
     control = tmp_path / "control.json"
-    control.write_text(json.dumps({"version": 5}), "utf-8")
+    control.write_text(json.dumps({"version": 6}), "utf-8")
     (finding,) = doctor.codalu_findings(tmp_path, str(FAKE), scripted(control))
     assert not finding.ok
-    assert "speaks protocol version 5; this calu needs version 4" in finding.detail
+    assert "speaks protocol version 6; this calu needs version 5" in finding.detail
     assert sent(control) == []
 
 
@@ -89,8 +89,9 @@ def test_the_doctor_reports_what_the_program_read(
     (finding,) = doctor.codalu_findings(project, str(FAKE), scripted(control))
     assert finding.ok
     missing = (
-        ". calu's package has no type checker for TypeScript and JavaScript, so a model reads "
-        "more of the places codalu cannot decide. `calu upgrade` places it there"
+        ". There is no type checker for TypeScript and JavaScript, so a model reads more of the "
+        "places codalu cannot decide. `calu upgrade` installs those for TypeScript and Rust. For "
+        "C, C++ and CUDA install `clangd` with the system's package manager"
     )
     head, _, rest = finding.detail.partition(" s: ")
     assert head.startswith(f"`{FAKE}` read 2 of 4 file(s) in ")

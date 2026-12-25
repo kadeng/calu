@@ -1150,8 +1150,8 @@ def codalu_findings(
         was judged with the setting unset. Otherwise its detail has the time of the first
         read, the number of files read and of units found, the coverage gaps by cause (the
         three most frequent), which of the project's languages (`CHECKED_LANGUAGES`) the
-        program reads, and for which of them calu's package lacks the type checker codalu
-        asks (`calu.codalu.oracle`).
+        program reads, and for which of them there is no type checker for codalu
+        to ask (`calu.codalu.oracle`).
     """
     given = setting is not None
     if setting is None:
@@ -1227,13 +1227,14 @@ def codalu_findings(
     asked = oracles(CodaluConfig(), workspace, workspace, scope.source_roots) or {}
     alone = [
         CHECKED_LANGUAGES[language]
-        for language in ("python", "typescript", "rust")
+        for language in ("python", "typescript", "rust", "cpp")
         if language in first and language not in asked
     ]
     if alone:
         detail += (
-            f". calu's package has no type checker for {', '.join(alone)}, so a model reads more "
-            "of the places codalu cannot decide. `calu upgrade` places it there"
+            f". There is no type checker for {', '.join(alone)}, so a model reads more of the "
+            "places codalu cannot decide. `calu upgrade` installs those for TypeScript and Rust. "
+            "For C, C++ and CUDA install `clangd` with the system's package manager"
         )
     return [Finding("codalu", True, detail)]
 

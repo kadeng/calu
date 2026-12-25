@@ -33,7 +33,8 @@ TEXT_EXTENSIONS = frozenset(
         ".py", ".pyi", ".pyx", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx",
         ".vue", ".svelte", ".html", ".htm", ".css", ".scss", ".sass", ".less",
         # compiled languages
-        ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".rs", ".go", ".java", ".kt",
+        ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx",
+        ".inl", ".ipp", ".cu", ".cuh", ".rs", ".go", ".java", ".kt",
         ".kts", ".scala", ".groovy", ".gradle", ".cs", ".fs", ".vb", ".swift", ".m", ".mm",
         ".dart", ".zig", ".nim", ".hs", ".ml", ".mli", ".ex", ".exs", ".erl", ".clj", ".elm",
         ".sol", ".v", ".sv", ".vhd", ".asm", ".s", ".cmake",

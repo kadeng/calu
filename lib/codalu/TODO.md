@@ -203,6 +203,8 @@ duck-typing scan are in place:
   The lookup rules are in `scoping.rs` of [codalu-core](crates/codalu-core/src/resolve) and
   apply to every language whose adapter fills `Facts::scoping`. The answers were compared with
   the Kotlin compiler on calu's two extensions and on eight open-source libraries.
+- [x] **C, C++ and CUDA ([codalu-cfamily](crates/codalu-cfamily/src/lib.rs)):** words as possible uses, and
+  `clangd` for what they mean. Macros and templates are left to the reader on purpose.
 - [ ] **Kotlin, open:** a type oracle for the `unknown` sites, overloads that differ only in
   the types of their parameters, and Java files in the same project.
 - [x] **Type oracles for TypeScript and Rust** ([typescript.rs](crates/codalu-cli/src/type_oracle/typescript.rs),

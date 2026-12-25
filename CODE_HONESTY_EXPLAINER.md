@@ -407,7 +407,7 @@ The setting also decides who judges an edit Claude makes with its edit tools:
 In neither case does honesty refuse an edit. Dishonest code gets a mark, and `enforce`
 refuses to run it.
 
-Codalu reads Python, TypeScript, JavaScript, Rust and Kotlin; the install script builds it unless
+Codalu reads Python, TypeScript, JavaScript, Rust, Kotlin, C, C++ and CUDA; the install script builds it unless
 it is run with `--without-codalu`. Without it, and for other languages, `units` judges each
 changed file as one unit. A session can
 choose its own value in the honesty menu of the chat pane and of VSCode; other sessions

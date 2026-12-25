@@ -417,7 +417,7 @@ CodaluMode = Literal["off", "outline", "enforce"]
 class CodaluConfig(ConfigModel):
     """codalu, the program that finds the code that uses a changed function or class.
 
-    codalu reads Python, TypeScript, JavaScript, Rust and Kotlin itself. Its design is
+    codalu reads Python, TypeScript, JavaScript, Rust, Kotlin, C, C++ and CUDA itself. Its design is
     `lib/codalu/CALU_INTEGRATION_DESIGN.md` in calu's repository.
     """
 
@@ -484,6 +484,17 @@ class CodaluConfig(ConfigModel):
     rust_toolchain: str = ""
     """The directory of the Rust toolchain with `bin/cargo` and `bin/rustc`. Empty:
     `rust-analyzer` looks for `cargo` on the `PATH` and in `~/.cargo/bin`."""
+    cpp_oracle: str = ""
+    """The program codalu asks about C, C++ and CUDA code, as `type_oracle` for Python. Empty:
+    `/usr/bin/clangd`, or the one in calu's own package if there is one. Without that program
+    nothing is asked, and a model reads many more places. `off`: none. Otherwise the path of
+    a `clangd`.
+
+    It reads `compile_commands.json` in the project or in `build`. Without that file codalu
+    guesses the include directories. CUDA code needs no SDK."""
+    cpp_flags: list[str] = Field(default_factory=list[str])
+    """More compiler flags for `clangd`, such as `["-DWITH_TLS"]`: what your code needs to
+    compile and codalu cannot guess. Not used with a `compile_commands.json`."""
 
 
 class HonestyConfig(ConfigModel):
@@ -654,8 +665,8 @@ class HonestyConfig(ConfigModel):
 
     A promise is a unit's name, parameters and documentation. The model that judges a change
     says whether a promise changed, in any language. codalu finds the functions and classes
-    that use the unit in Python, TypeScript, JavaScript, Rust and Kotlin. In other languages
-    each file that uses the unit is re-checked as a whole. On by default."""
+    that use the unit in Python, TypeScript, JavaScript, Rust, Kotlin, C, C++ and CUDA. In
+    other languages each file that uses the unit is re-checked as a whole. On by default."""
     dependents_judge: bool = True
     """Let a model drop the search hits that do not really use the changed code.
 
