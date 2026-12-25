@@ -932,6 +932,8 @@ async def _checked(session: Session, step: Step, started: float) -> GateResult:
     if step.agent_id is None and (settings := claude_notes._settings_notice(session)):
         # Context of the main agent's call, not a message: no narration, no trace.
         notes.append(settings)
+    if step.agent_id is None and (reporting := claude_notes._reporting_notice(session)):
+        notes.append(reporting)
     if comment := _send_remark(session, remark):
         place = edit_place(step, session.workspace)
         notes.append(

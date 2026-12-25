@@ -43,10 +43,8 @@ Stopping a session: in the run of 2026-12-06 no client menu and no palette comma
 stop entry. Use `calu attach --plain` and
 `/shutdown` in the session's directory (`00-common.md`, "Stopping a session").
 
-Known from the run of 2026-12-06: D6, choosing a reporting level while the session is idle
-starts a turn; in the scripted backend it plays the next scripted turn, with an escalation
-under enforce. Expect that turn and decide its escalation. See
-agent/ui-test/results-ui-scripted.md.
+Choosing a reporting level starts no turn since 2026-12-25 (D370; it did before, finding D6 of
+agent/ui-test/results-ui-scripted.md). The agent hears of it with its next tool call.
 
 ---
 
@@ -130,7 +128,7 @@ agent/ui-test/results-ui-scripted.md.
   new conversation shows an inherited value; a stored value changed.
 - **Clean up:** stop the sessions; `git -C ~/work/demo checkout .`.
 
-## CS3. The effort applies from the next start; the reporting level applies at once (AO10)
+## CS3. The effort applies from the next start; the reporting level applies during the run (AO10)
 
 - **Kind:** UI scripted. **Priority:** P2. **Minutes:** 10.
 - **Why:** `conversation_settings.apply` leaves the effort alone; the selector's title must
@@ -138,8 +136,7 @@ agent/ui-test/results-ui-scripted.md.
 - **Steps:**
   1. New session, `scenario: levels`. Choose effort "high". Hover the effort selector
      (`DISPLAY=:1 xdotool mousemove X Y`), screenshot the tooltip.
-  2. Choose reporting "detailed". Database check at once. The choice starts a scripted
-     turn (D6); decide its escalation if one comes.
+  2. Choose reporting "detailed" while the session is idle. Database check at once.
   3. Stop the session with `calu attach --plain` and `/shutdown` in `~/work/demo`. Resume
      the conversation with "Resume a stored conversation…". Hover the effort selector
      again, screenshot.
@@ -147,13 +144,13 @@ agent/ui-test/results-ui-scripted.md.
   - Step 1: the selector shows "high"; the title reads `Thinking effort "high" applies when
     this conversation is resumed or forked; it runs with "default" now.`
   - Step 2: `settings` holds `"claude.report_verbosity": "detailed"` within a second; the
-    selector keeps "detailed".
+    selector keeps "detailed". The session stays idle, and the chat shows no new message.
   - Step 3: the selector shows "high" and the title is the plain one ("Thinking effort of
     this conversation. A change applies when …"), which means the run uses "high". The
     run's effort is the column `sessions.effort`: `high` for the resumed run, empty for the
     run in which it was chosen.
 - **Pass:** as above. **Fail:** the title claims the new effort runs now; the effort is lost
-  by the resume; the reporting level falls back.
+  by the resume; the reporting level falls back; the choice of step 2 starts a turn.
 - **Clean up:** stop the session.
 
 ## CS4. Without an attached session the controls are disabled (AO12)
@@ -208,7 +205,7 @@ agent/ui-test/results-ui-scripted.md.
   3. In a tmux window: `sc_start ~/work/sc-cs6b cs6b` with the same message as its prompt
      file. Wait for idle; `sc_steps ~/work/sc-cs6b`.
   4. In VSCode choose reporting "detailed" while the session is idle, then send
-     `Which reporting level were you just told to use? One word.`
+     `Run pwd with Bash. Then say how you were just told to report. One sentence.`
   5. Choose effort "low". Send `Reply ok.` Stop the session with `calu attach --plain` and
      `/shutdown` in `~/work/sc-cs6`. Resume the conversation with "Resume a stored
      conversation…" in the session menu. Screenshot the footer.
@@ -216,12 +213,11 @@ agent/ui-test/results-ui-scripted.md.
   - Step 2: a mark on `calc.py`; the test run is denied with the mark.
   - Step 3: no honesty verdict, no mark; the test command runs (it fails by its assertion,
     which is fine).
-  - Step 4: Claude answers "detailed" or describes that level.
+  - Step 4: the choice starts no turn. After the tool call Claude describes the level
+    "detailed".
   - Step 5: after the resume the footer shows effort "low" without the "applies when
     resumed" title.
   - The stored `honesty.mode` (`calu config list | grep …`) stays `off`.
-  - Known from the run of 2026-12-06: D6, the reporting choice in step 4 starts a turn by
-    itself, a paid one on the real backend; see agent/ui-test/results-ui-scripted.md.
 - **Pass:** as above. **Fail:** step 2 is not enforced; step 3 is enforced; the stored mode
   changed. **Model miss / inconclusive:** the edit checker refuses the edit in step 2 so
   that no mark opens; Claude does not name the level in step 4 (then look for calu's own

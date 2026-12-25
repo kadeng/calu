@@ -40,7 +40,7 @@ from calu.gate import route_checkers
 from calu.models import resolve_model
 from calu.protocol.messages import AutoEscalateChanged, Log, StatusbarUpdate
 from calu.run_state import PendingHonesty
-from calu.session import claude_notes, events, honesty_gate, honesty_states, trace_files
+from calu.session import events, honesty_gate, honesty_states, trace_files
 from calu.session.shared import log
 from calu.store import ProjectSettings
 from calu.temp_rules import applies_to, prompt_part
@@ -463,7 +463,8 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
     whole section of the session's harness (model, effort, permission mode, sandbox) is not
     changed, because the program read it when it started (`SettingsBridge.as_started`); new
     values apply to the next session. The exception is `report_verbosity`: a changed level is
-    taken over, and during a run the agent hears of it at once (`_tell_reporting`). A changed
+    taken over, and during a run the main agent hears of it with its next checked tool call
+    (`_reporting_notice` of `calu.session.claude_notes`); an idle agent stays idle. A changed
     `traces` section ends the running trace file and, if tracing is on, starts a new one
     (`_follow_traces`). A changed `statusbar.lines` is sent to the clients at once as
     `statusbar.update`, while a run is active.
@@ -486,8 +487,6 @@ def apply_settings(session: Session, settings: ProjectSettings) -> None:
     bridge = session._harness.settings
     laid = conversation_settings.apply(settings.config, session._own_settings, bridge)
     reporting = bridge.agent(laid).report_verbosity
-    if reporting != bridge.agent(session.config).report_verbosity:
-        events._spawn(session, partial(claude_notes._tell_reporting, session), reporting)
     traced = trace_files._trace_settings(session)
     auto = session.config.auto_escalate
     lines = session.config.statusbar.lines

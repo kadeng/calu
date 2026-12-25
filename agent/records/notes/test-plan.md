@@ -3648,3 +3648,10 @@ does not replace it. Claude Code ignores instruction files below its own tempora
 In VSCode (`calu-uitest-4`, scripted agent, an AGENTS.md of 4.6 MB): the error, the question, a message that waits, "Run
 anyway" and "Stop the session" are ok. Fixed on the way: the chat said "Restoring the conversation…" until the answer. Not looked
 at: the web page, the terminal clients and Android, which show the question as any other.
+
+## BP. A changed reporting level starts no turn (2026-12-25, D370)
+
+Seen in the owner's checkout: a conversation of 7 December was resumed, the reporting level changed, and the agent went on
+with its old task by itself. Three new tests in `tests/unit/test_reporting.py` fail on the code before the change, among them
+the resumed conversation. On the changed code 6236 unit and 401 database tests passed. Not run with a real agent: the note
+takes the way of the settings note, which every harness delivers (scenario CS6 of `02-conversation-settings.md` covers it).

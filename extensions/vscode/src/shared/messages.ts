@@ -146,8 +146,8 @@ export type WebviewMessage =
   | { type: 'setEffort'; effort: ClaudeEffort }
   /**
    * Change how much the agent reports in the attached conversation
-   * (`conversation_settings.set` `<harness>.report_verbosity`); the running session hears of
-   * it at once.
+   * (`conversation_settings.set` `<harness>.report_verbosity`); the running agent hears
+   * of it with its next tool call, and an idle one stays idle.
    */
   | { type: 'setReportVerbosity'; level: ReportVerbosity }
   /** Change the supervision level (`auto_escalate.set`). */

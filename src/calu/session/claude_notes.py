@@ -4,7 +4,7 @@ The functions take the session as their first argument. They notice `#do-honesty
 and `#honesty-appeal` in Claude's text and act on them (`_marker_seen`, `_marker_review`,
 `_appeal_seen`, `_appeal`), build the notes that go out with a later tool call
 (`_settings_notice`, `_take_appeal_note`, `_take_marker_note`, `_marks_notice`,
-`_appeal_hint`, `_tell_reporting`). `_report_marks` logs what a step's result changed in
+`_appeal_hint`, `_reporting_notice`). `_report_marks` logs what a step's result changed in
 the marks, and `_watch_written` watches the files a measured write set names.
 `_changes_config` is here too: the write-set settings as the write-set review has to read
 them.
@@ -32,7 +32,7 @@ from calu.checkers.appeal import (
     marks_unread,
 )
 from calu.checkouts import Checkout, checkout_name
-from calu.config import ChangesConfig, ReportVerbosity, default_appeal_model, use_bedrock_default
+from calu.config import ChangesConfig, default_appeal_model, use_bedrock_default
 from calu.defaults.instructions import appeal_instructions
 from calu.gate import users_changes
 from calu.honesty import HonestyState, MarkChanges, told_reason
@@ -41,7 +41,7 @@ from calu.models import resolve_model
 from calu.protocol.messages import HonestyMarkInfo, Log
 from calu.reporting import change_message
 from calu.session import events, found_changes, honesty_states, review_runs
-from calu.session.shared import MARKER_CLEAN, REVIEW_MARKER, log
+from calu.session.shared import MARKER_CLEAN, REVIEW_MARKER
 
 if TYPE_CHECKING:
     from calu.session.core import Session
@@ -341,32 +341,27 @@ async def _appeal(session: Session, argument: str) -> None:
         session._appeal_running = False
 
 
-async def _tell_reporting(session: Session, level: ReportVerbosity) -> None:
-    """Tell the main agent at once that the user chose another reporting level.
+def _reporting_notice(session: Session) -> str:
+    """Give the note about a reporting level the main agent has not been told yet.
 
-    The message (`calu.reporting.change_message`) is one of calu's own
-    (`Runner.send_note`): during a turn it arrives after the running tool calls,
-    while the session is idle it starts a turn. Nothing is sent while no run is active
-    or the run is still starting; the next start puts the level into the system prompt.
+    The note (`calu.reporting.change_message`) goes as context of the main agent's next
+    checked tool call, whatever the verdict. It is no message, so a changed level alone
+    starts no turn: an idle agent hears of it once a message of the user has given it work.
+    A level that was changed and changed back in between is not mentioned.
 
-    Side effects: writes to the runner; marks the session busy when it was idle. Never
-    raises: a failed write is logged.
+    Side effect: remembers the level as told (`_reporting_told`).
 
     Args:
         session: The session.
-        level: The level chosen now.
+
+    Returns:
+        The note; "" if the main agent knows the level in force.
     """
-    runner = session.runner
-    if runner is None or session._run_state.run_done.is_set() or session.state == "starting":
-        return
-    idle = session.state == "idle"
-    try:
-        await runner.send_note(change_message(level))
-    except Exception:
-        log.exception("telling Claude of the new reporting level failed")
-        return
-    if idle:
-        await events._mark_busy(session)
+    level = session._harness.settings.agent(session.config).report_verbosity
+    if level == session._reporting_told:
+        return ""
+    session._reporting_told = level
+    return change_message(level)
 
 
 def _settings_notice(session: Session) -> str:

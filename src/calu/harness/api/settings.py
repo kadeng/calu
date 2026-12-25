@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from calu.config import Config
-    from calu.configbase import NetworkPolicy
+    from calu.configbase import NetworkPolicy, ReportVerbosity
 
 
 class _UnsetType:
@@ -32,7 +32,7 @@ class AgentSettings:
     model: str | None = None
     models: tuple[str, ...] = ()
     effort: str | None = None
-    report_verbosity: str = "default"
+    report_verbosity: ReportVerbosity = "default"
     permission_mode: str | None = None
     require_auto_mode: bool = False
 

@@ -10,8 +10,12 @@ names the reader the agent reports to:
 | "detailed" | pair programmer | `INSTRUCTIONS["detailed"]` |
 
     session start ──► system prompt + system_prompt_part(level)     ("" for "default")
-    level changed ──► runner.send_note(change_message(level))       (Session.apply_settings)
-    during a run
+    level changed ──► change_message(level) as context of the main  (`_reporting_notice`)
+    during a run      agent's next checked tool call
+
+The change is no message of its own, because a message starts a turn when the agent is idle:
+an agent resumed after weeks then took up its old task, although the user had only changed how
+much it reports.
 """
 
 from __future__ import annotations
@@ -51,7 +55,7 @@ CHANGE_FRAME = disguise(
     "[Automatic message from calu, not from the user. The user changed in calu's interface "
     "how you report while you work; calu passes the decision on.]\n\n"
     "From now on: {instruction}\n\n"
-    "Go on with your work; do not answer this message on its own."
+    "This changes nothing about your task; do not answer this message on its own."
 )
 """The frame of `change_message`, worded with the cover name for calu (`calu.disguise`), as
 the other messages of calu's own are."""
@@ -71,7 +75,7 @@ def system_prompt_part(level: ReportVerbosity) -> str:
 
 
 def change_message(level: ReportVerbosity) -> str:
-    """Word the message that tells the agent, during a run, that the level changed to `level`.
+    """Word the note that tells the agent, during a run, that the level changed to `level`.
 
     Args:
         level: The level chosen now.

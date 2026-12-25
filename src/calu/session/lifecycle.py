@@ -289,6 +289,8 @@ async def start(
     session._permission_mode = None  # the new run reports its own
     unread = await instructions._check_instructions(session)
     runner = session.runner = session.runner_factory()
+    # The runner puts this level into the system prompt; only a later change is told.
+    session._reporting_told = bridge.agent(session.config).report_verbosity
     # After the runner is set and without an await in between: the end of an earlier run
     # closes the trace only while its own runner is the current one (`_run`).
     trace_files._start_traces(session, tg, resume_id, fork is not None, chosen)

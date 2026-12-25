@@ -32,7 +32,7 @@ from calu.checkouts import Checkout, Checkouts
 from calu.clock import ClockJump
 from calu.codalu.views import ViewLedger
 from calu.comments import Comment
-from calu.config import EMPTY_CHAT_SUMMARY, AutoEscalate, Effort
+from calu.config import EMPTY_CHAT_SUMMARY, AutoEscalate, Effort, ReportVerbosity
 from calu.context import ContextBuilder
 from calu.context.narrator import Narrator
 from calu.decoys import Decoys
@@ -466,6 +466,9 @@ class Session:
         self._settings_told = ""
         """The settings note the main agent got last in this run (`_settings_notice`); ""
         before the first."""
+        self._reporting_told: ReportVerbosity = "default"
+        """The reporting level the main agent knows: the one its run started with, or the one
+        it was told of last (`_reporting_notice`)."""
         self.decoys: Decoys | None = None
         """The decoy files of the running run (`calu.decoys`); None before the first start
         and while `built_in_rules.decoys` is off."""
