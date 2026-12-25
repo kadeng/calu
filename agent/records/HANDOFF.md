@@ -28,8 +28,8 @@ channel `#calu`.
 
 ## NOW (2026-12-25): type checkers and further languages for codalu
 
-codalu reads C# (requirement 145, D379; `test-plan.md`, section BW) on the branch `feature/csharp`, worktree `calu3-csharp`. It waits
-for the owner. A live session and the comparison with a real model have not been tried.
+codalu reads C# (requirement 145, D379; `test-plan.md`, section BW). This is merged. A live session and the
+comparison with a real model have not been tried.
 
 `/btw` and the status bar work with Antigravity CLI (requirement 144, D378; `test-plan.md`, section BV). This is merged. The clients have
 not been tried with a real `agy`.
